@@ -190,3 +190,14 @@ The decision is in docs/decisions.md, "Page appearance works both ways".
     `matchMedia('(prefers-color-scheme: dark)')` change event without a reload; the engine starts
     over the other way from it (`switchingASiteBetweenDarkLightAndOffConvertsEachWay`).
 
+- **Cost, measured** (`DarkPagesTests.largePageCost`, iPhone 17 simulator on a test Mac under
+  load 40–70, medians of 7 loads, two measured rounds; script time is the engine's own):
+  - `/big` (6,308 elements, 4,000 rules) darkened: 44–47 ms of script, first dark frame at
+    DOMContentLoaded + 33–34 ms, every element checked at + 80–98 ms.
+  - `/big-dark`, its mirror, lightened: 48–49 ms of script, first light frame at + 34–36 ms,
+    every element checked at + 100–103 ms. The same passes, the same cost within noise.
+  - Shown as made (Off): the light check on `/big` 6 ms, the dark check on `/big-dark` 2–3 ms
+    (it needs no scan of the rules), 1 ms where the page is already on the app's side. All of it
+    after load, sliced.
+  - Whole-app A/B against dev (link tap to first paint, memory with ten tabs): docs/perf-log.md
+    row of the same date and the hand-back of this change.

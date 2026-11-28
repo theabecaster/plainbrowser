@@ -904,12 +904,14 @@ sources: docs/research/notes.md, "Page appearance, both ways".
   - `color-scheme: light` alone: it only changes the browser's own colors (canvas, form controls);
     a site that paints its own dark background stays dark.
 - **What changes toward light** (`FixedChoices.lightPages…`): backgrounds darker than OKLab L 0.5
-  turn light, black landing on about #F6F6F6 (a step off white, as Dark's #181818 is a step off
-  black), eased so the usual dark surfaces (#000 to #2d2d2d) land between 0.97 and 0.91 in their
-  order; text lighter than 0.5 turns dark (white lands near #1B1B1B); dark borders become a light
+  turn light and keep their order: black lands on about #F0F0F0 (a soft paper, as far off white as
+  Dark's #181818 is off black) and the lighter dark surfaces (#121212 to #2d2d2d) rise from it to
+  near white, so a raised card stays the lighter one, as light designs are made (mirrored, cards
+  came out greyer than the page: design review); text lighter than 0.5 turns dark (white lands near #1B1B1B); dark borders become a light
   grey. Hue and as much chroma as fits are kept, and text keeps 4.5:1.
 - **What stays as made, always:** pictures, video, canvases, other origins' frames, CSS
-  background pictures, emoji and colored logos (no filter is ever put on them); shadows; a
+  background pictures, emoji and colored logos (no filter is ever put on them); a shadow's
+  color (it keeps 30% of its opacity: one made to show on dark is heavy on light); a
   see-through dark layer (a scrim on a photo, the dimmer behind a dialog; under 0.75 alpha); a
   surface the site made mid-toned or light, with the text on it (a blue button's white label, a
   light card). Only a white wordmark on a transparent ground that would vanish is inverted, as a
@@ -935,8 +937,10 @@ sources: docs/research/notes.md, "Page appearance, both ways".
   come back in other words. The accepted theme becomes the default, as before.
 - **The menu reads as three themes:** Dark "Light sites turn dark", Light "Dark sites turn light",
   Off "As the site made it". Light is offered on every site (the "made only in dark" line and the
-  disabled state are gone). Settings' footer says the same, and that it is apart from Plain's own
-  colors. The glyphs stay (moon, sun, slashed circle): they already name a theme each.
+  disabled state are gone). Settings' footer: "Shows websites dark, light or as they were made,
+  apart from Plain's own colors. Change one site from the address bar." The area past a converted
+  page's edges (and the strip under the status bar) takes the page's own converted background,
+  tint included. The glyphs stay (moon, sun, slashed circle): they already name a theme each.
 - **Cost:** see docs/research/notes.md for the numbers; the light direction costs what the dark
   one does (the same passes), and a page shown as made pays one sliced check after load.
 
@@ -990,9 +994,8 @@ below; its engine, suggestion and per-site memory stay.
   website dark, even ones made only in light?" / No Thanks, Use Dark, on a light page in dark
   colors (and its mirror for Light, section above). Use Dark makes Dark the default.
 - **Settings:** the Dark Pages switch becomes **Page Appearance** (Off, Dark, Light), the default,
-  under Appearance, footer "How websites look, apart from Plain's own colors. Dark shows every
-  website dark and Light shows every website light, even ones made only the other way. Off shows
-  each as it was made. A site can have its own from the address bar." Appearance's footers now speak of Plain's own
+  under Appearance, footer "Shows websites dark, light or as they were made, apart from Plain's
+  own colors. Change one site from the address bar." Appearance's footers now speak of Plain's own
   colors only ("Plain's own colors stay dark"), so the two rows never claim each other's job. It
   stays because the default needs a place that isn't a page, and it replaces the switch rather
   than adding a row.

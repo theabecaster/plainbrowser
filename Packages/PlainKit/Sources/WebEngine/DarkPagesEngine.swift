@@ -61,6 +61,8 @@ extension DarkPages {
         const LF_L = \(FixedChoices.lightPagesTextLightness), LF_T = \(FixedChoices.lightPagesTextThreshold);
         const LD_L = \(FixedChoices.lightPagesBorderLightness), LD_T = \(FixedChoices.lightPagesBorderThreshold);
         const L_EASE = \(FixedChoices.lightPagesCurvePower), SCRIM = \(FixedChoices.lightPagesScrimAlpha);
+        const LB_H = \(FixedChoices.lightPagesRaisedLightness), LB_K = \(FixedChoices.lightPagesRaisedAt);
+        const SHADOW = \(FixedChoices.lightPagesShadowAlpha);
         const MEDIA_ONE = \(FixedChoices.lightPagesContentShare), MEDIA_ALL = \(FixedChoices.lightPagesPicturesShare);
         const MEDIA_READ = \(FixedChoices.lightPagesContentRead);
         """
@@ -212,12 +214,14 @@ extension DarkPages {
       d: (L) => L > BD_T ? BD_T - (L - BD_T) * (BD_T - BD_L) / (1 - BD_T) : L,
     };
     // The mirror, for a page made only in dark: dark backgrounds turn light, light text turns
-    // dark, dark borders turn into a light grey. Backgrounds and borders ease (L_EASE): dark
-    // designs spread their surfaces over a wide range (black to a third grey), and all of them
-    // must land near the page's light, in their order, where a straight line would leave a
-    // typical #1e1e1e card mid grey.
+    // dark, dark borders turn into a light grey. Backgrounds keep their order, not its mirror: a
+    // dark design raises a surface by making it lighter (a card on the page, a popover on the
+    // card), and a light design does too, so black lands on the page's soft light (LB_L) and the
+    // lighter dark surfaces rise from it to near white at LB_K. Past that (mid greys, rare as
+    // surfaces) the curve comes back down to meet LB_T, so it stays continuous.
     const LIGHT_CURVE = {
-      b: (L) => L < LB_T ? LB_L - (LB_L - LB_T) * Math.pow(L / LB_T, L_EASE) : L,
+      b: (L) => L >= LB_T ? L : L <= LB_K ? LB_L + (LB_H - LB_L) * (L / LB_K)
+        : LB_H - (LB_H - LB_T) * Math.pow((L - LB_K) / (LB_T - LB_K), L_EASE),
       f: (L) => L > LF_T ? LF_L + (1 - L) * (LF_T - LF_L) / (1 - LF_T) : L,
       d: (L) => L < LD_T ? LD_L - (LD_L - LD_T) * Math.pow(L / LD_T, L_EASE) : L,
     };
@@ -232,6 +236,9 @@ extension DarkPages {
       // Toward light, a see-through dark layer is a scrim over a picture or a dimmer behind a
       // dialog, not a surface: it keeps dimming what is under it.
       if (toLight && role === 'b' && c[3] < SCRIM) return c;
+      // A dark shadow stays a shadow toward light, only softer: one drawn to show on a dark
+      // page is heavy on a light one.
+      if (role === 'h') return toLab(c)[0] < LB_T ? [c[0], c[1], c[2], c[3] * SHADOW] : c;
       const lab = toLab(c);
       const L = curve[role](lab[0]);
       if (Math.abs(L - lab[0]) < 0.004) return c;
@@ -406,11 +413,11 @@ extension DarkPages {
       ['background-color', 'b'], ['background-image', 'b'], ['box-shadow', 's'], ['text-shadow', 's'],
       ['outline-color', 'd'], ['column-rule-color', 'd'],
     ]);
-    // Shadows (s): toward dark a light glow turns dark like a background; toward light they stay
-    // as made (a dark shadow is right on a light page, and would turn into a white halo).
+    // Shadows (s): toward dark a light glow turns dark like a background; toward light a dark
+    // shadow keeps its color (it would turn into a white halo) and is softened (h).
     const roleOf = (p) => {
       const role = ROLES.get(p) || (p.startsWith('border') && p.endsWith('-color') ? 'd' : null);
-      return role === 's' ? (toLight ? null : 'b') : role;
+      return role === 's' ? (toLight ? 'h' : 'b') : role;
     };
     // Shorthands and the color longhands they set. Twins never repeat a shorthand: it would also
     // reset widths, styles and pictures that a later rule of the page may set.
@@ -931,6 +938,14 @@ extension DarkPages {
         if (d.changed) { inline = d.out; decls.push(d.out); }
       }
       const covered = (p) => inline.includes(p + ':');
+      // Sets the text color for good: in the inline style's rewrite when the color is there (its
+      // other declarations stay), else as a fix of its own in place of any earlier one.
+      const setColor = (c) => {
+        const value = 'color:' + css(c) + ' !important';
+        if (inline && /(^|;)color:/.test(inline)) { decls[0] = decls[0].replace(/(^|;)color:[^;]*;/, '$1' + value + ';'); return; }
+        for (let i = decls.length - 1; i >= (inline ? 1 : 0); i--) if (decls[i].startsWith('color:')) decls.splice(i, 1);
+        decls.push(value);
+      };
       let bg = up.bg;
       let image = up.image;
       let owner = up.owner; // the nearest element with an opaque background (this one included)
@@ -1016,8 +1031,7 @@ extension DarkPages {
             && (image || overPicture(el, owner))) {
           onPicture = true;
           pictureText.add(el);
-          for (let i = decls.length - 1; i >= 0; i--) if (decls[i].startsWith('color:')) decls.splice(i, 1);
-          decls.push('color:' + css(original) + ' !important');
+          setColor(original);
           stats.onPicture++;
         }
       }
@@ -1027,21 +1041,13 @@ extension DarkPages {
       // turned dark with the rest it would only pass by luck.
       if (toLight && text && !onPicture && !darkened && owner) {
         let made = parseColor(cs.color);
-        const inlined = covered('color');
-        if (inlined) made = parseColor(el.style.color);
+        if (inline && /(^|;)color:/.test(inline)) made = parseColor(el.style.color);
         else {
           const authored = cs.getPropertyValue('--plain-o-color');
           const original = authored && parseColor(authored.trim());
           if (original && made && !close(original, made) && close(mapRGBA('f', original), made)) made = original;
         }
-        if (made && !close(made, color)) {
-          for (let i = decls.length - 1; i >= 0; i--) if (decls[i].startsWith('color:')) decls.splice(i, 1);
-          const kept = 'color:' + css(made) + ' !important';
-          // An inline style's color was rewritten with the rest of it: put back in place.
-          if (inlined) decls[0] = decls[0].replace(/(^|;)color:[^;]*;/, '$1' + kept + ';');
-          else decls.push(kept);
-          color = made;
-        }
+        if (made && !close(made, color)) { setColor(made); color = made; }
         onPicture = true;
         pictureText.add(el);
         stats.asMade++;
@@ -1052,8 +1058,7 @@ extension DarkPages {
         const shown = over(color, bg);
         if (contrast(shown, bg) < MIN_CONTRAST) {
           const fixed = readable(shown, bg);
-          for (let i = decls.length - 1; i >= 0; i--) if (decls[i].startsWith('color:')) decls.splice(i, 1);
-          decls.push('color:' + css(fixed) + ' !important');
+          setColor(fixed);
           if (fill && fill !== cs.color) decls.push('-webkit-text-fill-color:' + css(fixed) + ' !important');
           stats.contrastFixed++;
         }
@@ -1092,7 +1097,8 @@ extension DarkPages {
       for (let i = 0; i < all.length && i < 300; i++) {
         const m = all[i];
         const r = m.getBoundingClientRect();
-        if (r.width >= 120 && r.height >= 80) pictures.push([m, r.left + scrollX, r.top + scrollY, r.right + scrollX, r.bottom + scrollY]);
+        // One that shows nothing (a closed overlay's player) carries no text.
+        if (r.width >= 120 && r.height >= 80 && (!m.checkVisibility || m.checkVisibility({ visibilityProperty: true }))) pictures.push([m, r.left + scrollX, r.top + scrollY, r.right + scrollX, r.bottom + scrollY]);
       }
       return pictures;
     };
@@ -1185,6 +1191,7 @@ extension DarkPages {
     // A read in flight belongs to one walk: switching off or walking again starts a new
     // generation, and an older read's verdict is never applied.
     let logoGeneration = 0;
+    let logoReads = 0; // pictures read for this direction (`stats.logosRead` counts them all)
     const logo = (el, bg, address) => {
       logoQueue.push([el, bg, address, logoGeneration]);
       if (!logoRunning) runLogos();
@@ -1218,7 +1225,8 @@ extension DarkPages {
       if (!src) return;
       let ink = logoVerdicts.get(src);
       if (ink === undefined) {
-        if (stats.logosRead >= LOGO_READS) return;
+        if (logoReads >= LOGO_READS) return;
+        logoReads++;
         stats.logosRead++;
         ink = await readLogo(img, src, r);
         logoVerdicts.set(src, ink);
@@ -1617,13 +1625,17 @@ extension DarkPages {
     // page holds: the app corrects a page that kept an old choice (one restored from the
     // back-forward cache, one that loaded before a change), and the document's token.
     let postedTo = '';
+    // The converted page's own ground (its root background as converted), for the area past the
+    // page's edges: a page keeps its tint there too.
+    let ground = PAGE_BG;
     const post = (state, force) => {
       if (TOP) return;
-      const to = want();
+      const shown = state === '\#(DarkPagesState.converted.rawValue)' ? ground.slice(0, 3).map((x) => Math.round(x * 255)) : null;
+      const to = want() + (shown ? shown.join(',') : '');
       if (state === posted && to === postedTo && !force) return;
       posted = state;
       postedTo = to;
-      try { webkit.messageHandlers.\#(DarkPages.handlerName).postMessage({ state, mode, own, doc: DOC, to }); } catch (e) {}
+      try { webkit.messageHandlers.\#(DarkPages.handlerName).postMessage({ state, mode, own, doc: DOC, to: want(), ground: shown }); } catch (e) {}
     };
     // What the page says about its schemes. `only dark` is a site's way of saying "never lighten
     // me", as `only light` says "never darken me"; dark alone (no light) makes the browser's own
@@ -1649,6 +1661,8 @@ extension DarkPages {
         const r = m.getBoundingClientRect();
         const area = Math.max(0, Math.min(r.right, w) - Math.max(r.left, 0)) * Math.max(0, Math.min(r.bottom, h) - Math.max(r.top, 0));
         if (!area) continue;
+        // One that takes its place but shows nothing (a closed overlay's player) doesn't count.
+        if (m.checkVisibility && !m.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
         const tag = m.localName;
         if (tag !== 'img' && area >= view * MEDIA_ONE) return true;
         if (tag === 'img' || tag === 'video' || tag === 'canvas') pictures += area;
@@ -1833,6 +1847,7 @@ extension DarkPages {
     // light colors, so a light design would be showing), 'native' when it is light, asks never
     // to be lightened (`only dark`), or is dark for what it shows (`byContent`).
     let noBackground = false;
+    let rootScheme = null; // the root's own computed color-scheme, once it had to be read
     const declaresDark = () => /\b(dark|only)\b/.test(metaScheme()) || hasDarkRules();
     // The page's own background on `el`. A twin that set it carries the site's value in
     // --plain-o-bg, so it reads right with the twins on.
@@ -1853,9 +1868,15 @@ extension DarkPages {
         const meta = metaScheme(), inline = document.documentElement.style.colorScheme || '';
         if (onlyDark(meta) || onlyDark(inline)) return 'native';
         timed(syncSheets, 'rewriteMs');
-        if (schemeOnly) return 'native';
+        // A rule names a dark scheme for the root: whether it applies (its media query, the
+        // cascade) is the computed value's to say, read once, while Plain's own scheme is off.
+        // Pages without such a rule (nearly all) are never read for it.
+        if ((schemeOnly || schemeAlone) && rootScheme === null && base.disabled) {
+          rootScheme = getComputedStyle(document.documentElement).colorScheme || '';
+        }
+        if (rootScheme === null ? schemeOnly : onlyDark(rootScheme)) return 'native';
         // A frame with no background of its own shows its page's, which is being lightened.
-        canvasDark = darkAlone(meta) || darkAlone(inline) || schemeAlone || !!TOP;
+        canvasDark = darkAlone(meta) || darkAlone(inline) || (rootScheme === null ? schemeAlone : darkAlone(rootScheme)) || !!TOP;
       } else {
         if (declaresDark()) return 'native';
         timed(syncSheets, 'rewriteMs');
@@ -1868,6 +1889,7 @@ extension DarkPages {
       if (color && color[3] < 0.5 && document.body) color = ownBackground(document.body);
       if (!color) return 'native';
       noBackground = color[3] < 0.5;
+      ground = noBackground ? PAGE_BG : over(mapRGBA('b', color), PAGE_BG);
       // No background of its own: the page shows on the browser's canvas, white unless the site
       // declared a dark scheme alone.
       const shown = noBackground ? (toLight && canvasDark ? 0 : 1) : luminance(color);
@@ -2032,6 +2054,7 @@ extension DarkPages {
       PAGE_BG = fromLab(toLight ? LB_L : BG_L, 0, 0).concat(1);
       PAGE_BG_CSS = css(PAGE_BG);
       rootInfo.bg = PAGE_BG;
+      ground = PAGE_BG;
       mapCache.clear();
       scanCache.clear();
       guard.replaceSync(guardText());
@@ -2058,6 +2081,8 @@ extension DarkPages {
       schemeDark = false;
       schemeAlone = false;
       schemeOnly = false;
+      rootScheme = null;
+      logoReads = 0;
       judgedSheets = '';
       if (built) rewalkNeeded = true;
       off = TOP ? TOP.off : mode !== want();
@@ -2088,7 +2113,14 @@ extension DarkPages {
       recheck() {
         if (TOP) return;
         if (!off) {
-          if (toLight && verdict === 'native') { settled = false; refresh(); }
+          // Toward light, what the page shows may have changed sides: a lightened article gave
+          // way to a player (left as made from here), or the other way round. After a beat, so
+          // the new content is in.
+          if (toLight && verdict) setTimeout(() => {
+            if (off || !toLight) return;
+            if (verdict === 'native') { settled = false; refresh(); }
+            else if (verdict === 'convert' && timed(byContent)) { verdict = 'native'; render(); }
+          }, CHECK_DELAY);
           return;
         }
         could = null;

@@ -903,9 +903,11 @@ public final class WebViewPool {
     }
 
     /// The page's address changed without a new document (a single-page app): a page Plain
-    /// doesn't convert checks itself again.
+    /// doesn't convert checks itself again, and so does a lightened one (it may now show a
+    /// player or a map, which stays as made).
     func darkPagesAddressChanged(in slot: Slot) {
-        guard let tab = slot.tab, tab.darkPages != .converted, tab.darkPages != .inactive || !tab.isLoading else { return }
+        guard let tab = slot.tab, tab.darkPages != .converted || tab.pageTheme == .light,
+              tab.darkPages != .inactive || !tab.isLoading else { return }
         slot.webView.evaluateJavaScript(DarkPages.recheckSource, in: nil, in: UserScripts.world) { _ in }
     }
 
@@ -1646,22 +1648,24 @@ extension WebViewPool {
         var darkPagesRevision = 0
 
         /// The page's script reported (`document`: its token; nil when the shell resets the state
-        /// for a new document; `theme`: the way it converts, dark or light). A converted page's
-        /// own background is the other way, so the area past its edges (overscroll) takes the
-        /// converted color instead of the page's.
-        func receiveDarkPagesState(_ state: DarkPagesState, document: String? = nil, theme: PageAppearance = .dark) {
+        /// for a new document; `theme`: the way it converts, dark or light; `ground`: the
+        /// converted page's own background). A converted page's own background is the other
+        /// way, so the area past its edges (overscroll) takes the converted color instead.
+        func receiveDarkPagesState(
+            _ state: DarkPagesState, document: String? = nil, theme: PageAppearance = .dark, ground: UIColor? = nil
+        ) {
             tab?.set(\.darkPagesDocument, document)
             tab?.set(\.pageTheme, theme)
             tab?.set(\.darkPages, state)
-            let overscroll: PageAppearance? = state == .converted ? theme : nil
+            let overscroll = state == .converted ? ground ?? DarkPages.overscrollColor(toward: theme) : nil
             guard overscroll != convertedOverscroll else { return }
             convertedOverscroll = overscroll
-            webView.underPageBackgroundColor = overscroll.map(DarkPages.overscrollColor(toward:))
+            webView.underPageBackgroundColor = overscroll
         }
 
-        /// The way the overscroll area was converted (`receiveDarkPagesState`), nil while it is
-        /// the page's own.
-        private var convertedOverscroll: PageAppearance?
+        /// The overscroll area's converted color (`receiveDarkPagesState`), nil while it is the
+        /// page's own.
+        private var convertedOverscroll: UIColor?
 
         /// A new main-frame document committed (the old frames are gone) or the process died.
         func clearMediaReports() {
@@ -1846,8 +1850,16 @@ extension WebViewPool {
                 // commit, which resets the state. A cross-site navigation runs in another process,
                 // so its last words can arrive after the new page committed: dropped here.
                 if let host = message.webView?.url?.host(), host != message.frameInfo.securityOrigin.host { return }
+                let ground = (body["ground"] as? [NSNumber]).flatMap { rgb -> UIColor? in
+                    guard rgb.count == 3 else { return nil }
+                    return UIColor(
+                        red: CGFloat(rgb[0].doubleValue) / 255, green: CGFloat(rgb[1].doubleValue) / 255,
+                        blue: CGFloat(rgb[2].doubleValue) / 255, alpha: 1
+                    )
+                }
                 slot?.receiveDarkPagesState(
-                    state, document: body["doc"] as? String, theme: body["to"] as? String == "light" ? .light : .dark
+                    state, document: body["doc"] as? String, theme: body["to"] as? String == "light" ? .light : .dark,
+                    ground: ground
                 )
                 if let tab = slot?.tab, let mode = body["mode"] as? String, let isOwn = body["own"] as? Bool {
                     tab.pool?.reconcileDarkPages(appearance: PageAppearance(rawValue: mode), isOwn: isOwn, in: tab)

@@ -314,28 +314,39 @@ public enum FixedChoices {
     /// a dark theme, and stay; the gap up to `darkPagesLightBackground` is neither light nor dark.
     public static let lightPagesDarkBackground = 0.08
     /// Backgrounds darker than `lightPagesBackgroundThreshold` (OKLab L) turn light, black landing
-    /// on `lightPagesBackgroundLightness`: about #F6F6F6, a step off white as Dark's #181818 is a
-    /// step off black, so white cards and inputs still read on it. 0.5 keeps mid-tone brand
-    /// colors (as Dark's 0.62 does from the other side) and catches every dark surface.
-    public static let lightPagesBackgroundLightness = 0.972
+    /// on `lightPagesBackgroundLightness`: about #F0F0F0, a soft paper, as far off white as
+    /// Dark's #181818 is off black. 0.5 keeps mid-tone brand colors (as Dark's 0.62 does from the
+    /// other side) and catches every dark surface.
+    public static let lightPagesBackgroundLightness = 0.955
     public static let lightPagesBackgroundThreshold = 0.5
-    /// Dark designs spread their surfaces from black to a third grey (#000 page, #121212, #1e1e1e
-    /// cards, #2d2d2d raised), where light designs keep theirs within a few percent of white. The
-    /// background and border curves ease by this power, so all of those land between the page's
-    /// light and a pale grey (0.97, 0.96, 0.95, 0.91), in order; a straight line would leave a
-    /// #1e1e1e card at mid grey.
+    /// Dark surfaces keep their order: a dark design raises a card by making it lighter than the
+    /// page, and so does a light one. From black's soft paper they rise to
+    /// `lightPagesRaisedLightness` (nearly white) at `lightPagesRaisedAt` (about #353535, the
+    /// lightest surface dark designs use), so #000, #121212, #1e1e1e and #2d2d2d land on 0.955,
+    /// 0.976, 0.983 and 0.99: a soft page with whiter cards on it, as light designs are made.
+    /// (Mirrored instead, the page came out lightest and every raised card greyer than it:
+    /// design review, 2026-11-28.)
+    public static let lightPagesRaisedLightness = 0.995
+    public static let lightPagesRaisedAt = 0.34
+    /// The ease of the curves' far ends: backgrounds between `lightPagesRaisedAt` and the
+    /// threshold (mid greys) come back down to meet it, and dark borders spread up from it, both
+    /// by this power, so the usual values land near the light end.
     public static let lightPagesCurvePower = 4.0
+    /// A dark shadow keeps its color toward light and this share of its opacity: one drawn to
+    /// show on a dark page (black at 50%) is a heavy grey smear on a light one; at 15% it is the
+    /// soft elevation light designs use.
+    public static let lightPagesShadowAlpha = 0.3
     /// Text lighter than `lightPagesTextThreshold` turns dark, white landing on
     /// `lightPagesTextLightness`: about #1B1B1B, Dark Reader's light-scheme text, short of pure
     /// black. Greys keep their order: body text near black, secondary grey a softer dark grey.
     public static let lightPagesTextLightness = 0.22
     public static let lightPagesTextThreshold = 0.5
     /// Borders and rules: dark ones turn into a grey that still shows on the light page (black
-    /// becomes 0.88, a typical #30363d hairline 0.85); light ones stay.
-    public static let lightPagesBorderLightness = 0.88
+    /// becomes 0.90, a typical #30363d hairline 0.87); light ones stay.
+    public static let lightPagesBorderLightness = 0.90
     public static let lightPagesBorderThreshold = 0.6
     /// A dark background this see-through or more is a scrim over a picture or the dimmer behind
-    /// a dialog, not a surface: it stays dark, as does every shadow. Lightened, a scrim would
+    /// a dialog, not a surface: it stays dark. Lightened, a scrim would
     /// wash out the photo and the white caption on it.
     public static let lightPagesScrimAlpha = 0.75
     /// A page is dark for what it shows, not by design, and is left as made, when one video,

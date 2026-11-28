@@ -204,6 +204,38 @@ struct DarkPagesTests {
                 + (1...20).map { "<p>Paragraph \($0) of a dark page.</p>" }.joined()))
         case "/light-shell":
             return .html(darkPage("<div style=\"position:fixed;inset:0;background:#fafafa;color:#111\"><p id=text>app</p></div>"))
+        // An ordinary dark article with a closed overlay's player: in the layout, showing nothing.
+        case "/dark-hidden-player":
+            return .html(darkPage("""
+                <video style="position:fixed;inset:0;width:100%;height:100%;visibility:hidden"></video>
+                <h1 id=text>An article</h1><p>Its player is closed.</p>
+                """))
+        // A dark scheme named only for a screen this isn't, and `only dark` overridden later.
+        case "/dark-scheme-inactive":
+            return .html(page(style: """
+                body{margin:0;background:#111;color:#eee}
+                @media (min-width: 90000px){:root{color-scheme:only dark}}
+                :root{color-scheme:only dark} :root{color-scheme:light dark}
+                """, body: "<p id=text>not only dark here</p>"))
+        // Inline styles on a button the site made blue, in both orders.
+        case "/dark-inline-buttons":
+            return .html(darkPage("""
+                <p id=text>Buttons</p>
+                <a id=first style="color:white;background:#2973ff;display:block;padding:8px">Color first</a>
+                <a id=last style="background:#2973ff;display:block;padding:8px;color:white">Color last</a>
+                <div id=low style="color:#444;background:#1a1a1a;padding:8px">Low contrast, color first</div>
+                """))
+        // A single-page app: an article, then a player over the whole screen, then the article.
+        case "/dark-spa":
+            return .html(darkPage("""
+                <h1 id=text>An article</h1><p>Words.</p>
+                <script>
+                window.showPlayer = () => { const c = document.createElement('canvas'); c.id = 'player';
+                  c.style.cssText = 'position:fixed;inset:0;width:100%;height:100%'; document.body.append(c);
+                  history.pushState({}, '', '/dark-spa?watch'); };
+                window.showArticle = () => { document.getElementById('player').remove(); history.pushState({}, '', '/dark-spa?read'); };
+                </script>
+                """))
         case "/dark-dynamic":
             return .html(darkPage("<p id=text>Dynamic</p><style>.card{background:#1c1c1e;color:#f5f5f7;padding:8px}</style>"))
         case "/dark-frames":
@@ -1099,13 +1131,14 @@ struct DarkPagesTests {
         func css(_ property: String, _ selector: String) async throws -> String {
             try await style(property, of: selector, in: tab, harness: harness)
         }
-        // Dark surfaces turn light, in their order: the page lightest, the card and the raised
-        // surface a step under it; light text turns dark; greys keep their order.
+        // Dark surfaces turn light and keep their order: the page a soft paper, the card and the
+        // raised surface whiter on it, as the site raised them; light text turns dark.
         let page = try await lum("backgroundColor", "body")
         let card = try await lum("backgroundColor", "#card")
         let raised = try await lum("backgroundColor", "#raised")
-        #expect(page > 0.85 && card > 0.8 && raised > 0.6, "page \(page), card \(card), raised \(raised)")
-        #expect(page >= card && card > raised, "darker surfaces stay the darker ones: \(page), \(card), \(raised)")
+        #expect(page > 0.85 && card > 0.85 && raised > 0.85, "page \(page), card \(card), raised \(raised)")
+        #expect(card > page && raised > card, "a raised surface stays the lighter one: \(page), \(card), \(raised)")
+        #expect(try await lum("backgroundColor", "header") < page, "and a sunk one the darker")
         #expect(try await lum("backgroundColor", "header") > 0.85)
         #expect(try await lum("backgroundColor", "#code") > 0.85)
         #expect(try await lum("backgroundColor", "#inline") > 0.85, "an inline style")
@@ -1121,8 +1154,9 @@ struct DarkPagesTests {
         #expect(try await css("color", "#lightcard") == "rgb(34, 34, 34)")
         #expect(try await css("backgroundColor", "#brand") == "rgb(41, 115, 255)")
         #expect(try await css("color", "#brand") == "rgb(255, 255, 255)")
-        // Shadows, a scrim over a picture and a see-through dimmer keep their dark.
-        #expect(try await css("boxShadow", "#card").contains("rgba(0, 0, 0, 0.5)"))
+        // A shadow stays dark, only softer; a scrim over a picture and a see-through dimmer keep
+        // their dark.
+        #expect(try await css("boxShadow", "#card").contains("rgba(0, 0, 0, 0.15)"))
         #expect(try await css("backgroundImage", "#scrim").contains("rgba(0, 0, 0, 0.6)"))
         #expect(try await css("backgroundColor", "#dim") == "rgba(0, 0, 0, 0.5)")
         // Pictures, video, canvases, background pictures and emoji are never touched: no filter,
@@ -1181,6 +1215,47 @@ struct DarkPagesTests {
         #expect(try await style("filter", of: "html", in: tab, harness: harness) == "none")
         #expect(try await harness.evaluate("matchMedia('(prefers-color-scheme: light)').matches", in: tab) as? Bool == true,
                 "a site with both designs is asked for its light one")
+    }
+
+    /// Still lightened: a player that takes its place but shows nothing, a dark scheme named
+    /// only in a rule that doesn't apply, and buttons with inline styles in either order (the
+    /// site's blue and its white label stay; the rest of the inline style is converted).
+    @Test func lightStillConvertsThesePages() async throws {
+        let harness = try await makeHarness(style: .light, darkPages: InMemoryPageAppearanceStore(defaultAppearance: .light))
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        for path in ["/dark-hidden-player", "/dark-scheme-inactive", "/dark-inline-buttons"] {
+            try await harness.load(path, in: tab)
+            try await waitUntil("lightened \(path)") { tab.darkPages == .converted }
+            #expect(try await luminance("backgroundColor", of: "body", in: tab, harness: harness) > 0.85, "\(path)")
+            #expect(try await luminance("color", of: "#text", in: tab, harness: harness) < 0.05, "\(path)")
+        }
+        try await settle(tab, harness: harness)
+        for id in ["#first", "#last"] {
+            #expect(try await style("backgroundColor", of: id, in: tab, harness: harness) == "rgb(41, 115, 255)", "\(id)")
+            #expect(try await style("color", of: id, in: tab, harness: harness) == "rgb(255, 255, 255)", "\(id)")
+        }
+        // The rest of an inline style whose color comes first is converted with it.
+        #expect(try await luminance("backgroundColor", of: "#low", in: tab, harness: harness) > 0.8)
+        for row in try await audit(tab, harness: harness) { #expect(row.ratio >= 4.5, "\(row.id): \(row.ratio)") }
+    }
+
+    /// A single-page app under Light: its article is lightened, the player it routes to is left
+    /// as made, and the article is lightened again, with no reload.
+    @Test func aLightenedPageFollowsWhatASinglePageAppShows() async throws {
+        let harness = try await makeHarness(style: .light, darkPages: InMemoryPageAppearanceStore(defaultAppearance: .light))
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/dark-spa", in: tab)
+        try await waitUntil("article lightened") { tab.darkPages == .converted }
+        _ = try await harness.evaluate("showPlayer(); 1", in: tab)
+        try await waitUntil("player as made") { tab.darkPages == .native }
+        #expect(try await style("backgroundColor", of: "body", in: tab, harness: harness) == "rgb(17, 17, 17)")
+        _ = try await harness.evaluate("showArticle(); 1", in: tab)
+        try await waitUntil("article lightened again") { tab.darkPages == .converted }
+        #expect(try await luminance("backgroundColor", of: "body", in: tab, harness: harness) > 0.85)
     }
 
     @Test func aDarkSchemeWithNoColorsIsLightened() async throws {

@@ -105,11 +105,11 @@ enum DarkPages {
     /// The message handler the script reports its state to (`DarkPagesState` raw values).
     static let handlerName = "plainDarkPages"
 
-    /// The area past a converted page's edges: white as Dark turns it
+    /// The area past a converted page's edges when the page doesn't say its own: white as Dark turns it
     /// (`FixedChoices.darkPagesBackgroundLightness`, about #181818) and black as Light turns it
-    /// (`FixedChoices.lightPagesBackgroundLightness`, about #F6F6F6), so overscroll matches the page.
+    /// (`FixedChoices.lightPagesBackgroundLightness`, about #F0F0F0), so overscroll matches the page.
     static func overscrollColor(toward theme: PageAppearance) -> UIColor {
-        theme == .light ? UIColor(white: 246 / 255, alpha: 1) : UIColor(white: 24 / 255, alpha: 1)
+        theme == .light ? UIColor(white: 240 / 255, alpha: 1) : UIColor(white: 24 / 255, alpha: 1)
     }
 
     /// The script for one kind of tab, with the default and the sites' own page appearances.

@@ -17,6 +17,12 @@ public enum BrowserCommands {
     /// Settings in the app menu.
     public static func build(_ builder: any UIMenuBuilder) {
         guard builder.system == .main else { return }
+        // The system's own New Window, text size and Settings items take the keys Plain's
+        // commands use (⌘N, ⌘+ ⌘−, ⌘,): Plain's commands replace them, so a key means one thing.
+        // New Window here asks for Plain's window activity; Zoom is the page's text size.
+        builder.remove(menu: .newScene)
+        builder.remove(menu: .textSize)
+        builder.remove(menu: .preferences)
         builder.insertChild(UIMenu(options: .displayInline, children: [
             command("New Tab", "t", .command, #selector(BrowserViewController.commandNewTab)),
             command("New Private Tab", "n", [.command, .shift], #selector(BrowserViewController.commandNewPrivateTab)),
@@ -46,9 +52,17 @@ public enum BrowserCommands {
         if !placed {
             builder.insertChild(UIMenu(options: .displayInline, children: tabCommands), atEndOfMenu: .file)
         }
-        builder.insertChild(UIMenu(options: .displayInline, children: [
-            command("Find on Page…", "f", .command, #selector(BrowserViewController.commandFind)),
-        ]), atEndOfMenu: .edit)
+        // Find on Page takes the system's Find menu (⌘F); WebKit's find bar handles Find Next and
+        // Previous itself while it is open.
+        let find = command("Find on Page…", "f", .command, #selector(BrowserViewController.commandFind))
+        var foundFind = false
+        builder.replaceChildren(ofMenu: .find) { _ in
+            foundFind = true
+            return [find]
+        }
+        if !foundFind {
+            builder.insertChild(UIMenu(options: .displayInline, children: [find]), atEndOfMenu: .edit)
+        }
         builder.insertChild(UIMenu(options: .displayInline, children: [
             command("Reload Page", "r", .command, #selector(BrowserViewController.commandReload)),
             command("Show Reader", "r", [.command, .shift], #selector(BrowserViewController.commandToggleReader)),

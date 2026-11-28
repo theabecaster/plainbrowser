@@ -3355,3 +3355,52 @@ the selected icon properly."
   now guarded by a test.
 - **Perf:** no new framework is loaded; a configuration flag and an Info.plist key. Launch and
   memory budgets are untouched by construction.
+
+## iPad: the Duo's inner screen (2026-11-27)
+
+Owner: "Make sure our app supports and works on the iPad the same as the Duo internal screen. It
+should be an iPad app too."
+
+- **Universal app.** `TARGETED_DEVICE_FAMILY` "1,2"; every iPad orientation
+  (`UISupportedInterfaceOrientations~ipad`); no `UIRequiresFullScreen`, so Plain takes part in
+  Split View, Slide Over, Stage Manager and freely resizable windows; several windows were already
+  on for the Duo (`UIApplicationSupportsMultipleScenes`). `UIApplicationSupportsIndirectInputEvents`
+  makes a trackpad's pointer and scroll UIKit's own events. actool makes the iPad icons from the
+  Icon Composer documents (`CFBundleIcons~ipad`, `AppIcon76x76`, the three alternate icons).
+- **No new layout code.** The inner screen's layout was already decided from the window's size
+  classes and bounds (`DuoLayout`, `TopChromeGeometry`, `StatusCorner`), never the device, so an
+  iPad window regular in both size classes gets the top bar, the strip or rail, the side pane
+  and split panes, and a compact window (Slide Over, a Split View third, a small Stage Manager
+  window, a half on the smaller iPads) gets the phone's bottom pill and button bar. A resize or a
+  rotation crosses between them as a fold does on the Duo: same tabs, same scroll positions, the
+  split's second pane kept and shown again when the window is wide enough.
+- **Status bar:** the iPad's spans the width (`StatusCorner` finds no corner; the occlusion region
+  is the full-width 32 pt bar), so the row sits under it, 2 pt down, as on a phone. In a window
+  with window controls the corner-adaptive guide reports them as a leading corner, and the row
+  keeps clear of them exactly as it does of the Duo's status items.
+- **Sheets:** Settings, History, Archive, Downloads, the favorites editor and the summary are form
+  sheets: a page sheet in compact width (unchanged on phones), a centered card in a regular window
+  (the Duo's inner screen too), never a phone sheet stretched across 1376 pt. The page sheet was
+  already a popover under More there.
+- **Pointer:** the system's hover effects (`UIView.hoverStyle`, `DesignSystem.Pointer`) on the bar's
+  buttons, the pill, the strip's and sidebar's tabs and their close and new-tab buttons, the
+  gallery's cards (lift) and bar, the suggestion rows, the favorites (lift) and the page sheet.
+  Right-click opens the context menus a long press opens (UIKit does that for every
+  `UIContextMenuInteraction`).
+- **Keyboard and menu bar:** `BrowserCommands` adds the main actions to the system's menus
+  (File, Edit, View, a History menu, Window, Settings in the app menu) with Safari's shortcuts.
+  Each command asks the browser (`canPerformAction`, from ControlRules) and is greyed where its
+  menu item would be hidden or dimmed. A command sent while nothing in the window is first
+  responder reaches the app delegate, which hands it to the key window's browser. Key commands
+  another lane adds should move into `BrowserCommands`, so a shortcut has one definition.
+- **Drag and drop:** a tab dragged from the strip or the sidebar carries its page's link (another
+  app, another window, which opens it in a new tab) and the window activity, so the iPad's screen
+  edge opens it in a new window; a private tab carries nothing out of the app. Links dropped on
+  the strip or the sidebar open in new tabs. The gallery's drag stays inside the app (reorder).
+  Links dragged out of a page are WebKit's own (on by default on iPad).
+- **New Window stays where both size classes are regular** (`Windows.canOpenNew`): a compact iPad
+  window has the phone's layout and its menus, as on the Duo's outer screen.
+- **Testing:** the matrix's iPad rows (docs/device-matrix.md). `devicectl device appResize`
+  refuses iPad simulators and SpringBoard's windowing defaults do nothing through `simctl spawn`,
+  so the window rows drag the system's resize grabber from the UI test and the app holds the size
+  with `-PlainWindowSize` (Debug, `UIWindowScene.sizeRestrictions`).

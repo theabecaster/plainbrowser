@@ -1,0 +1,37 @@
+#if canImport(UIKit)
+import UIKit
+
+/// Dragging a tab out of the strip or the sidebar, and dropping links on them (iPad, and the Duo's
+/// inner screen: docs/decisions.md, "iPad: the Duo's inner screen"). Within its own list a drag
+/// moves the tab, as before. Out of the list it carries the page's link, so another app takes it as
+/// a link, another of Plain's windows opens it in a new tab, and the screen's edge opens it in a new
+/// window. A private tab's page never leaves the app: its drag carries only the move.
+enum TabDrag {
+    static func item(id: UUID, tab: TabGalleryItem?, newWindow: NSUserActivity?) -> UIDragItem {
+        let provider = NSItemProvider()
+        if let tab, !tab.isPrivate, let url = tab.url {
+            provider.registerObject(url as NSURL, visibility: .all)
+            provider.suggestedName = tab.displayTitle
+            if let newWindow { provider.registerObject(newWindow, visibility: .all) }
+        }
+        let item = UIDragItem(itemProvider: provider)
+        item.localObject = id
+        return item
+    }
+
+    /// A drop this list takes as links: from another app, or a tab of another of Plain's windows.
+    static func isLinkDrop(_ session: any UIDropSession, ownTab: (UUID) -> Bool) -> Bool {
+        if let id = session.localDragSession?.items.first?.localObject as? UUID, ownTab(id) { return false }
+        return session.canLoadObjects(ofClass: NSURL.self)
+    }
+
+    /// Loads the dropped links (web pages only) and hands them over on the main actor.
+    static func loadLinks(_ session: any UIDropSession, then open: @escaping @MainActor ([URL]) -> Void) {
+        _ = session.loadObjects(ofClass: NSURL.self) { objects in
+            let urls = objects.compactMap { $0 as? URL }.filter { ["http", "https"].contains($0.scheme?.lowercased()) }
+            guard !urls.isEmpty else { return }
+            Task { @MainActor in open(urls) }
+        }
+    }
+}
+#endif

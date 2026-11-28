@@ -369,17 +369,18 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         _ collectionView: UICollectionView, itemsForBeginning session: any UIDragSession, at indexPath: IndexPath
     ) -> [UIDragItem] {
         guard let id = diffable.itemIdentifier(for: indexPath) else { return [] }
-        let item = UIDragItem(itemProvider: NSItemProvider())
-        item.localObject = id
         dragDestination = nil
         Haptic.selection.prepare()
-        return [item]
+        return [TabDrag.item(id: id, tab: items[id], newWindow: dataSource.newWindowActivity(for: id))]
     }
 
     public func collectionView(
         _ collectionView: UICollectionView, dropSessionDidUpdate session: any UIDropSession,
         withDestinationIndexPath destinationIndexPath: IndexPath?
     ) -> UICollectionViewDropProposal {
+        if TabDrag.isLinkDrop(session, ownTab: { [diffable] in diffable?.indexPath(for: $0) != nil }) {
+            return UICollectionViewDropProposal(operation: .copy, intent: .unspecified)
+        }
         guard let id = session.localDragSession?.items.first?.localObject as? UUID,
               let source = diffable.snapshot().sectionIdentifier(containingItem: id),
               let destination = destinationIndexPath, destination.section == source
@@ -396,7 +397,11 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     private var dragDestination: IndexPath?
 
     /// The diffable data source performs local moves itself (`reorderingHandlers`).
-    public func collectionView(_ collectionView: UICollectionView, performDropWith coordinator: any UICollectionViewDropCoordinator) {}
+    /// Links from another app or window open in new tabs.
+    public func collectionView(_ collectionView: UICollectionView, performDropWith coordinator: any UICollectionViewDropCoordinator) {
+        guard TabDrag.isLinkDrop(coordinator.session, ownTab: { [diffable] in diffable?.indexPath(for: $0) != nil }) else { return }
+        TabDrag.loadLinks(coordinator.session) { [weak self] urls in self?.dataSource.openDropped(urls) }
+    }
 }
 
 /// The strip's view: 34 pt high, it takes touches 5 pt above and below too, so each tab and New
@@ -451,7 +456,9 @@ final class TabStripCell: UICollectionViewCell {
         closeButton.tintColor = Palette.textSecondary
         closeButton.accessibilityLabel = "Close Tab"
         closeButton.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .primaryActionTriggered)
+        Pointer.highlight(closeButton, .circle)
         contentView.addSubview(closeButton)
+        Pointer.highlight(self, .rounded(Radius.large))
         isAccessibilityElement = true
         accessibilityIdentifier = "stripTab"
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (cell: TabStripCell, _) in cell.resolveBorder() }

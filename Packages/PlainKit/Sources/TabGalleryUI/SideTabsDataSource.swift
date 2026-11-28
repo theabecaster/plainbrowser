@@ -31,5 +31,15 @@ public protocol SideTabsDataSource: AnyObject {
     func moveTab(_ id: UUID, to index: Int)
     func newTab(private isPrivate: Bool)
     func openInOtherPane(_ id: UUID)
+    /// The window a tab dragged out of the list asks for where it lands outside a window (an
+    /// iPad's screen edge): a new window showing its page. Nil: the drag carries only the link.
+    func newWindowActivity(for id: UUID) -> NSUserActivity?
+    /// Links dropped on the list from another app or another window: each opens in a new tab here.
+    func openDropped(_ urls: [URL])
+}
+
+public extension SideTabsDataSource {
+    func newWindowActivity(for id: UUID) -> NSUserActivity? { nil }
+    func openDropped(_ urls: [URL]) {}
 }
 #endif

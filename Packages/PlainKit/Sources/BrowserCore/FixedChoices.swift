@@ -688,6 +688,10 @@ public enum FixedChoices {
     /// region ending at 82. Used where the corner is read and where the lanes skip its regions,
     /// so both agree.
     public static let statusZoneRounding: Double = 2
+    /// The most the page's top may move down to clear an iPad window's controls in the phone's
+    /// layout (`BrowserViewController.updateWindowControlsInset`): the controls are a 44 pt row
+    /// at most, so anything past this is a reading gone wrong, not a corner to clear.
+    public static let windowControlsInsetLimit: Double = 60
     /// Between the top bar's end (Tabs, Share and More) and the status items' left edge (the
     /// clock) on the Duo's inner screen: the glass sits snug beside them without touching, at the
     /// bar's own spacing (its capsules sit 6 pt from the address). Was 12 on top of a 64 pt

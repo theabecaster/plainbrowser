@@ -597,6 +597,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     override public func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         placeVerticalBarBacking()
+        updateWindowControlsInset()
         let next = ChromeGeometry(
             viewHeight: view.bounds.height, safeBottom: view.safeAreaInsets.bottom,
             hasButtonBar: !usesVerticalBar && !usesSingleRow

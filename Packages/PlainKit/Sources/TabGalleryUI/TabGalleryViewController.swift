@@ -324,6 +324,11 @@ public final class TabGalleryViewController: UIViewController {
 
         func place(_ id: UUID) {
             guard !shown.contains(id), let index = slots[id] else { return }
+            // A card a transition holds above its page is placed by the transition until it is back.
+            if heldCards[id] != nil {
+                shown.insert(id)
+                return
+            }
             let slot = CGFloat(index) + motion.slotOffset(id)
             let placement = metrics.placement(slot: slot, offset: offset)
             let appear = motion.appearance(id)
@@ -333,10 +338,7 @@ public final class TabGalleryViewController: UIViewController {
             if metrics.style == .cascade, !CascadeCurve.visibleRange.contains(placement.r) { return }
             shown.insert(id)
             let card = cards[id] ?? dequeueCard(for: id)
-            // Cards above the one a transition zooms stand aside while its page is large (and
-            // slide back in as it lands); which cards show is decided from their resting places.
-            let push = transitionPush.flatMap { index > $0.slot ? $0.distance : nil } ?? 0
-            let center = CGPoint(x: (placement.center.x + contentX + push).rounded(toScale: 3), y: placement.center.y)
+            let center = CGPoint(x: (placement.center.x + contentX).rounded(toScale: 3), y: placement.center.y)
             if card.center != center { card.center = center }
             let transform = scale == 1 ? CGAffineTransform.identity : CGAffineTransform(scaleX: scale, y: scale)
             if card.transform != transform { card.transform = transform }
@@ -373,7 +375,7 @@ public final class TabGalleryViewController: UIViewController {
             motion.forEachMovingCard { id, _ in place(id) }
             if let reorder { place(reorder.id) }
         }
-        for (id, card) in cards where !shown.contains(id) && !card.isSwiping {
+        for (id, card) in cards where !shown.contains(id) && !card.isSwiping && heldCards[id] == nil {
             recycle(card, id: id)
         }
         for (_, leaving) in departing {
@@ -922,56 +924,44 @@ public final class TabGalleryViewController: UIViewController {
     /// The views a transition zooms and fades: the cards, then the floating controls.
     var transitionContent: [UIView] { [scrollView, bottomBar, toast, profileButton] }
 
-    /// The view the moving page rides in during a zoom: the cards' own scroll view, so the page
-    /// sorts with the cards by `zPosition` from the first frame to the last
-    /// (docs/research/switcher-open-motion.md).
+    /// The cards' scroll view: the stack a transition zooms.
     var transitionHost: UIView { scrollView }
 
-    /// Where the moving page sorts among the cards: just above its own card in the cascade, so
-    /// later tabs stay on top of it the whole way, as they lie at rest; above every card in the
-    /// grid, where cards never overlap at rest.
-    /// Whether a transition's page rides among the cards (the cascade, where they overlap).
+    /// Whether the cards overlap (the cascade), so a transition holds the later ones above its page.
     var transitionStacksCards: Bool { metrics.style == .cascade }
 
-    func transitionStandInZ(for id: UUID) -> CGFloat {
-        guard metrics.style == .cascade, let card = cards[id] else { return 20_000 }
-        return card.layer.zPosition + 0.5
-    }
-
-    /// Cards later than `slot` stand this far to the right (scroll view points) while a transition
-    /// runs: none of them may cover the page at full size, so they slide in over it as it lands.
-    private(set) var transitionPush: (slot: Int, distance: CGFloat)?
-
-    /// How far the cards above `id`'s must stand aside for none to reach left of `rightEdge`
-    /// (the page's right edge at full size, in scroll view points). Zero in the grid.
-    func transitionPushDistance(for id: UUID, rightEdge: CGFloat) -> CGFloat {
-        guard metrics.style == .cascade, let slot = slots[id] else { return 0 }
-        var left = CGFloat.infinity
-        for (cardID, card) in cards where (slots[cardID] ?? slot) > slot && !card.isHidden {
-            left = min(left, card.frame.minX)
-        }
-        guard left.isFinite else { return 0 }
-        // Clear of the page by part of a card (FixedChoices.switcherStandAsideClearance).
-        return max(0, rightEdge - left + metrics.cardWidth * FixedChoices.switcherStandAsideClearance)
-    }
-
-    /// Sets the stand-aside distance (inside a transition's animation block, so it springs with
-    /// the zoom).
-    /// The cards hold still under the page meanwhile: no scroll, by finger or VoiceOver, so the
+    /// Cards a transition holds above its moving page, out of the scroll view for the run.
+    private var heldCards: [UUID: TabCardView] = [:]
+    /// A transition is running: the cards hold still (no scroll, by finger or VoiceOver), so the
     /// card the page lands on stays where the run measured it.
-    func setTransitionPush(_ distance: CGFloat, above id: UUID) {
-        guard let slot = slots[id] else { return }
-        transitionPush = (slot, distance)
-        if scrollView.isScrollEnabled { scrollView.isScrollEnabled = false }
-        layoutCards()
+    private var isTransitionLocked = false
+
+    func setTransitionLock(_ locked: Bool) {
+        isTransitionLocked = locked
+        if scrollView.isScrollEnabled == locked { scrollView.isScrollEnabled = !locked }
     }
 
-    /// The transition is over: every card back at its resting place, with nothing left in flight.
-    func endTransitionPush() {
-        guard let push = transitionPush else { return }
-        transitionPush = nil
-        scrollView.isScrollEnabled = true
-        for (id, card) in cards where (slots[id] ?? push.slot) > push.slot { card.layer.removeAllAnimations() }
+    /// Moves the cards later than `id`'s (on top of it in the cascade) into `clip`, a view over
+    /// the moving page with the same frame as the cards' clip, at the same place on screen.
+    /// - Returns: the cards moved; their centers are in `clip`'s coordinates.
+    func holdLaterCards(above id: UUID, in clip: UIView) -> [UIView] {
+        guard metrics.style == .cascade, let slot = slots[id], let parent = scrollView.superview else { return [] }
+        var moved: [UIView] = []
+        for (cardID, card) in cards where (slots[cardID] ?? slot) > slot && !card.isHidden {
+            let center = scrollView.convert(card.center, to: parent)
+            clip.addSubview(card)
+            card.center = center
+            heldCards[cardID] = card
+            moved.append(card)
+        }
+        return moved
+    }
+
+    /// The held cards go back among the others, where they rest.
+    func returnHeldCards() {
+        guard !heldCards.isEmpty else { return }
+        for card in heldCards.values { scrollView.addSubview(card) }
+        heldCards = [:]
         layoutCards()
     }
 
@@ -1035,7 +1025,7 @@ public final class TabGalleryViewController: UIViewController {
 
     /// A three-finger swipe moves a screenful of cards.
     func accessibilityScroll(forward: Bool) -> Bool {
-        guard !order.isEmpty, transitionPush == nil else { return false }
+        guard !order.isEmpty, !isTransitionLocked else { return false }
         let perScreen = metrics.style == .cascade ? 2 : metrics.cardsPerPage
         let current = focusedSlot()
         let next = min(max(current + (forward ? perScreen : -perScreen), 0), slotCount - 1)
@@ -1236,8 +1226,7 @@ final class GalleryScrollView: UIScrollView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard isUserInteractionEnabled, !isHidden, alpha > 0.01, self.point(inside: point, with: event) else { return nil }
         var best: (z: CGFloat, view: UIView)?
-        // The page a transition moves rides among the cards and takes a tap where it is on top.
-        for card in subviews where (card is TabCardView || card is GalleryStandInView) && !card.isHidden && card.isUserInteractionEnabled {
+        for card in subviews where card is TabCardView && !card.isHidden && card.isUserInteractionEnabled {
             let local = card.convert(point, from: self)
             guard let hit = card.hitTest(local, with: event) else { continue }
             if best == nil || card.layer.zPosition > best!.z { best = (card.layer.zPosition, hit) }

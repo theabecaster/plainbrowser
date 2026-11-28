@@ -131,24 +131,22 @@ final class TabGalleryViewTests: XCTestCase {
         XCTAssertEqual(transition.destination, .gallery)
         let card = gallery.cards[id]
         XCTAssertNotNil(card, "the card was brought into focus")
-        // The card stays under the moving page, which rides among the cards just above it: the
-        // later card (on top at rest) stays on top, standing aside past the page's right edge.
+        // The card stays under the moving page; the later card (on top of it at rest) is held
+        // above the page for the run, waiting past the full-size page's right edge.
         XCTAssertEqual(card?.thumbnailContainer.alpha, 1)
         let standIn = page.superview!
-        XCTAssertTrue(standIn.superview === gallery.scrollView)
-        XCTAssertEqual(standIn.layer.zPosition, card!.layer.zPosition + 0.5)
+        XCTAssertTrue(standIn.superview === gallery.view)
         let later = gallery.cards[data.tabs[7].id]!
-        XCTAssertGreaterThan(later.layer.zPosition, standIn.layer.zPosition)
+        let heldIn = later.superview!
+        XCTAssertFalse(heldIn === gallery.scrollView)
+        XCTAssertGreaterThan(gallery.view.subviews.firstIndex(of: heldIn)!, gallery.view.subviews.firstIndex(of: standIn)!)
         XCTAssertGreaterThanOrEqual(later.convert(later.bounds, to: gallery.view).minX, gallery.view.bounds.maxX)
-        let laterRest = gallery.metrics.placement(slot: 7, offset: gallery.scrollView.contentOffset.x).center.x
-        XCTAssertGreaterThan(later.center.x - gallery.scrollView.contentOffset.x, laterRest + 1)
-        // On screen the page is its card zoomed: the live page's width, pinned to its top (the
-        // strip the thumbnail leaves out shows the live page under the gallery).
+        // On screen the page is exactly where the live page was.
         let shown = standIn.convert(standIn.bounds, to: gallery.view)
-        XCTAssertEqual(shown.minX, 0, accuracy: 1)
-        XCTAssertEqual(shown.minY, 0, accuracy: 1)
-        XCTAssertEqual(shown.width, gallery.view.bounds.width, accuracy: 1)
-        XCTAssertEqual(shown.height, gallery.thumbnailFrame(for: id, in: gallery.view)!.height, accuracy: 1)
+        XCTAssertEqual(shown.minX, 0, accuracy: 0.5)
+        XCTAssertEqual(shown.minY, 0, accuracy: 0.5)
+        XCTAssertEqual(shown.width, gallery.view.bounds.width, accuracy: 0.5)
+        XCTAssertEqual(shown.height, gallery.view.bounds.height, accuracy: 0.5)
         // The cards hold still under the page: no scroll while it runs.
         XCTAssertFalse(gallery.scrollView.isScrollEnabled)
         // At the page end the gallery is zoomed so that the card covers the page.
@@ -167,7 +165,8 @@ final class TabGalleryViewTests: XCTestCase {
         XCTAssertEqual(rest.midX, gallery.metrics.focusPoint.x, accuracy: 1)
         XCTAssertNil(page.superview?.superview, "the moving snapshot is gone")
         XCTAssertTrue(gallery.scrollView.isScrollEnabled)
-        // Every later card is back at its resting place.
+        // Every later card is back among the others, at its resting place.
+        XCTAssertTrue(gallery.cards[data.tabs[7].id]!.superview === gallery.scrollView)
         XCTAssertEqual(
             gallery.cards[data.tabs[7].id]!.center.x - gallery.scrollView.contentOffset.x,
             gallery.metrics.placement(slot: 7, offset: gallery.scrollView.contentOffset.x).center.x, accuracy: 0.5

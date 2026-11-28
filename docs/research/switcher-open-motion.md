@@ -58,32 +58,41 @@ fades with the title row, which is hidden while the cards are zoomed).
 
 ## The fix
 
-- **One stacking order, from the first frame to the last.** The moving page rides in the gallery's
-  scroll view, with a `zPosition` just above its own card (`transitionStandInZ`). Its frame there is
-  its card's rectangle for the whole run, so it moves on the stack's one spring, exactly over its
-  card. Zoomed to the page's width, the card is the page less the strip its thumbnail leaves out;
-  that strip (at the page's bottom edge, under the fading bar) is the live page under the gallery,
-  the same pixels. A first version animated the page's height in the zoomed stack's units instead:
-  its edge then moved as the product of two springs and came to rest about two 120 Hz frames later
-  (`gallery.show` and `gallery.openTab` 16 to 18 ms slower on the simulator).
-- **Later cards stand aside.** At full size no card may cover the page, so the cards later than the
-  page's card are pushed right (`transitionPush`) until they clear the page's right edge by a third
-  of a card. The push springs with the zoom: on open they slide in over the shrinking page and come
-  to rest on top of it, as they lie; on close they part and slide off as the page grows. Which cards
-  show, and the title masks and close buttons, come from the resting places, so nothing toggles.
+- **One stacking order, from the first frame to the last.** The moving page still moves over the
+  gallery in screen points, exactly as before (same frames, same spring, so `gallery.show` and
+  `gallery.openTab` measure the same). In the cascade, the cards later than the page's card (on top
+  of it at rest) are held above the page for the run: they leave the scroll view for a clip view
+  over the page (the same frame and clipping as the gallery's cards), at the same place on screen,
+  and go back at the end, again at the same place.
+- **Later cards stand aside.** At full size no card may cover the page, so a held card waits
+  beside the zoomed stack, past the page's right edge by a third of a card
+  (`FixedChoices.switcherStandAsideClearance`), and moves to where it rests on the zoom's spring,
+  in screen points: on open it slides in over the shrinking page and comes to rest on top of it, as
+  it lies; on close it slides off as the page grows. The title masks and close buttons keep their
+  resting state, so nothing toggles.
 - **The card stays.** Its preview, shadow and edge stay under the moving page the whole run; the
   shadow fades in with the zoom and the page draws the card's edge over the last stretch.
 - **The close's top strip** takes the thumbnail's top row, stretched (`cardPicture`), so the strip
-  shows the page's own color, and the stand-in keeps the page's appearance inside the always-dark
+  shows the page's own color, and the page keeps the page's appearance over the always-dark
   gallery.
-- **Nothing left in flight.** Ending a run removes the springs on the page, the stack and the
-  pushed cards before putting them back.
-- Reduce Motion is unchanged: the page crossfades in place over everything. No haptic on open.
+- **The cards hold still** while a run is under way (no scroll by finger or VoiceOver), and
+  **nothing is left in flight**: ending a run stops the springs on the page, the stack, the held
+  cards and the card's shadow before putting them back.
+- Reduce Motion is unchanged: the page crossfades in place over everything. The grid's cards never
+  overlap, so nothing is held there. No haptic on open.
 
-Cost: one `layoutCards()` per run step (start, end, each finger update of the bar swipe) for the
-few cards on screen, and a few layer values. No layout pass, no new views, transform and alpha only
-during the motion. The grid keeps the page in screen points over the cards (they never overlap),
-as before.
+Cost: per run step (start, end, each finger update of the bar swipe), a center and a scale for the
+one or two held cards, and a few layer values; moving those cards between views twice per run. No
+layout pass, transform and alpha only during the motion.
+
+**Rejected on the way.** The page first rode inside the zoomed scroll view, sorted by `zPosition`
+just above its card (the stack's stand-aside done by moving the later cards in `layoutCards`). The
+order was right, but the page's frame was then read through the stack's zoom transform: it followed
+the same spring at the same times, yet crossed the settle rule's half point one or two 120 Hz ticks
+later than the frame the old page read from position and bounds (an instrumented pair: identical
+samples, with the old page's top edge stalling 0.46 pt short on its last tick), so `gallery.show`
+measured about 16 ms more on the simulator. Holding the later cards above an unchanged page keeps
+the measurement as it was.
 
 ## After
 

@@ -7,7 +7,10 @@
 #                    `plain`). Shut down afterwards, and deleted when this run created it. Fails on a test failure, or when a metric is more than
 #                    simRegressionTolerance (perf/budgets.json) worse than the previous `sim` row.
 #                    Metrics marked deviceOnly (the hitch ratios: XCTHitchMetric reports nothing on a
-#                    simulator) read n/a.
+#                    simulator) read n/a. PLAIN_PERF_SIM_DEVICE=<device type> (for example
+#                    iPad-Pro-13-inch-M5-12GB) runs on that simulator instead (<prefix>-perf-ipad, the
+#                    iOS 27.2 runtime) and logs the row as `sim-ipad`, compared only with earlier
+#                    `sim-ipad` rows.
 #   --device         On the device from PLAIN_DEVICE or scripts/local.env (also:
 #                    PLAIN_PERF_TARGET=device). Fails on a test failure, when a metric reaches its
 #                    `fail` budget, or on the ratchet: a metric more than ratchet.tolerance (plus its
@@ -36,6 +39,13 @@ METRICS=(${(f)"$(jq -r '.metrics | keys_unsorted[]' $BUDGETS)"})
 SIM_NAME=${PLAIN_SIM_PREFIX:-plain}-perf-duo
 SIM_TYPE=com.apple.CoreSimulator.SimDeviceType.iPhone-Duo
 SIM_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4
+SIM_TARGET=sim
+if [[ -n ${PLAIN_PERF_SIM_DEVICE:-} ]]; then
+  SIM_NAME=${PLAIN_SIM_PREFIX:-plain}-perf-ipad
+  SIM_TYPE=com.apple.CoreSimulator.SimDeviceType.$PLAIN_PERF_SIM_DEVICE
+  SIM_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2
+  SIM_TARGET=sim-ipad
+fi
 
 budget() { jq -r --arg m $1 ".metrics[\$m].$2 // empty" $BUDGETS; }  # $1 metric, $2 field
 
@@ -161,14 +171,14 @@ cell() {  # $1 row, $2 metric: the row's value for the metric, or empty
   return 0
 }
 log_rows() {  # $1 target: that target's rows, oldest first
-  grep -E '^\| [0-9]{4}-' $LOG | awk -F'|' -v t=$1 '$4 ~ t' || true
+  grep -E '^\| [0-9]{4}-' $LOG | awk -F'|' -v t=$1 '$4 == " " t " "' || true
 }
 
 # Sim: the previous sim row. Device: the last `window` passing device rows (the result cell, the
 # row's last, starts with "pass").
 typeset -A previous best
 if [[ $MODE == sim ]]; then
-  last=$(log_rows sim | tail -1)
+  last=$(log_rows $SIM_TARGET | tail -1)
   [[ -n "$last" ]] && for m in $METRICS; do previous[$m]=$(cell "$last" $m); done
 else
   window=$(jq -r .ratchet.window $BUDGETS)
@@ -228,7 +238,7 @@ done
 
 verdict=pass
 (( ${#failures} == 0 )) || verdict=FAIL
-row="| $(date +%Y-%m-%d\ %H:%M) | $sha | $MODE |"
+row="| $(date +%Y-%m-%d\ %H:%M) | $sha | ${${MODE:#sim}:-$SIM_TARGET} |"
 for m in $METRICS; do row+=" ${value[$m]} |"; done
 echo "$row $verdict |" >> $LOG
 echo "logged to $LOG; results: $result"

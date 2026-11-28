@@ -142,11 +142,13 @@ final class TabGalleryViewTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(later.convert(later.bounds, to: gallery.view).minX, gallery.view.bounds.maxX)
         let laterRest = gallery.metrics.placement(slot: 7, offset: gallery.scrollView.contentOffset.x).center.x
         XCTAssertGreaterThan(later.center.x - gallery.scrollView.contentOffset.x, laterRest + 1)
-        // On screen the page is exactly where the live page was.
+        // On screen the page is its card zoomed: the live page's width, pinned to its top (the
+        // strip the thumbnail leaves out shows the live page under the gallery).
         let shown = standIn.convert(standIn.bounds, to: gallery.view)
         XCTAssertEqual(shown.minX, 0, accuracy: 1)
+        XCTAssertEqual(shown.minY, 0, accuracy: 1)
         XCTAssertEqual(shown.width, gallery.view.bounds.width, accuracy: 1)
-        XCTAssertEqual(shown.height, gallery.view.bounds.height, accuracy: 1)
+        XCTAssertEqual(shown.height, gallery.thumbnailFrame(for: id, in: gallery.view)!.height, accuracy: 1)
         // The cards hold still under the page: no scroll while it runs.
         XCTAssertFalse(gallery.scrollView.isScrollEnabled)
         // At the page end the gallery is zoomed so that the card covers the page.

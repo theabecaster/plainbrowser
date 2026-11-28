@@ -180,7 +180,7 @@ final class SideTabsViewTests: XCTestCase {
             return strip.collectionView.visibleCells.map(\.frame.width)
         }
         // No mode switch on the strip (owner, 2026-11-28): the tabs and their gaps only.
-        XCTAssertEqual(strip.preferredWidth, 378, "two tabs at 180 pt and their gaps")
+        XCTAssertEqual(strip.preferredWidth, 370, "two tabs at 180 pt, the gap between them and 2 pt at each end")
         strip.view.frame = CGRect(x: 12, y: 80, width: strip.preferredWidth, height: 34)
         strip.view.layoutIfNeeded()
         XCTAssertEqual(tabWidths().count, 2)
@@ -196,7 +196,7 @@ final class SideTabsViewTests: XCTestCase {
         data.regularTabs.append(TabGalleryItem(id: UUID(), title: "Third", url: URL(string: "https://third.example")))
         strip.reloadTabs()
         XCTAssertEqual(resized, 1)
-        XCTAssertEqual(strip.preferredWidth, 564)
+        XCTAssertEqual(strip.preferredWidth, 556)
         strip.view.layoutIfNeeded()
         XCTAssertEqual(tabWidths().count, 3)
         for width in tabWidths() { XCTAssertEqual(width, 180, accuracy: 1, "a grown strip leaves no empty glass") }
@@ -205,7 +205,7 @@ final class SideTabsViewTests: XCTestCase {
         strip.onPreferredWidthChange = nil
         strip.view.frame.size.width = 500
         strip.view.layoutIfNeeded()
-        let share = floor((500 - 6 - 18) / 3)
+        let share = floor((500 - 4 - 12) / 3)
         for width in tabWidths() { XCTAssertEqual(width, max(140, share), accuracy: 1) }
     }
 

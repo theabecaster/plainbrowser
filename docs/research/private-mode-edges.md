@@ -249,3 +249,16 @@ shared with a tested row.
 | Rules 1 and 3 too absolute (links from apps, system search, Reopen, Archive) | Yes | Rule 1 is about dismissals; rule 3 lists destinations; rows B6, B7. |
 | The way back needs a lifecycle; "every frame" not provable by settled shots | Yes | One presentation, used once; the private tab is shown before the fade; a video of the owner's steps is read frame by frame. |
 | A19 and D13 too weak | Partly | Side-pane private behaviour is unchanged and covered by `SidePaneTests`; this change touches neither the side pane nor window creation. Multi-window stays code-checked: XCUITest drives one scene. |
+
+## Codex design review (captures: phone, Duo outer, Duo inner strip, rail, sidebar, split; light and dark)
+
+No blocking finding: the mode reads at a glance in every frame without the switch, and the
+untouched closes land where the rules say. The sidebar and rail heads are balanced with no gap
+where the rows were; no "Private" header (agreed).
+
+| Finding | Taken? | What changed |
+|---|---|---|
+| The strip's trailing end was wider than its leading end (the gap after the last tab, and the room the switch had) | Yes | 2 pt at both ends, gaps between tabs only (`TabStripViewController`). |
+| The Duo outer screen's vertical bar stays light beside a private page | No, not here | The system's vertical bar and its panel are the inner-top lane's design; unchanged by this lane. Noted for that lane. |
+| "Private Not Secure — localhost" is a lot of words in the pill | No, not here | The pill's lead word order is decided (docs/decisions.md, `PillLead`); private comes first so the mode always wins. |
+| A selected strip tab truncates its title early | No, not here | The strip tab's width rules predate this lane (`FixedChoices.tabStripItemWidth`). |

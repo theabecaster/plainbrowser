@@ -44,7 +44,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     static var touchOutset: CGFloat { max(0, (touchHeight - CGFloat(FixedChoices.tabStripHeight)) / 2) }
     /// The gap between two tabs' plates: clear glass, so each plate reads as one tab.
     static let tabGap: CGFloat = Spacing.xs + Spacing.xxs
-    private static let sectionInset = UIEdgeInsets(top: 0, left: Spacing.xxs, bottom: 0, right: Spacing.xs)
+    /// The same at both ends: nothing follows the last tab since the mode switch left the strip.
+    private static let sectionInset = UIEdgeInsets(top: 0, left: Spacing.xxs, bottom: 0, right: Spacing.xxs)
     /// The mode the tabs shown belong to.
     private var showsPrivate = false
 
@@ -53,7 +54,9 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     /// lane, so the strip grows with its tabs. New Tab is the top bar's "+", not the strip's.
     public var preferredWidth: CGFloat {
         let inset = Self.sectionInset.left + Self.sectionInset.right
-        return inset + CGFloat(items.count) * (CGFloat(FixedChoices.tabStripRestingItemWidth) + Self.tabGap)
+        let count = CGFloat(items.count)
+        // Gaps between tabs only, none after the last.
+        return inset + count * CGFloat(FixedChoices.tabStripRestingItemWidth) + max(0, count - 1) * Self.tabGap
     }
 
     /// The number of tabs changed, so `preferredWidth` did: the host resizes the strip (inside
@@ -270,7 +273,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         // its bounds are still the old ones when the strip has just grown.
         let available = view.bounds.width - (Self.sectionInset.left + Self.sectionInset.right)
         guard available > 0 else { return }
-        let share = (available - CGFloat(count) * Self.tabGap) / CGFloat(count)
+        let share = (available - CGFloat(count - 1) * Self.tabGap) / CGFloat(count)
         let limits = FixedChoices.tabStripItemWidth
         let width = floor(min(max(share, CGFloat(limits.minimum)), CGFloat(limits.maximum)))
         let size = CGSize(width: width, height: Self.touchHeight)

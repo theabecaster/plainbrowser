@@ -45,6 +45,19 @@ final class IPadCaptureTests: XCTestCase {
     /// The pages the layout tests open at launch (`-PlainOpen`).
     private var pages: String { ["/a", "/b", "/long"].map { "http://" + server.address($0) }.joined(separator: ",") }
 
+    /// Runs first (by name): a new install's first scene comes up full screen and only the next
+    /// launch takes the window row's size (`-PlainWindowSize`), so this launch is spent on that.
+    func testCapture0WindowWarmUp() throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["PLAIN_MATRIX_WINDOW"] == nil, "only for the window rows")
+        IsolatedApplication.holdsMatrixWindow = false
+        defer { IsolatedApplication.holdsMatrixWindow = true }
+        let app = XCUIApplication.introSeen()
+        app.launch()
+        pause(4)
+        app.terminate()
+        pause(2)
+    }
+
     /// Start, page, address focus and typing, page sheet, tab switcher, settings, history.
     func testCaptureBrowsing() throws {
         try start()

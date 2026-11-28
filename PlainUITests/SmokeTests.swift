@@ -70,8 +70,12 @@ final class IsolatedApplication: XCUIApplication {
         applyMatrixRow()
         super.launch()
         checkIsolated()
-        holdMatrixWindow()
+        if Self.holdsMatrixWindow { holdMatrixWindow() }
     }
+
+    /// Off for the window rows' warm-up launch (`IPadCaptureTests.testCapture0WindowWarmUp`): a new
+    /// install's first scene comes up full screen whatever its size restrictions say.
+    static var holdsMatrixWindow = true
 
     /// A launch from a link (a widget or Spotlight result launching Plain cold): the same checks,
     /// before and after.

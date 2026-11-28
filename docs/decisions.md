@@ -3378,7 +3378,14 @@ should be an iPad app too."
 - **Status bar:** the iPad's spans the width (`StatusCorner` finds no corner; the occlusion region
   is the full-width 32 pt bar), so the row sits under it, 2 pt down, as on a phone. In a window
   with window controls the corner-adaptive guide reports them as a leading corner, and the row
-  keeps clear of them exactly as it does of the Duo's status items.
+  keeps clear of them exactly as it does of the Duo's status items: in a Split View half on the
+  13-inch iPad (684 pt, regular) Back sits right after the controls, on their row, with the strip
+  under it (captured). In the phone's layout (a compact window) nothing in the chrome is up there,
+  so the safe area's top grows to the corner-adaptive one's (`updateWindowControlsInset`,
+  `FixedChoices.windowControlsInsetLimit`): the page starts under the controls as it does under a
+  phone's status bar. Phones, the Duo and a full-screen iPad add nothing (the two tops agree).
+- **The intro** lays out in the vertical corner-adaptive safe area, so its page dots and Skip never
+  sit under a window's controls.
 - **Sheets:** Settings, History, Archive, Downloads, the favorites editor and the summary are form
   sheets: a page sheet in compact width (unchanged on phones), a centered card in a regular window
   (the Duo's inner screen too), never a phone sheet stretched across 1376 pt. The page sheet was

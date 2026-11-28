@@ -213,8 +213,12 @@ final class TabsTests: XCTestCase {
         let history = app.buttons["History"]
         XCTAssertTrue(history.waitForExistence(timeout: 3))
         history.tap()
+        // A sheet on a phone, the side pane beside the page in a regular window (Duo inner, iPad).
         let sheet = app.otherElements["historySheet"]
-        XCTAssertTrue(sheet.waitForExistence(timeout: 3) || app.navigationBars["History"].waitForExistence(timeout: 3))
+        XCTAssertTrue(
+            sheet.waitForExistence(timeout: 3) || app.navigationBars["History"].waitForExistence(timeout: 1)
+                || app.otherElements["sidePane"].waitForExistence(timeout: 2)
+        )
         XCTAssertTrue(app.staticTexts["Plain Test B"].waitForExistence(timeout: 3), "the regular tab's visit is in history")
         XCTAssertFalse(app.staticTexts["Plain Test A"].exists, "the private tab's visit must not be in history")
     }

@@ -510,3 +510,22 @@ Newest feature last.
 - **Private search sheet.** In light mode the focused field of a private tab sits on the warm
   paper sheet; a private tint for the sheet would carry the mode into that state (design review,
   private mode lane). The sheet is the search-bar lane's; do it with them.
+- **Private, Duo inner: the tab strip stays paper under the violet top bar;** a matching private
+  treatment would read as one context (design review round 2). The strip is the Duo top-bar
+  lane's.
+## iPad (2026-11-28)
+
+From the iPad design review (Codex, round 1), on iPad captures; each also applies to the Duo's
+inner screen, whose design the iPad inherits, so it belongs to the lane that owns the piece:
+- **Strip tabs truncate early on wide windows:** "Plain Long Read" reads "Plain Lo…" with most
+  of a 1376 pt strip empty. Tabs could grow to show useful titles (strip lane).
+- **A sparse gallery on a 13-inch screen:** two small cards top-left, far from the centered bar.
+  A centered, bounded grid with larger cards would read as intentional (gallery).
+- **The intro's vertical gaps on regular windows:** the picture, the headline and Next sit far
+  apart on an iPad; tighten the composition there, keep the compact one (intro).
+- **History in the side pane:** "Clear…" sits tight against the trailing edge beside Search
+  (side pane).
+- **The page sheet hides Forward until there is a page to go forward to** (ControlRules), which
+  the reviewer read as missing; the state rules decide it, not the iPad.
+- **Window rows' first launch:** a restored full-screen scene ignores `-PlainWindowSize` until
+  it relaunches (the UI test relaunches it, `IsolatedApplication.holdMatrixWindow`).

@@ -477,8 +477,8 @@ Columns: interaction | haptic | exact moment | strength | where (file, function)
 | Launch splash (Metal dive) | none (decisions.md line 2351) | — | — | `FeatureUI/Splash/LaunchSplash.swift` | — |
 | Start screen shortcuts (Private Tab, Reopen Tab, Archive) | Private Tab: none (the violet is the change). Reopen Tab: `.tap` via `reopenLastClosed`, **add**. Archive: none | after reopen succeeds | light | `BVC+Tabs.swift` `reopenLastClosed(source:)` | G, P, F. Phase 4 |
 | Spin the start-screen mark | none: a toy in continuous momentum (rule 5) | — | — | `TabGalleryUI/MarkView.swift` | P edits `EmptyTabView` |
-| New Private Tab (menu, start screen) | none: the bar turns violet | — | — | `BVC+Tabs.swift` `openNewTab(private:)` | P |
-| Leave Private (P) | none: the bar changes back | — | — | P | P |
+| New Private Tab (menus, "+" long press, start screen, a link's Open in Private Tab) | none: the chrome turns Night | — | — | `BVC+Tabs.swift` `openNewTab(private:)` | P |
+| Leave Private (P) | none: the chrome changes back | — | — | P | P |
 | Intro: the mark assembles and lands | keep `.tap` at `onLanded` | the fold's landing frame | light | `FeatureUI/Intro/IntroViewController.swift` `playSplash` | — |
 | Intro: Next, Skip, Not Now | none: the step changes | — | — | `IntroModel.next/skip/finish` | — |
 | Intro: icon tile picked | **add** `.selection` | `IntroModel.pick(_:)` when the choice changes | tick | `FeatureUI/Intro/IntroModel.swift` `pick` | — |
@@ -736,9 +736,15 @@ merged. Where the code had moved on:
   handler takes outside items; local reorders only), and `ShellUI/BrowserCommands.swift` (there
   is none: every key command goes through `performShortcut`, `sidePaneKeyCommands` or the search
   field's Escape, already silent).
-- **Left for the private-mode lane:** private-mode entry and exit (the gallery's and the
-  strip's and sidebar's Private switch tick, New Private Tab and Leave Private, Close All Private
-  Tabs from the tabs menu, the start screen's Private Tab). Their haptics stay as they are.
+- **Left for the private-mode lane, done there (2026-11-28, docs/research/private-mode-edges.md):**
+  the switcher's Private | Tabs keeps its tick (a segmented choice; the strip's and sidebar's
+  switch is gone). New Private Tab from every entry (the "+" long press, the tabs menu, More, the
+  start screen's Private Tab, a link's Open in Private Tab, ⇧⌘N), Leave Private, and the
+  switcher's way back to the private start: none, the Night chrome and the start screen are the
+  answer (rule 1; menus keep the system's own, rule 7; keys are silent, rule 8). Closing the
+  search sheet in either mode: none. Close All Private Tabs from the tabs menu: **add** one
+  `.close`, as Close All in the switcher (which keeps its soft close on the private list too) and
+  the bar's menu: tabs went away.
 
 **Hand-offs to send to running lanes now (cheapest, no conflicts later):**
 - **G (gestures):**

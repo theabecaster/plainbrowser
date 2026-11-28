@@ -127,6 +127,8 @@ extension BrowserViewController {
         let wasShown = currentTab?.isPrivate == true
         if wasShown { clearPage() }
         session.tabs.closeAll(private: true)
+        // Things went away: one soft close, as Close All in the switcher and the bar's menu.
+        Haptic.close.play(in: view)
         tabsUI.toast.hide(animated: true)
         guard wasShown else {
             // An empty pane beside a private page was private: it is not any more.

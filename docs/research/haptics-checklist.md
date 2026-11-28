@@ -9,7 +9,7 @@ Reduce Motion off and once with it on. With Reduce Motion on, each haptic plays 
 
 **Status.** `[run 1]` landed in the Phases 0–2 run, `[run 2]` in the Phases 3–5 run: check both
 now. `[divider]` came with the resizable side pane. `[private]` is left for the private-mode lane:
-it plays the way it does today.
+it is done (docs/research/private-mode-edges.md).
 
 **What each one feels like.** A *tick* is the lightest click (selection). A *light tap* is a short
 light impact. A *firm tap* is a medium impact. A *drop* is a short rigid knock. A *soft close* is
@@ -47,7 +47,9 @@ two-hit pattern. A *bump* is a faint soft impact, at most one a second.
 - [ ] `[run 1]` Long-press and reorder across three slots: the system's lift, three ticks, a drop on letting go. Drop it back where it started: no drop.
 - [ ] `[run 1]` Gallery scrolling and snapping: silent.
 - [ ] `[run 2]` Close All: the confirmation is silent, then one soft close. Reopen (menu or toast): a light tap as the card comes back.
-- [ ] `[private]` Private switch: a tick.
+- [ ] `[private]` Private | Tabs in the switcher: a tick per side change; tapping the shown side: silent. (The strip and the sidebar have no switch any more.)
+- [ ] `[private]` Close All Private Tabs (switcher More, or the tabs menu on a private page): one soft close, no tick with it.
+- [ ] `[private]` New Private Tab (hold "+", the tabs menu, More, the start screen's Private Tab, a link's Open in Private Tab), Leave Private, closing the new private tab's search untouched: no haptic of Plain's (the menus' own only); the screen turns Night or back.
 - [ ] `[run 2]` New profile: success only (no tick glued to it). Delete profile: a soft close only.
 
 ## Inner screen (unfolded)

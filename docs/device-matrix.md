@@ -61,7 +61,10 @@ off. The script sets text size and appearance with `simctl ui`, Reduce Motion wi
 The iPad windows run in a real system window: after each launch the UI tests drag the system's
 resize grabber at the window's bottom trailing corner to the row's size (`PLAIN_MATRIX_WINDOW`,
 `IsolatedApplication`), and the app holds its scene there with `-PlainWindowSize` (Debug builds,
-`UIWindowScene.sizeRestrictions`). SpringBoard's windowing defaults written with `simctl spawn`
+`UIWindowScene.sizeRestrictions`). A new install's first scene comes up full screen whatever its
+restrictions say, so `IPadCaptureTests.testCapture0WindowWarmUp` spends that launch; a window
+row's other tests fail when the window is not their size, so their shots never show another
+layout. SpringBoard's windowing defaults written with `simctl spawn`
 change nothing. `devicectl device appResize` does not work on iPad simulators
 ("Resizable App Management is not supported"). The shots are the whole screen with the window in
 it, so the window controls and the window's edges show.

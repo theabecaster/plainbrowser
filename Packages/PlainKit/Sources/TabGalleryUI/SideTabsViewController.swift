@@ -431,7 +431,8 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     /// Links from another app or window open in new tabs.
     public func collectionView(_ collectionView: UICollectionView, performDropWith coordinator: any UICollectionViewDropCoordinator) {
         guard TabDrag.isLinkDrop(coordinator.session, ownTab: { [diffable] in diffable?.indexPath(for: $0) != nil }) else { return }
-        TabDrag.loadLinks(coordinator.session) { [weak self] urls in self?.dataSource.openDropped(urls) }
+        let isPrivate = dataSource.dropsOpenPrivate
+        TabDrag.loadLinks(coordinator.session) { [weak self] urls in self?.dataSource.openDropped(urls, private: isPrivate) }
     }
 
     // MARK: Resize

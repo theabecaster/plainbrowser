@@ -57,8 +57,10 @@ final class SideTabs: SideTabsDataSource {
         return Windows.activity(opening: url, isPrivate: false)
     }
 
-    func openDropped(_ urls: [URL]) {
-        host?.openDroppedLinks(urls)
+    var dropsOpenPrivate: Bool { host?.currentTab?.isPrivate ?? false }
+
+    func openDropped(_ urls: [URL], private isPrivate: Bool) {
+        host?.openDroppedLinks(urls, private: isPrivate)
     }
 }
 

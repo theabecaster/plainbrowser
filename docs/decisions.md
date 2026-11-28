@@ -3398,19 +3398,17 @@ should be an iPad app too."
   gallery's cards (lift) and bar, the suggestion rows, the favorites (lift) and the page sheet.
   Right-click opens the context menus a long press opens (UIKit does that for every
   `UIContextMenuInteraction`).
-- **Keyboard and menu bar:** `BrowserCommands` adds the main actions to the system's menus
-  (File, Edit, View, a History menu, Window, Settings in the app menu) with Safari's shortcuts.
-  Each command asks the browser (`allowsCommand`, from ControlRules) and is greyed where its
-  menu item would be hidden or dimmed. Close Tab takes ⌘W, as in Safari; the system's Close
-  Window moves to ⇧⌘W, so one key never means two things. The commands land on the window
-  (`BrowserWindow`, the end of every responder chain in it, whatever is first responder, or
-  nothing), which runs them on its own browser: a command acts in the window it was sent to, and
-  the browser overrides nothing for them. The gestures lane's key commands (`keyCommands` and
-  `canPerformAction` on the browser, a `KeyShortcut` table) are not on `dev` yet; when both land,
-  the menu should be built from that table and each key defined once. The search sheet's ⌘L
-  (Open Location) already is: the menu's command runs its `openLocationPressed`, and the
-  browser's own key commands keep only Escape and ⌘. while the field is open. Every menu key
-  wants priority over a page's own keys, as in Safari. Commands and hover make no haptics; a link dropped on the strip or the sidebar plays
+- **Keyboard and menu bar:** the keys are the browser's own table (`KeyShortcut`, `+KeyCommands`,
+  the gestures lane); `BrowserCommands` puts its shortcuts in the system's menus (File, Edit's
+  Find, View, History, Bookmarks, Window) as the very same commands (`performShortcut(_:)`, the
+  same key and property list), so a key has one definition and one rule (`allowsShortcut`), and
+  the menu greys an item where the key would do nothing. The menu adds only New Window (⌘N) and
+  Settings (⌘,), which `BrowserWindow` runs on its own browser, and replaces the system's New,
+  text size, Settings and Find items, whose keys Plain's use. Close Tab takes ⌘W, as in Safari;
+  the system's Close Window moves to ⇧⌘W. A shortcut sent while nothing in the window is first
+  responder reaches the window, which hands it to its browser, so it acts in the window it was
+  sent to. Every key wants priority over a page's own keys, as in Safari. Commands and hover make
+  no haptics (`Haptic.withoutFeedback`); a link dropped on the strip or the sidebar plays
   `.threshold` (the app-wide haptics plan).
 - **Drag and drop:** a tab dragged from the strip or the sidebar carries its page's link (another
   app, another window, which opens it in a new tab) and the window activity, so the iPad's screen

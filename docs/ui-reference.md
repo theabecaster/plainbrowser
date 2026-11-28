@@ -239,11 +239,12 @@ and the two-finger scrub closes the search field or the overview.
 - **Pointer:** every button, tab, row and card answers the pointer with the system's hover effect
   (`Pointer`): buttons and rows highlight in their own outline, cards and tiles lift. Right-click
   opens the same context menus a long press does.
-- **Keyboard:** the main actions are in the menu bar with Safari's shortcuts (New Tab ⌘T, New
-  Private Tab ⇧⌘N, New Window ⌘N, Open Location ⌘L, Close Tab ⌘W, Reopen Closed Tab ⇧⌘T, Find
-  ⌘F, Reload ⌘R, Reader ⇧⌘R, Show All Tabs ⇧⌘\\, Zoom ⌘+ ⌘− ⌘0, Back ⌘[, Forward ⌘], History
-  ⌘Y, Previous and Next Tab ⌃⇧Tab and ⌃Tab, Settings ⌘,). Each shows only where it applies, from
-  the same rules as the menus.
+- **Keyboard:** the browser's shortcuts (Safari's, `KeyShortcut`) are also the menu bar's items:
+  File (New Tab ⌘T, New Private Tab ⇧⌘N, New Window ⌘N, Open Location ⌘L, Close Tab ⌘W, Reopen
+  Closed Tab ⇧⌘T), Edit (Find ⌘F, ⌘G, ⇧⌘G), View (Reload ⌘R, Stop ⌘., Reader ⇧⌘R, Show All Tabs
+  ⇧⌘\\, Zoom ⌘+ ⌘− ⌘0), History (Back ⌘[, Forward ⌘], History ⌘Y), Bookmarks (Add to Favorites
+  ⌘D, Read Later ⇧⌘D), Window (Previous and Next Tab ⌃⇧Tab and ⌃Tab, Tab 1 to 8 and Last Tab
+  ⌘1 to ⌘9), Settings ⌘,. Each item is greyed where its key would do nothing.
 - **Drag and drop:** a tab dragged out of the strip or the sidebar carries its page's link (to
   another app, to another window, or to the screen's edge for a new window); a private tab's page
   stays in the app. Links dropped on the strip or the sidebar open in new tabs.

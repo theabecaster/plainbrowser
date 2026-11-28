@@ -173,6 +173,61 @@ final class TabGalleryViewTests: XCTestCase {
         )
     }
 
+    /// The later cards held above a running page sit in stacking order (the clip's ordinary hit
+    /// testing then finds the card on top), and one whose tab leaves mid-run goes back to the
+    /// gallery at once: the transition no longer moves it, and the pool never hands it to
+    /// another tab while it is held.
+    func testHeldCardsKeepStackingOrderAndALeavingOneGoesBack() {
+        let data = TabGalleryDemoData(count: 10, selectedIndex: 5)
+        let gallery = show(data)
+        let id = data.tabs[5].id
+        let transition = TabGalleryTransition(
+            tabID: id, gallery: gallery, container: gallery.view, snapshot: UIView(frame: gallery.view.bounds),
+            pageFrame: gallery.view.bounds, from: .page
+        ) { _ in }
+        let held = (6..<10).compactMap { gallery.cards[data.tabs[$0].id] }
+        XCTAssertGreaterThanOrEqual(held.count, 2, "the cards after the page's are on screen")
+        let clip = held[0].superview!
+        XCTAssertFalse(clip === gallery.scrollView)
+        let indices = held.map { clip.subviews.firstIndex(of: $0)! }
+        XCTAssertEqual(indices, indices.sorted(), "later tabs lie later in the clip, on top")
+
+        let leaving = held[0]
+        gallery.closeTab(data.tabs[6].id)
+        XCTAssertTrue(leaving.superview === gallery.scrollView, "a leaving card is back in the gallery")
+        let center = leaving.center
+        transition.update(progress: 0.5)
+        XCTAssertEqual(leaving.center, center, "the transition no longer moves it")
+        transition.cancel()
+        XCTAssertNil(clip.superview, "the clip is gone")
+        for card in gallery.cards.values { XCTAssertTrue(card.superview === gallery.scrollView) }
+        XCTAssertTrue(gallery.scrollView.isScrollEnabled)
+    }
+
+    /// A run cut short mid-flight leaves nothing moving: UIKit's SwiftUI-driven springs survive
+    /// `removeAllAnimations()`, so the end values are set in a zero-length animation that stops
+    /// them, and the cards are at rest on the next frames.
+    func testARunCutShortLeavesNothingMoving() async throws {
+        let data = TabGalleryDemoData(count: 10, selectedIndex: 5)
+        let gallery = show(data)
+        let transition = TabGalleryTransition(
+            tabID: data.tabs[5].id, gallery: gallery, container: gallery.view,
+            snapshot: UIView(frame: gallery.view.bounds), pageFrame: gallery.view.bounds, from: .page
+        ) { _ in }
+        transition.run()
+        try await Task.sleep(for: .milliseconds(120))
+        transition.cancel()
+        try await Task.sleep(for: .milliseconds(80))
+        let stack = gallery.scrollView.layer.presentation()?.affineTransform() ?? .identity
+        XCTAssertEqual(stack.a, 1, accuracy: 0.001, "the stack's zoom stopped")
+        XCTAssertEqual(stack.tx, 0, accuracy: 0.5)
+        for card in gallery.cards.values {
+            let shown = card.layer.presentation()?.position ?? card.layer.position
+            XCTAssertEqual(shown.x, card.layer.position.x, accuracy: 0.5, "a card stopped where it rests")
+            XCTAssertEqual(shown.y, card.layer.position.y, accuracy: 0.5)
+        }
+    }
+
     func testSwipeUpTracksTheFingerAndReleaseDecides() {
         let data = TabGalleryDemoData(count: 10, selectedIndex: 4)
         let gallery = show(data)

@@ -3,6 +3,7 @@ import BrowserCore
 import DesignSystem
 import os
 import PerfSignposts
+import SwiftUI
 import UIKit
 
 /// The custom snapshot animator between a page and its card (docs/plan.md, section 5: "Open tab
@@ -395,7 +396,8 @@ public final class TabGalleryTransition {
         }
         // The cards held above the page: beside it at full size, at rest over it on the card;
         // the finger moves them with the stack.
-        for card in held {
+        // A card whose tab left the list mid-run went back to the gallery: it is not moved here.
+        for card in held where card.card.superview === heldClip {
             card.card.center = CGPoint(
                 x: lerp(card.asideCenter.x, card.restCenter.x, progress) + offset.x,
                 y: lerp(card.asideCenter.y, card.restCenter.y, progress) + offset.y
@@ -487,32 +489,42 @@ public final class TabGalleryTransition {
     }
 
     /// Ends the run where it is heading. Whatever is still in flight (the zoom's last fraction
-    /// of a point, or a whole spring when the run is cut short) stops at its model value first:
-    /// UIKit's springs are additive, and one left running would keep moving the cards after
-    /// they were put back.
+    /// of a point, or a whole spring when the run is cut short) stops at its end value first.
+    /// UIKit runs a spring given as a SwiftUI `Animation` itself, with no Core Animation keys:
+    /// `removeAllAnimations()` leaves it heading for its old target and snapping to the model at
+    /// its end, which would move the cards after they were put back. A zero-length animation of
+    /// the same properties is what stops it (measured on the simulator, 2026-11-28).
     private func complete(at end: End) {
         isFinished = true
         wrapper.layer.removeAllAnimations()
         wrapper.removeFromSuperview()
-        for view in gallery.transitionContent {
-            view.layer.removeAllAnimations()
-            view.transform = .identity
-            view.alpha = 1
+        UIView.animate(Self.stopNow) {
+            for view in self.gallery.transitionContent {
+                view.transform = .identity
+                view.alpha = 1
+            }
+            for card in self.held where card.card.superview === self.heldClip {
+                card.card.center = card.restCenter
+                card.card.transform = card.restTransform
+            }
+            self.gallery.endTransitionShadowFade(for: self.tabID)
+            self.gallery.setHeaderFade(1)
+            self.gallery.setBackdropFade(1)
         }
+        for view in gallery.transitionContent { view.layer.removeAllAnimations() }
         // The held cards go back among the others, where they rest on screen.
-        for card in held { card.card.layer.removeAllAnimations() }
         gallery.returnHeldCards()
         held = []
         heldClip?.removeFromSuperview()
         heldClip = nil
         gallery.setTransitionLock(false)
-        gallery.endTransitionShadowFade(for: tabID)
         gallery.setThumbnailHidden(for: nil)
-        gallery.setHeaderFade(1)
-        gallery.setBackdropFade(1)
         endSignpost()
         completion(end)
     }
+
+    /// A zero-length animation: setting values inside it stops a running SwiftUI-driven spring.
+    private static let stopNow = Animation.linear(duration: 0)
 
     private func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat {
         a + (b - a) * t

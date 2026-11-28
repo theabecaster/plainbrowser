@@ -532,6 +532,7 @@ public final class TabGalleryViewController: UIViewController {
     /// A card whose tab is gone rises off the screen, then goes back to the pool. While it flies
     /// it keeps its place on screen, even when the scroll offset moves under it.
     private func depart(_ card: TabCardView, animated: Bool) {
+        releaseHeldCard(card)
         guard animated else {
             retire(card)
             return
@@ -546,6 +547,7 @@ public final class TabGalleryViewController: UIViewController {
 
     /// A card that left for good goes back to the pool.
     private func retire(_ card: TabCardView) {
+        releaseHeldCard(card)
         card.prepareForReuse()
         card.isHidden = true
         pool.append(card)
@@ -947,13 +949,27 @@ public final class TabGalleryViewController: UIViewController {
     /// - Returns: the cards moved.
     func holdLaterCards(above id: UUID, in clip: UIView) -> [UIView] {
         guard metrics.style == .cascade, let slot = slots[id] else { return [] }
+        // In stacking order, so the clip's ordinary hit testing finds the card on top, as the
+        // scroll view's does by z.
+        let later = cards
+            .compactMap { cardID, card in slots[cardID].flatMap { $0 > slot && !card.isHidden ? ($0, cardID, card) : nil } }
+            .sorted { $0.0 < $1.0 }
         var moved: [UIView] = []
-        for (cardID, card) in cards where (slots[cardID] ?? slot) > slot && !card.isHidden {
+        for (_, cardID, card) in later {
             clip.addSubview(card)
             heldCards[cardID] = card
             moved.append(card)
         }
         return moved
+    }
+
+    /// A held card whose tab leaves the list (closed, or the other list shown) goes back to the
+    /// scroll view at once, before it rises away or returns to the pool: the transition stops
+    /// moving it (it moves only cards still in its clip), and no other tab reuses it meanwhile.
+    private func releaseHeldCard(_ card: TabCardView) {
+        guard let entry = heldCards.first(where: { $0.value === card }) else { return }
+        heldCards[entry.key] = nil
+        scrollView.addSubview(card)
     }
 
     /// The held cards go back among the others, where they rest.

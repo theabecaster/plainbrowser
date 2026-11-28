@@ -89,6 +89,12 @@ final class IPadSplitTests: XCTestCase {
         let half = app.windows.firstMatch.frame.midX
         XCTAssertLessThan(a.frame.minX, half, "A is in the first pane", file: file, line: line)
         XCTAssertGreaterThanOrEqual(b.frame.minX, half - 40, "B is in the second pane", file: file, line: line)
+        // The split as drawn, kept for review (the window's shape names it).
+        let window = app.windows.firstMatch.frame
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "split-\(Int(window.width))x\(Int(window.height))"
+        shot.lifetime = .keepAlways
+        add(shot)
 
         pageMenu(app, pick: "menu.closePane", file: file, line: line)
         XCTAssertTrue(b.waitForNonExistence(timeout: 5), "the closed pane's page left the screen", file: file, line: line)

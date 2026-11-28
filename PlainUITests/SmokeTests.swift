@@ -110,6 +110,13 @@ final class IsolatedApplication: XCUIApplication {
             return abs(window.width - target.width) < 4 && abs(window.height - target.height) < 4
         }
         if reached() { return }
+        // 0. A second launch: the scene comes back under its size restrictions
+        //    (`-PlainWindowSize`), which the first, restored full screen, ignored.
+        terminate()
+        super.launch()
+        checkIsolated()
+        Thread.sleep(forTimeInterval: 2)
+        if reached() { return }
         let origin = coordinate(withNormalizedOffset: .zero)
         let appOrigin = frame.origin
         func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {

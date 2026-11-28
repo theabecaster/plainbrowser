@@ -42,6 +42,8 @@ final class LaunchUIState {
     let frost = FrostView()
     /// The launch splash covers the first screen: the field's keyboard waits for it to open.
     var keyboardHeld = false
+    /// The field's keyboard bar items while the keyboard is held (`holdLaunchKeyboard`).
+    var heldBarGroups: (leading: [UIBarButtonItemGroup], trailing: [UIBarButtonItemGroup])?
 }
 
 // MARK: - Launch and return (docs/state-rules.md, "Launch and return")
@@ -58,6 +60,14 @@ extension BrowserViewController {
     public func holdLaunchKeyboard() {
         launchUI.keyboardHeld = true
         pill.textField.inputView = UIView()
+        // An iPad draws the keyboard's shortcuts bar (undo, paste, dictation) even with no
+        // keyboard: it would lie across the splash. It goes with the keyboard and comes back
+        // with it.
+        let bar = pill.textField.inputAssistantItem
+        launchUI.heldBarGroups = (bar.leadingBarButtonGroups, bar.trailingBarButtonGroups)
+        bar.leadingBarButtonGroups = []
+        bar.trailingBarButtonGroups = []
+        bar.allowsHidingShortcuts = true
     }
 
     /// The splash is opening (or gone): the keyboard rises, if the field still has focus.
@@ -65,6 +75,11 @@ extension BrowserViewController {
         guard launchUI.keyboardHeld else { return }
         launchUI.keyboardHeld = false
         pill.textField.inputView = nil
+        if let groups = launchUI.heldBarGroups {
+            pill.textField.inputAssistantItem.leadingBarButtonGroups = groups.leading
+            pill.textField.inputAssistantItem.trailingBarButtonGroups = groups.trailing
+            launchUI.heldBarGroups = nil
+        }
         pill.textField.reloadInputViews()
     }
 

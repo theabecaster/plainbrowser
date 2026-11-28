@@ -43,7 +43,7 @@ final class IPadCaptureTests: XCTestCase {
     }
 
     /// The pages the layout tests open at launch (`-PlainOpen`).
-    private var pages: String { ["/a", "/b", "/long"].map { server.address($0) }.joined(separator: ",") }
+    private var pages: String { ["/a", "/b", "/long"].map { "http://" + server.address($0) }.joined(separator: ",") }
 
     /// Start, page, address focus and typing, page sheet, tab switcher, settings, history.
     func testCaptureBrowsing() throws {
@@ -115,7 +115,7 @@ final class IPadCaptureTests: XCTestCase {
         shot("12-split")
         app.terminate()
 
-        app = launch(["-PlainOpen", server.address("/article"), "-PlainSidePane", "reader"])
+        app = launch(["-PlainOpen", "http://" + server.address("/article"), "-PlainSidePane", "reader"])
         _ = app.webViews.firstMatch.waitForExistence(timeout: 15)
         pause(6)
         shot("13-side-pane")

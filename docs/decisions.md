@@ -718,7 +718,8 @@ Show it only where needed, elegantly; follow what credible research says."
   standard size (chips keep only their numbers where they can't fit); past it the step scrolls
   above the buttons. One line under it,
   by state:
-  - available: "Written on your iPhone, with every source cited." Next. Nothing to do.
+  - available: "Written on this device, with every source cited." Next. Nothing to do. (Was
+    "on your iPhone"; Plain runs on iPad too.)
   - Apple Intelligence off: the same line, and in the buttons the route, "Settings › Apple
     Intelligence & Siri", over Turn On Apple Intelligence, with Not Now under it. The route sits
     with its button so it is on screen at every text size (the step above may scroll). Neither

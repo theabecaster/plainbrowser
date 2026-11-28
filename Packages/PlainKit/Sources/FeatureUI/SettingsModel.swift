@@ -279,7 +279,7 @@ extension Appearance {
     /// The section footer: one sentence on what the current choice does.
     public var footer: String {
         switch self {
-        case .system: "Plain's own colors follow your iPhone's light or dark setting."
+        case .system: "Plain's own colors follow the light or dark setting in Display & Brightness."
         case .light: "Plain's own colors stay light."
         case .dark: "Plain's own colors stay dark."
         }

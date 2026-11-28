@@ -488,14 +488,17 @@ struct TopChromeGeometryTests {
         #expect(bar.stripReveal(offset: -bar.obscuredInset) == 0, "scrolled the strip's height")
         #expect(bar.stripReveal(offset: 900) == 0, "mid-page")
         #expect(abs(bar.stripReveal(offset: -(bar.obscuredInset + bar.expandedInset) / 2) - 0.5) < 0.0001)
-        // The band's bottom follows the page's top 1:1 over that travel.
+        // Latched (the field collapsed mid-page), the band's bottom follows the page's top 1:1
+        // over that travel as the bar comes back.
+        var tuck = StripTuck()
+        _ = tuck.update(collapse: 1, reveal: 0)
+        #expect(tuck.isLatched)
         let offset: CGFloat = -100
-        let q = TopChromeGeometry.stripProgress(collapse: 0, reveal: bar.stripReveal(offset: offset))
-        #expect(abs(bar.expandedBandBottom + bar.bandTranslation(progress: q) - (-offset)) < 0.0001)
-        // Collapsed, the strip stays gone at the top too; expanded mid-page, it stays gone.
-        #expect(TopChromeGeometry.stripProgress(collapse: 1, reveal: 1) == 1)
-        #expect(TopChromeGeometry.stripProgress(collapse: 0, reveal: 0) == 1)
-        #expect(TopChromeGeometry.stripProgress(collapse: 0, reveal: 1) == 0)
+        let q = tuck.update(collapse: 0, reveal: bar.stripReveal(offset: offset))
+        #expect(abs(bar.expandedBandBottom + bar.bandTranslation(reading: 0, strip: q) - (-offset)) < 0.0001)
+        // Expanded mid-page, it stays tucked; at the page's top it is out and unlatched.
+        #expect(tuck.update(collapse: 0, reveal: 0) == 1)
+        #expect(tuck.update(collapse: 0, reveal: 1) == 0 && !tuck.isLatched)
         // Without a strip there is nothing to reveal.
         #expect(Self.device().stripReveal(offset: 900) == 1)
     }
@@ -519,16 +522,15 @@ struct TopChromeGeometryTests {
         let bar = Self.device(strip: Self.strip)
         for step in 0...20 {
             let progress = CGFloat(step) / 10
-            #expect(bar.stripTop + bar.stripTranslation(progress: progress) >= Self.deviceCluster.maxY)
+            #expect(bar.stripVisibleTop(reading: progress, strip: progress) >= Self.deviceCluster.maxY)
         }
         // A guide corner down to the safe area (0–81): the strip starts under it (85), keeps the
         // row's gap from it and so does not rise.
         let corner = CGRect(x: 816, y: 0, width: 135, height: 81)
         let beside = TopChromeGeometry(width: 951, safeTop: 81, corner: corner, stripHeight: Self.strip)
         #expect(beside.stripTop == 85)
-        #expect(beside.stripTranslation(progress: 1) == 0)
-        // Under a full-width status bar nothing is in the way.
-        #expect(Self.simulator(strip: Self.strip).stripTranslation(progress: 1) == -48)
+        #expect(beside.stripVisibleTop(reading: 1, strip: 1) >= corner.maxY)
+        #expect(beside.stripVisibleFraction(reading: 1, strip: 1) == 0, "all of it under the line")
     }
 
     @Test func cornerFromTheScreensTopStillBeatsSafari() throws {
@@ -680,7 +682,9 @@ struct DuoInnerStatusRowTests {
         #expect(strip.minY > screen.items.maxY, "under the status icons, never beside them")
         // On its way out it never rises over them either.
         for step in 0...20 {
-            #expect(strip.minY + bar.stripTranslation(progress: CGFloat(step) / 10) > screen.items.maxY)
+            let p = CGFloat(step) / 10
+            #expect(bar.stripVisibleFraction(reading: p, strip: p) == 0
+                || bar.stripVisibleTop(reading: p, strip: p) > screen.items.maxY)
         }
     }
 
@@ -744,7 +748,8 @@ struct DuoInnerStatusRowTests {
         #expect(bar.stripTop + Self.strip <= screen.safeTop + Self.strip, "no lower than a strip under the whole status zone")
         // Leaving with the bar, it keeps the row's gap from them.
         for step in 0...20 {
-            let top = bar.stripTop + bar.stripTranslation(progress: CGFloat(step) / 10)
+            let p = CGFloat(step) / 10
+            let top = bar.stripVisibleTop(reading: p, strip: p)
             #expect(top >= screen.items.maxY + TopChromeGeometry.gap)
         }
     }

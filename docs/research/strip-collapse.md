@@ -1,0 +1,152 @@
+# The tab strip collapses with the address (wide screens)
+
+Owner, 2026-11-28 (Duo inner screen and iPad): "the tab bar in the Duo inner screen and iPad is
+great now, however the bar under it can shrink a bit along with the text field like it does now,
+giving us a bit more screen for the page."
+
+Scope: the top bar on wide screens (`DuoLayout.chromeOnTop`: the Duo's inner screen, iPad windows
+regular both ways), Tab Layout Above with two or more tabs, where the strip sits under the row on
+the top band's glass (`TopBand`, `TabStripViewController`). Research: `docs/research/notes.md`,
+"Tab bars when the toolbar collapses".
+
+## What dev does today (measured before the change)
+
+Captured on the Duo simulator's real inner screen (Device Hub, landscape 951 x 669) and an iPad
+Pro 13" in landscape, three tabs, a long page, real finger drags (`StripCollapseTests`):
+
+| State | Duo inner | iPad Pro 13" |
+|---|---|---|
+| Page top, bar expanded | band 0–117 pt: row 26–70, strip 80–114 | band 0–112: row 26–70, strip 74–108 |
+| Reading (field collapsed) | band 0–73, strip gone | band 0–54, strip gone |
+| Mid-page after a move up | band 0–73, row back, no strip | band 0–74, row back, no strip |
+
+The strip leaves while reading, but not *with the field*. Three timelines run at once:
+
+- The field: 1:1 with the finger over 56 pt (`ChromeCollapse.distance`).
+- The strip and the band's lower part: the page's own offset over 44 pt (`stripReveal`, the
+  distance from the expanded inset to the slim band), whichever of the two is further.
+- The strip's fade: gone by 60% of that (`ChromeGeometry.barAlpha`), so after about 26 pt.
+
+So the strip blinks out in the first half of the field's shrink, ahead of it, and a release that
+snaps the field back leaves the strip half faded at whatever the page's offset says. In the status
+zone it may rise only 6 pt (it must not pass over the clock), so it leaves almost entirely by
+fading. That fade is the weak point on the device: Liquid Glass does not follow its superview's
+alpha reliably (`ChromeGeometry.hiddenClearance`: "glass ignores the fade", the reason the phone's
+pill sinks off screen instead of fading). A strip whose glass lingers at alpha 0 is a 34 pt empty
+glass bar under the slim band, which matches the owner's "bar under it" that should shrink and
+give the page room. The simulator draws the fade cleanly, so the captures can't show it; the
+fix must not depend on alpha either way.
+
+## Design
+
+**The strip is part of the bar: it tucks under the row's band on the field's own progress, and
+nothing of it is drawn while reading.**
+
+1. **One driver.** The strip's progress toward tucked is the field's collapse progress `p`
+   (`ChromeCollapse.progress`, 1:1 with the finger, then the snap's spring), not the page's
+   offset. Field, band and strip finish together; a snap back brings all three back together.
+   The band's bottom keeps its one formula (`bandTranslation(reading:strip:)`) fed the strip's
+   progress.
+2. **Tucked, not faded.** The strip slides up glued to the band's bottom edge (it takes the
+   band's own translation, row part included, so its bottom stays `gap` above the band's at every
+   frame: no page shows between them and it never hangs below the glass) and goes *under*
+   the row's band line (`rowBandBottom`: 73 pt on the Duo, 74 on iPad), where a clip cuts it. It
+   reads as the band swallowing the strip, the way Safari's tab bar tucks under its toolbar. No
+   alpha, no squash: the tabs keep their shape until they are under the line. Once fully under,
+   the strip is hidden (`isHidden`), so no glass renders while reading. In the status zone the
+   clip line is the status row's bottom, so the strip never shows over the clock at any frame.
+3. **Mid-page, the bar comes back without the strip (kept rule).** A fixed or sticky header rests
+   at the slim band's bottom (the page's obscured inset is the slim band in every state,
+   docs/decisions.md); the strip would cover it. So once the field has fully collapsed with the
+   page's top out of view, the strip is *latched* tucked: a move up brings the row back alone,
+   and the strip comes out from under the band only as the page's top comes back into view,
+   1:1 with the page (the existing `stripReveal` follow). The latch is the only place the page's
+   offset matters: `s = latched ? max(p, 1 - reveal) : p`.
+4. **Explicit asks bring the tabs back anywhere.** A tap on the slim band, the pointer moving
+   onto it (iPad) and a drag (a tab or a link) arriving at it release the latch: the bar and the
+   strip come back together with the bar's spring. They only exist while the bar is collapsed,
+   so the strip always starts from tucked and never jumps (Codex plan review). The header under
+   the strip is covered until reading resumes, as any chrome the reader asked for. Showing
+   another tab keeps the strip as it is on screen: a strip that shows stays out for the new page
+   wherever it is (a tab picked from the strip never slips under the band), a tucked one stays
+   tucked unless the new page is at its top.
+5. **Page insets don't move.** Nothing about the page's insets changes: the obscured top stays
+   the slim band's bottom, the page's first line rests under the expanded band. The strip's
+   pocket (44 pt on the Duo, 38 on iPad) is the page's while reading, as before; with the glass
+   gone rather than faded, nothing is left in it on the device.
+
+### What brings it back
+
+| Trigger | Bar | Strip |
+|---|---|---|
+| Scroll up, page top out of view | expanded (spring) | stays tucked (latched) |
+| Scroll up to the page's top | expanded | slides out with the page's top, 1:1 |
+| Top of page (status bar tap) | expanded as the page scrolls up | out with the page's top |
+| Tap on the slim band | expanded | out, with the bar's spring (latch released) |
+| Pointer onto the band (iPad) | expanded | out (latch released) |
+| A tab or link dragged onto the band | expanded | out, so the drop lands on the strip |
+| Another tab shown while the strip shows | expanded | stays out |
+| Another tab shown while it is tucked | expanded | out if that page is at its top, else tucked |
+| New page loads in the tab | expanded (`expandForNewPage`) | out once the page is at its top |
+| Find, keyboard from a page form | expanded | stays as it is (latched or not) |
+
+### Edge cases
+
+- **Split panes:** one band spans both; `reveal` is the lower of the shown panes'
+  (`currentStripReveal`), so the latch follows the pane furthest from its top.
+- **Side pane open:** the band and the clip end at the pane; nothing else changes.
+- **Sidebar layout (Left, Right) and the rail:** no strip. The sidebar stays: it sits beside the
+  page at full height, and narrowing it would relayout the pages; the row and band collapse as
+  before.
+- **Private (Night), dark pages, Reader:** the same motion; the strip's glass keeps its tint.
+  Reader's scroll view drives the bar and the reveal as a page's does.
+- **Fullscreen video:** the native player covers everything; nothing to do.
+- **Keyboard up:** the bar comes back (`keyboardWillShow`); the strip follows the latch.
+- **VoiceOver:** the strip's tabs leave the accessibility tree once more than half under the
+  line; the collapsed band is a button that shows the toolbar (the strip stays latched mid-page;
+  Tabs and the switcher list every tab).
+- **Reduce Motion:** no slide. The strip follows the bar's resting state (expanded or not), and
+  changes inside the bar's crossfade; under the finger it stays as it is until the release.
+- **Rotation or fold mid-collapse:** the progress is kept and the geometry recomputed; the clip
+  line and the strip's rest move with the layout, the translation is a pure function of both.
+- **A page shorter than the screen:** the bar never collapses (`collapse.distance * 2`), so the
+  strip stays.
+- **The second tab arriving, the last but one closing:** the strip's entrance and exit spring
+  (`animateTabListPresence`) run inside the clip, so the strip emerges from under the band line.
+
+## Performance
+
+- Per frame: one `transform` on the strip (as today), the band's transform (as today). No
+  constraint changes, no layout pass, no alpha on glass.
+- The clip is a plain rectangular `clipsToBounds` on a static container sized once per layout.
+- While reading the strip is `isHidden`: its glass, plates and fade mask stop rendering, so the
+  reading state draws less than today (where the strip sat at alpha 0).
+- Signposts: the existing `toolbar.collapse` / `toolbar.snap` intervals cover the motion;
+  `scroll.step` now spans the whole scroll callback on the page on screen, the band and strip
+  update included (it started after it before; Codex plan review).
+
+## Numbers (pt)
+
+| Screen | Chrome at a page's top | Reading | Pocket the strip gives back |
+|---|---|---|---|
+| Duo inner, landscape (device geometry) | 117 | 73 | 44 |
+| Duo inner, portrait | 117 | 73 | 44 |
+| iPad Pro 13", landscape | 112 | 54 | 38 (+20 from the row) |
+
+## Plan review (Codex, round 1) and what changed
+
+1. *The request may mean the band, not the strip.* Both readings lead to the same code: the band
+   already shrinks with the field; what the device can leave behind is the strip's glass, which
+   this removes from the reading state geometrically (clip, then `isHidden`). To confirm on the
+   device (the simulator draws glass fades cleanly).
+2. *Explicit reveal could jump when the bar is already out.* Release only while collapsed.
+3. *Latch lifecycle.* The latch clears whenever the page's top is fully in view (`update`), so a
+   return to the top resets it; partial reveal with the bar out is intended (the page's top
+   pulls the strip out 1:1). Split panes take the lowest reveal, as before.
+4. *Reparenting.* `pageAreaTopView` returns the clip; the tab list's entrance and exit pictures
+   go into the clip and the entering strip's frame is in its coordinates; the clip gets its
+   resting frame before the spring so it never grows from nothing.
+5. *Hit testing.* The clip's empty area passes touches through; it only cuts at its top, its
+   bottom sits under the tabs' touch outset. Hover and drop are on the band.
+6. *Reduce Motion.* The clip crossfades with the band; the strip follows the bar's rest.
+7. *iPad glue.* The strip takes the band's full translation (row part included).

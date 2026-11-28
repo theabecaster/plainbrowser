@@ -374,11 +374,6 @@ struct TopChromeGeometry: Equatable {
         return min(max((-offset - obscuredInset) / travel, 0), 1)
     }
 
-    /// The strip's (and the band's lower part's) progress toward gone: the bar's collapse, or the
-    /// page's scroll past its top (`stripReveal`), whichever is further.
-    static func stripProgress(collapse: CGFloat, reveal: CGFloat) -> CGFloat {
-        max(min(max(collapse, 0), 1), 1 - min(max(reveal, 0), 1))
-    }
 
     /// The pill's vertical translation and scale at collapse `progress` (0 expanded, 1 collapsed),
     /// for a transform about its center: its text shrinks to the host's size and moves to the
@@ -431,13 +426,42 @@ struct TopChromeGeometry: Equatable {
         -Self.rowHeight / 2 * min(max(progress, 0), 1)
     }
 
-    /// The strip's rise at `progress`: up under the row, while it fades. It spans under the status
-    /// corner, so in the status zone it rises only as far as the corner's bottom: it never passes
-    /// over the clock on its way out (it is faded by then anyway).
+    /// The line the strip tucks under while the bar collapses: the band's bottom without the
+    /// strip (`rowBandBottom`). A clip there cuts the strip, so whatever of it has risen past the
+    /// line is not drawn: it goes under the row's band rather than fading (glass does not follow
+    /// a fade reliably on the device). In the status zone it is the status row's bottom, so no
+    /// frame shows the strip over the clock. Docs: docs/research/strip-collapse.md.
+    var stripClipTop: CGFloat { rowBandBottom }
+
+    /// The strip's rise for the bar's collapse (`reading`) and the strip's progress toward tucked
+    /// (`strip`, `StripTuck`): the band's own translation, so the strip rides on the band's bottom
+    /// edge, its bottom `gap` above the band's at every frame (no page shows between them, and the
+    /// strip never hangs below the glass). Once the strip's part is done its bottom is `gap` above
+    /// the clip line: all of it is under. Under a full-width status bar the band's row part
+    /// carries on alone, with the strip already under the line.
+    func stripTranslation(reading: CGFloat, strip: CGFloat) -> CGFloat {
+        guard stripHeight > 0 else { return 0 }
+        return bandTranslation(reading: reading, strip: strip)
+    }
+
+    /// `stripTranslation` with the bar and the strip at the same progress (the strip following
+    /// the field, unlatched).
     func stripTranslation(progress: CGFloat) -> CGFloat {
-        var rise = Self.rowHeight + Self.gap
-        if let corner { rise = min(rise, max(0, stripTop - corner.maxY - Self.gap)) }
-        return -rise * min(max(progress, 0), 1)
+        stripTranslation(reading: progress, strip: progress)
+    }
+
+    /// The strip's top as drawn: where it is, or the clip line once it has passed it.
+    func stripVisibleTop(reading: CGFloat, strip: CGFloat) -> CGFloat {
+        max(stripTop + stripTranslation(reading: reading, strip: strip), stripClipTop)
+    }
+
+    /// The share of the strip's height still below the clip line (1 all of it, 0 none: the strip
+    /// is hidden, so its glass draws nothing while reading). 1 for a geometry without a strip (one
+    /// read before the strip came, which has nothing to clip).
+    func stripVisibleFraction(reading: CGFloat, strip: CGFloat) -> CGFloat {
+        guard stripHeight > 0 else { return 1 }
+        let bottom = stripTop + stripHeight + stripTranslation(reading: reading, strip: strip)
+        return min(max((bottom - stripVisibleTop(reading: reading, strip: strip)) / stripHeight, 0), 1)
     }
 
     /// The page's obscured top inset (`obscuredContentInsets.top`), the same in every state of
@@ -482,5 +506,67 @@ enum TopBandHost {
         if host.hasSuffix(".") { host.removeLast() }
         if host.hasPrefix("www."), host.count > 4 { host.removeFirst(4) }
         return host
+    }
+}
+
+/// The strip's progress toward tucked under the row's band (0 out, 1 tucked), from the address
+/// field's own collapse progress, so the field, the band and the strip move as one
+/// (docs/research/strip-collapse.md).
+///
+/// Mid-page the strip would cover a fixed header resting at the slim band's bottom, so once the
+/// field has fully collapsed with the page's top out of view the strip is *latched*: a move up
+/// brings the row back alone, and the strip comes out only as the page's top comes back into view
+/// (`TopChromeGeometry.stripReveal`, 1:1 with the page). An explicit ask (a tap on the band, the
+/// pointer on it, a drag arriving, another tab shown) releases the latch, and the strip comes back
+/// with the bar.
+struct StripTuck: Equatable {
+    /// The strip stays tucked until the page's top is in view or the reader asks for it.
+    private(set) var isLatched = false
+    /// After a release with the bar part way collapsed: the strip's progress is the field's times
+    /// this (at least 1, at most 1 in all), so it starts from where it is and arrives out with the
+    /// bar, without a jump. 1 once the field is out.
+    private var lead: CGFloat = 1
+    /// The field's progress last fed: the latch closes as the field *arrives* at collapsed, so a
+    /// release at the slim band is not undone by the next frame.
+    private var lastCollapse: CGFloat = 0
+    /// The page's share last fed: a collapsed bar whose page leaves its top latches too.
+    private var lastReveal: CGFloat = 1
+
+    /// Feeds the field's collapse (`collapse`, 0 to 1) and how much of the strip the page's scroll
+    /// position allows (`reveal`, 1 at the page's top); returns the strip's progress.
+    mutating func update(collapse: CGFloat, reveal: CGFloat) -> CGFloat {
+        let p = min(max(collapse, 0), 1)
+        defer {
+            lastCollapse = p
+            lastReveal = reveal
+        }
+        if p <= 0 { lead = 1 }
+        if reveal >= 1 {
+            isLatched = false
+        } else if p >= 1, lastCollapse < 1 || lastReveal >= 1 {
+            isLatched = true
+            lead = 1
+        }
+        return progress(collapse: p, reveal: reveal)
+    }
+
+    /// The strip's progress for `collapse` and `reveal`, without changing the latch.
+    func progress(collapse: CGFloat, reveal: CGFloat) -> CGFloat {
+        let p = min(max(collapse, 0), 1)
+        return isLatched ? max(p, 1 - min(max(reveal, 0), 1)) : min(1, p * lead)
+    }
+
+    /// The reader asked for the tabs, with the field at `collapse` and the strip at `current`:
+    /// the strip follows the field again from where it is, arriving out with it.
+    mutating func release(current: CGFloat, collapse: CGFloat) {
+        let p = min(max(collapse, 0), 1)
+        let s = min(max(current, 0), 1)
+        isLatched = false
+        lead = p > 0 ? max(1, s / p) : 1
+    }
+
+    /// Forgets everything (the strip went away).
+    mutating func reset() {
+        self = StripTuck()
     }
 }

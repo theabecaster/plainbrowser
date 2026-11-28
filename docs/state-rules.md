@@ -183,7 +183,7 @@ base URL, and that sets a boundary there"; docs/research/safari-duo-top.md).
 | State | On screen | Page's top |
 |---|---|---|
 | Expanded | a glass band across the pages from the top edge to under the row (and the strip, from the second tab), with the floating capsules on it: Back/Forward, the pill, Tabs/New Tab/More | a fresh page's first line starts under the band (`contentInset.top`, the expanded band's bottom); it scrolls under the glass |
-| Pill (reading) | the band's bottom rises to the status row's (73 pt on the device); the pill's text shrinks into the site's host ("apple.com", no "www.") on the status row, clear of the status items; the capsules and the strip rise and fade | the band's bottom |
+| Pill (reading) | the band's bottom rises to the status row's (73 pt on the device); the pill's text shrinks into the site's host ("apple.com", no "www.") on the status row, clear of the status items; the capsules rise and fade; the strip rides up on the band's bottom edge and goes under the row band's line, then is hidden | the band's bottom |
 
 - The page's obscured top (`obscuredContentInsets.top`) is the collapsed band's bottom in both
   states: a fixed or sticky header rests under the band mid-page and never moves when the bar
@@ -197,9 +197,15 @@ base URL, and that sets a boundary there"; docs/research/safari-duo-top.md).
   the Duo unfolds.
 - With two or more tabs (Tab Layout Above) the strip starts 10 pt under the status items and the
   band reaches under it (117 pt on the device); with one tab there is no strip and the band is
-  the row's (73 pt). The strip (and the band under it) shows while the page's top is in view
-  and goes as the page scrolls the strip's height; mid-page the bar comes back without it, so it
-  never covers a fixed header resting at the band's bottom.
+  the row's (73 pt). The strip collapses with the field, on the field's own progress (1:1 with
+  the finger, then the snap's spring): it rides up on the band's bottom edge and goes under the
+  row band's line (clipped there, never faded: glass does not follow a fade on the device), and
+  is hidden once all of it is under. Once the field has fully collapsed mid-page the strip is
+  latched: a move up brings the row back without it, so it never covers a fixed header resting
+  at the band's bottom, and it comes out with the page's top, 1:1. A tap on the slim band, the
+  pointer on it (iPad) or a drag arriving at it brings the bar back with the strip anywhere.
+  Showing another tab keeps the strip as it is on screen. Under Reduce Motion the strip follows
+  the bar's resting state inside its crossfade. docs/research/strip-collapse.md.
 - Find and the gallery fade the band with the capsules: an empty band never stays at the top.
   Editing keeps it (the field widens in its row on the band).
 - Under a full-width status bar (iPad-size windows) the band runs from the top edge to under the

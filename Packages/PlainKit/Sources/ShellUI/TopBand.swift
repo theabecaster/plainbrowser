@@ -27,6 +27,10 @@ final class TopBand: UIView {
     let hostLabel = UILabel()
     /// A tap on the collapsed band.
     var onTap: () -> Void = {}
+    /// The pointer moved onto the collapsed band (iPad), or a drag arrived at it: like a tap,
+    /// the bar comes back, the tab strip with it, so a drop can land on the strip.
+    var onPointer: () -> Void = {}
+    var onDragArrived: () -> Void = {}
     /// The bar is collapsed: a tap brings it back, and VoiceOver reads the band as the address.
     private(set) var isCollapsed = false
     private var host: String?
@@ -69,6 +73,8 @@ final class TopBand: UIView {
         updateFont()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (band: TopBand, _) in band.updateFont() }
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+        addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
+        addInteraction(UIDropInteraction(delegate: self))
         accessibilityIdentifier = "topBand"
         accessibilityTraits = .button
         isAccessibilityElement = false
@@ -197,6 +203,30 @@ final class TopBand: UIView {
     @objc private func tapped() {
         guard isCollapsed else { return }
         onTap()
+    }
+
+    /// The pointer arriving on the slim band brings the bar back, as the pointer at the top of a
+    /// Mac's full-screen window does.
+    @objc private func hovered(_ recognizer: UIHoverGestureRecognizer) {
+        guard recognizer.state == .began, isCollapsed else { return }
+        onPointer()
+    }
+}
+
+/// A drag over the collapsed band brings the bar and the strip out; the band itself takes no drop
+/// (the strip, the page or the field under the finger do once the bar is out).
+extension TopBand: UIDropInteractionDelegate {
+    func dropInteraction(_ interaction: UIDropInteraction, canHandle session: any UIDropSession) -> Bool {
+        isCollapsed
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnter session: any UIDropSession) {
+        guard isCollapsed else { return }
+        onDragArrived()
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: any UIDropSession) -> UIDropProposal {
+        UIDropProposal(operation: .cancel)
     }
 }
 #endif

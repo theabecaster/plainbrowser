@@ -209,3 +209,36 @@ The decision is in docs/decisions.md, "Page appearance works both ways".
     62.7 MB, this change 67.9, 68.1, 67.6 MB. The footprint lands on either of two levels about
     5 MB apart on both sides (dev's third round here, this change's third round before); no
     regression.
+## Tab bars when the toolbar collapses (checked 2026-11-28)
+
+What other browsers and Apple's guidance do with a row of tabs when the toolbar shrinks on scroll.
+Sources are web pages read on 2026-11-28; [I] marks what only forum posts or search summaries say.
+Plain's design: `docs/research/strip-collapse.md`.
+
+- **Apple's minimize behavior** (`UITabBarController.tabBarMinimizeBehavior`, SwiftUI
+  `tabBarMinimizeBehavior(_:)`, iOS and iPadOS 26): the bar *minimizes*, it is not removed. HIG,
+  Tab bars: "A person can exit the minimized state by tapping a tab or scrolling to the top of
+  the view." Apple's sample and the API docs scope `.onScrollDown` to iPhone; on iPadOS
+  `.automatic` does not minimize (developer.apple.com, swiftui/view/tabbarminimizebehavior;
+  developer.apple.com/design/human-interface-guidelines/tab-bars).
+- **Safari on iPadOS:** two tab layouts, Separate (the tab bar its own row under the toolbar, the
+  default in iPadOS 26.0) and Compact (tabs merged into the toolbar), restored in iPadOS 26.4
+  (Settings > Apps > Safari > Tabs; macrumors.com, 9to5mac.com 2026-03-26). With Separate, the
+  tab bar hides on scroll down with the toolbar and comes back on a small scroll up or a tap on
+  the top edge; not configurable [I] (discussions.apple.com threads 252834692, 256211577).
+- **Safari on the Duo's inner screen** (owner's recording, `docs/research/safari-duo-top.md`): the
+  strip (34 pt) leaves with the bar into a 45 pt band holding the host; the page's inset moves
+  with it. It comes back whole with the bar.
+- **Safari on iPhone 26:** the bar shrinks to a small capsule with the site's host while reading.
+- **Firefox for iOS** (141+): the toolbar hides on scroll down and returns on scroll up; on iPad
+  the tab bar hides with it, and users have asked for a lock (support.mozilla.org question
+  1374599; connect.mozilla.org idea 100527) [I].
+- **Chrome on iPad:** a user report says the top tabs disappear on scroll [I]; no Google source.
+  Chrome on Android phones hides its toolbar on scroll and returns it on a small scroll up.
+- **Arc:** desktop only for tabs (the sidebar; Arc Search on iPhone has no tab row). Its hidden
+  sidebar slides out when the pointer reaches the window's edge [I] (community descriptions).
+- **Pointer at the top:** no verified source for Safari on iPad revealing a hidden toolbar on
+  hover. On iPadOS the pointer at the top edge shows the system menu bar.
+- Summary: no browser keeps a full tab row while reading, and none keeps a separate slim tab row;
+  the tabs leave with the toolbar and come back with it, on a scroll up, a tap at the top, or the
+  page's top.

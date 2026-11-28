@@ -1026,6 +1026,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// How collapsed the bar is now (0 expanded, 1 collapsed).
     var collapseProgress: CGFloat { collapse.progress }
 
+    /// Where the bar rests, or where the snap running now takes it (`ChromeRest.progress`).
+    var chromeRestProgress: CGFloat { collapse.rest.progress }
+
     /// The bar is collapsed, or on its way there.
     var isChromeCollapsed: Bool {
         (snap.isRunning ? snap.target : collapse.progress) > 0
@@ -1299,6 +1302,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             crossfadeTarget = target
             // The top band is the chrome's sibling: it crossfades with it.
             if chromeOnTop { Motion.crossfade(duo.top.band, changes: {}) }
+            // So is the strip's clip: the strip goes or comes inside the same crossfade.
+            if chromeOnTop, let well = duo.top.stripWell { Motion.crossfade(well, changes: {}) }
             Motion.crossfade(chromeGlass, changes: {
                 self.collapse.place(at: target)
                 self.applyCollapse(target)
@@ -1379,6 +1384,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        // The whole step on the page on screen, the top bar's band and strip included.
+        let signposter = Signposts.signposter
+        let step = signposter.isEnabled && scrollView === pageScrollView ? signposter.beginInterval(Signposts.scrollStep) : nil
+        defer { if let step { signposter.endInterval(Signposts.scrollStep, step) } }
         // Any page under the top bar, a split's other pane and the reader too: WebKit's own move
         // to a page's top goes on to under the bar (its move back calls this again).
         if let top = duo.topGeometry {
@@ -1388,9 +1397,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             topBarPageDidScroll(top)
         }
         guard scrollView === pageScrollView, !isEditingAddress else { return }
-        let signposter = Signposts.signposter
-        let step = signposter.isEnabled ? signposter.beginInterval(Signposts.scrollStep) : nil
-        defer { if let step { signposter.endInterval(Signposts.scrollStep, step) } }
         let (top, bottom) = scrollRange(scrollView)
         let offset = scrollView.contentOffset.y
 

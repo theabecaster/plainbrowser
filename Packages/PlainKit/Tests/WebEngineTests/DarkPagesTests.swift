@@ -203,11 +203,11 @@ struct DarkPagesTests {
             return .html(darkPage((1...8).map {
                 "<img id=p\($0) src=\"/grey-photo.png\" style=\"width:47vw;height:90vh;margin:1vw;object-fit:cover\">"
             }.joined()))
-        // The same gallery with a caption under each picture.
+        // The same gallery with a caption under each picture, and words before and after.
         case "/dark-captioned-gallery":
-            return .html(darkPage((1...8).map {
+            return .html(darkPage("<p style=\"margin:0\">Photos from the trip.</p>" + (1...8).map {
                 "<figure style=\"display:inline-block;width:47vw;margin:1vw\"><img src=\"/grey-photo.png\" style=\"width:100%;height:90vh;object-fit:cover\"><p style=\"margin:0\">Photo \($0)</p></figure>"
-            }.joined()))
+            }.joined() + "<p>All rights reserved.</p><p>Contact</p>"))
         // An article that opens on two illustrations filling the screen: its prose makes it one.
         case "/dark-illustrated":
             return .html(darkPage("<h1 id=text style=\"margin:0;height:10vh\">An article</h1>"

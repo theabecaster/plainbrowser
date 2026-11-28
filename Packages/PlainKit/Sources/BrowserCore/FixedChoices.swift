@@ -357,8 +357,8 @@ public enum FixedChoices {
     /// top two points of an ordinary article (by area it filled over half of that screen, and
     /// Light was never offered there). One picture alone at those points is a viewer only on a
     /// page that doesn't scroll (under one and a half screens); a gallery shows three or more
-    /// different pictures, or two on a page with as many pictures as paragraphs or more (a
-    /// caption each; an article can open on two illustrations). A picture or player that shows
+    /// different pictures, or two on a page with a third picture of their size (within a
+    /// tenth; an article can open on two illustrations, a gallery goes on in rows). A picture or player that shows
     /// nothing has no vote. The first `lightPagesContentRead` such elements are measured
     /// (layout reads only).
     public static let lightPagesContentShare = 1.0 / 3.0

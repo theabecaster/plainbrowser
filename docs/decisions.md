@@ -925,7 +925,8 @@ sources: docs/research/notes.md, "Page appearance, both ways".
   a game, a WebGL app, an editor's own theme), or pictures show at four of the five points the
   checks look at (a photo viewer, a gallery; a hero across a wide screen covers three and is not
   one). Three or more different pictures at those points are a gallery, or two on a page with
-  as many pictures as paragraphs or more (a caption each; an article can open on two illustrations); one alone is a
+  a third picture of their size (an article can open on two illustrations; a gallery goes on in
+  rows); one alone is a
   viewer only on a page that doesn't scroll. A picture or player that shows nothing (faded out)
   has no vote in any check: what shows under it is read. Those stay as made; converting the frame around the content gains nothing and the
   dark is part of it. Looked at on the first frame, at DOMContentLoaded and at load, and again

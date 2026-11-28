@@ -20,16 +20,16 @@ struct CompletenessTests {
         let link = harness.server.url("/b")
 
         let menu = try #require(await harness.pool.linkMenu(for: link, in: tab))
-        #expect(menu.sections == [[.openInNewTab, .openInBackground], [.copyLink, .share], [.downloadLinkedFile]])
+        #expect(menu.sections == [[.openInNewTab, .openInPrivateTab, .openInBackground], [.copyLink, .share], [.downloadLinkedFile]])
         #expect(menu.hasPreview)
         #expect(menu.element.imageURL == nil)
         let titles = menu.menu { _ in }.children.compactMap { $0 as? UIMenu }.map { $0.children.map(\.title) }
-        #expect(titles == [["Open in New Tab", "Open in Background"], ["Copy Link", "Share"], ["Download Linked File"]])
+        #expect(titles == [["Open in New Tab", "Open in Private Tab", "Open in Background"], ["Copy Link", "Share"], ["Download Linked File"]])
 
         // The shell says a second pane is on screen.
         harness.host.hasOtherPane = true
         let split = try #require(await harness.pool.linkMenu(for: link, in: tab))
-        #expect(split.sections[0] == [.openInNewTab, .openInBackground, .openInOtherPane])
+        #expect(split.sections[0] == [.openInNewTab, .openInPrivateTab, .openInBackground, .openInOtherPane])
     }
 
     @Test func pressedImageInALinkAddsImageItems() async throws {

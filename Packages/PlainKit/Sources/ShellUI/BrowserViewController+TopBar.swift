@@ -529,15 +529,18 @@ extension BrowserViewController {
 
     // MARK: The tab list's tab count
 
-    /// The strip and the sidebar show from the second tab: the layout reads the count kept here,
-    /// updated when the tabs change rather than on every layout pass.
-    func updatePageTabCount() {
-        let count = session.tabs.otherTabCount(besides: nil)
+    /// The strip and the sidebar show from the shown mode's second page tab (they list that mode
+    /// only, with no switch to the other: docs/research/private-mode-edges.md, rule 11): the layout
+    /// reads the count kept here, updated when the tabs or the mode change rather than on every
+    /// layout pass. `modeChanged`: the list comes or goes in place, in a crossfade, as the lists
+    /// swap modes; nothing slides on a change of mode.
+    func updatePageTabCount(modeChanged: Bool = false) {
+        let count = session.tabs.pageEntries(private: showsPrivateMode).count
         guard count != duo.pageTabCount else { return }
         let crossed = (count > 1) != (duo.pageTabCount > 1)
         duo.pageTabCount = count
         guard crossed, duo.layout?.tabLayout != nil, view.window != nil else { return }
-        animateTabListPresence()
+        animateTabListPresence(crossfade: modeChanged)
     }
 
     /// The second tab opened, or the tab list went back to one tab: the strip or the sidebar comes
@@ -545,9 +548,10 @@ extension BrowserViewController {
     /// inside the same spring. The list is built at its resting frame and only its transform and
     /// opacity move; the one leaving goes as a picture of itself, so the layout is already the
     /// one-tab layout while it fades. A second change mid-flight starts from what is on screen.
-    private func animateTabListPresence() {
+    /// `crossfade` (a change of mode, or Reduce Motion): there or gone in one crossfade.
+    private func animateTabListPresence(crossfade: Bool = false) {
         let shows = { self.duo.layout.map { $0.showsStrip || $0.showsSidebar } ?? false }
-        guard !Motion.prefersCrossfade else {
+        guard !Motion.prefersCrossfade, !crossfade else {
             // Reduce Motion: the list is there or gone inside one crossfade; nothing moves.
             removeLeavingTabLists()
             view.setNeedsLayout()

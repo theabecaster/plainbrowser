@@ -70,6 +70,68 @@ private mode must never do (NN/g: show the active mode; Safari and Chrome keep y
 you leave it). The cost is one tap (Leave Private, or Tabs) for a user who opened New Private Tab
 by mistake, and that tap is on the screen they land on.
 
+## Revision 2: no always-visible Private | Tabs switch on wide screens
+
+Owner, 2026-11-28: "on iPhone Duo inner screen and iPad there's now a private toggle always
+showing, but I'd prefer if that was more discreet. The toggle when the tab switcher comes up is a
+great place. I just think it defeats our app's 'plain' goal. I like the control of course but I'd
+like to keep the main interface clean while still giving the user the right control and
+experience."
+
+7. **The switcher's Private | Tabs is the one visible mode control, on every screen.** The strip's
+   trailing switch and the sidebar's (and rail's) Private and Tabs rows go, with their hairline
+   and their long-press menus. iPad: not a supported device on origin/dev; the strip and the
+   sidebar are the same code at any regular width, so an iPad build inherits this.
+8. **The mode stays obvious without it:** Night chrome (top bar glass, strip, sidebar column,
+   status-bar strip), the hand and "Private" in the pill, the private start screen with "Private"
+   and Leave Private, and the switcher opening on the private list.
+9. **Quiet ways in, no new chrome:** the "+" long press (New Private Tab), the tabs menu and More
+   (New Private Tab), ⇧⌘N, a link's **Open in Private Tab** (new: on regular pages only; in a
+   private page Open in New Tab is already private), the start screen's Private Tab, the
+   switcher's Private side. **Quiet ways out:** Leave Private (start screen, More on an empty
+   private tab), the "+" long press and tabs menu (New Tab), the switcher's Tabs side, closing the
+   last private tab, Close All Private Tabs (tabs menu, switcher More).
+10. **The sidebar shows nothing about the mode** beyond its Night column. A header ("Private") was
+   considered and left out: the column's Night and the pill already say it, and a row that only
+   labels is the chrome the owner asked to remove.
+11. **The strip and the sidebar list the shown mode's tabs and show from that mode's second tab.**
+   With the switch gone, a strip with one private chip (regular tabs hidden behind a control that
+   is no longer there) would be a list with nothing to switch to, against the rule the strip and
+   the sidebar already follow ("the tab list earns its place from the second tab"). The count
+   follows the mode on every change of mode.
+
+| # | Layouts | Situation | Before (dev) | Required (final) | Test |
+|---|---|---|---|---|---|
+| R1 | I strip | Regular, 2+ tabs | strip + Private \| Tabs at its end | strip only | `PrivateWideTests.testNoModeSwitchOnTheStrip` |
+| R2 | I sidebar, rail | Regular, 2+ tabs | Private and Tabs rows, hairline, then New Tab and tabs | New Tab (when the bar has no "+") and tabs | `testNoModeSwitchInTheSidebar` |
+| R3 | I | "+" long press → New Private Tab, Cancel | private start (revision 1) | same; strip/sidebar hidden (one private tab: none to list) | `testOwnerStepsStayPrivateWide` |
+| R4 | I | Two private pages | strip lists both, switch says Private | strip lists both, Night; no switch | `testNoModeSwitchOnTheStrip` |
+| R5 | I | Private page → back to the regular tab seen last | one tap on Tabs | strip: the tabs button → Tabs → the card; sidebar and rail (the tabs button shows or hides the sidebar): its long press → Show All Tabs, a pinch in, or ⌘⇧\, then Tabs → the card. "+" long press → New Tab makes a new regular tab instead | `testLeavingPrivateWithoutTheSwitch` |
+| R6 | I, P, O | Link long press on a regular page → Open in Private Tab | not offered | a private tab with the link, on screen, private chrome | `testOpenLinkInPrivateTab`, `LinkMenuRulesTests` |
+| R7 | I, P, O | Link long press on a private page | Open in New Tab (private) | same; no Open in Private Tab | `LinkMenuRulesTests` |
+| R8 | I | Close All Private Tabs | strip/sidebar Private long press, tabs menu | tabs menu, switcher More | existing (`testCloseAllPrivateTabsFromTheTabsMenu`) |
+| R9 | I | 3 regular tabs, 1 private page on screen | strip with 1 private chip + switch | no strip (one tab in this mode); the page gets the room | `testNoModeSwitchOnTheStrip` |
+| R10 | I split | Going private in a split | ends the split when the other pane holds a regular tab; an empty pane stays (it turns private) | same | `testSplitEntryStaysPrivate` |
+
+Codex review of revision 2, folded in:
+
+| Finding | Taken? | What changed |
+|---|---|---|
+| R5 on sidebar layouts: the tabs button toggles the sidebar, so the switcher is the tabs menu's Show All Tabs (or a pinch in, or ⌘⇧\) (blocking) | Yes | R5 names it per layout: strip, the tabs button; sidebar and rail, the tabs button's long press → Show All Tabs, a pinch in or ⌘⇧\. "+" long press → New Tab opens a new regular tab, not the one seen last. |
+| Open in Private Tab needs its own placement, created private before the load (blocking) | Yes | `LinkMenuItem.openInPrivateTab` → `LinkOpenPlacement.privateTab` → the shell makes a private tab, loads, shows. |
+| Opener across modes | Yes | No opener: Back on its first page does not close it into a regular page, and closing it follows the private list's rules (the regular tab seen last when it was the last one). |
+| The count must follow the mode, and a mode change must not slide the list | Yes | `updatePageTabCount` counts the shown mode's page tabs (`showsPrivateMode`, empty tabs left out) and runs from `setPrivateChrome` too; a change of mode that shows or hides the list crossfades it (the Reduce Motion path), a tab opened or closed in one mode springs as before. |
+| "Second tab" means a second page tab; split exceptions | Yes | R3: an empty private start never counts. R10: a split ends only when the other pane holds a tab of the other mode (an empty pane stays, private). |
+| Close All Private Tabs on an empty private start or empty pane | Yes, by routing | There the switcher's Private side → More is the way (the tabs menu's Close All needs a private page on screen); kept so a menu never offers to close what is not on screen. |
+| Open in Private Tab placement, scope, preview | Yes | In the opening group, right after Open in New Tab; web (http/https) links only, linked images too; never in a private tab. The live preview still loads in the source tab's mode before an item is picked: only the tab it opens is private. |
+| Supersede the earlier rules; keep New Private Tab's label | Yes | state-rules (strip row, sidebar rows) and decisions ("Private as a clear mode on wide screens") get a dated note; the sidebar's New Tab row still reads New Private Tab while private; rule 8's "the switcher opens on the private list" holds when the private list has pages (§6, List shown first). |
+
+Rows changed by this revision: A10, A11 (the strip's Private side: gone; the entry is now the
+switcher's Private side or the "+" long press), A14, A15 (the sidebar's Private row and its long
+press: gone), A16 (the strip's long press: gone), B4 (the Tabs side of the strip and sidebar:
+gone; the switcher's Tabs side), D9b (Close All Private Tabs from the strip or sidebar: gone; the
+tabs menu and the switcher stay).
+
 ## Edge table
 
 Layouts: **P** iPhone portrait (17, 13 mini), **PL** iPhone landscape, **O** Duo outer screen,

@@ -50,19 +50,33 @@ import Testing
         let sections = LinkMenuRules.sections(
             for: LinkElement(linkURL: web, imageURL: nil), canOpenInOtherPane: false, canSaveImages: true
         )
-        #expect(sections == [[.openInNewTab, .openInBackground], [.copyLink, .share], [.downloadLinkedFile]])
+        #expect(sections == [[.openInNewTab, .openInPrivateTab, .openInBackground], [.copyLink, .share], [.downloadLinkedFile]])
+    }
+
+    /// Open in Private Tab on regular pages only: in a private tab, Open in New Tab is private.
+    @Test func openInPrivateTabOnRegularPagesOnly() {
+        let element = LinkElement(linkURL: web, imageURL: nil)
+        let regular = LinkMenuRules.sections(for: element, canOpenInOtherPane: false, canSaveImages: true)
+        #expect(regular.first == [.openInNewTab, .openInPrivateTab, .openInBackground])
+        let inPrivate = LinkMenuRules.sections(for: element, canOpenInOtherPane: false, canSaveImages: true, inPrivateTab: true)
+        #expect(inPrivate.first == [.openInNewTab, .openInBackground])
+        // Never for app links or an image alone.
+        let mail = LinkElement(linkURL: URL(string: "mailto:a@example.com")!, imageURL: nil)
+        #expect(!LinkMenuRules.sections(for: mail, canOpenInOtherPane: false, canSaveImages: true).joined().contains(.openInPrivateTab))
+        let picture = LinkElement(linkURL: nil, imageURL: image)
+        #expect(!LinkMenuRules.sections(for: picture, canOpenInOtherPane: false, canSaveImages: true).joined().contains(.openInPrivateTab))
     }
 
     @Test func otherPaneOnlyWhenTheShellHasOne() {
         let sections = LinkMenuRules.sections(
             for: LinkElement(linkURL: web, imageURL: nil), canOpenInOtherPane: true, canSaveImages: true
         )
-        #expect(sections.first == [.openInNewTab, .openInBackground, .openInOtherPane])
+        #expect(sections.first == [.openInNewTab, .openInPrivateTab, .openInBackground, .openInOtherPane])
         let windowed = LinkMenuRules.sections(
             for: LinkElement(linkURL: web, imageURL: nil), canOpenInOtherPane: true, canOpenInNewWindow: true,
             canSaveImages: true
         )
-        #expect(windowed.first == [.openInNewTab, .openInBackground, .openInOtherPane, .openInNewWindow])
+        #expect(windowed.first == [.openInNewTab, .openInPrivateTab, .openInBackground, .openInOtherPane, .openInNewWindow])
     }
 
     @Test func linkedImageAddsImageSectionLast() {
@@ -101,7 +115,7 @@ import Testing
 
     @Test func menuWordingIsTitleCase() {
         #expect(LinkMenuItem.allCases.map(\.title) == [
-            "Open in New Tab", "Open in Background", "Open in Other Pane", "Open in New Window", "Copy Link", "Share",
+            "Open in New Tab", "Open in Private Tab", "Open in Background", "Open in Other Pane", "Open in New Window", "Copy Link", "Share",
             "Download Linked File", "Save Image", "Copy Image",
         ])
     }

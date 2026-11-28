@@ -375,6 +375,36 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertEqual(app.buttons["addressPill"].label, "Private Address")
     }
 
+    /// A link's Open in Private Tab (a quiet way in, no chrome): the page opens in a private tab,
+    /// on screen, the bar private. A private page's link menu has no such item.
+    func testOpenLinkInPrivateTab() throws {
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        let link = app.webViews.links["Go to B"].firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 3))
+        link.press(forDuration: 1.2)
+        let item = app.buttons["Open in Private Tab"]
+        XCTAssertTrue(item.waitForExistence(timeout: 4), "the link menu offers Open in Private Tab")
+        item.tap()
+        waitForPage(app, "Page B")
+        let pill = app.buttons["addressPill"]
+        let privateNow = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Private Address"), object: pill)
+        XCTAssertEqual(XCTWaiter().wait(for: [privateNow], timeout: 3), .completed, "the page is private")
+        app.terminate()
+
+        // In a private tab, Open in New Tab is private already.
+        let again = try launch()
+        close(again, .grabber)
+        again.buttons["start.privateTab"].tap()
+        go(again, to: "/a")
+        waitForPage(again, "Page A")
+        let privateLink = again.webViews.links["Go to B"].firstMatch
+        privateLink.press(forDuration: 1.2)
+        XCTAssertTrue(again.buttons["Open in New Tab"].waitForExistence(timeout: 4))
+        XCTAssertFalse(again.buttons["Open in Private Tab"].exists)
+    }
+
     /// The app backgrounded with the new private tab's sheet up comes back private.
     func testBackgroundingStaysPrivate() throws {
         let app = try launch()

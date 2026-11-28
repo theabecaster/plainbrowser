@@ -2,8 +2,8 @@ import XCTest
 
 /// Private as a clear mode on wide screens (docs/decisions.md, "Private as a clear mode on wide
 /// screens, in Night and Horizon"): the strip and the sidebar list one mode's tabs, never the two
-/// mixed; their Private | Tabs switch enters and leaves in one tap and brings back the tab seen
-/// last; a split shows one mode; Close All Private Tabs is on the switch's Private side.
+/// mixed, with no switch of their own (owner, 2026-11-28: the tab switcher's Private | Tabs is
+/// the control; docs/research/private-mode-edges.md, revision 2); a split shows one mode.
 ///
 /// They need a regular-width window: the Duo's inner screen unfolded (`scripts/duo-fold.sh <sim>
 /// Open`) or an iPad-size resizable window. Elsewhere they skip.
@@ -102,10 +102,10 @@ final class PrivateWideTests: XCTestCase {
 
     // MARK: The strip
 
-    /// The strip lists the regular tabs only; Private at its end enters private in one tap (a new
-    /// private tab, the field up), the strip then lists the private tabs only, and Tabs brings the
-    /// regular tab seen last back in one tap. Private again brings the private tab back.
-    func testTheStripShowsOneModeAndItsSwitchEntersAndLeaves() throws {
+    /// The switcher is the way between the modes on the strip layout: the tabs button opens it,
+    /// its Private side lists the private tabs, its Tabs side the regular ones. The strip lists
+    /// the shown mode's tabs from its second page tab.
+    func testTheStripShowsOneModeAndTheSwitcherMovesBetween() throws {
         let app = try launch()
         try requireWide(app)
         go(app, to: "/a", heading: "Page A")
@@ -113,47 +113,26 @@ final class PrivateWideTests: XCTestCase {
         go(app, to: "/b", heading: "Page B")
         let tabs = stripTabs(app)
         wait("two regular tabs in the strip") { tabs.count == 2 }
-        let privateSide = app.buttons["tabStrip.private"]
-        let tabsSide = app.buttons["tabStrip.regular"]
-        XCTAssertTrue(tabsSide.isSelected, "the shown mode is selected")
-        XCTAssertFalse(privateSide.isSelected)
 
-        privateSide.tap()
-        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3), "a new private tab, straight to the field")
+        app.buttons["newTab"].firstMatch.press(forDuration: 1.0)
+        XCTAssertTrue(app.buttons["newTabMenu.private"].waitForExistence(timeout: 3))
+        app.buttons["newTabMenu.private"].tap()
         go(app, to: "/c", heading: "Page C")
-        wait("in private") { self.isPrivate(app) }
-        wait("the strip lists the private tab only") { tabs.count == 1 }
-        XCTAssertTrue(privateSide.isSelected)
-        XCTAssertEqual(tabsSide.value as? String, "2 tabs", "the other side's count")
+        wait("in private, one private page: no strip") { self.isPrivate(app) && tabs.count == 0 }
+        app.buttons["newTab"].firstMatch.tap()
+        go(app, to: "/d", heading: "Page D")
+        wait("the strip lists the two private pages") { tabs.count == 2 }
 
-        tabsSide.tap()
-        wait("one tap back to the regular tab seen last") { self.pillShows(app, "/b") }
-        XCTAssertFalse(isPrivate(app))
+        app.buttons["tabs"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["galleryRegular"].waitForExistence(timeout: 3), "the switcher")
+        XCTAssertTrue(app.buttons["galleryPrivate"].isSelected, "on Private")
+        XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "2 tabs")
+        app.buttons["galleryRegular"].tap()
+        let card = app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 3))
+        card.tap()
+        wait("out of private") { !self.isPrivate(app) }
         wait("the strip lists the regular tabs again") { tabs.count == 2 }
-        XCTAssertEqual(privateSide.value as? String, "1 tab", "the private tab stays open")
-
-        privateSide.tap()
-        wait("the private tab seen last comes back") { self.pillShows(app, "/c") }
-        XCTAssertTrue(isPrivate(app))
-    }
-
-    /// Entering private with none open shows the private start screen behind the field, and
-    /// closing the field untouched stays in private (it was asked for), with the way out on it.
-    func testEnteringPrivateFromTheSwitchStaysPrivate() throws {
-        let app = try launch()
-        try requireWide(app)
-        go(app, to: "/a", heading: "Page A")
-        tabsMenu(app, pick: "New Tab")
-        go(app, to: "/b", heading: "Page B")
-        app.buttons["tabStrip.private"].tap()
-        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3))
-        closeSearch(app)
-        XCTAssertTrue(app.staticTexts["start.privateTitle"].waitForExistence(timeout: 3), "the private start screen")
-        XCTAssertTrue(isPrivate(app))
-        XCTAssertTrue(app.buttons["start.regularTab"].exists, "Leave Private is on it")
-        app.buttons["tabStrip.regular"].tap()
-        wait("out of private, on the regular tab seen last") { self.pillShows(app, "/b") }
-        XCTAssertFalse(app.staticTexts["start.privateTitle"].exists)
     }
 
     /// The top bar's "+" opens the shown mode's kind; its long press, the other one.
@@ -175,9 +154,9 @@ final class PrivateWideTests: XCTestCase {
         wait("two private tabs in the strip") { self.stripTabs(app).count == 2 }
     }
 
-    /// Close All Private Tabs from the switch's Private side: every private tab goes, the regular
-    /// tab seen last is back, nothing private is left to come back.
-    func testCloseAllPrivateTabsFromTheSwitch() throws {
+    /// Close All Private Tabs from the tabs menu: every private tab goes, the regular tab seen
+    /// last is back, nothing private is left to come back.
+    func testCloseAllPrivateTabsFromTheTabsMenu() throws {
         let app = try launch()
         try requireWide(app)
         go(app, to: "/a", heading: "Page A")
@@ -186,47 +165,17 @@ final class PrivateWideTests: XCTestCase {
         go(app, to: "/b", heading: "Page B")
         app.buttons["newTab"].firstMatch.tap()
         go(app, to: "/c", heading: "Page C")
-        let privateSide = app.buttons["tabStrip.private"]
-        wait("two private tabs") { privateSide.value as? String == "2 tabs" }
-        privateSide.press(forDuration: 1.0)
-        let closeAll = app.buttons["tabStrip.closeAllPrivate"]
-        XCTAssertTrue(closeAll.waitForExistence(timeout: 3))
-        closeAll.tap()
+        wait("two private tabs") { self.stripTabs(app).count == 2 }
+        tabsMenu(app, pick: "Close All Private Tabs")
         wait("back on the regular tab") { self.pillShows(app, "/a") }
         XCTAssertFalse(isPrivate(app))
         XCTAssertFalse(app.buttons["reopenTab"].exists, "private tabs never come back")
     }
 
-    // MARK: The sidebar
-
-    /// The sidebar lists one mode's tabs; its head's Private and Tabs rows switch, one tap each.
-    func testTheSidebarShowsOneModeAndItsHeadSwitches() throws {
-        let app = try launch(["-PlainInMemoryStore", "-PlainTabLayout", "left"])
-        try requireWide(app)
-        go(app, to: "/a", heading: "Page A")
-        tabsMenu(app, pick: "New Tab")
-        go(app, to: "/b", heading: "Page B")
-        let rows = sideRows(app)
-        wait("two regular rows") { rows.count == 2 }
-        let privateRow = app.otherElements["sideTabs"].descendants(matching: .any)["sideTabs.private"]
-        let tabsRow = app.otherElements["sideTabs"].descendants(matching: .any)["sideTabs.regular"]
-        XCTAssertTrue(tabsRow.isSelected)
-        privateRow.tap()
-        go(app, to: "/c", heading: "Page C")
-        wait("in private") { self.isPrivate(app) }
-        wait("the private row only") { rows.count == 1 }
-        XCTAssertTrue(privateRow.isSelected)
-        XCTAssertEqual(tabsRow.value as? String, "2 tabs")
-        tabsRow.tap()
-        wait("back to the regular tab seen last") { self.pillShows(app, "/b") }
-        wait("the regular rows again") { rows.count == 2 }
-        XCTAssertFalse(isPrivate(app))
-    }
-
     // MARK: Split
 
     /// A split shows one mode: going private in a split ends it (the other pane's tab stays open
-    /// in its list), and coming back shows the one regular page.
+    /// in its list), and coming back through the switcher shows the one regular page.
     func testASplitEndsWhenTheModeChanges() throws {
         let app = try launch()
         try requireWide(app, landscape: true)
@@ -238,15 +187,15 @@ final class PrivateWideTests: XCTestCase {
         let b = app.webViews.staticTexts["Page B"]
         wait("pages A and B side by side", timeout: 10) { a.exists && b.exists && a.frame.maxX <= b.frame.minX }
 
-        app.buttons["tabStrip.private"].tap()
+        tabsMenu(app, pick: "New Private Tab")
         go(app, to: "/c", heading: "Page C")
         wait("in private, one pane") { self.isPrivate(app) && !a.exists && !b.exists }
         let c = app.webViews.staticTexts["Page C"]
         XCTAssertLessThan(c.frame.minX, app.windows.firstMatch.frame.width / 3, "the private page fills the window")
 
-        app.buttons["tabStrip.regular"].tap()
-        wait("back on the regular tab seen last, alone") { self.pillShows(app, "/b") && !a.exists }
-        XCTAssertEqual(app.buttons["tabStrip.regular"].value as? String, "2 tabs", "A is still open")
+        app.buttons["tabs"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["galleryRegular"].waitForExistence(timeout: 3))
+        XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "2 tabs", "A and B are still open")
     }
 
     // MARK: Closing the field never changes the mode (docs/research/private-mode-edges.md)
@@ -293,31 +242,58 @@ final class PrivateWideTests: XCTestCase {
     }
 
     /// The sidebar's ways in: the Private row (none open) and its long press's New Private Tab.
+    /// The sidebar layout: in through the tabs menu, closed untouched, still private (the sidebar
+    /// goes: no private page to list); out through the switcher (the tabs button shows or hides
+    /// the sidebar there, so its long press's Show All Tabs), back on the regular tab seen last.
     func testSidebarEntriesStayPrivate() throws {
         let app = try launch(["-PlainInMemoryStore", "-PlainTabLayout", "left"])
         try requireWide(app)
         go(app, to: "/a", heading: "Page A")
-        // The sidebar shows with two tabs.
         tabsMenu(app, pick: "New Tab")
         go(app, to: "/b", heading: "Page B")
-        let head = app.otherElements["sideTabs"].descendants(matching: .any)
-        wait("the sidebar") { head["sideTabs.private"].exists }
-        head["sideTabs.private"].tap()
-        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3))
+        wait("two rows") { self.sideRows(app).count == 2 }
+        tabsMenu(app, pick: "New Private Tab")
         closeSearch(app)
-        expectPrivateStart(app, "the Private row")
-        XCTAssertTrue(head["sideTabs.private"].isSelected, "the sidebar says private")
-        head["sideTabs.regular"].tap()
-        wait("back on Page B") { self.pillShows(app, "/b") }
+        expectPrivateStart(app, "the sidebar layout")
+        go(app, to: "/c", heading: "Page C")
+        tabsMenu(app, pick: "New Private Tab")
+        go(app, to: "/d", heading: "Page D")
+        wait("the sidebar lists the two private pages") { self.sideRows(app).count == 2 && self.isPrivate(app) }
 
-        head["sideTabs.private"].press(forDuration: 1.0)
-        let newPrivate = app.buttons["sideTabs.newPrivateTab"]
-        XCTAssertTrue(newPrivate.waitForExistence(timeout: 3))
-        newPrivate.tap()
-        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3))
-        closeSearch(app)
-        expectPrivateStart(app, "the Private row's long press")
-        XCTAssertTrue(head["sideTabs.private"].isSelected, "the sidebar says private")
+        tabsMenu(app, pick: "Show All Tabs")
+        XCTAssertTrue(app.buttons["galleryPrivate"].waitForExistence(timeout: 3), "the switcher, on Private")
+        XCTAssertTrue(app.buttons["galleryPrivate"].isSelected)
+        app.buttons["galleryRegular"].tap()
+        let card = app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 3))
+        card.tap()
+        wait("out of private") { !self.isPrivate(app) }
+        wait("the regular rows again") { self.sideRows(app).count == 2 }
+    }
+
+    /// No Private | Tabs on the strip or in the sidebar (owner, 2026-11-28): the switcher's is
+    /// the mode control. The strip lists the shown mode from its second page tab: one private page
+    /// beside regular ones shows no strip.
+    func testNoModeSwitchOnTheStripOrInTheSidebar() throws {
+        for layout in ["above", "left"] {
+            let app = try launch(["-PlainInMemoryStore", "-PlainTabLayout", layout])
+            try requireWide(app)
+            go(app, to: "/a", heading: "Page A")
+            tabsMenu(app, pick: "New Tab")
+            go(app, to: "/b", heading: "Page B")
+            let list = layout == "above" ? stripTabs(app) : sideRows(app)
+            wait("\(layout): two regular tabs listed") { list.count == 2 }
+            for id in ["tabStrip.private", "tabStrip.regular", "sideTabs.private", "sideTabs.regular"] {
+                XCTAssertFalse(app.descendants(matching: .any)[id].exists, "\(layout): no \(id)")
+            }
+            tabsMenu(app, pick: "New Private Tab")
+            go(app, to: "/c", heading: "Page C")
+            wait("\(layout): one private page, no list") { self.isPrivate(app) && list.count == 0 }
+            app.buttons["newTab"].firstMatch.tap()
+            go(app, to: "/d", heading: "Page D")
+            wait("\(layout): the second private page brings the list") { list.count == 2 }
+            app.terminate()
+        }
     }
 
     /// A regular split, New Private Tab, closed untouched: one private pane on its start screen;
@@ -336,7 +312,10 @@ final class PrivateWideTests: XCTestCase {
         closeSearch(app)
         expectPrivateStart(app, "from a split")
         XCTAssertFalse(b.exists, "the split ended")
-        XCTAssertEqual(app.buttons["tabStrip.regular"].value as? String, "2 tabs", "A and B are still open")
+        // A and B are still open: the switcher's Tabs side counts them.
+        app.typeKey("\\", modifierFlags: [.command, .shift])
+        XCTAssertTrue(app.buttons["galleryRegular"].waitForExistence(timeout: 3))
+        XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "2 tabs", "A and B are still open")
     }
 
     /// The reverse on the inner screen, and the same mode: a private "+" goes back to its private
@@ -433,23 +412,17 @@ final class PrivateWideTests: XCTestCase {
             if let privatePages { arguments += ["-PlainOpenPrivate", privatePages] }
             let app = try launch(arguments)
             // Every page opened (they open one at a time past four), the last private one on screen.
-            let side = app.descendants(matching: .any)[layout == "above" ? "tabStrip.private" : "sideTabs.private"]
-            let value = count == 1 ? "1 tab" : "\(count) tabs"
-            wait("all \(count) private pages open", timeout: 40) { side.exists && side.value as? String == value && self.isPrivate(app) }
+            // The list shows from the mode's second page tab: one private page has none.
+            let list = layout == "above" ? stripTabs(app) : sideRows(app)
+            let listed = count > 1 ? count : 0
+            wait("all \(count) private pages open", timeout: 40) { list.count == listed && self.isPrivate(app) }
             settle(2)
             shot("\(tag)-\(name)-private")
-            // Its regular twin: one tap on Tabs, the same tabs open.
-            let tabsSide = app.buttons["tabStrip.regular"].exists ? app.buttons["tabStrip.regular"]
-                : app.otherElements["sideTabs"].descendants(matching: .any)["sideTabs.regular"]
-            if tabsSide.exists {
-                tabsSide.tap()
-            } else {
-                // One tab each (no list): the regular page through the tabs menu's switcher.
-                app.buttons["tabs"].tap()
-                if app.buttons["galleryRegular"].waitForExistence(timeout: 3) {
-                    app.buttons["galleryRegular"].tap()
-                    app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch.tap()
-                }
+            // Its regular twin, through the switcher (the one mode control): the same tabs open.
+            app.typeKey("\\", modifierFlags: [.command, .shift])
+            if app.buttons["galleryRegular"].waitForExistence(timeout: 3) {
+                app.buttons["galleryRegular"].tap()
+                app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch.tap()
             }
             wait("out of private", timeout: 5) { !self.isPrivate(app) }
             settle(1.5)
@@ -457,19 +430,24 @@ final class PrivateWideTests: XCTestCase {
             app.terminate()
         }
 
-        // The private start screen and the focused field in private, with the strip.
+        // The private start screen and the focused field in private, with the strip; then the
+        // entry from a regular page frame by frame (as fast as the runner can take them).
         var app = try launch(["-PlainInMemoryStore", "-PlainTabLayout", "above", "-PlainOpen", two])
-        app.buttons["tabStrip.private"].tap()
+        tabsMenu(app, pick: "New Private Tab")
         settle(1.5)
         shot("\(tag)-focus-private")
         closeSearch(app)
         settle(1)
         shot("\(tag)-start-private")
-        // Entry and exit, frame by frame (as fast as the runner can take them).
-        app.buttons["tabStrip.regular"].tap()
-        for index in 0..<4 { shot("\(tag)-exit-\(index)") }
+        app.buttons["start.regularTab"].tap()
+        closeSearch(app)
+        app.typeKey("\\", modifierFlags: [.command, .shift])
+        if app.buttons["galleryRegular"].waitForExistence(timeout: 3) {
+            app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch.tap()
+        }
         settle(1)
-        app.buttons["tabStrip.private"].tap()
+        app.buttons["newTab"].firstMatch.press(forDuration: 1.0)
+        if app.buttons["newTabMenu.private"].waitForExistence(timeout: 3) { app.buttons["newTabMenu.private"].tap() }
         for index in 0..<4 { shot("\(tag)-entry-\(index)") }
         app.terminate()
 
@@ -479,8 +457,8 @@ final class PrivateWideTests: XCTestCase {
             "-PlainInMemoryStore", "-PlainTabLayout", "above", "-PlainOpen", two,
             "-PlainOpenPrivate", ["/article", "/long", "/light-site"].map(url).joined(separator: ","), "-PlainSplit",
         ])
-        let privateSide = app.buttons["tabStrip.private"]
-        wait("three private pages", timeout: 40) { privateSide.exists && privateSide.value as? String == "3 tabs" }
+        let strip = stripTabs(app)
+        wait("three private pages", timeout: 40) { strip.count == 3 && self.isPrivate(app) }
         settle(4)
         shot("\(tag)-split-private")
         app.terminate()

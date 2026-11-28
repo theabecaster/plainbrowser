@@ -321,6 +321,8 @@ extension BrowserViewController {
         data.isPrivate = isPrivate
         pullIndicator.isPrivate = isPrivate
         guard pill.isPrivateTint != isPrivate else { return }
+        // The strip and the sidebar list this mode only: they show from its second page tab.
+        updatePageTabCount(modeChanged: true)
         pill.isPrivateTint = isPrivate
         Motion.animate(Motion.quick) {
             self.pill.setPrivate(isPrivate)

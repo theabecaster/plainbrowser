@@ -237,19 +237,9 @@ final class GalleryBottomBar: UIView {
 /// the way back is the other word, one tap away (owner, 2026-11-27: "confusing how to turn off
 /// private mode"; NN/g: name the modes, show the active one, keep the exit labelled).
 ///
-/// The same control ends the tab strip on wide screens (`Style.strip`: the strip's height, on its
-/// glass), so the phone's switcher and the inner screen's tab list enter and leave private the
-/// same way (docs/decisions.md, "Private as a clear mode on wide screens").
+/// It is the one visible mode control on every screen: the wide screens' strip and sidebar have
+/// none (owner, 2026-11-28: keep the main interface plain; docs/research/private-mode-edges.md).
 final class GalleryModeSwitch: UIView {
-    enum Style {
-        /// The switcher's bar: always on dark glass.
-        case gallery
-        /// The end of the tab strip: on the strip's glass (Paper, or Night while private), as
-        /// tall as a tab.
-        case strip
-    }
-
-    let style: Style
     let privateSide = UIButton(type: .custom)
     let tabsSide = UIButton(type: .custom)
     private let thumb = UIView()
@@ -262,12 +252,11 @@ final class GalleryModeSwitch: UIView {
     /// A side was tapped: true for Private.
     var onSelect: (Bool) -> Void = { _ in }
 
-    private var sideInset: CGFloat { style == .gallery ? 12 : 10 }
-    private var minSide: CGFloat { style == .gallery ? 64 : 52 }
-    private var textStyle: UIFont.TextStyle { style == .gallery ? .subheadline : .footnote }
+    private let sideInset: CGFloat = 12
+    private let minSide: CGFloat = 64
+    private let textStyle: UIFont.TextStyle = .subheadline
 
-    init(style: Style = .gallery) {
-        self.style = style
+    init() {
         super.init(frame: .zero)
         // The bar's cap (AddressPill) would push the capsule off the Duo's outer screen; the Large
         // Content Viewer shows the words big.
@@ -280,10 +269,10 @@ final class GalleryModeSwitch: UIView {
             button.addAction(UIAction { [weak self] _ in self?.onSelect(isPrivateSide) }, for: .primaryActionTriggered)
             addSubview(button)
         }
-        privateSide.accessibilityIdentifier = style == .gallery ? "galleryPrivate" : "tabStrip.private"
+        privateSide.accessibilityIdentifier = "galleryPrivate"
         privateSide.accessibilityLabel = String(localized: "Private")
         privateSide.largeContentTitle = String(localized: "Private")
-        tabsSide.accessibilityIdentifier = style == .gallery ? "galleryRegular" : "tabStrip.regular"
+        tabsSide.accessibilityIdentifier = "galleryRegular"
         tabsSide.accessibilityLabel = String(localized: "Tabs")
         tabsSide.largeContentTitle = String(localized: "Tabs")
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self]) {
@@ -310,13 +299,10 @@ final class GalleryModeSwitch: UIView {
     }
 
     /// The text of a side: ink on the filled capsule (Horizon, or the light Tabs one), light on
-    /// the gallery's dark glass, the glass's own secondary ink on the strip.
+    /// the gallery's dark glass.
     private func textColor(selected: Bool, privateSide isPrivateSide: Bool) -> UIColor {
-        if selected {
-            if isPrivateSide { return Palette.privateSelectionInk }
-            return style == .gallery ? Palette.galleryModeInk : Palette.textPrimary
-        }
-        return style == .gallery ? .white : Palette.textSecondary
+        if selected { return isPrivateSide ? Palette.privateSelectionInk : Palette.galleryModeInk }
+        return .white
     }
 
     private func title(privateSide isPrivateSide: Bool, showingCounts: Bool) -> NSAttributedString {
@@ -344,16 +330,7 @@ final class GalleryModeSwitch: UIView {
             button.accessibilityValue = count == 1 ? String(localized: "1 tab") : String(localized: "\(count) tabs")
             button.accessibilityTraits = isPrivateSide == isPrivate ? [.button, .selected] : .button
         }
-        switch style {
-        case .gallery:
-            thumb.backgroundColor = isPrivate ? Palette.privateSelection : Palette.galleryModeLight
-        case .strip:
-            // Tabs: a solid card with a hairline, as the tab on screen, but a capsule, so it never
-            // reads as one more tab.
-            thumb.backgroundColor = isPrivate ? Palette.privateSelection : Palette.surface
-            thumb.layer.borderWidth = isPrivate ? 0 : 0.5
-            thumb.layer.borderColor = Palette.tabPlateEdge.resolvedColor(with: traitCollection).cgColor
-        }
+        thumb.backgroundColor = isPrivate ? Palette.privateSelection : Palette.galleryModeLight
     }
 
     private func sideWidth(_ title: NSAttributedString) -> CGFloat {
@@ -374,8 +351,8 @@ final class GalleryModeSwitch: UIView {
         CGSize(width: sideWidth(privateSide) + sideWidth(tabsSide), height: Metrics.tapTarget)
     }
 
-    /// The filled capsule's height: the gallery's bar less a hair, or a strip tab's.
-    private var thumbHeight: CGFloat { style == .gallery ? Metrics.tapTarget - 2 * Spacing.xxs : 30 }
+    /// The filled capsule's height: the gallery's bar less a hair.
+    private var thumbHeight: CGFloat { Metrics.tapTarget - 2 * Spacing.xxs }
 
     override func layoutSubviews() {
         super.layoutSubviews()

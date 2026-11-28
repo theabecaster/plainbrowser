@@ -3553,6 +3553,8 @@ mode you can't miss" (its cues and rules stay); research added to docs/research/
   split's empty pane it is the other pane's (`showsPrivateMode`). Each window reads its own panes,
   so two windows can be in different modes. Relaunch is never private (private tabs are never
   kept), unchanged.
+- **Superseded the same day** (see "No mode switch on the strip or in the sidebar"): the strip's
+  and sidebar's Private | Tabs and their long-press menus are gone; the switcher's is the control.
 - **The switch lives where the list lives,** one tap each way, both sides named with their counts:
   at the strip's trailing end, the switcher's own control at a tab's height (`GalleryModeSwitch`,
   `.strip`), so the phone's switcher and the inner screen enter and leave the same way; at the
@@ -3972,3 +3974,33 @@ private mode and not be." Edges, layouts and tests: docs/research/private-mode-e
 - **No setting.** A mode the user can lose without noticing is the one failure a private mode can't
   have (Safari and Chrome keep you in private until you leave it); one default is right for
   everyone.
+
+## No mode switch on the strip or in the sidebar (2026-11-28)
+
+Owner: "on iPhone Duo inner screen and iPad there's now a private toggle always showing, but I'd
+prefer if that was more discreet. The toggle when the tab switcher comes up is a great place. I
+just think it defeats our app's 'plain' goal." Supersedes the strip's and sidebar's switch in
+"Private as a clear mode on wide screens"; one mode per window, Night and Horizon stay. Edges and
+tests: docs/research/private-mode-edges.md, revision 2.
+
+- **The tab switcher's Private | Tabs is the one visible mode control, on every screen.** The
+  strip's trailing switch, the sidebar's and rail's Private and Tabs rows, their hairline and their
+  long-press menus go (`GalleryModeSwitch` keeps only the switcher's style). iPad is not a
+  supported device yet; the strip and sidebar are the same at any regular width.
+- **The mode stays obvious without it:** Night chrome (band, strip, sidebar column, status-bar
+  strip), the hand and "Private" in the pill, the private start screen with Leave Private, the
+  sidebar's New Tab row reading New Private Tab.
+- **Quiet ways in and out, no new chrome:** the "+" long press, the tabs menu and More, ⇧⌘N, a
+  link's **Open in Private Tab** (new, `LinkMenuItem.openInPrivateTab`: web links on a regular
+  page, right after Open in New Tab; a private tab with no opener, created private before it
+  loads; the link's live preview still loads in the page's own mode), Leave Private, the
+  switcher's sides, closing the last private tab, Close All Private Tabs (tabs menu, switcher
+  More). On the sidebar layout the switcher is the tabs button's long press → Show All Tabs, a
+  pinch in or ⌘⇧\, since the tabs button shows and hides the sidebar there.
+- **The sidebar shows nothing about the mode** but its Night column: a "Private" header would
+  only label, and the column and the pill already say it.
+- **The lists follow the mode's own count:** the strip and the sidebar list one mode, so they show
+  from that mode's second page tab (`updatePageTabCount` counts `showsPrivateMode`'s page tabs and
+  runs on a change of mode too). One private page beside regular tabs has no list, as one tab
+  never has. A list that comes or goes with a change of mode crossfades in place; only a tab
+  opened or closed within a mode springs it in or out.

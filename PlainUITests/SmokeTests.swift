@@ -70,12 +70,14 @@ final class IsolatedApplication: XCUIApplication {
         applyMatrixRow()
         super.launch()
         checkIsolated()
-        if Self.holdsMatrixWindow { holdMatrixWindow() }
+        holdMatrixWindow()
     }
 
-    /// Off for the window rows' warm-up launch (`IPadCaptureTests.testCapture0WindowWarmUp`): a new
-    /// install's first scene comes up full screen whatever its size restrictions say.
-    static var holdsMatrixWindow = true
+    /// The window rows' warm-up launch (`IPadCaptureTests.testCapture0WindowWarmUp`): it resizes
+    /// the window but does not fail when the size shows only from the next launch on (a new
+    /// install's first scene comes up full screen, and a drag there takes effect when the scene
+    /// comes back).
+    static var isMatrixWindowWarmUp = false
 
     /// A launch from a link (a widget or Spotlight result launching Plain cold): the same checks,
     /// before and after.
@@ -132,33 +134,20 @@ final class IsolatedApplication: XCUIApplication {
             start.press(forDuration: 0.8, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
             Thread.sleep(forTimeInterval: 2)
         }
-        // 1. SpringBoard's own resize grabber, where it names one.
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let named = NSPredicate(format: "identifier CONTAINS[c] 'resize' OR label CONTAINS[c] 'resize' OR identifier CONTAINS[c] 'grabber'")
-        let grabber = springboard.descendants(matching: .any).matching(named).firstMatch
-        if grabber.exists {
-            let window = windows.firstMatch.frame
-            drag(from: grabber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), by: window, inset: window.maxX - grabber.frame.midX)
-            if reached() { return }
-        }
-        // 2. The window's bottom trailing corner, where the grabber is drawn.
+        // 1. The window's bottom trailing corner, where the system draws its resize grabber.
         for inset in [CGFloat(16), 8, 26] {
             let window = windows.firstMatch.frame
             drag(from: point(window.maxX - inset, window.maxY - inset), by: window, inset: inset)
             if reached() { return }
         }
-        // 3. The system's tiling keys (Globe-Control-Left: the left half), then the grabber again.
+        // 2. The system's tiling keys (Globe-Control-Left: the left half), then the grabber again.
         typeKey(XCUIKeyboardKey.leftArrow, modifierFlags: [.function, .control])
         Thread.sleep(forTimeInterval: 2)
         if !reached() {
             let window = windows.firstMatch.frame
             drag(from: point(window.maxX - 16, window.maxY - 16), by: window, inset: 16)
         }
-        if reached() { return }
-        let tree = XCTAttachment(string: springboard.debugDescription)
-        tree.name = "springboard tree"
-        tree.lifetime = .keepAlways
-        XCTContext.runActivity(named: "window resize failed") { $0.add(tree) }
+        if reached() || Self.isMatrixWindowWarmUp { return }
         XCTFail("the window is \(windows.firstMatch.frame.size), not the matrix row's \(target): its shots would show another layout")
     }
 

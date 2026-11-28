@@ -16,14 +16,14 @@ set up."
   on `UIView.animate(Motion.galleryZoom)`, a SwiftUI `Animation`, which UIKit steps in-process each
   frame, outside Core Animation's clock. The 60 fps frames were enough: the faults are single-frame
   changes.
-- iPhone 17 simulator, 6 tabs, the middle tab on screen. Frame numbers below are the frame index
-  within each cut (60 fps).
+- iPhone 17 simulator, 6 tabs, the middle tab on screen. Frame numbers below are the frame files
+  of each cut (`f_0001.jpg` on, 60 fps).
 
 ## What the frames show (before)
 
 **Open (page into its card):**
 
-- Frames 10 to 37: the page shrinks toward its card. The card to its right (tab 4, a later tab,
+- Frames 11 to 37: the page shrinks toward its card. The card to its right (tab 4, a later tab,
   which lies on top of it at rest) is drawn *under* the moving page; only a cyan sliver shows past
   the page's right edge.
 - **Frame 37 to 38: tab 4 jumps over tab 3** in one frame, covering the right 22% of the card that
@@ -31,10 +31,10 @@ set up."
 
 **Close (card into its page):**
 
-- **Frame 0 to 1: the tapped card jumps above tab 4**, which covered its right 22% a frame earlier.
-- Frames 2 to 29: a band of card paper (white in light mode) rides at the top of the growing page:
+- **Frame 1 to 2: the tapped card jumps above tab 4**, which covered its right 22% a frame earlier.
+- Frames 3 to 30: a band of card paper (white in light mode) rides at the top of the growing page:
   the thumbnail leaves out the strip under the status bar, and the stand-in filled it with paper.
-- **Frame 29 to 30: the band cuts to the live page's color** as the gallery leaves: the flicker.
+- **Frame 30 to 31: the band cuts to the live page's color** as the gallery leaves: the flicker.
 
 **Also found in the code** (smaller, same family): the tapped card's preview and shadow were hidden
 for the whole run and came back on the landing frame (the shadow at 0.16 opacity in light mode, 0.5

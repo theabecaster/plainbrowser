@@ -8,8 +8,9 @@ import BrowserCore
 /// It works both ways from one value (`toLight`): under Dark a light-only page is darkened, under
 /// Light a dark-only page is lightened by the mirror of every rule below (docs/decisions.md,
 /// "Page appearance works both ways"). The text describes the dark direction; where the light one
-/// differs it says so in the code (shadows and scrims stay, a surface the site made light or
-/// mid-toned keeps its text, a page that is dark for what it shows is left alone).
+/// differs it says so in the code (dark surfaces keep their order, a dark shadow keeps its color
+/// and is softened, a scrim stays, a surface the site made light or mid-toned keeps its text, a
+/// page that is dark for what it shows is left alone).
 ///
 /// - **Roles, not one filter.** Every color is changed by the role it plays: a light background
 ///   turns dark, dark text turns light, a light border turns into a visible grey. Anything already
@@ -519,7 +520,8 @@ extension DarkPages {
           learn(p, v, ctx);
           const kind = kinds.get(p);
           if (!kind) continue;
-          for (const role of 'bfd') {
+          // One twin per role; toward light also the softened shadow's (h).
+          for (const role of toLight ? 'bfdh' : 'bfd') {
             let value = kind === 2 ? mapTriple(role, v) : scan(v, role, ctx);
             if (ctx.base && value.includes('url(')) value = absolute(value, ctx.base);
             out += roleVar(role, p) + ':' + value + (force || important ? ' !important' : '') + ';';
@@ -1098,7 +1100,7 @@ extension DarkPages {
         const m = all[i];
         const r = m.getBoundingClientRect();
         // One that shows nothing (a closed overlay's player) carries no text.
-        if (r.width >= 120 && r.height >= 80 && (!m.checkVisibility || m.checkVisibility({ visibilityProperty: true }))) pictures.push([m, r.left + scrollX, r.top + scrollY, r.right + scrollX, r.bottom + scrollY]);
+        if (r.width >= 120 && r.height >= 80 && (!m.checkVisibility || m.checkVisibility({ visibilityProperty: true, opacityProperty: true }))) pictures.push([m, r.left + scrollX, r.top + scrollY, r.right + scrollX, r.bottom + scrollY]);
       }
       return pictures;
     };
@@ -1862,6 +1864,13 @@ extension DarkPages {
     // The twins are built first (style sheets only, no style pass) and the page is read with
     // them on, so judging costs no style pass beyond the one the darkened first frame needs. A
     // page found native switches them off again in `render`.
+    // The page's own background: the root's, else the body's (which the browser shows as the
+    // page's when the root has none).
+    const rootColor = () => {
+      let color = ownBackground(document.documentElement);
+      if (color && color[3] < 0.5 && document.body) color = ownBackground(document.body);
+      return color;
+    };
     const judge = () => timed(() => {
       let canvasDark = false;
       if (toLight) {
@@ -1871,6 +1880,7 @@ extension DarkPages {
         // A rule names a dark scheme for the root: whether it applies (its media query, the
         // cascade) is the computed value's to say, read once, while Plain's own scheme is off.
         // Pages without such a rule (nearly all) are never read for it.
+        if (base.disabled) rootScheme = null;
         if ((schemeOnly || schemeAlone) && rootScheme === null && base.disabled) {
           rootScheme = getComputedStyle(document.documentElement).colorScheme || '';
         }
@@ -1885,8 +1895,7 @@ extension DarkPages {
       if (base.cssRules.length !== BASE_RULES) base.replaceSync(BASE);
       guard.disabled = true;
       setEnabled(true);
-      let color = ownBackground(document.documentElement);
-      if (color && color[3] < 0.5 && document.body) color = ownBackground(document.body);
+      const color = rootColor();
       if (!color) return 'native';
       noBackground = color[3] < 0.5;
       ground = noBackground ? PAGE_BG : over(mapRGBA('b', color), PAGE_BG);
@@ -2082,11 +2091,14 @@ extension DarkPages {
       schemeAlone = false;
       schemeOnly = false;
       rootScheme = null;
+      clearTimeout(recheckTimer);
+      recheckTimer = 0;
       logoReads = 0;
       judgedSheets = '';
       if (built) rewalkNeeded = true;
       off = TOP ? TOP.off : mode !== want();
     };
+    let recheckTimer = 0;
     globalThis.__plainDarkPages = {
       // The app's choice for this page: the site's page appearance, and whether it is the
       // site's own. Turning a converted page off keeps what the judgement learned (the page
@@ -2116,11 +2128,23 @@ extension DarkPages {
           // Toward light, what the page shows may have changed sides: a lightened article gave
           // way to a player (left as made from here), or the other way round. After a beat, so
           // the new content is in.
-          if (toLight && verdict) setTimeout(() => {
-            if (off || !toLight) return;
-            if (verdict === 'native') { settled = false; refresh(); }
-            else if (verdict === 'convert' && timed(byContent)) { verdict = 'native'; render(); }
-          }, CHECK_DELAY);
+          // One look per burst: a page may change its address on every scroll.
+          if (toLight && verdict) {
+            clearTimeout(recheckTimer);
+            recheckTimer = setTimeout(() => timed(() => {
+              recheckTimer = 0;
+              if (off || !toLight) return;
+              if (verdict === 'native') { settled = false; refresh(); return; }
+              if (verdict !== 'convert') return;
+              if (byContent()) verdict = 'native';
+              else {
+                // The new view may have a background of its own: the area past the edges follows.
+                const color = rootColor();
+                if (color && color[3] >= 0.5) ground = over(mapRGBA('b', color), PAGE_BG);
+              }
+              render();
+            }), CHECK_DELAY);
+          }
           return;
         }
         could = null;

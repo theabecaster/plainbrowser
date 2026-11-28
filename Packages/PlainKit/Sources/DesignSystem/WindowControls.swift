@@ -7,11 +7,16 @@ import UIKit
 public enum WindowControls {
     /// The top inset to add (`additionalSafeAreaInsets.top`) so `view`'s safe area clears the
     /// window controls: how far the vertical corner-adaptive safe area reaches below the plain one,
-    /// where the corner is the leading one (window controls); 0 for a trailing corner (the Duo's
-    /// status items, which the layouts place around themselves) and where the two tops agree
-    /// (phones, a full-screen iPad). `added` is the inset already added, so the reading settles in
+    /// where the corner is the leading one (window controls); 0 on phones and the Duo's outer
+    /// screen, for a trailing corner, and where the two tops agree (a full-screen iPad). `added` is the inset already added, so the reading settles in
     /// one pass: the adaptive top is the lower of the two tops, never their sum.
     public static func topInset(in view: UIView, added: CGFloat, limit: CGFloat) -> CGFloat {
+        // Only a scene the system resizes has window controls (`sizeRestrictions` is nil where
+        // scenes never resize: phones), and never a screen with the system's vertical bar (the
+        // Duo's outer screen, whose status items live in that bar while its corner-adaptive top
+        // still reaches about 17 pt down: the page must stay at row 0 there).
+        guard view.window?.windowScene?.sizeRestrictions != nil,
+              view.traitCollection.verticalBarEdge == .unspecified else { return 0 }
         let safe = view.safeAreaInsets
         let plainTop = safe.top - added
         let vertical = view.edgeInsets(for: .safeArea(cornerAdaptation: .vertical))

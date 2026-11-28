@@ -126,7 +126,7 @@ public final class TabGalleryTransition {
             pushDistance = gallery.transitionPushDistance(for: tabID, rightEdge: page.maxX)
         }
 
-        if Motion.prefersCrossfade {
+        if crossfades {
             apply(progress: 1 - progress(of: start), crossfade: true)
         } else {
             apply(progress: progress(of: start), crossfade: false)
@@ -146,7 +146,7 @@ public final class TabGalleryTransition {
 
     /// Follows a gesture: 0 is the page, 1 is the card.
     public func update(progress: CGFloat) {
-        guard !isFinished, !Motion.prefersCrossfade else { return }
+        guard !isFinished, !crossfades else { return }
         generation += 1
         let clamped = min(max(progress, -0.1), 1.1)
         lastProgress = clamped
@@ -169,7 +169,7 @@ public final class TabGalleryTransition {
         let progress = SwitcherSwipe.progress(translationY: translation.y, pageHeight: pageFrame.height)
         // Kept under Reduce Motion too: nothing moves, but the release still decides from it.
         lastProgress = progress
-        guard !Motion.prefersCrossfade else { return progress }
+        guard !crossfades else { return progress }
         generation += 1
         // The bottom edge where the finger is; sideways 1:1.
         let bottom = lerp(pageFrame.maxY, cardFrame.maxY, progress)
@@ -228,7 +228,7 @@ public final class TabGalleryTransition {
             guard let self, generation == current else { return }
             complete(at: end)
         }
-        if Motion.prefersCrossfade {
+        if crossfades {
             // Nothing moves: the page fades over or off the gallery.
             UIView.animate(
                 withDuration: Motion.crossfadeDuration, delay: 0,
@@ -477,7 +477,7 @@ public final class TabGalleryTransition {
             view.alpha = 1
         }
         gallery.endTransitionPush()
-        gallery.setTransitionShadowFade(1, for: tabID)
+        gallery.endTransitionShadowFade(for: tabID)
         gallery.setThumbnailHidden(for: nil)
         gallery.setHeaderFade(1)
         gallery.setBackdropFade(1)

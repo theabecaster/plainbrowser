@@ -956,9 +956,12 @@ public final class TabGalleryViewController: UIViewController {
 
     /// Sets the stand-aside distance (inside a transition's animation block, so it springs with
     /// the zoom).
+    /// The cards hold still under the page meanwhile: no scroll, by finger or VoiceOver, so the
+    /// card the page lands on stays where the run measured it.
     func setTransitionPush(_ distance: CGFloat, above id: UUID) {
         guard let slot = slots[id] else { return }
         transitionPush = (slot, distance)
+        if scrollView.isScrollEnabled { scrollView.isScrollEnabled = false }
         layoutCards()
     }
 
@@ -966,6 +969,7 @@ public final class TabGalleryViewController: UIViewController {
     func endTransitionPush() {
         guard let push = transitionPush else { return }
         transitionPush = nil
+        scrollView.isScrollEnabled = true
         for (id, card) in cards where (slots[id] ?? push.slot) > push.slot { card.layer.removeAllAnimations() }
         layoutCards()
     }
@@ -973,6 +977,11 @@ public final class TabGalleryViewController: UIViewController {
     /// The tab's card shadow, 0...1: the moving page takes it on as it lands.
     func setTransitionShadowFade(_ fade: CGFloat, for id: UUID) {
         cards[id]?.setShadowFade(fade)
+    }
+
+    /// The run is over: the tab's card shadow back at rest, with no fade left in flight.
+    func endTransitionShadowFade(for id: UUID) {
+        cards[id]?.endShadowFade()
     }
 
     /// The edge the tab's card preview draws (the selection ring, or the dark appearance's hairline),
@@ -1025,7 +1034,7 @@ public final class TabGalleryViewController: UIViewController {
 
     /// A three-finger swipe moves a screenful of cards.
     func accessibilityScroll(forward: Bool) -> Bool {
-        guard !order.isEmpty else { return false }
+        guard !order.isEmpty, transitionPush == nil else { return false }
         let perScreen = metrics.style == .cascade ? 2 : metrics.cardsPerPage
         let current = focusedSlot()
         let next = min(max(current + (forward ? perScreen : -perScreen), 0), slotCount - 1)

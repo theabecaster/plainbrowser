@@ -215,6 +215,12 @@ final class TabCardView: UIView {
         if shadowView.alpha != alpha { shadowView.alpha = alpha }
     }
 
+    /// A transition ended: the shadow at rest, its fade stopped.
+    func endShadowFade() {
+        shadowView.layer.removeAllAnimations()
+        shadowView.alpha = thumbnailContainer.alpha
+    }
+
     /// The whole title row's visibility, for transitions (see `TabGalleryViewController.headerFade`).
     func setHeaderFade(_ fade: CGFloat) {
         if header.alpha != fade { header.alpha = fade }
@@ -394,6 +400,7 @@ final class TabCardView: UIView {
         body.transform = .identity
         body.alpha = 1
         alpha = 1
+        shadowView.layer.removeAllAnimations()
         shadowView.alpha = thumbnailContainer.alpha
         isLeaving = false
         isUserInteractionEnabled = true

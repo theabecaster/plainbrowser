@@ -198,9 +198,17 @@ struct DarkPagesTests {
                 <div class="cm-editor" id=editor style="height:80vh;background:#1e1e1e;color:#d4d4d4;font:13px monospace">
                 <div class="cm-line"><span style="color:#c586c0">let</span> answer = <span style="color:#b5cea8">42</span></div></div>
                 """))
-        // The mirrors of `/light-hero`, `/dark-shell` and `/all-pictures` for the dark check.
+        // A photo viewer: one picture over the whole screen, nothing to scroll to.
+        case "/dark-viewer":
+            return .html(darkPage("<img id=photo src=\"/grey-photo.png\" style=\"position:fixed;inset:0;width:100%;height:100%;object-fit:contain\">"))
+        // An article whose hero fills the screen (a short, wide one): still an article.
+        case "/dark-tall-hero":
+            return .html(darkPage("<img src=\"/grey-photo.png\" style=\"display:block;width:100%;height:95vh\"><h1 id=text>An article</h1>"
+                + (1...40).map { "<p>Paragraph \($0) of a dark page.</p>" }.joined()))
+        // The mirrors of `/light-hero`, `/dark-shell` and `/all-pictures` for the dark check. The
+        // hero covers the center and the top two points, as one does on the Duo's inner screen.
         case "/dark-hero":
-            return .html(darkPage("<img src=\"/grey-photo.png\" style=\"display:block;width:100%;height:30vh;margin-top:15vh\">"
+            return .html(darkPage("<img src=\"/grey-photo.png\" style=\"display:block;width:100%;height:45vh;margin-top:15vh\">"
                 + (1...20).map { "<p>Paragraph \($0) of a dark page.</p>" }.joined()))
         case "/light-shell":
             return .html(darkPage("<div style=\"position:fixed;inset:0;background:#fafafa;color:#111\"><p id=text>app</p></div>"))
@@ -1198,6 +1206,7 @@ struct DarkPagesTests {
     /// (it shows it), one that asks to stay dark, or one that is dark for what it shows.
     @Test(arguments: [
         "/light", "/own-dark", "/dark-media", "/only-dark", "/dark-gallery", "/dark-video", "/dark-map", "/dark-editor",
+        "/dark-viewer",
     ])
     func lightLeavesThesePagesAsMade(path: String) async throws {
         let harness = try await makeHarness(style: .light, darkPages: InMemoryPageAppearanceStore(defaultAppearance: .light))
@@ -1225,7 +1234,7 @@ struct DarkPagesTests {
         defer { harness.cleanUp() }
         let tab = harness.pool.makeTab()
         harness.pool.attach(tab, to: harness.container)
-        for path in ["/dark-hidden-player", "/dark-scheme-inactive", "/dark-inline-buttons"] {
+        for path in ["/dark-hidden-player", "/dark-scheme-inactive", "/dark-inline-buttons", "/dark-tall-hero"] {
             try await harness.load(path, in: tab)
             try await waitUntil("lightened \(path)") { tab.darkPages == .converted }
             #expect(try await luminance("backgroundColor", of: "body", in: tab, harness: harness) > 0.85, "\(path)")
@@ -1355,7 +1364,7 @@ struct DarkPagesTests {
             try await harness.load(path, in: tab)
             try await waitUntil("offered \(path)") { tab.darkPages == .available }
         }
-        for path in ["/dark-gallery", "/dark-video", "/dark-map", "/dark-editor", "/light-shell", "/only-dark", "/own-dark", "/light"] {
+        for path in ["/dark-gallery", "/dark-video", "/dark-map", "/dark-editor", "/dark-viewer", "/light-shell", "/only-dark", "/own-dark", "/light"] {
             try await harness.load(path, in: tab)
             try await waitUntil("not offered \(path)") { tab.darkPages == .native }
             try await Task.sleep(for: .milliseconds(200))

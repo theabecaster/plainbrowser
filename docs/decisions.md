@@ -922,8 +922,9 @@ sources: docs/research/notes.md, "Page appearance, both ways".
   only in dark. It is lightened when its root background's luminance is under 0.08 (or it has
   none and declares a dark scheme alone), unless it says `only dark`, or it is **dark for what it
   shows**: one video, canvas, embed or code editor covers a third of the screen (a player, a map,
-  a game, a WebGL app, an editor's own theme), or pictures cover half of it (a photo viewer, a
-  gallery). Those stay as made; converting the frame around the content gains nothing and the
+  a game, a WebGL app, an editor's own theme), or pictures show at four of the five points the
+  checks look at (a photo viewer, a gallery; a hero across a wide screen covers three and is not
+  one). Those stay as made; converting the frame around the content gains nothing and the
   dark is part of it. Looked at on the first frame, at DOMContentLoaded and at load, and again
   when a single-page app changes its address.
 - **The dark check** (Off, light colors) mirrors the light check: the root must be dark, at least

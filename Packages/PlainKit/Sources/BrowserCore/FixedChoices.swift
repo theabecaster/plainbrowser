@@ -351,11 +351,16 @@ public enum FixedChoices {
     public static let lightPagesScrimAlpha = 0.75
     /// A page is dark for what it shows, not by design, and is left as made, when one video,
     /// canvas, embedded object or code editor covers this share of the screen (a player, a map, a
-    /// game, a WebGL app, an editor with its own theme), or pictures, video and canvases together
-    /// cover `lightPagesPicturesShare` of it (a photo viewer, a gallery). The first
-    /// `lightPagesContentRead` such elements are measured (layout reads only).
+    /// game, a WebGL app, an editor with its own theme), or pictures show at
+    /// `lightPagesPicturePoints` of the five points the checks look at (a photo viewer, a
+    /// gallery). Four, not three: a hero across the Duo's inner screen covers the center and the
+    /// top two points of an ordinary article (by area it filled over half of that screen, and
+    /// Light was never offered there). One picture alone at those points is a viewer only on a
+    /// page that doesn't scroll (under one and a half screens); a gallery shows three or more
+    /// different pictures. The first `lightPagesContentRead` such elements are measured (layout
+    /// reads only).
     public static let lightPagesContentShare = 1.0 / 3.0
-    public static let lightPagesPicturesShare = 0.5
+    public static let lightPagesPicturePoints = 4
     public static let lightPagesContentRead = 300
 
     // MARK: Translate Page (docs/research/translate.md)

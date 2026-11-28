@@ -64,7 +64,7 @@ extension DarkPages {
         const L_EASE = \(FixedChoices.lightPagesCurvePower), SCRIM = \(FixedChoices.lightPagesScrimAlpha);
         const LB_H = \(FixedChoices.lightPagesRaisedLightness), LB_K = \(FixedChoices.lightPagesRaisedAt);
         const SHADOW = \(FixedChoices.lightPagesShadowAlpha);
-        const MEDIA_ONE = \(FixedChoices.lightPagesContentShare), MEDIA_ALL = \(FixedChoices.lightPagesPicturesShare);
+        const MEDIA_ONE = \(FixedChoices.lightPagesContentShare), MEDIA_POINTS = \(FixedChoices.lightPagesPicturePoints);
         const MEDIA_READ = \(FixedChoices.lightPagesContentRead);
         """
     }
@@ -1626,6 +1626,8 @@ extension DarkPages {
     // The state for the app (the indicator, Site Settings, the suggestion), with the choice this
     // page holds: the app corrects a page that kept an old choice (one restored from the
     // back-forward cache, one that loaded before a change), and the document's token.
+    // The points of the screen the checks look at: the center and the four quarter points.
+    const POINTS = [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]];
     let postedTo = '';
     // The converted page's own ground (its root background as converted), for the area past the
     // page's edges: a page keeps its tint there too.
@@ -1649,15 +1651,26 @@ extension DarkPages {
 
     // A page that is dark for what it shows, not by design: a player, a map, a game, a canvas or
     // WebGL app, a code editor (one of them over MEDIA_ONE of the screen), or a screen of pictures
-    // (photos, video and canvases over MEDIA_ALL of it together). Its dark is part of the content
-    // and stays; pictures themselves are never changed either way. Layout reads only, of the
-    // first MEDIA_READ such elements.
-    const CONTENT = 'video, canvas, img, embed, object, model, .monaco-editor, .cm-editor, .CodeMirror, .ace_editor, [role="application"]';
+    // (a photo viewer, a gallery: pictures at MEDIA_POINTS of the five points the checks look
+    // at). Its dark is part of the content and stays; pictures themselves are never changed
+    // either way. A hero across a wide screen is not a gallery: it covers three of the points
+    // (the center and the top two), and the page under it decides; where one picture covers
+    // more (a short, wide screen with the keyboard up), it is a viewer only on a page with
+    // nothing to scroll to, and a gallery shows at least three different pictures. Layout
+    // reads only, of the first MEDIA_READ such elements.
+    const CONTENT = 'video, canvas, embed, object, model, .monaco-editor, .cm-editor, .CodeMirror, .ace_editor, [role="application"]';
+    const PICTURES = new Set(['img', 'picture', 'video', 'canvas']);
     const byContent = () => {
       const w = innerWidth, h = innerHeight, view = w * h;
       if (!view) return false;
-      const all = document.querySelectorAll(CONTENT);
       let pictures = 0;
+      const different = new Set();
+      for (const [fx, fy] of POINTS) {
+        const el = document.elementFromPoint(w * fx, h * fy);
+        if (el && PICTURES.has(el.localName)) { pictures++; different.add(el); }
+      }
+      if (pictures >= MEDIA_POINTS && (different.size >= 3 || document.documentElement.scrollHeight <= h * 1.5)) return true;
+      const all = document.querySelectorAll(CONTENT);
       for (let i = 0; i < all.length && i < MEDIA_READ; i++) {
         const m = all[i];
         const r = m.getBoundingClientRect();
@@ -1665,11 +1678,9 @@ extension DarkPages {
         if (!area) continue;
         // One that takes its place but shows nothing (a closed overlay's player) doesn't count.
         if (m.checkVisibility && !m.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
-        const tag = m.localName;
-        if (tag !== 'img' && area >= view * MEDIA_ONE) return true;
-        if (tag === 'img' || tag === 'video' || tag === 'canvas') pictures += area;
+        if (area >= view * MEDIA_ONE) return true;
       }
-      return pictures >= view * MEDIA_ALL;
+      return false;
     };
 
     // Rules that apply in dark mode, in the style sheets this page can read: its own, the
@@ -1772,7 +1783,7 @@ extension DarkPages {
     function* mostly(side, canvas) {
       const w = innerWidth, h = innerHeight;
       let count = 0, shown = 0;
-      for (const [fx, fy] of [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]]) {
+      for (const [fx, fy] of POINTS) {
         const s = yield* sampleAt(w * fx, h * fy, canvas);
         if (s !== 'media') shown++;
         if (s === side) count++;

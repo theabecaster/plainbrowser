@@ -83,6 +83,21 @@ final class DarkPagesUITests: XCTestCase {
 
     private func pageAppearanceRow(_ app: XCUIApplication) -> XCUIElement { app.buttons["settings.pageAppearance"] }
 
+    /// Settings > Page Appearance > `choice` (the default for websites), then Done. On a short
+    /// screen (the Duo's inner screen) the row starts below the sheet's fold.
+    private func choosePageDefault(_ app: XCUIApplication, _ choice: String) {
+        openSettings(app)
+        let row = pageAppearanceRow(app)
+        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        for _ in 0..<3 where !app.buttons[choice].waitForExistence(timeout: 1) {
+            if !row.isHittable { app.swipeUp() }
+            row.tap()
+        }
+        XCTAssertTrue(app.buttons[choice].waitForExistence(timeout: 2), "\(choice) is in the Page Appearance picker")
+        app.buttons[choice].tap()
+        app.buttons["Done"].tap()
+    }
+
     private var suggestionWait: TimeInterval { 12 }
 
     private func suggestion(_ app: XCUIApplication) -> XCUIElement { app.buttons["darkPagesSuggestion.turnOn"] }
@@ -189,9 +204,7 @@ final class DarkPagesUITests: XCTestCase {
         // This site its own Light; then the default changes in Settings: the exception stays.
         pick(app, "light")
         XCTAssertTrue(waitForValue(control(app), "Light, this site"))
-        openSettings(app)
-        chooseInSettings(app, row: "settings.pageAppearance", "Off")
-        app.buttons["Done"].tap()
+        choosePageDefault(app, "Off")
         XCTAssertTrue(waitForValue(control(app), "Light, this site"), "a site's own choice survives a change of the default")
         go(app, to: server.address("/light-site-2"), heading: "Light Only")
         XCTAssertFalse(control(app).waitForExistence(timeout: 3), "the default is Off now: the page as made")
@@ -348,14 +361,7 @@ final class DarkPagesUITests: XCTestCase {
         shot("pt-app-light-0-suggestion")
         app.buttons["darkPagesSuggestion.noThanks"].tap()
         // A default of Off chosen by hand, so each pick below is for its site only.
-        for choice in ["Dark", "Off"] {
-            openSettings(app)
-            XCTAssertTrue(pageAppearanceRow(app).waitForExistence(timeout: 3))
-            pageAppearanceRow(app).tap()
-            XCTAssertTrue(app.buttons[choice].waitForExistence(timeout: 2))
-            app.buttons[choice].tap()
-            app.buttons["Done"].tap()
-        }
+        for choice in ["Dark", "Off"] { choosePageDefault(app, choice) }
         for (appearance, tag) in [("Light", "app-light"), ("Dark", "app-dark")] {
             if appearance == "Dark" { chooseAppearance(app, "Dark") }
             let pages = [(server.address("/dark-only-site"), "Dark Only", "dark-site"), (otherSite("/light-site"), "Light Only", "light-site")]

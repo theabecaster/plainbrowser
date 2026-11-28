@@ -297,14 +297,18 @@ final class PrivateWideTests: XCTestCase {
         let app = try launch(["-PlainInMemoryStore", "-PlainTabLayout", "left"])
         try requireWide(app)
         go(app, to: "/a", heading: "Page A")
+        // The sidebar shows with two tabs.
+        tabsMenu(app, pick: "New Tab")
+        go(app, to: "/b", heading: "Page B")
         let head = app.otherElements["sideTabs"].descendants(matching: .any)
+        wait("the sidebar") { head["sideTabs.private"].exists }
         head["sideTabs.private"].tap()
         XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3))
         closeSearch(app)
         expectPrivateStart(app, "the Private row")
         XCTAssertTrue(head["sideTabs.private"].isSelected, "the sidebar says private")
         head["sideTabs.regular"].tap()
-        wait("back on Page A") { self.pillShows(app, "/a") }
+        wait("back on Page B") { self.pillShows(app, "/b") }
 
         head["sideTabs.private"].press(forDuration: 1.0)
         let newPrivate = app.buttons["sideTabs.newPrivateTab"]

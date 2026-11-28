@@ -37,11 +37,23 @@ import UIKit
         let rules = try Self.rules()
         let clock = ContinuousClock()
         let urls = (0..<50).map { "https://news\($0).example/article/\($0)?ref=home" }
-        let elapsed = clock.measure {
-            for url in urls { _ = rules.specificRules(for: url, mainFrame: true) }
+        // The matching is synchronous: this thread's CPU time is the work it costs, which a loaded
+        // test Mac doesn't stretch. Wall time is held to the budget in the best of five runs, so
+        // a match that waits on something (it would in every run) is still caught.
+        func threadCPU() -> Duration { .nanoseconds(Int64(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID))) }
+        var cpu: [Duration] = [], wall: [Duration] = []
+        for _ in 0..<5 {
+            let start = threadCPU()
+            wall.append(clock.measure {
+                for url in urls { _ = rules.specificRules(for: url, mainFrame: true) }
+            })
+            cpu.append(threadCPU() - start)
         }
-        print("[plain-measure] cookie banner rule match per main frame: \(elapsed / urls.count)")
-        #expect(elapsed / urls.count < .milliseconds(20))
+        let perFrameCPU = cpu.sorted()[cpu.count / 2] / urls.count
+        let perFrameWall = wall.min()! / urls.count
+        print("[plain-measure] cookie banner rule match per main frame: \(perFrameCPU) CPU (median of 5), \(perFrameWall) wall (best of 5)")
+        #expect(perFrameCPU < .milliseconds(20))
+        #expect(perFrameWall < .milliseconds(20))
     }
 
     /// Addresses near every rule's host: on it, on subdomains, on hosts that only end with its

@@ -6,7 +6,8 @@
 # Checks, statically:
 #   1. UI tests make Plain only through XCUIApplication.isolated() (IsolatedApplication, which
 #      refuses to launch without an isolation argument and stops when the app doesn't report it).
-#      The only other XCUIApplication allowed is Springboard.
+#      The only other XCUIApplications allowed are Springboard, Spotlight and Settings (activated or
+#      launched, to send Plain to the background where Home doesn't: the Duo's simulator).
 #   2. No test overwrites or edits launchArguments (which could drop the isolation argument);
 #      tests only append with +=. The factory's one assignment is the exception.
 #   3. The app honors the isolation arguments in every build configuration: TestIsolation has no
@@ -31,7 +32,7 @@ code_matching() { grep -nE "$1" $tests | grep -vE '^[^:]+:[0-9]+: *//' || true; 
 
 while IFS= read -r line; do
   [[ -n $line ]] && problems+="bare XCUIApplication (use XCUIApplication.isolated()): $line"
-done < <(code_matching 'XCUIApplication\(' | grep -v -e 'bundleIdentifier: "com.apple.springboard"' -e 'bundleIdentifier: "com.apple.Preferences").activate()' \
+done < <(code_matching 'XCUIApplication\(' | grep -v -e 'bundleIdentifier: "com.apple.springboard"' -e 'bundleIdentifier: "com.apple.Preferences").activate()' -e 'bundleIdentifier: "com.apple.Preferences").launch()' \
   -e 'bundleIdentifier: "com.apple.Spotlight")' || true)
 
 while IFS= read -r line; do

@@ -110,42 +110,65 @@ final class FakeHTTP: HTTPLoading {
         }
     }
 
-    @Test func slowServerTimesOut() async {
+    /// The server would answer after 600 s: the timed-out error can only come from the client's
+    /// own 50 ms deadline (a client that waited hits the time limit). No wall-clock bound: a
+    /// loaded test Mac stretches those.
+    @Test(.timeLimit(.minutes(1))) func slowServerTimesOut() async {
         let http = FakeHTTP { _ in
-            try await Task.sleep(for: .seconds(30))
+            try await Task.sleep(for: .seconds(600))
             throw URLError(.timedOut)
         }
         let client = SuggestionClient(http: http, timeout: .milliseconds(50))
-        let start = ContinuousClock.now
         await #expect(throws: SuggestionError.timedOut) {
             try await client.suggestions(for: "a", engine: .google)
         }
-        #expect(ContinuousClock.now - start < .seconds(5))
     }
 
-    @Test func deadlineHoldsEvenIfTheLoaderIgnoresCancellation() async {
+    /// The loader ignores cancellation and answers only when the test lets it, after the call:
+    /// the call can only have ended at its own deadline (a client that waited for the loader hits
+    /// the time limit). No wall-clock bound.
+    @Test(.timeLimit(.minutes(1))) func deadlineHoldsEvenIfTheLoaderIgnoresCancellation() async {
+        let gate = LoaderGate()
         let http = FakeHTTP { request in
-            // Not cancellable: resumes after 3 s whatever happens to the task.
+            // Not cancellable: resumes when the test signals, whatever happens to the task.
             await withCheckedContinuation { continuation in
-                DispatchQueue.global().asyncAfter(deadline: .now() + 3) { continuation.resume() }
+                DispatchQueue.global().async {
+                    gate.waitForRelease()
+                    continuation.resume()
+                }
             }
             return try await FakeHTTP.ok(SuggestionFixtures.google)(request)
         }
         let client = SuggestionClient(http: http, timeout: .milliseconds(50))
-        let start = ContinuousClock.now
         await #expect(throws: SuggestionError.timedOut) {
             try await client.suggestions(for: "a", engine: .google)
         }
-        #expect(ContinuousClock.now - start < .seconds(1))
+        #expect(!gate.fellBack, "the call ended before the loader's fallback answer")
+        gate.release()
     }
 
-    @Test func newKeystrokeCancelsThePreviousRequest() async throws {
+    /// A loader's answer the test releases. So a client that waits for the loader can't hang the
+    /// test (a time limit waits for the test's body), it also comes by itself after 20 s, and
+    /// `fellBack` says so: the test fails on it.
+    final class LoaderGate: @unchecked Sendable {
+        private let semaphore = DispatchSemaphore(value: 0)
+        private let lock = NSLock()
+        private var _fellBack = false
+        var fellBack: Bool { lock.withLock { _fellBack } }
+        func waitForRelease() {
+            if semaphore.wait(timeout: .now() + 20) == .timedOut { lock.withLock { _fellBack = true } }
+        }
+        func release() { semaphore.signal() }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func newKeystrokeCancelsThePreviousRequest() async throws {
         let http = FakeHTTP { request in
             let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?
                 .queryItems?.first { $0.name == "q" }?.value
             if query == "s" {
-                // Hold the first keystroke's request until it is cancelled.
-                try await Task.sleep(for: .seconds(30))
+                // Hold the first keystroke's request until it is cancelled (it never answers in
+                // the test's time: a request left running hits the time limit).
+                try await Task.sleep(for: .seconds(600))
             }
             return try await FakeHTTP.ok(SuggestionFixtures.google)(request)
         }
@@ -154,12 +177,10 @@ final class FakeHTTP: HTTPLoading {
         let first = Task { try await client.suggestions(for: "s", engine: .google) }
         while http.requestCount == 0 { await Task.yield() }
 
-        let start = ContinuousClock.now
         let second = try await client.suggestions(for: "sw", engine: .google)
         #expect(second.first == "swift ui")
 
         await #expect(throws: CancellationError.self) { try await first.value }
-        #expect(ContinuousClock.now - start < .seconds(5))
     }
 
     @Test func callerCancellationStopsTheRequest() async {

@@ -131,9 +131,13 @@ final class SideTabsViewTests: XCTestCase {
         let above = try await scrollCost(of: strip.collectionView, vertical: false)
 
         let ms = { (d: Duration) in String(format: "%.2f", Double(d.components.attoseconds) / 1e15 + Double(d.components.seconds) * 1000) }
-        print("[plain-measure] sidebar.scroll50 rail frames=\(rail.count) work p95=\(ms(rail.p95))ms max=\(ms(rail.max))ms; strip frames=\(above.count) work p95=\(ms(above.p95))ms max=\(ms(above.max))ms; icon reads on the main thread=\(data.loads)")
+        print("[plain-measure] sidebar.scroll50 rail frames=\(rail.count) work cpu p95=\(ms(rail.p95))ms max=\(ms(rail.max))ms wall p95=\(ms(rail.wallP95))ms; strip frames=\(above.count) work cpu p95=\(ms(above.p95))ms max=\(ms(above.max))ms wall p95=\(ms(above.wallP95))ms; icon reads on the main thread=\(data.loads)")
         XCTAssertLessThan(rail.p95, .milliseconds(4), "a frame of the rail's scroll leaves room in 8.3 ms")
         XCTAssertLessThan(above.p95, .milliseconds(4), "a frame of the strip's scroll leaves room in 8.3 ms")
+        // Wall time, waits included, inside one 120 Hz frame: host load stretches it a few
+        // milliseconds at most; a wait or a decode on the main thread takes tens.
+        XCTAssertLessThan(rail.wallP95, .nanoseconds(8_333_333), "a rail step, waits included, fits a frame")
+        XCTAssertLessThan(above.wallP95, .nanoseconds(8_333_333), "a strip step, waits included, fits a frame")
         XCTAssertEqual(data.loads, 0, "icons in memory are assigned, never read, during a scroll")
     }
 
@@ -208,7 +212,9 @@ final class SideTabsViewTests: XCTestCase {
         for width in tabWidths() { XCTAssertEqual(width, max(140, share), accuracy: 1) }
     }
 
-    private func scrollCost(of scroll: UIScrollView, vertical: Bool) async throws -> (count: Int, p95: Duration, max: Duration) {
+    /// Each step's cost as main-thread CPU time (the work done; a loaded host stretches wall time,
+    /// not work) and as wall time (which also counts a step that waits on something).
+    private func scrollCost(of scroll: UIScrollView, vertical: Bool) async throws -> (count: Int, p95: Duration, max: Duration, wallP95: Duration) {
         scroll.layoutIfNeeded()
         let end = vertical
             ? scroll.contentSize.height - scroll.bounds.height
@@ -218,20 +224,27 @@ final class SideTabsViewTests: XCTestCase {
         let frame = Duration.nanoseconds(8_333_333)
         let clock = ContinuousClock()
         var work: [Duration] = []
+        var wall: [Duration] = []
         // There and back, twice: rows are made on the first pass and reused after.
         for pass in 0..<4 {
             var offset: CGFloat = pass % 2 == 0 ? 0 : end
             while pass % 2 == 0 ? offset < end : offset > 0 {
-                let start = clock.now
+                let start = clock.now, cpu = Self.mainThreadCPU()
                 offset = pass % 2 == 0 ? min(end, offset + step) : max(0, offset - step)
                 scroll.contentOffset = vertical ? CGPoint(x: 0, y: offset) : CGPoint(x: offset, y: 0)
                 scroll.layoutIfNeeded()
-                work.append(clock.now - start)
+                work.append(Self.mainThreadCPU() - cpu)
+                wall.append(clock.now - start)
                 try await Task.sleep(until: start + frame, tolerance: .zero, clock: clock)
             }
         }
-        let sorted = work.sorted()
-        return (sorted.count, sorted[Int(Double(sorted.count) * 0.95)], sorted.last!)
+        let sorted = work.sorted(), walls = wall.sorted()
+        return (sorted.count, sorted[Int(Double(sorted.count) * 0.95)], sorted.last!, walls[Int(Double(walls.count) * 0.95)])
+    }
+
+    /// CPU time the calling (main) thread has used.
+    private static func mainThreadCPU() -> Duration {
+        .nanoseconds(Int64(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)))
     }
 }
 

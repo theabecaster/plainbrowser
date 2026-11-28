@@ -44,11 +44,18 @@ final class DarkPagesUITests: XCTestCase {
         if field.exists && field.hasKeyboardFocus {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.12)).tap()
         }
-        XCTAssertTrue(app.buttons["more"].waitForExistence(timeout: 3))
-        app.buttons["more"].tap()
         let settings = app.buttons["menu.settings"]
-        // On a wide screen the first tap can only end the field's editing: tap again.
-        if !settings.waitForExistence(timeout: 2) { app.buttons["more"].tap() }
+        // The page sheet can already be up: a tap outside Site Settings closes only that menu, and
+        // a tap on More under the sheet would land on whatever the sheet shows there. A popover on
+        // its way out (the inner screen) still lists Settings, not hittable: wait for it to go.
+        let leaving = NSPredicate(format: "exists == false OR hittable == true")
+        _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: leaving, object: settings)], timeout: 3)
+        if !(settings.exists && settings.isHittable) {
+            XCTAssertTrue(app.buttons["more"].waitForExistence(timeout: 3))
+            app.buttons["more"].tap()
+            // On a wide screen the first tap can only end the field's editing: tap again.
+            if !settings.waitForExistence(timeout: 2) { app.buttons["more"].tap() }
+        }
         XCTAssertTrue(settings.waitForExistence(timeout: 3))
         settings.tap()
     }
@@ -56,14 +63,21 @@ final class DarkPagesUITests: XCTestCase {
     /// Settings > Appearance > `choice` (Plain's own colors), then Done.
     private func chooseAppearance(_ app: XCUIApplication, _ choice: String) {
         openSettings(app)
-        let row = app.buttons["settings.appearance"]
-        XCTAssertTrue(row.waitForExistence(timeout: 3))
-        let enabled = NSPredicate(format: "isEnabled == true")
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: enabled, object: row)], timeout: 5), .completed)
-        row.tap()
-        XCTAssertTrue(app.buttons[choice].waitForExistence(timeout: 2))
-        app.buttons[choice].tap()
+        chooseInSettings(app, row: "settings.appearance", choice)
         app.buttons["Done"].tap()
+    }
+
+    /// In open Settings, the picker row `row` > `choice`. The row is enabled once the settings
+    /// have loaded, and waiting for that also lets a popover (the Duo's inner screen) land: a tap
+    /// while it still moves misses the row.
+    private func chooseInSettings(_ app: XCUIApplication, row identifier: String, _ choice: String) {
+        let row = app.buttons[identifier]
+        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        let ready = NSPredicate(format: "isEnabled == true AND isHittable == true")
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: ready, object: row)], timeout: 5), .completed)
+        row.tap()
+        XCTAssertTrue(app.buttons[choice].waitForExistence(timeout: 2), "\(choice) is in \(identifier)")
+        app.buttons[choice].tap()
     }
 
     private func pageAppearanceRow(_ app: XCUIApplication) -> XCUIElement { app.buttons["settings.pageAppearance"] }
@@ -104,9 +118,22 @@ final class DarkPagesUITests: XCTestCase {
     /// A later session: the app leaves the screen and comes back.
     private func nextSession(_ app: XCUIApplication) {
         XCUIDevice.shared.press(.home)
+        // On the Duo's simulator Home can leave the app in the foreground (it gets no resign-active,
+        // no background): another app launched in front sends it to the background there. A launch,
+        // not an activate: an activate of an app left running by an earlier test can stay behind.
+        if !leftForeground(app) {
+            XCUIApplication(bundleIdentifier: "com.apple.Preferences").launch()
+            XCTAssertTrue(leftForeground(app, timeout: 10), "the app went to the background")
+        }
         Thread.sleep(forTimeInterval: 1)
         app.activate()
         XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 5))
+    }
+
+    private func leftForeground(_ app: XCUIApplication, timeout: TimeInterval = 5) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while app.state == .runningForeground, Date() < deadline { Thread.sleep(forTimeInterval: 0.25) }
+        return app.state != .runningForeground
     }
 
     func testTurnOnMakesDarkTheDefaultAndASiteKeepsItsOwnChoice() throws {
@@ -148,9 +175,7 @@ final class DarkPagesUITests: XCTestCase {
         pick(app, "light")
         XCTAssertTrue(waitForValue(control(app), "Light, this site"))
         openSettings(app)
-        pageAppearanceRow(app).tap()
-        XCTAssertTrue(app.buttons["Off"].waitForExistence(timeout: 2))
-        app.buttons["Off"].tap()
+        chooseInSettings(app, row: "settings.pageAppearance", "Off")
         app.buttons["Done"].tap()
         XCTAssertTrue(waitForValue(control(app), "Light, this site"), "a site's own choice survives a change of the default")
         go(app, to: server.address("/light-site-2"), heading: "Light Only")
@@ -185,6 +210,9 @@ final class DarkPagesUITests: XCTestCase {
 
     func testLightColorsSuggestNothing() throws {
         let app = try launch()
+        // Appearance starts on System, so on a dark simulator Plain is dark and the suggestion is
+        // right to show (testTurnOn… covers that). Light here makes the test mean what it says.
+        chooseAppearance(app, "Light")
         go(app, to: server.address("/light-site"), heading: "Light Only")
         XCTAssertFalse(suggestion(app).waitForExistence(timeout: 6), "a light page in light colors: nothing to suggest")
         XCTAssertFalse(control(app).exists)
@@ -232,7 +260,7 @@ final class DarkPagesUITests: XCTestCase {
         if site.waitForExistence(timeout: 2) { site.tap() }
         Thread.sleep(forTimeInterval: 0.8)
         shot("dp-7-site-settings")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+        app.tapOutsideOverlay()
         Thread.sleep(forTimeInterval: 0.6)
         openSettings(app)
         XCTAssertTrue(pageAppearanceRow(app).waitForExistence(timeout: 3))

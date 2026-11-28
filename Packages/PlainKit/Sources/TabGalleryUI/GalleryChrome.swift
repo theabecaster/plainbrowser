@@ -129,6 +129,14 @@ final class GalleryBottomBar: UIView {
 
     private var rowGeneration = 0
 
+    /// Only the controls in the row. A control taken out of it is hidden, yet stayed in the
+    /// accessibility tree inside the glass (a Done that VoiceOver and UI tests could still reach
+    /// in a list without the tab on screen, 2026-11-28), so the bar names its elements itself.
+    override var accessibilityElements: [Any]? {
+        get { [menuButton, modeSwitch, newTabButton, doneButton].filter { !$0.isHidden } }
+        set {}
+    }
+
     private func isShown(_ button: UIButton) -> Bool {
         switch button {
         case menuButton: showsMenu

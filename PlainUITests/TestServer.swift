@@ -320,7 +320,10 @@ final class TestServer: @unchecked Sendable {
             }
             let body = "<header style=\"background:#2973FF;color:#fff;padding:12px 16px;font-weight:700\">Light Site</header>"
                 + "<main style=\"padding:0 16px\"><h1>Light Only</h1>"
-                + "<img src=\"\(photo)\" alt=\"Sunset\" style=\"width:100%;border-radius:8px\">"
+                // At most phone width: across the Duo's inner screen a full-width picture would be
+                // most of the first screen, and a page that is mostly picture is not offered dark
+                // pages (`FixedChoices.darkPagesLightSamplesNeeded`). This page is a light one.
+                + "<img src=\"\(photo)\" alt=\"Sunset\" style=\"width:100%;max-width:400px;border-radius:8px\">"
                 + "<div style=\"background:#f2f2f2;border:1px solid #ddd;border-radius:8px;padding:12px;margin:12px 0\">"
                 + "A grey card with a <a href=\"/a\">blue link</a> and an emoji 🌅.</div>"
                 + paragraphs.joined() + "</main>"

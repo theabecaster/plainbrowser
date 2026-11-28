@@ -40,6 +40,10 @@ final class TestServer: @unchecked Sendable {
     private var _requests: [Request] = []
 
     var requests: [Request] { lock.withLock { _requests } }
+    private var _tlsHellos = 0
+    /// Connections that opened with a TLS handshake instead of HTTP: an HTTPS try at this
+    /// plain-HTTP address. Each is closed at once.
+    var tlsHellos: Int { lock.withLock { _tlsHellos } }
 
     private(set) var port: UInt16 = 0
 
@@ -88,6 +92,12 @@ final class TestServer: @unchecked Sendable {
             guard let self else { return }
             var buffer = buffer
             if let data { buffer.append(data) }
+            // A TLS record starts with its content type; 0x16 is a handshake (the ClientHello).
+            if buffer.first == 0x16 {
+                self.lock.withLock { self._tlsHellos += 1 }
+                connection.cancel()
+                return
+            }
             if let end = buffer.range(of: Data("\r\n\r\n".utf8)) {
                 let head = String(decoding: buffer[..<end.lowerBound], as: UTF8.self)
                 self.respond(to: head, on: connection)

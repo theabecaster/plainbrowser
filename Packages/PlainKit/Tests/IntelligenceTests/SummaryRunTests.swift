@@ -59,14 +59,21 @@ import Testing
         #expect(browsing.cancelledReads == 1)
     }
 
-    @Test func theReadBudgetHolds() async {
-        let clock = ContinuousClock()
-        let start = clock.now
-        let (run, _) = browse()
+    /// The slow page takes 600 s: the run can only end by giving it up at the read budget and
+    /// writing from the pages read by then. Checked by what happened, not by the wall clock (a
+    /// loaded test Mac stretched the old "under 4 s" past its bound); a run that waited the page
+    /// out hits the time limit.
+    @Test(.timeLimit(.minutes(1))) func theReadBudgetHolds() async throws {
+        let browsing = ScriptedBrowsing(resultsDelay: .milliseconds(20), pageDelay: .milliseconds(60))
+        let (run, recorder) = browse(browsing: browsing)
         run.start()
         await run.finished()
-        // Results (20 ms) + the read budget (1.5 s) + writing; never the slow page's 600 s.
-        #expect(clock.now - start < .seconds(4))
+        let last = try #require(recorder.reports.last)
+        #expect(last.stage == .done)
+        #expect(last.sources.first { $0.site == "slow.example" }?.state == .skipped, "the slow page is given up")
+        #expect(!last.citedSources.isEmpty, "the summary is written from the pages read in the budget")
+        #expect(browsing.cancelledReads == 1, "the slow page's read was cancelled, not waited out")
+        #expect(browsing.reading == 0)
     }
 
     @Test func cancellingStopsEverythingAtOnce() async throws {
@@ -225,12 +232,12 @@ import Testing
         #expect(last.draft.sections.flatMap(\.points).allSatisfy { $0.sources.isEmpty })
     }
 
-    @Test func aPageThatNeverAnswersSaysItHasNoText() async throws {
+    /// The page takes 600 s: the run ends only by giving it up at `pageRead` (a run that waited
+    /// hits the time limit).
+    @Test(.timeLimit(.minutes(1))) func aPageThatNeverAnswersSaysItHasNoText() async throws {
         let recorder = Recorder()
         var budgets = Self.budgets
         budgets.pageRead = .milliseconds(200)
-        let clock = ContinuousClock()
-        let start = clock.now
         let run = SummaryRun(
             .page(title: "Stuck", url: URL(string: "https://stuck.example")!) {
                 try await Task.sleep(for: .seconds(600))
@@ -241,29 +248,56 @@ import Testing
         run.start()
         await run.finished()
         #expect(recorder.reports.last?.stage == .failed(.pageUnreadable))
-        #expect(clock.now - start < .seconds(2))
     }
 
-    @Test func aPageReadThatIgnoresCancellationIsAbandonedAtTheDeadline() async throws {
+    /// The page answers only when the test lets it: a run that ends while the page still hasn't
+    /// answered gave it up at the deadline (no wall clock involved). A run that waited for it
+    /// hits the time limit.
+    @Test(.timeLimit(.minutes(1))) func aPageReadThatIgnoresCancellationIsAbandonedAtTheDeadline() async throws {
         let recorder = Recorder()
         var budgets = Self.budgets
         budgets.pageRead = .milliseconds(200)
-        let clock = ContinuousClock()
-        let start = clock.now
+        let page = HeldAnswer()
         let run = SummaryRun(
             .page(title: "Stuck", url: URL(string: "https://stuck.example")!) {
                 // Like a WebKit script call: it answers when it answers, cancelled or not.
-                await withCheckedContinuation { continuation in
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { continuation.resume() }
-                }
+                await withCheckedContinuation { continuation in page.hold(continuation) }
                 return nil
             },
             model: ScriptedSummaryModel(), budgets: budgets
         ) { recorder.reports.append($0) }
         run.start()
         await run.finished()
+        // Only the test answers the page, and it hasn't yet: the run ended without the page.
         #expect(recorder.reports.last?.stage == .failed(.pageUnreadable))
-        #expect(clock.now - start < .seconds(2))
+        #expect(!page.fellBack, "the run ended before the page's fallback answer")
+        page.answer()
+    }
+
+    /// A page's answer the test releases (once the run is over). The page's read may run on any
+    /// executor, so the continuation sits behind a lock. So a run that waits for the page can't
+    /// hang the test (a time limit waits for the test's body), the answer also comes by itself
+    /// after 20 s, and `fellBack` says so: the test fails on it.
+    nonisolated final class HeldAnswer: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Void, Never>?
+        private var _fellBack = false
+        var fellBack: Bool { lock.withLock { _fellBack } }
+        func hold(_ continuation: CheckedContinuation<Void, Never>) {
+            lock.withLock { self.continuation = continuation }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 20) { [self] in
+                guard let held = take() else { return }
+                lock.withLock { _fellBack = true }
+                held.resume()
+            }
+        }
+        func answer() { take()?.resume() }
+        private func take() -> CheckedContinuation<Void, Never>? {
+            lock.withLock {
+                defer { continuation = nil }
+                return continuation
+            }
+        }
     }
 
     @Test func aBrowseWithOnePageReadStillCitesIt() async throws {

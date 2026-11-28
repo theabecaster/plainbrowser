@@ -34,7 +34,8 @@ extension BrowserViewController {
     func updateWindowControlsInset() {
         let current = additionalSafeAreaInsets.top
         var extra: CGFloat = 0
-        if !chromeOnTop {
+        // Not on the Duo's outer screen (its vertical side bar): its page stays at row 0.
+        if !chromeOnTop, !usesVerticalBar {
             extra = WindowControls.topInset(in: view, added: current, limit: CGFloat(FixedChoices.windowControlsInsetLimit))
         }
         guard abs(extra - current) > 0.5 else { return }

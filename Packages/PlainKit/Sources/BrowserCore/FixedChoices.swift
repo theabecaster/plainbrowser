@@ -987,4 +987,11 @@ public enum FixedChoices {
     /// After an armed release the arrow spins until the page's load ends, at most this long (s):
     /// the progress bar in the pill carries a slow load from there.
     public static let pullSpinnerLongest = 1.5
+    /// Opening or leaving the tab switcher, the cards later than the page's (on top of it in the
+    /// cascade) stand aside past the full-size page's right edge by this much of a card's width:
+    /// they and the page move on one spring, so the margin is what clears them off the page well
+    /// before it is full size, with no sliver left at its edge for the spring's tail
+    /// (docs/research/switcher-open-motion.md). With a third, no sliver shows in the 60 fps
+    /// captures.
+    public static let switcherStandAsideClearance: CGFloat = 1.0 / 3
 }

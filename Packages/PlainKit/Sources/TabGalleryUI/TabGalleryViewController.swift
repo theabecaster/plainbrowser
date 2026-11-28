@@ -930,6 +930,9 @@ public final class TabGalleryViewController: UIViewController {
     /// Where the moving page sorts among the cards: just above its own card in the cascade, so
     /// later tabs stay on top of it the whole way, as they lie at rest; above every card in the
     /// grid, where cards never overlap at rest.
+    /// Whether a transition's page rides among the cards (the cascade, where they overlap).
+    var transitionStacksCards: Bool { metrics.style == .cascade }
+
     func transitionStandInZ(for id: UUID) -> CGFloat {
         guard metrics.style == .cascade, let card = cards[id] else { return 20_000 }
         return card.layer.zPosition + 0.5
@@ -948,10 +951,8 @@ public final class TabGalleryViewController: UIViewController {
             left = min(left, card.frame.minX)
         }
         guard left.isFinite else { return 0 }
-        // Clear of the page by a third of a card: the spring moves the cards and the page along
-        // one curve, so the margin is what clears them off the page well before it is full size
-        // (no sliver left at its edge for the spring's tail).
-        return max(0, rightEdge - left + metrics.cardWidth / 3)
+        // Clear of the page by part of a card (FixedChoices.switcherStandAsideClearance).
+        return max(0, rightEdge - left + metrics.cardWidth * FixedChoices.switcherStandAsideClearance)
     }
 
     /// Sets the stand-aside distance (inside a transition's animation block, so it springs with

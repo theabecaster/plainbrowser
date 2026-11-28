@@ -3851,10 +3851,13 @@ thread, against a keystroke budget of 8.3 ms end to end). Measurements: docs/res
   showed the next card drawn under the moving page and jumping over it on the landing frame, and
   the reverse on the first frame of a close (docs/research/switcher-open-motion.md).
 - **Kept:** the zoom itself (the stack scaled about the card, one spring), Reduce Motion's
-  crossfade over everything, no haptic on open, the grid (whose cards never overlap; the page rides
-  above them all there).
+  crossfade over everything, no haptic on open, and the grid as it was: its cards never overlap, so
+  the page still moves over them in screen points (a card shape clamped for the grid would leave
+  part of the page behind if the page were its zoomed card).
 - **The card stays under the page** (preview, shadow, edge): nothing appears on the landing frame.
 - **Rejected:** moving the later cards above the page in a second container (re-parents cards the
   gallery places every frame); a crossfade at the landing (it hides the swap instead of removing it,
   and a SwiftUI-animation spring interpolates alpha over the whole run, not its end).
-- **Cost:** one `layoutCards()` per run inside the animation block; no layout pass, no new views.
+- **Cost:** one `layoutCards()` per run step (the run's start and end, and each finger update of the
+  bar swipe) for the few cards on screen; no layout pass, no new views. The stand-aside clearance is
+  `FixedChoices.switcherStandAsideClearance`.

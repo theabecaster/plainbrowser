@@ -80,8 +80,10 @@ fades with the title row, which is hidden while the cards are zoomed).
   pushed cards before putting them back.
 - Reduce Motion is unchanged: the page crossfades in place over everything. No haptic on open.
 
-Cost: per run, one `layoutCards()` inside the animation block and a few layer values. No layout
-pass, no new views, transform and alpha only during the motion.
+Cost: one `layoutCards()` per run step (start, end, each finger update of the bar swipe) for the
+few cards on screen, and a few layer values. No layout pass, no new views, transform and alpha only
+during the motion. The grid keeps the page in screen points over the cards (they never overlap),
+as before.
 
 ## After
 

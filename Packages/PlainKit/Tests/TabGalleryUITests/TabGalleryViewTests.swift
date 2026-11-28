@@ -184,12 +184,18 @@ final class TabGalleryViewTests: XCTestCase {
             tabID: id, gallery: gallery, container: gallery.view, snapshot: page,
             pageFrame: gallery.view.bounds, from: .page
         ) { ended = $0 }
+        let wrapper = page.superview!
+        let atStart = wrapper.convert(wrapper.bounds, to: gallery.view)
+        // The finger down without moving yet: nothing jumps.
+        transition.track(translation: .zero)
+        let still = wrapper.convert(wrapper.bounds, to: gallery.view)
+        XCTAssertEqual(still.maxY, atStart.maxY, accuracy: 0.5)
+        XCTAssertEqual(still.minX, atStart.minX, accuracy: 0.5)
         let progress = transition.track(translation: CGPoint(x: 30, y: -175))
         XCTAssertEqual(progress, 0.5, accuracy: 0.01)
         // The moving page's bottom edge follows the finger until the page's top would pass its own
         // top edge (the status bar); past it the page resists like a rubber band, at most 12 pt
         // (`topOvershoot`). It moved sideways with the finger.
-        let wrapper = page.superview!
         let finger = gallery.view.bounds.height - 175
         let overshoot = max(0, wrapper.frame.height - finger)
         let resisted = TabGalleryTransition.rubberBand(overshoot, limit: 12)

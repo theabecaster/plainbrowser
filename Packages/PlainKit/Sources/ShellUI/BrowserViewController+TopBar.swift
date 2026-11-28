@@ -642,24 +642,34 @@ extension BrowserViewController {
         let sidebarBefore = duo.sidebar?.view
         let onRightBefore = duo.layout?.sidebarOnRight ?? false
         // The list about to leave, as a picture where it is on screen now (mid-entrance too).
-        var leaving: [(view: UIView, source: UIView, away: CGAffineTransform)] = []
+        // `outer` is what goes when it is done: the picture, or the clip holding it.
+        var leaving: [(view: UIView, outer: UIView, source: UIView, away: CGAffineTransform)] = []
         for (list, away) in [
             (stripBefore, Self.stripAway),
             (sidebarBefore, Self.sidebarAway(width: sidebarBefore?.bounds.width ?? 0, onRight: onRightBefore)),
         ] {
             guard let list, !list.isHidden, let parent = list.superview, !parent.isHidden,
                   let picture = list.snapshotView(afterScreenUpdates: false) else { continue }
-            // The strip's clip leaves with the strip: the picture goes in the root view, just over
-            // the list's own parent, at the list's place there.
-            let host: UIView = parent === view ? list : parent
             let shown = list.layer.presentation() ?? list.layer
             picture.bounds = list.bounds
-            picture.center = parent.convert(list.center, to: view)
+            picture.center = list.center
             picture.transform = shown.affineTransform()
             picture.alpha = CGFloat(shown.opacity)
             picture.isUserInteractionEnabled = false
-            view.insertSubview(picture, aboveSubview: host)
-            leaving.append((picture, list, fadeInPlace ? .identity : away))
+            var outer: UIView = picture
+            if parent === view {
+                view.insertSubview(picture, aboveSubview: list)
+            } else {
+                // The strip's clip goes with the strip: the picture leaves inside a copy of it,
+                // just over it, so it still goes under the row band's line and nothing it hid
+                // shows.
+                let clip = StripWell(frame: parent.frame)
+                clip.isUserInteractionEnabled = false
+                clip.addSubview(picture)
+                view.insertSubview(clip, aboveSubview: parent)
+                outer = clip
+            }
+            leaving.append((picture, outer, list, fadeInPlace ? .identity : away))
         }
         view.setNeedsLayout()
         // The new layout's constants, and the list coming in, built where it will rest.
@@ -693,10 +703,10 @@ extension BrowserViewController {
         // A list that stayed (its layout is not the one that changed) needs no picture.
         leaving = leaving.filter { item in
             if item.source.superview == nil { return true }
-            item.view.removeFromSuperview()
+            item.outer.removeFromSuperview()
             return false
         }
-        let pictures = leaving.map(\.view)
+        let pictures = leaving.map(\.outer)
         duo.leavingTabLists = pictures
         Signposts.signposter.emitEvent(Signposts.tabListPresence, "\(shows() ? "shown" : "hidden")")
         // A change of mode: the page takes its frame now; only the lists fade.

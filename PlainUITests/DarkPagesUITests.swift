@@ -353,10 +353,13 @@ final class DarkPagesUITests: XCTestCase {
         let app = try launch()
         chooseAppearance(app, "Light")
         go(app, to: server.address("/dark-only-site"), heading: "Dark Only")
-        XCTAssertTrue(suggestion(app).waitForExistence(timeout: suggestionWait))
-        Thread.sleep(forTimeInterval: 0.6)
-        shot("pt-app-light-0-suggestion")
-        app.buttons["darkPagesSuggestion.noThanks"].tap()
+        // The card leaves on its own: a run's first launch on a slow simulator (the iPad Pro's,
+        // a minute before the app is idle) can outlast it. Its tests are the ones above.
+        if suggestion(app).waitForExistence(timeout: suggestionWait) {
+            Thread.sleep(forTimeInterval: 0.6)
+            shot("pt-app-light-0-suggestion")
+            app.buttons["darkPagesSuggestion.noThanks"].tap()
+        }
         // A default of Off chosen by hand, so each pick below is for its site only.
         for choice in ["Dark", "Off"] { choosePageDefault(app, choice) }
         for (appearance, tag) in [("Light", "app-light"), ("Dark", "app-dark")] {

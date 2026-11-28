@@ -57,6 +57,7 @@ final class GalleryBottomBar: UIView {
         done.titleLineBreakMode = .byTruncatingTail
         doneButton.configuration = done
         doneButton.accessibilityIdentifier = "galleryDone"
+        for button in [menuButton, newTabButton, doneButton] { Pointer.highlight(button) }
 
         modeSwitch.isHidden = true
 

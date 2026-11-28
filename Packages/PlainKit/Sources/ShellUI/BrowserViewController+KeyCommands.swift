@@ -90,6 +90,11 @@ extension BrowserViewController {
                   let shortcut = KeyShortcut(identifier: id) else { return false }
             return allowsShortcut(shortcut)
         }
+        // The side pane's keys, also in the menu bar (`BrowserCommands`): only while they are on.
+        if action == #selector(sidePaneKeyToggle) || action == #selector(sidePaneKeyWider)
+            || action == #selector(sidePaneKeyNarrower) {
+            return sidePaneKeyCommands().contains { $0.action == action }
+        }
         return super.canPerformAction(action, withSender: sender)
     }
 

@@ -616,6 +616,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     override public func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         placeVerticalBarBacking()
+        updateWindowControlsInset()
         let next = ChromeGeometry(
             viewHeight: view.bounds.height, safeBottom: view.safeAreaInsets.bottom,
             hasButtonBar: !usesVerticalBar && !usesSingleRow
@@ -1803,7 +1804,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     // MARK: Feature sheets
 
-    private func showSettings() {
+    func showSettings() {
         // Tab Layout applies only where a tab list fits; elsewhere its row says why (docs/plan.md, section 4b).
         let isTabLayoutAvailable = duo.layout?.tabLayoutAvailable ?? false
         present(

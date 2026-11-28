@@ -125,6 +125,20 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<!-- iPad: every orientation and no UIRequiresFullScreen, so Plain takes part in Split View,
+	     Slide Over, Stage Manager and freely resizable windows. Its layout follows the window's
+	     size classes and bounds (docs/decisions.md, "iPad: the Duo's inner screen"). -->
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<!-- A trackpad or mouse scrolls and points as UIKit's own events (pointer hover, two-finger
+	     scroll), not as touches. -->
+	<key>UIApplicationSupportsIndirectInputEvents</key>
+	<true/>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

@@ -24,6 +24,33 @@ extension BrowserViewController {
         }
     }
 
+    /// An iPad window keeps its controls (close, minimize, tile) in its top-leading corner, inside
+    /// the plain safe area. Under the top bar the row keeps clear of them itself (`StatusCorner`);
+    /// in the phone's layout (a compact window) nothing would, and the page's first line, a fixed
+    /// header and the status edge would sit under them. There the safe area's top grows to the
+    /// corner-adaptive one's (`WindowControls.topInset`, a leading corner only), so the page starts
+    /// under them as it starts under a phone's status bar. 0 on phones, a full-screen iPad and the
+    /// Duo's outer screen, whose status items keep to a trailing corner.
+    func updateWindowControlsInset() {
+        let current = additionalSafeAreaInsets.top
+        var extra: CGFloat = 0
+        // Not on the Duo's outer screen (its vertical side bar): its page stays at row 0.
+        if !chromeOnTop, !usesVerticalBar {
+            extra = WindowControls.topInset(in: view, added: current, limit: CGFloat(FixedChoices.windowControlsInsetLimit))
+        }
+        guard abs(extra - current) > 0.5 else { return }
+        additionalSafeAreaInsets.top = extra
+    }
+
+    /// Links dropped on the strip or the sidebar (from another app, or a tab of another window):
+    /// each opens in a tab of its own here, the last one on screen, private as the window was when
+    /// the drop landed.
+    func openDroppedLinks(_ urls: [URL], private isPrivate: Bool) {
+        // The drop lands: one firm tick (haptics plan: a drop, `.threshold` for now).
+        Haptic.threshold.play()
+        for url in urls { openInThisWindow(url, isPrivate: isPrivate) }
+    }
+
     /// The page a new window was made for, in a tab of its own here (a private one when asked).
     public func openInThisWindow(_ url: URL, isPrivate: Bool) {
         if isShowingGallery { dismissGalleryFading() }

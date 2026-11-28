@@ -60,6 +60,18 @@ final class SideTabs: SideTabsDataSource {
     func closeAllPrivateTabs() {
         host?.closeAllPrivateTabs()
     }
+
+    /// A regular tab dropped at an iPad's screen edge opens its page in a new window.
+    func newWindowActivity(for id: UUID) -> NSUserActivity? {
+        guard let entry = engineTabs.store.tabs[id], !entry.isPrivate, let url = entry.url else { return nil }
+        return Windows.activity(opening: url, isPrivate: false)
+    }
+
+    var dropsOpenPrivate: Bool { host?.currentTab?.isPrivate ?? false }
+
+    func openDropped(_ urls: [URL], private isPrivate: Bool) {
+        host?.openDroppedLinks(urls, private: isPrivate)
+    }
 }
 
 extension EngineTabs {

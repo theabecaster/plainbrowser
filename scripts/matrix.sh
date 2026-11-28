@@ -6,7 +6,8 @@
 #                     [--no-build] [--resizable] [-only-testing:<test>]...
 #   scripts/matrix.sh --sheets-only --out <dir>    remake the contact sheets of an earlier run
 #
-#   --quick      the five screen-class rows (default): se, 17, max, duo-outer, duo-inner.
+#   --quick      the screen-class rows (default): se, 17, max, duo-outer, duo-inner, ipad-mini,
+#                ipad-pro-land.
 #   --full       every row: also mini, air, landscape, Duo inner portrait, large text, dark,
 #                Reduce Motion. Before each TestFlight release, when the machine allows.
 #   --rows       only these rows (ids from the table below, or docs/device-matrix.md).
@@ -63,6 +64,18 @@ ROWS=(
   "duo-outer-dark|iPhone-Duo|Closed|large|dark|normal|"
   "duo-inner-dark|iPhone-Duo|Open|large|dark|normal|"
   "17-motion|iPhone-17|portrait|large|light|reduce|"
+  # iPad: full screen in both orientations, then system windows held at a size
+  # (window:<orientation>:<width>x<height>, `-PlainWindowSize`, Windowed Apps on).
+  "ipad-mini|iPad-mini-A20-Pro|portrait|large|light|normal|quick"
+  "ipad-mini-land|iPad-mini-A20-Pro|landscape|large|light|normal|"
+  "ipad-air|iPad-Air-11-inch-M4|portrait|large|light|normal|"
+  "ipad-air-land|iPad-Air-11-inch-M4|landscape|large|light|normal|"
+  "ipad-pro|iPad-Pro-13-inch-M5-12GB|portrait|large|light|normal|"
+  "ipad-pro-land|iPad-Pro-13-inch-M5-12GB|landscape|large|light|normal|quick"
+  "ipad-pro-half|iPad-Pro-13-inch-M5-12GB|window:landscape:684x980|large|light|normal|"
+  "ipad-pro-third|iPad-Pro-13-inch-M5-12GB|window:landscape:440x980|large|light|normal|"
+  "ipad-air-half|iPad-Air-11-inch-M4|window:landscape:586x780|large|light|normal|"
+  "ipad-stage-small|iPad-Air-11-inch-M4|window:landscape:520x620|large|light|normal|"
 )
 
 mode=quick out=build/matrix build=1 resizable=0 picked="" tests=() host="" local_run=0 forward=() sheets_only=0
@@ -299,10 +312,14 @@ for row in $rows; do
     xcrun simctl spawn $udid defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
   fi
 
-  orientation=portrait extra="" how=""
+  orientation=portrait extra="" how="" held=""
   case $screen in
     landscape) orientation=landscape ;;
     portrait) ;;
+    window:*)  # An iPad window: the UI tests drag the system's resize grabber to this size.
+      IFS=: read -r _ orientation held <<<"$screen"
+      note "$id: a window of $held pt (resize grabber, -PlainWindowSize)"
+      ;;
     *)  # The Duo: a fold state, then a rotation for the inner portrait rows.
       how="Device Hub"
       for step in ${(s:+:)screen}; do
@@ -327,8 +344,17 @@ for row in $rows; do
   [[ -n $how ]] && note "$id: fold from $how"
 
   result=$dir/result.xcresult
+  if [[ -n $held ]]; then
+    # A new install's first scene comes up full screen whatever its size restrictions say: one
+    # run of the warm-up test first saves the window's scene, which the row's own run restores.
+    env TEST_RUNNER_PLAIN_MATRIX_ARGS="-PlainWindowSize $held" TEST_RUNNER_PLAIN_MATRIX_WINDOW=$held \
+      TEST_RUNNER_PLAIN_MATRIX_ORIENTATION=$orientation \
+      xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" -derivedDataPath build/sim \
+      -only-testing:PlainUITests/IPadCaptureTests/testCapture0WindowWarmUp test-without-building \
+      > $dir/warmup.log 2>&1 || true
+  fi
   if env TEST_RUNNER_PLAIN_CAPTURE=1 TEST_RUNNER_PLAIN_CAPTURE_FAVORITES=1 TEST_RUNNER_PLAIN_CAPTURE_HISTORY=1 \
-      TEST_RUNNER_PLAIN_CAPTURE_TAG=focus TEST_RUNNER_PLAIN_MATRIX_ARGS="$extra" \
+      TEST_RUNNER_PLAIN_CAPTURE_TAG=focus TEST_RUNNER_PLAIN_MATRIX_ARGS="$extra${held:+ -PlainWindowSize $held}" TEST_RUNNER_PLAIN_MATRIX_WINDOW=$held \
       TEST_RUNNER_PLAIN_MATRIX_ORIENTATION=$orientation \
       xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" \
       -derivedDataPath build/sim -resultBundlePath $result \

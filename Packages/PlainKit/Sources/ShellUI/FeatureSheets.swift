@@ -174,10 +174,12 @@ public final class FeatureSheets {
         Self.sheet(DownloadsView(source: source, onDone: onDone), identifier: "downloadsSheet")
     }
 
-    /// A page sheet: every screen is a list that wants the room.
+    /// A form sheet: a page sheet in compact width (every screen is a list that wants the room),
+    /// a centered card of the system's form size in a regular window (the Duo's inner screen, an
+    /// iPad), never a phone sheet stretched across a wide screen.
     private static func sheet(_ view: some View, identifier: String) -> UIViewController {
         let host = UIHostingController(rootView: view)
-        host.modalPresentationStyle = .pageSheet
+        host.modalPresentationStyle = .formSheet
         host.view.accessibilityIdentifier = identifier
         return host
     }

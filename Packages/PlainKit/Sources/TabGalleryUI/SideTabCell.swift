@@ -85,6 +85,8 @@ final class SideTabCell: UICollectionViewCell {
         closeButton.accessibilityLabel = "Close Tab"
         closeButton.accessibilityIdentifier = "sideTab.close"
         closeButton.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .primaryActionTriggered)
+        Pointer.highlight(closeButton, .circle)
+        Pointer.highlight(self, .rounded(Radius.large))
         contentView.addSubview(closeButton)
 
         isAccessibilityElement = true

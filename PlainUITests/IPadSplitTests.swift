@@ -1,0 +1,128 @@
+import UIKit
+import XCTest
+
+/// Split tabs on iPad, regular tabs only: Open in Other Pane from the page menu puts the page in a
+/// second pane beside its neighbour, in landscape and in a portrait wide enough for two panes of
+/// `FixedChoices.splitMinimumPaneWidth` (375 pt); a narrower window never offers it.
+/// Close Pane gives the other page the window back.
+///
+/// iPad only (the Duo's inner screen has `DuoTests`). The device rotates through XCUIDevice.
+@MainActor
+final class IPadSplitTests: XCTestCase {
+    private var server: TestServer!
+
+    private func launch(_ orientation: UIDeviceOrientation) throws -> XCUIApplication {
+        continueAfterFailure = false
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only (the Duo's inner screen has DuoTests)")
+        if server == nil {
+            server = try TestServer()
+            try server.start()
+            addTeardownBlock { [server] in server?.stop() }
+        }
+        XCUIDevice.shared.orientation = orientation
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainInMemoryStore"]
+        app.launch()
+        XCTAssertTrue(app.waitForFirstScreen())
+        return app
+    }
+
+    private func wait(
+        _ what: String, timeout: TimeInterval = 5, file: StaticString = #filePath, line: UInt = #line, until condition: @escaping () -> Bool
+    ) {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: timeout), .completed, what, file: file, line: line)
+    }
+
+    private func go(_ app: XCUIApplication, to path: String, heading: String, file: StaticString = #filePath, line: UInt = #line) {
+        let field = app.textFields["searchField"]
+        if !(field.exists && field.hasKeyboardFocus) {
+            app.buttons["addressPill"].tap()
+            XCTAssertTrue(field.waitForExistence(timeout: 2), file: file, line: line)
+        }
+        field.typeText(server.address(path) + "\n")
+        XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 10), "page \"\(heading)\" did not show", file: file, line: line)
+    }
+
+    /// The page menu from a long press on the pill.
+    private func openPageMenu(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let pill = app.buttons["addressPill"]
+        XCTAssertTrue(pill.waitForExistence(timeout: 2), file: file, line: line)
+        pill.press(forDuration: 1.0)
+        XCTAssertTrue(app.buttons["menu.share"].waitForExistence(timeout: 3) || app.collectionViews.firstMatch.exists,
+                      "the page menu did not open", file: file, line: line)
+    }
+
+    private func pageMenu(_ app: XCUIApplication, pick item: String, file: StaticString = #filePath, line: UInt = #line) {
+        let pill = app.buttons["addressPill"]
+        XCTAssertTrue(pill.waitForExistence(timeout: 2), file: file, line: line)
+        pill.press(forDuration: 1.0)
+        let action = app.buttons[item]
+        XCTAssertTrue(action.waitForExistence(timeout: 3), "\"\(item)\" is not in the page menu", file: file, line: line)
+        action.tap()
+    }
+
+    /// Page A, then page B in a new tab (from the Tabs button's menu): two regular tabs, B shown.
+    private func openTwoTabs(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        go(app, to: "/a", heading: "Page A", file: file, line: line)
+        let tabs = app.buttons["tabs"]
+        XCTAssertTrue(tabs.waitForExistence(timeout: 2), file: file, line: line)
+        tabs.press(forDuration: 1.0)
+        let newTab = app.buttons["menu.newTab"]
+        XCTAssertTrue(newTab.waitForExistence(timeout: 3), "New Tab is not in the tabs menu", file: file, line: line)
+        newTab.tap()
+        go(app, to: "/b", heading: "Page B", file: file, line: line)
+        let strip = app.otherElements["tabStrip"].descendants(matching: .any).matching(identifier: "stripTab")
+        wait("two tabs in the strip", file: file, line: line) { strip.count == 2 }
+    }
+
+    /// Pages A and B both on screen, side by side, A first; then Close Pane closes the focused
+    /// pane (B's, the new one): A stays, and B's tab stays open.
+    private func splitOpensAndCloses(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        pageMenu(app, pick: "menu.otherPane", file: file, line: line)
+        let a = app.webViews.staticTexts["Page A"]
+        let b = app.webViews.staticTexts["Page B"]
+        wait("pages A and B side by side", timeout: 10, file: file, line: line) {
+            a.exists && b.exists && a.frame.maxX <= b.frame.minX
+        }
+        let half = app.windows.firstMatch.frame.midX
+        XCTAssertLessThan(a.frame.minX, half, "A is in the first pane", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(b.frame.minX, half - 40, "B is in the second pane", file: file, line: line)
+        // The split as drawn, kept for review (the window's shape names it).
+        let window = app.windows.firstMatch.frame
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "split-\(Int(window.width))x\(Int(window.height))"
+        shot.lifetime = .keepAlways
+        add(shot)
+
+        pageMenu(app, pick: "menu.closePane", file: file, line: line)
+        XCTAssertTrue(b.waitForNonExistence(timeout: 5), "the closed pane's page left the screen", file: file, line: line)
+        wait("the other page stays", timeout: 3, file: file, line: line) { a.exists && a.frame.minX < half / 2 }
+        XCTAssertEqual(app.otherElements["tabStrip"].descendants(matching: .any).matching(identifier: "stripTab").count, 2,
+                       "the closed pane's tab stays open", file: file, line: line)
+    }
+
+    func testSplitOpensAndClosesInLandscape() throws {
+        let app = try launch(.landscapeLeft)
+        let window = app.windows.firstMatch.frame
+        XCTAssertGreaterThan(window.width, window.height, "the window turned to landscape")
+        openTwoTabs(app)
+        splitOpensAndCloses(app)
+    }
+
+    /// Portrait: two 375 pt panes fit in a window at least 750 pt wide (the iPad Pro 13" and the
+    /// current mini both are), and the split shows there with narrower panes than in landscape.
+    /// A narrower window never offers Open in Other Pane.
+    func testSplitInPortraitOnlyWhereTwoPanesFit() throws {
+        let app = try launch(.portrait)
+        let width = app.windows.firstMatch.frame.width
+        openTwoTabs(app)
+        if width >= 750 {
+            splitOpensAndCloses(app)
+        } else {
+            openPageMenu(app)
+            XCTAssertFalse(app.buttons["menu.otherPane"].exists, "a \(Int(width)) pt window has no room for two panes")
+        }
+    }
+}

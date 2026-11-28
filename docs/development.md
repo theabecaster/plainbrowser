@@ -271,6 +271,8 @@ for it. `scripts/duo-fold.sh <simulator name> Open` presses Device Hub's buttons
 terminal). Screenshots per screen: `xcrun simctl io <udid> enumerate`, then
 `screenshot --display=<id>` (the inner screen is the 2007x2853 one). The Duo layout UI tests
 (`DuoTests`) skip unless the simulator is unfolded, so run them after `duo-fold.sh ... Open`.
+Their iPad counterpart, `IPadSplitTests`, skips on iPhone and rotates the iPad itself: run it on
+an iPad Pro 13" and an iPad mini (a split in landscape and in portrait).
 The launch splash: an isolated run plays it only with `-PlainSplash` (any build; the perf launch
 tests pass it). Debug builds also take `-PlainSplashIcon Dawn|Night|Coral|Paper` (that icon's
 world, without changing the Home Screen icon), `-PlainSplashSlow <factor>` (the dive that many

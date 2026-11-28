@@ -591,12 +591,19 @@ Each entry: what was chosen, and why. Newest last.
   itself: with a fixed width that crosses an active fold it hides both panes (seen on the
   simulator). A split needs two 375 pt panes (`FixedChoices.splitMinimumPaneWidth`), so inner
   portrait (669 pt) shows one pane.
+- **A flat split is two plain frames, not the arrangement (2026-11-28).** In a portrait-shaped
+  area (the iPad in portrait, 1032 by 1376 pt) `UIArrangementViewController` shows the primary
+  view alone over the whole area and hides the secondary, even with the primary's width fixed to
+  half (`state(for:)`: primary not hidden, secondary hidden; seen on the iPad Pro 13" and mini
+  simulators). Open in Other Pane then left one page on screen. A flat split now sits in a plain
+  host that sets both frames from the layout's primary width; the arrangement only holds a partly
+  folded split, which is what it is for.
 - **Slot `i` shows pane `i`.** The two `PaneSlot` view controllers never trade panes; where only
   one pane can show (outer screen, inner portrait, no split) the focused pane's slot sits alone in
   a plain full-size container beside the arrangement: partly folded, the arrangement shrinks a
   lone view to one side of the fold (or hides it when its width is fixed), and a single page must
   keep spanning the screen. The web view stays in its slot's container through a fold; only the
-  slot moves between the two hosts. The other pane's tab is detached (suspended, a live tier when it
+  slot moves between the hosts. The other pane's tab is detached (suspended, a live tier when it
   comes back) and re-attached on unfold. Swap and Close Pane re-parent web views without a reload.
 - **The other pane keeps the expanded bar's bottom inset**, so a focus switch never relayouts
   either page; only the focused page's inset follows the collapsing bar.
@@ -720,7 +727,8 @@ Show it only where needed, elegantly; follow what credible research says."
   standard size (chips keep only their numbers where they can't fit); past it the step scrolls
   above the buttons. One line under it,
   by state:
-  - available: "Written on your iPhone, with every source cited." Next. Nothing to do.
+  - available: "Written on this device, with every source cited." Next. Nothing to do. (Was
+    "on your iPhone"; Plain runs on iPad too.)
   - Apple Intelligence off: the same line, and in the buttons the route, "Settings › Apple
     Intelligence & Siri", over Turn On Apple Intelligence, with Not Now under it. The route sits
     with its button so it is on screen at every text size (the step above may scroll). Neither
@@ -3419,6 +3427,76 @@ the selected icon properly."
   now guarded by a test.
 - **Perf:** no new framework is loaded; a configuration flag and an Info.plist key. Launch and
   memory budgets are untouched by construction.
+
+## iPad: the Duo's inner screen (2026-11-27)
+
+Owner: "Make sure our app supports and works on the iPad the same as the Duo internal screen. It
+should be an iPad app too."
+
+- **Universal app.** `TARGETED_DEVICE_FAMILY` "1,2"; every iPad orientation
+  (`UISupportedInterfaceOrientations~ipad`); no `UIRequiresFullScreen`, so Plain takes part in
+  Split View, Slide Over, Stage Manager and freely resizable windows; several windows were already
+  on for the Duo (`UIApplicationSupportsMultipleScenes`). `UIApplicationSupportsIndirectInputEvents`
+  makes a trackpad's pointer and scroll UIKit's own events. actool makes the iPad icons from the
+  Icon Composer documents (`CFBundleIcons~ipad`, `AppIcon76x76`, the three alternate icons).
+- **No new layout code.** The inner screen's layout was already decided from the window's size
+  classes and bounds (`DuoLayout`, `TopChromeGeometry`, `StatusCorner`), never the device, so an
+  iPad window regular in both size classes gets the top bar, the strip or rail, the side pane
+  and split panes, and a compact window (Slide Over, a Split View third, a small Stage Manager
+  window, a half on the smaller iPads) gets the phone's bottom pill and button bar. A resize or a
+  rotation crosses between them as a fold does on the Duo: same tabs, same scroll positions, the
+  split's second pane kept and shown again when the window is wide enough.
+- **Status bar:** the iPad's spans the width (`StatusCorner` finds no corner; the occlusion region
+  is the full-width 32 pt bar), so the row sits under it, 2 pt down, as on a phone. In a window
+  with window controls the corner-adaptive guide reports them as a leading corner, and the row
+  keeps clear of them exactly as it does of the Duo's status items: in a Split View half on the
+  13-inch iPad (684 pt, regular) Back sits right after the controls, on their row, with the strip
+  under it (captured). In the phone's layout (a compact window) nothing in the chrome is up there,
+  so the safe area's top grows to the corner-adaptive one's where the corner is the leading one
+  (`DesignSystem.WindowControls`, `updateWindowControlsInset`,
+  `FixedChoices.windowControlsInsetLimit`): the page starts under the controls as it does under a
+  phone's status bar. Only a window smaller than its screen
+  (an iPad window) without the system's vertical bar takes it: phones in either orientation and
+  the Duo's outer screen never do (there the plain safe top is 0, the status items live in the vertical bar,
+  and the corner-adaptive top still reaches about 17 pt down; an earlier version moved the outer
+  screen's page 16 pt down, `WindowControlsTests` now holds it at row 0), and a full-screen iPad
+  adds nothing (the two tops agree).
+- **The intro** does the same (`clearWindowControls`), so its rings and Skip never sit under a
+  window's controls.
+- **Sheets:** Settings, History, Archive, Downloads, the favorites editor and the summary are form
+  sheets: a page sheet in compact width (unchanged on phones), a centered card in a regular window
+  (the Duo's inner screen too), never a phone sheet stretched across 1376 pt. The page sheet was
+  already a popover under More there.
+- **Pointer:** the system's hover effects (`UIView.hoverStyle`, `DesignSystem.Pointer`) on the bar's
+  buttons, the pill, the strip's and sidebar's tabs and their close and new-tab buttons, the
+  gallery's cards (lift) and bar, the suggestion rows, the favorites (lift) and the page sheet.
+  Right-click opens the context menus a long press opens (UIKit does that for every
+  `UIContextMenuInteraction`).
+- **Keyboard and menu bar:** the keys are the browser's own table (`KeyShortcut`, `+KeyCommands`,
+  the gestures lane); `BrowserCommands` puts its shortcuts in the system's menus (File, Edit's
+  Find, View, History, Bookmarks, Window) as the very same commands (`performShortcut(_:)`, the
+  same key and property list), so a key has one definition and one rule (`allowsShortcut`), and
+  the menu greys an item where the key would do nothing. The side pane's keys (⌃⌘S, ⌃⌘], ⌃⌘[,
+  `sidePaneKeyCommands`) are in View with their own actions, greyed while the pane can't show. The
+  menu adds only New Window (⌘N) and Settings (⌘,), which `BrowserWindow` runs on its own browser, and replaces the system's New,
+  text size, Settings and Find items, whose keys Plain's use. Close Tab takes ⌘W, as in Safari;
+  the system's Close Window moves to ⇧⌘W. A shortcut sent while nothing in the window is first
+  responder reaches the window, which hands it to its browser, so it acts in the window it was
+  sent to. Every key wants priority over a page's own keys, as in Safari. Commands and hover make
+  no haptics (`Haptic.withoutFeedback`); a link dropped on the strip or the sidebar plays
+  `.threshold` (the app-wide haptics plan).
+- **Drag and drop:** a tab dragged from the strip or the sidebar carries its page's link (another
+  app, another window, which opens it in a new tab) and the window activity, so the iPad's screen
+  edge opens it in a new window; a private tab carries nothing out of the app. Links dropped on
+  the strip or the sidebar open in new tabs. The gallery's drag stays inside the app (reorder).
+  Links dragged out of a page are WebKit's own (on by default on iPad).
+- **New Window stays where both size classes are regular** (`Windows.canOpenNew`): a compact iPad
+  window has the phone's layout and its menus, as on the Duo's outer screen.
+- **Testing:** the matrix's iPad rows (docs/device-matrix.md). `devicectl device appResize`
+  refuses iPad simulators and SpringBoard's windowing defaults do nothing through `simctl spawn`,
+  so the window rows drag the system's resize grabber from the UI test and the app holds the size
+  with `-PlainWindowSize` (Debug, `UIWindowScene.sizeRestrictions`).
+
 ## Sheet headers: Done in the corner, plain accent, warmer cards (2026-11-28)
 
 Owner feedback from TestFlight on the Duo: the Settings sheet's Done sat too far from the trailing edge and did not look like Plain; the white cards looked overexposed on the cream.

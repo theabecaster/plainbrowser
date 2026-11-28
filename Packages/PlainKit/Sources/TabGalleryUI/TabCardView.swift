@@ -80,6 +80,7 @@ final class TabCardView: UIView {
         thumbnailContainer.layer.cornerCurve = .continuous
         thumbnailContainer.clipsToBounds = true
         body.addSubview(thumbnailContainer)
+        Pointer.lift(thumbnailContainer, .rounded(Radius.large))
 
         imageView.contentMode = .scaleToFill
         thumbnailContainer.addSubview(imageView)

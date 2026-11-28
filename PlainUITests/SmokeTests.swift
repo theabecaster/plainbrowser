@@ -80,7 +80,14 @@ final class IsolatedApplication: XCUIApplication {
         applyMatrixRow()
         super.launch()
         checkIsolated()
+        holdMatrixWindow()
     }
+
+    /// The window rows' warm-up launch (`IPadCaptureTests.testCapture0WindowWarmUp`): it resizes
+    /// the window but does not fail when the size shows only from the next launch on (a new
+    /// install's first scene comes up full screen, and a drag there takes effect when the scene
+    /// comes back).
+    static var isMatrixWindowWarmUp = false
 
     /// A launch from a link (a widget or Spotlight result launching Plain cold): the same checks,
     /// before and after.
@@ -103,6 +110,55 @@ final class IsolatedApplication: XCUIApplication {
         case "portrait": XCUIDevice.shared.orientation = .portrait
         default: break
         }
+    }
+
+    /// The device matrix's iPad window rows (`PLAIN_MATRIX_WINDOW`, `<width>x<height>` in points):
+    /// drags the system's resize grabber at the window's bottom trailing corner until the window
+    /// has that size, so the app runs in a real window (Split View half or third, a small Stage
+    /// Manager window) with its own size classes. The app holds it there (`-PlainWindowSize`).
+    private func holdMatrixWindow() {
+        let environment = ProcessInfo.processInfo.environment
+        let values = (environment["PLAIN_MATRIX_WINDOW"] ?? "").split(separator: "x").compactMap { Double($0) }
+        guard values.count == 2 else { return }
+        let target = CGSize(width: values[0], height: values[1])
+        func reached() -> Bool {
+            let window = windows.firstMatch.frame
+            // The system rounds a window to its own grid (684x984.5 for 684x980).
+            return abs(window.width - target.width) < 8 && abs(window.height - target.height) < 8
+        }
+        if reached() { return }
+        // 0. A second launch: the scene comes back under its size restrictions
+        //    (`-PlainWindowSize`), which the first, restored full screen, ignored.
+        terminate()
+        super.launch()
+        checkIsolated()
+        Thread.sleep(forTimeInterval: 2)
+        if reached() { return }
+        let origin = coordinate(withNormalizedOffset: .zero)
+        let appOrigin = frame.origin
+        func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+            origin.withOffset(CGVector(dx: x - appOrigin.x, dy: y - appOrigin.y))
+        }
+        func drag(from start: XCUICoordinate, by window: CGRect, inset: CGFloat) {
+            let end = point(window.minX + target.width - inset, window.minY + target.height - inset)
+            start.press(forDuration: 0.8, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+            Thread.sleep(forTimeInterval: 2)
+        }
+        // 1. The window's bottom trailing corner, where the system draws its resize grabber.
+        for inset in [CGFloat(16), 8, 26] {
+            let window = windows.firstMatch.frame
+            drag(from: point(window.maxX - inset, window.maxY - inset), by: window, inset: inset)
+            if reached() { return }
+        }
+        // 2. The system's tiling keys (Globe-Control-Left: the left half), then the grabber again.
+        typeKey(XCUIKeyboardKey.leftArrow, modifierFlags: [.function, .control])
+        Thread.sleep(forTimeInterval: 2)
+        if !reached() {
+            let window = windows.firstMatch.frame
+            drag(from: point(window.maxX - 16, window.maxY - 16), by: window, inset: 16)
+        }
+        if reached() || Self.isMatrixWindowWarmUp { return }
+        XCTFail("the window is \(windows.firstMatch.frame.size), not the matrix row's \(target): its shots would show another layout")
     }
 
     private var isolationRequested: Bool {

@@ -47,8 +47,12 @@ final class TabsTests: XCTestCase {
         let tabs = app.buttons["tabs"]
         XCTAssertTrue(tabs.waitForExistence(timeout: 2), file: file, line: line)
         tabs.press(forDuration: 1.0)
-        // Items with a subtitle read as "title, subtitle": match the start.
-        let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", item)).firstMatch
+        // Items with a subtitle read as "title, subtitle": match the start. In a regular window
+        // the strip's and the sidebar's + are "New Tab" too, under the menu: not them.
+        let inMenu = NSPredicate(
+            format: "label BEGINSWITH %@ AND NOT (identifier IN %@)", item, ["tabStrip.newTab", "sideTabs.newTab"]
+        )
+        let action = app.buttons.matching(inMenu).firstMatch
         XCTAssertTrue(action.waitForExistence(timeout: 3), "\"\(item)\" is not in the tabs menu", file: file, line: line)
         action.tap()
     }
@@ -213,9 +217,16 @@ final class TabsTests: XCTestCase {
         let history = app.buttons["History"]
         XCTAssertTrue(history.waitForExistence(timeout: 3))
         history.tap()
+        // A sheet on a phone, the side pane beside the page in a regular window (Duo inner, iPad).
         let sheet = app.otherElements["historySheet"]
-        XCTAssertTrue(sheet.waitForExistence(timeout: 3) || app.navigationBars["History"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.staticTexts["Plain Test B"].waitForExistence(timeout: 3), "the regular tab's visit is in history")
-        XCTAssertFalse(app.staticTexts["Plain Test A"].exists, "the private tab's visit must not be in history")
+        XCTAssertTrue(
+            sheet.waitForExistence(timeout: 3) || app.navigationBars["History"].waitForExistence(timeout: 1)
+                || app.otherElements["sidePane"].waitForExistence(timeout: 2)
+        )
+        // Only the list: in a regular window the strip beside it shows the private tab's title.
+        let pane = app.otherElements["sidePane"]
+        let list: XCUIElement = pane.exists ? pane : app
+        XCTAssertTrue(list.staticTexts["Plain Test B"].waitForExistence(timeout: 3), "the regular tab's visit is in history")
+        XCTAssertFalse(list.staticTexts["Plain Test A"].exists, "the private tab's visit must not be in history")
     }
 }

@@ -478,18 +478,19 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         _ collectionView: UICollectionView, itemsForBeginning session: any UIDragSession, at indexPath: IndexPath
     ) -> [UIDragItem] {
         guard let id = diffable.itemIdentifier(for: indexPath) else { return [] }
-        let item = UIDragItem(itemProvider: NSItemProvider())
-        item.localObject = id
         dragDestination = nil
         Haptic.selection.prepare(in: collectionView)
         Haptic.drop.prepare(in: collectionView)
-        return [item]
+        return [TabDrag.item(id: id, tab: items[id], newWindow: dataSource.newWindowActivity(for: id))]
     }
 
     public func collectionView(
         _ collectionView: UICollectionView, dropSessionDidUpdate session: any UIDropSession,
         withDestinationIndexPath destinationIndexPath: IndexPath?
     ) -> UICollectionViewDropProposal {
+        if TabDrag.isLinkDrop(session, ownTab: { [diffable] in diffable?.indexPath(for: $0) != nil }) {
+            return UICollectionViewDropProposal(operation: .copy, intent: .unspecified)
+        }
         // Local moves within the shown list only: the other mode's tabs are never in it, so a
         // regular tab never becomes private.
         guard let id = session.localDragSession?.items.first?.localObject as? UUID,
@@ -508,7 +509,12 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     private var dragDestination: IndexPath?
 
     /// The diffable data source performs local moves itself (`reorderingHandlers`).
-    public func collectionView(_ collectionView: UICollectionView, performDropWith coordinator: any UICollectionViewDropCoordinator) {}
+    /// Links from another app or window open in new tabs.
+    public func collectionView(_ collectionView: UICollectionView, performDropWith coordinator: any UICollectionViewDropCoordinator) {
+        guard TabDrag.isLinkDrop(coordinator.session, ownTab: { [diffable] in diffable?.indexPath(for: $0) != nil }) else { return }
+        let isPrivate = dataSource.dropsOpenPrivate
+        TabDrag.loadLinks(coordinator.session) { [weak self] urls in self?.dataSource.openDropped(urls, private: isPrivate) }
+    }
 
     // MARK: Resize
 

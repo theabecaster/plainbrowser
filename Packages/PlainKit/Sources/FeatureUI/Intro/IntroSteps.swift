@@ -408,7 +408,7 @@ private struct BrowseForMeStep: View {
             .accessibilityIdentifier("introAIReady")
         case .ready, .turnOn, nil:
             // Off, the same line: the button below says what to do, and the route sits with it.
-            Text("Written on your iPhone, with every source cited.")
+            Text("Written on this device, with every source cited.")
                 .opacity(0.72)
                 .accessibilityIdentifier("introAIAvailableLine")
         }

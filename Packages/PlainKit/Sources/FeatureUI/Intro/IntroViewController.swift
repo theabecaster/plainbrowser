@@ -114,9 +114,27 @@ public final class IntroViewController: UIViewController {
         }
     }
 
+    /// An iPad window's controls sit in its top-leading corner, inside the plain safe area: the
+    /// safe area's top moves past them (`WindowControls.topInset`), so the dawn window and the
+    /// SwiftUI steps (the rings and Skip) start under them. 0 on phones, the Duo and a full-screen
+    /// iPad.
+    private func clearWindowControls() {
+        let current = additionalSafeAreaInsets.top
+        let extra = WindowControls.topInset(in: view, added: current, limit: CGFloat(FixedChoices.windowControlsInsetLimit))
+        guard abs(extra - current) > 0.5 else { return }
+        additionalSafeAreaInsets.top = extra
+    }
+
+    /// The safe area the steps are laid out in: clear of an iPad window's controls
+    /// (`clearWindowControls`), the plain safe area everywhere else.
+    private var contentFrame: CGRect {
+        view.safeAreaLayoutGuide.layoutFrame
+    }
+
     override public func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let safe = view.safeAreaLayoutGuide.layoutFrame
+        clearWindowControls()
+        let safe = contentFrame
         if model.safeHeight != safe.height { model.safeHeight = safe.height }
         // A fold or unfold changes the traits and the bounds together, so this pass sees it.
         let traits = traitCollection
@@ -235,7 +253,7 @@ public final class IntroViewController: UIViewController {
     // MARK: Steps
 
     private func scene(_ step: IntroModel.Step) -> DawnView.Scene {
-        IntroLayout.scene(step, safe: view.safeAreaLayoutGuide.layoutFrame)
+        IntroLayout.scene(step, safe: contentFrame)
     }
 
     private func stepChanged(to step: IntroModel.Step?) {
@@ -302,7 +320,7 @@ public final class IntroViewController: UIViewController {
 
     private func layoutMark() {
         guard markPlace != .gone else { return }
-        let safe = view.safeAreaLayoutGuide.layoutFrame
+        let safe = contentFrame
         let target: CGRect
         switch markPlace {
         case .splash:

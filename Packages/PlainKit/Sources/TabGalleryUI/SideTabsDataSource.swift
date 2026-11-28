@@ -44,5 +44,20 @@ public protocol SideTabsDataSource: AnyObject {
     func showMode(private isPrivate: Bool)
     /// Close All Private Tabs (the Private side's menu): every private tab goes, none come back.
     func closeAllPrivateTabs()
+    /// The window a tab dragged out of the list asks for where it lands outside a window (an
+    /// iPad's screen edge): a new window showing its page. Nil: the drag carries only the link.
+    func newWindowActivity(for id: UUID) -> NSUserActivity?
+    /// Whether links dropped now open private: read when the drop lands, before its links load,
+    /// so a switch of tab meanwhile never moves them out of (or into) private browsing.
+    var dropsOpenPrivate: Bool { get }
+    /// Links dropped on the list from another app or another window: each opens in a new tab here,
+    /// private as `dropsOpenPrivate` said when the drop landed.
+    func openDropped(_ urls: [URL], private isPrivate: Bool)
+}
+
+public extension SideTabsDataSource {
+    func newWindowActivity(for id: UUID) -> NSUserActivity? { nil }
+    var dropsOpenPrivate: Bool { false }
+    func openDropped(_ urls: [URL], private isPrivate: Bool) {}
 }
 #endif

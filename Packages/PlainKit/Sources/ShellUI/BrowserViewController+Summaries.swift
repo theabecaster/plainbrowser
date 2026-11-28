@@ -147,7 +147,8 @@ extension BrowserViewController {
 
     private func showSummarySheet(_ screen: SummaryScreenModel, signpost: StaticString) {
         let host = UIHostingController(rootView: SummaryView(model: screen))
-        host.modalPresentationStyle = .pageSheet
+        // A page sheet in compact width, a centered card in a regular window (FeatureSheets.sheet).
+        host.modalPresentationStyle = .formSheet
         host.view.accessibilityIdentifier = "summarySheet"
         present(host, signpost: signpost) { [weak self] in self?.summarySheetClosed() }
     }

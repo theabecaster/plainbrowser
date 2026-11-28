@@ -272,6 +272,33 @@ and the two-finger scrub closes the search field or the overview.
 - An item captioned under its symbol uses the same short caption everywhere it shows (the page menu's rows and the start screen's shortcuts: "Private Tab", "Reopen Tab", "Archive"), with the full name for VoiceOver.
 - The same action has the same symbol everywhere: Copy Link is `link`, Share `square.and.arrow.up`, Close Tab `xmark`.
 
+## iPad
+
+- **The iPad is the Duo's inner screen.** A window regular in both size classes (full screen, a
+  Split View half on the larger iPads, a big Stage Manager window) gets the inner screen's layout:
+  the top bar, the strip or the rail, the side pane and split panes. A compact window (Slide Over,
+  a Split View third, a small Stage Manager window) gets the phone's: the bottom pill and its
+  button bar. The window's size classes and bounds decide, never the device; a resize or a
+  rotation moves between them with nothing lost.
+- **The status bar spans the width,** so the bar sits under it, as on a phone in a regular window.
+  In a window with window controls (iPadOS 26 and later) the bar keeps clear of them through the
+  corner-adaptive safe area (`StatusCorner`), as it does of the Duo's status items.
+- **Pointer:** every button, tab, row and card answers the pointer with the system's hover effect
+  (`Pointer`): buttons and rows highlight in their own outline, cards and tiles lift. Right-click
+  opens the same context menus a long press does.
+- **Keyboard:** the browser's shortcuts (Safari's, `KeyShortcut`) are also the menu bar's items:
+  File (New Tab ⌘T, New Private Tab ⇧⌘N, New Window ⌘N, Open Location ⌘L, Close Tab ⌘W, Reopen
+  Closed Tab ⇧⌘T), Edit (Find ⌘F, ⌘G, ⇧⌘G), View (Reload ⌘R, Stop ⌘., Reader ⇧⌘R, Show All Tabs
+  ⇧⌘\\, Show Side Pane ⌃⌘S, Wider and Narrower Side Pane ⌃⌘] ⌃⌘[, Zoom ⌘+ ⌘− ⌘0), History (Back ⌘[, Forward ⌘], History ⌘Y), Bookmarks (Add to Favorites
+  ⌘D, Read Later ⇧⌘D), Window (Previous and Next Tab ⌃⇧Tab and ⌃Tab, Tab 1 to 8 and Last Tab
+  ⌘1 to ⌘9), Settings ⌘,. Each item is greyed where its key would do nothing.
+- **Drag and drop:** a tab dragged out of the strip or the sidebar carries its page's link (to
+  another app, to another window, or to the screen's edge for a new window); a private tab's page
+  stays in the app. Links dropped on the strip or the sidebar open in new tabs.
+- **Sheets are form sheets:** Settings, History, Archive, Downloads, the favorites editor and the
+  summary are a centered card in a regular window and a page sheet in a compact one; the page
+  sheet is a popover under More. Nothing is a phone sheet stretched across the screen.
+
 ## Outside the app
 
 - Widgets, controls and shortcuts use the app's own words and actions: "Search in Plain", "New Tab", "New Private Tab", "Open Favorite", "Show Tabs", "Open URL". Each ends on the screen a tap in Plain would reach; none adds a mode of its own.

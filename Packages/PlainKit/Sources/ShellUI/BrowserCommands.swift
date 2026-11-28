@@ -97,7 +97,10 @@ public enum BrowserCommands {
     }
 
     private static func command(_ title: String, _ input: String, _ modifiers: UIKeyModifierFlags, _ action: Selector) -> UIKeyCommand {
-        UIKeyCommand(title: title, action: action, input: input, modifierFlags: modifiers)
+        let command = UIKeyCommand(title: title, action: action, input: input, modifierFlags: modifiers)
+        // A page's own keys (a web app's ⌘L or ⌘F) never shadow the browser's, as in Safari.
+        command.wantsPriorityOverSystemBehavior = true
+        return command
     }
 }
 
@@ -173,7 +176,8 @@ extension BrowserViewController {
         let rules = currentRules()
         let tab = currentTab
         switch command {
-        case .newTab, .newPrivateTab, .openLocation: return true
+        case .newTab, .newPrivateTab: return true
+        case .openLocation: return canOpenLocation
         case .newWindow: return canOpenNewWindow
         case .allTabs: return !isShowingGallery && rules.menuShowAllTabs
         case .reopenClosedTab: return rules.menuReopenClosedTab
@@ -208,9 +212,7 @@ extension BrowserViewController {
         case .newTab: openNewTab(private: false)
         case .newPrivateTab: openNewTab(private: true)
         case .newWindow: openNewWindow(nil, isPrivate: currentTab?.isPrivate ?? false)
-        case .openLocation:
-            if isShowingGallery { dismissGalleryFading() }
-            if !isEditingAddress { beginAddressEditing() }
+        case .openLocation: openLocationPressed()
         case .closeTab:
             if let tab = currentTab { closeTab(tab, offerReopen: true) }
         case .reopenClosedTab: reopenLastClosed(source: "key")

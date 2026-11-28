@@ -3397,7 +3397,10 @@ should be an iPad app too."
   nothing), which runs them on its own browser: a command acts in the window it was sent to, and
   the browser overrides nothing for them. The gestures lane's key commands (`keyCommands` and
   `canPerformAction` on the browser, a `KeyShortcut` table) are not on `dev` yet; when both land,
-  the menu should be built from that table and each key defined once. Commands and hover make no haptics; a link dropped on the strip or the sidebar plays
+  the menu should be built from that table and each key defined once. The search sheet's ⌘L
+  (Open Location) already is: the menu's command runs its `openLocationPressed`, and the
+  browser's own key commands keep only Escape and ⌘. while the field is open. Every menu key
+  wants priority over a page's own keys, as in Safari. Commands and hover make no haptics; a link dropped on the strip or the sidebar plays
   `.threshold` (the app-wide haptics plan).
 - **Drag and drop:** a tab dragged from the strip or the sidebar carries its page's link (another
   app, another window, which opens it in a new tab) and the window activity, so the iPad's screen

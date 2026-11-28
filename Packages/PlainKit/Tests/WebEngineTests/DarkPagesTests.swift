@@ -203,6 +203,12 @@ struct DarkPagesTests {
             return .html(darkPage((1...8).map {
                 "<img id=p\($0) src=\"/grey-photo.png\" style=\"width:47vw;height:90vh;margin:1vw;object-fit:cover\">"
             }.joined()))
+        // An article that opens on two illustrations filling the screen: its prose makes it one.
+        case "/dark-illustrated":
+            return .html(darkPage("<h1 id=text style=\"margin:0;height:10vh\">An article</h1>"
+                + "<img src=\"/grey-photo.png\" style=\"display:block;width:100%;height:45vh\">"
+                + "<img src=\"/grey-photo.png\" style=\"display:block;width:100%;height:45vh\">"
+                + (1...40).map { "<p>Paragraph \($0) of a dark page.</p>" }.joined()))
         // A photo viewer: one picture over the whole screen, nothing to scroll to.
         case "/dark-viewer":
             return .html(darkPage("<img id=photo src=\"/grey-photo.png\" style=\"position:fixed;inset:0;width:100%;height:100%;object-fit:contain\">"))
@@ -1245,7 +1251,7 @@ struct DarkPagesTests {
         defer { harness.cleanUp() }
         let tab = harness.pool.makeTab()
         harness.pool.attach(tab, to: harness.container)
-        for path in ["/dark-hidden-player", "/dark-faded-player", "/dark-scheme-inactive", "/dark-tall-hero", "/dark-inline-buttons"] {
+        for path in ["/dark-hidden-player", "/dark-faded-player", "/dark-illustrated", "/dark-scheme-inactive", "/dark-tall-hero", "/dark-inline-buttons"] {
             try await harness.load(path, in: tab)
             try await waitUntil("lightened \(path)") { tab.darkPages == .converted }
             #expect(try await luminance("backgroundColor", of: "body", in: tab, harness: harness) > 0.85, "\(path)")
@@ -1371,11 +1377,11 @@ struct DarkPagesTests {
         defer { harness.cleanUp() }
         let tab = harness.pool.makeTab()
         harness.pool.attach(tab, to: harness.container)
-        for path in ["/dark-hero", "/already-dark", "/dark-scheme"] {
+        for path in ["/dark-hero", "/already-dark", "/dark-scheme", "/dark-faded-player"] {
             try await harness.load(path, in: tab)
             try await waitUntil("offered \(path)") { tab.darkPages == .available }
         }
-        for path in ["/dark-gallery", "/dark-video", "/dark-map", "/dark-editor", "/dark-viewer", "/light-shell", "/only-dark", "/own-dark", "/light"] {
+        for path in ["/dark-gallery", "/dark-large-gallery", "/dark-video", "/dark-map", "/dark-editor", "/dark-viewer", "/light-shell", "/only-dark", "/own-dark", "/light"] {
             try await harness.load(path, in: tab)
             try await waitUntil("not offered \(path)") { tab.darkPages == .native }
             try await Task.sleep(for: .milliseconds(200))

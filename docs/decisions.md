@@ -924,9 +924,10 @@ sources: docs/research/notes.md, "Page appearance, both ways".
   shows**: one video, canvas, embed or code editor covers a third of the screen (a player, a map,
   a game, a WebGL app, an editor's own theme), or pictures show at four of the five points the
   checks look at (a photo viewer, a gallery; a hero across a wide screen covers three and is not
-  one). Two or more different pictures at those points are a gallery; one alone is a viewer only
-  on a page that doesn't scroll, and a picture or player that shows nothing (faded out) has no
-  vote. Those stay as made; converting the frame around the content gains nothing and the
+  one). Three or more different pictures at those points are a gallery, or two on a page with
+  more pictures than paragraphs (an article can open on two illustrations); one alone is a
+  viewer only on a page that doesn't scroll. A picture or player that shows nothing (faded out)
+  has no vote in any check: what shows under it is read. Those stay as made; converting the frame around the content gains nothing and the
   dark is part of it. Looked at on the first frame, at DOMContentLoaded and at load, and again
   when a single-page app changes its address.
 - **The dark check** (Off, light colors) mirrors the light check: the root must be dark, at least

@@ -1656,24 +1656,35 @@ extension DarkPages {
     // either way. A hero across a wide screen is not a gallery: it covers three of the points
     // (the center and the top two), and the page under it decides; where one picture covers
     // more (a short, wide screen with the keyboard up), it is a viewer only on a page with
-    // nothing to scroll to, and a gallery shows at least two different pictures. Layout
-    // reads only, of the first MEDIA_READ such elements.
+    // nothing to scroll to, and a gallery shows at least three different pictures, or two on a
+    // page with more pictures than paragraphs (an article can open on two illustrations; its
+    // prose tells it from a gallery of large pictures). Layout reads only, of the first
+    // MEDIA_READ such elements.
     const CONTENT = 'video, canvas, embed, object, model, .monaco-editor, .cm-editor, .CodeMirror, .ace_editor, [role="application"]';
     const PICTURES = new Set(['img', 'picture', 'video', 'canvas']);
     const SHOWN = { visibilityProperty: true, opacityProperty: true };
+    // What shows at a point: the topmost element there that shows anything. One that takes taps
+    // but is faded out or hidden (a closed overlay's player) is looked through, a few deep.
+    const shownAt = (x, y) => {
+      const el = document.elementFromPoint(x, y);
+      if (!el || !el.checkVisibility || el.checkVisibility(SHOWN)) return el;
+      const under = document.elementsFromPoint(x, y);
+      for (let i = 1; i < under.length && i < 8; i++) if (under[i].checkVisibility(SHOWN)) return under[i];
+      return null;
+    };
     const byContent = () => {
       const w = innerWidth, h = innerHeight, view = w * h;
       if (!view) return false;
       let pictures = 0;
       const different = new Set();
       for (const [fx, fy] of POINTS) {
-        const el = document.elementFromPoint(w * fx, h * fy);
-        // One that shows nothing (a faded-out player still takes taps) has no vote.
-        if (el && PICTURES.has(el.localName) && !(el.checkVisibility && !el.checkVisibility(SHOWN))) { pictures++; different.add(el); }
+        const el = shownAt(w * fx, h * fy);
+        if (el && PICTURES.has(el.localName)) { pictures++; different.add(el); }
       }
-      // Two pictures or more over the points are a gallery; one alone is a viewer only on a page
-      // that doesn't scroll (an article's hero fills a wide screen too).
-      if (pictures >= MEDIA_POINTS && (different.size >= 2 || document.documentElement.scrollHeight <= h * 1.5)) return true;
+      if (pictures >= MEDIA_POINTS) {
+        if (different.size >= 3 || document.documentElement.scrollHeight <= h * 1.5) return true;
+        if (different.size === 2 && document.images.length > document.getElementsByTagName('p').length) return true;
+      }
       const all = document.querySelectorAll(CONTENT);
       for (let i = 0; i < all.length && i < MEDIA_READ; i++) {
         const m = all[i];
@@ -1770,7 +1781,7 @@ extension DarkPages {
     // read per step), as 'light', 'dark' or 'mid' (a mid grey or a color: neither); a picture
     // counts as neither too ('media'). `canvas`: what a point with no background shows.
     function* sampleAt(x, y, canvas) {
-      let el = document.elementFromPoint(x, y);
+      let el = shownAt(x, y);
       for (let depth = 0; el && depth < 40; depth++, el = el.parentElement) {
         if (MEDIA.has(el.localName)) return 'media';
         const cs = getComputedStyle(el);

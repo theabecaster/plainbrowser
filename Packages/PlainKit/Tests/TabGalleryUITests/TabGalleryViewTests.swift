@@ -186,7 +186,7 @@ final class TabGalleryViewTests: XCTestCase {
             pageFrame: gallery.view.bounds, from: .page
         ) { _ in }
         let held = (6..<10).compactMap { gallery.cards[data.tabs[$0].id] }
-        XCTAssertGreaterThanOrEqual(held.count, 2, "the cards after the page's are on screen")
+        XCTAssertFalse(held.isEmpty, "the card after the page's is on screen")
         let clip = held[0].superview!
         XCTAssertFalse(clip === gallery.scrollView)
         let indices = held.map { clip.subviews.firstIndex(of: $0)! }

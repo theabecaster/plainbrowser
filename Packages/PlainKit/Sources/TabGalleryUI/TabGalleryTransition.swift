@@ -498,12 +498,27 @@ public final class TabGalleryTransition {
         isFinished = true
         wrapper.layer.removeAllAnimations()
         wrapper.removeFromSuperview()
+        // UIKit makes no animation for a value that does not change, so the moving geometry is
+        // first set to where it shows (without animation); the zero-length animation to the end
+        // values then replaces the running spring.
+        let heldNow = held.filter { $0.card.superview === heldClip }
+        UIView.performWithoutAnimation {
+            for view in gallery.transitionContent {
+                if let shown = view.layer.presentation()?.affineTransform() { view.transform = shown }
+            }
+            for card in heldNow {
+                if let shown = card.card.layer.presentation() {
+                    card.card.center = shown.position
+                    card.card.transform = shown.affineTransform()
+                }
+            }
+        }
         UIView.animate(Self.stopNow) {
             for view in self.gallery.transitionContent {
                 view.transform = .identity
                 view.alpha = 1
             }
-            for card in self.held where card.card.superview === self.heldClip {
+            for card in heldNow {
                 card.card.center = card.restCenter
                 card.card.transform = card.restTransform
             }

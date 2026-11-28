@@ -98,5 +98,24 @@ the measurement as it was.
 
 Same captures after the fix: on open, tab 4 enters from the right edge over the shrinking page and
 stays on top through the landing; on close the page grows above its card and below the later cards,
-which slide off to the right. No frame changes the stacking order. Strips per configuration are in
-the lane's report.
+which slide off to the right. No frame changes the stacking order, and nothing moves after the
+landing (the last changing frame of the page's region is the last changing frame of the screen).
+Strips per configuration are in the lane's report.
+
+An intermediate build showed one more defect worth knowing: the held cards first sat in a clip view
+in screen coordinates. UIKit's springs driven by a SwiftUI `Animation` keep running after
+`removeAllAnimations()`, so when the cards went back into the scrolled stack, the spring's last
+~100 ms applied screen coordinates inside the scrolled content and the stack jumped a card sideways
+for 6 frames. The clip now shares the scroll view's content coordinates, so a card's center means
+the same place in both views.
+
+**Perf** (iPhone Duo simulator, Release, medians of 5 iterations, base and fix interleaved three
+times on one simulator in one job, on one test Mac):
+
+| Metric | Base | Fix |
+| --- | --- | --- |
+| Tabs button to gallery visibly settled (`gallery.show`) | 482.8, 482.8, 482.9 ms | 482.8, 483.0, 482.8 ms |
+| Card tap to page settled (`gallery.openTab`) | 501.0, 494.2, 489.4 ms | 506.2, 489.1, 500.4 ms |
+
+`gallery.openTab` iterations fall at about 487 or about 501 ms in both builds (whether the settle
+lands one 120 Hz tick earlier or later), so its medians move with that split, not with the fix.

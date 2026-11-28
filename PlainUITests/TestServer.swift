@@ -240,6 +240,16 @@ final class TestServer: @unchecked Sendable {
     private func page(for path: String, userAgent: String) -> (String, String) {
         // Query strings don't change the page (tests use long tracking addresses).
         let path = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path
+        // `/tab<n>`: a page in its own strong color with a big number, so frames of the switcher's
+        // motion tell every card apart (SwitcherMotionCaptureTests).
+        if path.hasPrefix("/tab"), let n = Int(path.dropFirst(4)) {
+            let hue = (n * 47) % 360
+            let css = "html,body{margin:0;min-height:100%;background:hsl(\(hue),70%,48%);color:#fff}"
+                + "h1{margin:0;padding:48px 24px 0;font:800 120px -apple-system}p{margin:0;padding:8px 24px;font:600 24px -apple-system}"
+                + "i{display:block;height:36px;margin:20px 0;background:rgba(0,0,0,.28)}"
+            let stripes = String(repeating: "<i></i>", count: 14)
+            return ("200 OK", styled("Tab \(n)", css, "<h1>\(n)</h1><p>Tab \(n)</p>" + stripes))
+        }
         switch path {
         case "/a":
             return ("200 OK", html("Plain Test A", "<h1>Page A</h1><p><a href=\"/b\">Go to B</a></p>"))

@@ -518,6 +518,23 @@ public enum FixedChoices {
     public static let compactionDelay = Duration.milliseconds(500)
     /// Maintenance waits this long after launch, so it never competes with the first page load.
     public static let maintenanceLaunchDelay = Duration.seconds(20)
+    /// A history this small moves into the frecency-ordered index inside its migration, at
+    /// launch: a few tens of milliseconds off the main thread. A larger one moves in the
+    /// background after launch, so opening the database never waits on it.
+    public static let searchIndexInlineLimit = 2_000
+    /// Pages moved into the frecency-ordered index per write when it happens in the background:
+    /// each write stays short, so a visit or a tab change never waits long behind one.
+    public static let searchIndexBatch = 500
+    /// The address bar's walk for addresses that start with the typed text reads at most this
+    /// many matches per row it wants (8 rows: 64 matches) before it reads those addresses from
+    /// the address index instead. Real typing keeps nearly every match; only punctuation the
+    /// full-text index ignores ("github.com/a-") makes it skip many.
+    public static let addressWalkScan = 8
+    /// A walk that fills its window reads at most this many more rows from its last row's
+    /// frecency quantum (pages within about 0.06 s of visit time of each other), so a page a
+    /// hair more frecent that reached the quantum later still makes the list. Past this many,
+    /// the pages are as good as tied, and reading them all would grow with history.
+    public static let quantumTailScan = 64
 
     // MARK: Tabs
 

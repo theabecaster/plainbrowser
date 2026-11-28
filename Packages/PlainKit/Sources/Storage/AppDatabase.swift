@@ -18,6 +18,8 @@ public final class AppDatabase: Sendable {
     public let tabSession: TabSessionWriter
     /// Compaction and daily maintenance (`Maintenance.swift`), one task at a time.
     let maintenance: DatabaseMaintenance
+    /// Which history index the address bar reads (`HistorySearchIndex`).
+    let historyIndex: HistoryIndexState
 
     /// Opens (or creates) the database at `url` and migrates it to the current schema. Tab state
     /// files live in a `TabState` folder next to it unless `tabStateDirectory` says otherwise.
@@ -26,6 +28,15 @@ public final class AppDatabase: Sendable {
     /// caller's actor.
     @concurrent
     public static func open(at url: URL, tabStateDirectory: URL? = nil) async throws -> AppDatabase {
+        let database = try await openWithoutBackgroundWork(at: url, tabStateDirectory: tabStateDirectory)
+        database.scheduleHistoryIndexMove()
+        return database
+    }
+
+    /// `open` without starting the background move into the frecency-ordered index
+    /// (`HistorySearchIndex`). For tests that drive the move themselves.
+    @concurrent
+    static func openWithoutBackgroundWork(at url: URL, tabStateDirectory: URL? = nil) async throws -> AppDatabase {
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true
         )
@@ -56,6 +67,7 @@ public final class AppDatabase: Sendable {
         tabSession = TabSessionWriter(writer: writer, tabStates: tabStates)
         maintenance = DatabaseMaintenance(writer: writer, compactionDelay: FixedChoices.compactionDelay)
         try Self.migrator.migrate(writer)
+        historyIndex = HistoryIndexState(moving: try writer.read { db in try HistorySearchIndex.isMoving(in: db) })
     }
 
     static var migrator: DatabaseMigrator {

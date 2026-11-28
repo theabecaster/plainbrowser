@@ -8,6 +8,9 @@ enum Schema {
     static let historyVisit = "historyVisit"
     static let historyPlace = "historyPlace"
     static let historySearch = "historySearch"
+    static let historyRanked = "historyRanked"
+    static let historyRankedContent = "historyRankedContent"
+    static let historyLead = "historyLead"
     static let favorite = "favorite"
     static let tab = "tab"
     static let favicon = "favicon"
@@ -290,6 +293,19 @@ enum Schema {
             }
             try db.execute(sql: "INSERT INTO \(sitePageAppearance) (site, appearance) SELECT site, 'off' FROM \(darkPagesOff)")
             try db.drop(table: darkPagesOff)
+        }
+
+        // History's full-text index ordered by frecency (`HistorySearchIndex`), so a keystroke
+        // reads about as many rows as it shows at any history size. A small history moves in
+        // here and the first index goes at once; a larger one moves in the background, a batch
+        // per write (`moveHistoryIntoOrderedIndex`), while the address bar reads the first index.
+        migrator.registerMigration("v12.historyRanked") { db in
+            try HistorySearchIndex.create(in: db)
+            let pages = try Int.fetchOne(db, sql: "SELECT count(*) FROM \(historyPlace)") ?? 0
+            if pages <= FixedChoices.searchIndexInlineLimit {
+                _ = try HistorySearchIndex.assignOrder(limit: pages, in: db)
+                _ = try HistorySearchIndex.finishIfDone(in: db)
+            }
         }
     }
 }

@@ -173,7 +173,12 @@ extension AppDatabase {
         }
         try await writer.write { db in
             // Merges the full-text index's segments, so searches read fewer b-trees.
-            try db.execute(sql: "INSERT INTO \(Schema.historySearch)(\(Schema.historySearch)) VALUES('optimize')")
+            try db.execute(sql: "INSERT INTO \(Schema.historyRanked)(\(Schema.historyRanked)) VALUES('optimize')")
+            try db.execute(sql: "INSERT INTO \(Schema.historyLead)(\(Schema.historyLead)) VALUES('optimize')")
+            // The first index, while pages are still moving out of it (`HistorySearchIndex`).
+            if try db.tableExists(Schema.historySearch) {
+                try db.execute(sql: "INSERT INTO \(Schema.historySearch)(\(Schema.historySearch)) VALUES('optimize')")
+            }
             try db.execute(
                 sql: """
                 INSERT INTO \(Schema.setting) (key, value) VALUES (?, ?)

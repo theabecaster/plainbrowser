@@ -35,7 +35,7 @@ func visit(_ url: String, _ title: String? = nil, at offset: TimeInterval = 0) -
         #expect(places.map(\.address) == ["github.com/apple/swift", "example.com"])
 
         let found = try await queue.read { db in
-            try AppDatabase.historyMatches(HistoryQuery("git sw").pattern!, addressPrefix: nil, limit: 5, in: db)
+            try AppDatabase.historyMatches(HistoryQuery("git sw"), limit: 5, in: db)
         }
         #expect(found.map(\.url.absoluteString) == ["https://github.com/apple/swift"])
     }

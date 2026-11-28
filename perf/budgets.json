@@ -46,7 +46,7 @@
       "target": 610,
       "fail": 750,
       "slack": 8.3,
-      "why": "Ends when the page is within 0.5 pt of its card (TabGalleryTransition), not at Core Animation's settle, and starts at the tap (getting the gallery ready counts, since 2026-11-27). The 0.42 s spring with bounce 0.06 (2026-11-27, docs/research/perf-gallery-swipe.md) comes within 0.5 pt in ~0.47-0.50 s; was critically damped (~0.60 s). Target 610, fail 750."
+      "why": "Ends when the page is within 0.5 pt of its card (TabGalleryTransition), not at Core Animation's settle, and starts at the tap (getting the gallery ready counts, since 2026-11-27). The 0.3 s spring with bounce 0.1 (2026-11-28, docs/research/motion-audit.md) comes within 0.5 pt in ~0.3 s (simulator 333 ms, was 499 with the 0.42 s / 0.06 spring). Target 610, fail 750, set for the old spring; the lead tightens them from the first device row."
     },
     "swipeMs": {
       "label": "Bar swipe: finger lift to page settled (ms)",
@@ -112,7 +112,7 @@
       "target": 610,
       "fail": 750,
       "slack": 8.3,
-      "why": "The gallery's open in reverse: the same 0.42 s critically damped spring, which visibly rests (within 0.5 pt) at ~0.60 s; plus a frame, 610. Fail 750, as the gallery's open."
+      "why": "The gallery's open in reverse: the same spring (0.3 s, bounce 0.1 since 2026-11-28; was 0.42 s), which visibly rests (within 0.5 pt) at ~0.3 s (simulator 346 ms, was 514). Target 610, fail 750, as the gallery's open; set for the old spring."
     },
     "newTabMs": {
       "label": "New Tab to keyboard at rest (ms)",

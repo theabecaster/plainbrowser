@@ -74,7 +74,7 @@ They agree with the Arc measurements. Apple has not published its own numbers. *
 - Title shows when 55–70% of the card is uncovered (fades in between), masked to the uncovered
   width; the icon fades out when its strip is narrower than the icon.
 - Scroll: one card per 0.78 card widths (207 pt on iPhone 17), so the focused card follows the
-  finger on average. Free scroll with `UIScrollView`'s `.normal` deceleration (0.998) and its
+  finger on average. Free scroll with `UIScrollView`'s `.fast` deceleration (0.99; was `.normal`, 0.998, until 2026-11-28: docs/research/motion-audit.md) and its
   rubber band; on release the system's projected stop is rounded to the nearest card, and a flick
   faster than 0.3 pt/ms always moves at least one card. The selected tab rests in the focus when
   the gallery opens.

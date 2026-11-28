@@ -114,9 +114,17 @@ public final class IntroViewController: UIViewController {
         }
     }
 
+    /// The safe area, also clear of corner elements: an iPad window's controls sit in its
+    /// top-leading corner, inside the plain safe area, and would cover the card's page dots. The
+    /// vertical corner-adaptive insets move the top down past them where they are, and equal the
+    /// safe area everywhere else (phones, the Duo, a full-screen iPad).
+    private var contentFrame: CGRect {
+        view.bounds.inset(by: view.edgeInsets(for: .safeArea(cornerAdaptation: .vertical)))
+    }
+
     override public func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let safe = view.safeAreaLayoutGuide.layoutFrame
+        let safe = contentFrame
         if model.safeHeight != safe.height { model.safeHeight = safe.height }
         // A fold or unfold changes the traits and the bounds together, so this pass sees it.
         let traits = traitCollection
@@ -235,7 +243,7 @@ public final class IntroViewController: UIViewController {
     // MARK: Steps
 
     private func scene(_ step: IntroModel.Step) -> DawnView.Scene {
-        IntroLayout.scene(step, safe: view.safeAreaLayoutGuide.layoutFrame)
+        IntroLayout.scene(step, safe: contentFrame)
     }
 
     private func stepChanged(to step: IntroModel.Step?) {
@@ -302,7 +310,7 @@ public final class IntroViewController: UIViewController {
 
     private func layoutMark() {
         guard markPlace != .gone else { return }
-        let safe = view.safeAreaLayoutGuide.layoutFrame
+        let safe = contentFrame
         let target: CGRect
         switch markPlace {
         case .splash:

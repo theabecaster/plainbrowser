@@ -98,6 +98,15 @@ public enum Signposts {
     /// `keyboardWillShow` (the shell's work, the commit of that frame and the keyboard's setup).
     /// The rest of `urlBar.ready` is the system keyboard's own rise. Reported beside `focusMs`.
     public static let urlBarKeyboardStart: StaticString = "urlBar.keyboardStart"
+    /// The reference screen's tap to keyboard at rest (`-PlainPerfReference`, test runs only): a
+    /// bare UIKit screen with one text field and a button, so `urlBar.ready` and `tab.newReady` can
+    /// be read against what UIKit alone takes on the same device (docs/research/perf-pass-3.md).
+    public static let referenceReady: StaticString = "reference.ready"
+    /// The reference screen's tap to `keyboardWillShow`, as `urlBar.keyboardStart`.
+    public static let referenceKeyboardStart: StaticString = "reference.keyboardStart"
+    /// The reference field's keystroke: `.editingChanged`, a hop off the main thread and back, as
+    /// `search.suggestions` without the database read or the rows.
+    public static let referenceKeystroke: StaticString = "reference.keystroke"
     /// Interval from a keystroke in the address bar to its local suggestions (history and
     /// favorites) being on screen. Engine suggestions arrive later and are not part of it.
     public static let suggestionsShown: StaticString = "search.suggestions"
@@ -487,6 +496,17 @@ public enum Signposts {
     public static let sidePaneSection: StaticString = "sidePane.section"
     /// Interval: Find in the side pane, from a query to its list of matches.
     public static let sidePaneFind: StaticString = "sidePane.find"
+    /// Interval: a finger on the side pane's divider, from the drag's start until it lifts. The
+    /// message says where it settles ("narrow", "half", "wide", "full", "close", "cancelled").
+    public static let sidePaneDrag: StaticString = "sidePane.drag"
+    /// Interval: the divider settling (after a drag, a double tap, the menu, a key, VoiceOver or
+    /// the expand button) until it rests and the page and the pane have their new frames.
+    public static let sidePaneSettle: StaticString = "sidePane.settle"
+    /// Interval: one commit of a new width to the page's web views or the pane's content: the
+    /// layout pass that gives them their new frames (one per side per settle).
+    public static let sidePaneCommit: StaticString = "sidePane.commit"
+    /// Event: the divider came to rest at a new width ("narrow", "half", "wide", "full").
+    public static let sidePaneWidth: StaticString = "sidePane.width"
     /// Event: a new window was asked for (Open in New Window, New Window).
     public static let windowOpen: StaticString = "window.open"
     /// Event: a command from the keyboard or the menu bar (message: which, never a page).

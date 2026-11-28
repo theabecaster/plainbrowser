@@ -130,6 +130,14 @@ and the two-finger scrub closes the search field or the overview.
   type an address, the pill stays in the bar and the search sheet grows down from it, with Cancel
   beside the field. Chrome at rest: about 11% of the landscape inner screen with one tab, 17.5% with
   the strip at a page's top; 11% while reading.
+- **The side pane's divider** (wide screens): the seam between the page and the side pane is a
+  hairline with a short ink capsule in its middle (5 × 40 pt, secondary ink, a 1 pt paper edge; no
+  glass, it is part of the seam), inside a 44 pt target. Drag it and it rests at Narrow, Half or
+  Two Thirds, whichever leave the page 375 pt; drag the pane thin and it closes, drag the page thin
+  and the pane takes the whole width (the page keeps its place out of sight, the top bar spans the
+  pane). The capsule grows under the pointer and the finger and takes the accent where letting go
+  would close or take over. The header's Full Width / Show Page button, the capsule's menu, a
+  double tap (back to Narrow) and VoiceOver's adjust do the same without a drag.
 - Plus buttons act at once when there is one obvious action, and become a menu only when there is a real choice.
 - **The bar's buttons** (every layout): Back, Forward, Tabs, New Tab ("+") and More. New Tab opens a
   tab of the kind on screen with the keyboard up; its long press offers the other kind. Share is
@@ -176,15 +184,15 @@ and the two-finger scrub closes the search field or the overview.
   first accessibility size, where beside it the title was cut to a word.
 - Text inside fixed-height chrome (the address pill) stops growing at the largest non-accessibility size, as Safari's field does; everything else grows The page sheet's grids of captioned cells (address row, tiles, chips, zoom) keep the default size, as a tab bar's items do, and show large on a long press.
 - Corner radii of 6–10 pt for controls and chips. Grouped paper rows in sheets are exempt: they keep the system's inset-grouped radius (about 26 pt), the iOS look (lead's call, 2026-11-27). Liquid Glass only on floating controls, built with one shared helper.
-- **Sheet headers stay.** Every sheet's title and Done (and Back on a pushed screen) sit in a header pinned above the list (`sheetTitle` in `FeatureUI/Style.swift`), never in the system's bar, which hides on scroll at a compact height (the Duo's outer screen). A list's search field is its first row and scrolls away with the rows.
+- **Sheet headers stay.** Every sheet's title and Done (and Back on a pushed screen) sit in a header pinned above the list (`sheetTitle` in `FeatureUI/Style.swift`), never in the system's bar, which hides on scroll at a compact height (the Duo's outer screen). Done sits in the trailing corner and Back in the leading one, lined up with the cards' edges (16 pt in, counting the safe area; the largest iPhones' lists take 20, so there the controls sit 4 pt nearer the edge); header controls are plain accent text or symbols, not glass, with Done in semibold. A list's search field is its first row and scrolls away with the rows.
 - Motion vocabulary: `.snappy(0.15–0.3)` for most changes, `.spring(0.32–0.42, bounce 0–0.12)` for gesture-driven moves, `.easeInOut(0.2)` crossfade under Reduce Motion. The full table is in the plan.
 - **Haptics** (docs/research/haptics.md has the research and the full inventory). One `Haptic` enum, eight kinds, each with one meaning:
 
   | Kind | Feel | Meaning | Examples |
   |---|---|---|---|
-  | `selection` (the tick) | selection | a value or state changed in place, or a gesture crossed back over its threshold | zoom step, reorder slot, a toggle, Find wrapping to the first match, un-arming a swipe |
+  | `selection` (the tick) | selection | a value or state changed in place, or a gesture crossed back over its threshold | zoom step, reorder slot, a toggle, Find wrapping to the first match, un-arming a swipe, the side pane's divider passing a rest |
   | `tap` (the commit) | light impact | an action committed whose result is small, off-screen or delayed | background tab, download started, zoom back to 100%, a flick that commits without arming |
-  | `threshold` | medium impact, 0.7 | a gesture crossed into a new outcome while the finger is down | bar swipe past half, the New Tab card at 80 pt, swipe up past the commit line, a card past its close line |
+  | `threshold` | medium impact, 0.7 | a gesture crossed into a new outcome while the finger is down | bar swipe past half, the New Tab card at 80 pt, swipe up past the commit line, a card past its close line, the divider past its close or take-over line |
   | `drop` | rigid impact, 0.6 | a dragged item landed in a new place | gallery reorder drop |
   | `close` | soft impact | something went away | a tab, a pane, a profile |
   | `success` | notification success | it worked, and the result is invisible or ends a wait | Copy Link, favorite, download finished, Clear History done, the intro finished |
@@ -242,7 +250,7 @@ and the two-finger scrub closes the search field or the overview.
 - **Keyboard:** the browser's shortcuts (Safari's, `KeyShortcut`) are also the menu bar's items:
   File (New Tab ⌘T, New Private Tab ⇧⌘N, New Window ⌘N, Open Location ⌘L, Close Tab ⌘W, Reopen
   Closed Tab ⇧⌘T), Edit (Find ⌘F, ⌘G, ⇧⌘G), View (Reload ⌘R, Stop ⌘., Reader ⇧⌘R, Show All Tabs
-  ⇧⌘\\, Zoom ⌘+ ⌘− ⌘0), History (Back ⌘[, Forward ⌘], History ⌘Y), Bookmarks (Add to Favorites
+  ⇧⌘\\, Show Side Pane ⌃⌘S, Wider and Narrower Side Pane ⌃⌘] ⌃⌘[, Zoom ⌘+ ⌘− ⌘0), History (Back ⌘[, Forward ⌘], History ⌘Y), Bookmarks (Add to Favorites
   ⌘D, Read Later ⇧⌘D), Window (Previous and Next Tab ⌃⇧Tab and ⌃Tab, Tab 1 to 8 and Last Tab
   ⌘1 to ⌘9), Settings ⌘,. Each item is greyed where its key would do nothing.
 - **Drag and drop:** a tab dragged out of the strip or the sidebar carries its page's link (to

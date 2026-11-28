@@ -64,6 +64,12 @@ public enum BrowserCommands {
         builder.insertChild(UIMenu(options: .displayInline, children: [
             command(.reload), command(.stop), command(.reader), command(.showAllTabs),
         ]), atStartOfMenu: .view)
+        // The side pane's own keys (`sidePaneKeyCommands`), the same actions.
+        builder.insertChild(UIMenu(options: .displayInline, children: [
+            own("Show Side Pane", "s", [.control, .command], #selector(BrowserViewController.sidePaneKeyToggle)),
+            own("Wider Side Pane", "]", [.control, .command], #selector(BrowserViewController.sidePaneKeyWider)),
+            own("Narrower Side Pane", "[", [.control, .command], #selector(BrowserViewController.sidePaneKeyNarrower)),
+        ]), atEndOfMenu: .view)
         builder.insertChild(UIMenu(options: .displayInline, children: [
             command(.zoomIn), command(.zoomOut), command(.actualSize),
         ]), atEndOfMenu: .view)
@@ -109,6 +115,16 @@ public enum BrowserCommands {
     static func browser(in window: UIWindow) -> BrowserViewController? {
         let root = window.rootViewController
         return root as? BrowserViewController ?? root?.children.lazy.compactMap { $0 as? BrowserViewController }.first
+    }
+}
+
+extension BrowserViewController {
+    /// Show Side Pane reads Hide Side Pane while the pane is open, as its key command does.
+    override public func validate(_ command: UICommand) {
+        super.validate(command)
+        if command.action == #selector(sidePaneKeyToggle) {
+            command.title = sidePaneUI.isRequested ? String(localized: "Hide Side Pane") : String(localized: "Show Side Pane")
+        }
     }
 }
 

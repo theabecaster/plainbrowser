@@ -1111,7 +1111,7 @@ Research: docs/research/browse-for-me.md.
   simple, in our own identity". Every FeatureUI sheet (Settings with Search Engine, App Icon and
   About; History; Favorites; Archived Tabs; Downloads) now sits on the textured Paper ground
   (`PaperBackground()`, day cream / night lagoon). Rows stay grouped, on flat paper cards a hair
-  lighter than the ground (`Palette.paperCard`: `#FFFBF4` by day, `#11293D` by night) with ink
+  lighter than the ground (`Palette.paperCard`: `#FFF9EE` by day since 2026-11-28, was `#FFFBF4`, `#11293D` by night) with ink
   hairlines (`Palette.paperHairline`). Text is ink (`Palette.ink`), supporting text the ink's
   secondary step (`Palette.inkSecondary`: ink at 72 % by day, paper at 76 % by night, well over
   4.5:1), actions and checkmarks Lagoon a step deeper on paper (`Palette.accentOnPaper`: `#2366F0` by day, 4.7:1 on
@@ -1908,6 +1908,68 @@ history next to the page. Research: `docs/research/duo-pane-windows.md`.
   once. Opening sets two constants and lays out once; the reader web view exists only while the
   Reader section shows an article. Find's search is one async call into the page per query.
   Signposts: `sidePane.open`, `sidePane.close`, `sidePane.section`, `sidePane.find`.
+
+## The side pane's divider: resize, rests, take-over (2026-11-28)
+
+Owner: resize the split between the page and the side pane, "being smart: when the web view is too
+skinny to be useful, just snap the Reader to the full view", like the Duo's split apps and desktop
+windows. Research, the full behavior and the measurements: `docs/research/resizable-pane.md`.
+
+- **Rests, no free widths:** Narrow (30%, at least 250 pt: the opening width), Half and Two Thirds
+  of the pages' span, each only where it leaves the page `sidePanePageMinimumWidth` (375 pt, a split
+  pane's minimum) and sits 64 pt past the rest before it. iPadOS, Android's split screen and
+  Windows all step; a few rests make every width a readable one and let a width survive a
+  rotation: Half asked for in the inner portrait shows Narrow and comes back in landscape. All
+  from the span (bounds and the sidebar), never the device (`SidePaneDividerGeometry`).
+- **Dismiss lines:** the pane at half its minimum (125 pt) closes on release; the page at half its
+  minimum (187.5 pt) hands the pane the whole span ("take over"). AppKit's halfway-to-zero collapse
+  rule, used both ways. A release outward faster than 600 pt/s past the last rest does it without
+  the line (Android); faster than 500 pt/s goes to the next rest; slower, the nearest rest to the
+  release projected 0.18 s ahead (the sidebar's projection).
+- **Take-over keeps the page:** the page's web views keep their frames out of sight
+  (`DuoLayout.sidePaneTakesOver`; the top bar spans the pane), so coming back relayouts nothing.
+  Ways back: drag the handle (22 pt inside the pane's leading edge), the header's Show Page
+  button, the handle's menu, the × or Hide Side Pane (the page gets its full width), and anything
+  that opens the page from the pane (a Reader link, a History row, a Find match). The gallery fades
+  in over it (there is no page on screen to zoom).
+- **What is remembered, per window (`SceneState`):** the width (one for Reader, Find and History:
+  switching never moves the page) and, while open, the take-over. Closing forgets the take-over,
+  so the pane always reopens beside the page. No setting: the width is the user's last drag.
+- **In a split** the pane holds the second pane's place (unchanged): its one rest is the split
+  line, so the split keeps the width the user gave it; it still takes over and closes. **Partly
+  folded** the fold is the divider: no handle.
+- **Performance:** no web view lays out while the divider moves. The pane's column moves (its
+  header follows; its content is frozen at its width, `freezeContent`), the page keeps its frame
+  under the pane or shows its own `underPageBackgroundColor` past its edge, and each side commits
+  once per settle: the growing side as the settle starts (its new part is under the other side),
+  the shrinking one at the rest, in the one layout that also gives the pane its column. While
+  it moves the pane is a card as wide as the pages, laid out once per move (header and content
+  frozen) and slid by a transform, clipped to the pages by a mask: a frame changes no constraint
+  and runs no layout. The bar, the header's place and the page wait for the rest and glide there.
+  (Main thread work per frame on the simulator, `-PlainMeasureDivider`: 3.3 to 4.4 ms p95 with the
+  bar's lane following and a root layout per frame, 1.5 to 2.2 ms with the root's Duo pass
+  skipped, then the card: see docs/research/resizable-pane.md, "Results".) Signposts `sidePane.drag`, `sidePane.settle`,
+  `sidePane.commit`, `sidePane.width`; Debug `-PlainMeasureDivider` logs frame times and the main
+  thread's work per frame, `-PlainDividerLive` resizes the page every frame for comparison.
+- **Haptics and motion:** a tick at each rest passed (not when leaving the rest it started on), the
+  threshold where a line arms, a tick where it disarms, a silent release after either, a tap for a
+  throw that dismisses without arming. Settle: `Motion.sidePaneSettle` (0.32 s, bounce 0; 0.1 after
+  a flick), frame by frame with the release velocity, catchable. Reduce Motion: a crossfade.
+- **Other ways in:** a double tap on the handle returns to Narrow (AppKit's double click restores
+  the ideal width; at Narrow it bumps, nothing there); a long press opens its menu (the rests that
+  fit, Full Width, Hide Side Pane: the gesture's menu equivalent); VoiceOver adjusts it (Narrow, the
+  rests, Full Width; the value says the rest and its share); Control-Command-] and -[ step it and
+  Control-Command-S shows or hides the pane. The pointer turns into a short beam held to the seam
+  and the handle grows. Keys, the pointer and VoiceOver play no haptics.
+- **Touches:** a 44 pt strip on the seam (on the pane only while it has the whole width, clear of
+  a rail's own drag). A pan there begins only sideways, after 6 pt, so a page or list scrolled near
+  the seam still scrolls; the page's and the pane's own pans that start there wait for it to fail.
+  The pane's swipe toward the edge ignores the strip.
+- **Edge cases** (each with its test or check in the research file's table): rotation and fold
+  mid-drag stop it at the window's width (the transition maps it); the pane's section switching
+  keeps the width; Find's keyboard stays up through a resize; a fullscreen video, a sheet, the
+  gallery and the search sheet keep the divider from starting; private windows behave the same
+  (the width is layout, not history).
 
 ## Open in New Window: one tab store, a scene per window (2026-11-27)
 
@@ -3402,8 +3464,9 @@ should be an iPad app too."
   the gestures lane); `BrowserCommands` puts its shortcuts in the system's menus (File, Edit's
   Find, View, History, Bookmarks, Window) as the very same commands (`performShortcut(_:)`, the
   same key and property list), so a key has one definition and one rule (`allowsShortcut`), and
-  the menu greys an item where the key would do nothing. The menu adds only New Window (⌘N) and
-  Settings (⌘,), which `BrowserWindow` runs on its own browser, and replaces the system's New,
+  the menu greys an item where the key would do nothing. The side pane's keys (⌃⌘S, ⌃⌘], ⌃⌘[,
+  `sidePaneKeyCommands`) are in View with their own actions, greyed while the pane can't show. The
+  menu adds only New Window (⌘N) and Settings (⌘,), which `BrowserWindow` runs on its own browser, and replaces the system's New,
   text size, Settings and Find items, whose keys Plain's use. Close Tab takes ⌘W, as in Safari;
   the system's Close Window moves to ⇧⌘W. A shortcut sent while nothing in the window is first
   responder reaches the window, which hands it to its browser, so it acts in the window it was
@@ -3421,3 +3484,46 @@ should be an iPad app too."
   refuses iPad simulators and SpringBoard's windowing defaults do nothing through `simctl spawn`,
   so the window rows drag the system's resize grabber from the UI test and the app holds the size
   with `-PlainWindowSize` (Debug, `UIWindowScene.sizeRestrictions`).
+
+## Sheet headers: Done in the corner, plain accent, warmer cards (2026-11-28)
+
+Owner feedback from TestFlight on the Duo: the Settings sheet's Done sat too far from the trailing edge and did not look like Plain; the white cards looked overexposed on the cream.
+
+- **Cause of the gap:** `SheetHeader` gives each side an equal share of the width with a `ZStack` holding a clear 1 pt line, so the side fills its share. The `ZStack` kept its default center alignment, so the control sat in the middle of its share; the outer frame's `.trailing` alignment had nothing to move. Measured (simulator, Done's trailing edge to the sheet's): 49 pt on the 13 mini, 55 pt on the 17, 124 pt on the Duo's outer screen, 118 pt on the inner screen. Back and History's Clear had the same fault on the leading side. Fix: the `ZStack`s align `.leading` and `.trailing`. Every sheet uses this header (Settings and its screens, History, Favorites, Archived Tabs, Downloads, Reading List, the summary), so all of them are fixed by it.
+- **Margins:** the list's own, so Done, Back and Clear line up with the cards' edges: 16 pt (measured on the 13 mini, the 17, and both Duo screens: the list keeps 16 pt in the inner screen's regular-width sheet too; the largest iPhones' lists take 20, 4 pt off). As for the cards, the safe area counts toward it (`max(16, inset)` per side, read with `onGeometryChange`). On the Duo's outer screen the system's vertical bar keeps an 84 pt column at the trailing edge beside the sheet and the sheet's safe area stops at it; with the margin on top of the safe area Done sat 16 pt short of the cards' edge (92 pt from the sheet's). No device or screen checks. The list's exact margin is not readable from SwiftUI; a 20 pt margin for a regular width (the system bar's) put Done 4 pt inside the cards' edge on the inner screen.
+- **Rejected: turning the vertical bar off for sheets.** A hosting controller returning `.disabled` from `preferredVerticalBarBehavior` changed nothing on the outer screen: the presenter's choice stands for a page sheet. Turning it off in the browser while a sheet shows would move the page's buttons behind the sheet for nothing.
+- **Style:** Done, Back, Clear and Favorites' Edit are plain accent text or symbols (`SheetHeaderButtonStyle`: `Palette.accentOnPaper`, a 44 pt target, dimmed while pressed, the Large Content Viewer on a long press), as the search sheet's Cancel, with Done in semibold (`.headline`), as the gallery's Done. They were glass capsules; Liquid Glass is for the floating controls over a page, and a capsule on the opaque paper header read as a pasted-on chip. The header's sides cap them at accessibility1 with the title (clarity pass).
+- **Cards:** `Palette.paperCard` by day is `#FFF9EE`, the cream's warmth a step lighter, in place of `#FFFBF4`. Still lighter than the ground (L* 98.1 against 97.2), so the cards read as raised. Ink 15.7:1, secondary ink 6.5:1 and the accent 4.7:1 on it (WCAG AA). Night and Increase Contrast are unchanged. One color, so the page sheet's cards and the summary's follow.
+
+## Perf pass 3: the floor, complexity, and what is left (2026-11-28)
+
+Owner: "get creative and investigate and research ... keep premium look, feel and motion";
+"obsess over the algorithmic complexity"; "keep it legal by Apple's eyes". Measurements and their
+limits: docs/research/perf-pass-3.md.
+
+- **A perf reference instead of guessing at floors.** `-PlainPerfReference` (isolated test runs
+  only) launches a bare UIKit screen, one text field with the address field's traits and two
+  buttons, measured by the same signposts and metrics as Plain (`testReference*`, run with
+  `TEST_RUNNER_PLAIN_PERF_REFERENCE=1`; the gate prints them as report-only). A budget below the
+  reference on the same device would need UIKit or the keyboard to do less than they do for a bare
+  screen; above it, the gap is Plain's.
+- **Cookie banner rules are indexed by host and compiled on first use.** Every frame used to run
+  all 882 regular expressions, all compiled at the first page. Now an address looks up its host
+  suffixes and runs only those rules plus the 35 the index can't read: per frame O(labels + C log C)
+  for its C = 35 + k candidates instead of O(R), and flat as the rules grow while C stays fixed (31 vs 373 µs at 882 rules, 35 vs 6,609 µs at
+  13,587). Equal to the full check on every rule's host and its look-alikes (a test, ~187k
+  checks). Memory at ten tabs: 68.6 vs 71.3 MB on the simulator.
+- **The warm web view is made again after a tab takes it**, `EngineChoices.rewarmDelay` after
+  the take, in the default run loop mode (not during a scroll or a tracked gesture; an animation
+  may still run, as for the gallery's spare), never while the keyboard rises or falls, only while
+  active and not after a memory warning.
+  So a New Tab that comes a second or more after the last one makes no `WKWebView` in its tap.
+- **The address field keeps its prediction traits** (inline predictions, Writing Tools, grammar
+  outside private tabs). Turning them off saved no time and, once one outlier run was repeated,
+  no memory on the simulators; a phone may load prediction models a simulator doesn't, so
+  `testMemoryWithTenTabsLeanField` measures it on the device. Only a real difference there
+  would make it the owner's decision.
+- **Not changed:** the start screen's shortcuts stay in the first frame (built after it: no gain);
+  the keystroke's rows are not moved ahead of the main queue's accessibility work (they would
+  reach the screen in the same commit: a metric game); fewer kept web views and smaller pictures
+  (little memory for a visible or felt loss).

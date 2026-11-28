@@ -43,14 +43,17 @@ final class SwitcherMotionCaptureTests: XCTestCase {
         }
 
         if isPrivate {
-            // Three private tabs, made from the gallery's private list.
+            // Three private tabs, from the Tabs button's menu (as TabsTests makes them).
             for n in 101...103 {
-                app.buttons["tabs"].tap()
-                pause(1 + slow)
-                if n == 101 { app.buttons["galleryPrivate"].tap(); pause(1 + slow) }
-                app.buttons["galleryNewTab"].tap()
+                app.buttons["tabs"].press(forDuration: 1.0)
+                let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Private Tab")).firstMatch
+                XCTAssertTrue(item.waitForExistence(timeout: 3))
+                item.tap()
                 let field = app.textFields["searchField"]
-                XCTAssertTrue(field.waitForExistence(timeout: 5))
+                if !(field.waitForExistence(timeout: 3) && field.hasKeyboardFocus) {
+                    pill.tap()
+                    XCTAssertTrue(field.waitForExistence(timeout: 3))
+                }
                 field.typeText(server.address("/tab\(n)") + "\n")
                 XCTAssertTrue(app.webViews.staticTexts["Tab \(n)"].waitForExistence(timeout: 10))
                 pause(1)

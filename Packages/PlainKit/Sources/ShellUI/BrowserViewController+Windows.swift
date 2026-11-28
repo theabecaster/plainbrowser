@@ -27,6 +27,8 @@ extension BrowserViewController {
     /// Links dropped on the strip or the sidebar (from another app, or a tab of another window):
     /// each opens in a tab of its own here, the last one on screen.
     func openDroppedLinks(_ urls: [URL]) {
+        // The drop lands: one firm tick (haptics plan: a drop, `.threshold` for now).
+        Haptic.threshold.play()
         let isPrivate = currentTab?.isPrivate ?? false
         for url in urls { openInThisWindow(url, isPrivate: isPrivate) }
     }

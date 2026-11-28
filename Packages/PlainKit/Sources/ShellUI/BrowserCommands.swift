@@ -148,6 +148,10 @@ extension BrowserViewController {
         }
     }
 
+    // Keyboard commands make no haptics (the app-wide haptics plan): the actions they share with
+    // buttons and menus still play theirs (Back at its limit, a close), so each handler is to run
+    // inside `Haptic.withoutFeedback { }` once the haptics lane adds it.
+    // haptics plan: withoutFeedback
     private func signpostCommand(_ name: String) {
         Signposts.signposter.emitEvent(Signposts.command, "\(name, privacy: .public)")
     }

@@ -3446,9 +3446,9 @@ should be an iPad app too."
   so the safe area's top grows to the corner-adaptive one's where the corner is the leading one
   (`DesignSystem.WindowControls`, `updateWindowControlsInset`,
   `FixedChoices.windowControlsInsetLimit`): the page starts under the controls as it does under a
-  phone's status bar. Only a scene the system resizes
-  (`sizeRestrictions` not nil) without the system's vertical bar takes it: phones and the Duo's
-  outer screen never do (there the plain safe top is 0, the status items live in the vertical bar,
+  phone's status bar. Only a window smaller than its screen
+  (an iPad window) without the system's vertical bar takes it: phones in either orientation and
+  the Duo's outer screen never do (there the plain safe top is 0, the status items live in the vertical bar,
   and the corner-adaptive top still reaches about 17 pt down; an earlier version moved the outer
   screen's page 16 pt down, `WindowControlsTests` now holds it at row 0), and a full-screen iPad
   adds nothing (the two tops agree).

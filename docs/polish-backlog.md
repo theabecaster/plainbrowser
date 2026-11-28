@@ -575,4 +575,8 @@ inner screen, whose design the iPad inherits, so it belongs to the lane that own
   past its edges when a later view adds one.
 - **The suggestion card's saturated glass and the pill's halo over dark pages** (design review):
   chrome, not this lane's.
+- **`DarkPagesUITests.testIgnoredShowsAgainOnAnotherSiteNextTime` fails on both Duo screens, on
+  dev too** (line "ignored: it comes back next time"; passes on the SE, 17 and 18 Pro Max). After
+  the app returns from the Home Screen the card does not come back on the next site. Not looked
+  into here: a test or a Duo-only bug of the suggestion's sessions.
 

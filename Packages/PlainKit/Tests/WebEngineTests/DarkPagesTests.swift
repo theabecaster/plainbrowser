@@ -1234,7 +1234,7 @@ struct DarkPagesTests {
         defer { harness.cleanUp() }
         let tab = harness.pool.makeTab()
         harness.pool.attach(tab, to: harness.container)
-        for path in ["/dark-hidden-player", "/dark-scheme-inactive", "/dark-inline-buttons", "/dark-tall-hero"] {
+        for path in ["/dark-hidden-player", "/dark-scheme-inactive", "/dark-tall-hero", "/dark-inline-buttons"] {
             try await harness.load(path, in: tab)
             try await waitUntil("lightened \(path)") { tab.darkPages == .converted }
             #expect(try await luminance("backgroundColor", of: "body", in: tab, harness: harness) > 0.85, "\(path)")

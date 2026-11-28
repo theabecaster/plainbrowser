@@ -51,6 +51,16 @@ extension XCUIApplication {
         app.launchArguments = [IsolatedApplication.inMemoryArgument]
         return app
     }
+
+    /// Closes a menu, sheet or popover with a tap outside it. With the address bar at the top (the
+    /// Duo's inner screen) a tap near the top would edit the address, and menus there hang from the
+    /// bar: the tap goes low on the left. With the bar at the bottom (a phone) sheets rise from
+    /// the bottom: the tap goes near the top.
+    func tapOutsideOverlay() {
+        let pill = buttons["addressPill"].firstMatch
+        let barOnTop = pill.exists && pill.frame.midY < frame.height / 2
+        coordinate(withNormalizedOffset: barOnTop ? CGVector(dx: 0.08, dy: 0.92) : CGVector(dx: 0.5, dy: 0.1)).tap()
+    }
 }
 
 /// Plain, launched only in isolation. Before launching it checks that the launch arguments ask for

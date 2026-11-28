@@ -22,8 +22,19 @@ final class HapticProbe {
     }
 }
 
+/// On iOS a play is recorded only once it reaches a window of a foreground-active scene
+/// (`Haptic.play`: "a play with nowhere to go neither records"), and a package test process on the
+/// simulator has no scene, so every play stops before the recorder. These run with `swift test` on
+/// macOS (scripts/test.sh, CI), where the gates and the recorder are the whole play.
+#if canImport(UIKit)
+private let playsReachTheRecorder = false
+#else
+private let playsReachTheRecorder = true
+#endif
+
 @MainActor
-@Suite struct FeatureHapticsTests {
+@Suite(.enabled(if: playsReachTheRecorder, "iOS: no foreground scene in a package test, so no play is recorded"))
+struct FeatureHapticsTests {
     @Test func searchEngineTicksOnlyWhenTheCheckmarkMoves() async throws {
         let model = SettingsModel(store: try AppDatabase.inMemory(), clearer: RecordingClearer(), about: testAbout)
         await model.load()

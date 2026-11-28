@@ -163,8 +163,10 @@ struct EdgeCaseTests {
     // MARK: http:// and errors
 
     /// A local http:// address loads as asked: no HTTPS try first, which left the page blank for
-    /// seconds while it timed out (ux-audit item 21). The web process starts on the first load,
-    /// so the second one, on another path, is the one timed.
+    /// seconds while it timed out (ux-audit item 21). The server counts HTTPS tries (a TLS hello
+    /// at its plain-HTTP port): none, checked without a clock (a loaded test Mac stretched the old
+    /// "under 2 s"). The times are reported for the trend; the second load (the web process is up
+    /// by then) is the one that matters.
     @Test func localHTTPLoadsWithoutWaitingOnHTTPS() async throws {
         let harness = try await Harness()
         defer { harness.cleanUp() }
@@ -178,8 +180,7 @@ struct EdgeCaseTests {
         let elapsed = ContinuousClock.now - start
         report("[plain-measure] local http, second load: \(ms(elapsed)) ms")
         #expect(tab.url?.scheme == "http")
-        // Generous: a load that waited on an HTTPS try took seconds.
-        #expect(elapsed < .seconds(2))
+        #expect(harness.server.tlsHellos == 0, "no HTTPS try before the local http:// load")
     }
 
     /// A refused connection says so in Plain's words, at once (ux-audit item 22).

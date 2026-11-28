@@ -82,10 +82,17 @@ import WebKit
         let start = clock.now
         let article = try await extractor.article(in: webView)
         let first = milliseconds(clock.now - start)
-        let again = clock.now
-        let kept = try await extractor.article(in: webView)
-        let keptMs = milliseconds(clock.now - again)
-        print("reader.extract \(name) on open: \(format(first)), kept \(format(keptMs))")
+        // The kept article, five times: the best is held to the budget. A read that went back to
+        // the page is slow every time; a loaded test Mac slows only some.
+        var keptTimes: [Double] = []
+        var kept: ReaderArticle?
+        for _ in 0..<5 {
+            let again = clock.now
+            kept = try await extractor.article(in: webView)
+            keptTimes.append(milliseconds(clock.now - again))
+        }
+        let keptMs = keptTimes.min()!
+        print("reader.extract \(name) on open: \(format(first)), kept \(format(keptMs)) (best of 5)")
         #expect(article != nil)
         #expect(kept == article)
         #expect(keptMs < 5)

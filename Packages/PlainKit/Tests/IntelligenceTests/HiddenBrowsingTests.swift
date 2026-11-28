@@ -25,11 +25,29 @@ import WebKit
         case "/file.pdf": .data(Data("%PDF-1.4".utf8), type: "application/pdf")
         case "/slow":
             {
-                Thread.sleep(forTimeInterval: 3)
+                // Answers when the test lets it (20 s at most, so a failed test frees the server).
+                slowPage.waitForRelease()
                 return .html("<p>late</p>")
             }()
         default: .notFound
         }
+    }
+
+    /// `/slow`'s answer, released by the test.
+    nonisolated static let slowPage = SlowPage()
+
+    /// The slow page's answer: the test releases it, or it comes by itself after 20 s (so a read
+    /// that waits for the page can't hang the test), and `answers` counts the answers given.
+    nonisolated final class SlowPage: @unchecked Sendable {
+        private let semaphore = DispatchSemaphore(value: 0)
+        private let lock = NSLock()
+        private var _answers = 0
+        var answers: Int { lock.withLock { _answers } }
+        func waitForRelease() {
+            _ = semaphore.wait(timeout: .now() + 20)
+            lock.withLock { _answers += 1 }
+        }
+        func release() { semaphore.signal() }
     }
 
     let server: TestServer
@@ -97,18 +115,21 @@ import WebKit
         #expect(pool.hiddenWebViewCount == 0)
     }
 
-    @Test func cancellingAReadReturnsAtOnceAndReleasesTheView() async throws {
+    /// The page answers only when the test lets it, after the read: a read that returns while the
+    /// page still hasn't answered returned on the cancel, not on the page (no wall clock; a read
+    /// that waited for the page hits the time limit).
+    @Test(.timeLimit(.minutes(1))) func cancellingAReadReturnsAtOnceAndReleasesTheView() async throws {
         let browsing = HiddenBrowsing(pool: pool)
         let url = server.url("/slow")
+        let answersBefore = Self.slowPage.answers
         let read = Task { try await browsing.text(of: url) }
         try await Task.sleep(for: .milliseconds(300))
         #expect(pool.hiddenWebViewCount == 1)
-        let clock = ContinuousClock()
-        let start = clock.now
         read.cancel()
         _ = try? await read.value
-        #expect(clock.now - start < .milliseconds(300))
+        #expect(Self.slowPage.answers == answersBefore, "the read returned before the page answered")
         #expect(pool.hiddenWebViewCount == 0)
+        Self.slowPage.release()
     }
 
     @Test func aWholeRunAgainstTheSavedPagesLeavesNothing() async throws {

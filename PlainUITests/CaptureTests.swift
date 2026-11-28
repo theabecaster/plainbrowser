@@ -250,12 +250,19 @@ final class CaptureTests: XCTestCase {
         pill.swipeRight(velocity: .fast)
         pause(1.5)
 
-        // A slow swipe up from the bar into the gallery.
-        pill.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
-            forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)),
-            withVelocity: .slow, thenHoldForDuration: 0.8
-        )
-        pause(1.5)
+        // A slow swipe up from the bar into the gallery. A bar at the top (the Duo's inner screen)
+        // has no swipe up (state rules, "Duo inner"): Tabs opens the gallery there.
+        if pill.frame.midY > app.frame.height / 2 {
+            pill.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+                forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)),
+                withVelocity: .slow, thenHoldForDuration: 0.8
+            )
+            pause(1.5)
+        } else {
+            app.buttons["tabs"].tap()
+            pause(1.2)
+        }
+        XCTAssertTrue(app.scrollViews["tabGallery"].waitForExistence(timeout: 3), "the gallery is open")
         shot("t3-gallery-swipe")
 
         // Private: the toggle, a private page, the private gallery.
@@ -274,13 +281,19 @@ final class CaptureTests: XCTestCase {
         app.buttons["galleryRegular"].tap()
         pause(1)
 
+        // The regular list while a private tab is on screen has no Done (state rules §6).
+        XCTAssertFalse(app.buttons["galleryDone"].exists, "no Done in a list without the tab on screen")
+
         // The archive from the gallery's menu.
         app.buttons["galleryMenu"].tap()
         pause(0.8)
         app.buttons["Archived Tabs"].tap()
         pause(1.5)
         shot("t7-archive")
-        app.buttons["Done"].firstMatch.tap()
+        // The archive's own Done: the gallery under the sheet may have another.
+        let archive = app.otherElements["archiveSheet"]
+        XCTAssertTrue(archive.waitForExistence(timeout: 3))
+        archive.buttons["Done"].firstMatch.tap()
         pause(1)
         // The regular list while a private tab is on screen has no Done (state rules §6): a
         // card leads back to a page.
@@ -294,11 +307,14 @@ final class CaptureTests: XCTestCase {
         app.buttons["menu.zoomIn"].tap()
         pause(1)
         shot("t8b-page-menu-zoomed")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        app.tapOutsideOverlay()
         pause(1)
 
-        // A download: the toast, then the Downloads sheet.
+        // A download: the toast, then the Downloads sheet. While reading, the inner screen's bar
+        // is a slim band: the first tap brings the bar back, the next one edits the address.
         app.buttons["addressPill"].tap()
+        if !field.waitForExistence(timeout: 2) { app.buttons["addressPill"].tap() }
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
         field.typeText(server.address("/files") + "\n")
         XCTAssertTrue(app.webViews.links["Download notes"].waitForExistence(timeout: 10))
         app.webViews.links["Download notes"].tap()

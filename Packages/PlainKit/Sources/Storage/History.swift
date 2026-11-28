@@ -496,8 +496,8 @@ extension AppDatabase {
             guard let last = rows.last?.order, last < Int64.max else { return byFrecency(rows) }
             let end = HistorySearchIndex.quantumEnd(last)
             if end > last {
-                rows += try walkRows(pattern, in: Schema.historyLead, startsWithText: true, like: like,
-                                     from: last + 1, to: end, limit: FixedChoices.quantumTailScan, in: db)
+                rows += try tailRows(pattern, in: Schema.historyLead, startsWithText: true, like: like,
+                                     from: last + 1, to: end, in: db)
             }
             return Array(byFrecency(rows).prefix(limit))
         }
@@ -545,14 +545,29 @@ extension AppDatabase {
         guard rows.count == limit, let last = rows.last?.order, last < Int64.max else { return byFrecency(rows) }
         let end = HistorySearchIndex.quantumEnd(last)
         if end > last {
-            rows += try walkRows(
-                match, in: table, startsWithText: startsWithText, like: like, from: last + 1, to: end, limit: FixedChoices.quantumTailScan, in: db)
+            rows += try tailRows(match, in: table, startsWithText: startsWithText, like: like, from: last + 1, to: end, in: db)
         }
         return Array(byFrecency(rows).prefix(limit))
     }
 
+    /// The rest of a full window's last quantum: the first `FixedChoices.quantumTailScan`
+    /// matches after the window, kept where the address test holds. The limit applies to the
+    /// matches read, before that test, so a quantum of tied pages that fail it costs no more.
+    static func tailRows(
+        _ match: String, in table: String, startsWithText: Bool, like: String?, from: Int64, to: Int64, in db: Database
+    ) throws -> [MatchRow] {
+        let address = startsWithText ? "p.address LIKE ? ESCAPE '\\'" : "(p.address LIKE ? ESCAPE '\\') IS NOT 1"
+        let statement = try db.cachedStatement(sql: """
+            SELECT p.url, p.title, p.frecency, p.searchOrder
+            FROM (SELECT rowid AS r FROM \(table) WHERE \(table) MATCH ? AND rowid BETWEEN ? AND ? ORDER BY rowid LIMIT ?) s
+            CROSS JOIN \(Schema.historyPlace) p ON p.searchOrder = s.r
+            WHERE \(address)
+            """)
+        return try Row.fetchAll(statement, arguments: [match, from, to, FixedChoices.quantumTailScan, like]).map(MatchRow.init)
+    }
+
     /// The rows of one walk down `table` (`historyRanked` or `historyLead`) with `searchOrder`
-    /// in `from...to`, in index order; `limit` -1 for all.
+    /// in `from...to`, in index order.
     static func walkRows(
         _ match: String, in table: String, startsWithText: Bool, like: String?, from: Int64, to: Int64, limit: Int,
         in db: Database

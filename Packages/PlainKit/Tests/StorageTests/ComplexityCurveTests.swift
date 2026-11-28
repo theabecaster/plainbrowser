@@ -90,8 +90,10 @@ struct ComplexityCurveTests {
                 let plans = try await database.writer.read { db in try Self.plans(in: db) }
                 lines.append(contentsOf: plans.map { "  " + $0 })
             }
+            // Each size as it finishes, so a long run shows its progress.
+            print("[perf] address bar query vs history size:\n  " + lines.joined(separator: "\n  "))
+            lines = []
         }
-        print("[perf] address bar query vs history size:\n  " + lines.joined(separator: "\n  "))
     }
 
     static func summary(_ samples: [Duration]) -> String {

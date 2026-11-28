@@ -489,6 +489,12 @@ public enum Signposts {
     public static let sidePaneFind: StaticString = "sidePane.find"
     /// Event: a new window was asked for (Open in New Window, New Window).
     public static let windowOpen: StaticString = "window.open"
+    /// Event: a command from the keyboard or the menu bar (message: which, never a page).
+    public static let command: StaticString = "command"
+    /// Event: a tab dragged out of the strip or the sidebar (message: whether it carries its link).
+    public static let tabDragOut: StaticString = "tab.dragOut"
+    /// Event: links dropped on the strip or the sidebar (message: how many), each opening a tab.
+    public static let linkDrop: StaticString = "tab.linkDrop"
     /// Event: another window was brought forward from the tabs menu.
     public static let windowSwitch: StaticString = "window.switch"
     /// Interval: a size change of the window (fold, unfold, rotation), from

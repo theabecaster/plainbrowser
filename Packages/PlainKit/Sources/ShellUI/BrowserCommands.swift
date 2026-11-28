@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import BrowserCore
+import PerfSignposts
 import UIKit
 
 // The main actions as menu bar commands with their keyboard shortcuts (iPadOS's menu bar, the
@@ -22,10 +23,29 @@ public enum BrowserCommands {
             command("New Window", "n", .command, #selector(BrowserViewController.commandNewWindow)),
             command("Open Location…", "l", .command, #selector(BrowserViewController.commandOpenLocation)),
         ]), atStartOfMenu: .file)
-        builder.insertChild(UIMenu(options: .displayInline, children: [
+        // Close Tab takes Command-W, as in Safari. The system's Close Window had it: it moves to
+        // Shift-Command-W, so one key never means two things.
+        let tabCommands: [UIMenuElement] = [
             command("Close Tab", "w", .command, #selector(BrowserViewController.commandCloseTab)),
             command("Reopen Closed Tab", "t", [.command, .shift], #selector(BrowserViewController.commandReopenClosedTab)),
-        ]), atEndOfMenu: .file)
+        ]
+        var placed = false
+        builder.replaceChildren(ofMenu: .close) { children in
+            placed = true
+            let rebound = children.map { element -> UIMenuElement in
+                guard let key = element as? UIKeyCommand, key.input == "w", key.modifierFlags == .command, let action = key.action else {
+                    return element
+                }
+                return UIKeyCommand(
+                    title: key.title, image: key.image, action: action, input: "w", modifierFlags: [.command, .shift],
+                    propertyList: key.propertyList
+                )
+            }
+            return tabCommands + rebound
+        }
+        if !placed {
+            builder.insertChild(UIMenu(options: .displayInline, children: tabCommands), atEndOfMenu: .file)
+        }
         builder.insertChild(UIMenu(options: .displayInline, children: [
             command("Find on Page…", "f", .command, #selector(BrowserViewController.commandFind)),
         ]), atEndOfMenu: .edit)
@@ -56,20 +76,10 @@ public enum BrowserCommands {
         ]), atEndOfMenu: .application)
     }
 
-    /// The browser of the window the user is in, for a command sent while nothing in it is first
-    /// responder (a page shown, nothing focused): the chain then runs from the window to the app
-    /// delegate, past the browser. Nil for other actions, or where the browser can't do it now.
-    public static func browser(for action: Selector, sender: Any?) -> UIResponder? {
-        guard actions.contains(action) else { return nil }
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .filter { $0.activationState == .foregroundActive }
-        let scene = scenes.first { $0.keyWindow?.isKeyWindow == true } ?? scenes.first
-        // The browser is the window's root, or the first child of its navigation controller.
-        let browser = scene?.windows.lazy.compactMap { window -> BrowserViewController? in
-            let root = window.rootViewController
-            return root as? BrowserViewController ?? root?.children.lazy.compactMap { $0 as? BrowserViewController }.first
-        }.first
-        return browser.flatMap { $0.canPerformAction(action, withSender: sender) ? $0 : nil }
+    /// The browser `window` shows: its root, or the first child of its navigation controller.
+    static func browser(in window: UIWindow) -> BrowserViewController? {
+        let root = window.rootViewController
+        return root as? BrowserViewController ?? root?.children.lazy.compactMap { $0 as? BrowserViewController }.first
     }
 
     private static func command(_ title: String, _ input: String, _ modifiers: UIKeyModifierFlags, _ action: Selector) -> UIKeyCommand {
@@ -138,32 +148,51 @@ extension BrowserViewController {
         }
     }
 
-    @objc func commandNewTab() { openNewTab(private: false) }
-    @objc func commandNewPrivateTab() { openNewTab(private: true) }
-    @objc func commandNewWindow() { openNewWindow(nil, isPrivate: currentTab?.isPrivate ?? false) }
+    private func signpostCommand(_ name: String) {
+        Signposts.signposter.emitEvent(Signposts.command, "\(name, privacy: .public)")
+    }
+
+    @objc func commandNewTab() { signpostCommand("newTab"); openNewTab(private: false) }
+    @objc func commandNewPrivateTab() { signpostCommand("newPrivateTab"); openNewTab(private: true) }
+    @objc func commandNewWindow() { signpostCommand("newWindow"); openNewWindow(nil, isPrivate: currentTab?.isPrivate ?? false) }
     @objc func commandOpenLocation() {
+        signpostCommand("openLocation")
         if isShowingGallery { dismissGalleryFading() }
         if !isEditingAddress { beginAddressEditing() }
     }
     @objc func commandCloseTab() {
+        signpostCommand("closeTab")
         guard let tab = currentTab else { return }
         closeTab(tab, offerReopen: true)
     }
-    @objc func commandReopenClosedTab() { reopenLastClosed(source: "key") }
-    @objc func commandFind() { findOnPage() }
-    @objc func commandReload() { reloadPage() }
+    @objc func commandReopenClosedTab() { signpostCommand("reopenClosedTab"); reopenLastClosed(source: "key") }
+    @objc func commandFind() { signpostCommand("find"); findOnPage() }
+    @objc func commandReload() { signpostCommand("reload"); reloadPage() }
     @objc func commandToggleReader() {
+        signpostCommand("reader")
         isShowingReader ? closeReader(animated: true) : openReader()
     }
-    @objc func commandShowAllTabs() { _ = presentGallery(source: "key") }
-    @objc func commandZoomIn() { currentTab?.zoomIn() }
-    @objc func commandZoomOut() { currentTab?.zoomOut() }
-    @objc func commandActualSize() { currentTab?.resetZoom() }
-    @objc func commandBack() { goBack() }
-    @objc func commandForward() { goForward() }
-    @objc func commandShowHistory() { showHistory() }
-    @objc func commandPreviousTab() { tabsUI.swipe.switchTab(side: -1) }
-    @objc func commandNextTab() { tabsUI.swipe.switchTab(side: 1) }
-    @objc func commandSettings() { showSettings() }
+    @objc func commandShowAllTabs() { signpostCommand("allTabs"); _ = presentGallery(source: "key") }
+    @objc func commandZoomIn() { signpostCommand("zoomIn"); currentTab?.zoomIn() }
+    @objc func commandZoomOut() { signpostCommand("zoomOut"); currentTab?.zoomOut() }
+    @objc func commandActualSize() { signpostCommand("actualSize"); currentTab?.resetZoom() }
+    @objc func commandBack() { signpostCommand("back"); goBack() }
+    @objc func commandForward() { signpostCommand("forward"); goForward() }
+    @objc func commandShowHistory() { signpostCommand("history"); showHistory() }
+    @objc func commandPreviousTab() { signpostCommand("previousTab"); tabsUI.swipe.switchTab(side: -1) }
+    @objc func commandNextTab() { signpostCommand("nextTab"); tabsUI.swipe.switchTab(side: 1) }
+    @objc func commandSettings() { signpostCommand("settings"); showSettings() }
+}
+/// The browser's window. A command sent while nothing in it is first responder (a page shown,
+/// nothing focused) starts at the window, past the browser: the window hands it to its browser, so
+/// a command always acts in the window it was sent to.
+public final class BrowserWindow: UIWindow {
+    override public func target(forAction action: Selector, withSender sender: Any?) -> Any? {
+        if BrowserCommands.actions.contains(action), let browser = BrowserCommands.browser(in: self),
+           browser.canPerformAction(action, withSender: sender) {
+            return browser
+        }
+        return super.target(forAction: action, withSender: sender)
+    }
 }
 #endif

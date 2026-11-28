@@ -220,7 +220,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     private func showBrowser(in windowScene: UIWindowScene) {
         browserShown = true
-        let window = UIWindow(windowScene: windowScene)
+        // Commands from the keyboard reach the browser even while nothing in it is focused.
+        let window = BrowserWindow(windowScene: windowScene)
         // Settings > Appearance from the first frame (the database is read later).
         AppAppearance.prepare(window)
         let savedWindow = Self.savedWindowID(of: windowScene.session)

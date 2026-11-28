@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import PerfSignposts
 import UIKit
 
 /// Dragging a tab out of the strip or the sidebar, and dropping links on them (iPad, and the Duo's
@@ -9,6 +10,8 @@ import UIKit
 enum TabDrag {
     static func item(id: UUID, tab: TabGalleryItem?, newWindow: NSUserActivity?) -> UIDragItem {
         let provider = NSItemProvider()
+        let carriesLink = tab.map { !$0.isPrivate && $0.url != nil } ?? false
+        Signposts.signposter.emitEvent(Signposts.tabDragOut, "\(carriesLink ? "link" : "move")")
         if let tab, !tab.isPrivate, let url = tab.url {
             provider.registerObject(url as NSURL, visibility: .all)
             provider.suggestedName = tab.displayTitle
@@ -30,7 +33,10 @@ enum TabDrag {
         _ = session.loadObjects(ofClass: NSURL.self) { objects in
             let urls = objects.compactMap { $0 as? URL }.filter { ["http", "https"].contains($0.scheme?.lowercased()) }
             guard !urls.isEmpty else { return }
-            Task { @MainActor in open(urls) }
+            Task { @MainActor in
+                Signposts.signposter.emitEvent(Signposts.linkDrop, "\(urls.count)")
+                open(urls)
+            }
         }
     }
 }

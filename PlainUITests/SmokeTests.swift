@@ -117,7 +117,8 @@ final class IsolatedApplication: XCUIApplication {
             )
             Thread.sleep(forTimeInterval: 1.5)
         }
-        print("matrix window: \(windows.firstMatch.frame) (wanted \(target))")
+        let reached = windows.firstMatch.frame
+        XCTFail("the window is \(reached.size), not the matrix row's \(target): its shots would show another layout")
     }
 
     private var isolationRequested: Bool {

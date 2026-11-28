@@ -25,7 +25,10 @@ final class IPadCaptureTests: XCTestCase {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainSeedFavorites", "-PlainSeedHistory"] + arguments
         app.launch()
-        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 10))
+        // The search field, or a page's address once `-PlainOpen` pages load.
+        let ready = app.textFields["searchField"].waitForExistence(timeout: 10)
+            || app.buttons["addressPill"].firstMatch.waitForExistence(timeout: 10)
+        XCTAssertTrue(ready, "Plain did not come up")
         return app
     }
 

@@ -114,6 +114,19 @@ public final class IntroViewController: UIViewController {
         }
     }
 
+    /// An iPad window's controls sit in its top-leading corner, inside the plain safe area: the
+    /// safe area's top grows to the corner-adaptive one's, so the SwiftUI steps (the rings and
+    /// Skip) start under them too. 0 wherever the two tops agree (phones, the Duo, a full-screen
+    /// iPad); the adaptive top is the lower of the two, so this settles in one pass.
+    private func clearWindowControls() {
+        let current = additionalSafeAreaInsets.top
+        let plainTop = view.safeAreaInsets.top - current
+        let adaptedTop = view.edgeInsets(for: .safeArea(cornerAdaptation: .vertical)).top
+        let extra = min(max(0, adaptedTop - plainTop), CGFloat(FixedChoices.windowControlsInsetLimit))
+        guard abs(extra - current) > 0.5 else { return }
+        additionalSafeAreaInsets.top = extra
+    }
+
     /// The safe area, also clear of corner elements: an iPad window's controls sit in its
     /// top-leading corner, inside the plain safe area, and would cover the card's page dots. The
     /// vertical corner-adaptive insets move the top down past them where they are, and equal the
@@ -124,6 +137,7 @@ public final class IntroViewController: UIViewController {
 
     override public func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        clearWindowControls()
         let safe = contentFrame
         if model.safeHeight != safe.height { model.safeHeight = safe.height }
         // A fold or unfold changes the traits and the bounds together, so this pass sees it.

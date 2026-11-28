@@ -74,8 +74,8 @@ final class PrivateModeTests: XCTestCase {
     // MARK: Tests
 
     /// Entering private shows everywhere the user looks: the pill's label and the switcher's
-    /// selected Private side with both counts (the start screen: `testStartScreenLeavesPrivate`;
-    /// New Private Tab from a page closes back to it untouched, so it is reached from the start).
+    /// selected Private side with both counts (the start screen: `testStartScreenLeavesPrivate`
+    /// and `testOwnerStepsStayPrivate`).
     func testPrivateIsVisibleEverywhere() throws {
         let app = try launch()
         go(app, to: "/a")
@@ -226,8 +226,9 @@ final class PrivateModeTests: XCTestCase {
 
     // MARK: Closing the field never changes the mode (docs/research/private-mode-edges.md)
 
-    /// The ways a person closes the search sheet by hand.
-    private enum Close: String, CaseIterable { case grabber, outside, swipe, escape }
+    /// The ways a person closes the search sheet by hand. `key` is ⌘. (Cancel's shortcut, the
+    /// same close as Escape: the simulator's typed Escape reaches no key command, GestureTests).
+    private enum Close: String, CaseIterable { case grabber, outside, swipe, key }
 
     /// Closes the sheet `how`, then waits for the field to let go of the keyboard. The grabber
     /// stands for Cancel where the field sits in a top bar.
@@ -239,12 +240,21 @@ final class PrivateModeTests: XCTestCase {
                        "the sheet is up", file: file, line: line)
         switch how {
         case .grabber: (grabber.isHittable ? grabber : cancel).tap()
-        case .outside: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+        case .outside:
+            // Outside the card, as SearchSheetTests: above a sheet, beside a top bar's card.
+            let card = app.otherElements["searchCard"].frame
+            let window = app.windows.firstMatch
+            let point = card.minY > 60
+                ? CGVector(dx: window.frame.width / 2, dy: card.minY / 2)
+                : CGVector(dx: max(8, card.minX / 2), dy: window.frame.height * 0.5)
+            window.coordinate(withNormalizedOffset: .zero).withOffset(point).tap()
         case .swipe:
+            // Only a sheet swipes (a top bar's card has none); elsewhere this case is the grabber's.
             guard grabber.isHittable else { return close(app, .grabber, file: file, line: line) }
-            grabber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
-        case .escape: app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+            let field = app.textFields["searchField"]
+            let start = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1.6))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 320)), withVelocity: 900, thenHoldForDuration: 0)
+        case .key: app.typeKey(".", modifierFlags: .command)
         }
         let field = app.textFields["searchField"]
         let closed = NSPredicate { _, _ in !(field.exists && field.hasKeyboardFocus) }
@@ -353,7 +363,9 @@ final class PrivateModeTests: XCTestCase {
     /// Same mode: a private "+" closed untouched goes back to its private page.
     func testPrivatePlusGoesBackToThePrivatePage() throws {
         let app = try launch()
-        tabsMenu(app, pick: "New Private Tab")
+        // First run: no cards yet, so the start screen's Private Tab (the tabs button is hidden).
+        close(app, .grabber)
+        app.buttons["start.privateTab"].tap()
         go(app, to: "/b")
         waitForPage(app, "Page B")
         app.buttons["newTab"].firstMatch.tap()
@@ -389,13 +401,27 @@ final class PrivateModeTests: XCTestCase {
         tabsMenu(app, pick: "New Private Tab")
         close(app, .grabber)
         expectPrivateStart(app, "before the switcher")
+        // ⌘⇧\ stands for Escape too (the same `tabsButtonTapped`; the simulator's typed Escape
+        // reaches no key command). The empty space: under the one card, inside the scroll view.
+        let emptySpace: (XCUIElement) -> Void = { gallery in
+            // Between the card's foot and the gallery's bar (its controls below the card), which
+            // floats over the scroll view's bottom.
+            let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 2))
+            let controls = ["galleryNewTab", "galleryMenu", "galleryPrivate", "galleryRegular"].map { app.buttons[$0] }
+            let barTop = controls.filter(\.exists).map(\.frame.minY).filter { $0 > card.frame.maxY }.min() ?? gallery.frame.maxY
+            XCTAssertGreaterThan(barTop - card.frame.maxY, 24, "empty space under the card")
+            app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: card.frame.midX, dy: (card.frame.maxY + barTop) / 2)).tap()
+        }
+        let showAllTabs = { app.typeKey("\\", modifierFlags: [.command, .shift]) }
         let exits: [(String, (XCUIElement) -> Void)] = [
-            ("the empty space", { $0.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.5)).tap() }),
-            ("Escape", { _ in app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: []) }),
-            ("Private side, then Escape", { _ in
+            ("the empty space", emptySpace),
+            ("Show All Tabs again", { _ in showAllTabs() }),
+            ("Private side, then Show All Tabs", { _ in
                 app.buttons["galleryPrivate"].tap()
                 XCTAssertTrue(self.waitForSelected(app.buttons["galleryPrivate"]))
-                app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+                showAllTabs()
             }),
         ]
         for (name, leave) in exits {
@@ -429,7 +455,6 @@ final class PrivateModeTests: XCTestCase {
         tabsMenu(app, pick: "New Private Tab")
         pause(1)
         shot("p2-private-focus")
-        // Typed straight away: closing the field untouched would go back to the regular page.
         go(app, to: "/long")
         waitForPage(app, "Long Read")
         pause(1.5)

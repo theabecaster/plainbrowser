@@ -27,7 +27,7 @@ extension BrowserViewController {
             if let id = currentTab?.id, tabsUI.galleryTabs?.isShowingPrivateTabs == currentTab?.isPrivate {
                 galleryOpenTab(id)
             } else {
-                dismissGalleryFading()
+                leaveGalleryWithoutChoice()
             }
             return
         }
@@ -199,8 +199,13 @@ extension BrowserViewController {
             beginAddressEditing()
             return
         }
-        // From a page: closing the field untouched goes back to it (`returnFromUntouchedNewTab`).
-        let back = fromGallery ? nil : currentTab.flatMap { session.tabs.isEmpty($0.id) ? nil : $0.id }
+        // From a page of the same kind: closing the field untouched goes back to it
+        // (`returnFromUntouchedNewTab`). Never across modes: closing the sheet must not change the
+        // mode, so a private tab over a regular page stays on the private start screen.
+        let back = fromGallery ? nil : currentTab.flatMap { page in
+            session.tabs.isEmpty(page.id) || !NewTabRules.keepsWayBack(newIsPrivate: isPrivate, backIsPrivate: page.isPrivate)
+                ? nil : page.id
+        }
         let tab = session.tabs.newTab(isPrivate: isPrivate)
         show(tab)
         // The pane after `show`: a tab of the other kind may have ended a split and moved the

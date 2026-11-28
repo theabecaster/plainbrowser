@@ -245,10 +245,9 @@ extension BrowserViewController {
         if let id = session.tabs.mostRecent(private: isPrivate) {
             show(session.tabs.tab(id))
         } else {
-            openNewTab(private: isPrivate)
             // The mode was asked for: closing the field untouched stays in it, on its start
-            // screen, rather than going back to the page of the other mode.
-            tabsUI.newTabReturn = nil
+            // screen (`openNewTab` keeps no way back across modes).
+            openNewTab(private: isPrivate)
         }
         collapseFloatingSidebar()
     }

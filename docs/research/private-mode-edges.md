@@ -163,8 +163,9 @@ shared with a tested row.
   choice goes through one function, `leaveGalleryWithoutChoice()`: `galleryReturnToPage` (the
   empty space, Done with no card), the tabs button and ⌘⇧\ / Escape (`tabsButtonTapped`). It
   consumes the way back once and, when no tab is on screen, shows a new empty private tab before
-  the gallery fades, so the chrome under the fading cards is private from its first frame. A card,
-  New Tab, and a close that empties the private list clear it; switching the shown list does not.
+  the gallery fades, so the chrome under the fading cards is private from its first frame. Any tab
+  coming on screen (`show`: a card, New Tab, Reopen, Archive), a close that empties the private
+  list, and the gallery's teardown clear it; switching the shown list does not.
   `galleryLastTabClosed`'s search case uses it too (row D9c).
 - ⌘T reads `showsPrivateMode` (rule 5).
 - A unit rule in BrowserCore (`NewTabRules`) so the decisions are tested without UI, and named in

@@ -173,6 +173,9 @@ extension BrowserViewController {
     func show(_ tab: Tab) {
         guard self.currentTab !== tab else { return }
         tabsUI.swipe.cancel()
+        // A tab coming on screen is where the user went: the switcher's way back to the private
+        // start screen no longer applies (docs/research/private-mode-edges.md, rule 4).
+        tabsUI.galleryBackToPrivateStart = false
         // An empty tab exists only while it is on screen: leaving it drops it (state rules,
         // principle 7), once the new tab has the pane.
         let leftEmpty = currentTab.flatMap { session.tabs.isEmpty($0.id) ? $0 : nil }

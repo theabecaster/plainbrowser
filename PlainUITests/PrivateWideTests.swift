@@ -277,13 +277,15 @@ final class PrivateWideTests: XCTestCase {
                 enter()
                 XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3))
                 if escape {
-                    app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+                    // ⌘., Cancel's key and the same close as Escape (the simulator's typed
+                    // Escape reaches no key command, GestureTests).
+                    app.typeKey(".", modifierFlags: .command)
                     let field = app.textFields["searchField"]
-                    wait("Escape closed the field") { !(field.exists && field.hasKeyboardFocus) }
+                    wait("⌘. closed the field") { !(field.exists && field.hasKeyboardFocus) }
                 } else {
                     closeSearch(app)
                 }
-                expectPrivateStart(app, "\(name), \(escape ? "Escape" : "Cancel")")
+                expectPrivateStart(app, "\(name), \(escape ? "⌘." : "Cancel")")
                 app.buttons["start.regularTab"].tap()
                 XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 2))
             }

@@ -109,6 +109,15 @@ in screen coordinates. UIKit's springs driven by a SwiftUI `Animation` keep runn
 for 6 frames. The clip now shares the scroll view's content coordinates, so a card's center means
 the same place in both views.
 
+A probe on the simulator (a view on a `Motion.galleryZoom` spring, interrupted 120 ms in) settled
+what stops such a spring: it adds no Core Animation keys; `removeAllAnimations()`,
+`performWithoutAnimation` and a zero-duration block animation all leave it heading for its old
+target and snapping to the model at its end; only a zero-length SwiftUI animation
+(`.linear(duration: 0)`) that changes the value stops it at once. Because UIKit makes no animation
+for an unchanged value, a run's end first sets the stack's transform and the held cards to where
+they show (without animation), then sets the end values in the zero-length animation. A run cut
+short (a second tap mid-zoom, the gallery leaving) now leaves nothing moving.
+
 **Perf** (iPhone Duo simulator, Release, medians of 5 iterations, base and fix interleaved three
 times on one simulator in one job, on one test Mac):
 

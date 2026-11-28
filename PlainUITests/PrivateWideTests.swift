@@ -249,7 +249,150 @@ final class PrivateWideTests: XCTestCase {
         XCTAssertEqual(app.buttons["tabStrip.regular"].value as? String, "2 tabs", "A is still open")
     }
 
+    // MARK: Closing the field never changes the mode (docs/research/private-mode-edges.md)
+
+    /// The private start screen with the private chrome, the regular page gone.
+    private func expectPrivateStart(_ app: XCUIApplication, _ why: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(app.staticTexts["start.privateTitle"].waitForExistence(timeout: 3), "\(why): the private start screen", file: file, line: line)
+        XCTAssertTrue(isPrivate(app), "\(why): the bar says private", file: file, line: line)
+        XCTAssertFalse(app.webViews.staticTexts["Page A"].exists, "\(why): not back on the regular page", file: file, line: line)
+    }
+
+    /// The owner's steps on the inner screen: a regular page, New Private Tab from the tabs menu
+    /// and from the "+" long press, the field closed untouched (Cancel, Escape): still private.
+    func testOwnerStepsStayPrivateWide() throws {
+        let app = try launch()
+        try requireWide(app)
+        let enters: [(String, () -> Void)] = [
+            ("tabs menu", { self.tabsMenu(app, pick: "New Private Tab") }),
+            ("+ long press", {
+                app.buttons["newTab"].firstMatch.press(forDuration: 1.0)
+                XCTAssertTrue(app.buttons["newTabMenu.private"].waitForExistence(timeout: 3))
+                app.buttons["newTabMenu.private"].tap()
+            }),
+        ]
+        for (name, enter) in enters {
+            for escape in [false, true] {
+                go(app, to: "/a", heading: "Page A")
+                enter()
+                XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3))
+                if escape {
+                    app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+                    let field = app.textFields["searchField"]
+                    wait("Escape closed the field") { !(field.exists && field.hasKeyboardFocus) }
+                } else {
+                    closeSearch(app)
+                }
+                expectPrivateStart(app, "\(name), \(escape ? "Escape" : "Cancel")")
+                app.buttons["start.regularTab"].tap()
+                XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 2))
+            }
+        }
+    }
+
+    /// The sidebar's ways in: the Private row (none open) and its long press's New Private Tab.
+    func testSidebarEntriesStayPrivate() throws {
+        let app = try launch(["-PlainInMemoryStore", "-PlainTabLayout", "left"])
+        try requireWide(app)
+        go(app, to: "/a", heading: "Page A")
+        let head = app.otherElements["sideTabs"].descendants(matching: .any)
+        head["sideTabs.private"].tap()
+        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3))
+        closeSearch(app)
+        expectPrivateStart(app, "the Private row")
+        XCTAssertTrue(head["sideTabs.private"].isSelected, "the sidebar says private")
+        head["sideTabs.regular"].tap()
+        wait("back on Page A") { self.pillShows(app, "/a") }
+
+        head["sideTabs.private"].press(forDuration: 1.0)
+        let newPrivate = app.buttons["sideTabs.newPrivateTab"]
+        XCTAssertTrue(newPrivate.waitForExistence(timeout: 3))
+        newPrivate.tap()
+        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3))
+        closeSearch(app)
+        expectPrivateStart(app, "the Private row's long press")
+        XCTAssertTrue(head["sideTabs.private"].isSelected, "the sidebar says private")
+    }
+
+    /// A regular split, New Private Tab, closed untouched: one private pane on its start screen;
+    /// A and B stay open in the regular list.
+    func testSplitEntryStaysPrivate() throws {
+        let app = try launch()
+        try requireWide(app, landscape: true)
+        go(app, to: "/a", heading: "Page A")
+        tabsMenu(app, pick: "New Tab")
+        go(app, to: "/b", heading: "Page B")
+        pageMenu(app, pick: "menu.otherPane")
+        let a = app.webViews.staticTexts["Page A"]
+        let b = app.webViews.staticTexts["Page B"]
+        wait("pages A and B side by side", timeout: 10) { a.exists && b.exists }
+        tabsMenu(app, pick: "New Private Tab")
+        closeSearch(app)
+        expectPrivateStart(app, "from a split")
+        XCTAssertFalse(b.exists, "the split ended")
+        XCTAssertEqual(app.buttons["tabStrip.regular"].value as? String, "2 tabs", "A and B are still open")
+    }
+
+    /// The reverse on the inner screen, and the same mode: a private "+" goes back to its private
+    /// page; New Tab from the long press, closed untouched, stays regular.
+    func testNewTabFromPrivateStaysRegularWide() throws {
+        let app = try launch()
+        try requireWide(app)
+        go(app, to: "/a", heading: "Page A")
+        tabsMenu(app, pick: "New Private Tab")
+        go(app, to: "/b", heading: "Page B")
+        app.buttons["newTab"].firstMatch.tap()
+        closeSearch(app)
+        wait("the private '+' went back to Page B") { self.pillShows(app, "/b") && self.isPrivate(app) }
+
+        app.buttons["newTab"].firstMatch.press(forDuration: 1.0)
+        XCTAssertTrue(app.buttons["newTabMenu.regular"].waitForExistence(timeout: 3))
+        app.buttons["newTabMenu.regular"].tap()
+        closeSearch(app)
+        wait("still regular") { !self.isPrivate(app) }
+        XCTAssertFalse(app.webViews.staticTexts["Page B"].exists, "not back on the private page")
+        XCTAssertFalse(app.staticTexts["start.privateTitle"].exists)
+    }
+
     // MARK: Captures
+
+    /// The owner's steps on a wide screen for review, with `PLAIN_CAPTURE=1` only (the strip, the
+    /// sidebar, then a split): New Private Tab over a regular page, the sheet, Cancel.
+    func testCaptureOwnerStepsWide() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let tag = ProcessInfo.processInfo.environment["PLAIN_CAPTURE_TAG"].map { "\($0)-" } ?? ""
+        let layouts = [("strip", ["-PlainInMemoryStore"]), ("sidebar", ["-PlainInMemoryStore", "-PlainTabLayout", "left"])]
+        for (name, arguments) in layouts {
+            let app = try launch(arguments)
+            try requireWide(app)
+            go(app, to: "/a", heading: "Page A")
+            tabsMenu(app, pick: "New Tab")
+            go(app, to: "/b", heading: "Page B")
+            settle(1)
+            shot("\(tag)ow-\(name)-1-regular")
+            tabsMenu(app, pick: "New Private Tab")
+            settle(1)
+            shot("\(tag)ow-\(name)-2-sheet")
+            closeSearch(app)
+            settle(0.8)
+            shot("\(tag)ow-\(name)-3-closed")
+            app.terminate()
+        }
+        let app = try launch()
+        guard app.windows.firstMatch.frame.width >= 900 else { return }
+        go(app, to: "/a", heading: "Page A")
+        tabsMenu(app, pick: "New Tab")
+        go(app, to: "/b", heading: "Page B")
+        pageMenu(app, pick: "menu.otherPane")
+        settle(2)
+        shot("\(tag)ow-split-1-regular")
+        tabsMenu(app, pick: "New Private Tab")
+        settle(1)
+        shot("\(tag)ow-split-2-sheet")
+        closeSearch(app)
+        settle(0.8)
+        shot("\(tag)ow-split-3-closed")
+    }
 
     /// Screenshots of wide private states for design review, with `PLAIN_CAPTURE=1` only:
     /// `PLAIN_CAPTURE_TAG` prefixes each (the row: inner landscape or portrait, light or dark).

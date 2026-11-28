@@ -119,8 +119,11 @@ field; two targets inside one capsule are small and fight the sideways swipe. Re
   Browse for Me, and the field ending for any other reason (backgrounding, a sheet, the gallery,
   a pane change). The way back is bound to the pane it was opened in and is not offered when the
   page has moved to the other pane. New Tab from the gallery has no way back (the page under the
-  gallery is not where the user was). A private "+" cancelled from a regular page goes back to
-  that regular page: the user never started browsing privately. Applies to every New Tab from a
+  gallery is not where the user was). The way back stays within one mode (owner,
+  2026-11-28, docs/research/private-mode-edges.md): New Private Tab cancelled over a regular page
+  stays private, on the private start screen, and New Tab cancelled over a private page stays
+  regular; closing the sheet never changes the mode. (Until then a private "+" cancelled from a
+  regular page went back to that regular page, which silently left private.) Applies to every New Tab from a
   page (button, tabs menu, swipe, ⌘T), so they all behave alike.
 - **Swipe past the last tab:** unchanged motion (the page slides out, the card with `plus.circle`
   and "New Tab" follows 1:1, rubber-banded). Commits only while armed and only when the finger
@@ -201,7 +204,7 @@ specified and verified."
 | Cancelled swipe can commit an armed card | Yes (it predates this lane) | Only `.ended` commits the card. |
 | Gesture arbitration around "+" | Specified | Section above; UIKit's pan cancels the button's touch. |
 | Browse for Me must keep its tab | Yes | Its tab is kept (it ends editing itself). |
-| Private "+" cancelled must not leave private browsing | No | Cancelling goes back to where the user was; nothing private had started. |
+| Private "+" cancelled must not leave private browsing | No, then Yes (owner, 2026-11-28) | It did leave private, and the owner hit it. The way back is kept within one mode only (docs/research/private-mode-edges.md). |
 | VoiceOver: label, menu, focus, hidden items leave the tree | Kept as is | "New Tab" label; the long-press menu is the button's menu, as Tabs'; `setVisibility` takes hidden buttons out of the tree. |
 | Measure end to end, input to editable field | No | `newTabMs` keeps its definition (call to keyboard at rest), so before and after compare; the tap dispatch it leaves out is the same for every path. |
 | Strip "+" vs sidebars and split | Yes | The sidebar's New Tab shows only while the bar has none; in a split the one bar spans both panes. |

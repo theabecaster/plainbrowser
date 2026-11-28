@@ -3842,3 +3842,19 @@ thread, against a keystroke budget of 8.3 ms end to end). Measurements: docs/res
   them); a materialized table of every address prefix (tens of rows per page). Stale keystrokes
   were already cancelled: `queryChanged` cancels the previous task and GRDB interrupts its read
   (`SearchIndexTests.aStaleKeystrokesReadIsCancelled`).
+## Switcher open and close keep one stacking order (2026-11-28)
+
+- **Chosen:** the page that zooms between the screen and its card rides in the gallery's scroll
+  view, sorted just above its own card, instead of over the whole gallery. Later cards (on top of
+  it at rest, in the cascade) stand aside to the right while the page is large and spring back over
+  it with the zoom. Why: the owner saw cards "jump on top of the previous one" and flicker; frames
+  showed the next card drawn under the moving page and jumping over it on the landing frame, and
+  the reverse on the first frame of a close (docs/research/switcher-open-motion.md).
+- **Kept:** the zoom itself (the stack scaled about the card, one spring), Reduce Motion's
+  crossfade over everything, no haptic on open, the grid (whose cards never overlap; the page rides
+  above them all there).
+- **The card stays under the page** (preview, shadow, edge): nothing appears on the landing frame.
+- **Rejected:** moving the later cards above the page in a second container (re-parents cards the
+  gallery places every frame); a crossfade at the landing (it hides the swap instead of removing it,
+  and a SwiftUI-animation spring interpolates alpha over the whole run, not its end).
+- **Cost:** one `layoutCards()` per run inside the animation block; no layout pass, no new views.

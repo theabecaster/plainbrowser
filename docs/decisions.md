@@ -3390,9 +3390,13 @@ should be an iPad app too."
 - **Keyboard and menu bar:** `BrowserCommands` adds the main actions to the system's menus
   (File, Edit, View, a History menu, Window, Settings in the app menu) with Safari's shortcuts.
   Each command asks the browser (`canPerformAction`, from ControlRules) and is greyed where its
-  menu item would be hidden or dimmed. A command sent while nothing in the window is first
-  responder reaches the app delegate, which hands it to the key window's browser. Key commands
-  another lane adds should move into `BrowserCommands`, so a shortcut has one definition.
+  menu item would be hidden or dimmed. Close Tab takes ⌘W, as in Safari; the system's Close
+  Window moves to ⇧⌘W, so one key never means two things. A command sent while nothing in the
+  window is first responder starts at the window, past the browser: the window
+  (`BrowserWindow`) hands it to its own browser, so it acts in the window it was sent to. Key
+  commands another lane adds should move into `BrowserCommands`, so a shortcut has one
+  definition. Commands and hover make no haptics; a link dropped on the strip or the sidebar plays
+  `.threshold` (the app-wide haptics plan).
 - **Drag and drop:** a tab dragged from the strip or the sidebar carries its page's link (another
   app, another window, which opens it in a new tab) and the window activity, so the iPad's screen
   edge opens it in a new window; a private tab carries nothing out of the app. Links dropped on

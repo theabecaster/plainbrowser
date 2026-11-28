@@ -341,6 +341,19 @@ for row in $rows; do
       ;;
   esac
   [[ -n $how ]] && note "$id: fold from $how"
+  if [[ -n $held ]]; then
+    # A new simulator restores Plain's first scene full screen and only a later launch takes the
+    # window size: two isolated launches first, so the tests' own start in the window.
+    app=build/sim/Build/Products/Debug-iphonesimulator/Plain.app
+    xcrun simctl install $udid $app
+    bundle=$(plutil -extract CFBundleIdentifier raw $app/Info.plist)
+    for warm in 1 2; do
+      xcrun simctl launch $udid $bundle -PlainInMemoryStore -PlainIntroSeen YES -PlainWindowSize $held >/dev/null 2>&1
+      sleep 6
+      xcrun simctl terminate $udid $bundle 2>/dev/null || true
+      sleep 2
+    done
+  fi
 
   result=$dir/result.xcresult
   if env TEST_RUNNER_PLAIN_CAPTURE=1 TEST_RUNNER_PLAIN_CAPTURE_FAVORITES=1 TEST_RUNNER_PLAIN_CAPTURE_HISTORY=1 \

@@ -105,20 +105,49 @@ final class IsolatedApplication: XCUIApplication {
         let values = (environment["PLAIN_MATRIX_WINDOW"] ?? "").split(separator: "x").compactMap { Double($0) }
         guard values.count == 2 else { return }
         let target = CGSize(width: values[0], height: values[1])
+        func reached() -> Bool {
+            let window = windows.firstMatch.frame
+            return abs(window.width - target.width) < 4 && abs(window.height - target.height) < 4
+        }
+        if reached() { return }
         let origin = coordinate(withNormalizedOffset: .zero)
         let appOrigin = frame.origin
-        for _ in 0..<4 {
-            let window = windows.firstMatch.frame
-            if abs(window.width - target.width) < 4, abs(window.height - target.height) < 4 { return }
-            let grabber = CGVector(dx: window.maxX - 6 - appOrigin.x, dy: window.maxY - 6 - appOrigin.y)
-            let end = CGVector(dx: window.minX + target.width - 6 - appOrigin.x, dy: window.minY + target.height - 6 - appOrigin.y)
-            origin.withOffset(grabber).press(
-                forDuration: 0.5, thenDragTo: origin.withOffset(end), withVelocity: .slow, thenHoldForDuration: 0.3
-            )
-            Thread.sleep(forTimeInterval: 1.5)
+        func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+            origin.withOffset(CGVector(dx: x - appOrigin.x, dy: y - appOrigin.y))
         }
-        let reached = windows.firstMatch.frame
-        XCTFail("the window is \(reached.size), not the matrix row's \(target): its shots would show another layout")
+        func drag(from start: XCUICoordinate, by window: CGRect, inset: CGFloat) {
+            let end = point(window.minX + target.width - inset, window.minY + target.height - inset)
+            start.press(forDuration: 0.8, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+            Thread.sleep(forTimeInterval: 2)
+        }
+        // 1. SpringBoard's own resize grabber, where it names one.
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let named = NSPredicate(format: "identifier CONTAINS[c] 'resize' OR label CONTAINS[c] 'resize' OR identifier CONTAINS[c] 'grabber'")
+        let grabber = springboard.descendants(matching: .any).matching(named).firstMatch
+        if grabber.exists {
+            let window = windows.firstMatch.frame
+            drag(from: grabber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), by: window, inset: window.maxX - grabber.frame.midX)
+            if reached() { return }
+        }
+        // 2. The window's bottom trailing corner, where the grabber is drawn.
+        for inset in [CGFloat(16), 8, 26] {
+            let window = windows.firstMatch.frame
+            drag(from: point(window.maxX - inset, window.maxY - inset), by: window, inset: inset)
+            if reached() { return }
+        }
+        // 3. The system's tiling keys (Globe-Control-Left: the left half), then the grabber again.
+        typeKey(XCUIKeyboardKey.leftArrow, modifierFlags: [.function, .control])
+        Thread.sleep(forTimeInterval: 2)
+        if !reached() {
+            let window = windows.firstMatch.frame
+            drag(from: point(window.maxX - 16, window.maxY - 16), by: window, inset: 16)
+        }
+        if reached() { return }
+        let tree = XCTAttachment(string: springboard.debugDescription)
+        tree.name = "springboard tree"
+        tree.lifetime = .keepAlways
+        XCTContext.runActivity(named: "window resize failed") { $0.add(tree) }
+        XCTFail("the window is \(windows.firstMatch.frame.size), not the matrix row's \(target): its shots would show another layout")
     }
 
     private var isolationRequested: Bool {

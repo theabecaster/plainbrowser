@@ -853,6 +853,15 @@ public enum FixedChoices {
     /// screen's height, or at any speed upward past `galleryFlickSpeed` points per second.
     public static let gallerySwipeCommit: Double = 0.3
     public static let galleryFlickSpeed: Double = 600
+    /// How fast a flick through the switcher's cascade slows down, per millisecond: the scroll
+    /// view's own `.fast` (0.99; `.normal` is 0.998). A ~100 ms time constant: a medium flick
+    /// moves one card, a hard one two or three, and the stack is still within about half a
+    /// second, as in the iOS app switcher (frames: docs/research/motion-audit.md). `.normal`
+    /// carried a medium flick three cards and then crawled for ~1.5 s, which read as fabricated
+    /// (owner, 2026-11-28). A rate between the two (0.995) was tried first and measured exactly
+    /// as `.normal`: UIKit honors only its two rates. The grid keeps `.normal`: its pages move
+    /// one at a time and a short projection would fight that.
+    public static let galleryCascadeDeceleration: Double = 0.99
     /// A short toast (Reopen Tab after a close, a finished download) stays this long: time to
     /// read a few words and reach the button, gone before it is in the way. Same as the gallery's.
     public static let toastDuration = Duration.seconds(4)

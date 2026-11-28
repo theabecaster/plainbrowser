@@ -162,7 +162,8 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         // ever arming commits with a tap as the spring starts; armed and flicked back, a tick.
         if opens != galleryLatch.isArmed { (opens ? Haptic.tap : Haptic.selection).play(in: browser.view) }
         galleryLatch.reset()
-        browser.setChromeHiddenForGallery(opens, animated: true)
+        // The finger already moved the two bars apart (`setChromeGalleryProgress`).
+        browser.setChromeHiddenForGallery(opens, animated: true, staggered: false)
     }
 
     // MARK: Nothing there: the bump

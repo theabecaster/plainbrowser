@@ -183,16 +183,19 @@ final class IntroModel {
 
 /// The intro's motion, in one place (docs/research/intro.md has the reasoning).
 enum IntroMotion {
-    /// A step leaving: it lifts off like a sheet of paper, fading as it rises a little.
-    static let exit = Animation.smooth(duration: 0.38)
+    /// A step leaving: it lifts off like a sheet of paper, fading as it rises a little. 0.3 s
+    /// (was 0.38, 2026-11-28, motion audit: the step change read as a wait).
+    static let exit = Animation.smooth(duration: 0.3)
     /// A step's parts arriving, one after another.
-    static let enter = Animation.spring(duration: 0.52, bounce: 0)
-    /// The first part starts after the old step is half gone, so the paper is never empty for long.
-    static let enterDelay: Double = 0.16
+    /// 0.42 s (was 0.52, motion audit): each part 90% in by ~0.26 s, still unhurried.
+    static let enter = Animation.spring(duration: 0.42, bounce: 0)
+    /// The first part starts after the old step is half gone, so the paper is never empty for long
+    /// (0.12 s with the 0.3 s exit; was 0.16 with 0.38).
+    static let enterDelay: Double = 0.12
     /// Between one part and the next.
     static let stagger: Double = 0.065
     /// When a step change has settled (for its signpost): the last part's arrival.
-    static let stepSettle: Double = 0.85
+    static let stepSettle: Double = 0.72
     /// The Reduce Motion crossfade.
     static let crossfade = Animation.easeInOut(duration: 0.2)
     /// How far a part rises as it arrives, and how far a leaving step lifts.
@@ -202,7 +205,7 @@ enum IntroMotion {
     static let dawn = Animation.spring(duration: 0.85, bounce: 0)
     /// The window changing shape between steps: quicker, so it is out of the way before the next
     /// step's headline arrives under it.
-    static let dawnStep = Animation.spring(duration: 0.5, bounce: 0)
+    static let dawnStep = Animation.spring(duration: 0.42, bounce: 0)
     /// The blocking demo's page reflow.
     static let reflow = Animation.spring(duration: 0.55, bounce: 0)
     /// The longest the first step waits after the splash for the model's answer (it is usually in

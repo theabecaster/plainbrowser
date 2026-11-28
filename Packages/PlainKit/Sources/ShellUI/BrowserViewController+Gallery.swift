@@ -102,6 +102,8 @@ extension BrowserViewController: GalleryHost {
         // `gallery.show` runs from here: getting the gallery ready (a diff of the kept one, or a
         // new one) and the page's snapshot are part of what the user waits for.
         let showInterval = Signposts.signposter.beginInterval(Signposts.galleryShow)
+        // And the dead time before the page moves (`gallery.firstFrame`), from the same moment.
+        let firstFrameInterval = Signposts.signposter.beginInterval(Signposts.galleryShowFirstFrame)
         if isEditingAddress { endAddressEditing() }
         tabsUI.toast.hide(animated: false)
         let gallery = tabsUI.spareGallery ?? makeGallery(tabs)
@@ -125,6 +127,8 @@ extension BrowserViewController: GalleryHost {
               tab.isPrivate || tab.profileID == tabs.shownProfile, !session.tabs.isEmpty(tab.id),
               let snapshot = webContainer.snapshotView(afterScreenUpdates: false)
         else {
+            // Nothing zooms: the gallery fades in.
+            Signposts.signposter.endInterval(Signposts.galleryShowFirstFrame, firstFrameInterval, "none")
             gallery.view.alpha = 0
             Motion.animate(Motion.quick, changes: { gallery.view.alpha = 1 }) {
                 Signposts.signposter.endInterval(Signposts.galleryShow, showInterval)
@@ -138,7 +142,7 @@ extension BrowserViewController: GalleryHost {
         let transition = TabGalleryTransition(
             tabID: tab.id, gallery: gallery, container: view, snapshot: snapshot,
             pageFrame: pageClip.convert(pageClip.bounds, to: view), contentTop: session.pool.obscuredTop(for: tab),
-            from: .page, interval: showInterval
+            from: .page, interval: showInterval, firstFrameInterval: firstFrameInterval
         ) { [weak self] end in
             self?.galleryTransitionEnded(at: end, generation: generation)
         }
@@ -229,7 +233,10 @@ extension BrowserViewController: GalleryHost {
         updateTopBandAlpha()
     }
 
-    func setChromeHiddenForGallery(_ hidden: Bool, animated: Bool) {
+    /// - Parameter staggered: a button or a tap drives it, so the bar hands over to the gallery's
+    ///   apart in time (`Motion.galleryChromeLeave` / `galleryChromeArrive`); false after a swipe,
+    ///   whose finger already moved them apart, so the fade simply follows the zoom.
+    func setChromeHiddenForGallery(_ hidden: Bool, animated: Bool, staggered: Bool = true) {
         let finish = { [weak self] in
             guard let self else { return }
             // Hidden, the chrome's glass and controls leave the accessibility tree too.
@@ -241,7 +248,14 @@ extension BrowserViewController: GalleryHost {
             finish()
             return
         }
-        Motion.animate(Motion.galleryZoom, changes: { self.setChromeGalleryProgress(hidden ? 1 : 0) }, completion: finish)
+        // It slides with the zoom; its opacity has a spring of its own, so it leaves before the
+        // gallery's bar is readable and comes back only once that bar has gone.
+        let target: CGFloat = hidden ? 1 : 0
+        Motion.animate(Motion.galleryZoom, changes: {
+            self.chromeGlass.transform = CGAffineTransform(translationX: 0, y: target * Spacing.xl)
+        }, completion: finish)
+        let fade = !staggered ? Motion.galleryZoom : (hidden ? Motion.galleryChromeLeave : Motion.galleryChromeArrive)
+        Motion.animate(fade) { self.chromeGlass.alpha = 1 - target }
     }
 
     private func galleryTransitionEnded(at end: TabGalleryTransition.End, generation: Int) {
@@ -267,7 +281,9 @@ extension BrowserViewController: GalleryHost {
         tabsUI.gallery = nil
         tabsUI.spareGallery = gallery
         applyToolbarItems()
-        setChromeHiddenForGallery(false, animated: false)
+        // Usually the bar is on its way back already. A zoom into the switcher turned back to the
+        // page midway (a tap on the moving page) left it leaving: it fades back in, not pops.
+        setChromeHiddenForGallery(false, animated: chromeGlass.alpha < 0.5)
         updateButtons()
         updatePageState()
         showPendingToast()
@@ -301,6 +317,8 @@ extension BrowserViewController: GalleryHost {
     /// leaves and the live page shows (motion table, "Open tab").
     func galleryOpenTab(_ id: TabID) {
         guard let gallery = tabsUI.gallery else { return }
+        // The dead time before the card moves (`gallery.openTabFirstFrame`) runs from the tap.
+        let firstFrameInterval = Signposts.signposter.beginInterval(Signposts.galleryOpenTabFirstFrame)
         // A page still zooming lands at once, without its end; the new zoom starts from the gallery.
         dropGalleryTransition()
         let tab = session.tabs.tab(id)
@@ -311,7 +329,8 @@ extension BrowserViewController: GalleryHost {
         let top = session.pool.obscuredTop(for: tab)
         let transition = TabGalleryTransition(
             tabID: id, gallery: gallery, container: view, snapshot: cardPicture(for: id, top: top),
-            pageFrame: pageClip.convert(pageClip.bounds, to: view), contentTop: top, from: .gallery
+            pageFrame: pageClip.convert(pageClip.bounds, to: view), contentTop: top, from: .gallery,
+            firstFrameInterval: firstFrameInterval
         ) { [weak self] end in
             self?.galleryTransitionEnded(at: end, generation: generation)
         }

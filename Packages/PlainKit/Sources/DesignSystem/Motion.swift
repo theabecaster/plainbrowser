@@ -42,16 +42,40 @@ public enum Motion {
     /// finger can grab the page mid-flight.
     public static let tabSwitchSpring = Spring(duration: 0.28, bounce: 0.08)
     /// Back on a link-opened tab's first page: the tab slides off toward the trailing edge, as a
-    /// page pops, uncovering its opener. A button drives it, so no bounce.
-    public static let backToOpener = Animation.spring(duration: 0.35, bounce: 0)
+    /// page pops, uncovering its opener. A button drives it, so no bounce. 0.3 s (was 0.35,
+    /// 2026-11-28, motion audit): 90% of the way in ~0.19 s (was ~0.23), the opener at rest
+    /// ~0.1 s sooner; still a pop's pace, not a cut (docs/research/motion-audit.md).
+    public static let backToOpener = Animation.spring(duration: 0.3, bounce: 0)
     /// How far behind the leaving page the opener starts, as a share of the pane's width: the
     /// parallax of a navigation pop, so the opener reads as the page underneath.
     public static let backToOpenerParallax: CGFloat = 0.3
-    /// Page zooms into its card in the tab gallery (M2). Damping 0.94, not 1: the same pace
-    /// through the first half, the last few points land sooner, and the overshoot is a fifth of a
-    /// point at most (none the eye can see). A critically damped spring creeps over its last
-    /// half point for ~0.15 s (docs/research/perf-gallery-swipe.md).
-    public static let galleryZoom = Animation.spring(duration: 0.42, bounce: 0.06)
+    /// Page zooms into its card in the tab gallery (M2), and a card into its page: both ways, from
+    /// the Tabs button, a card's tap and the swipe up's release. 0.3 s, bounce 0.1 (was 0.42 /
+    /// 0.06, 2026-11-28, owner: "slow… feels closer to a lag"; docs/research/motion-audit.md):
+    /// a stiffer start (the first 120 Hz frame moves 1.4% of the way, was 0.7%; 10% by 25 ms),
+    /// half way by ~85 ms (was 117), 90% by ~170 ms (was 242), visibly at rest by ~0.3 s (was
+    /// ~0.48). iOS's own card-to-app zoom and Safari's overview-to-page, measured the same way,
+    /// reach 90% in ~150-180 ms. Damping 0.9 lands it with under a point of give on a full-screen
+    /// travel: a soft, physical landing on the card, no wobble; the same spring carries a
+    /// swipe's velocity.
+    public static let galleryZoom = Animation.spring(duration: 0.3, bounce: 0.1)
+    /// The card's edge (selection ring, dark hairline) on the page landing on its card: it
+    /// starts as `galleryZoom` passes 90% of the way and is in by the time the page rests, so the
+    /// page never reads as a tile on its way and nothing pops when the card takes over. Were 0.24
+    /// and 0.14 s for the 0.42 s spring.
+    public static let galleryEdgeDelay: TimeInterval = 0.16
+    public static let galleryEdgeIn: TimeInterval = 0.12
+    /// The bars a gallery zoom hands over (the page's bar and the switcher's), when a button or a
+    /// tap drives it: the leaving one is gone in ~80 ms, and only then (0.12 s) does the arriving one fade
+    /// in, done about as the page lands, so two sets of controls never share the bottom of the
+    /// screen. Under `galleryZoom` both opacities rode the whole 0.3 s spring from the first frame
+    /// and both bars read at once for ~100 ms (design review, 2026-11-28,
+    /// docs/research/motion-audit.md). A swipe keeps its own mapping (the page's bar gone by a
+    /// third of the way, the switcher's from half way), already apart.
+    public static let galleryChromeLeave = Animation.spring(duration: 0.1, bounce: 0)
+    public static let galleryChromeArrive = Animation.spring(duration: 0.2, bounce: 0).delay(0.12)
+    /// The edge leaving as a card grows into its page: at once.
+    public static let galleryEdgeOut: TimeInterval = 0.08
     /// A thrown card closing (M2).
     public static let throwClose = Animation.spring(duration: 0.3, bounce: 0.15)
     /// The gallery bar's controls gliding to a re-centred row after one leaves or arrives (UX
@@ -61,7 +85,9 @@ public enum Motion {
     public static let reflow = Animation.snappy(duration: 0.3)
     /// Tab gallery cards closing a gap or making room, run frame by frame so a scroll or another
     /// close can join in mid-flight. Damping 0.9: the neighbors settle with the faintest give.
-    public static let cardReflow = Spring(duration: 0.35, bounce: 0.1)
+    /// 0.3 s (was 0.35, 2026-11-28, motion audit): the gap closes as the thrown card clears the
+    /// screen (90% in ~0.17 s, was ~0.19), at rest ~50 ms sooner (docs/research/motion-audit.md).
+    public static let cardReflow = Spring(duration: 0.3, bounce: 0.1)
     /// A card that was swiped up but not far or fast enough springs back, with the release
     /// velocity. Slight bounce: momentum drives it (WWDC18, "Designing Fluid Interfaces").
     public static let cardReturn = Animation.spring(duration: 0.32, bounce: 0.12)

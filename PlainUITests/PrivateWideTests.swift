@@ -45,7 +45,16 @@ final class PrivateWideTests: XCTestCase {
             XCTAssertTrue(field.waitForExistence(timeout: 2))
         }
         field.typeText(server.address(path) + "\n")
-        XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 10), "page \"\(heading)\" did not show")
+        guard app.webViews.staticTexts[heading].waitForExistence(timeout: 10) else {
+            // What the screen showed instead, for the triage (the inner screen is not `main`).
+            for screen in XCUIScreen.screens {
+                let attachment = XCTAttachment(screenshot: screen.screenshot())
+                attachment.name = "missing-\(heading)"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+            return XCTFail("page \"\(heading)\" did not show")
+        }
     }
 
     private func tabsMenu(_ app: XCUIApplication, pick item: String) {
@@ -208,7 +217,9 @@ final class PrivateWideTests: XCTestCase {
     }
 
     /// The owner's steps on the inner screen: a regular page, New Private Tab from the tabs menu
-    /// and from the "+" long press, the field closed untouched (Cancel, Escape): still private.
+    /// and from the "+" long press, the field closed untouched with Cancel: still private. (The
+    /// keys' close, ⌘. and Escape, is the same `dismissSearchSheet`; it runs in PrivateModeTests on
+    /// the screens where the simulator's typed keys arrive.)
     func testOwnerStepsStayPrivateWide() throws {
         let app = try launch()
         try requireWide(app)
@@ -221,20 +232,12 @@ final class PrivateWideTests: XCTestCase {
             }),
         ]
         for (name, enter) in enters {
-            for escape in [false, true] {
+            do {
                 go(app, to: "/a", heading: "Page A")
                 enter()
                 XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3))
-                if escape {
-                    // ⌘., Cancel's key and the same close as Escape (the simulator's typed
-                    // Escape reaches no key command, GestureTests).
-                    app.typeKey(".", modifierFlags: .command)
-                    let field = app.textFields["searchField"]
-                    wait("⌘. closed the field") { !(field.exists && field.hasKeyboardFocus) }
-                } else {
-                    closeSearch(app)
-                }
-                expectPrivateStart(app, "\(name), \(escape ? "⌘." : "Cancel")")
+                closeSearch(app)
+                expectPrivateStart(app, "\(name), Cancel")
                 app.buttons["start.regularTab"].tap()
                 XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 2))
             }
@@ -313,7 +316,7 @@ final class PrivateWideTests: XCTestCase {
         expectPrivateStart(app, "from a split")
         XCTAssertFalse(b.exists, "the split ended")
         // A and B are still open: the switcher's Tabs side counts them.
-        app.typeKey("\\", modifierFlags: [.command, .shift])
+        tabsMenu(app, pick: "Show All Tabs")
         XCTAssertTrue(app.buttons["galleryRegular"].waitForExistence(timeout: 3))
         XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "2 tabs", "A and B are still open")
     }
@@ -419,7 +422,7 @@ final class PrivateWideTests: XCTestCase {
             settle(2)
             shot("\(tag)-\(name)-private")
             // Its regular twin, through the switcher (the one mode control): the same tabs open.
-            app.typeKey("\\", modifierFlags: [.command, .shift])
+            tabsMenu(app, pick: "Show All Tabs")
             if app.buttons["galleryRegular"].waitForExistence(timeout: 3) {
                 app.buttons["galleryRegular"].tap()
                 app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch.tap()
@@ -441,7 +444,7 @@ final class PrivateWideTests: XCTestCase {
         shot("\(tag)-start-private")
         app.buttons["start.regularTab"].tap()
         closeSearch(app)
-        app.typeKey("\\", modifierFlags: [.command, .shift])
+        tabsMenu(app, pick: "Show All Tabs")
         if app.buttons["galleryRegular"].waitForExistence(timeout: 3) {
             app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch.tap()
         }

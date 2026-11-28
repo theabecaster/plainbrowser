@@ -64,8 +64,11 @@ final class DuoUIState {
     /// What `statusCorner` was read from (`StatusCorner.Source`, "forced" or "none"), for the log.
     var statusCornerSource = "none"
     var lastStatusReading: StatusZoneReading?
-    /// Page tabs in the window, kept as tabs change: the strip shows from the second.
+    /// Page tabs of the shown mode in the window, kept as tabs change: the strip shows from the
+    /// second.
     var pageTabCount = 0
+    /// The mode `pageTabCount` was counted in: a change of it fades the list in or out in place.
+    var pageTabCountIsPrivate = false
 
     static let logger = Logger(subsystem: Signposts.subsystem, category: "duo")
 }

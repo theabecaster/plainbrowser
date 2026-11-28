@@ -164,6 +164,7 @@ final class PageSheetController: UIViewController {
             self?.onEditAddress()
         })
         hostButton.accessibilityIdentifier = "pageSheet.address"
+        Pointer.highlight(hostButton, .rounded(Radius.large))
         hostButton.accessibilityLabel = ([address.host] + notes).joined(separator: ", ")
         hostButton.accessibilityHint = String(localized: "Edits the address")
         hostButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -226,6 +227,7 @@ final class PageSheetController: UIViewController {
         let button = UIButton(configuration: configuration, primaryAction: perform(action, dismisses: true))
         Self.identify(button, as: action)
         button.isEnabled = !action.attributes.contains(.disabled)
+        Pointer.lift(button, .rounded(Radius.large))
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: 72).isActive = true
         if isOn { button.accessibilityTraits.insert(.selected) }
         Self.showLarge(button, title: caption, image: action.image)
@@ -317,6 +319,7 @@ final class PageSheetController: UIViewController {
         configuration.contentInsets = NSDirectionalEdgeInsets(top: Spacing.m, leading: Spacing.l, bottom: Spacing.m, trailing: Spacing.l)
         let button = UIButton(configuration: configuration)
         button.contentHorizontalAlignment = .leading
+        Pointer.highlight(button, .rounded(Radius.large))
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget + Spacing.xs).isActive = true
         if chevron {
             let mark = UIImageView(image: UIImage(systemName: "chevron.right"))
@@ -350,6 +353,7 @@ final class PageSheetController: UIViewController {
         configuration.titleLineBreakMode = .byTruncatingTail
         configuration.contentInsets = NSDirectionalEdgeInsets(top: Spacing.s, leading: Spacing.xxs, bottom: Spacing.s, trailing: Spacing.xxs)
         let button = UIButton(configuration: configuration)
+        Pointer.highlight(button, .rounded(Radius.large))
         if let menu = element as? UIMenu {
             // A chip that opens a menu (Site Settings); a choice there closes the sheet.
             button.menu = dismissing(menu)

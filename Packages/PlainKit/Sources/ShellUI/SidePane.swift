@@ -70,6 +70,7 @@ final class SidePaneController: UIViewController {
         closeButton.tintColor = .secondaryLabel
         closeButton.accessibilityLabel = String(localized: "Hide Side Pane")
         closeButton.accessibilityIdentifier = "sidePane.close"
+        Pointer.highlight(closeButton, .circle)
         closeButton.addAction(UIAction { [weak self] _ in self?.browser?.closeSidePane(animated: true) }, for: .primaryActionTriggered)
         separator.backgroundColor = .separator
 

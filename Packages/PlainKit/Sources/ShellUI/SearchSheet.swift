@@ -833,6 +833,7 @@ final class SuggestionRow: UIControl {
         super.init(frame: frame)
         layer.cornerRadius = Radius.large
         layer.cornerCurve = .continuous
+        Pointer.highlight(self, .rounded(Radius.large))
 
         icon.tintColor = Palette.textSecondary
         icon.contentMode = .center
@@ -1244,6 +1245,7 @@ final class FavoriteTile: UIControl {
         icon.alpha = 0
         icon.translatesAutoresizingMaskIntoConstraints = false
         disc.addSubview(icon)
+        Pointer.lift(disc, .circle)
         letter.text = name.first.map { String($0).uppercased() }
         letter.font = .systemFont(ofSize: 22, weight: .semibold)
         letter.textColor = Palette.accent

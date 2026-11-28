@@ -148,6 +148,7 @@ final class AddressPill: UIView {
         addSubview(scrim)
         glass.translatesAutoresizingMaskIntoConstraints = false
         addSubview(glass)
+        Pointer.highlight(self)
         // The resting capsule keeps its height, so its host stops growing at the largest
         // non-accessibility size, as Safari's address field does: past it the text overflowed the
         // capsule and the head truncation left "…Secure — host". The field being typed in is not

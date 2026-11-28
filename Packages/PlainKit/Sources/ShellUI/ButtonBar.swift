@@ -104,6 +104,7 @@ final class ButtonBar: UIView {
             button.accessibilityLabel = kind.title
             button.accessibilityIdentifier = kind.identifier
             button.isEnabled = false
+            Pointer.highlight(button)
             buttons[kind] = button
             stack.addArrangedSubview(button)
         }

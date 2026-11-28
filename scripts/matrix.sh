@@ -343,6 +343,15 @@ for row in $rows; do
   [[ -n $how ]] && note "$id: fold from $how"
 
   result=$dir/result.xcresult
+  if [[ -n $held ]]; then
+    # A new install's first scene comes up full screen whatever its size restrictions say: one
+    # run of the warm-up test first saves the window's scene, which the row's own run restores.
+    env TEST_RUNNER_PLAIN_MATRIX_ARGS="-PlainWindowSize $held" TEST_RUNNER_PLAIN_MATRIX_WINDOW=$held \
+      TEST_RUNNER_PLAIN_MATRIX_ORIENTATION=$orientation \
+      xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" -derivedDataPath build/sim \
+      -only-testing:PlainUITests/IPadCaptureTests/testCapture0WindowWarmUp test-without-building \
+      > $dir/warmup.log 2>&1 || true
+  fi
   if env TEST_RUNNER_PLAIN_CAPTURE=1 TEST_RUNNER_PLAIN_CAPTURE_FAVORITES=1 TEST_RUNNER_PLAIN_CAPTURE_HISTORY=1 \
       TEST_RUNNER_PLAIN_CAPTURE_TAG=focus TEST_RUNNER_PLAIN_MATRIX_ARGS="$extra${held:+ -PlainWindowSize $held}" TEST_RUNNER_PLAIN_MATRIX_WINDOW=$held \
       TEST_RUNNER_PLAIN_MATRIX_ORIENTATION=$orientation \

@@ -102,7 +102,7 @@ extension BrowserViewController: GalleryHost {
         // `gallery.show` runs from here: getting the gallery ready (a diff of the kept one, or a
         // new one) and the page's snapshot are part of what the user waits for.
         let showInterval = Signposts.signposter.beginInterval(Signposts.galleryShow)
-        // And the dead time before the page moves (`gallery.firstFrame`), from the same moment.
+        // And the dead time before the page moves (`gallery.showFirstFrame`), from the same moment.
         let firstFrameInterval = Signposts.signposter.beginInterval(Signposts.galleryShowFirstFrame)
         if isEditingAddress { endAddressEditing() }
         tabsUI.toast.hide(animated: false)

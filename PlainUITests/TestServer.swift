@@ -349,6 +349,32 @@ final class TestServer: @unchecked Sendable {
                 + " if (text !== shown) { shown = text; document.getElementById('stats').textContent = text; } }, 500);"
                 + "</script>"
             return ("200 OK", styled("Plain Light Site", "body{background:#fff;color:#222;margin:0}", body))
+        case "/dark-only-site", "/dark-only-site-2":
+            // A site designed only in dark, the mirror of `/light-site`: a near-black page, a
+            // colored header, a raised card, a picture, an emoji. Light lightens it.
+            let photo = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='120'>"
+                + "<defs><linearGradient id='g' x1='0' x2='1'><stop offset='0' stop-color='%23ff9a3c'/>"
+                + "<stop offset='1' stop-color='%233c7dff'/></linearGradient></defs><rect width='300' height='120' fill='url(%23g)'/>"
+                + "<circle cx='240' cy='40' r='22' fill='%23fff3b0'/></svg>"
+            let paragraphs = (1...60).map {
+                "<p>Paragraph \($0). This site was only ever designed in dark colors, like many apps on the web.</p>"
+            }
+            let body = "<header style=\"background:#2973FF;color:#fff;padding:12px 16px;font-weight:700\">Dark Site</header>"
+                + "<main style=\"padding:0 16px\"><h1>Dark Only</h1>"
+                + "<img src=\"\(photo)\" alt=\"Sunset\" style=\"width:100%;border-radius:8px\">"
+                + "<div class=\"card\">A raised card with a <a href=\"/a\">blue link</a>, "
+                + "<span class=\"muted\">secondary text</span> and an emoji 🌅.</div>"
+                + paragraphs.joined() + "</main>"
+            let css = "body{background:#0d1117;color:#e6edf3;margin:0}a{color:#58a6ff}.muted{color:#8b949e}"
+                + ".card{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px;margin:12px 0;"
+                + "box-shadow:0 4px 12px rgba(0,0,0,.5)}"
+            return ("200 OK", styled("Plain Dark Only Site", css, body))
+        case "/dark-player-site":
+            // Dark for what it shows, not by design: a player over most of the screen. Light
+            // leaves it as made, and nothing is suggested on it.
+            let css = "body{background:#0b0b0c;color:#eee;margin:0}main{padding:0 16px}"
+                + "video{display:block;width:100vw;height:60vh;background:#000}"
+            return ("200 OK", styled("Plain Dark Player", css, "<video></video><main><h1>Dark Player</h1><p>1 h 52 min</p></main>"))
         case "/dark-site":
             // A site with its own dark design: Plain leaves it alone.
             let paragraphs = (1...30).map { "<p>Paragraph \($0). This site has its own dark design.</p>" }

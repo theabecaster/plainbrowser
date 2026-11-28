@@ -2,8 +2,9 @@ import XCTest
 
 /// Page appearance (docs/decisions.md, "Page appearance"): Dark, Light or Off per site, learned as
 /// the default from the first pick, separate from Plain's own Appearance; the one suggestion by
-/// the address bar; the control in the pill and its menu; Site Settings; the Settings row. The
-/// darkening itself is tested in WebEngineTests (DarkPagesTests).
+/// the address bar (Dark on a light page in dark colors, Light on a dark page in light colors);
+/// the control in the pill and its menu; Site Settings; the Settings row. The conversion itself,
+/// both ways, is tested in WebEngineTests (DarkPagesTests).
 ///
 /// `localhost` and `127.0.0.1` are two sites to Plain (the test server answers both).
 @MainActor
@@ -85,6 +86,18 @@ final class DarkPagesUITests: XCTestCase {
     private var suggestionWait: TimeInterval { 12 }
 
     private func suggestion(_ app: XCUIApplication) -> XCUIElement { app.buttons["darkPagesSuggestion.turnOn"] }
+
+    /// The card's sentence, as VoiceOver reads it.
+    private func suggestionWords(_ app: XCUIApplication, _ beginning: String = "Page Appearance.") -> XCUIElementQuery {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", beginning))
+    }
+
+    /// The card whole: its glass where the container shows, else its sentence and buttons.
+    private func suggestionFrame(_ app: XCUIApplication) -> CGRect {
+        let container = app.otherElements["darkPagesSuggestion"]
+        return container.exists ? container.frame
+            : suggestionWords(app).firstMatch.frame.union(suggestion(app).frame).union(app.buttons["darkPagesSuggestion.noThanks"].frame)
+    }
     private func control(_ app: XCUIApplication) -> XCUIElement { app.buttons["pill.pageAppearance"] }
 
     private func waitForValue(_ element: XCUIElement, _ value: String, timeout: TimeInterval = 8) -> Bool {
@@ -142,6 +155,8 @@ final class DarkPagesUITests: XCTestCase {
         go(app, to: server.address("/light-site"), heading: "Light Only")
         XCTAssertFalse(control(app).exists, "nothing chosen: nothing changed, nothing to show")
         XCTAssertTrue(suggestion(app).waitForExistence(timeout: suggestionWait), "a light page in dark colors suggests it")
+        XCTAssertEqual(suggestion(app).label, "Use Dark")
+        XCTAssertEqual(suggestionWords(app, "Page Appearance. Show every website dark").count, 1)
         suggestion(app).tap()
         XCTAssertTrue(waitForValue(control(app), "Dark, all sites"), "the control shows the default it applies")
 
@@ -226,12 +241,9 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertTrue(strip.waitForExistence(timeout: 3), "two tabs: the strip shows")
         XCTAssertTrue(suggestion(app).waitForExistence(timeout: suggestionWait), "a light page in dark colors suggests it")
         Thread.sleep(forTimeInterval: 0.6)
-        let words = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Dark Pages.'"))
-        XCTAssertEqual(words.count, 1, "one card, in the window looked at")
+        XCTAssertEqual(suggestionWords(app).count, 1, "one card, in the window looked at")
         // The card's glass, padding and all; its sentence and buttons where VoiceOver shows no frame.
-        let container = app.otherElements["darkPagesSuggestion"]
-        let card = container.exists ? container.frame
-            : words.firstMatch.frame.union(suggestion(app).frame).union(app.buttons["darkPagesSuggestion.noThanks"].frame)
+        let card = suggestionFrame(app)
         let pill = app.buttons["addressPill"].frame
         XCTAssertGreaterThanOrEqual(card.minY, pill.maxY, "under the top bar's row: \(card) vs pill \(pill)")
         XCTAssertGreaterThanOrEqual(card.minY, strip.frame.maxY, "not over the strip: \(card) vs strip \(strip.frame)")
@@ -255,69 +267,127 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertFalse(control(app).exists)
     }
 
-    func testOwnDarkDesignIsUsedAndLightShowsItsLightDesign() throws {
-        let app = try launch()
-        chooseAppearance(app, "Dark")
-        go(app, to: server.address("/dark-site"), heading: "Own Dark Design")
-        XCTAssertFalse(suggestion(app).waitForExistence(timeout: 6), "its own dark design: nothing to suggest")
-        XCTAssertFalse(control(app).exists)
-        pickFromSiteSettings(app, "light")
-        XCTAssertTrue(waitForValue(control(app), "Light, all sites"), "its light design, in a dark app")
-    }
+    // MARK: Light, the mirror
 
-    /// Screenshots for review: the suggestion, the menu, the three states in a dark and a light
-    /// app, Site Settings, Settings, and frames through the crossfade. Runs on request
-    /// (`TEST_RUNNER_PLAIN_CAPTURE=1`, or `scripts/matrix.sh -only-testing:` this test).
-    func testCaptureDarkPages() throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+    /// Plain in light colors over a site made only in dark suggests Light, the same way dark Plain
+    /// over a light site suggests Dark; Use Light makes it the default, and a site keeps its own.
+    /// On every screen: by the pill, inside the window (above it at the bottom, under the top bar
+    /// on the Duo's inner screen).
+    func testLightIsSuggestedOnADarkOnlySiteAndBecomesTheDefault() throws {
         let app = try launch()
-        chooseAppearance(app, "Dark")
-        go(app, to: server.address("/light-site"), heading: "Light Only")
-        XCTAssertTrue(suggestion(app).waitForExistence(timeout: suggestionWait))
+        chooseAppearance(app, "Light")
+        go(app, to: server.address("/dark-only-site"), heading: "Dark Only")
+        XCTAssertFalse(control(app).exists, "nothing chosen: nothing changed, nothing to show")
+        XCTAssertTrue(suggestion(app).waitForExistence(timeout: suggestionWait), "a dark page in light colors suggests Light")
         Thread.sleep(forTimeInterval: 0.6)
-        shot("dp-1-suggestion")
+        XCTAssertEqual(suggestion(app).label, "Use Light")
+        XCTAssertEqual(suggestionWords(app, "Page Appearance. Show every website light").count, 1, "one card, in the same words")
+        let window = app.windows.firstMatch.frame
+        let card = suggestionFrame(app), pill = app.buttons["addressPill"].frame
+        XCTAssertTrue(window.contains(card), "inside the window: \(card) in \(window)")
+        XCTAssertEqual(card.midX, pill.midX, accuracy: 24, "centered on the pill")
+        XCTAssertTrue(card.maxY <= pill.minY + 1 || card.minY >= pill.maxY - 1, "beside the pill, never over it: \(card) vs \(pill)")
+        shot("pt-light-suggestion")
         suggestion(app).tap()
-        for frame in 0..<4 { shot("dp-2-crossfade-\(frame)") }
-        XCTAssertTrue(waitForValue(control(app), "Dark, all sites"))
+        XCTAssertTrue(waitForValue(control(app), "Light, all sites"), "the control shows the default it applies")
         Thread.sleep(forTimeInterval: 0.8)
-        shot("dp-3-app-dark-page-dark")
-        control(app).tap()
-        Thread.sleep(forTimeInterval: 0.8)
-        shot("dp-4-menu")
-        app.buttons["pageAppearance.light"].tap()
-        XCTAssertTrue(waitForValue(control(app), "Light, this site"))
-        Thread.sleep(forTimeInterval: 0.8)
-        shot("dp-5-app-dark-page-light")
-        pick(app, "off")
-        XCTAssertTrue(waitForValue(control(app), "Off, this site"))
-        Thread.sleep(forTimeInterval: 0.8)
-        shot("dp-6-app-dark-page-off")
-        app.buttons["more"].tap()
-        let site = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Site Settings'")).firstMatch
-        if site.waitForExistence(timeout: 2) { site.tap() }
-        Thread.sleep(forTimeInterval: 0.8)
-        shot("dp-7-site-settings")
-        app.tapOutsideOverlay()
-        Thread.sleep(forTimeInterval: 0.6)
+        shot("pt-light-applied")
+
+        // Plain's own Appearance is untouched: still Light, in its own row.
         openSettings(app)
         XCTAssertTrue(pageAppearanceRow(app).waitForExistence(timeout: 3))
-        Thread.sleep(forTimeInterval: 0.8)
-        shot("dp-8-settings")
+        XCTAssertTrue(pageAppearanceRow(app).label.contains("Light"), "Use Light is the default in Settings: \(pageAppearanceRow(app).label)")
+        XCTAssertTrue(app.buttons["settings.appearance"].label.contains("Light"), "Plain's own colors stay as chosen")
         app.buttons["Done"].tap()
-        // Plain light: the same three states on the page.
-        chooseAppearance(app, "Light")
-        pick(app, "dark")
-        XCTAssertTrue(waitForValue(control(app), "Dark, all sites"))
-        Thread.sleep(forTimeInterval: 0.8)
-        shot("dp-9-app-light-page-dark")
-        pick(app, "light")
-        XCTAssertTrue(waitForValue(control(app), "Light, this site"))
-        Thread.sleep(forTimeInterval: 0.8)
-        shot("dp-10-app-light-page-light")
+
+        // A site that looks wrong: Off for it alone, the default stays.
         pick(app, "off")
         XCTAssertTrue(waitForValue(control(app), "Off, this site"))
-        Thread.sleep(forTimeInterval: 0.8)
-        shot("dp-11-app-light-page-off")
+        go(app, to: otherSite("/dark-only-site"), heading: "Dark Only")
+        XCTAssertTrue(waitForValue(control(app), "Light, all sites"), "the default applies to a new site")
+        XCTAssertFalse(suggestion(app).waitForExistence(timeout: 4), "answered: never again")
+        // Dark for this site: Plain stays light, the site shows as it was made.
+        pick(app, "dark")
+        XCTAssertTrue(waitForValue(control(app), "Dark, this site"))
+    }
+
+    /// Light from Site Settings on a dark site, with nothing suggested first on a page that is
+    /// dark for what it shows (a player), and the three choices in the menu worded as themes.
+    func testLightOnADarkSiteFromSiteSettings() throws {
+        let app = try launch()
+        chooseAppearance(app, "Light")
+        go(app, to: server.address("/dark-player-site"), heading: "Dark Player")
+        XCTAssertFalse(suggestion(app).waitForExistence(timeout: 6), "dark for what it shows: nothing to suggest")
+        XCTAssertFalse(control(app).exists)
+        go(app, to: otherSite("/dark-only-site"), heading: "Dark Only")
+        pickFromSiteSettings(app, "light")
+        XCTAssertTrue(waitForValue(control(app), "Light, all sites"), "the first pick is the default")
+        control(app).tap()
+        for (item, line) in [("dark", "Light sites turn dark"), ("light", "Dark sites turn light"), ("off", "As the site made it")] {
+            let button = app.buttons["pageAppearance.\(item)"]
+            XCTAssertTrue(button.waitForExistence(timeout: 3), "\(item) is in the menu")
+            XCTAssertTrue(button.isEnabled, "\(item) is offered on a site made only in dark")
+            XCTAssertTrue(button.label.contains(line), "\(item) says what it does: \(button.label)")
+        }
+        Thread.sleep(forTimeInterval: 0.6)
+        shot("pt-light-menu")
+        app.buttons["pageAppearance.light"].tap()
+        XCTAssertTrue(waitForValue(control(app), "Light, all sites"))
+    }
+
+    /// Screenshots for review, before and after, in a light and a dark app: a dark-only site as
+    /// made and lightened, a light-only site as made and darkened, the Light suggestion, the menu
+    /// and Settings. Runs on request (`TEST_RUNNER_PLAIN_CAPTURE=1`).
+    func testCapturePageThemes() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = try launch()
+        chooseAppearance(app, "Light")
+        go(app, to: server.address("/dark-only-site"), heading: "Dark Only")
+        XCTAssertTrue(suggestion(app).waitForExistence(timeout: suggestionWait))
+        Thread.sleep(forTimeInterval: 0.6)
+        shot("pt-app-light-0-suggestion")
+        app.buttons["darkPagesSuggestion.noThanks"].tap()
+        // A default of Off chosen by hand, so each pick below is for its site only.
+        for choice in ["Dark", "Off"] {
+            openSettings(app)
+            XCTAssertTrue(pageAppearanceRow(app).waitForExistence(timeout: 3))
+            pageAppearanceRow(app).tap()
+            XCTAssertTrue(app.buttons[choice].waitForExistence(timeout: 2))
+            app.buttons[choice].tap()
+            app.buttons["Done"].tap()
+        }
+        for (appearance, tag) in [("Light", "app-light"), ("Dark", "app-dark")] {
+            if appearance == "Dark" { chooseAppearance(app, "Dark") }
+            let pages = [(server.address("/dark-only-site"), "Dark Only", "dark-site"), (otherSite("/light-site"), "Light Only", "light-site")]
+            for (address, heading, site) in pages {
+                go(app, to: address, heading: heading)
+                // Off (the default): the site's own choice from the round before goes.
+                if control(app).waitForExistence(timeout: 2) {
+                    pick(app, "off")
+                    XCTAssertTrue(control(app).waitForNonExistence(timeout: 5), "Off is the default: nothing to show")
+                }
+                Thread.sleep(forTimeInterval: 1.0)
+                shot("pt-\(tag)-\(site)-1-off")
+                pickFromSiteSettings(app, "light")
+                XCTAssertTrue(waitForValue(control(app), "Light, this site"))
+                Thread.sleep(forTimeInterval: 1.0)
+                shot("pt-\(tag)-\(site)-2-light")
+                pick(app, "dark")
+                XCTAssertTrue(waitForValue(control(app), "Dark, this site"))
+                Thread.sleep(forTimeInterval: 1.0)
+                shot("pt-\(tag)-\(site)-3-dark")
+            }
+            control(app).tap()
+            Thread.sleep(forTimeInterval: 0.8)
+            shot("pt-\(tag)-4-menu")
+            app.buttons["pageAppearance.dark"].tap()
+            Thread.sleep(forTimeInterval: 0.6)
+            openSettings(app)
+            XCTAssertTrue(pageAppearanceRow(app).waitForExistence(timeout: 3))
+            Thread.sleep(forTimeInterval: 0.8)
+            shot("pt-\(tag)-5-settings")
+            app.buttons["Done"].tap()
+        }
     }
 
     /// Every screen (the Duo has two, and the one that is off is black); the matrix keeps the one

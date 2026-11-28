@@ -5,17 +5,18 @@ import PerfSignposts
 import UIKit
 import WebEngine
 
-// Dark Pages in the shell (docs/research/dark-pages-optin.md): the switch from Settings reaching
-// the engine, the indicator's tap, the crossfade between a page's light and dark rendering, and
-// the one suggestion by the address bar. The rules are BrowserCore's (`PageAppearanceChoices`,
-// `DarkPagesSuggestion`, `ControlRules.pageAppearanceIndicator`); the engine darkens.
+// Page appearance in the shell (docs/research/dark-pages-optin.md): the default from Settings
+// reaching the engine, the control's menu, the crossfade between a page's light and dark
+// rendering, and the one suggestion by the address bar. The rules are BrowserCore's
+// (`PageAppearanceChoices`, `DarkPagesSuggestion`, `ControlRules.pageAppearanceIndicator`); the
+// engine converts, either way.
 
 /// The suggestion card, its pending moment, and the crossfades running.
 final class DarkPagesUIState {
     var suggestion: DarkPagesSuggestionView?
     var placement: [NSLayoutConstraint] = []
     /// The suggestion's moment, waiting `FixedChoices.darkPagesSuggestionDelay` after its page
-    /// said it could use Dark Pages.
+    /// said it could be converted.
     var pending: Task<Void, Never>?
     /// The snapshot over each pane's page while it crossfades, by container.
     var fades: [ObjectIdentifier: UIView] = [:]
@@ -84,14 +85,13 @@ extension BrowserViewController {
         let isOwn = choices.hasOwnChoice(site)
         let picks = PageAppearance.allCases.sorted { $0.menuOrder < $1.menuOrder }.map { appearance -> UIAction in
             let action = UIAction(
-                title: AddressPill.title(appearance), subtitle: appearance.menuSubtitle(lightless: tab.isLightless),
+                title: AddressPill.title(appearance), subtitle: appearance.menuSubtitle,
                 image: UIImage(systemName: appearance.symbol), state: appearance == current ? .on : .off
             ) { [weak self, weak tab] _ in
                 guard let self, let tab else { return }
                 self.choosePageAppearance(appearance, for: tab, source: source)
             }
             action.accessibilityIdentifier = "pageAppearance.\(appearance.rawValue)"
-            if appearance == .light, tab.isLightless { action.attributes = .disabled }
             return action
         }
         var children: [UIMenuElement] = [UIMenu(options: .displayInline, children: picks)]
@@ -277,8 +277,8 @@ extension BrowserViewController {
 
     // MARK: The suggestion
 
-    /// The tab's Dark Pages state or document changed: a suggestion for an earlier page goes, and
-    /// a page that could use it gets its moment.
+    /// The tab's page appearance state or document changed: a suggestion for an earlier page
+    /// goes, and a page that could be converted gets its moment.
     func darkPagesPageChanged(from old: TabSnapshot?, to new: TabSnapshot) {
         // A reload or any new load counts as another page from its start.
         let samePage = old != nil && old?.url == new.url && old?.darkPagesDocument == new.darkPagesDocument
@@ -322,22 +322,25 @@ extension BrowserViewController {
         guard store.state.shouldShow(onSite: site, session: store.session, at: moment) else { return }
         // Counted the moment it shows: unanswered is ignored, however it goes.
         store.state = store.state.shown(onSite: site, session: store.session)
+        // Dark on a light page in dark colors, Light on a dark page in light colors.
+        let theme = tab.pageTheme
         let card = darkPagesSuggestionView()
+        card.theme = theme
         placeDarkPagesSuggestion(card)
         card.onFinish = { [weak self, weak tab] outcome in
             guard let self else { return }
             switch outcome {
             case .turnOn:
                 store.answer(true)
-                Signposts.signposter.emitEvent(Signposts.darkPagesSwitch, "on")
+                Signposts.signposter.emitEvent(Signposts.darkPagesSwitch, "\(theme.rawValue, privacy: .public)")
                 Haptic.selection.play(in: view)
                 guard let tab else {
-                    Task { await self.sheets.setDefaultPageAppearance(.dark) }
+                    Task { await self.sheets.setDefaultPageAppearance(theme) }
                     return
                 }
                 self.crossfadeDarkPages(for: tab) { [weak self] in
                     guard let self else { return false }
-                    await self.sheets.setDefaultPageAppearance(.dark)
+                    await self.sheets.setDefaultPageAppearance(theme)
                     return await self.session.pool.darkPagesChoicesDidChange()
                 }
             case .noThanks:
@@ -443,12 +446,13 @@ extension PageAppearance {
         }
     }
 
-    /// The line under it in the menu.
-    func menuSubtitle(lightless: Bool) -> String? {
+    /// The line under it in the menu: what the choice does to a site, in the same shape for all
+    /// three, so they read as three themes for the page.
+    var menuSubtitle: String {
         switch self {
+        case .dark: String(localized: "Light sites turn dark")
+        case .light: String(localized: "Dark sites turn light")
         case .off: String(localized: "As the site made it")
-        case .light: lightless ? String(localized: "This site is made only in dark") : nil
-        case .dark: nil
         }
     }
 }

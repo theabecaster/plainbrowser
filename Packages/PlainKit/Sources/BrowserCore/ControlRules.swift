@@ -66,16 +66,16 @@ public enum PageAppearanceIndicator: Sendable, Equatable {
     case hidden
 }
 
-/// What Dark Pages is doing on the page on screen, in the app's dark colors (in light colors it
-/// is always `.none`). docs/research/dark-pages-optin.md, the state table.
+/// What page appearance is doing on the page on screen, toward the colors it shows in (dark in
+/// dark colors, light in light). docs/research/dark-pages-optin.md, the state table.
 public enum DarkPagesPage: Sendable, Equatable {
-    /// Light colors, a page with its own dark design, or not checked yet.
+    /// A page that already shows that way by its own design, or not checked yet.
     case none
-    /// The page could use it, the switch is off and the site has no choice of its own.
+    /// The page could be converted, and nothing is chosen (Off by default).
     case available
-    /// Plain darkens the page.
-    case darkened
-    /// The page could use it, and the user turned it off for this site.
+    /// Plain converts the page (darkens a light one, lightens a dark one).
+    case converted
+    /// The page could be converted, and the user chose Off for this site.
     case off
 }
 
@@ -133,14 +133,12 @@ public struct ChromeState: Sendable, Equatable {
     public var isWebPage = false
     public var isReaderAvailable = false
     public var isPDF = false
-    /// What Dark Pages is doing on the page (only ever anything while the page is dark).
+    /// What page appearance is doing on the page.
     public var darkPages = DarkPagesPage.none
     /// The page appearance the page's site gets (its own choice, else the default), and whether
     /// it is the site's own (`PageAppearanceChoices`).
     public var pageAppearance = PageAppearance.off
     public var pageAppearanceIsOwn = false
-    /// The site has no light design (made only in dark): Light can't apply to it.
-    public var isLightless = false
     /// The page's language is known, can be translated on the device, and is not one the user
     /// reads (their preferred languages).
     public var isForeignLanguage = false
@@ -362,8 +360,8 @@ public struct ControlRules: Sendable, Equatable {
         isPageShowing && state.isWebPage && !state.isReaderOpen
     }
 
-    /// The control in the resting pill, while Plain changes how the page looks: Dark (forced dark,
-    /// or darkened), Light (forced light, on a site that has a light design), or Off when the user
+    /// The control in the resting pill, while Plain chooses how the page looks: Dark (the site's
+    /// dark design, or darkened), Light (its light design, or lightened), or Off when the user
     /// chose it for this site against a default (so the way back is where it was left). Absent
     /// when nothing is applied (the page as the site made it, by default), while editing (the
     /// field takes the pill), under the reader and on error pages.
@@ -371,7 +369,7 @@ public struct ControlRules: Sendable, Equatable {
         guard isPageShowing, state.isWebPage, !state.isReaderOpen, !state.isEditing else { return .hidden }
         switch state.pageAppearance {
         case .dark: return .shown(.dark)
-        case .light: return state.isLightless ? .hidden : .shown(.light)
+        case .light: return .shown(.light)
         case .off: return state.pageAppearanceIsOwn ? .shown(.off) : .hidden
         }
     }

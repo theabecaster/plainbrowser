@@ -737,11 +737,9 @@ struct TabSnapshot: Equatable {
     var canTranslate: Bool
     /// Translated text is on screen (the pill's "Translated —").
     var isTranslated: Bool
-    /// What Dark Pages does on the page, and the document that said so, and whether the site has
-    /// no light design.
+    /// What page appearance does on the page, and the document that said so.
     var darkPages: DarkPagesState
     var darkPagesDocument: String?
-    var isLightless: Bool
 
     init(_ tab: Tab) {
         url = tab.url
@@ -757,7 +755,6 @@ struct TabSnapshot: Equatable {
         isTranslated = tab.translation == .translated
         darkPages = tab.darkPages
         darkPagesDocument = tab.darkPagesDocument
-        isLightless = tab.isLightless
     }
 
     /// The load failed and nothing newer is loading.

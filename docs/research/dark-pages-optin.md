@@ -447,6 +447,13 @@ paths). Captures read on the iPhone 17, 13 mini and Duo outer, all three states 
 themes. Codex: compile pass clean; code review 5 blocking, fixed; design review 2 blocking (the
 Appearance footers, fixed; the status bar strip, kept and recorded in decisions.md).
 
+Both ways (2026-11-28, later): the owner asked for Light to lighten dark-only sites, so Page
+Appearance is a theme switcher, not a dark mode. The engine reports which way a page could be
+converted (`Tab.pageTheme`) instead of `lightless`; `.available` in light colors offers Light with
+the same card. The states in this document read "darkened" for both directions (`.converted` in
+code). Decision: docs/decisions.md, "Page appearance works both ways"; facts and numbers:
+docs/research/notes.md, "Page appearance, both ways".
+
 Inner screen (2026-11-28): the card did not show on the Duo's inner screen. Logged there, the
 moment's checks never ran: the light check judged `/light-site` native, because its full-width
 picture covered 3 of the 5 points at 951 pt and pictures counted as not light. Pictures now leave

@@ -72,14 +72,12 @@ extension BrowserViewController {
             state.isUnreadLanguage = !PageLanguage.isRead(language.maximalIdentifier, preferred: Locale.preferredLanguages)
         }
         state.isTranslated = tab.translation != .original
-        // Only while the page is dark: the page reports `.inactive` otherwise.
         state.darkPages = tab.darkPages.page
         if let site = tab.siteKey {
             let choices = tab.pageAppearanceChoices
             state.pageAppearance = choices.appearance(for: site)
             state.pageAppearanceIsOwn = choices.hasOwnChoice(site)
         }
-        state.isLightless = tab.isLightless
         if let page = session.pool.webView(for: tab) {
             state.isReaderAvailable = session.reader.isAvailable(in: page) == true
         }

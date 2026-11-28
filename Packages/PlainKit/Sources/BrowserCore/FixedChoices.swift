@@ -191,10 +191,11 @@ public enum FixedChoices {
     // MARK: Dark pages (docs/research/dark-mode.md)
 
     /// Page appearance starts unchosen, which shows every site as it was made (owner, 2026-11-27;
-    /// docs/decisions.md, "Page appearance"). Every darkening engine, Safari's included, gets some
-    /// pages wrong, and a user who chose Dark forgives a broken page and knows where the control
-    /// is. The first light page in dark colors suggests Dark once (`DarkPagesSuggestion`); the
-    /// first pick from the page's control becomes the default (`PageAppearanceChoices.choose`).
+    /// docs/decisions.md, "Page appearance"). Every converting engine, Safari's included, gets some
+    /// pages wrong, and a user who chose Dark or Light forgives a broken page and knows where the
+    /// control is. The first page that could use it suggests it once (`DarkPagesSuggestion`: Dark
+    /// on a light page in dark colors, Light on a dark page in light colors); the first pick from
+    /// the page's control becomes the default (`PageAppearanceChoices.choose`).
     public static let defaultPageAppearance: PageAppearance? = nil
     /// The light check on a page dark pages doesn't apply to waits this long after the page's
     /// load event (ms), so it never competes with the page's own first work.
@@ -304,6 +305,47 @@ public enum FixedChoices {
     /// scroll or touch, checked at most this many milliseconds apart (and once more after a
     /// burst): a few microseconds of work twice a second at most, back before a line is read.
     public static let darkPagesSheetCheckInterval = 500
+
+    // MARK: Page appearance, toward light (docs/research/notes.md, "Page appearance, both ways")
+
+    /// Light lightens a page made only in dark with the same engine, mirrored. A page counts as
+    /// dark, and is lightened, when its background's relative luminance is under this: about
+    /// #505050. Mid greys and colored backgrounds (a red or a blue brand page) are a design, not
+    /// a dark theme, and stay; the gap up to `darkPagesLightBackground` is neither light nor dark.
+    public static let lightPagesDarkBackground = 0.08
+    /// Backgrounds darker than `lightPagesBackgroundThreshold` (OKLab L) turn light, black landing
+    /// on `lightPagesBackgroundLightness`: about #F6F6F6, a step off white as Dark's #181818 is a
+    /// step off black, so white cards and inputs still read on it. 0.5 keeps mid-tone brand
+    /// colors (as Dark's 0.62 does from the other side) and catches every dark surface.
+    public static let lightPagesBackgroundLightness = 0.972
+    public static let lightPagesBackgroundThreshold = 0.5
+    /// Dark designs spread their surfaces from black to a third grey (#000 page, #121212, #1e1e1e
+    /// cards, #2d2d2d raised), where light designs keep theirs within a few percent of white. The
+    /// background and border curves ease by this power, so all of those land between the page's
+    /// light and a pale grey (0.97, 0.96, 0.95, 0.91), in order; a straight line would leave a
+    /// #1e1e1e card at mid grey.
+    public static let lightPagesCurvePower = 4.0
+    /// Text lighter than `lightPagesTextThreshold` turns dark, white landing on
+    /// `lightPagesTextLightness`: about #1B1B1B, Dark Reader's light-scheme text, short of pure
+    /// black. Greys keep their order: body text near black, secondary grey a softer dark grey.
+    public static let lightPagesTextLightness = 0.22
+    public static let lightPagesTextThreshold = 0.5
+    /// Borders and rules: dark ones turn into a grey that still shows on the light page (black
+    /// becomes 0.88, a typical #30363d hairline 0.85); light ones stay.
+    public static let lightPagesBorderLightness = 0.88
+    public static let lightPagesBorderThreshold = 0.6
+    /// A dark background this see-through or more is a scrim over a picture or the dimmer behind
+    /// a dialog, not a surface: it stays dark, as does every shadow. Lightened, a scrim would
+    /// wash out the photo and the white caption on it.
+    public static let lightPagesScrimAlpha = 0.75
+    /// A page is dark for what it shows, not by design, and is left as made, when one video,
+    /// canvas, embedded object or code editor covers this share of the screen (a player, a map, a
+    /// game, a WebGL app, an editor with its own theme), or pictures, video and canvases together
+    /// cover `lightPagesPicturesShare` of it (a photo viewer, a gallery). The first
+    /// `lightPagesContentRead` such elements are measured (layout reads only).
+    public static let lightPagesContentShare = 1.0 / 3.0
+    public static let lightPagesPicturesShare = 0.5
+    public static let lightPagesContentRead = 300
 
     // MARK: Translate Page (docs/research/translate.md)
 

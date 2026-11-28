@@ -876,6 +876,70 @@ Research and sources: docs/research/dark-mode.md.
   off, and a user script cannot ask the app synchronously. The pool builds the script with the
   list and swaps it in every controller when the list changes (rare), keeping the other scripts.
 
+## Page appearance works both ways: Light lightens dark-only sites (2026-11-28)
+
+Owner: "the 'dark mode' feature for turning light apps dark shouldn't be dark mode only, it should
+also turn dark apps to light if the selected setting is light. It's just a theme switcher that acts
+appropriately; the goal is to make the user's experience comfortable, regardless of preference.
+This doesn't affect our actual app theme settings state at all." This replaces "Light on a
+dark-only site: not offered" in the section below; the rest of that section stands. Facts and
+sources: docs/research/notes.md, "Page appearance, both ways".
+
+- **Three page themes.** **Dark:** every page dark (the site's dark design, else Plain darkens it).
+  **Light:** every page light (the site's light design, else Plain lightens it). **Off:** exactly
+  as the site made it, nothing converted either way. Plain's own Appearance (System, Light, Dark)
+  is a separate row and is never read or written by any of this.
+- **One engine, mirrored, not a filter.** Lightening reuses the per-color engine that darkens
+  (style-sheet twins plus an element pass, docs/research/dark-mode.md §9) with the direction as
+  one value (`toLight`), set by the colors the page is shown in. No browser engine lightens
+  (Safari's Adaptive Dark Mode and Chromium's Auto Dark go to dark only) and Dark Reader's Light
+  scheme only compresses lightness, so a dark page stays dark; there was nothing to copy, and the
+  mirror of the engine Plain already ships was the cheapest correct thing. Not taken:
+  - `filter: invert(1) hue-rotate(180deg)` on the root with pictures inverted back: measured for
+    darkening on 2026-11-26 and dropped (a second compositing pass over the whole page, washed
+    colors, every picture, video, canvas and emoji has to be found and inverted back, and a
+    lazy-loaded one flashes inverted first). The same holds toward light.
+  - a second, separate "lightener": two engines to keep right; the walk, the twins, the budgets
+    and the watch for added content are the same work.
+  - `color-scheme: light` alone: it only changes the browser's own colors (canvas, form controls);
+    a site that paints its own dark background stays dark.
+- **What changes toward light** (`FixedChoices.lightPages…`): backgrounds darker than OKLab L 0.5
+  turn light, black landing on about #F6F6F6 (a step off white, as Dark's #181818 is a step off
+  black), eased so the usual dark surfaces (#000 to #2d2d2d) land between 0.97 and 0.91 in their
+  order; text lighter than 0.5 turns dark (white lands near #1B1B1B); dark borders become a light
+  grey. Hue and as much chroma as fits are kept, and text keeps 4.5:1.
+- **What stays as made, always:** pictures, video, canvases, other origins' frames, CSS
+  background pictures, emoji and colored logos (no filter is ever put on them); shadows; a
+  see-through dark layer (a scrim on a photo, the dimmer behind a dialog; under 0.75 alpha); a
+  surface the site made mid-toned or light, with the text on it (a blue button's white label, a
+  light card). Only a white wordmark on a transparent ground that would vanish is inverted, as a
+  black one is toward dark (Safari's histogram rule, mirrored).
+- **Symmetric detection.** Toward dark, as before: a light root background and no dark design
+  (`color-scheme`, `prefers-color-scheme: dark` rules). Toward light, the page is shown in light
+  colors, so a site with a light design is already showing it; a page still dark there was made
+  only in dark. It is lightened when its root background's luminance is under 0.08 (or it has
+  none and declares a dark scheme alone), unless it says `only dark`, or it is **dark for what it
+  shows**: one video, canvas, embed or code editor covers a third of the screen (a player, a map,
+  a game, a WebGL app, an editor's own theme), or pictures cover half of it (a photo viewer, a
+  gallery). Those stay as made; converting the frame around the content gains nothing and the
+  dark is part of it. Looked at on the first frame, at DOMContentLoaded and at load, and again
+  when a single-page app changes its address.
+- **The dark check** (Off, light colors) mirrors the light check: the root must be dark, at least
+  three of five sampled points dark (pictures leave the vote, mid greys and colors are neither),
+  and the page not dark for what it shows. It reads nothing but styles and layout, after load, in
+  4 ms slices, and puts nothing of Plain's on the page.
+- **One suggestion, two wordings.** Plain in dark colors over a light-only page offers Dark; Plain
+  in light colors over a dark-only page offers Light, the same card: "Page Appearance" / "Show
+  every website light, even ones made only in dark?" / No Thanks, Use Light (Use Dark the other
+  way). One answer covers both: it is about Page Appearance, and help that was declined does not
+  come back in other words. The accepted theme becomes the default, as before.
+- **The menu reads as three themes:** Dark "Light sites turn dark", Light "Dark sites turn light",
+  Off "As the site made it". Light is offered on every site (the "made only in dark" line and the
+  disabled state are gone). Settings' footer says the same, and that it is apart from Plain's own
+  colors. The glyphs stay (moon, sun, slashed circle): they already name a theme each.
+- **Cost:** see docs/research/notes.md for the numbers; the light direction costs what the dark
+  one does (the same passes), and a page shown as made pays one sliced check after load.
+
 ## Page appearance: Dark, Light or Off for websites, learned from the first pick (2026-11-28)
 
 Owner: "Plain's theme follows the setting Light, Dark or System. The new toggle should toggle
@@ -892,11 +956,9 @@ below; its engine, suggestion and per-site memory stay.
 - **The three states.** **Dark:** the site's own dark design where it has one, Plain's darkening
   where it doesn't. **Light:** the site's own light design. **Off:** the site as it was made (a
   site with both designs follows Plain's colors, as every browser does by default).
-- **Light on a dark-only site: not offered.** Lightening a design made in dark is not the mirror of
-  darkening: dark designs carry light text on dark pictures and glows that only work on dark, and
-  no engine (Safari's, Chrome's, Dark Reader's) does it. Plain doesn't pretend: where a site has no
-  light design (a `color-scheme` of dark alone, or a dark page in light colors) Light shows
-  disabled in the menu, with "This site is made only in dark", and never in the pill.
+- **Light on a dark-only site: not offered.** *Superseded the same day by the section above:
+  Light lightens it.* (Was: lightening a design made in dark is not the mirror of darkening, and
+  no engine does it, so Light showed disabled with "This site is made only in dark".)
 - **The default is learned, then deliberate** (`PageAppearanceChoices.choose`):
   1. Nothing chosen: every site as made (`FixedChoices.defaultPageAppearance` is nil).
   2. The **first pick** from the page's control (or Site Settings) becomes the default for every
@@ -924,12 +986,13 @@ below; its engine, suggestion and per-site memory stay.
   Light, in the accent; a slashed circle (`circle.slash`) for Off, in the ink. Three shapes, so a
   state never depends on a tint, and the same glyphs in the menu. (The half circle, which reads as
   "dark mode on or off", is gone: it changed meaning by color.)
-- **The suggestion** stays one-time, in dark colors, on a light page, before any default exists:
-  "Dark Pages" / "Show every website dark, even ones made only in light?" / No Thanks, Turn On.
-  Turn On makes Dark the default.
+- **The suggestion** stays one-time, before any default exists: "Page Appearance" / "Show every
+  website dark, even ones made only in light?" / No Thanks, Use Dark, on a light page in dark
+  colors (and its mirror for Light, section above). Use Dark makes Dark the default.
 - **Settings:** the Dark Pages switch becomes **Page Appearance** (Off, Dark, Light), the default,
-  under Appearance, footer "How websites look by default; a site can have its own from the
-  address bar. Off shows each site as it was made." Appearance's footers now speak of Plain's own
+  under Appearance, footer "How websites look, apart from Plain's own colors. Dark shows every
+  website dark and Light shows every website light, even ones made only the other way. Off shows
+  each as it was made. A site can have its own from the address bar." Appearance's footers now speak of Plain's own
   colors only ("Plain's own colors stay dark"), so the two rows never claim each other's job. It
   stays because the default needs a place that isn't a page, and it replaces the switch rather
   than adding a row.

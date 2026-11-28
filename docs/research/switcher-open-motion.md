@@ -60,7 +60,12 @@ fades with the title row, which is hidden while the cards are zoomed).
 
 - **One stacking order, from the first frame to the last.** The moving page rides in the gallery's
   scroll view, with a `zPosition` just above its own card (`transitionStandInZ`). Its frame there is
-  its frame on screen undone by the stack's zoom, so over its card it moves exactly with the card.
+  its card's rectangle for the whole run, so it moves on the stack's one spring, exactly over its
+  card. Zoomed to the page's width, the card is the page less the strip its thumbnail leaves out;
+  that strip (at the page's bottom edge, under the fading bar) is the live page under the gallery,
+  the same pixels. A first version animated the page's height in the zoomed stack's units instead:
+  its edge then moved as the product of two springs and came to rest about two 120 Hz frames later
+  (`gallery.show` and `gallery.openTab` 16 to 18 ms slower on the simulator).
 - **Later cards stand aside.** At full size no card may cover the page, so the cards later than the
   page's card are pushed right (`transitionPush`) until they clear the page's right edge by a third
   of a card. The push springs with the zoom: on open they slide in over the shrinking page and come

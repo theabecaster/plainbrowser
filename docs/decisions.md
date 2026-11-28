@@ -3920,3 +3920,25 @@ thread, against a keystroke budget of 8.3 ms end to end). Measurements: docs/res
   them); a materialized table of every address prefix (tens of rows per page). Stale keystrokes
   were already cancelled: `queryChanged` cancels the previous task and GRDB interrupts its read
   (`SearchIndexTests.aStaleKeystrokesReadIsCancelled`).
+## Switcher open and close keep one stacking order (2026-11-28)
+
+- **Chosen:** in the cascade, the cards later than the page's (on top of it at rest) are held above
+  the moving page for the run, in a clip view over it, and go back among the others at the end, at
+  the same place on screen each time. They wait beside the full-size page and slide to where they
+  rest on the zoom's spring (on close, the other way). The page itself moves exactly as before. Why:
+  the owner saw cards "jump on top of the previous one" and flicker; frames showed the next card
+  drawn under the moving page and jumping over it on the landing frame, and the reverse on the first
+  frame of a close (docs/research/switcher-open-motion.md).
+- **Kept:** the page's motion and its settle measurement, the zoom (the stack scaled about the
+  card, one spring), Reduce Motion's crossfade over everything, the grid (its cards never overlap,
+  so nothing is held), no haptic on open.
+- **The card stays under the page** (preview, shadow, edge): nothing appears on the landing frame.
+- **Rejected:** the page riding inside the zoomed scroll view, sorted by `zPosition` above its
+  card. The order was right, but its frame, read through the stack's zoom, crossed the settle
+  rule's half point one or two 120 Hz ticks later than the old page's on the same spring
+  (`gallery.show` about 16 ms more on the simulator). Also rejected: a crossfade at the landing (it
+  hides the swap instead of removing it, and a SwiftUI-animation spring interpolates alpha over the
+  whole run, not its end).
+- **Cost:** a center and a scale for the one or two held cards per run step, and moving them
+  between views twice per run; no layout pass. The stand-aside clearance is
+  `FixedChoices.switcherStandAsideClearance`.

@@ -209,6 +209,27 @@ final class TabCardView: UIView {
         }
     }
 
+    /// The preview's shadow, for transitions: the page zooming onto this card takes it on as it
+    /// lands, so it never appears in one frame.
+    func setShadowFade(_ fade: CGFloat) {
+        let alpha = thumbnailContainer.alpha == 0 ? 0 : fade
+        if shadowView.alpha != alpha { shadowView.alpha = alpha }
+    }
+
+    /// A transition ended: its fades on this card (title row, close button, shadow) stop where they
+    /// show; the values set after are final.
+    func stopTransitionFades() {
+        header.stopSpringsWhereShown()
+        closeButton.stopSpringsWhereShown()
+        shadowView.stopSpringsWhereShown()
+    }
+
+    /// A transition ended: the shadow at rest, its fade stopped.
+    func endShadowFade() {
+        shadowView.layer.removeAllAnimations()
+        shadowView.alpha = thumbnailContainer.alpha
+    }
+
     /// The whole title row's visibility, for transitions (see `TabGalleryViewController.headerFade`).
     func setHeaderFade(_ fade: CGFloat) {
         if header.alpha != fade { header.alpha = fade }
@@ -388,6 +409,8 @@ final class TabCardView: UIView {
         body.transform = .identity
         body.alpha = 1
         alpha = 1
+        shadowView.layer.removeAllAnimations()
+        shadowView.alpha = thumbnailContainer.alpha
         isLeaving = false
         isUserInteractionEnabled = true
         onOpen = nil

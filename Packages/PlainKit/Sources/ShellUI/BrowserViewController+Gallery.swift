@@ -338,6 +338,15 @@ extension BrowserViewController: GalleryHost {
             let y = thumbnail != nil ? top : 0
             imageView.frame = CGRect(x: 0, y: y, width: size.width, height: size.width * image.size.height / image.size.width)
             view.addSubview(imageView)
+            // The strip the thumbnail leaves out (under the status bar or a floating bar) takes the
+            // picture's top row, stretched: the page's own color there, as the live page shows it,
+            // not a paper band that cuts to the page as it lands (docs/research/switcher-open-motion.md).
+            if y > 0, let cg = image.cgImage, let row = cg.cropping(to: CGRect(x: 0, y: 0, width: cg.width, height: 1)) {
+                let strip = UIImageView(image: UIImage(cgImage: row))
+                strip.contentMode = .scaleToFill
+                strip.frame = CGRect(x: 0, y: 0, width: size.width, height: y)
+                view.addSubview(strip)
+            }
         }
         return view
     }

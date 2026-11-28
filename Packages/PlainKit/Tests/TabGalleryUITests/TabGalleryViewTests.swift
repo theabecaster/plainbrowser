@@ -131,7 +131,24 @@ final class TabGalleryViewTests: XCTestCase {
         XCTAssertEqual(transition.destination, .gallery)
         let card = gallery.cards[id]
         XCTAssertNotNil(card, "the card was brought into focus")
-        XCTAssertEqual(card?.thumbnailContainer.alpha, 0)
+        // The card stays under the moving page; the later card (on top of it at rest) is held
+        // above the page for the run, waiting past the full-size page's right edge.
+        XCTAssertEqual(card?.thumbnailContainer.alpha, 1)
+        let standIn = page.superview!
+        XCTAssertTrue(standIn.superview === gallery.view)
+        let later = gallery.cards[data.tabs[7].id]!
+        let heldIn = later.superview!
+        XCTAssertFalse(heldIn === gallery.scrollView)
+        XCTAssertGreaterThan(gallery.view.subviews.firstIndex(of: heldIn)!, gallery.view.subviews.firstIndex(of: standIn)!)
+        XCTAssertGreaterThanOrEqual(later.convert(later.bounds, to: gallery.view).minX, gallery.view.bounds.maxX)
+        // On screen the page is exactly where the live page was.
+        let shown = standIn.convert(standIn.bounds, to: gallery.view)
+        XCTAssertEqual(shown.minX, 0, accuracy: 0.5)
+        XCTAssertEqual(shown.minY, 0, accuracy: 0.5)
+        XCTAssertEqual(shown.width, gallery.view.bounds.width, accuracy: 0.5)
+        XCTAssertEqual(shown.height, gallery.view.bounds.height, accuracy: 0.5)
+        // The cards hold still under the page: no scroll while it runs.
+        XCTAssertFalse(gallery.scrollView.isScrollEnabled)
         // At the page end the gallery is zoomed so that the card covers the page.
         let zoomed = gallery.thumbnailFrame(for: id, in: gallery.view)!
         XCTAssertEqual(zoomed.width, gallery.view.bounds.width, accuracy: 1)
@@ -147,6 +164,77 @@ final class TabGalleryViewTests: XCTestCase {
         let rest = gallery.thumbnailFrame(for: id, in: gallery.view)!
         XCTAssertEqual(rest.midX, gallery.metrics.focusPoint.x, accuracy: 1)
         XCTAssertNil(page.superview?.superview, "the moving snapshot is gone")
+        XCTAssertTrue(gallery.scrollView.isScrollEnabled)
+        // Every later card is back among the others, at its resting place.
+        XCTAssertTrue(gallery.cards[data.tabs[7].id]!.superview === gallery.scrollView)
+        XCTAssertEqual(
+            gallery.cards[data.tabs[7].id]!.center.x - gallery.scrollView.contentOffset.x,
+            gallery.metrics.placement(slot: 7, offset: gallery.scrollView.contentOffset.x).center.x, accuracy: 0.5
+        )
+    }
+
+    /// The later cards held above a running page sit in stacking order (the clip's ordinary hit
+    /// testing then finds the card on top), and one whose tab leaves mid-run goes back to the
+    /// gallery at once: the transition no longer moves it, and the pool never hands it to
+    /// another tab while it is held.
+    func testHeldCardsKeepStackingOrderAndALeavingOneGoesBack() async throws {
+        let data = TabGalleryDemoData(count: 10, selectedIndex: 5)
+        let gallery = show(data)
+        let id = data.tabs[5].id
+        let transition = TabGalleryTransition(
+            tabID: id, gallery: gallery, container: gallery.view, snapshot: UIView(frame: gallery.view.bounds),
+            pageFrame: gallery.view.bounds, from: .page
+        ) { _ in }
+        let held = (6..<10).compactMap { gallery.cards[data.tabs[$0].id] }
+        XCTAssertFalse(held.isEmpty, "the card after the page's is on screen")
+        let clip = held[0].superview!
+        XCTAssertFalse(clip === gallery.scrollView)
+        let indices = held.map { clip.subviews.firstIndex(of: $0)! }
+        XCTAssertEqual(indices, indices.sorted(), "later tabs lie later in the clip, on top")
+
+        let leaving = held[0]
+        // Mid-run: the held card is on the zoom's spring when its tab closes.
+        transition.run()
+        try await Task.sleep(for: .milliseconds(100))
+        gallery.closeTab(data.tabs[6].id)
+        XCTAssertTrue(leaving.superview === gallery.scrollView, "a leaving card is back in the gallery")
+        let center = leaving.center
+        transition.update(progress: 0.5)
+        XCTAssertEqual(leaving.center, center, "the transition no longer moves it")
+        try await Task.sleep(for: .milliseconds(80))
+        let shown = leaving.layer.presentation()?.position ?? leaving.layer.position
+        XCTAssertEqual(shown.x, leaving.layer.position.x, accuracy: 0.5, "the run's spring stopped on it")
+        transition.cancel()
+        XCTAssertNil(clip.superview, "the clip is gone")
+        for card in gallery.cards.values { XCTAssertTrue(card.superview === gallery.scrollView) }
+        XCTAssertTrue(gallery.scrollView.isScrollEnabled)
+    }
+
+    /// A run cut short mid-flight leaves nothing moving: UIKit's SwiftUI-driven springs survive
+    /// `removeAllAnimations()`, so the end values are set in a zero-length animation that stops
+    /// them, and the cards are at rest on the next frames.
+    func testARunCutShortLeavesNothingMoving() async throws {
+        let data = TabGalleryDemoData(count: 10, selectedIndex: 5)
+        let gallery = show(data)
+        let transition = TabGalleryTransition(
+            tabID: data.tabs[5].id, gallery: gallery, container: gallery.view,
+            snapshot: UIView(frame: gallery.view.bounds), pageFrame: gallery.view.bounds, from: .page
+        ) { _ in }
+        transition.run()
+        try await Task.sleep(for: .milliseconds(120))
+        transition.cancel()
+        try await Task.sleep(for: .milliseconds(80))
+        let stack = gallery.scrollView.layer.presentation()?.affineTransform() ?? .identity
+        XCTAssertEqual(stack.a, 1, accuracy: 0.001, "the stack's zoom stopped")
+        XCTAssertEqual(stack.tx, 0, accuracy: 0.5)
+        for card in gallery.cards.values {
+            let shown = card.layer.presentation()?.position ?? card.layer.position
+            XCTAssertEqual(shown.x, card.layer.position.x, accuracy: 0.5, "a card stopped where it rests")
+            XCTAssertEqual(shown.y, card.layer.position.y, accuracy: 0.5)
+        }
+        for view in gallery.transitionContent.dropFirst() {
+            XCTAssertEqual(CGFloat(view.layer.presentation()?.opacity ?? 1), view.alpha, accuracy: 0.01, "the fades stopped")
+        }
     }
 
     func testSwipeUpTracksTheFingerAndReleaseDecides() {
@@ -159,12 +247,18 @@ final class TabGalleryViewTests: XCTestCase {
             tabID: id, gallery: gallery, container: gallery.view, snapshot: page,
             pageFrame: gallery.view.bounds, from: .page
         ) { ended = $0 }
+        let wrapper = page.superview!
+        let atStart = wrapper.convert(wrapper.bounds, to: gallery.view)
+        // The finger down without moving yet: nothing jumps.
+        transition.track(translation: .zero)
+        let still = wrapper.convert(wrapper.bounds, to: gallery.view)
+        XCTAssertEqual(still.maxY, atStart.maxY, accuracy: 0.5)
+        XCTAssertEqual(still.minX, atStart.minX, accuracy: 0.5)
         let progress = transition.track(translation: CGPoint(x: 30, y: -175))
         XCTAssertEqual(progress, 0.5, accuracy: 0.01)
         // The moving page's bottom edge follows the finger until the page's top would pass its own
         // top edge (the status bar); past it the page resists like a rubber band, at most 12 pt
         // (`topOvershoot`). It moved sideways with the finger.
-        let wrapper = page.superview!
         let finger = gallery.view.bounds.height - 175
         let overshoot = max(0, wrapper.frame.height - finger)
         let resisted = TabGalleryTransition.rubberBand(overshoot, limit: 12)

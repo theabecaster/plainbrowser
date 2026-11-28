@@ -324,6 +324,11 @@ public final class TabGalleryViewController: UIViewController {
 
         func place(_ id: UUID) {
             guard !shown.contains(id), let index = slots[id] else { return }
+            // A card a transition holds above its page is placed by the transition until it is back.
+            if heldCards[id] != nil {
+                shown.insert(id)
+                return
+            }
             let slot = CGFloat(index) + motion.slotOffset(id)
             let placement = metrics.placement(slot: slot, offset: offset)
             let appear = motion.appearance(id)
@@ -370,7 +375,7 @@ public final class TabGalleryViewController: UIViewController {
             motion.forEachMovingCard { id, _ in place(id) }
             if let reorder { place(reorder.id) }
         }
-        for (id, card) in cards where !shown.contains(id) && !card.isSwiping {
+        for (id, card) in cards where !shown.contains(id) && !card.isSwiping && heldCards[id] == nil {
             recycle(card, id: id)
         }
         for (_, leaving) in departing {
@@ -527,6 +532,7 @@ public final class TabGalleryViewController: UIViewController {
     /// A card whose tab is gone rises off the screen, then goes back to the pool. While it flies
     /// it keeps its place on screen, even when the scroll offset moves under it.
     private func depart(_ card: TabCardView, animated: Bool) {
+        releaseHeldCard(card)
         guard animated else {
             retire(card)
             return
@@ -541,6 +547,7 @@ public final class TabGalleryViewController: UIViewController {
 
     /// A card that left for good goes back to the pool.
     private func retire(_ card: TabCardView) {
+        releaseHeldCard(card)
         card.prepareForReuse()
         card.isHidden = true
         pool.append(card)
@@ -919,6 +926,87 @@ public final class TabGalleryViewController: UIViewController {
     /// The views a transition zooms and fades: the cards, then the floating controls.
     var transitionContent: [UIView] { [scrollView, bottomBar, toast, profileButton] }
 
+    /// The cards' scroll view: the stack a transition zooms.
+    var transitionHost: UIView { scrollView }
+
+    /// Whether the cards overlap (the cascade), so a transition holds the later ones above its page.
+    var transitionStacksCards: Bool { metrics.style == .cascade }
+
+    /// Cards a transition holds above its moving page, out of the scroll view for the run.
+    private var heldCards: [UUID: TabCardView] = [:]
+    /// A transition is running: the cards hold still (no scroll, by finger or VoiceOver), so the
+    /// card the page lands on stays where the run measured it.
+    private var isTransitionLocked = false
+
+    func setTransitionLock(_ locked: Bool) {
+        isTransitionLocked = locked
+        if scrollView.isScrollEnabled == locked { scrollView.isScrollEnabled = !locked }
+    }
+
+    /// Moves the cards later than `id`'s (on top of it in the cascade) into `clip`, a view over
+    /// the moving page that shares the scroll view's content coordinates (its bounds origin is
+    /// the scroll position), so each card keeps its center and shows at the same place.
+    /// - Returns: the cards moved.
+    func holdLaterCards(above id: UUID, in clip: UIView) -> [UIView] {
+        guard metrics.style == .cascade, let slot = slots[id] else { return [] }
+        // In stacking order, so the clip's ordinary hit testing finds the card on top, as the
+        // scroll view's does by z.
+        let later = cards
+            .compactMap { cardID, card in slots[cardID].flatMap { $0 > slot && !card.isHidden ? ($0, cardID, card) : nil } }
+            .sorted { $0.0 < $1.0 }
+        var moved: [UIView] = []
+        for (_, cardID, card) in later {
+            clip.addSubview(card)
+            heldCards[cardID] = card
+            moved.append(card)
+        }
+        return moved
+    }
+
+    /// A held card whose tab leaves the list (closed, or the other list shown) goes back to the
+    /// scroll view at once, before it rises away or returns to the pool: the transition stops
+    /// moving it (it moves only cards still in its clip), and no other tab reuses it meanwhile.
+    private func releaseHeldCard(_ card: TabCardView) {
+        guard let entry = heldCards.first(where: { $0.value === card }) else { return }
+        heldCards[entry.key] = nil
+        // Where it shows, with the transition's spring stopped: it rises away (or goes to the pool)
+        // from there, with nothing of the run left on it.
+        card.stopSpringsWhereShown()
+        scrollView.addSubview(card)
+    }
+
+    /// Stops the fades a transition springs (the backdrop, the cards' title rows, close buttons
+    /// and shadows) where they show, so the values set after are final.
+    func stopTransitionFades() {
+        backdrop.stopSpringsWhereShown()
+        for card in cards.values { card.stopTransitionFades() }
+    }
+
+    /// The held cards go back among the others, where they rest.
+    func returnHeldCards() {
+        guard !heldCards.isEmpty else { return }
+        for card in heldCards.values { scrollView.addSubview(card) }
+        heldCards = [:]
+        layoutCards()
+    }
+
+    /// The tab's card shadow, 0...1: the moving page takes it on as it lands.
+    func setTransitionShadowFade(_ fade: CGFloat, for id: UUID) {
+        cards[id]?.setShadowFade(fade)
+    }
+
+    /// The run is over: the tab's card shadow back at rest, with no fade left in flight.
+    func endTransitionShadowFade(for id: UUID) {
+        cards[id]?.endShadowFade()
+    }
+
+    /// The edge the tab's card preview draws (the selection ring, or the dark appearance's hairline),
+    /// so the moving page lands with the same edge.
+    func thumbnailBorder(for id: UUID) -> (width: CGFloat, color: CGColor?) {
+        guard let layer = cards[id]?.thumbnailContainer.layer else { return (0, nil) }
+        return (layer.borderWidth, layer.borderColor)
+    }
+
     // MARK: Reorder support
 
     func tabItem(_ id: UUID) -> TabGalleryItem? { items[id] }
@@ -962,7 +1050,7 @@ public final class TabGalleryViewController: UIViewController {
 
     /// A three-finger swipe moves a screenful of cards.
     func accessibilityScroll(forward: Bool) -> Bool {
-        guard !order.isEmpty else { return false }
+        guard !order.isEmpty, !isTransitionLocked else { return false }
         let perScreen = metrics.style == .cascade ? 2 : metrics.cardsPerPage
         let current = focusedSlot()
         let next = min(max(current + (forward ? perScreen : -perScreen), 0), slotCount - 1)

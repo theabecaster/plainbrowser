@@ -4100,9 +4100,9 @@ page." Research and the full design: docs/research/strip-collapse.md.
   ("The page's top inset never follows the bar"), so a strip shown mid-page would cover a fixed
   header. Once the field has fully collapsed with the page's top out of view, the strip is
   latched under the band; the page's top coming back into view releases it, 1:1. A tap on the
-  slim band, the pointer on it and a drag arriving at it release it too (explicit asks), only
-  while the bar is collapsed, so the strip never jumps. Showing another tab keeps the strip as it
-  is on screen.
+  slim band, the pointer on it and a drag arriving at it release it too (explicit asks); the
+  strip then follows the field from where it is, so it never jumps. Showing another tab keeps
+  the strip as it is on screen.
 - **Not taken:** a slimmer strip of favicons while reading (more chrome, not less, and no
   browser does it: Safari, Firefox and Chrome hide their tab rows with the toolbar); moving the
   page's top inset with the strip, as Safari does (WebKit relayouts fixed elements on every inset

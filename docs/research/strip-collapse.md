@@ -64,8 +64,11 @@ nothing of it is drawn while reading.**
    offset matters: `s = latched ? max(p, 1 - reveal) : p`.
 4. **Explicit asks bring the tabs back anywhere.** A tap on the slim band, the pointer moving
    onto it (iPad) and a drag (a tab or a link) arriving at it release the latch: the bar and the
-   strip come back together with the bar's spring. They only exist while the bar is collapsed,
-   so the strip always starts from tucked and never jumps (Codex plan review). The header under
+   strip come back together with the bar's spring. The strip starts from where it is and arrives
+   out with the field (`StripTuck.release`: its progress becomes the field's times the ratio at
+   the release), so it never jumps, even when the band is tapped part way back (Codex reviews).
+   The latch closes only as the field *arrives* at collapsed (or the page leaves its top while
+   collapsed), so a release at the slim band is not undone by the next frame. The header under
    the strip is covered until reading resumes, as any chrome the reader asked for. Showing
    another tab keeps the strip as it is on screen: a strip that shows stays out for the new page
    wherever it is (a tab picked from the strip never slips under the band), a tucked one stays
@@ -106,7 +109,9 @@ nothing of it is drawn while reading.**
   line; the collapsed band is a button that shows the toolbar (the strip stays latched mid-page;
   Tabs and the switcher list every tab).
 - **Reduce Motion:** no slide. The strip follows the bar's resting state (expanded or not), and
-  changes inside the bar's crossfade; under the finger it stays as it is until the release.
+  changes inside the bar's crossfade; under the finger it stays as it is until the release. A
+  latched strip is out or tucked, never between: the page's top coming into view crossfades it
+  in (Codex code review).
 - **Rotation or fold mid-collapse:** the progress is kept and the geometry recomputed; the clip
   line and the strip's rest move with the layout, the translation is a pure function of both.
 - **A page shorter than the screen:** the bar never collapses (`collapse.distance * 2`), so the

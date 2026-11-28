@@ -47,9 +47,18 @@ final class StripCollapseTests: XCTestCase {
             .allElementsBoundByIndex.prefix(40).map(\.frame.minY).filter { $0 > 0 }.min()
     }
 
-    /// The address pill as the bar shows it: there while expanded, gone (the band is the address)
-    /// while collapsed.
-    private func pill(_ app: XCUIApplication) -> XCUIElement { app.buttons["addressPill"].firstMatch }
+    /// Waits until the bar is collapsed (`true`: the pill shrunk to the slim band's host size) or
+    /// expanded (the pill at its 44 pt row height).
+    private func waitForBar(_ app: XCUIApplication, collapsed: Bool, _ message: String,
+                            file: StaticString = #filePath, line: UInt = #line) {
+        let pill = app.buttons["addressPill"].firstMatch
+        let state = NSPredicate { _, _ in
+            guard pill.exists else { return collapsed }
+            return collapsed ? pill.frame.height < 40 : pill.frame.height > 42
+        }
+        let result = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: state, object: nil)], timeout: 4)
+        XCTAssertEqual(result, .completed, message, file: file, line: line)
+    }
 
     /// Reading collapses the strip with the field; a move up mid-page brings the row back without
     /// it (it would cover a header); the page's top brings it back.
@@ -58,11 +67,11 @@ final class StripCollapseTests: XCTestCase {
         XCTAssertGreaterThan(visibleStripTabs(app), 0, "the strip shows at the page's top")
         drag(app, from: 0.7, to: 0.35)
         pause(1.5)
-        XCTAssertTrue(pill(app).waitForNonExistence(timeout: 3), "reading: the field collapsed into the band")
+        waitForBar(app, collapsed: true, "reading: the field collapsed into the band")
         XCTAssertEqual(visibleStripTabs(app), 0, "reading: the strip collapsed with it")
         drag(app, from: 0.4, to: 0.6)
         pause(1.5)
-        XCTAssertTrue(pill(app).waitForExistence(timeout: 3), "a move up brings the bar back")
+        waitForBar(app, collapsed: false, "a move up brings the bar back")
         XCTAssertEqual(visibleStripTabs(app), 0, "mid-page the strip stays under the band")
         for _ in 0..<5 { app.webViews.firstMatch.swipeDown(velocity: .fast) }
         pause(2)
@@ -75,11 +84,11 @@ final class StripCollapseTests: XCTestCase {
         drag(app, from: 0.7, to: 0.35)
         pause(1.5)
         let band = app.buttons["topBand"]
-        XCTAssertTrue(pill(app).waitForNonExistence(timeout: 3))
+        waitForBar(app, collapsed: true, "reading")
         XCTAssertTrue(band.waitForExistence(timeout: 3))
         band.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap()
         pause(1.5)
-        XCTAssertTrue(pill(app).waitForExistence(timeout: 3), "the band's tap brings the bar back")
+        waitForBar(app, collapsed: false, "the band's tap brings the bar back")
         XCTAssertGreaterThan(visibleStripTabs(app), 0, "and the strip with it, mid-page")
     }
 

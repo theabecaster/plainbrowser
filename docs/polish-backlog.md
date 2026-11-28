@@ -372,3 +372,335 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
   Shortcuts editor (once by hand); Spotlight App Shortcut tiles after a day of use; widget captures
   need a throwaway install (the extension reads the real App Group).
 - **Icons:** site icons after a relaunch without network.
+- The New Tab card's entrance and fade items were dropped with the card (removed 2026-11-27).
+
+## Paper texture (2026-11-26)
+
+- **Reader and Reduce Transparency.** The app's Paper surfaces go flat under Reduce Transparency,
+  but WebKit has no `prefers-reduced-transparency`, so the reader page keeps its texture. Bridge the
+  setting into the reader (a class on the root, or a flat stylesheet), including changes while it
+  is open. (Code review, round 1.)
+- **Duo start screen wash.** The start screen's bottom wash (`EmptyTabView`'s glow) ends at the
+  start screen's edge, so on the Duo it stops in a hard vertical line at the vertical bar's lane.
+  Pre-existing; extend the wash under the lane or fade it out before the edge. (Design review,
+  round 1.)
+- **Render-pass check on the device.** The simulator test checks the layer gets a pattern color
+  with no contents, mask, shadow or rasterizing. Confirm no offscreen pass with Instruments' Core
+  Animation instrument on the Duo during the device perf gate.
+
+## Polish lane (2026-11-26)
+
+- **Fixed values outside FixedChoices.** The find bar's close check (every 0.25 s,
+  `BrowserViewController+Tab.swift`), the favorites strip's edge fade (28 pt, `SearchSheet.swift`)
+  and the held page's top overshoot (12 pt, `TabGalleryTransition.swift`) live in their files;
+  move them to `FixedChoices` or `Motion` when those files are free of other lanes' edits. (Code
+  review, round 1.)
+- **Thumbnail memory on the device.** Thumbnails are now 3x at card width (about 5 MB decoded
+  each, 40 MB cache). Check memory with many tabs on the Duo and lower the cache if it pushes the
+  app toward a memory warning.
+
+## Sheets on paper (2026-11-26)
+
+- **Supporting text in dark.** Raised to 76 % paper (90 % with Increase Contrast) and readable,
+  but the reviewer still finds footers, addresses and times subdued at night. Check on the Duo
+  before going higher, which flattens the hierarchy. (Design review, round 2.)
+
+## v0.2 page features: translate, print and PDF, cookie banners (2026-11-27)
+
+- **Translate: sentence context across links.** Each text node is translated alone, so a sentence
+  split by a link or bold run loses context. Try `TranslationSession.translate(_: AttributedString)`
+  (iOS 26.4) with one run per text node, and map the runs back.
+- **Translate: frames and shadow roots.** Only the main frame's document is translated; open
+  shadow roots and same-origin frames could follow (Firefox translates each frame on its own).
+- **Translate: attributes.** `placeholder`, `title`, `alt`, `aria-label` and button values stay in
+  the original language (VoiceOver reads `aria-label`).
+- **Translate: the reader.** Translate Page is hidden under the reader; translating the article
+  view itself would be the better answer for a foreign article.
+- **Translate on the device.** The framework doesn't run in the simulator: the real download sheet,
+  `.lowLatency` quality and timings need a check on the Duo.
+- **Save as PDF on very long pages.** The first page waits for the page's process to lay out the
+  whole document (about 0.4 s for 121 pages on the simulator). Show a small progress cue past
+  ~150 ms, or build the pages from `createPDF` off the main thread.
+- **Cookie list in its own compiled list.** "Turn Off Cookie Banner Blocking" stops the answering
+  but the EasyList Cookie List's hiding stays with the blocking switch. Split the cookie list out
+  in tools/blocklists so one switch shows a site's banner as the site made it.
+- **Cookie banners: rules updates.** autoconsent ships rule fixes almost daily; bump
+  `tools/autoconsent` each release (no remote config).
+- **Cookie switch wording.** Design review suggests "Cookie Banner Blocking" with a checkmark
+  instead of "Turn Off / On …"; it follows the blocking switch's wording today. Change both
+  together if at all.
+- **Zoom row's 100%.** Design review: the current value reads as disabled; use secondary text.
+
+## Duo inner screen top bar (2026-11-27)
+
+- **Check on the device.** Built while the Mac was locked: captured in the simulator's resizable
+  window, which has no fold and no vertical bar. On the Duo: the vertical bar really goes away on
+  unfold and comes back on fold; the status bar's height; where the inner camera's occlusion sits
+  against the row; book pose with the bar on the focused pane's side; the unfold motion (pill from
+  the bottom to the top).
+- **Edit in place at the top?** The pill still rises above the keyboard to edit, a long move from
+  the top bar. Safari on iPad edits in place with suggestions under the field.
+- **Strip in the row.** With the strip the chrome is 17% of the landscape screen at rest. A Safari
+  compact-style row (tabs beside the address) would bring it near 11%, at the cost of short titles.
+- **Split divider** runs up behind the top bar; it could stop under the bar.
+- **Split focus ring** reads as a strong box around the page (design review, round 2); a lighter
+  ring or a tint on the bar's address could mark focus more quietly.
+- **Strip overflow cue.** With many tabs the fade at the strip's edge is the only sign of more
+  tabs; a count or a scroll position hint may help (design review, round 2).
+- **Existing installs keep Left.** Above is the new default, but a stored Tab Layout is kept;
+  the owner's Duo may need Settings > Tab Layout > Above once.
+
+## Follow-ups: reveal inset, page menu, cookie probe, History search (2026-11-27)
+
+- **Translate Page in the captioned row** loses its visible "French to English" subtitle (VoiceOver
+  reads it); "Translating…" no longer shows in the row either.
+- **Top bar reveal on the inner screen.** Same `PageInsetState` path as the bottom bar, unit-tested,
+  but not frame-checked: the fold can't be set from the command line and XCUITest can't drive the
+  simulator's resizable window. Check a fixed page header against the top bar on the Duo.
+- **Sheet bar hides on the Duo's outer screen.** Scrolled far down, History's title, Clear and Done
+  leave the screen there (iOS 27; the same with the old bottom search field, before this change).
+  `.toolbarVisibility(.visible, for: .navigationBar)` doesn't keep it. Swipe down still closes the
+  sheet and scrolling back up brings the bar. Design review called it blocking; check on the device
+  whether the vertical bar is meant to take the items there.
+- **Footer step at a reveal.** A fixed page footer now moves up in the frame the bar starts back
+  (one motion with the bar, not after it), but in one step: WebKit doesn't animate an inset change,
+  and changing it per frame would relayout the page during the spring (engine rule 4).
+
+## System integration (v0.2b, 2026-11-27)
+
+- **Small widget hierarchy.** The dawn window still outweighs the Search field; try a shorter
+  window (about 55% of the height) once seen on the device and in StandBy. (Design review, round 2.)
+- **Tinted, clear and StandBy.** The `.accented` outline drawing and StandBy (background removed)
+  are built but not captured; check them on the device. Lock Screen accessories were rendered
+  without the system's accessory background; check spacing there. (Design review, round 2.)
+- **Shortcuts app capture.** iOS 27's new-shortcut screen opens on "describe a shortcut", which
+  the capture test can't drive, so Plain's actions in the Shortcuts editor are unverified by
+  screenshot (the App Intents metadata lists all seven intents and six App Shortcuts, and
+  PlainTests performs each). Check once by hand.
+- **Spotlight App Shortcut tiles.** Spotlight on the simulator showed the favorite but not Plain's
+  App Shortcut tiles; check on the device after a day of use.
+- **Cold-launch command sequences.** Show Tabs then another command during restore is handled
+  (the later one cancels the wait) but has no UI test; add one if it ever regresses.
+- **Site icons in the widget.** Favorites are monograms in the widget and above the keyboard; if
+  favorites ever get site icons, do both together. (Design review, round 1.)
+- **Isolation check limits** (landing review, round 2). The guard check ignores `//` lines but not
+  `/* … */` comments, and an App Shortcuts update counts as inside `SystemSync.live`'s closure by
+  being within three lines of it, not by parsing. Both are safe today; tighten if the files grow.
+- **Widget captures on a device.** The widget extension is started by the system without the
+  app's isolation arguments, so it reads the installed app's real App Group. That is why
+  `SystemCaptureTests` runs on simulators only; a device capture would need a throwaway install.
+## Duo inner: no band at the top (2026-11-27)
+
+- **Header fill at rest.** Done: the page's top inset never follows the bar (docs/decisions.md,
+  "The page's top inset never follows the bar").
+- **Portrait strip, three tabs.** The selected tab ends tight against the strip's "+" and its
+  close button looks clipped where the strip stops beside the status corner (design review,
+  round 1). Done: the strip no longer stops beside the corner; it runs under the status items to
+  the screen's margin (docs/decisions.md, "Duo inner screen: the strip runs under the status
+  items, the buttons sit beside them").
+- **Integration coverage.** Unit tests cover the inset values only; add UI checks for the hidden
+  edge effects and the split's other pane insets (code review, round 1).
+
+## Polish lane 2: dark pages, page menu, cookie banners (2026-11-27)
+
+- **Dark pages limits.** Closed shadow roots, `about:srcdoc` and `about:blank` frames (no user
+  script reaches them) and pictures from another origin that doesn't allow CORS stay as made. A
+  logo whose picture changes `src` after it was judged keeps the first verdict.
+- **Logo reads on the device.** Each picture read is one idle-time draw of a 64 px copy;
+  simulator numbers were taken with the Mac's load average at 200-900. Check `logoMs` in
+  `DarkPagesTests/blackAndWhiteLogosAreInverted` on the Duo.
+- **Page menu with a download this session.** Still open, left to the address-focus lane's
+  Arc-style menu redesign (lead's call, 2026-11-27): on the Duo's outer screen a Downloads row on
+  top of a readerable foreign page with a closed tab puts the last row about 45 pt past the
+  menu's edge. Tried and measured here, then reverted: Downloads as a third tile in the tabs row
+  ("Private Tab", "Reopen Tab", "Downloads") fits with no scroll.
+- **Zoom row's 100%** still reads as disabled: a `UIAction` title can't be drawn in secondary
+  text, and an enabled 100% would be a button that does nothing.
+
+
+## Profiles (v0.2, 2026-11-27)
+
+- **Another profile's archive from the switcher.** Archived Tabs shows the window's profile's
+  archive, so it is offered only on that profile's list; a profile whose tabs were all archived
+  needs a tab opened there first. Count each profile's archive and present the shown one's.
+- **A split showing two profiles records each visit in its own profile**, but the favorites and
+  suggestions follow the focused pane. Check on the Duo that this reads as expected.
+- **Device checks:** that WebKit removes a deleted profile's store on the first try with real
+  pages, and the cost of a second profile's first web view (its store's Networking session).
+
+## The page's top inset never follows the bar (2026-11-27)
+
+- **Smooth scroll to the very top.** A page's animated `scrollTo({top: 0, behavior: "smooth"})`
+  ends at WebKit's top (offset 0) and then steps 72.5 pt down to rest under the bar. Rare; if it
+  shows, ease the last step instead of setting it.
+- **Status bar over the page on phones.** The system's soft top edge effect is back there for
+  the clock's legibility (Safari's look); check on the device that it doesn't read as a band.
+- **Fixed header behind the controls mid-page.** Revealed mid-page, the controls float over a
+  site's fixed header (its buttons are reachable once the bar hides or at the page's top).
+- **Gallery thumbnails** now include the status bar's strip of the page on phones (the inner
+  screen already did, UX audit item 25).
+- **Motion on the device.** The simulator's recorder dropped every in-between frame of the
+  collapse under the machine's load (1.4 s gaps), so the strips show only rest states: the header
+  moves with the page in each, and the inset no longer changes at all. Check the collapse and
+  reveal over a fixed header on the Duo (design review, round 2).
+- **Status items over a colored header.** On the inner screen the system's status items turn black
+  over a red header at rest and while reading; check on the device that the switch doesn't flash
+  during motion (design review, round 1).
+## Side pane and windows (2026-11-27)
+
+- **Find's first result can start with a heading number** ("…3 Papermaking"): context crosses
+  into the table of contents' numbering. Trim leading list numbers from the context. (Design
+  review, round 2.)
+- **History and Find search fields differ** in height and fill inside the pane; make them one
+  style. (Design review, round 2.)
+- **Book pose gutter:** the 40 pt fold gap between the page and the pane reads as a blank column;
+  try letting the pane's paper run to the page's edge with its controls kept off the fold.
+  (Design review, round 2.)
+- **Reader at 250 pt:** infobox tables scroll sideways (by design) and look clipped; the
+  publisher line, large title and accent rule take much of the first screen in the pane. A
+  narrower reader style for the pane. (Design review, round 1.)
+- **Device checks:** two windows side by side in Split View, a fold with two windows, the edge
+  swipe against WebKit's swipe forward, and the pane's header beside the real status corner.
+
+## UX audit leftovers: shell and engine (2026-11-27)
+
+- **Ground under the glass.** Now only under each glass shape (design review, two rounds), so a
+  line of page text can show in the 6 pt gap between the pill and the bar. Check on the Duo.
+- **Start screen captions.** "Regular Tab" (and "Private Tab") read lighter than their blue
+  symbol; the design review asked for ink secondary (start screen, polish).
+- **Landscape side bars.** In compact height the page is still pillarboxed with paper bars beside
+  the safe area (audit item 12); that is the page area's inset (top/inner insets lane).
+- **Back to the opener by the edge swipe** still slides the page over paper, then switches; the
+  button now shows the opener underneath. Give the swipe the same live opener under the page.
+- **Download Linked File wraps** in the link menu beside a preview (the system sizes the menu).
+- **Fixed footer color under the bar.** WebKit fills the obscured strip under the bar with a
+  fixed footer's color; the footer itself sits above the bar (design review read it as behind).
+- **Tuning values outside FixedChoices.** The glow's size and opacity (`ChromeScrim`), the
+  progress creep (`ProgressBar`) and the link preview's sizing (`LinkMenuRules`) live beside
+  their code, like the other shell constants in `ChromeModel`; move any that count as product
+  decisions to `FixedChoices` (code review, rounds 1 and 2).
+- **Duo inner screen, by hand.** Checked on the resizable-window stand-in only (Device Hub
+  could not be driven on the test Mac): the top bar's ground, a local page, the refused page. The
+  link preview, Back to the opener and the empty sheets were checked on the outer screen, the
+  iPhone 17e, 17 and 17 Pro Max. Check them unfolded on the Duo.
+- **HTTPS-first wait.** Not reproduced for IP addresses on the simulator; check a `.local` or
+  intranet name on the device to confirm WebKit no longer tries HTTPS there.
+
+## Switched-off features (2026-11-27)
+
+- **Screen Time per-website limits.** `STWebpageController` per tab would apply parents' website
+  limits in Plain and cover a blocked page as Safari does. It sits over every web view, so it
+  needs its own lane and the perf gate (docs/research/permissions-states.md, "Open").
+- **Local network.** Whether a load of a LAN address asks iOS's local network permission, and
+  what it fails with when denied, is unverified; no `NSLocalNetworkUsageDescription` yet.
+- **"Not Allowed" in Site Settings** reads without its scope; the design review suggested "Not
+  Allowed on This Site" if it fits the menu without wrapping.
+- **Frames already loaded** when a feature goes off are watched from their next load only (the
+  main document is watched at once).
+- **Duo simulator tests:** its synthesized long press opens no link menu and Home doesn't
+  background the app, so Save Image and the summary-ends test skip there.
+- **Clear History and Data keeps site permissions** (docs/privacy.md says site settings are
+  deleted with it); pre-existing, found while reading the code.
+## Duo inner sidebar and site icons (2026-11-27)
+
+- **The widgets still show letters:** the icon would have to be written into the shared
+  favorites file. A favorite never visited since site icons shipped keeps its letter until it
+  is visited; fetching icons for favorites at save time would close that.
+- **Pinned tabs in the rail:** no control pins a tab yet; when one does, pinned tabs go first as
+  tiles without a close button (Arc's top grid).
+- **Drag a tab onto the other pane** to split (plan, section 6): the rows reorder within their
+  list only.
+- **Device checks:** the rail's first row against the real status corner with Right in landscape
+  and both sides in portrait; the drawer over the bar in portrait; 120 Hz while scrolling 50
+  tabs (Instruments, `favicon.decode` off the main thread); a fold and an unfold with the rail
+  showing; icons after a relaunch without network.
+- **Tab list tuning values beside their code** (code review, round 3): the strip's entrance
+  offset and scale (`BrowserViewController+TopBar.stripAway`) and the plates' 0.5 pt hairline
+  (`TabStripCell`, `SideTabCell`) are motion and drawing constants, like `ChromeScrim`'s; move
+  any that become product decisions to `FixedChoices`.
+- **The strip's width budget counts one gap per tab,** not per pair: 6 pt of extra glass before
+  New Tab. Tighten if it reads as loose on the device.
+- **Side pane open in portrait, the pill:** the short "Not Secure" form was not captured (no
+  launch argument opens the side pane); check on the device or add a capture.
+- **Tab strip, from design review round 2:** the tab on screen reads as outlined more than
+  raised: try a more solid card or a soft shadow. The strip's glass over a saturated page (a
+  purple one under private tabs) picks up a brassy tint: the chrome's glass, shared with the top
+  bar (the inner-top lane's material). (Done since: the strip rests on whole tabs.)
+- **UI tests on the inner screen are slow** (a minute per step while XCUITest waits for the app
+  to idle): `DuoTests` took an hour on a loaded Mac. Find what keeps the app from idling there.
+  Checked 2026-11-28 on dev (2f04c3cb) and on the iPad lane's tip (85a1c6b8): not reproduced.
+  With the search sheet open on the Duo's inner screen (951 pt, regular width), an iPad mini
+  (756 pt), the outer screen and an iPhone 17, each XCUITest action took 0.4 to 1.4 s, its wait
+  for idle included (`SearchSheetIdleTests`, which fails past 15 s). A probe in the app saw no
+  layout passes, about one run loop wakeup a second, no animation of Plain's own (only the
+  caret's blink and Liquid Glass's match animations, the same set on every screen, never
+  re-added) and 0.3 to 1.5% CPU with the sheet open. In the lanes' logs each 60 s wait follows
+  XCUITest's "Ignoring failure to get hierarchy for remote element ... kAXErrorServerNotFound";
+  a hypothesis, not shown: the wait is XCUITest losing its accessibility link to a process,
+  not motion in the app. If the waits come back, read the step before them in the log first.
+
+## New Tab in the bar (2026-11-28)
+
+- **The bar buttons' long-press menus lift a blurred backing** (the "+" and Tabs): over body text
+  the lifted capsule's backing reads muddy (Codex design review). It is UIKit's button-menu lift;
+  check whether `ChromeScrim` under the glass is carried into the preview and, if so, keep it to
+  the preview's own shape.
+- **Motion on the device:** the "+" tap and the untouched return were checked in simulator
+  recordings; check them on the Duo, both screens.
+- **Private tabs: lock and auto-close.** Safari and Chrome can lock private tabs behind Face ID;
+  Firefox closes them when you leave the app. Both would be a setting or a behaviour change;
+  revisit if the owner asks (docs/research/private-mode.md).
+- **Private search sheet.** In light mode the focused field of a private tab sits on the warm
+  paper sheet; a private tint for the sheet would carry the mode into that state (design review,
+  private mode lane). The sheet is the search-bar lane's; do it with them.
+- **Private, Duo inner: the tab strip stays paper under the violet top bar;** a matching private
+  treatment would read as one context (design review round 2). The strip is the Duo top-bar
+  lane's.
+## iPad (2026-11-28)
+
+From the iPad design review (Codex, round 1), on iPad captures; each also applies to the Duo's
+inner screen, whose design the iPad inherits, so it belongs to the lane that owns the piece:
+- **Strip tabs truncate early on wide windows:** "Plain Long Read" reads "Plain Lo…" with most
+  of a 1376 pt strip empty. Tabs could grow to show useful titles (strip lane).
+- **A sparse gallery on a 13-inch screen:** two small cards top-left, far from the centered bar.
+  A centered, bounded grid with larger cards would read as intentional (gallery).
+- **The intro's vertical gaps on regular windows:** the picture, the headline and Next sit far
+  apart on an iPad; tighten the composition there, keep the compact one (intro).
+- **History in the side pane:** "Clear…" sits tight against the trailing edge beside Search
+  (side pane).
+- **The page sheet hides Forward until there is a page to go forward to** (ControlRules), which
+  the reviewer read as missing; the state rules decide it, not the iPad.
+- **Window rows' first launch:** a restored full-screen scene ignores `-PlainWindowSize` until
+  it relaunches (the UI test relaunches it, `IsolatedApplication.holdMatrixWindow`).
+
+
+## The side pane's divider (2026-11-28)
+
+- **Frozen header during a move.** The pane moves as a card with its header frozen, so while it
+  widens the picker keeps its old size and while it narrows the expand and close buttons slide
+  off the edge; at the rest the picker grows to its width in one step. Design review 1: keep the
+  trailing controls in view (or fade the card's edge) and grow the picker with the settle.
+- **Bar glide at the rest.** The top bar's capsules fade for a few frames while they glide to
+  their new lane (the glass container morphing). Keep their opacity steady.
+- **Portrait header spacing.** At Narrow in the inner portrait the picker is packed tight with a
+  wide gap before the expand and close buttons.
+- **Reader line length at Full Width.** The reader's text runs about 95 characters a line across
+  the inner screen; cap the measure while the pane has the whole width.
+- **Rotation through XCUIDevice.** It doesn't rotate the Duo's inner screen, so the UI test
+  skips there; the lane's job rotated through Device Hub and checked shots (Half, portrait Narrow,
+  Half again). An iPad simulator runs the test.
+- **A long host on a bar swipe beside Reload.** The incoming host is laid out centred with
+  Reload's room at both ends; a long resting host gives up its centre toward the free side
+  instead, so a long host can land a few points to the side when the swipe commits. Short hosts
+  (the common case) land exactly (code review 3, pill reload lane). Lay the incoming label out
+  with the resting label's constraints.
+
+## Strip collapse (2026-11-28)
+
+- **Check on the device.** Liquid Glass under a clipping parent (`StripWell`) and the reading
+  state with the strip hidden: the simulator draws glass fades cleanly, so the "bar under it"
+  the owner saw can only be confirmed gone on the Duo and an iPad.
+- **Pointer and drag reveals have no UI test.** XCUITest has no iPad hover, and a drag held over
+  the band is not scriptable there; both run the band tap's path (`revealWholeBar`).
+- **A strip shown part way (the page's top part in view) and a tab switch** releases it to the
+  field's progress, which can move it the rest of the way out in one frame.

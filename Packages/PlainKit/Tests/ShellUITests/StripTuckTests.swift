@@ -9,9 +9,14 @@ struct StripTuckTests {
     static let strip = TopChromeGeometryTests.strip
     /// The Duo's inner screen (status zone), a full-width status bar (the simulator's window) and
     /// an iPad Pro 13" in landscape, each with a strip.
-    static var screens: [TopChromeGeometry] {
-        [TopChromeGeometryTests.device(strip: strip), TopChromeGeometryTests.simulator(strip: strip),
-         TopChromeGeometry(width: 1376, safeTop: 24, stripHeight: strip)]
+    nonisolated static let screens = ["duo", "simulator", "ipad"]
+
+    static func geometry(_ screen: String) -> TopChromeGeometry {
+        switch screen {
+        case "duo": TopChromeGeometryTests.device(strip: strip)
+        case "simulator": TopChromeGeometryTests.simulator(strip: strip)
+        default: TopChromeGeometry(width: 1376, safeTop: 24, stripHeight: strip)
+        }
     }
 
     @Test func followsTheFieldExactlyWhileUnlatched() {
@@ -88,7 +93,8 @@ struct StripTuckTests {
         #expect(tuck.isLatched)
     }
 
-    @Test(arguments: screens) func ridesOnTheBandsBottomEdge(_ bar: TopChromeGeometry) {
+    @Test(arguments: screens) func ridesOnTheBandsBottomEdge(_ screen: String) {
+        let bar = Self.geometry(screen)
         // Following the field, latched under a returning row, and in between: the strip's bottom
         // is the band's bottom less the gap at every frame, so no page shows between them and the
         // strip never hangs below the glass.
@@ -104,7 +110,8 @@ struct StripTuckTests {
         }
     }
 
-    @Test(arguments: screens) func allUnderTheLineWhenTuckedAllOutWhenNot(_ bar: TopChromeGeometry) {
+    @Test(arguments: screens) func allUnderTheLineWhenTuckedAllOutWhenNot(_ screen: String) {
+        let bar = Self.geometry(screen)
         #expect(bar.stripVisibleFraction(reading: 0, strip: 0) == 1)
         #expect(bar.stripVisibleTop(reading: 0, strip: 0) == bar.stripTop)
         #expect(bar.stripVisibleFraction(reading: 1, strip: 1) == 0)

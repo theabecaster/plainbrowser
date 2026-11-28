@@ -11,7 +11,8 @@ final class IPadCaptureTests: XCTestCase {
     private var server: TestServer!
     private var tag = ""
 
-    override func setUpWithError() throws {
+    /// Skips unless a capture was asked for; starts the test pages.
+    private func start() throws {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         tag = environment["PLAIN_CAPTURE_TAG"] ?? "ipad"
@@ -43,6 +44,7 @@ final class IPadCaptureTests: XCTestCase {
 
     /// Start, page, address focus and typing, page sheet, tab switcher, settings, history.
     func testCaptureBrowsing() throws {
+        try start()
         let app = launch()
         pause(2)
         shot("01-start")
@@ -91,6 +93,7 @@ final class IPadCaptureTests: XCTestCase {
     /// The strip with several tabs, then the rail, a split and the side pane (regular windows), or
     /// the phone layout with the same tabs (compact windows).
     func testCaptureLayouts() throws {
+        try start()
         var app = launch(["-PlainOpen", pages])
         _ = app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 15)
         pause(2.5)
@@ -117,6 +120,7 @@ final class IPadCaptureTests: XCTestCase {
 
     /// The first-run intro and the launch splash.
     func testCaptureIntroAndSplash() throws {
+        try start()
         let intro = XCUIApplication.isolated()
         intro.launchArguments += ["-PlainShowIntro"]
         intro.launch()

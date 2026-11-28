@@ -20,7 +20,7 @@ public enum BrowserCommands {
         // The system's own New Window, text size and Settings items take the keys Plain's
         // commands use (⌘N, ⌘+ ⌘−, ⌘,): Plain's commands replace them, so a key means one thing.
         // New Window here asks for Plain's window activity; Zoom is the page's text size.
-        builder.remove(menu: .newScene)
+        builder.remove(menu: .newItem)
         builder.remove(menu: .textSize)
         builder.remove(menu: .preferences)
         builder.insertChild(UIMenu(options: .displayInline, children: [

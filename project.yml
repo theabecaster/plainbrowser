@@ -16,7 +16,11 @@ settings:
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
-    TARGETED_DEVICE_FAMILY: "1"
+    # iPhone and iPad. On an iPad-size window Plain lays out as on the Duo's inner screen (top
+    # bar, strip or rail, side pane, split panes), from the window's size classes and bounds,
+    # never the device; a narrow window (Slide Over, a Split View third, a small Stage Manager
+    # window) gets the phone layout (docs/decisions.md, "iPad: the Duo's inner screen").
+    TARGETED_DEVICE_FAMILY: "1,2"
     # Local device installs pass PLAIN_BUNDLE_SUFFIX=.dev and PLAIN_DISPLAY_SUFFIX=" Dev"
     # (scripts/install-duo.sh, perf-gate.sh --device), so "Plain Dev" sits beside the TestFlight
     # app instead of replacing it and never touches its data. TestFlight and Xcode Cloud leave both

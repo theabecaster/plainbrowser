@@ -117,7 +117,9 @@ import Testing
             let suffix = Int.random(in: 0..<1_000, using: &generator)
             // One page in 20 is a site's root page (`github.com`), which the site-level top hit
             // looks up; the rest are deep pages.
-            let isRoot = rows.count % 20 == 0
+            // Capped at the 5,000 root pages 100k pages have: hosts are drawn Zipf-like, so a
+            // larger history would wait ever longer for a new one (only the curve's 500k is past it).
+            let isRoot = rows.count % 20 == 0 && rows.count / 20 < 5_000
             let address = isRoot ? host : "\(host)/\(path)\(path.isEmpty ? "" : "-")\(suffix)"
             guard seen.insert(address).inserted else { continue }
             let title = (0..<Int.random(in: 2...7, using: &generator)).map { _ in pick(vocabulary, using: &generator).capitalized }.joined(separator: " ")

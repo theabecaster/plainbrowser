@@ -174,6 +174,12 @@ extension AppDatabase {
             guard let start else {
                 _ = try HistoryVisit.deleteAll(db)
                 _ = try HistoryPlace.deleteAll(db)
+                // Each row's removal left a delete marker in the full-text indexes; with no
+                // content left, emptying them outright lets compaction give all their pages back.
+                for index in [Schema.historyRanked, Schema.historyLead, Schema.historySearch] {
+                    guard try db.tableExists(index) else { continue }
+                    try db.execute(sql: "INSERT INTO \(index)(\(index)) VALUES('delete-all')")
+                }
                 try db.execute(sql: "DELETE FROM \(Schema.inputHistory)")
                 return
             }
@@ -238,17 +244,21 @@ extension AppDatabase {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return try await recentVisits(limit: limit) }
         guard let pattern = HistoryQuery(trimmed).pattern, limit > 0 else { return [] }
+        let historyIndex = historyIndex
         return try await writer.read { db in
+            // Either index finds the same pages; the first one joins on the page's id.
+            let firstIndex = try historyIndex.readsFirstIndex(db)
+            let (index, key) = firstIndex ? (Schema.historySearch, "id") : (Schema.historyRanked, "searchOrder")
             // The index finds the pages; their visits come from `historyVisit_on_url`, and the
             // newest `limit` are kept with a top-N sort.
-            try HistoryVisit.fetchAll(
+            return try HistoryVisit.fetchAll(
                 db,
                 sql: """
                 SELECT v.* FROM \(Schema.historyVisit) v
                 WHERE v.url IN (
-                    SELECT p.url FROM \(Schema.historySearch) s
-                    JOIN \(Schema.historyPlace) p ON p.id = s.rowid
-                    WHERE \(Schema.historySearch) MATCH ?
+                    SELECT p.url FROM \(index) s
+                    JOIN \(Schema.historyPlace) p ON p.\(key) = s.rowid
+                    WHERE \(index) MATCH ?
                 )
                 ORDER BY v.visitedAt DESC
                 LIMIT ?
@@ -307,9 +317,9 @@ extension AppDatabase {
     /// under 16 ms at p95 with 100k pages (docs/plan.md, section 2).
     public func searchHistory(_ text: String, limit: Int = FixedChoices.maxPageSuggestions) async throws -> [PageCandidate] {
         let query = HistoryQuery(text)
-        guard let pattern = query.pattern else { return [] }
+        let historyIndex = historyIndex
         return try await writer.read { db in
-            try Self.historyMatches(pattern, addressPrefix: query.addressPrefix, limit: limit, in: db)
+            try Self.historyMatches(query, limit: limit, firstIndex: historyIndex.readsFirstIndex(db), in: db)
         }
     }
 
@@ -320,10 +330,10 @@ extension AppDatabase {
         for text: String, historyLimit: Int = FixedChoices.maxPageSuggestions
     ) async throws -> (history: [PageCandidate], favorites: [PageCandidate], saved: [PageCandidate]) {
         let query = HistoryQuery(text)
+        let historyIndex = historyIndex
         return try await writer.read { db in
-            var history = try query.pattern.map {
-                try Self.historyMatches($0, addressPrefix: query.addressPrefix, limit: historyLimit, in: db)
-            } ?? []
+            var history = try Self.historyMatches(
+                query, limit: historyLimit, firstIndex: historyIndex.readsFirstIndex(db), in: db)
             // The site itself, so `AddressBarSuggestions` can make it the top hit even when deep
             // pages on it rank higher.
             var keys = history.map { AddressBarSuggestions.addressKey($0.url) }
@@ -378,17 +388,212 @@ extension AppDatabase {
     /// in a step or two.
     static let fetchGrowthFactor = 4
 
-    /// Up to `limit` distinct pages, best first. Variants of one page (http and https, with and
-    /// without www., trailing slash, fragments) count once, using the same key as
-    /// `AddressBarSuggestions`, so they can't crowd other pages out.
+    /// Up to `limit` distinct pages, best first: pages whose address starts with the typed text,
+    /// then the rest, each by frecency. Variants of one page (http and https, with and without
+    /// www., trailing slash, fragments) count once, using the same key as `AddressBarSuggestions`,
+    /// so they can't crowd other pages out. `firstIndex` reads the index from before
+    /// `HistorySearchIndex`, while pages are still moving out of it.
     static func historyMatches(
-        _ pattern: String, addressPrefix: String?, limit: Int, in db: Database
+        _ query: HistoryQuery, limit: Int, firstIndex: Bool = false, in db: Database
     ) throws -> [PageCandidate] {
-        guard limit > 0 else { return [] }
-        // The FTS match yields the rows, then SQLite keeps only the best `fetch` in one pass
-        // (a top-N sort, never a full one). `LIKE NULL` is NULL for every row when there is no
-        // address prefix, so the order falls back to frecency alone.
-        let like = addressPrefix.map { HistoryQuery.escapeLike($0) + "%" }
+        guard limit > 0, let pattern = query.pattern else { return [] }
+        let like = query.addressPrefix.map { HistoryQuery.escapeLike($0) + "%" }
+        // When variants eat into the window, fetch again with a bigger one; the cost grows only
+        // for that rare case.
+        var fetch = initialFetchFactor * limit
+        while true {
+            let rows = try firstIndex
+                ? firstIndexRows(pattern, like: like, fetch: fetch, in: db)
+                : rankedRows(query, pattern: pattern, like: like, fetch: fetch, in: db)
+            var seen = Set<String>()
+            var pages: [PageCandidate] = []
+            for row in rows {
+                guard let url = URL(string: row.url),
+                      seen.insert(AddressBarSuggestions.addressKey(url)).inserted
+                else { continue }
+                pages.append(PageCandidate(url: url, title: row.title, frecency: row.frecency, isFavorite: false))
+                if pages.count == limit { return pages }
+            }
+            if rows.count < fetch { return pages }
+            fetch *= fetchGrowthFactor
+        }
+    }
+
+    /// One history row the address bar's query reads.
+    struct MatchRow {
+        var url: String
+        var title: String?
+        var frecency: Double
+        /// The ordered index's rowid; 0 from the first index.
+        var order: Int64
+
+        init(_ row: Row) {
+            url = row["url"]
+            title = row["title"]
+            frecency = row["frecency"]
+            order = (row["searchOrder"] as Int64?) ?? 0
+        }
+    }
+
+    /// The best `fetch` rows from the frecency-ordered index (`HistorySearchIndex`), in two
+    /// walks down it: pages whose address starts with the text, then the other matches. Each walk
+    /// stops at its `LIMIT`. For one word within the prefix indexes (four letters in titles and
+    /// paths, eight in a host's first word), FTS5 reads its doclist lazily, so a keystroke reads
+    /// about `fetch` matches whether history holds a thousand pages or half a million. The second
+    /// walk runs only when the first came up short, so the rows it skips are fewer than `fetch`.
+    /// What still reads doclists in full, never more than the first index read for every
+    /// keystroke (docs/decisions.md, "Frecency-ordered history index"): a longer word (its
+    /// terms' doclists merge first), two words with few pages in common (FTS5 steps through both
+    /// lists to find them), a host's first word with a non-ASCII separator inside it, and the
+    /// address-index fallback in `addressRows`.
+    static func rankedRows(
+        _ query: HistoryQuery, pattern: String, like: String?, fetch: Int, in db: Database
+    ) throws -> [MatchRow] {
+        // The lead walk finds every address that starts with the text (`LIKE` keeps only those)
+        // and few others. `LIKE NULL` is NULL, so with no address prefix every match is in the
+        // other walk.
+        var rows: [MatchRow] = []
+        if let like, let prefix = query.addressPrefix, let leadPattern = query.leadPattern {
+            rows = try addressRows(prefix, pattern: leadPattern, like: like, limit: fetch, in: db)
+        }
+        if rows.count < fetch {
+            // One letter means addresses only, which the leads hold; longer text, titles and
+            // addresses.
+            let (table, match) = query.matchesAddressesOnly
+                ? (Schema.historyLead, query.leadPattern ?? pattern) : (Schema.historyRanked, pattern)
+            rows += try walk(match, in: table, startsWithText: false, like: like, limit: fetch - rows.count, in: db)
+        }
+        return rows
+    }
+
+    /// Up to `limit` best pages whose address starts with `prefix` (`LIKE like`), by exact
+    /// frecency. The walk down the leads (`historyLead`, in frecency order) reads at most
+    /// `FixedChoices.addressWalkScan` times `limit` of them: a lead matches every page of its
+    /// host's first label, so text past the label ("github.io") or punctuation the tokens drop
+    /// ("github-") can skip many. When the scan runs out first, the pages that do start with
+    /// the text come from the address index instead: a range of exactly those pages.
+    static func addressRows(
+        _ prefix: String, pattern: String, like: String, limit: Int, in db: Database
+    ) throws -> [MatchRow] {
+        let scan = FixedChoices.addressWalkScan * limit
+        let statement = try db.cachedStatement(sql: """
+            SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE ? ESCAPE '\\') AS starts
+            FROM \(Schema.historyLead) s CROSS JOIN \(Schema.historyPlace) p ON p.searchOrder = s.rowid
+            WHERE \(Schema.historyLead) MATCH ?
+            ORDER BY s.rowid LIMIT ?
+            """)
+        var rows: [MatchRow] = []
+        var scanned = 0
+        let cursor = try Row.fetchCursor(statement, arguments: [like, pattern, scan])
+        while let row = try cursor.next() {
+            scanned += 1
+            guard row["starts"] as Bool? == true else { continue }
+            rows.append(MatchRow(row))
+            if rows.count == limit { break }
+        }
+        if rows.count == limit {
+            // The window is full: the rest of its last row's quantum, as `walk` does.
+            guard let last = rows.last?.order, last < Int64.max else { return byFrecency(rows) }
+            let end = HistorySearchIndex.quantumEnd(last)
+            if end > last {
+                rows += try tailRows(pattern, in: Schema.historyLead, startsWithText: true, like: like,
+                                     from: last + 1, to: end, in: db)
+            }
+            return Array(byFrecency(rows).prefix(limit))
+        }
+        // Every match read and fewer pages than wanted: that is all of them.
+        if scanned < scan { return byFrecency(rows) }
+        let range = try db.cachedStatement(sql: """
+            SELECT url, title, frecency, searchOrder FROM \(Schema.historyPlace) INDEXED BY historyPlace_on_address
+            WHERE address >= ? COLLATE NOCASE AND address < ? COLLATE NOCASE AND address LIKE ? ESCAPE '\\'
+            ORDER BY frecency DESC LIMIT ?
+            """)
+        let (low, high) = nocaseRange(prefix)
+        return try Row.fetchAll(range, arguments: [low, high, like, limit]).map(MatchRow.init)
+    }
+
+    /// The `NOCASE` range of every text that starts with `prefix`: the prefix folded as `NOCASE`
+    /// folds it (ASCII to lower case), up to its successor (its last scalar one higher), which
+    /// sorts after every such text and before every other.
+    static func nocaseRange(_ prefix: String) -> (String, String) {
+        let folded = String(String.UnicodeScalarView(prefix.unicodeScalars.map {
+            (65...90).contains($0.value) ? Unicode.Scalar($0.value + 32)! : $0
+        }))
+        var scalars = Array(folded.unicodeScalars)
+        while let last = scalars.popLast() {
+            var next = last.value + 1
+            if (0xD800...0xDFFF).contains(next) { next = 0xE000 }
+            // Capitals fold to lower case: past "@" the next text that is not a capital is "[".
+            if (0x41...0x5A).contains(next) { next = 0x5B }
+            if let scalar = Unicode.Scalar(next) {
+                scalars.append(scalar)
+                return (folded, String(String.UnicodeScalarView(scalars)))
+            }
+        }
+        // Every scalar is the last one there is: nothing sorts after the prefix's texts.
+        return (folded, folded + "\u{10FFFF}\u{10FFFF}")
+    }
+
+    /// Up to `limit` best rows of one walk, by exact frecency. When the window fills, the rest of
+    /// its last row's quantum is read too (almost always nothing), so a page a hair more frecent
+    /// that reached that quantum later is never left just outside it.
+    static func walk(
+        _ match: String, in table: String, startsWithText: Bool, like: String?, limit: Int, in db: Database
+    ) throws -> [MatchRow] {
+        var rows = try walkRows(
+            match, in: table, startsWithText: startsWithText, like: like, from: .min, to: .max, limit: limit, in: db)
+        guard rows.count == limit, let last = rows.last?.order, last < Int64.max else { return byFrecency(rows) }
+        let end = HistorySearchIndex.quantumEnd(last)
+        if end > last {
+            rows += try tailRows(match, in: table, startsWithText: startsWithText, like: like, from: last + 1, to: end, in: db)
+        }
+        return Array(byFrecency(rows).prefix(limit))
+    }
+
+    /// The rest of a full window's last quantum: the first `FixedChoices.quantumTailScan`
+    /// matches after the window, kept where the address test holds. The limit applies to the
+    /// matches read, before that test, so a quantum of tied pages that fail it costs no more.
+    static func tailRows(
+        _ match: String, in table: String, startsWithText: Bool, like: String?, from: Int64, to: Int64, in db: Database
+    ) throws -> [MatchRow] {
+        let address = startsWithText ? "p.address LIKE ? ESCAPE '\\'" : "(p.address LIKE ? ESCAPE '\\') IS NOT 1"
+        let statement = try db.cachedStatement(sql: """
+            SELECT p.url, p.title, p.frecency, p.searchOrder
+            FROM (SELECT rowid AS r FROM \(table) WHERE \(table) MATCH ? AND rowid BETWEEN ? AND ? ORDER BY rowid LIMIT ?) s
+            CROSS JOIN \(Schema.historyPlace) p ON p.searchOrder = s.r
+            WHERE \(address)
+            """)
+        return try Row.fetchAll(statement, arguments: [match, from, to, FixedChoices.quantumTailScan, like]).map(MatchRow.init)
+    }
+
+    /// The rows of one walk down `table` (`historyRanked` or `historyLead`) with `searchOrder`
+    /// in `from...to`, in index order.
+    static func walkRows(
+        _ match: String, in table: String, startsWithText: Bool, like: String?, from: Int64, to: Int64, limit: Int,
+        in db: Database
+    ) throws -> [MatchRow] {
+        // CROSS JOIN keeps the index as the outer loop, so its rowid order is the result's order
+        // and SQLite stops at the limit (no sort). The rowid bounds are FTS5's own range filter.
+        let address = startsWithText ? "p.address LIKE ? ESCAPE '\\'" : "(p.address LIKE ? ESCAPE '\\') IS NOT 1"
+        let statement = try db.cachedStatement(sql: """
+            SELECT p.url, p.title, p.frecency, p.searchOrder
+            FROM \(table) s CROSS JOIN \(Schema.historyPlace) p ON p.searchOrder = s.rowid
+            WHERE \(table) MATCH ? AND \(address) AND s.rowid BETWEEN ? AND ?
+            ORDER BY s.rowid LIMIT ?
+            """)
+        return try Row.fetchAll(statement, arguments: [match, like, from, to, limit]).map(MatchRow.init)
+    }
+
+    /// `rows` by exact frecency. They come in `searchOrder` order already, which can differ only
+    /// for pages less than one quantum apart.
+    static func byFrecency(_ rows: [MatchRow]) -> [MatchRow] {
+        rows.sorted { $0.frecency != $1.frecency ? $0.frecency > $1.frecency : $0.order < $1.order }
+    }
+
+    /// The best `fetch` rows from the first index: every match is read, then SQLite keeps the
+    /// best `fetch` in one pass (a top-N sort). `LIKE NULL` is NULL for every row when there is
+    /// no address prefix, so the order falls back to frecency alone.
+    static func firstIndexRows(_ pattern: String, like: String?, fetch: Int, in db: Database) throws -> [MatchRow] {
         let statement = try db.cachedStatement(sql: """
             SELECT p.url, p.title, p.frecency
             FROM \(Schema.historySearch) s
@@ -397,23 +602,7 @@ extension AppDatabase {
             ORDER BY (p.address LIKE ? ESCAPE '\\') DESC, p.frecency DESC
             LIMIT ?
             """)
-        // When variants eat into the window, fetch again with a bigger one; the cost grows only
-        // for that rare case.
-        var fetch = initialFetchFactor * limit
-        while true {
-            let rows = try Row.fetchAll(statement, arguments: [pattern, like, fetch])
-            var seen = Set<String>()
-            var pages: [PageCandidate] = []
-            for row in rows {
-                guard let url = URL(string: row["url"]),
-                      seen.insert(AddressBarSuggestions.addressKey(url)).inserted
-                else { continue }
-                pages.append(PageCandidate(url: url, title: row["title"], frecency: row["frecency"], isFavorite: false))
-                if pages.count == limit { return pages }
-            }
-            if rows.count < fetch { return pages }
-            fetch *= fetchGrowthFactor
-        }
+        return try Row.fetchAll(statement, arguments: [pattern, like, fetch]).map(MatchRow.init)
     }
 }
 
@@ -425,6 +614,13 @@ struct HistoryQuery {
     let pattern: String?
     /// The text as the start of an address, or nil when it can't be one (it has spaces).
     let addressPrefix: String?
+    /// The MATCH expression on the leads (`HistorySearchIndex.lead`) for addresses that start
+    /// with the text, or nil without an `addressPrefix`. Every address `LIKE addressPrefix%`
+    /// matches it.
+    let leadPattern: String?
+    /// One letter: `pattern` matches addresses only, and the ordered index reads it from the
+    /// leads (`leadPattern` selects the same pages).
+    let matchesAddressesOnly: Bool
     /// The text as adaptive history stores it: lowercased, without scheme or `www.`.
     let inputKey: String
 
@@ -460,6 +656,19 @@ struct HistoryQuery {
         } else {
             pattern = words.joined(separator: " ")
         }
+        // The ordered index reads addresses that start with the text from the leads
+        // (`HistorySearchIndex.lead`): only first labels, so an anchored walk never reads the
+        // postings of words in titles and paths. With no spaces there is one word, the text.
+        let (lead, isWhole) = HistorySearchIndex.lead(ofText: text)
+        if addressPrefix == nil || words.count != 1 || !lead.contains(where: { $0.isLetter || $0.isNumber }) {
+            leadPattern = nil
+        } else {
+            // A whole lead is a prefix of the address's lead; otherwise the text names the whole
+            // lead and goes on past it, which `LIKE` checks.
+            let phrase = "\"" + lead.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+            leadPattern = "^ " + phrase + (isWhole ? "*" : "")
+        }
+        matchesAddressesOnly = text.count < FixedChoices.minTitleSearchLength
     }
 
     /// Escapes `LIKE` wildcards for use with `ESCAPE '\'`.

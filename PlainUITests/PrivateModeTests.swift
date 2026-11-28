@@ -117,6 +117,25 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertEqual(app.buttons["addressPill"].label, "Address", "out of private")
     }
 
+    /// A page seen only in a private tab never becomes a suggestion; a regular tab's page does.
+    func testPrivatePagesNeverBecomeSuggestions() throws {
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        tabsMenu(app, pick: "New Private Tab")
+        go(app, to: "/b")
+        waitForPage(app, "Page B")
+        // History is written in batches (FixedChoices.historyFlushInterval, 2 s).
+        Thread.sleep(forTimeInterval: 2.5)
+
+        let field = app.textFields["searchField"]
+        app.buttons["addressPill"].tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 2))
+        field.typeText("Plain Tes")
+        XCTAssertTrue(app.buttons["Plain Test A"].waitForExistence(timeout: 5), "the regular tab's page is a suggestion")
+        XCTAssertFalse(app.buttons["Plain Test B"].exists, "the private tab's page is not")
+    }
+
     /// The start screen of an empty private tab says Private, and leaves private in one tap.
     func testStartScreenLeavesPrivate() throws {
         let app = try launch()

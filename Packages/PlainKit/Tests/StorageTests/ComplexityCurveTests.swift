@@ -4,16 +4,32 @@ import GRDB
 @testable import Storage
 import Testing
 
-/// Time against size for the address bar's query and the tab session's launch read, at three sizes
-/// each, with SQLite's query plan for every statement the keystroke runs (docs/research/perf-pass-3.md,
-/// "Complexity"). Slow to seed (100k pages), so it runs only with `PLAIN_CURVES=1`:
-/// `PLAIN_CURVES=1 swift test --filter ComplexityCurveTests`.
+/// Time against size for the address bar's query and the tab session's launch read, with SQLite's
+/// query plan for every statement the keystroke runs (docs/research/perf-pass-3.md, "Complexity"
+/// and "Bounded suggestion query"). Slow to seed (half a million pages), so it runs only with
+/// `PLAIN_CURVES=1`: `PLAIN_CURVES=1 swift test --filter ComplexityCurveTests`.
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["PLAIN_CURVES"] == "1"))
 struct ComplexityCurveTests {
-    static let historySizes = [1_000, 10_000, 100_000]
+    /// 500k is five times `FixedChoices.historyMaxPlaces`: past any real history, to show the shape.
+    static let historySizes = [1_000, 10_000, 100_000, 500_000]
     static let tabSizes = [10, 100, 1_000]
 
-    /// Each size seeded the same way as `OmniboxPerformanceTests`; the same keystrokes at each.
+    /// The keystrokes measured, by length: common and rare words of the seed's vocabulary.
+    static let groups: [(String, [String])] = [
+        ("1 letter", ["g", "s", "n", "y", "w", "a", "m", "d"]),
+        ("2 letters", ["gi", "sw", "ne", "yo", "ap", "wi", "mu", "do"]),
+        ("3 letters", ["git", "swi", "new", "you", "app", "wik", "mus", "doc"]),
+        ("4 letters", ["gith", "swif", "news", "yout", "appl", "wiki", "musi", "docs"]),
+        ("5 letters", ["githu", "swift", "youtu", "apple", "wikip", "music", "devel", "tutor"]),
+        ("6 letters", ["github", "youtub", "wikipe", "develo", "tutori", "review", "weathe", "recipe"]),
+        ("2 words", ["swift ui", "apple developer", "docs swift", "youtube music"]),
+    ]
+
+    /// Each size seeded the same way as `OmniboxPerformanceTests`, with the first index built
+    /// beside the ordered one, so both answer the same keystrokes on the same file: A (first
+    /// index) and B (ordered) alternate query by query, and each round swaps which goes first,
+    /// so load on the host drifts over both. Times are the whole `addressBarCandidates` call, the
+    /// keystroke's database work.
     @Test func addressBarQueryAgainstHistorySize() async throws {
         var lines: [String] = []
         for size in Self.historySizes {
@@ -22,54 +38,122 @@ struct ComplexityCurveTests {
             let database = try await AppDatabase.open(at: folder.appending(path: "Plain.sqlite"))
             var generator = SeededGenerator(seed: 42)
             let vocabulary = OmniboxPerformanceTests.vocabulary(using: &generator)
+            let seedStart = ContinuousClock.now
             try await OmniboxPerformanceTests.seed(database, pages: size, vocabulary: vocabulary, using: &generator)
+            let seedTime = ContinuousClock.now - seedStart
+            let orderedBytes = try await Self.fileBytes(database)
+            try await SearchIndexTests.addFirstIndex(to: database)
+            let bothBytes = try await Self.fileBytes(database)
             for index in 0..<20 {
                 try await database.addFavorite(url: URL(string: "https://\(vocabulary[index]).com/")!, title: vocabulary[index + 20])
             }
-            let groups: [(String, [String])] = [
-                ("1 letter", ["g", "s", "n", "y", "w", "a", "m", "d"]),
-                ("2-3 letters", ["gi", "git", "sw", "swi", "ne", "yo", "wik", "ap"]),
-                ("word", ["github", "swift", "youtube", "wikipedia", "developer", "music"]),
-                ("2 words", ["swift ui", "apple developer", "docs swift", "youtube music"]),
-            ]
-            for (_, queries) in groups { for query in queries { _ = try await database.addressBarCandidates(for: query) } }
-            var parts: [String] = []
-            for (name, queries) in groups {
-                var samples: [Duration] = []
-                var matches = 0
-                for _ in 0..<5 {
+            lines.append("pages \(size): seeded with the ordered index in \(OmniboxPerformanceTests.ms(seedTime)); file \(orderedBytes / 1_000_000) MB, first index adds \((bothBytes - orderedBytes) / 1_000_000) MB")
+            func run(_ query: String, firstIndex: Bool) async throws -> Duration {
+                if firstIndex { database.historyIndex.readFirstIndex() } else { database.historyIndex.readOrderedIndex() }
+                let start = ContinuousClock.now
+                _ = try await database.addressBarCandidates(for: query)
+                return ContinuousClock.now - start
+            }
+            // Warm both: page cache and statement cache, as the app is after its first keystroke.
+            for (_, queries) in Self.groups {
+                for query in queries {
+                    _ = try await run(query, firstIndex: true)
+                    _ = try await run(query, firstIndex: false)
+                }
+            }
+            for (name, queries) in Self.groups {
+                var first: [Duration] = [], ordered: [Duration] = []
+                for round in 0..<6 {
                     for query in queries {
-                        let start = ContinuousClock.now
-                        _ = try await database.addressBarCandidates(for: query)
-                        samples.append(ContinuousClock.now - start)
+                        if round.isMultiple(of: 2) {
+                            first.append(try await run(query, firstIndex: true))
+                            ordered.append(try await run(query, firstIndex: false))
+                        } else {
+                            ordered.append(try await run(query, firstIndex: false))
+                            first.append(try await run(query, firstIndex: true))
+                        }
                     }
                 }
-                // How many index rows the FTS match visits for these queries (the n each costs).
+                // What each reads: every FTS match (the first index) against at most two short
+                // walks down the ordered index.
+                var matches = 0
                 for query in queries {
                     guard let pattern = HistoryQuery(query).pattern else { continue }
                     matches += try await database.writer.read { db in
                         try Int.fetchOne(db, sql: "SELECT count(*) FROM \(Schema.historySearch) WHERE \(Schema.historySearch) MATCH ?", arguments: [pattern]) ?? 0
                     }
                 }
-                samples.sort()
-                parts.append("\(name) p50 \(OmniboxPerformanceTests.ms(samples[samples.count / 2])) p95 \(OmniboxPerformanceTests.ms(samples[Int(Double(samples.count - 1) * 0.95)])) (FTS rows visited avg \(matches / queries.count))")
+                lines.append("  \(name): first index \(Self.summary(first)), ordered \(Self.summary(ordered)) (first index visits avg \(matches / queries.count) matches)")
             }
-            lines.append("pages \(size): " + parts.joined(separator: "; "))
-            if size == Self.historySizes.last {
+            database.historyIndex.readOrderedIndex()
+            if size == 100_000 || size == Self.historySizes.last {
                 let plans = try await database.writer.read { db in try Self.plans(in: db) }
-                lines.append(contentsOf: plans)
+                lines.append(contentsOf: plans.map { "  " + $0 })
             }
+            // Each size as it finishes, so a long run shows its progress.
+            print("[perf] address bar query vs history size:\n  " + lines.joined(separator: "\n  "))
+            lines = []
         }
-        print("[perf] address bar query vs history size:\n  " + lines.joined(separator: "\n  "))
     }
 
-    /// The query plan of each statement a keystroke runs, on the seeded database.
+    static func summary(_ samples: [Duration]) -> String {
+        let sorted = samples.sorted()
+        return "p50 \(OmniboxPerformanceTests.ms(sorted[sorted.count / 2])) p95 \(OmniboxPerformanceTests.ms(sorted[Int(Double(sorted.count - 1) * 0.95)]))"
+    }
+
+    static func fileBytes(_ database: AppDatabase) async throws -> Int {
+        try await database.writer.writeWithoutTransaction { db in
+            _ = try? db.checkpoint(.truncate)
+            let pages = try Int.fetchOne(db, sql: "PRAGMA page_count") ?? 0
+            let free = try Int.fetchOne(db, sql: "PRAGMA freelist_count") ?? 0
+            let size = try Int.fetchOne(db, sql: "PRAGMA page_size") ?? 0
+            return (pages - free) * size
+        }
+    }
+
+    /// The ordered index's two walks (`AppDatabase.rankedRows`): addresses that start with the
+    /// text, then the other matches.
+    static func rankedPlans(in db: Database) throws -> [[String]] {
+        // As `AppDatabase.addressRows` and `AppDatabase.walkRows` write them.
+        let starts = """
+            SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE ? ESCAPE '\\') AS starts
+            FROM \(Schema.historyLead) s CROSS JOIN \(Schema.historyPlace) p ON p.searchOrder = s.rowid
+            WHERE \(Schema.historyLead) MATCH ?
+            ORDER BY s.rowid LIMIT ?
+            """
+        let others = """
+            SELECT p.url, p.title, p.frecency, p.searchOrder
+            FROM \(Schema.historyRanked) s CROSS JOIN \(Schema.historyPlace) p ON p.searchOrder = s.rowid
+            WHERE \(Schema.historyRanked) MATCH ? AND (p.address LIKE ? ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN ? AND ?
+            ORDER BY s.rowid LIMIT ?
+            """
+        return try [
+            plan(starts, ["swi%", "^ \"swi\"*", 64], in: db),
+            plan(others, ["\"swi\"*", "swi%", Int64.min, Int64.max, 8], in: db),
+        ]
+    }
+
+    /// The address index's range, for text whose address walk keeps few of the matches it reads.
+    static func addressRangePlan(in db: Database) throws -> [String] {
+        try plan("""
+            SELECT url, title, frecency, searchOrder FROM \(Schema.historyPlace) INDEXED BY historyPlace_on_address
+            WHERE address >= ? COLLATE NOCASE AND address < ? COLLATE NOCASE AND address LIKE ? ESCAPE '\\'
+            ORDER BY frecency DESC LIMIT ?
+            """, ["github.com/a-", "github.com/a-\u{10FFFF}", "github.com/a-%", 8], in: db)
+    }
+
+    static func plan(_ sql: String, _ arguments: StatementArguments, in db: Database) throws -> [String] {
+        try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + sql, arguments: arguments).map { $0["detail"] as String? ?? "" }
+    }
+
+    /// The query plan of each statement a keystroke runs, on the seeded database, with the first
+    /// index's history statement for comparison.
     static func plans(in db: Database) throws -> [String] {
         let statements: [(String, String, StatementArguments)] = [
-            ("history FTS", """
+            ("history, first index", """
                 SELECT p.url, p.title, p.frecency FROM \(Schema.historySearch) s JOIN \(Schema.historyPlace) p ON p.id = s.rowid
                 WHERE \(Schema.historySearch) MATCH ? ORDER BY (p.address LIKE ? ESCAPE '\\') DESC, p.frecency DESC LIMIT ?
-                """, ["\"swift\"*", "swift%", 16]),
+                """, ["\"swi\"*", "swi%", 8]),
             ("site", """
                 SELECT url, title, frecency FROM \(Schema.historyPlace) INDEXED BY historyPlace_sites
                 WHERE address >= ? AND address < ? AND instr(address, '/') = 0 AND instr(address, '?') = 0
@@ -83,9 +167,12 @@ struct ComplexityCurveTests {
         ]
         var out: [String] = []
         for (name, sql, arguments) in statements {
-            let rows = try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + sql, arguments: arguments)
-            out.append("plan \(name): " + rows.map { String($0["detail"] as String? ?? "") }.joined(separator: " | "))
+            out.append("plan \(name): " + (try plan(sql, arguments, in: db)).joined(separator: " | "))
         }
+        let ranked = try rankedPlans(in: db)
+        out.append("plan history, ordered, address walk: " + ranked[0].joined(separator: " | "))
+        out.append("plan history, ordered, other walk: " + ranked[1].joined(separator: " | "))
+        out.append("plan history, address range (punctuation fallback): " + (try addressRangePlan(in: db)).joined(separator: " | "))
         return out
     }
 

@@ -107,7 +107,8 @@ final class IsolatedApplication: XCUIApplication {
         let target = CGSize(width: values[0], height: values[1])
         func reached() -> Bool {
             let window = windows.firstMatch.frame
-            return abs(window.width - target.width) < 4 && abs(window.height - target.height) < 4
+            // The system rounds a window to its own grid (684x984.5 for 684x980).
+            return abs(window.width - target.width) < 8 && abs(window.height - target.height) < 8
         }
         if reached() { return }
         // 0. A second launch: the scene comes back under its size restrictions

@@ -10,7 +10,7 @@ final class PerfTests: XCTestCase {
     /// Long enough for the bar swipe's spring (`Motion.tabSwitchSpring`, 0.35 s) to settle with a
     /// wide margin for a loaded simulator; the interval ends well inside it.
     private static let swipeSettleWait: TimeInterval = 2
-    /// Long enough for the gallery's zoom (`Motion.galleryZoom`, 0.42 s; Core Animation settles it
+    /// Long enough for the gallery's zoom (`Motion.galleryZoom`, 0.3 s; Core Animation settles it
     /// near 1 s) to bring the gallery's bar in, with a margin for a loaded simulator.
     private static let galleryZoomWait: TimeInterval = 1.5
 
@@ -262,9 +262,13 @@ final class PerfTests: XCTestCase {
         let metric = XCTOSSignpostMetric(
             subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.galleryShow)
         )
+        // The dead time before the page moves, inside it (reported, not budgeted).
+        let firstFrame = XCTOSSignpostMetric(
+            subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.galleryShowFirstFrame)
+        )
         let gallery = app.scrollViews["tabGallery"]
         let done = app.buttons["galleryDone"]
-        measure(metrics: [metric], options: options) {
+        measure(metrics: [metric, firstFrame], options: options) {
             app.buttons["tabs"].tap()
             // The cards' scroll view exists from the first frame, but the gallery's bar (Done)
             // fades in over the zoom's second half: until then Done is not on screen, and a tap
@@ -428,9 +432,13 @@ final class PerfTests: XCTestCase {
         let metric = XCTOSSignpostMetric(
             subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.galleryOpenTab)
         )
+        // The dead time before the card moves, inside it (reported, not budgeted).
+        let firstFrame = XCTOSSignpostMetric(
+            subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.galleryOpenTabFirstFrame)
+        )
         let gallery = app.scrollViews["tabGallery"]
         var target = (card: "Plain Test A", heading: "Page A")
-        measure(metrics: [metric], options: options) {
+        measure(metrics: [metric, firstFrame], options: options) {
             app.buttons["tabs"].tap()
             // The cards move until the zoom settles: a tap before then can land on the wrong one.
             _ = XCTWaiter.wait(for: [XCTestExpectation(description: "gallery settles")], timeout: Self.galleryZoomWait)

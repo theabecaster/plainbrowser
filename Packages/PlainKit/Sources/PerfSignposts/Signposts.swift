@@ -377,6 +377,14 @@ public enum Signposts {
     /// Interval: a card zooming into its page, until the page visibly rests there (`visualSettle`,
     /// the same rule as `gallery.show`, since 2026-11-27); the live page takes over then.
     public static let galleryOpenTab: StaticString = "gallery.openTab"
+    /// Interval: the dead time before the page moves into its card, from where `gallery.show`
+    /// starts (the tabs button's action, or the swipe up's pan starting) to the first frame whose
+    /// page has moved at least a quarter point. A late start reads as lag however quick the spring
+    /// is (docs/research/motion-audit.md); the gallery perf test reports it, unbudgeted. Not under
+    /// Reduce Motion (nothing moves).
+    public static let galleryShowFirstFrame: StaticString = "gallery.showFirstFrame"
+    /// Interval: the same for `gallery.openTab`, from the card's tap to its first moved frame.
+    public static let galleryOpenTabFirstFrame: StaticString = "gallery.openTabFirstFrame"
     /// Interval: a card flicked away (or closed from its button or menu), until the cards reflow.
     public static let galleryCardClose: StaticString = "gallery.cardClose"
     /// Interval: one scroll of the gallery, from the finger down until it stops moving.

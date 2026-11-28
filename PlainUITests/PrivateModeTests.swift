@@ -235,11 +235,14 @@ final class PrivateModeTests: XCTestCase {
     private func close(_ app: XCUIApplication, _ how: Close, file: StaticString = #filePath, line: UInt = #line) {
         let grabber = app.buttons["search.close"]
         let cancel = app.buttons["search.cancel"]
-        let ready = NSPredicate { _, _ in grabber.isHittable || cancel.isHittable }
+        // Cancel (a top bar's card, the Duo's inner screen) reports no hit point to XCUITest
+        // there although it takes a tap: its existence is the signal.
+        let ready = NSPredicate { _, _ in (grabber.exists && grabber.isHittable) || cancel.exists }
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 3), .completed,
                        "the sheet is up", file: file, line: line)
+        let usesGrabber = grabber.exists && grabber.isHittable
         switch how {
-        case .grabber: (grabber.isHittable ? grabber : cancel).tap()
+        case .grabber: (usesGrabber ? grabber : cancel).tap()
         case .outside:
             // Outside the card, as SearchSheetTests: above a sheet, beside a top bar's card.
             let card = app.otherElements["searchCard"].frame
@@ -250,7 +253,7 @@ final class PrivateModeTests: XCTestCase {
             window.coordinate(withNormalizedOffset: .zero).withOffset(point).tap()
         case .swipe:
             // Only a sheet swipes (a top bar's card has none); elsewhere this case is the grabber's.
-            guard grabber.isHittable else { return close(app, .grabber, file: file, line: line) }
+            guard usesGrabber else { return close(app, .grabber, file: file, line: line) }
             let field = app.textFields["searchField"]
             let start = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1.6))
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 320)), withVelocity: 900, thenHoldForDuration: 0)

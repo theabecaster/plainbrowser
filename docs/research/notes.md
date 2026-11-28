@@ -82,6 +82,7 @@ These are the key facts from seven research reports, kept for builders. The plan
   - `UISplitArrangement.axes(.horizontal)`, with `ViewProperties` `width`/`height` `DimensionRange` (`.fractional`, `.absolute`, `.automatic`, `.intrinsic`).
   - Never put a scroll view, split VC or tab VC inside it, and never put it inside one. A `UINavigationController` around it is fine.
   - It has no delegate. Read `state(for:)` during layout.
+  - In a portrait-shaped area it does not split side by side, even with `.axes(.horizontal)` and a fixed primary width: on the iPad Pro 13" in portrait (1032 by 1376) the primary filled the area (`splitAxis` vertical) and the secondary was hidden; in landscape (1376 by 1032) both showed at 688 pt (2026-11-28).
 - **`reservedRegions(kind: .occlusion | .division, options: .includeInactive)`:** returns `[ReservedRegion]` with `id`, `kind`, `frame`, `margins` and `isActive`. UIKit re-runs `updateConstraints()` when the regions change.
 - **Fold behavior:** the fold region is active only when the phone is partially open. Fully open, the inner screen is flat.
 - **Vertical bar:**

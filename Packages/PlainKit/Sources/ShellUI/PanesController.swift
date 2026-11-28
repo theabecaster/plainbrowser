@@ -125,17 +125,43 @@ final class TouchReportingView: UIView {
     }
 }
 
-/// The page panes. A split's two panes live in one `UIArrangementViewController` (`.split`,
-/// horizontal axis), which places them on either side of a partly folded crease. A lone pane lives
-/// beside it in a plain container that fills the area: the arrangement never lets a view cross an
-/// active fold (it shrinks it to one side, or hides it), and a single page keeps spanning the
-/// screen in book pose (docs/plan.md, section 6).
+/// Two panes side by side at a set split: the first `primaryWidth` wide from the leading edge, the
+/// second taking the rest. Frames only, so it lays them out the same in any window shape.
+private final class PairHost: UIViewController {
+    var primaryWidth: CGFloat = 0 {
+        didSet { if primaryWidth != oldValue { view.setNeedsLayout() } }
+    }
+    /// The first pane, then the second.
+    var panes: [UIViewController] = []
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard panes.count == 2 else { return }
+        let bounds = view.bounds
+        let width = min(max(0, primaryWidth), bounds.width)
+        panes[0].view.frame = CGRect(x: bounds.minX, y: bounds.minY, width: width, height: bounds.height)
+        panes[1].view.frame = CGRect(x: bounds.minX + width, y: bounds.minY, width: bounds.width - width, height: bounds.height)
+    }
+}
+
+/// The page panes. A flat split's two panes sit side by side in a plain host at the width the
+/// layout decided (on the crease on the Duo, halves on iPad). A partly folded split's live in a
+/// `UIArrangementViewController` (`.split`, horizontal axis), which places them on either side of
+/// the crease. A lone pane lives in a plain container that fills the area: the arrangement never
+/// lets a view cross an active fold (it shrinks it to one side, or hides it), and a single page
+/// keeps spanning the screen in book pose (docs/plan.md, section 6).
+///
+/// The arrangement is only for the fold: in a portrait-shaped area (the iPad in portrait, 1032 by
+/// 1376 pt) it shows the primary view alone, filling the area, and hides the secondary, whatever
+/// widths it is given (docs/research/notes.md).
 ///
 /// Slot `i` always shows the window's pane `i`. Where only one pane can show (the outer screen,
 /// inner portrait), the focused pane's slot shows alone, so its web view keeps its parent (the
-/// slot's container) through a fold; only the slot moves between the two hosts.
+/// slot's container) through a fold; only the slot moves between the hosts.
 final class PanesController {
     let arrangement = UIArrangementViewController()
+    /// Holds a flat split's two panes.
+    private let pair = PairHost()
     /// Holds a lone pane, filling `view`.
     private let single = UIViewController()
     let slots = [PaneSlot(), PaneSlot()]
@@ -147,7 +173,7 @@ final class PanesController {
 
     func install(in parent: UIViewController) {
         view.backgroundColor = .clear
-        for host in [arrangement, single] {
+        for host in [arrangement, pair, single] {
             parent.addChild(host)
             host.view.frame = view.bounds
             host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -157,57 +183,79 @@ final class PanesController {
         }
     }
 
-    /// Shows `slotsToShow` (one or two slot indices), a split's primary `primaryWidth` wide (nil:
-    /// the arrangement decides, beside the fold when it is active). Does nothing when nothing
-    /// changed.
+    /// Shows `slotsToShow` (one or two slot indices), a split's primary `primaryWidth` wide, side
+    /// by side (nil: partly folded, the arrangement places them beside the fold). Does nothing
+    /// when nothing changed.
     func show(_ slotsToShow: [Int], primaryWidth: CGFloat?) {
         guard slotsToShow != shown || (slotsToShow.count == 2 && primaryWidth != self.primaryWidth) else { return }
         let previous = shown
+        let wasArranged = previous.count == 2 && self.primaryWidth == nil
         shown = slotsToShow
         self.primaryWidth = primaryWidth
+        let order = slotsToShow.map { slots[$0] }
+
+        // Out of the arrangement unless it keeps the same two panes (a partly folded split).
+        let staysArranged = wasArranged && slotsToShow.count == 2 && primaryWidth == nil && previous == slotsToShow
+        if wasArranged, !staysArranged {
+            arrangement.setViewController(nil, for: .secondary)
+            arrangement.setViewController(nil, for: .primary)
+        }
 
         guard slotsToShow.count == 2 else {
-            // Alone: out of the arrangement, into the full-size container.
-            if previous.count == 2 {
-                arrangement.setViewController(nil, for: .secondary)
-                arrangement.setViewController(nil, for: .primary)
-            }
-            let slot = slots[slotsToShow[0]]
+            // Alone: into the full-size container.
+            let slot = order[0]
             if slot.parent !== single {
-                for other in slots where other.parent === single { remove(other) }
+                for other in slots where other.parent === single || other.parent === pair { remove(other) }
+                pair.panes = []
                 single.addChild(slot)
                 slot.view.frame = single.view.bounds
                 slot.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
                 single.view.addSubview(slot.view)
                 slot.didMove(toParent: single)
             }
-            arrangement.view.isHidden = true
-            single.view.isHidden = false
+            reveal(single)
             return
         }
 
+        if let primaryWidth {
+            // Flat: side by side at the layout's width.
+            if pair.panes.map({ ObjectIdentifier($0) }) != order.map({ ObjectIdentifier($0) }) {
+                for slot in slots where slot.parent === single || slot.parent === pair { remove(slot) }
+                for slot in order {
+                    pair.addChild(slot)
+                    slot.view.autoresizingMask = []
+                    pair.view.addSubview(slot.view)
+                    slot.didMove(toParent: pair)
+                }
+                pair.panes = order
+            }
+            pair.primaryWidth = primaryWidth
+            pair.view.setNeedsLayout()
+            reveal(pair)
+            return
+        }
+
+        // Partly folded: the arrangement puts one pane on each side of the crease.
         var arrangementValue = UISplitArrangement.split.axes(.horizontal)
         var primary = arrangementValue.defaultViewProperties
         var secondary = arrangementValue.defaultViewProperties
-        if let primaryWidth {
-            primary.width.minimum = .absolute(primaryWidth)
-            primary.width.preferred = .absolute(primaryWidth)
-            primary.width.maximum = .absolute(primaryWidth)
-        } else {
-            primary.width.preferred = .fractional(0.5)
-            secondary.width.preferred = .fractional(0.5)
-        }
+        primary.width.preferred = .fractional(0.5)
+        secondary.width.preferred = .fractional(0.5)
         arrangementValue.setViewProperties(primary, for: .primary)
         arrangementValue.setViewProperties(secondary, for: .secondary)
-        if previous != slotsToShow {
-            for slot in slots where slot.parent === single { remove(slot) }
-            arrangement.setViewController(nil, for: .secondary)
-            arrangement.setViewController(slots[slotsToShow[0]], for: .primary)
-            arrangement.setViewController(slots[slotsToShow[1]], for: .secondary)
+        if !staysArranged {
+            for slot in slots where slot.parent === single || slot.parent === pair { remove(slot) }
+            pair.panes = []
+            arrangement.setViewController(order[0], for: .primary)
+            arrangement.setViewController(order[1], for: .secondary)
         }
         arrangement.updateArrangement(arrangementValue, animated: false)
-        arrangement.view.isHidden = false
-        single.view.isHidden = true
+        reveal(arrangement)
+    }
+
+    /// Shows `host` and hides the other two.
+    private func reveal(_ host: UIViewController) {
+        for other in [arrangement, pair, single] { other.view.isHidden = other !== host }
     }
 
     private func remove(_ slot: PaneSlot) {

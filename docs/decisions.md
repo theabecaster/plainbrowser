@@ -590,12 +590,19 @@ Each entry: what was chosen, and why. Newest last.
   itself: with a fixed width that crosses an active fold it hides both panes (seen on the
   simulator). A split needs two 375 pt panes (`FixedChoices.splitMinimumPaneWidth`), so inner
   portrait (669 pt) shows one pane.
+- **A flat split is two plain frames, not the arrangement (2026-11-28).** In a portrait-shaped
+  area (the iPad in portrait, 1032 by 1376 pt) `UIArrangementViewController` shows the primary
+  view alone over the whole area and hides the secondary, even with the primary's width fixed to
+  half (`state(for:)`: primary not hidden, secondary hidden; seen on the iPad Pro 13" and mini
+  simulators). Open in Other Pane then left one page on screen. A flat split now sits in a plain
+  host that sets both frames from the layout's primary width; the arrangement only holds a partly
+  folded split, which is what it is for.
 - **Slot `i` shows pane `i`.** The two `PaneSlot` view controllers never trade panes; where only
   one pane can show (outer screen, inner portrait, no split) the focused pane's slot sits alone in
   a plain full-size container beside the arrangement: partly folded, the arrangement shrinks a
   lone view to one side of the fold (or hides it when its width is fixed), and a single page must
   keep spanning the screen. The web view stays in its slot's container through a fold; only the
-  slot moves between the two hosts. The other pane's tab is detached (suspended, a live tier when it
+  slot moves between the hosts. The other pane's tab is detached (suspended, a live tier when it
   comes back) and re-attached on unfold. Swap and Close Pane re-parent web views without a reload.
 - **The other pane keeps the expanded bar's bottom inset**, so a focus switch never relayouts
   either page; only the focused page's inset follows the collapsing bar.

@@ -455,6 +455,12 @@ struct TopChromeGeometry: Equatable {
         max(stripTop + stripTranslation(reading: reading, strip: strip), stripClipTop)
     }
 
+    /// The strip's opacity for the share of it still below the clip line: whole down to a third,
+    /// then softening to nothing as the last of it goes under.
+    static func stripAlpha(visible: CGFloat) -> CGFloat {
+        min(max(visible / 0.35, 0), 1)
+    }
+
     /// The share of the strip's height still below the clip line (1 all of it, 0 none: the strip
     /// is hidden, so its glass draws nothing while reading). 1 for a geometry without a strip (one
     /// read before the strip came, which has nothing to clip).

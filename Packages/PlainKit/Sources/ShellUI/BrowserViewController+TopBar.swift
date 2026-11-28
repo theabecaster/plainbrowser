@@ -477,9 +477,10 @@ extension BrowserViewController {
         let visible = geometry.stripVisibleFraction(reading: driver, strip: strip)
         // All of it under the line: hidden, so its glass, plates and fade draw nothing.
         if let well = top.stripWell, well.isHidden != (visible <= 0) { well.isHidden = visible <= 0 }
-        // Whole whenever shown: the clip hides it, never a fade (the tab list's entrance animates
-        // this from 0 inside its spring).
-        stripView.alpha = 1
+        // The clip hides it; the last third under the line also softens, so the tabs' rings and
+        // edges never linger as a hairline along the band (the plates and rings follow a fade;
+        // the glass is clipped anyway). The tab list's entrance animates this from 0 in its spring.
+        stripView.alpha = TopChromeGeometry.stripAlpha(visible: visible)
         // A strip mostly under the line takes no taps meant for the page, and VoiceOver skips it.
         let usable = visible > 0.5
         if stripView.isUserInteractionEnabled != usable { stripView.isUserInteractionEnabled = usable }

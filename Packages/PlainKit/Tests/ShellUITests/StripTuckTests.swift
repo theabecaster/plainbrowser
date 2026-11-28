@@ -76,12 +76,14 @@ struct StripTuckTests {
         tuck.release(current: before, collapse: 0.75)
         #expect(tuck.update(collapse: 0.75, reveal: 0) == 1)
         var last: CGFloat = 1
-        for step in stride(from: 0.75, through: 0, by: -0.05) {
+        for index in stride(from: 15, through: 0, by: -1) {
+            let step = CGFloat(index) / 20
             let strip = tuck.update(collapse: CGFloat(step), reveal: 0)
             #expect(strip <= last + 0.0001 && strip >= CGFloat(step) - 0.0001)
             last = strip
         }
-        #expect(last == 0)
+        #expect(last < 0.0001)
+        #expect(tuck.update(collapse: 0, reveal: 0) == 0, "out with the field")
     }
 
     @Test func aCollapsedBarWhosePageLeavesItsTopLatches() {
@@ -125,6 +127,13 @@ struct StripTuckTests {
             // Nothing of it is ever drawn above the row band's line (over the row or the clock).
             #expect(bar.stripVisibleTop(reading: p, strip: p) >= bar.stripClipTop)
         }
+    }
+
+    @Test func softensOnlyAsTheLastOfItGoesUnder() {
+        #expect(TopChromeGeometry.stripAlpha(visible: 1) == 1)
+        #expect(TopChromeGeometry.stripAlpha(visible: 0.5) == 1)
+        #expect(TopChromeGeometry.stripAlpha(visible: 0) == 0)
+        #expect(TopChromeGeometry.stripAlpha(visible: 0.175) > 0.49 && TopChromeGeometry.stripAlpha(visible: 0.175) < 0.51)
     }
 
     @Test func pageRoomGivenBackWhileReading() {

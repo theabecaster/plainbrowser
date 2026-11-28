@@ -2138,9 +2138,12 @@ extension DarkPages {
               if (verdict !== 'convert') return;
               if (byContent()) verdict = 'native';
               else {
-                // The new view may have a background of its own: the area past the edges follows.
-                const color = rootColor();
-                if (color && color[3] >= 0.5) ground = over(mapRGBA('b', color), PAGE_BG);
+                // The new view may have a background of its own: the area past the edges
+                // follows. Not on a page judged without one: its root now carries Plain's.
+                if (!noBackground) {
+                  const color = rootColor();
+                  ground = color && color[3] >= 0.5 ? over(mapRGBA('b', color), PAGE_BG) : PAGE_BG;
+                }
               }
               render();
             }), CHECK_DELAY);

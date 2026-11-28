@@ -941,8 +941,10 @@ sources: docs/research/notes.md, "Page appearance, both ways".
   apart from Plain's own colors. Change one site from the address bar." The area past a converted
   page's edges (and the strip under the status bar) takes the page's own converted background,
   tint included. The glyphs stay (moon, sun, slashed circle): they already name a theme each.
-- **Cost:** see docs/research/notes.md for the numbers; the light direction costs what the dark
-  one does (the same passes), and a page shown as made pays one sliced check after load.
+- **Cost** (numbers in docs/research/notes.md): on a 6,300-element page the light direction
+  costs what the dark one does (48 against 45 ms of script, first converted frame 34 ms after
+  DOMContentLoaded in both); a page shown as made pays one sliced check after load (2 to 6 ms);
+  link paint and memory are unchanged against dev in an interleaved A/B.
 
 ## Page appearance: Dark, Light or Off for websites, learned from the first pick (2026-11-28)
 

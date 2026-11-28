@@ -561,3 +561,18 @@ inner screen, whose design the iPad inherits, so it belongs to the lane that own
   instead, so a long host can land a few points to the side when the swipe commits. Short hosts
   (the common case) land exactly (code review 3, pill reload lane). Lay the incoming label out
   with the resting label's constraints.
+
+## Page appearance, both ways (2026-11-28)
+
+- **Shadows through RGB-channel variables keep their opacity toward light.** `--rgb: 0 0 0;
+  box-shadow: 0 2px 8px rgb(var(--rgb) / .8)` is not softened (the channels' twin can't carry
+  an alpha); plain colors and color variables are. Fix at the enclosing color expression.
+- **Dark direction: white text on a mid-tone button is "fixed" to dark.** A site's white label on
+  #2973FF (4.2:1) fails the 4.5 target and is pushed dark (TestServer `/light-site`'s header).
+  Toward light the site's own pair on a surface it made stands (`asMade`); the same rule would
+  fix this, left out here to keep Dark as it was.
+- **A converted single-page app that had no background of its own** keeps the default ground
+  past its edges when a later view adds one.
+- **The suggestion card's saturated glass and the pill's halo over dark pages** (design review):
+  chrome, not this lane's.
+

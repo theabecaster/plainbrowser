@@ -199,5 +199,8 @@ The decision is in docs/decisions.md, "Page appearance works both ways".
   - Shown as made (Off): the light check on `/big` 6 ms, the dark check on `/big-dark` 2–3 ms
     (it needs no scan of the rules), 1 ms where the page is already on the app's side. All of it
     after load, sliced.
-  - Whole-app A/B against dev (link tap to first paint, memory with ten tabs): docs/perf-log.md
-    row of the same date and the hand-back of this change.
+  - Whole-app A/B against dev, Release, iPhone Duo simulator, interleaved A B A B A B on one test
+    Mac (load fell from 600 to 5 across the run, so compare neighbours): link tap to first paint
+    (`testLinkTapToFirstPaint`, medians of 5) dev 82, 59, 58 ms, this change 53, 52, 52 ms;
+    memory with ten tabs (`testMemoryWithTenTabs`, absolute footprint) dev 69.0, 68.7, 67.9 MB,
+    this change 67.3, 69.4, 56.2 MB. No regression in either; the differences are the machine's.

@@ -23,7 +23,8 @@ final class MotionAuditCaptureTests: XCTestCase {
         server = try TestServer()
         try server.start()
         defer { server.stop() }
-        let count = 8
+        // `PLAIN_MOTION_TABS` (default 8): how many tabs, to see the stack thin and full.
+        let count = max(3, Int(ProcessInfo.processInfo.environment["PLAIN_MOTION_TABS"] ?? "") ?? 8)
         // Release build (the motion as shipped), so the tabs are opened through the UI: the
         // debug-only `-PlainOpen` is not there. Each tab gets its picture as it leaves the screen.
         let app = XCUIApplication.introSeen()
@@ -44,7 +45,7 @@ final class MotionAuditCaptureTests: XCTestCase {
         // Back to the middle, so the switcher has cards on both sides.
         let pill = app.buttons["addressPill"]
         XCTAssertTrue(pill.waitForExistence(timeout: 5))
-        for _ in 1...4 {
+        for _ in 1...(count / 2) {
             pill.swipeRight(velocity: .fast)
             pause(0.9)
         }

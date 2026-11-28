@@ -47,12 +47,16 @@ final class PrivateWideTests: XCTestCase {
         field.typeText(server.address(path) + "\n")
         guard app.webViews.staticTexts[heading].waitForExistence(timeout: 10) else {
             // What the screen showed instead, for the triage (the inner screen is not `main`).
-            for screen in XCUIScreen.screens {
+            for (index, screen) in XCUIScreen.screens.enumerated() {
                 let attachment = XCTAttachment(screenshot: screen.screenshot())
-                attachment.name = "missing-\(heading)"
+                attachment.name = "missing-\(heading)-\(index)"
                 attachment.lifetime = .keepAlways
                 add(attachment)
             }
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "missing-\(heading)-tree"
+            tree.lifetime = .keepAlways
+            add(tree)
             return XCTFail("page \"\(heading)\" did not show")
         }
     }
@@ -129,7 +133,7 @@ final class PrivateWideTests: XCTestCase {
         go(app, to: "/c", heading: "Page C")
         wait("in private, one private page: no strip") { self.isPrivate(app) && tabs.count == 0 }
         app.buttons["newTab"].firstMatch.tap()
-        go(app, to: "/d", heading: "Page D")
+        go(app, to: "/long", heading: "Long Read")
         wait("the strip lists the two private pages") { tabs.count == 2 }
 
         app.buttons["tabs"].firstMatch.tap()
@@ -260,7 +264,7 @@ final class PrivateWideTests: XCTestCase {
         expectPrivateStart(app, "the sidebar layout")
         go(app, to: "/c", heading: "Page C")
         tabsMenu(app, pick: "New Private Tab")
-        go(app, to: "/d", heading: "Page D")
+        go(app, to: "/long", heading: "Long Read")
         wait("the sidebar lists the two private pages") { self.sideRows(app).count == 2 && self.isPrivate(app) }
 
         tabsMenu(app, pick: "Show All Tabs")
@@ -293,7 +297,7 @@ final class PrivateWideTests: XCTestCase {
             go(app, to: "/c", heading: "Page C")
             wait("\(layout): one private page, no list") { self.isPrivate(app) && list.count == 0 }
             app.buttons["newTab"].firstMatch.tap()
-            go(app, to: "/d", heading: "Page D")
+            go(app, to: "/long", heading: "Long Read")
             wait("\(layout): the second private page brings the list") { list.count == 2 }
             app.terminate()
         }
@@ -422,7 +426,13 @@ final class PrivateWideTests: XCTestCase {
             settle(2)
             shot("\(tag)-\(name)-private")
             // Its regular twin, through the switcher (the one mode control): the same tabs open.
-            tabsMenu(app, pick: "Show All Tabs")
+            // The tabs button opens it, except beside a sidebar (it shows and hides the sidebar
+            // there): then the tabs menu's Show All Tabs.
+            if layout == "above" || listed < 2 {
+                app.buttons["tabs"].firstMatch.tap()
+            } else {
+                tabsMenu(app, pick: "Show All Tabs")
+            }
             if app.buttons["galleryRegular"].waitForExistence(timeout: 3) {
                 app.buttons["galleryRegular"].tap()
                 app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch.tap()

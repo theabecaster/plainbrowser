@@ -66,7 +66,10 @@ restrictions say, so `IPadCaptureTests.testCapture0WindowWarmUp` spends that lau
 row's other tests fail when the window is not their size, so their shots never show another
 layout. Known gap (2026-11-28): the first test after the warm-up can still come up in a large
 window (1376x865 on the 13-inch iPad); the row's later tests get the size. So the window rows are
-`--full` only, and their shots of the start, page and sheets are read with the size in mind. SpringBoard's windowing defaults written with `simctl spawn`
+`--full` only, and their shots of the start, page and sheets are read with the size in mind.
+The grabber drags and the tiling keys can also leave the app short of idle, so a window row's
+test can pass its allowance (2026-11-28, iPad Pro third on macdesk). The window rows are for
+reading the layout in a real window, not a pass/fail gate. SpringBoard's windowing defaults written with `simctl spawn`
 change nothing. Known gap (2026-11-28): in a regular window (the Duo's inner screen, an iPad)
 XCUITest waits 60 s for the app to go idle before each step while the search sheet is open, so
 `FocusCaptureTests` and `IPadCaptureTests/testCaptureBrowsing` can pass their 5-minute allowance

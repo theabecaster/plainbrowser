@@ -969,7 +969,17 @@ public final class TabGalleryViewController: UIViewController {
     private func releaseHeldCard(_ card: TabCardView) {
         guard let entry = heldCards.first(where: { $0.value === card }) else { return }
         heldCards[entry.key] = nil
+        // Where it shows, with the transition's spring stopped: it rises away (or goes to the pool)
+        // from there, with nothing of the run left on it.
+        card.stopSpringsWhereShown()
         scrollView.addSubview(card)
+    }
+
+    /// Stops the fades a transition springs (the backdrop, the cards' title rows, close buttons
+    /// and shadows) where they show, so the values set after are final.
+    func stopTransitionFades() {
+        backdrop.stopSpringsWhereShown()
+        for card in cards.values { card.stopTransitionFades() }
     }
 
     /// The held cards go back among the others, where they rest.

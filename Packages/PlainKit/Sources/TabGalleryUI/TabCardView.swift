@@ -215,6 +215,14 @@ final class TabCardView: UIView {
         if shadowView.alpha != alpha { shadowView.alpha = alpha }
     }
 
+    /// A transition ended: its fades on this card (title row, close button, shadow) stop where they
+    /// show; the values set after are final.
+    func stopTransitionFades() {
+        header.stopSpringsWhereShown()
+        closeButton.stopSpringsWhereShown()
+        shadowView.stopSpringsWhereShown()
+    }
+
     /// A transition ended: the shadow at rest, its fade stopped.
     func endShadowFade() {
         shadowView.layer.removeAllAnimations()

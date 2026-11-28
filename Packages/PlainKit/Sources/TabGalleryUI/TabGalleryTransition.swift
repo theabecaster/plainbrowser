@@ -492,41 +492,27 @@ public final class TabGalleryTransition {
     /// of a point, or a whole spring when the run is cut short) stops at its end value first.
     /// UIKit runs a spring given as a SwiftUI `Animation` itself, with no Core Animation keys:
     /// `removeAllAnimations()` leaves it heading for its old target and snapping to the model at
-    /// its end, which would move the cards after they were put back. A zero-length animation of
-    /// the same properties is what stops it (measured on the simulator, 2026-11-28).
+    /// its end, which would move the cards after they were put back. Everything the run animates
+    /// is stopped where it shows (`stopSpringsWhereShown`), then set to its end value.
     private func complete(at end: End) {
         isFinished = true
         wrapper.layer.removeAllAnimations()
         wrapper.removeFromSuperview()
-        // UIKit makes no animation for a value that does not change, so the moving geometry is
-        // first set to where it shows (without animation); the zero-length animation to the end
-        // values then replaces the running spring.
         let heldNow = held.filter { $0.card.superview === heldClip }
-        UIView.performWithoutAnimation {
-            for view in gallery.transitionContent {
-                if let shown = view.layer.presentation()?.affineTransform() { view.transform = shown }
-            }
-            for card in heldNow {
-                if let shown = card.card.layer.presentation() {
-                    card.card.center = shown.position
-                    card.card.transform = shown.affineTransform()
-                }
-            }
+        for view in gallery.transitionContent { view.stopSpringsWhereShown() }
+        for card in heldNow { card.card.stopSpringsWhereShown() }
+        gallery.stopTransitionFades()
+        for view in gallery.transitionContent {
+            view.transform = .identity
+            view.alpha = 1
         }
-        UIView.animate(Self.stopNow) {
-            for view in self.gallery.transitionContent {
-                view.transform = .identity
-                view.alpha = 1
-            }
-            for card in heldNow {
-                card.card.center = card.restCenter
-                card.card.transform = card.restTransform
-            }
-            self.gallery.endTransitionShadowFade(for: self.tabID)
-            self.gallery.setHeaderFade(1)
-            self.gallery.setBackdropFade(1)
+        for card in heldNow {
+            card.card.center = card.restCenter
+            card.card.transform = card.restTransform
         }
-        for view in gallery.transitionContent { view.layer.removeAllAnimations() }
+        gallery.endTransitionShadowFade(for: tabID)
+        gallery.setHeaderFade(1)
+        gallery.setBackdropFade(1)
         // The held cards go back among the others, where they rest on screen.
         gallery.returnHeldCards()
         held = []
@@ -538,8 +524,6 @@ public final class TabGalleryTransition {
         completion(end)
     }
 
-    /// A zero-length animation: setting values inside it stops a running SwiftUI-driven spring.
-    private static let stopNow = Animation.linear(duration: 0)
 
     private func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat {
         a + (b - a) * t
@@ -548,6 +532,25 @@ public final class TabGalleryTransition {
 
 /// Takes touches only on its subviews (the held cards), so the page under it and the gallery
 /// keep theirs.
+extension UIView {
+    /// Stops any spring moving this view's center, transform or alpha, where it shows now.
+    /// UIKit runs a spring given as a SwiftUI `Animation` itself (no Core Animation keys), and
+    /// `removeAllAnimations()`, `performWithoutAnimation` or a zero-duration block animation leave
+    /// it running toward its old target; a zero-length SwiftUI animation that changes the value
+    /// replaces it (measured on the simulator, docs/research/switcher-open-motion.md). Plain sets
+    /// after this are final. A view at rest is left as it is.
+    func stopSpringsWhereShown() {
+        guard let shown = layer.presentation() else { return }
+        let center = shown.position, transform = shown.affineTransform(), alpha = CGFloat(shown.opacity)
+        guard center != self.center || transform != self.transform || abs(alpha - self.alpha) > 0.0001 else { return }
+        UIView.animate(Animation.linear(duration: 0)) {
+            self.center = center
+            self.transform = transform
+            self.alpha = alpha
+        }
+    }
+}
+
 private final class PassThroughView: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let hit = super.hitTest(point, with: event)

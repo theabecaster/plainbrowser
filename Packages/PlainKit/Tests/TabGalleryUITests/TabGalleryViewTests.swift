@@ -177,7 +177,7 @@ final class TabGalleryViewTests: XCTestCase {
     /// testing then finds the card on top), and one whose tab leaves mid-run goes back to the
     /// gallery at once: the transition no longer moves it, and the pool never hands it to
     /// another tab while it is held.
-    func testHeldCardsKeepStackingOrderAndALeavingOneGoesBack() {
+    func testHeldCardsKeepStackingOrderAndALeavingOneGoesBack() async throws {
         let data = TabGalleryDemoData(count: 10, selectedIndex: 5)
         let gallery = show(data)
         let id = data.tabs[5].id
@@ -193,11 +193,17 @@ final class TabGalleryViewTests: XCTestCase {
         XCTAssertEqual(indices, indices.sorted(), "later tabs lie later in the clip, on top")
 
         let leaving = held[0]
+        // Mid-run: the held card is on the zoom's spring when its tab closes.
+        transition.run()
+        try await Task.sleep(for: .milliseconds(100))
         gallery.closeTab(data.tabs[6].id)
         XCTAssertTrue(leaving.superview === gallery.scrollView, "a leaving card is back in the gallery")
         let center = leaving.center
         transition.update(progress: 0.5)
         XCTAssertEqual(leaving.center, center, "the transition no longer moves it")
+        try await Task.sleep(for: .milliseconds(80))
+        let shown = leaving.layer.presentation()?.position ?? leaving.layer.position
+        XCTAssertEqual(shown.x, leaving.layer.position.x, accuracy: 0.5, "the run's spring stopped on it")
         transition.cancel()
         XCTAssertNil(clip.superview, "the clip is gone")
         for card in gallery.cards.values { XCTAssertTrue(card.superview === gallery.scrollView) }
@@ -225,6 +231,9 @@ final class TabGalleryViewTests: XCTestCase {
             let shown = card.layer.presentation()?.position ?? card.layer.position
             XCTAssertEqual(shown.x, card.layer.position.x, accuracy: 0.5, "a card stopped where it rests")
             XCTAssertEqual(shown.y, card.layer.position.y, accuracy: 0.5)
+        }
+        for view in gallery.transitionContent.dropFirst() {
+            XCTAssertEqual(CGFloat(view.layer.presentation()?.opacity ?? 1), view.alpha, accuracy: 0.01, "the fades stopped")
         }
     }
 

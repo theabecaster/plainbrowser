@@ -156,6 +156,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         HapticSetup.configure()
         let arguments = ProcessInfo.processInfo.arguments
         #if DEBUG
+        Self.debugWindowSize(windowScene, arguments: arguments)
         if arguments.contains("-PlainPreviewEmptyTabCard") {
             let window = UIWindow(windowScene: windowScene)
             window.rootViewController = DefaultBrowserCardPreviewController()
@@ -303,6 +304,22 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         browser.debugTopWalk(value(after: "-PlainTopWalk"), step: value(after: "-PlainTopWalkStep").flatMap(Double.init))
         #endif
     }
+
+    #if DEBUG
+    /// `-PlainWindowSize <width>x<height>` (Debug builds): holds the window at that size in
+    /// points, through the scene's size restrictions, where the system lets windows resize (an
+    /// iPad in Windowed Apps or Stage Manager). The iPad rows of the device matrix use it for a
+    /// Split View half or third and a small Stage Manager window: a real system window, with its
+    /// own size classes and window controls. Ignored where windows are full screen.
+    private static func debugWindowSize(_ scene: UIWindowScene, arguments: [String]) {
+        guard let index = arguments.firstIndex(of: "-PlainWindowSize"), arguments.indices.contains(index + 1) else { return }
+        let values = arguments[index + 1].split(separator: "x").compactMap { Double($0) }
+        guard values.count == 2, let restrictions = scene.sizeRestrictions else { return }
+        let size = CGSize(width: values[0], height: values[1])
+        restrictions.minimumSize = size
+        restrictions.maximumSize = size
+    }
+    #endif
 
     // MARK: Launch and return (docs/state-rules.md, "Launch and return")
 

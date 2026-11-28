@@ -70,6 +70,7 @@ final class IsolatedApplication: XCUIApplication {
         applyMatrixRow()
         super.launch()
         checkIsolated()
+        holdMatrixWindow()
     }
 
     /// A launch from a link (a widget or Spotlight result launching Plain cold): the same checks,
@@ -93,6 +94,30 @@ final class IsolatedApplication: XCUIApplication {
         case "portrait": XCUIDevice.shared.orientation = .portrait
         default: break
         }
+    }
+
+    /// The device matrix's iPad window rows (`PLAIN_MATRIX_WINDOW`, `<width>x<height>` in points):
+    /// drags the system's resize grabber at the window's bottom trailing corner until the window
+    /// has that size, so the app runs in a real window (Split View half or third, a small Stage
+    /// Manager window) with its own size classes. The app holds it there (`-PlainWindowSize`).
+    private func holdMatrixWindow() {
+        let environment = ProcessInfo.processInfo.environment
+        let values = (environment["PLAIN_MATRIX_WINDOW"] ?? "").split(separator: "x").compactMap { Double($0) }
+        guard values.count == 2 else { return }
+        let target = CGSize(width: values[0], height: values[1])
+        let origin = coordinate(withNormalizedOffset: .zero)
+        let appOrigin = frame.origin
+        for _ in 0..<4 {
+            let window = windows.firstMatch.frame
+            if abs(window.width - target.width) < 4, abs(window.height - target.height) < 4 { return }
+            let grabber = CGVector(dx: window.maxX - 6 - appOrigin.x, dy: window.maxY - 6 - appOrigin.y)
+            let end = CGVector(dx: window.minX + target.width - 6 - appOrigin.x, dy: window.minY + target.height - 6 - appOrigin.y)
+            origin.withOffset(grabber).press(
+                forDuration: 0.5, thenDragTo: origin.withOffset(end), withVelocity: .slow, thenHoldForDuration: 0.3
+            )
+            Thread.sleep(forTimeInterval: 1.5)
+        }
+        print("matrix window: \(windows.firstMatch.frame) (wanted \(target))")
     }
 
     private var isolationRequested: Bool {

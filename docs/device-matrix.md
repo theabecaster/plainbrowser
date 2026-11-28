@@ -1,6 +1,6 @@
 # Device matrix
 
-Plain is designed for the iPhone Duo first and must work on every iPhone that runs it. Every UI
+Plain is designed for the iPhone Duo first and must work on every iPhone and iPad that runs it. Every UI
 change runs `scripts/matrix.sh --quick` for the screens it touches, and the lead reads the contact
 sheets before the change lands. The full matrix runs before each TestFlight release when the
 machine allows. See "Device matrix" in `docs/workflow.md`.
@@ -41,12 +41,30 @@ layout.
 | `17-dark` | iPhone 17 | portrait | Dark appearance | full | The dark theme on the standard phone. |
 | `duo-inner-dark` | iPhone Duo, open | inner, landscape | Dark appearance | full | The dark theme on the Duo's inner screen, where most chrome differs. |
 | `17-motion` | iPhone 17 | portrait | Reduce Motion | full | Plain's transitions crossfade instead (`Motion.prefersCrossfade`); the captures still reach every state. |
+| `ipad-mini` | iPad mini (A20 Pro) | 744x1133 portrait | default | quick | The smallest iPad: the Duo inner screen's layout (top bar, strip) on its narrowest regular window. |
+| `ipad-mini-land` | iPad mini (A20 Pro) | 1133x744 landscape | default | full | The mini on its side: regular both ways, the rail and a split fit. |
+| `ipad-air` | iPad Air 11-inch (M4) | 820x1180 portrait | default | full | The common iPad size, upright. |
+| `ipad-air-land` | iPad Air 11-inch (M4) | 1180x820 landscape | default | full | The common iPad size on its side. |
+| `ipad-pro` | iPad Pro 13-inch (M5) | 1032x1376 portrait | default | full | The largest iPad, upright: nothing stretched or lost. |
+| `ipad-pro-land` | iPad Pro 13-inch (M5) | 1376x1032 landscape | default | quick | The largest screen Plain runs on: the pill's cap, the strip, a split with the rail. |
+| `ipad-pro-half` | iPad Pro 13-inch (M5) | window 684x980, landscape | window | full | A Split View half: still regular, the inner layout in a narrower window with the window controls at its top left. |
+| `ipad-pro-third` | iPad Pro 13-inch (M5) | window 440x980, landscape | window | quick | A Split View third or Slide Over: compact width, so the phone's layout. |
+| `ipad-air-half` | iPad Air 11-inch (M4) | window 586x780, landscape | window | full | A half on the smaller iPad: compact, the phone's layout. |
+| `ipad-stage-small` | iPad Air 11-inch (M4) | window 520x620, landscape | window | full | A small Stage Manager window: compact both ways. |
 
 The default setting is light appearance, text size `large` (the iOS default) and Reduce Motion
 off. The script sets text size and appearance with `simctl ui`, Reduce Motion with
 `ReduceMotionEnabled` in the simulator's `com.apple.Accessibility` defaults, orientation through
 `XCUIDevice` in the UI tests (`PLAIN_MATRIX_ORIENTATION`), and the Duo's fold and rotation with
 `scripts/duo-fold.sh`.
+
+The iPad windows run in a real system window: after each launch the UI tests drag the system's
+resize grabber at the window's bottom trailing corner to the row's size (`PLAIN_MATRIX_WINDOW`,
+`IsolatedApplication`), and the app holds its scene there with `-PlainWindowSize` (Debug builds,
+`UIWindowScene.sizeRestrictions`). SpringBoard's windowing defaults written with `simctl spawn`
+change nothing. `devicectl device appResize` does not work on iPad simulators
+("Resizable App Management is not supported"). The shots are the whole screen with the window in
+it, so the window controls and the window's edges show.
 
 Left out on purpose: the 390 to 393 wide phones (between `mini` and `17`, nothing in Plain's
 layout changes there), the Plus and Pro Max models other than the 18 Pro Max (the same 428 to 440

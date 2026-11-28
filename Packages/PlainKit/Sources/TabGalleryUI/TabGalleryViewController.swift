@@ -333,7 +333,10 @@ public final class TabGalleryViewController: UIViewController {
             if metrics.style == .cascade, !CascadeCurve.visibleRange.contains(placement.r) { return }
             shown.insert(id)
             let card = cards[id] ?? dequeueCard(for: id)
-            let center = CGPoint(x: (placement.center.x + contentX).rounded(toScale: 3), y: placement.center.y)
+            // Cards above the one a transition zooms stand aside while its page is large (and
+            // slide back in as it lands); which cards show is decided from their resting places.
+            let push = transitionPush.flatMap { index > $0.slot ? $0.distance : nil } ?? 0
+            let center = CGPoint(x: (placement.center.x + contentX + push).rounded(toScale: 3), y: placement.center.y)
             if card.center != center { card.center = center }
             let transform = scale == 1 ? CGAffineTransform.identity : CGAffineTransform(scaleX: scale, y: scale)
             if card.transform != transform { card.transform = transform }
@@ -919,6 +922,66 @@ public final class TabGalleryViewController: UIViewController {
     /// The views a transition zooms and fades: the cards, then the floating controls.
     var transitionContent: [UIView] { [scrollView, bottomBar, toast, profileButton] }
 
+    /// The view the moving page rides in during a zoom: the cards' own scroll view, so the page
+    /// sorts with the cards by `zPosition` from the first frame to the last
+    /// (docs/research/switcher-open-motion.md).
+    var transitionHost: UIView { scrollView }
+
+    /// Where the moving page sorts among the cards: just above its own card in the cascade, so
+    /// later tabs stay on top of it the whole way, as they lie at rest; above every card in the
+    /// grid, where cards never overlap at rest.
+    func transitionStandInZ(for id: UUID) -> CGFloat {
+        guard metrics.style == .cascade, let card = cards[id] else { return 20_000 }
+        return card.layer.zPosition + 0.5
+    }
+
+    /// Cards later than `slot` stand this far to the right (scroll view points) while a transition
+    /// runs: none of them may cover the page at full size, so they slide in over it as it lands.
+    private(set) var transitionPush: (slot: Int, distance: CGFloat)?
+
+    /// How far the cards above `id`'s must stand aside for none to reach left of `rightEdge`
+    /// (the page's right edge at full size, in scroll view points). Zero in the grid.
+    func transitionPushDistance(for id: UUID, rightEdge: CGFloat) -> CGFloat {
+        guard metrics.style == .cascade, let slot = slots[id] else { return 0 }
+        var left = CGFloat.infinity
+        for (cardID, card) in cards where (slots[cardID] ?? slot) > slot && !card.isHidden {
+            left = min(left, card.frame.minX)
+        }
+        guard left.isFinite else { return 0 }
+        // Clear of the page by a third of a card: the spring moves the cards and the page along
+        // one curve, so the margin is what clears them off the page well before it is full size
+        // (no sliver left at its edge for the spring's tail).
+        return max(0, rightEdge - left + metrics.cardWidth / 3)
+    }
+
+    /// Sets the stand-aside distance (inside a transition's animation block, so it springs with
+    /// the zoom).
+    func setTransitionPush(_ distance: CGFloat, above id: UUID) {
+        guard let slot = slots[id] else { return }
+        transitionPush = (slot, distance)
+        layoutCards()
+    }
+
+    /// The transition is over: every card back at its resting place, with nothing left in flight.
+    func endTransitionPush() {
+        guard let push = transitionPush else { return }
+        transitionPush = nil
+        for (id, card) in cards where (slots[id] ?? push.slot) > push.slot { card.layer.removeAllAnimations() }
+        layoutCards()
+    }
+
+    /// The tab's card shadow, 0...1: the moving page takes it on as it lands.
+    func setTransitionShadowFade(_ fade: CGFloat, for id: UUID) {
+        cards[id]?.setShadowFade(fade)
+    }
+
+    /// The edge the tab's card preview draws (the selection ring, or the dark appearance's hairline),
+    /// so the moving page lands with the same edge.
+    func thumbnailBorder(for id: UUID) -> (width: CGFloat, color: CGColor?) {
+        guard let layer = cards[id]?.thumbnailContainer.layer else { return (0, nil) }
+        return (layer.borderWidth, layer.borderColor)
+    }
+
     // MARK: Reorder support
 
     func tabItem(_ id: UUID) -> TabGalleryItem? { items[id] }
@@ -1163,7 +1226,8 @@ final class GalleryScrollView: UIScrollView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard isUserInteractionEnabled, !isHidden, alpha > 0.01, self.point(inside: point, with: event) else { return nil }
         var best: (z: CGFloat, view: UIView)?
-        for card in subviews where card is TabCardView && !card.isHidden && card.isUserInteractionEnabled {
+        // The page a transition moves rides among the cards and takes a tap where it is on top.
+        for card in subviews where (card is TabCardView || card is GalleryStandInView) && !card.isHidden && card.isUserInteractionEnabled {
             let local = card.convert(point, from: self)
             guard let hit = card.hitTest(local, with: event) else { continue }
             if best == nil || card.layer.zPosition > best!.z { best = (card.layer.zPosition, hit) }

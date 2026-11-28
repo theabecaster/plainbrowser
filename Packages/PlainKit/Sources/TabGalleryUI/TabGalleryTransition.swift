@@ -10,9 +10,15 @@ import UIKit
 ///
 /// The shell puts the gallery's view in `container` (laid out at its final size) with the page
 /// above it, hides the live page, and hands over a snapshot of it. The transition moves that
-/// snapshot between the page's frame and the card's preview frame with the gallery spring, keeps
-/// the real card's preview hidden by tab id meanwhile, and calls `completion` with where it
-/// ended. At `.page` the shell swaps the live web view back in.
+/// snapshot between the page's frame and the card's preview frame with the gallery spring, and
+/// calls `completion` with where it ended. At `.page` the shell swaps the live web view back in.
+///
+/// The snapshot rides in the gallery's scroll view, sorted just above its own card, so the
+/// stacking order is the resting one for the whole run: later cards stand aside while the page
+/// is large and slide back over it as it lands, instead of being drawn under the page and
+/// popping over it at the end (docs/research/switcher-open-motion.md). The card itself (its
+/// preview, shadow and edge) stays under the page throughout. Transforms, alpha and a few layer
+/// values only, set once per run inside the spring; nothing lays out mid-flight.
 ///
 /// Every run is interruptible: `reverse()` (or a tap on the moving page) retargets from where the
 /// snapshot is on screen and keeps its velocity. `update(progress:)` and `finish(at:)` let a
@@ -37,7 +43,16 @@ public final class TabGalleryTransition {
     /// the moving page slides it up and out of the card over the way.
     private let contentTop: CGFloat
     private var cardFrame: CGRect
-    private let wrapper = UIView()
+    private let wrapper = GalleryStandInView()
+    /// Where the moving page lives: the gallery's scroll view (sorted among the cards), or the
+    /// container under Reduce Motion.
+    private let host: UIView
+    private let crossfades: Bool
+    /// The card preview's edge (the grid's selection ring, the dark hairline): the page draws it
+    /// as it lands.
+    private let edgeWidth: CGFloat
+    /// How far the cards later than this one stand aside at the page end (scroll view points).
+    private var pushDistance: CGFloat = 0
     private let completion: (End) -> Void
     private var generation = 0
     private let signpostName: StaticString
@@ -79,18 +94,37 @@ public final class TabGalleryTransition {
         gallery.prepareForTransition(to: tabID, revealFully: start == .page)
         cardFrame = gallery.thumbnailFrame(for: tabID, in: container)
             ?? CGRect(x: pageFrame.midX - 1, y: pageFrame.midY - 1, width: 2, height: 2)
-        gallery.setThumbnailHidden(for: tabID)
+        // The card stays as it is under the moving page (its preview, shadow and edge), so
+        // nothing about it appears or vanishes in one frame when the page lands or leaves.
+        gallery.setThumbnailHidden(for: nil)
+        let border = gallery.thumbnailBorder(for: tabID)
+        edgeWidth = border.width
+        crossfades = Motion.prefersCrossfade
+        // The page rides among the cards, sorted just above its own card: later tabs, which lie
+        // on top of it at rest, stay on top of it all the way (docs/research/switcher-open-motion.md).
+        // Under Reduce Motion it fades over everything in place.
+        host = crossfades ? container : gallery.transitionHost
 
         wrapper.clipsToBounds = true
         wrapper.layer.cornerCurve = .continuous
-        wrapper.layer.borderColor = Palette.accent.cgColor
+        wrapper.layer.borderColor = border.color ?? Palette.accent.cgColor
         wrapper.backgroundColor = Palette.surface
+        // The page keeps the page's appearance inside the gallery's always-dark views: its paper
+        // is the page's paper, not a dark band.
+        wrapper.overrideUserInterfaceStyle = container.traitCollection.userInterfaceStyle
         wrapper.accessibilityElementsHidden = true
         snapshot.layer.anchorPoint = CGPoint(x: 0.5, y: 0)
         snapshot.bounds = CGRect(origin: .zero, size: pageFrame.size)
         wrapper.addSubview(snapshot)
-        container.addSubview(wrapper)
+        if !crossfades { wrapper.layer.zPosition = gallery.transitionStandInZ(for: tabID) }
+        host.addSubview(wrapper)
         wrapper.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+        if !crossfades {
+            // How far the later cards stand aside at full size: clear of the page's right edge.
+            let full = zoomTransform(for: gallery.transitionHost, progress: 0)
+            let page = hostRect(pageFrame, zoom: full)
+            pushDistance = gallery.transitionPushDistance(for: tabID, rightEdge: page.maxX)
+        }
 
         if Motion.prefersCrossfade {
             apply(progress: 1 - progress(of: start), crossfade: true)
@@ -232,14 +266,36 @@ public final class TabGalleryTransition {
     }
 
     /// One frame of the running spring: ends the interval once the page on screen is at rest.
+    /// The page's frame is in its host's units and the host zooms too, so both are read.
     fileprivate func settleTick() {
-        guard let shown = wrapper.layer.presentation()?.frame else { return }
+        guard let shown = shownFrame(presentation: true), let target = shownFrame(presentation: false) else { return }
         defer { lastShown = shown }
         guard let last = lastShown else { return }
         let settle = CGFloat(Signposts.visualSettle)
-        if Self.distance(shown, wrapper.frame) <= settle, Self.distance(shown, last) <= settle {
+        if Self.distance(shown, target) <= settle, Self.distance(shown, last) <= settle {
             landAtRest()
         }
+    }
+
+    /// The moving page's frame in its host's superview: on screen as drawn (`presentation`) or
+    /// where it is heading.
+    private func shownFrame(presentation: Bool) -> CGRect? {
+        guard let layer = presentation ? wrapper.layer.presentation() : wrapper.layer else { return nil }
+        guard !crossfades else { return layer.frame }
+        guard let hostLayer = presentation ? host.layer.presentation() : host.layer else { return nil }
+        return Self.map(layer.frame, through: hostLayer)
+    }
+
+    /// `rect`, in `layer`'s own coordinates, in its superlayer's (anchor in the middle, scale and
+    /// translation only).
+    static func map(_ rect: CGRect, through layer: CALayer) -> CGRect {
+        let transform = layer.affineTransform()
+        let bounds = layer.bounds
+        let origin = CGPoint(x: rect.minX - bounds.midX, y: rect.minY - bounds.midY).applying(transform)
+        return CGRect(
+            x: layer.position.x + origin.x, y: layer.position.y + origin.y,
+            width: rect.width * transform.a, height: rect.height * transform.d
+        )
     }
 
     /// The motion is visibly over: what is left of the spring is under half a point, so the
@@ -248,8 +304,6 @@ public final class TabGalleryTransition {
     private func landAtRest() {
         guard !isFinished else { return endSignpost() }
         generation += 1
-        wrapper.layer.removeAllAnimations()
-        for view in gallery.transitionContent { view.layer.removeAllAnimations() }
         complete(at: destination)
     }
 
@@ -282,30 +336,39 @@ public final class TabGalleryTransition {
             gallery.setBackdropFade(1)
             return
         }
+        // The page's frame on screen, in the container.
         let frame = CGRect(
             x: lerp(pageFrame.minX, cardFrame.minX, progress) + offset.x,
             y: lerp(pageFrame.minY, cardFrame.minY, progress) + offset.y,
             width: max(1, lerp(pageFrame.width, cardFrame.width, progress)),
             height: max(1, lerp(pageFrame.height, cardFrame.height, progress))
         )
-        setFrame(frame, progress: progress)
+        // The other cards move with the finger too: the stack is one surface.
+        let zoom = zoomTransform(for: host, progress: progress)
+            .concatenating(CGAffineTransform(translationX: offset.x, y: offset.y))
+        host.transform = zoom
+        host.alpha = 1
+        // The page rides in the zooming stack, so its frame there is the one on screen undone by
+        // the zoom. Over its own card that is the card itself: page and card move as one.
+        let scale = max(zoom.a, 0.0001)
+        setFrame(hostRect(frame, zoom: zoom), progress: progress)
         let t = min(max(progress, 0), 1)
-        wrapper.layer.cornerRadius = lerp(0, Radius.large, t)
-        // The tab being opened or left is the selected one: its card's ring grows in with the
-        // zoom, so nothing pops when the real card takes over.
+        wrapper.layer.cornerRadius = lerp(0, Radius.large, t) / scale
+        // The card's edge (the grid's selection ring, the dark hairline) grows in with the zoom,
+        // so nothing pops when the real card takes over.
         // Only over the last stretch, so a page on its way to full screen never reads as a tile.
         // A spring would interpolate the width over the whole run, so `animateRing` times it then.
         if setsRing {
             wrapper.layer.removeAnimation(forKey: Self.ringKey)
-            wrapper.layer.borderWidth = gallery.selectionRingWidth * max(0, (t - 0.7) / 0.3)
+            wrapper.layer.borderWidth = edgeWidth * max(0, (t - 0.7) / 0.3) / scale
         }
         wrapper.alpha = 1
-        if let cards = content.first {
-            // The other cards move with the finger too: the stack is one surface.
-            cards.transform = zoomTransform(for: cards, progress: progress)
-                .concatenating(CGAffineTransform(translationX: offset.x, y: offset.y))
-            cards.alpha = 1
-        }
+        // Later cards stand aside while the page is large and slide back over it as it lands
+        // (and part for it as it grows): none ever covers the page at full size, and the
+        // stacking order never changes.
+        gallery.setTransitionPush(pushDistance * (1 - t), above: tabID)
+        // The card's shadow comes with the page as it lands.
+        gallery.setTransitionShadowFade(t, for: tabID)
         // The gallery's bar comes in over the second half, after the page's bar has faded out over
         // the first third (the shell's `setChromeGalleryProgress`): two sets of controls never
         // share the bottom of the screen.
@@ -319,6 +382,20 @@ public final class TabGalleryTransition {
         // the page (where the moving page still covers most of what is under it): no dark edge
         // is left beside a page that has landed, and the page under never shows through for long.
         gallery.setBackdropFade(t * 3)
+    }
+
+    /// `rect` (in the container) in the host's own coordinates, with the host zoomed by `zoom`.
+    private func hostRect(_ rect: CGRect, zoom: CGAffineTransform) -> CGRect {
+        guard host !== container, let parent = host.superview else { return rect }
+        let shown = container.convert(rect, to: parent)
+        let center = host.center
+        let bounds = host.bounds
+        let scale = max(zoom.a, 0.0001)
+        return CGRect(
+            x: (shown.minX - center.x - zoom.tx) / scale + bounds.midX,
+            y: (shown.minY - center.y - zoom.ty) / scale + bounds.midY,
+            width: shown.width / scale, height: shown.height / scale
+        )
     }
 
     private static let ringKey = "selectionRing"
@@ -355,12 +432,13 @@ public final class TabGalleryTransition {
         return CGAffineTransform(translationX: dx, y: dy).scaledBy(x: scale, y: scale)
     }
 
-    /// The selection ring grows in only as the page lands on its card, and leaves at once when a
+    /// The card's edge grows in only as the page lands on its card, and leaves at once when a
     /// card starts growing into its page.
     private func animateRing(toward end: End) {
         let layer = wrapper.layer
         let from = layer.presentation()?.borderWidth ?? layer.borderWidth
-        let to: CGFloat = end == .gallery ? gallery.selectionRingWidth : 0
+        // At the card end the host is not zoomed, so its units are points on screen.
+        let to: CGFloat = end == .gallery ? edgeWidth : 0
         let animation = CABasicAnimation(keyPath: "borderWidth")
         animation.fromValue = from
         animation.toValue = to
@@ -385,13 +463,21 @@ public final class TabGalleryTransition {
         snapshot.center = CGPoint(x: frame.width / 2, y: -contentTop * scale * t)
     }
 
+    /// Ends the run where it is heading. Whatever is still in flight (the zoom's last fraction
+    /// of a point, or a whole spring when the run is cut short) stops at its model value first:
+    /// UIKit's springs are additive, and one left running would keep moving the cards after
+    /// they were put back.
     private func complete(at end: End) {
         isFinished = true
+        wrapper.layer.removeAllAnimations()
         wrapper.removeFromSuperview()
         for view in gallery.transitionContent {
+            view.layer.removeAllAnimations()
             view.transform = .identity
             view.alpha = 1
         }
+        gallery.endTransitionPush()
+        gallery.setTransitionShadowFade(1, for: tabID)
         gallery.setThumbnailHidden(for: nil)
         gallery.setHeaderFade(1)
         gallery.setBackdropFade(1)
@@ -403,6 +489,10 @@ public final class TabGalleryTransition {
         a + (b - a) * t
     }
 }
+
+/// The page a transition moves between its frame and its card. It rides among the cards in the
+/// gallery's scroll view, which lets it take a tap where it is on top.
+final class GalleryStandInView: UIView {}
 
 /// The display link's target, holding the transition weakly (a display link retains its target).
 @MainActor

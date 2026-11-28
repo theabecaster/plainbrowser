@@ -6,7 +6,7 @@ import UIKit
 // The main actions as menu bar commands with their keyboard shortcuts (iPadOS's menu bar, the
 // Command-key overlay, a hardware keyboard on any iPhone): the same actions the buttons and menus
 // run, through the responder chain to the window's browser, each shown only where it applies
-// (`BrowserViewController.canPerformAction`, from the same ControlRules the menus follow). The
+// (`BrowserWindow`, `BrowserViewController.allowsCommand`, from the same ControlRules the menus follow). The
 // shortcuts are Safari's, so nothing new to learn (docs/decisions.md, "iPad: the Duo's inner
 // screen").
 
@@ -24,16 +24,16 @@ public enum BrowserCommands {
         builder.remove(menu: .textSize)
         builder.remove(menu: .preferences)
         builder.insertChild(UIMenu(options: .displayInline, children: [
-            command("New Tab", "t", .command, #selector(BrowserViewController.commandNewTab)),
-            command("New Private Tab", "n", [.command, .shift], #selector(BrowserViewController.commandNewPrivateTab)),
-            command("New Window", "n", .command, #selector(BrowserViewController.commandNewWindow)),
-            command("Open Location…", "l", .command, #selector(BrowserViewController.commandOpenLocation)),
+            command("New Tab", "t", .command, #selector(BrowserWindow.commandNewTab)),
+            command("New Private Tab", "n", [.command, .shift], #selector(BrowserWindow.commandNewPrivateTab)),
+            command("New Window", "n", .command, #selector(BrowserWindow.commandNewWindow)),
+            command("Open Location…", "l", .command, #selector(BrowserWindow.commandOpenLocation)),
         ]), atStartOfMenu: .file)
         // Close Tab takes Command-W, as in Safari. The system's Close Window had it: it moves to
         // Shift-Command-W, so one key never means two things.
         let tabCommands: [UIMenuElement] = [
-            command("Close Tab", "w", .command, #selector(BrowserViewController.commandCloseTab)),
-            command("Reopen Closed Tab", "t", [.command, .shift], #selector(BrowserViewController.commandReopenClosedTab)),
+            command("Close Tab", "w", .command, #selector(BrowserWindow.commandCloseTab)),
+            command("Reopen Closed Tab", "t", [.command, .shift], #selector(BrowserWindow.commandReopenClosedTab)),
         ]
         var placed = false
         builder.replaceChildren(ofMenu: .close) { children in
@@ -54,7 +54,7 @@ public enum BrowserCommands {
         }
         // Find on Page takes the system's Find menu (⌘F); WebKit's find bar handles Find Next and
         // Previous itself while it is open.
-        let find = command("Find on Page…", "f", .command, #selector(BrowserViewController.commandFind))
+        let find = command("Find on Page…", "f", .command, #selector(BrowserWindow.commandFind))
         var foundFind = false
         builder.replaceChildren(ofMenu: .find) { _ in
             foundFind = true
@@ -64,29 +64,29 @@ public enum BrowserCommands {
             builder.insertChild(UIMenu(options: .displayInline, children: [find]), atEndOfMenu: .edit)
         }
         builder.insertChild(UIMenu(options: .displayInline, children: [
-            command("Reload Page", "r", .command, #selector(BrowserViewController.commandReload)),
-            command("Show Reader", "r", [.command, .shift], #selector(BrowserViewController.commandToggleReader)),
-            command("Show All Tabs", "\\", [.command, .shift], #selector(BrowserViewController.commandShowAllTabs)),
+            command("Reload Page", "r", .command, #selector(BrowserWindow.commandReload)),
+            command("Show Reader", "r", [.command, .shift], #selector(BrowserWindow.commandToggleReader)),
+            command("Show All Tabs", "\\", [.command, .shift], #selector(BrowserWindow.commandShowAllTabs)),
         ]), atStartOfMenu: .view)
         builder.insertChild(UIMenu(options: .displayInline, children: [
-            command("Zoom In", "+", .command, #selector(BrowserViewController.commandZoomIn)),
-            command("Zoom Out", "-", .command, #selector(BrowserViewController.commandZoomOut)),
-            command("Actual Size", "0", .command, #selector(BrowserViewController.commandActualSize)),
+            command("Zoom In", "+", .command, #selector(BrowserWindow.commandZoomIn)),
+            command("Zoom Out", "-", .command, #selector(BrowserWindow.commandZoomOut)),
+            command("Actual Size", "0", .command, #selector(BrowserWindow.commandActualSize)),
         ]), atEndOfMenu: .view)
         let history = UIMenu(title: "History", identifier: UIMenu.Identifier("dev.abrahamgonzalez.plainbrowser.history"), children: [
-            command("Back", "[", .command, #selector(BrowserViewController.commandBack)),
-            command("Forward", "]", .command, #selector(BrowserViewController.commandForward)),
+            command("Back", "[", .command, #selector(BrowserWindow.commandBack)),
+            command("Forward", "]", .command, #selector(BrowserWindow.commandForward)),
             UIMenu(options: .displayInline, children: [
-                command("Show History", "y", .command, #selector(BrowserViewController.commandShowHistory)),
+                command("Show History", "y", .command, #selector(BrowserWindow.commandShowHistory)),
             ]),
         ])
         builder.insertSibling(history, afterMenu: .view)
         builder.insertChild(UIMenu(options: .displayInline, children: [
-            command("Show Previous Tab", "\t", [.control, .shift], #selector(BrowserViewController.commandPreviousTab)),
-            command("Show Next Tab", "\t", .control, #selector(BrowserViewController.commandNextTab)),
+            command("Show Previous Tab", "\t", [.control, .shift], #selector(BrowserWindow.commandPreviousTab)),
+            command("Show Next Tab", "\t", .control, #selector(BrowserWindow.commandNextTab)),
         ]), atStartOfMenu: .window)
         builder.insertChild(UIMenu(options: .displayInline, children: [
-            command("Settings…", ",", .command, #selector(BrowserViewController.commandSettings)),
+            command("Settings…", ",", .command, #selector(BrowserWindow.commandSettings)),
         ]), atEndOfMenu: .application)
     }
 
@@ -99,118 +99,135 @@ public enum BrowserCommands {
     private static func command(_ title: String, _ input: String, _ modifiers: UIKeyModifierFlags, _ action: Selector) -> UIKeyCommand {
         UIKeyCommand(title: title, action: action, input: input, modifierFlags: modifiers)
     }
-
-    /// The commands' actions, for `canPerformAction`.
-    static let actions: Set<Selector> = [
-        #selector(BrowserViewController.commandNewTab), #selector(BrowserViewController.commandNewPrivateTab),
-        #selector(BrowserViewController.commandNewWindow), #selector(BrowserViewController.commandOpenLocation),
-        #selector(BrowserViewController.commandCloseTab), #selector(BrowserViewController.commandReopenClosedTab),
-        #selector(BrowserViewController.commandFind), #selector(BrowserViewController.commandReload),
-        #selector(BrowserViewController.commandToggleReader), #selector(BrowserViewController.commandShowAllTabs),
-        #selector(BrowserViewController.commandZoomIn), #selector(BrowserViewController.commandZoomOut),
-        #selector(BrowserViewController.commandActualSize), #selector(BrowserViewController.commandBack),
-        #selector(BrowserViewController.commandForward), #selector(BrowserViewController.commandShowHistory),
-        #selector(BrowserViewController.commandPreviousTab), #selector(BrowserViewController.commandNextTab),
-        #selector(BrowserViewController.commandSettings),
-    ]
 }
 
-extension BrowserViewController {
-    /// Plain's commands apply only while nothing covers the browser (a sheet, the tab gallery)
-    /// and the current state allows them (ControlRules, as in the menus).
+/// One menu bar command: what it does, whether it applies now.
+enum BrowserCommand: String {
+    case newTab, newPrivateTab, newWindow, openLocation, closeTab, reopenClosedTab, find, reload, reader
+    case allTabs, zoomIn, zoomOut, actualSize, back, forward, history, previousTab, nextTab, settings
+}
+
+/// The browser's window: the menu bar's commands land here, at the end of the window's responder
+/// chain, whatever is first responder in it (the field, a page, nothing at all), and act on this
+/// window's browser. The browser itself overrides nothing for them, so its own key commands
+/// (`keyCommands`, `canPerformAction`) stay its own.
+public final class BrowserWindow: UIWindow {
+    private var browser: BrowserViewController? { BrowserCommands.browser(in: self) }
+
+    private static let commands: [Selector: BrowserCommand] = [
+        #selector(commandNewTab): .newTab, #selector(commandNewPrivateTab): .newPrivateTab,
+        #selector(commandNewWindow): .newWindow, #selector(commandOpenLocation): .openLocation,
+        #selector(commandCloseTab): .closeTab, #selector(commandReopenClosedTab): .reopenClosedTab,
+        #selector(commandFind): .find, #selector(commandReload): .reload, #selector(commandToggleReader): .reader,
+        #selector(commandShowAllTabs): .allTabs, #selector(commandZoomIn): .zoomIn, #selector(commandZoomOut): .zoomOut,
+        #selector(commandActualSize): .actualSize, #selector(commandBack): .back, #selector(commandForward): .forward,
+        #selector(commandShowHistory): .history, #selector(commandPreviousTab): .previousTab,
+        #selector(commandNextTab): .nextTab, #selector(commandSettings): .settings,
+    ]
+
+    /// A command applies only where the browser's menus would offer it now.
     override public func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        guard BrowserCommands.actions.contains(action) else { return super.canPerformAction(action, withSender: sender) }
-        guard presentedViewController == nil else { return false }
-        let rules = currentRules()
-        let tab = currentTab
-        switch action {
-        case #selector(commandNewTab), #selector(commandNewPrivateTab), #selector(commandOpenLocation):
-            return true
-        case #selector(commandNewWindow):
-            return canOpenNewWindow
-        case #selector(commandShowAllTabs):
-            return !isShowingGallery && rules.menuShowAllTabs
-        case #selector(commandReopenClosedTab):
-            return rules.menuReopenClosedTab
-        case #selector(commandSettings), #selector(commandShowHistory):
-            return !isShowingGallery && sheets.isReady
-        default:
-            break
-        }
-        guard !isShowingGallery else { return false }
-        switch action {
-        case #selector(commandCloseTab): return rules.menuCloseTab && tab != nil
-        case #selector(commandFind): return rules.findOnPage
-        case #selector(commandReload): return rules.reload == .reload
-        case #selector(commandToggleReader): return rules.reader != .hidden
-        case #selector(commandZoomIn): return rules.zoom && tab?.canZoomIn == true
-        case #selector(commandZoomOut): return rules.zoom && tab?.canZoomOut == true
-        case #selector(commandActualSize): return rules.zoom && tab.map { $0.zoomPercent != 100 } == true
-        case #selector(commandBack): return rules.back.isEnabled
-        case #selector(commandForward): return rules.forward.isEnabled
-        case #selector(commandPreviousTab): return rules.menuPreviousTab.isEnabled
-        case #selector(commandNextTab): return rules.menuNextTab.isEnabled
-        default: return false
-        }
+        guard let command = Self.commands[action] else { return super.canPerformAction(action, withSender: sender) }
+        return browser?.allowsCommand(command) ?? false
     }
 
     /// Show Reader reads Hide Reader while the reader is open.
     override public func validate(_ command: UICommand) {
         super.validate(command)
-        if command.action == #selector(commandToggleReader) {
-            command.title = currentRules().reader == .hide ? "Hide Reader" : "Show Reader"
+        if command.action == #selector(commandToggleReader), let browser {
+            command.title = browser.currentRules().reader == .hide ? "Hide Reader" : "Show Reader"
         }
     }
 
-    // Keyboard commands make no haptics (the app-wide haptics plan): the actions they share with
-    // buttons and menus still play theirs (Back at its limit, a close), so each handler is to run
-    // inside `Haptic.withoutFeedback { }` once the haptics lane adds it.
-    // haptics plan: withoutFeedback
-    private func signpostCommand(_ name: String) {
-        Signposts.signposter.emitEvent(Signposts.command, "\(name, privacy: .public)")
+    private func run(_ action: Selector) {
+        guard let command = Self.commands[action], let browser, browser.allowsCommand(command) else { return }
+        browser.runCommand(command)
     }
 
-    @objc func commandNewTab() { signpostCommand("newTab"); openNewTab(private: false) }
-    @objc func commandNewPrivateTab() { signpostCommand("newPrivateTab"); openNewTab(private: true) }
-    @objc func commandNewWindow() { signpostCommand("newWindow"); openNewWindow(nil, isPrivate: currentTab?.isPrivate ?? false) }
-    @objc func commandOpenLocation() {
-        signpostCommand("openLocation")
-        if isShowingGallery { dismissGalleryFading() }
-        if !isEditingAddress { beginAddressEditing() }
-    }
-    @objc func commandCloseTab() {
-        signpostCommand("closeTab")
-        guard let tab = currentTab else { return }
-        closeTab(tab, offerReopen: true)
-    }
-    @objc func commandReopenClosedTab() { signpostCommand("reopenClosedTab"); reopenLastClosed(source: "key") }
-    @objc func commandFind() { signpostCommand("find"); findOnPage() }
-    @objc func commandReload() { signpostCommand("reload"); reloadPage() }
-    @objc func commandToggleReader() {
-        signpostCommand("reader")
-        isShowingReader ? closeReader(animated: true) : openReader()
-    }
-    @objc func commandShowAllTabs() { signpostCommand("allTabs"); _ = presentGallery(source: "key") }
-    @objc func commandZoomIn() { signpostCommand("zoomIn"); currentTab?.zoomIn() }
-    @objc func commandZoomOut() { signpostCommand("zoomOut"); currentTab?.zoomOut() }
-    @objc func commandActualSize() { signpostCommand("actualSize"); currentTab?.resetZoom() }
-    @objc func commandBack() { signpostCommand("back"); goBack() }
-    @objc func commandForward() { signpostCommand("forward"); goForward() }
-    @objc func commandShowHistory() { signpostCommand("history"); showHistory() }
-    @objc func commandPreviousTab() { signpostCommand("previousTab"); tabsUI.swipe.switchTab(side: -1) }
-    @objc func commandNextTab() { signpostCommand("nextTab"); tabsUI.swipe.switchTab(side: 1) }
-    @objc func commandSettings() { signpostCommand("settings"); showSettings() }
+    @objc func commandNewTab() { run(#selector(commandNewTab)) }
+    @objc func commandNewPrivateTab() { run(#selector(commandNewPrivateTab)) }
+    @objc func commandNewWindow() { run(#selector(commandNewWindow)) }
+    @objc func commandOpenLocation() { run(#selector(commandOpenLocation)) }
+    @objc func commandCloseTab() { run(#selector(commandCloseTab)) }
+    @objc func commandReopenClosedTab() { run(#selector(commandReopenClosedTab)) }
+    @objc func commandFind() { run(#selector(commandFind)) }
+    @objc func commandReload() { run(#selector(commandReload)) }
+    @objc func commandToggleReader() { run(#selector(commandToggleReader)) }
+    @objc func commandShowAllTabs() { run(#selector(commandShowAllTabs)) }
+    @objc func commandZoomIn() { run(#selector(commandZoomIn)) }
+    @objc func commandZoomOut() { run(#selector(commandZoomOut)) }
+    @objc func commandActualSize() { run(#selector(commandActualSize)) }
+    @objc func commandBack() { run(#selector(commandBack)) }
+    @objc func commandForward() { run(#selector(commandForward)) }
+    @objc func commandShowHistory() { run(#selector(commandShowHistory)) }
+    @objc func commandPreviousTab() { run(#selector(commandPreviousTab)) }
+    @objc func commandNextTab() { run(#selector(commandNextTab)) }
+    @objc func commandSettings() { run(#selector(commandSettings)) }
 }
-/// The browser's window. A command sent while nothing in it is first responder (a page shown,
-/// nothing focused) starts at the window, past the browser: the window hands it to its browser, so
-/// a command always acts in the window it was sent to.
-public final class BrowserWindow: UIWindow {
-    override public func target(forAction action: Selector, withSender sender: Any?) -> Any? {
-        if BrowserCommands.actions.contains(action), let browser = BrowserCommands.browser(in: self),
-           browser.canPerformAction(action, withSender: sender) {
-            return browser
+
+extension BrowserViewController {
+    /// `command` applies now: nothing covers the browser (a sheet, the tab gallery) and the
+    /// current state allows it (ControlRules, as in the menus).
+    func allowsCommand(_ command: BrowserCommand) -> Bool {
+        guard presentedViewController == nil else { return false }
+        let rules = currentRules()
+        let tab = currentTab
+        switch command {
+        case .newTab, .newPrivateTab, .openLocation: return true
+        case .newWindow: return canOpenNewWindow
+        case .allTabs: return !isShowingGallery && rules.menuShowAllTabs
+        case .reopenClosedTab: return rules.menuReopenClosedTab
+        case .settings, .history: return !isShowingGallery && sheets.isReady
+        default: break
         }
-        return super.target(forAction: action, withSender: sender)
+        guard !isShowingGallery else { return false }
+        switch command {
+        case .closeTab: return rules.menuCloseTab && tab != nil
+        case .find: return rules.findOnPage
+        case .reload: return rules.reload == .reload
+        case .reader: return rules.reader != .hidden
+        case .zoomIn: return rules.zoom && tab?.canZoomIn == true
+        case .zoomOut: return rules.zoom && tab?.canZoomOut == true
+        case .actualSize: return rules.zoom && tab.map { $0.zoomPercent != 100 } == true
+        case .back: return rules.back.isEnabled
+        case .forward: return rules.forward.isEnabled
+        case .previousTab: return rules.menuPreviousTab.isEnabled
+        case .nextTab: return rules.menuNextTab.isEnabled
+        default: return false
+        }
+    }
+
+    /// Does what the button or menu item for `command` does, through the same path.
+    // Keyboard commands make no haptics (the app-wide haptics plan): the actions they share with
+    // buttons and menus still play theirs (Back at its limit, a close), so this is to run inside
+    // `Haptic.withoutFeedback { }` once the haptics lane adds it.
+    // haptics plan: withoutFeedback
+    func runCommand(_ command: BrowserCommand) {
+        Signposts.signposter.emitEvent(Signposts.command, "\(command.rawValue, privacy: .public)")
+        switch command {
+        case .newTab: openNewTab(private: false)
+        case .newPrivateTab: openNewTab(private: true)
+        case .newWindow: openNewWindow(nil, isPrivate: currentTab?.isPrivate ?? false)
+        case .openLocation:
+            if isShowingGallery { dismissGalleryFading() }
+            if !isEditingAddress { beginAddressEditing() }
+        case .closeTab:
+            if let tab = currentTab { closeTab(tab, offerReopen: true) }
+        case .reopenClosedTab: reopenLastClosed(source: "key")
+        case .find: findOnPage()
+        case .reload: reloadPage()
+        case .reader: isShowingReader ? closeReader(animated: true) : openReader()
+        case .allTabs: _ = presentGallery(source: "key")
+        case .zoomIn: currentTab?.zoomIn()
+        case .zoomOut: currentTab?.zoomOut()
+        case .actualSize: currentTab?.resetZoom()
+        case .back: goBack()
+        case .forward: goForward()
+        case .history: showHistory()
+        case .previousTab: tabsUI.swipe.switchTab(side: -1)
+        case .nextTab: tabsUI.swipe.switchTab(side: 1)
+        case .settings: showSettings()
+        }
     }
 }
 #endif

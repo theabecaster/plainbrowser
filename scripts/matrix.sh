@@ -7,7 +7,7 @@
 #   scripts/matrix.sh --sheets-only --out <dir>    remake the contact sheets of an earlier run
 #
 #   --quick      the screen-class rows (default): se, 17, max, duo-outer, duo-inner, ipad-mini,
-#                ipad-pro-land, ipad-pro-third.
+#                ipad-pro-land.
 #   --full       every row: also mini, air, landscape, Duo inner portrait, large text, dark,
 #                Reduce Motion. Before each TestFlight release, when the machine allows.
 #   --rows       only these rows (ids from the table below, or docs/device-matrix.md).
@@ -72,7 +72,7 @@ ROWS=(
   "ipad-pro|iPad-Pro-13-inch-M5-12GB|portrait|large|light|normal|"
   "ipad-pro-land|iPad-Pro-13-inch-M5-12GB|landscape|large|light|normal|quick"
   "ipad-pro-half|iPad-Pro-13-inch-M5-12GB|window:landscape:684x980|large|light|normal|"
-  "ipad-pro-third|iPad-Pro-13-inch-M5-12GB|window:landscape:440x980|large|light|normal|quick"
+  "ipad-pro-third|iPad-Pro-13-inch-M5-12GB|window:landscape:440x980|large|light|normal|"
   "ipad-air-half|iPad-Air-11-inch-M4|window:landscape:586x780|large|light|normal|"
   "ipad-stage-small|iPad-Air-11-inch-M4|window:landscape:520x620|large|light|normal|"
 )

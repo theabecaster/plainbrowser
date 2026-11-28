@@ -48,7 +48,7 @@ layout.
 | `ipad-pro` | iPad Pro 13-inch (M5) | 1032x1376 portrait | default | full | The largest iPad, upright: nothing stretched or lost. |
 | `ipad-pro-land` | iPad Pro 13-inch (M5) | 1376x1032 landscape | default | quick | The largest screen Plain runs on: the pill's cap, the strip, a split with the rail. |
 | `ipad-pro-half` | iPad Pro 13-inch (M5) | window 684x980, landscape | window | full | A Split View half: still regular, the inner layout in a narrower window with the window controls at its top left. |
-| `ipad-pro-third` | iPad Pro 13-inch (M5) | window 440x980, landscape | window | quick | A Split View third or Slide Over: compact width, so the phone's layout. |
+| `ipad-pro-third` | iPad Pro 13-inch (M5) | window 440x980, landscape | window | full | A Split View third or Slide Over: compact width, so the phone's layout. |
 | `ipad-air-half` | iPad Air 11-inch (M4) | window 586x780, landscape | window | full | A half on the smaller iPad: compact, the phone's layout. |
 | `ipad-stage-small` | iPad Air 11-inch (M4) | window 520x620, landscape | window | full | A small Stage Manager window: compact both ways. |
 
@@ -64,7 +64,9 @@ resize grabber at the window's bottom trailing corner to the row's size (`PLAIN_
 `UIWindowScene.sizeRestrictions`). A new install's first scene comes up full screen whatever its
 restrictions say, so `IPadCaptureTests.testCapture0WindowWarmUp` spends that launch; a window
 row's other tests fail when the window is not their size, so their shots never show another
-layout. SpringBoard's windowing defaults written with `simctl spawn`
+layout. Known gap (2026-11-28): the first test after the warm-up can still come up in a large
+window (1376x865 on the 13-inch iPad); the row's later tests get the size. So the window rows are
+`--full` only, and their shots of the start, page and sheets are read with the size in mind. SpringBoard's windowing defaults written with `simctl spawn`
 change nothing. Known gap (2026-11-28): in a regular window (the Duo's inner screen, an iPad)
 XCUITest waits 60 s for the app to go idle before each step while the search sheet is open, so
 `FocusCaptureTests` and `IPadCaptureTests/testCaptureBrowsing` can pass their 5-minute allowance

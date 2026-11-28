@@ -1657,7 +1657,7 @@ extension DarkPages {
     // (the center and the top two), and the page under it decides; where one picture covers
     // more (a short, wide screen with the keyboard up), it is a viewer only on a page with
     // nothing to scroll to, and a gallery shows at least three different pictures, or two on a
-    // page with more pictures than paragraphs (an article can open on two illustrations; its
+    // page with as many pictures as paragraphs or more (an article can open on two illustrations; its
     // prose tells it from a gallery of large pictures). Layout reads only, of the first
     // MEDIA_READ such elements.
     const CONTENT = 'video, canvas, embed, object, model, .monaco-editor, .cm-editor, .CodeMirror, .ace_editor, [role="application"]';
@@ -1683,7 +1683,7 @@ extension DarkPages {
       }
       if (pictures >= MEDIA_POINTS) {
         if (different.size >= 3 || document.documentElement.scrollHeight <= h * 1.5) return true;
-        if (different.size === 2 && document.images.length > document.getElementsByTagName('p').length) return true;
+        if (different.size === 2 && document.images.length >= document.getElementsByTagName('p').length) return true;
       }
       const all = document.querySelectorAll(CONTENT);
       for (let i = 0; i < all.length && i < MEDIA_READ; i++) {

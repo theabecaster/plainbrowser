@@ -203,6 +203,11 @@ struct DarkPagesTests {
             return .html(darkPage((1...8).map {
                 "<img id=p\($0) src=\"/grey-photo.png\" style=\"width:47vw;height:90vh;margin:1vw;object-fit:cover\">"
             }.joined()))
+        // The same gallery with a caption under each picture.
+        case "/dark-captioned-gallery":
+            return .html(darkPage((1...8).map {
+                "<figure style=\"display:inline-block;width:47vw;margin:1vw\"><img src=\"/grey-photo.png\" style=\"width:100%;height:90vh;object-fit:cover\"><p style=\"margin:0\">Photo \($0)</p></figure>"
+            }.joined()))
         // An article that opens on two illustrations filling the screen: its prose makes it one.
         case "/dark-illustrated":
             return .html(darkPage("<h1 id=text style=\"margin:0;height:10vh\">An article</h1>"
@@ -1223,7 +1228,7 @@ struct DarkPagesTests {
     /// (it shows it), one that asks to stay dark, or one that is dark for what it shows.
     @Test(arguments: [
         "/light", "/own-dark", "/dark-media", "/only-dark", "/dark-gallery", "/dark-video", "/dark-map", "/dark-editor",
-        "/dark-viewer", "/dark-large-gallery",
+        "/dark-viewer", "/dark-large-gallery", "/dark-captioned-gallery",
     ])
     func lightLeavesThesePagesAsMade(path: String) async throws {
         let harness = try await makeHarness(style: .light, darkPages: InMemoryPageAppearanceStore(defaultAppearance: .light))

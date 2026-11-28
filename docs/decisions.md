@@ -3381,11 +3381,14 @@ should be an iPad app too."
   keeps clear of them exactly as it does of the Duo's status items: in a Split View half on the
   13-inch iPad (684 pt, regular) Back sits right after the controls, on their row, with the strip
   under it (captured). In the phone's layout (a compact window) nothing in the chrome is up there,
-  so the safe area's top grows to the corner-adaptive one's (`updateWindowControlsInset`,
+  so the safe area's top grows to the corner-adaptive one's where the corner is the leading one
+  (`DesignSystem.WindowControls`, `updateWindowControlsInset`,
   `FixedChoices.windowControlsInsetLimit`): the page starts under the controls as it does under a
-  phone's status bar. Phones, the Duo and a full-screen iPad add nothing (the two tops agree).
-- **The intro** lays out in the vertical corner-adaptive safe area, so its page dots and Skip never
-  sit under a window's controls.
+  phone's status bar. Phones and a full-screen iPad add nothing (the two tops agree), and neither
+  does the Duo's outer screen, whose status items keep to a trailing corner (a first version that
+  followed any corner moved its page 16 pt down; captured, fixed).
+- **The intro** does the same (`clearWindowControls`), so its rings and Skip never sit under a
+  window's controls.
 - **Sheets:** Settings, History, Archive, Downloads, the favorites editor and the summary are form
   sheets: a page sheet in compact width (unchanged on phones), a centered card in a regular window
   (the Duo's inner screen too), never a phone sheet stretched across 1376 pt. The page sheet was

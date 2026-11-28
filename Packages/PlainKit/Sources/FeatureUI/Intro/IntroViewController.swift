@@ -115,24 +115,20 @@ public final class IntroViewController: UIViewController {
     }
 
     /// An iPad window's controls sit in its top-leading corner, inside the plain safe area: the
-    /// safe area's top grows to the corner-adaptive one's, so the SwiftUI steps (the rings and
-    /// Skip) start under them too. 0 wherever the two tops agree (phones, the Duo, a full-screen
-    /// iPad); the adaptive top is the lower of the two, so this settles in one pass.
+    /// safe area's top moves past them (`WindowControls.topInset`), so the dawn window and the
+    /// SwiftUI steps (the rings and Skip) start under them. 0 on phones, the Duo and a full-screen
+    /// iPad.
     private func clearWindowControls() {
         let current = additionalSafeAreaInsets.top
-        let plainTop = view.safeAreaInsets.top - current
-        let adaptedTop = view.edgeInsets(for: .safeArea(cornerAdaptation: .vertical)).top
-        let extra = min(max(0, adaptedTop - plainTop), CGFloat(FixedChoices.windowControlsInsetLimit))
+        let extra = WindowControls.topInset(in: view, added: current, limit: CGFloat(FixedChoices.windowControlsInsetLimit))
         guard abs(extra - current) > 0.5 else { return }
         additionalSafeAreaInsets.top = extra
     }
 
-    /// The safe area, also clear of corner elements: an iPad window's controls sit in its
-    /// top-leading corner, inside the plain safe area, and would cover the card's page dots. The
-    /// vertical corner-adaptive insets move the top down past them where they are, and equal the
-    /// safe area everywhere else (phones, the Duo, a full-screen iPad).
+    /// The safe area the steps are laid out in: clear of an iPad window's controls
+    /// (`clearWindowControls`), the plain safe area everywhere else.
     private var contentFrame: CGRect {
-        view.bounds.inset(by: view.edgeInsets(for: .safeArea(cornerAdaptation: .vertical)))
+        view.safeAreaLayoutGuide.layoutFrame
     }
 
     override public func viewDidLayoutSubviews() {

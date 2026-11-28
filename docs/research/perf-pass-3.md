@@ -177,7 +177,8 @@ the shape is the point). `ComplexityCurveTests` runs with `PLAIN_CURVES=1`.
 | Closing one tab (`TabStore.close`) | tabs in the window | O(n) per close (list `firstIndex`/`removeAll`, the session snapshot) | with the session snapshot each close builds: 5 closes at 10 tabs 0.07 ms, 50 at 100: 2.0 ms, 500 at 1,000: 162 ms (0.32 ms each) | O(n²) only when closing one by one; Close All and archiving already batch (`closeTabs`) |
 | Cookie banner rules per frame | R rules | before O(R) regex matches; now O(labels + C log C) for the C = U + k candidates (U = 35 unindexed, k the host's own rules), flat while C stays fixed | see below | Changed this pass |
 
-**Follow-up for the history query (not changed in this pass).** The slow keystrokes at 100k are the
+**Follow-up for the history query (not changed in this pass; built since, as a frecency-ordered
+index rather than this plan: section 7).** The slow keystrokes at 100k are the
 first two or three letters, where the `MATCH` yields tens of thousands of rows only to keep 32.
 A bounded plan exists: walk places in `frecency` order (that index exists), once for addresses
 that start with the text and once for any match (the ranking's two tiers), stopping at 32 each,
@@ -319,3 +320,107 @@ under "report only". What each answers:
 | `testReferenceLaunchUnfocused launch.firstFrame` | The last-tab launch's floor (no keyboard) |
 | `testReferenceKeystroke reference.keystroke` | The keystroke's floor under XCUITest (keyboard and accessibility work queued ahead of any app's rows) |
 | `testReferenceMemory physical_absolute` | What UIKit, the keyboard and the test runner hold before an app adds anything |
+
+## 7. Bounded suggestion query (follow-up, 2026-11-28)
+
+Section 3's follow-up, built. Decision and limits: docs/decisions.md, "Frecency-ordered history
+index". Code: `Storage/HistorySearchIndex.swift`, `AppDatabase.historyMatches` and its walks.
+
+**What changed.** The old index's rowid was the page's id, so the best pages came out only after
+reading every match and sorting (`USE TEMP B-TREE FOR ORDER BY`). The new indexes' rowid is
+`searchOrder`, a quantized frecency key, so FTS5's rowid order is frecency order and each walk
+stops at its `LIMIT`:
+
+1. Addresses that start with the text: `historyLead` (each address's first word) `MATCH ^ "word"*`,
+   `LIKE` on the address, at most `addressWalkScan` × the window read, else the NOCASE address
+   index.
+2. The other matches: `historyRanked` (title, address) `MATCH`, `LIKE … IS NOT 1`, until the
+   window is full (one letter: `historyLead` again, since one letter matches addresses only).
+3. A full window also reads up to `quantumTailScan` more rows of its last quantum, then sorts by
+   exact frecency.
+
+The first index used to visit k matches per keystroke (k ≈ 7k–22k at 100k pages); the walks visit
+about the window (8 rows), plus what the second walk skips (fewer than 8).
+
+**Query plans** (`EXPLAIN QUERY PLAN` on the 100k seed, `ComplexityCurveTests.plans`):
+
+| Statement | Plan |
+|---|---|
+| Before: history, first index | `SCAN s VIRTUAL TABLE INDEX 0:M2` · `SEARCH p USING INTEGER PRIMARY KEY (rowid=?)` · **`USE TEMP B-TREE FOR ORDER BY`** |
+| After: address walk (`historyLead`) | `SCAN s VIRTUAL TABLE INDEX 64:M1` · `SEARCH p USING INDEX historyPlace_on_searchOrder (searchOrder=?)` (no sort: FTS5 consumes `ORDER BY rowid`) |
+| After: other walk (`historyRanked`) | `SCAN s VIRTUAL TABLE INDEX 64:M2><` · `SEARCH p USING INDEX historyPlace_on_searchOrder (searchOrder=?)` (no sort; `><` is the rowid range) |
+| After: address fallback (rare) | `SEARCH historyPlace USING INDEX historyPlace_on_address (address>? AND address<?)` · `USE TEMP B-TREE FOR ORDER BY` over the pages that start with the text |
+
+`SearchIndexTests.plansWalkTheIndexInOrderWithoutSorting` fails if a walk ever sorts.
+
+**Complexity curve.** `PLAIN_CURVES=1 swift test --filter ComplexityCurveTests`, macdesk (M4, debug
+build, other lanes' load 100–300), the whole `addressBarCandidates` call (history, site top hit,
+adaptive picks, favorites, reading list), A (first index) and B (ordered) alternating query by
+query on the same file, the order swapped each round, 6 rounds × 4–8 keystrokes per group, on
+the final code (job 5). Milliseconds, p50 / p95:
+
+| Pages | 1 letter | 2 letters | 3 letters | 4 letters | 5 letters | 6 letters | 2 words |
+|---|---|---|---|---|---|---|---|
+| 1k, before | 0.39 / 1.28 | 0.71 / 1.50 | 0.57 / 1.19 | 0.35 / 1.48 | 0.36 / 1.39 | 0.34 / 0.99 | 0.29 / 0.36 |
+| 1k, after | 0.34 / 1.50 | 0.45 / 1.36 | 0.48 / 1.30 | 0.36 / 1.53 | 0.37 / 1.41 | 0.38 / 1.17 | 0.37 / 0.43 |
+| 10k, before | 0.62 / 0.88 | 0.74 / 1.42 | 0.97 / 4.19 | 0.97 / 1.91 | 0.67 / 1.21 | 0.70 / 1.59 | 0.44 / 0.50 |
+| 10k, after | 0.34 / 0.47 | 0.33 / 0.86 | 0.46 / 2.14 | 0.53 / 0.81 | 0.38 / 0.89 | 0.38 / 0.69 | 0.55 / 0.66 |
+| 100k, before | 6.75 / 10.49 | 8.27 / 11.81 | 7.40 / 12.13 | 7.58 / 12.17 | 6.88 / 12.06 | 5.79 / 11.47 | 2.44 / 3.05 |
+| 100k, after | 0.78 / 1.48 | 0.49 / 0.74 | 0.49 / 0.61 | 0.50 / 0.63 | 0.46 / 0.53 | 0.46 / 0.59 | 1.84 / 2.29 |
+| 500k, before | 30.78 / 48.82 | 37.53 / 54.42 | 33.20 / 57.51 | 32.19 / 56.21 | 34.42 / 61.35 | 27.85 / 57.67 | 12.21 / 14.55 |
+| 500k, after | 2.57 / 5.20 | 0.54 / 0.81 | 0.52 / 0.62 | 0.48 / 0.59 | 0.55 / 0.87 | 0.54 / 0.69 | 8.59 / 10.92 |
+
+An earlier run of the same curve (job 4, load 5–60, the code before the last review fixes) agrees
+at 100k: before 7.0–14.0 ms p50, after 0.54–1.52.
+
+Matches the first index visits, per keystroke (avg): 1k 69–220, 10k 691–2,224, 100k
+6,816–22,157, 500k 34,255–111,628 (1 to 6 letters); the walks read about 8. 2 to 6 letters are
+flat from 10k to 500k (0.46–0.55 ms p50); the ~0.3–0.5 ms floor is the call's other parts (the
+site top hit, adaptive picks, favorites, the reading list) and the hop to GRDB's queue. What
+still grows: one letter at 500k (2.6 ms), which is the adaptive picks (`InputHistory.matches`
+groups every pick for the letter; this seed leaves one pick per 40 pages, 12.5k at 500k) and not
+the history walk; and two words (FTS5 intersects both doclists, a documented limit: 8.6 vs 12.2
+ms at 500k, 1.8 vs 2.4 at 100k). `FixedChoices.historyMaxPlaces` caps history at 100k pages, so 500k shows the shape only.
+
+`OmniboxPerformanceTests` (100k pages, 1,182 keystrokes of real typing, end to end, macdesk):
+p50 0.38 ms, p95 1.20, p99 1.68, max 2.04 (one-letter p95 1.45); budget p95 < 16 ms. (An early
+version of the ordered index, before the lead table, measured p95 4.61 / p99 11.72 on m6desk at load ~25: its
+anchored walk still read every posting of the letter.)
+
+**The UI side (Perf plan, Release, the Duo simulator, macdesk).** The simulator gate on the
+branch (`scripts/perf-gate.sh --sim`, load ~220 from other lanes) failed launch, field, last tab
+and keystroke against the previous sim row (another run, load 4–63); its row is in
+docs/perf-log.md. So those four ran again as an interleaved A/B on one host: A = dev's Storage
+sources, B = this branch, alternating A B / B A / A B, 3 rounds of 5 each, load 107–560. Pooled
+medians, ms:
+
+| Test | A (dev) | B (branch) |
+|---|---|---|
+| `testLaunch` (`launch.firstFrame`) | 1,072.8 | 1,051.8 |
+| `testLaunchToSearchFieldReady` (`launch`) | 691.0 | 687.8 |
+| `testLaunchToLastTab` (`launch.firstFrame`) | 818.1 | 709.4 |
+| `testKeystrokeToSuggestions` (`search.suggestions`) | 8.4 | 10.0 |
+
+An earlier A/B of the keystroke alone (job 4, load 190–330) went the other way: A 8.0, B 5.45,
+B lower in every round. The test's history holds two pages, where both queries cost
+microseconds, so its swings are the host's load: no regression in either direction, and the
+launches are unchanged (a fresh store's migration v12 is a few DDL statements, off the main
+thread). The phone run decides the device budgets.
+
+**Size and writes.** 100k pages: the file with the new indexes is 77 MB (500k: 385 MB); the old
+index, built beside it for the comparison, adds 12 MB (60). Seeding 100k pages through the triggers takes 6.8–8.5 s in
+a debug build (each insert assigns `searchOrder` with one index seek and writes two FTS entries);
+a visit costs one more FTS entry than before, and the old index no longer re-indexes a page on
+every visit while it remains.
+
+**Ranking.** Unchanged: `SuggestionRankingTests` (7 tests × both indexes) and `SearchIndexTests`
+(random 20k-page equivalence over ~600 keystrokes and two windows; ties within a quantum;
+punctuation; Unicode and IDN leads; trigger consistency with FTS5 `integrity-check`; migration of
+a v11 database with 3,000 pages, interrupted after one batch and resumed).
+
+**Reviews.** Codex, seven rounds. Fixed from them: the cutover race (the index is chosen from the
+read's own snapshot), exact order at the window edge, a full quantum, punctuation the tokens drop,
+FTS5 column filters not separating postings (hence `historyLead` as its own table), the lead's
+first-token rule, the NOCASE successor, and the quantum tail's read cap. The remaining cases where
+FTS5 still reads doclists in full are listed in the decision; none reads more than the first
+index did on every keystroke.

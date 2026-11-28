@@ -3657,3 +3657,54 @@ a hamburger or a sliders-like settings glyph and says neither "more" nor "settin
   bar's own overflow is an ellipsis. More overflows first (`visibilityPriority`), so when it does,
   the system's "…" takes its place and holds it: there is still one ellipsis on screen. The
   circled form is the pre-glass style; inside a glass capsule it is a ring in a ring.
+
+## Frecency-ordered history index (2026-11-28)
+
+Perf pass 3 found the address bar's history query linear in the pages that match: at 100k pages
+the first two or three letters read ~25k index rows to keep 8 (8.3 ms, p95 12.1, off the main
+thread, against a keystroke budget of 8.3 ms end to end). Measurements: docs/research/perf-pass-3.md,
+"7. Bounded suggestion query".
+
+- **The index's rowid is the frecency order.** FTS5 returns matches in rowid order and stops at
+  a `LIMIT`. `historyPlace.searchOrder` is the stored frecency key (time-independent, `Frecency`)
+  quantized to 2^-26 (about 0.06 s of visit time) and shifted 24 bits, the low bits telling
+  apart pages in one quantum; it grows as frecency falls. Two external-content FTS5 tables use
+  it as rowid: `historyRanked` (title, address; prefixes 1–4, as before plus 3 and 4) and
+  `historyLead` (each address's first word, "github" for github.com/…; prefixes 1–8). A
+  keystroke walks them best first and stops after the rows it needs: about as many rows as it
+  shows, at any history size.
+- **The ranking is unchanged, and tested on both indexes.** Two walks keep today's order:
+  addresses that start with the text (the lead walk, `LIKE` on the address), then every other
+  match, each by frecency. A full window also reads the rest of its last row's quantum and sorts
+  by exact frecency, so pages a hair apart keep their order. `SuggestionRankingTests` pins
+  today's results for a fixed history (host first, frecency, typed over linked, titles, variants,
+  deleted and cleared history) and runs every test on the old query too; `SearchIndexTests`
+  compares both indexes on 20k random pages (600 keystrokes, two window sizes) and on the edge
+  cases the reviews found. Private tabs never record visits (`recordsHistory`), now pinned by
+  `PrivateModeTests.testPrivatePagesNeverBecomeSuggestions`.
+- **Triggers own the new column and both indexes**, so no write path changes: insert, visit,
+  title, delete, partial and full clear, pruning. Exactly one update trigger runs per update, so
+  an entry is always removed with the values it was made from. Clearing all history empties the
+  indexes (`delete-all`) so compaction gets their pages back.
+- **Migration v12 is cheap at launch and resumable.** It adds the column, indexes and triggers.
+  Up to `FixedChoices.searchIndexInlineLimit` (2,000) pages move in at once; a larger history
+  moves in the background after launch, `searchIndexBatch` (500) pages per write, each its own
+  transaction, resumed on the next launch if the app quits. Until the last batch the address bar
+  and the History screen read the old index, chosen per read from the read's own snapshot; the
+  last batch drops the old index and its triggers. While both exist, the old index follows only
+  title and address changes (it used to re-index a page on every visit).
+- **Known limits, each never more work than the old query did on every keystroke:** a word of
+  five letters or more in titles and paths (nine or more in a host's first word) merges its
+  terms' doclists first; two words with few pages in common step through both lists; a host's
+  first word with a non-ASCII separator inside it ("a—git") holds a second token the leads'
+  anchored walk steps over; text past a
+  host's first word that almost none of that word's pages continue (`github.io` among thousands
+  of `github.com` pages) falls back to the address index (`historyPlace_on_address`, NOCASE),
+  after `addressWalkScan` × the window; more than `quantumTailScan` pages inside one quantum are
+  effectively tied.
+- **Rejected:** a walk down the frecency b-tree checking each page against FTS (FTS5 has no
+  cheap per-row check; a prefix past the prefix indexes rebuilds its doclist per probe);
+  narrowing the previous keystroke's results (the next letter's best pages need not be among
+  them); a materialized table of every address prefix (tens of rows per page). Stale keystrokes
+  were already cancelled: `queryChanged` cancels the previous task and GRDB interrupts its read
+  (`SearchIndexTests.aStaleKeystrokesReadIsCancelled`).

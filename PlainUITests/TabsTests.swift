@@ -47,8 +47,12 @@ final class TabsTests: XCTestCase {
         let tabs = app.buttons["tabs"]
         XCTAssertTrue(tabs.waitForExistence(timeout: 2), file: file, line: line)
         tabs.press(forDuration: 1.0)
-        // Items with a subtitle read as "title, subtitle": match the start.
-        let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", item)).firstMatch
+        // Items with a subtitle read as "title, subtitle": match the start. In a regular window
+        // the strip's and the sidebar's + are "New Tab" too, under the menu: not them.
+        let inMenu = NSPredicate(
+            format: "label BEGINSWITH %@ AND NOT (identifier IN %@)", item, ["tabStrip.newTab", "sideTabs.newTab"]
+        )
+        let action = app.buttons.matching(inMenu).firstMatch
         XCTAssertTrue(action.waitForExistence(timeout: 3), "\"\(item)\" is not in the tabs menu", file: file, line: line)
         action.tap()
     }

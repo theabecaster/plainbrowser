@@ -223,7 +223,10 @@ final class TabsTests: XCTestCase {
             sheet.waitForExistence(timeout: 3) || app.navigationBars["History"].waitForExistence(timeout: 1)
                 || app.otherElements["sidePane"].waitForExistence(timeout: 2)
         )
-        XCTAssertTrue(app.staticTexts["Plain Test B"].waitForExistence(timeout: 3), "the regular tab's visit is in history")
-        XCTAssertFalse(app.staticTexts["Plain Test A"].exists, "the private tab's visit must not be in history")
+        // Only the list: in a regular window the strip beside it shows the private tab's title.
+        let pane = app.otherElements["sidePane"]
+        let list: XCUIElement = pane.exists ? pane : app
+        XCTAssertTrue(list.staticTexts["Plain Test B"].waitForExistence(timeout: 3), "the regular tab's visit is in history")
+        XCTAssertFalse(list.staticTexts["Plain Test A"].exists, "the private tab's visit must not be in history")
     }
 }

@@ -138,14 +138,14 @@ final class IPadCaptureTests: XCTestCase {
         shot("21-launch-splash")
     }
 
+    /// Closes the search sheet: its handle (bottom pill) or Cancel (top bar), else Command-period.
     private func closeSearch(_ app: XCUIApplication) {
-        let field = app.textFields["searchField"]
-        app.swipeDown(velocity: .fast)
-        pause(0.8)
-        if field.exists, field.hasKeyboardFocus { app.typeKey(XCUIKeyboardKey.escape, modifierFlags: []) }
-        pause(0.6)
-        if field.exists, field.hasKeyboardFocus { app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.3)).tap() }
-        pause(1)
+        let close = app.buttons["search.close"]
+        let cancel = app.buttons["search.cancel"]
+        if close.exists, close.isHittable { close.tap() } else if cancel.exists, cancel.isHittable { cancel.tap() } else {
+            app.typeKey(".", modifierFlags: .command)
+        }
+        pause(1.2)
     }
 
     private func dismiss(_ app: XCUIApplication) {

@@ -263,14 +263,22 @@ public final class TabGalleryTransition {
     /// at the end, again at the same place. Each moves from beside the full-size page (clear of
     /// its right edge) to where it rests, in screen points, on the zoom's spring.
     private func holdLaterCards() {
-        guard gallery.transitionStacksCards, let cardsView = gallery.transitionHost.superview else { return }
+        let stack = gallery.transitionHost
+        guard gallery.transitionStacksCards, let cardsView = stack.superview else { return }
         let clip = PassThroughView(frame: cardsView.convert(cardsView.bounds, to: container))
+        // The clip shares the scroll view's content coordinates (the stack is not zoomed yet), so
+        // a held card keeps its center: the zoom's spring, which UIKit runs to its end even past
+        // `removeAllAnimations()`, then means the same place in either view and nothing jumps
+        // when the card goes back.
+        clip.bounds.origin = CGPoint(x: stack.bounds.minX - stack.frame.minX, y: stack.bounds.minY - stack.frame.minY)
         clip.clipsToBounds = true
         container.addSubview(clip)
         heldClip = clip
-        // The stack's zoom at the page end, in the clip's (the cards view's) coordinates.
-        let full = zoomTransform(for: gallery.transitionHost, progress: 0)
-        let stackCenter = gallery.transitionHost.center
+        // The stack's zoom at the page end, applied to content points: where each card shows on
+        // screen at full size, in the clip's coordinates.
+        let full = zoomTransform(for: stack, progress: 0)
+        let stackCenter = stack.center
+        let contentMid = CGPoint(x: stack.bounds.midX, y: stack.bounds.midY)
         let pageRight = container.convert(CGPoint(x: pageFrame.maxX, y: 0), to: clip).x
         let scale = pageFrame.width / max(1, cardFrame.width)
         let clearance = gallery.metrics.cardWidth * FixedChoices.switcherStandAsideClearance * scale
@@ -279,8 +287,8 @@ public final class TabGalleryTransition {
         for card in gallery.holdLaterCards(above: tabID, in: clip) {
             let rest = card.center
             let zoomed = CGPoint(
-                x: stackCenter.x + full.a * (rest.x - stackCenter.x) + full.tx,
-                y: stackCenter.y + full.d * (rest.y - stackCenter.y) + full.ty
+                x: stackCenter.x + full.a * (rest.x - contentMid.x) + full.tx + clip.bounds.minX,
+                y: stackCenter.y + full.d * (rest.y - contentMid.y) + full.ty + clip.bounds.minY
             )
             // Clear of the full-size page: the nearest card decides how far they all go.
             let halfWidth = card.bounds.width * card.transform.a * full.a / 2

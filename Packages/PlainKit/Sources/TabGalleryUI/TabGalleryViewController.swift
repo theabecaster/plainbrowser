@@ -942,15 +942,14 @@ public final class TabGalleryViewController: UIViewController {
     }
 
     /// Moves the cards later than `id`'s (on top of it in the cascade) into `clip`, a view over
-    /// the moving page with the same frame as the cards' clip, at the same place on screen.
-    /// - Returns: the cards moved; their centers are in `clip`'s coordinates.
+    /// the moving page that shares the scroll view's content coordinates (its bounds origin is
+    /// the scroll position), so each card keeps its center and shows at the same place.
+    /// - Returns: the cards moved.
     func holdLaterCards(above id: UUID, in clip: UIView) -> [UIView] {
-        guard metrics.style == .cascade, let slot = slots[id], let parent = scrollView.superview else { return [] }
+        guard metrics.style == .cascade, let slot = slots[id] else { return [] }
         var moved: [UIView] = []
         for (cardID, card) in cards where (slots[cardID] ?? slot) > slot && !card.isHidden {
-            let center = scrollView.convert(card.center, to: parent)
             clip.addSubview(card)
-            card.center = center
             heldCards[cardID] = card
             moved.append(card)
         }

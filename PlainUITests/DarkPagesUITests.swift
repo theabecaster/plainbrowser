@@ -74,6 +74,10 @@ final class DarkPagesUITests: XCTestCase {
     private func chooseInSettings(_ app: XCUIApplication, row identifier: String, _ choice: String) {
         let row = app.buttons[identifier]
         XCTAssertTrue(row.waitForExistence(timeout: 3))
+        // On a short screen (the Duo's inner screen) a row can start below the sheet's fold.
+        let landed = NSPredicate(format: "isEnabled == true")
+        _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: landed, object: row)], timeout: 5)
+        if !row.isHittable { app.swipeUp() }
         let ready = NSPredicate(format: "isEnabled == true AND isHittable == true")
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: ready, object: row)], timeout: 5), .completed)
         row.tap()
@@ -87,14 +91,7 @@ final class DarkPagesUITests: XCTestCase {
     /// screen (the Duo's inner screen) the row starts below the sheet's fold.
     private func choosePageDefault(_ app: XCUIApplication, _ choice: String) {
         openSettings(app)
-        let row = pageAppearanceRow(app)
-        XCTAssertTrue(row.waitForExistence(timeout: 3))
-        for _ in 0..<3 where !app.buttons[choice].waitForExistence(timeout: 1) {
-            if !row.isHittable { app.swipeUp() }
-            row.tap()
-        }
-        XCTAssertTrue(app.buttons[choice].waitForExistence(timeout: 2), "\(choice) is in the Page Appearance picker")
-        app.buttons[choice].tap()
+        chooseInSettings(app, row: "settings.pageAppearance", choice)
         app.buttons["Done"].tap()
     }
 

@@ -1656,10 +1656,11 @@ extension DarkPages {
     // either way. A hero across a wide screen is not a gallery: it covers three of the points
     // (the center and the top two), and the page under it decides; where one picture covers
     // more (a short, wide screen with the keyboard up), it is a viewer only on a page with
-    // nothing to scroll to, and a gallery shows at least three different pictures. Layout
+    // nothing to scroll to, and a gallery shows at least two different pictures. Layout
     // reads only, of the first MEDIA_READ such elements.
     const CONTENT = 'video, canvas, embed, object, model, .monaco-editor, .cm-editor, .CodeMirror, .ace_editor, [role="application"]';
     const PICTURES = new Set(['img', 'picture', 'video', 'canvas']);
+    const SHOWN = { visibilityProperty: true, opacityProperty: true };
     const byContent = () => {
       const w = innerWidth, h = innerHeight, view = w * h;
       if (!view) return false;
@@ -1667,9 +1668,12 @@ extension DarkPages {
       const different = new Set();
       for (const [fx, fy] of POINTS) {
         const el = document.elementFromPoint(w * fx, h * fy);
-        if (el && PICTURES.has(el.localName)) { pictures++; different.add(el); }
+        // One that shows nothing (a faded-out player still takes taps) has no vote.
+        if (el && PICTURES.has(el.localName) && !(el.checkVisibility && !el.checkVisibility(SHOWN))) { pictures++; different.add(el); }
       }
-      if (pictures >= MEDIA_POINTS && (different.size >= 3 || document.documentElement.scrollHeight <= h * 1.5)) return true;
+      // Two pictures or more over the points are a gallery; one alone is a viewer only on a page
+      // that doesn't scroll (an article's hero fills a wide screen too).
+      if (pictures >= MEDIA_POINTS && (different.size >= 2 || document.documentElement.scrollHeight <= h * 1.5)) return true;
       const all = document.querySelectorAll(CONTENT);
       for (let i = 0; i < all.length && i < MEDIA_READ; i++) {
         const m = all[i];
@@ -1677,7 +1681,7 @@ extension DarkPages {
         const area = Math.max(0, Math.min(r.right, w) - Math.max(r.left, 0)) * Math.max(0, Math.min(r.bottom, h) - Math.max(r.top, 0));
         if (!area) continue;
         // One that takes its place but shows nothing (a closed overlay's player) doesn't count.
-        if (m.checkVisibility && !m.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+        if (m.checkVisibility && !m.checkVisibility(SHOWN)) continue;
         if (area >= view * MEDIA_ONE) return true;
       }
       return false;

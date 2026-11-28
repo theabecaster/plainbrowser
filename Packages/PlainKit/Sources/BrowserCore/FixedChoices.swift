@@ -356,7 +356,7 @@ public enum FixedChoices {
     /// gallery). Four, not three: a hero across the Duo's inner screen covers the center and the
     /// top two points of an ordinary article (by area it filled over half of that screen, and
     /// Light was never offered there). One picture alone at those points is a viewer only on a
-    /// page that doesn't scroll (under one and a half screens); a gallery shows three or more
+    /// page that doesn't scroll (under one and a half screens); a gallery shows two or more
     /// different pictures. The first `lightPagesContentRead` such elements are measured (layout
     /// reads only).
     public static let lightPagesContentShare = 1.0 / 3.0

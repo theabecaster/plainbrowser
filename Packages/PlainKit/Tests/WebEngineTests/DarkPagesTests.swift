@@ -198,6 +198,11 @@ struct DarkPagesTests {
                 <div class="cm-editor" id=editor style="height:80vh;background:#1e1e1e;color:#d4d4d4;font:13px monospace">
                 <div class="cm-line"><span style="color:#c586c0">let</span> answer = <span style="color:#b5cea8">42</span></div></div>
                 """))
+        // A gallery of large pictures: two fill the screen, more rows below.
+        case "/dark-large-gallery":
+            return .html(darkPage((1...8).map {
+                "<img id=p\($0) src=\"/grey-photo.png\" style=\"width:47vw;height:90vh;margin:1vw;object-fit:cover\">"
+            }.joined()))
         // A photo viewer: one picture over the whole screen, nothing to scroll to.
         case "/dark-viewer":
             return .html(darkPage("<img id=photo src=\"/grey-photo.png\" style=\"position:fixed;inset:0;width:100%;height:100%;object-fit:contain\">"))
@@ -216,6 +221,12 @@ struct DarkPagesTests {
         case "/dark-hidden-player":
             return .html(darkPage("""
                 <video style="position:fixed;inset:0;width:100%;height:100%;visibility:hidden"></video>
+                <h1 id=text>An article</h1><p>Its player is closed.</p>
+                """))
+        // The same player faded out: it still takes taps, so it is what a point of the screen finds.
+        case "/dark-faded-player":
+            return .html(darkPage("""
+                <video style="position:fixed;inset:0;width:100%;height:100%;opacity:0"></video>
                 <h1 id=text>An article</h1><p>Its player is closed.</p>
                 """))
         // A dark scheme named only for a screen this isn't, and `only dark` overridden later.
@@ -1206,7 +1217,7 @@ struct DarkPagesTests {
     /// (it shows it), one that asks to stay dark, or one that is dark for what it shows.
     @Test(arguments: [
         "/light", "/own-dark", "/dark-media", "/only-dark", "/dark-gallery", "/dark-video", "/dark-map", "/dark-editor",
-        "/dark-viewer",
+        "/dark-viewer", "/dark-large-gallery",
     ])
     func lightLeavesThesePagesAsMade(path: String) async throws {
         let harness = try await makeHarness(style: .light, darkPages: InMemoryPageAppearanceStore(defaultAppearance: .light))
@@ -1234,7 +1245,7 @@ struct DarkPagesTests {
         defer { harness.cleanUp() }
         let tab = harness.pool.makeTab()
         harness.pool.attach(tab, to: harness.container)
-        for path in ["/dark-hidden-player", "/dark-scheme-inactive", "/dark-tall-hero", "/dark-inline-buttons"] {
+        for path in ["/dark-hidden-player", "/dark-faded-player", "/dark-scheme-inactive", "/dark-tall-hero", "/dark-inline-buttons"] {
             try await harness.load(path, in: tab)
             try await waitUntil("lightened \(path)") { tab.darkPages == .converted }
             #expect(try await luminance("backgroundColor", of: "body", in: tab, harness: harness) > 0.85, "\(path)")

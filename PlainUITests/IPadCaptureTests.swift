@@ -135,6 +135,21 @@ final class IPadCaptureTests: XCTestCase {
         shot("13-side-pane")
     }
 
+    /// An http page (the test server's: "Not Secure") with the side pane open at two widths. The
+    /// pane squeezes the page's column, so the address pill shows its short "Not Secure"; the
+    /// device matrix's portrait iPad rows capture it there.
+    func testCaptureSidePaneInsecurePill() throws {
+        try start()
+        for width in ["narrow", "wide"] {
+            let app = launch(["-PlainOpen", "http://" + server.address("/article"), "-PlainSidePane", "reader",
+                              "-PlainSidePaneWidth", width])
+            _ = app.webViews.firstMatch.waitForExistence(timeout: 15)
+            pause(4)
+            shot("14-side-pane-http-\(width)")
+            app.terminate()
+        }
+    }
+
     /// The first-run intro and the launch splash.
     func testCaptureIntroAndSplash() throws {
         try start()

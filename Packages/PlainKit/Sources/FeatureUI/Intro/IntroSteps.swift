@@ -23,6 +23,12 @@ struct IntroStepsView: View {
 private struct StepView: View {
     let step: IntroModel.Step
     @Bindable var model: IntroModel
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    /// A regular-by-regular window (an iPad) is taller than the step needs: the step keeps to the
+    /// top, capped, so the window, the headline and the button stay together.
+    private var capsHeight: Bool { horizontalSizeClass == .regular && verticalSizeClass == .regular }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -40,6 +46,8 @@ private struct StepView: View {
                 .padding(.top, 14)
                 .padding(.bottom, 12)
         }
+        .frame(maxHeight: capsHeight ? IntroLayout.regularMaxHeight : .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .foregroundStyle(IntroStyle.text)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("intro.\(step.rawValue)")
@@ -244,33 +252,55 @@ private struct IconStep: View {
     /// Two columns while two tiles fit; one at the largest text sizes.
     private var columns: [GridItem] { [GridItem(.adaptive(minimum: tile + 40), spacing: 20)] }
 
+    /// The header's and the grid's own heights, to tell how much room the step has left over.
+    @State private var headerHeight: CGFloat = 0
+    @State private var gridHeight: CGFloat = 0
+    /// The gap above the grid with no extra room.
+    private static let gridGap: CGFloat = 28
+    /// Under this height the step is full (the Duo's outer screen): nothing moves.
+    private static let roomyHeight: CGFloat = 520
+
+    /// On a tall screen the grid would hang under the text with the rest of the step empty: a
+    /// third of the room left over goes above the grid, so it sits a little above the middle.
+    private func gap(viewport: CGFloat) -> CGFloat {
+        guard viewport > Self.roomyHeight, headerHeight > 0, gridHeight > 0 else { return Self.gridGap }
+        let spare = viewport - headerHeight - Self.gridGap - gridHeight
+        return Self.gridGap + max(0, spare) / 2
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                DisplayText(lead: "Pick your ", emphasis: "icon", trail: "")
-                    .padding(.top, 14)
-                    .entrance(1)
-                Text("For your Home Screen. Change it any time in Settings.")
-                    .font(.body)
-                    .opacity(0.72)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 10)
-                    .entrance(2)
-                LazyVGrid(columns: columns, spacing: 22) {
-                    ForEach(Array(AppIconChoice.allCases.enumerated()), id: \.element) { index, choice in
-                        IconTile(choice: choice, image: model.iconPreviews[choice], selected: model.icon == choice, size: tile) {
-                            withAnimation(Motion.urlFocus) { model.pick(choice) }
-                        }
-                        .entrance(3 + index)
+        GeometryReader { proxy in
+            ScrollView {
+                VStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        DisplayText(lead: "Pick your ", emphasis: "icon", trail: "")
+                            .padding(.top, 14)
+                            .entrance(1)
+                        Text("For your Home Screen. Change it any time in Settings.")
+                            .font(.body)
+                            .opacity(0.72)
+                            .multilineTextAlignment(.center)
+                            .padding(.top, 10)
+                            .entrance(2)
                     }
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { headerHeight = $0 })
+                    LazyVGrid(columns: columns, spacing: 22) {
+                        ForEach(Array(AppIconChoice.allCases.enumerated()), id: \.element) { index, choice in
+                            IconTile(choice: choice, image: model.iconPreviews[choice], selected: model.icon == choice, size: tile) {
+                                withAnimation(Motion.urlFocus) { model.pick(choice) }
+                            }
+                            .entrance(3 + index)
+                        }
+                    }
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { gridHeight = $0 })
+                    .frame(maxWidth: max(300, 2 * tile + 60))
+                    .padding(.top, gap(viewport: proxy.size.height))
                 }
-                .frame(maxWidth: max(300, 2 * tile + 60))
-                .padding(.top, 28)
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: .infinity)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicators(.hidden)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .scrollIndicators(.hidden)
         .task { await model.loadPreviews() }
     }
 }

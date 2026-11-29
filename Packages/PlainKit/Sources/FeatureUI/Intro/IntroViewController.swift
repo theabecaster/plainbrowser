@@ -196,8 +196,22 @@ public final class IntroViewController: UIViewController {
         isSplashing = true
         splashInterval = Signposts.signposter.beginAnimationInterval(Signposts.introSplash)
         mark.isHidden = false
-        mark.assemble(onLanded: { Haptic.tap.play() }, completion: { [weak self] in self?.splashEnded() })
+        mark.assemble(onLanded: { Haptic.tap.play() }, completion: { [weak self] in
+            // Held: only a tap ends the splash (`holdsSplash`).
+            guard let self, !Self.holdsSplash else { return }
+            splashEnded()
+        })
     }
+
+    /// `-PlainIntroSplashHold`, Debug builds: the intro's own splash waits for a tap instead of
+    /// ending when the mark has assembled, so a UI test can tell the tap's work from the clock's.
+    private static let holdsSplash: Bool = {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-PlainIntroSplashHold")
+        #else
+        false
+        #endif
+    }()
 
     /// A tap during the splash lands the mark at once and goes on.
     @objc private func splashTapped() {

@@ -21,6 +21,10 @@ enum IntroLayout {
     static let windowCorner: CGFloat = 30
     static let bandCorner: CGFloat = 22
     static let windowMaxWidth: CGFloat = 520
+    /// The tallest a step grows in a regular-by-regular window (an iPad): the dawn window, the
+    /// headline and the button stay together instead of spreading over a 1000 pt screen. Compact
+    /// windows and the Duo's screens are shorter than this, or not regular, and fill their height.
+    static let regularMaxHeight: CGFloat = 860
 
     private static func clamp(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
         min(max(value, low), high)

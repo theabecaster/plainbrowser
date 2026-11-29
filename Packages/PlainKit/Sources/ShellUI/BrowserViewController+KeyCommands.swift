@@ -148,9 +148,9 @@ extension BrowserViewController {
                 let isPrivate = shortcut == .newPrivateTab || shown.isShowingPrivateTabs
                 _ = galleryNewTab(private: isPrivate, profile: shown.shownProfile)
             } else {
-                // The list on screen, as the bar swipe's New Tab card: ⌘T in a private tab stays
-                // private.
-                openNewTab(private: shortcut == .newPrivateTab || currentTab?.isPrivate == true)
+                // The window's mode, as the bar's "+": ⌘T in a private tab stays private, and so
+                // does ⌘T in an empty pane beside a private page (that pane is private).
+                openNewTab(private: shortcut == .newPrivateTab || showsPrivateMode)
             }
         case .undoCloseTab:
             gestureUI.closeUndo.undo()

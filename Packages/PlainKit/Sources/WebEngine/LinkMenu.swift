@@ -83,7 +83,7 @@ extension WebViewPool {
         let sections = LinkMenuRules.sections(
             for: element, canOpenInOtherPane: host?.canOpenInOtherPane(from: tab) ?? false,
             canOpenInNewWindow: host?.canOpenInNewWindow(from: tab) ?? false,
-            canSaveImages: Self.canSaveToPhotos
+            canSaveImages: Self.canSaveToPhotos, inPrivateTab: tab.isPrivate
         )
         return sections.isEmpty ? nil : LinkMenu(element: element, sections: sections)
     }
@@ -179,9 +179,10 @@ extension WebViewPool {
         Signposts.signposter.emitEvent(Signposts.linkMenuAction, "\(item.rawValue, privacy: .public)")
         let link = element.linkURL
         switch item {
-        case .openInNewTab, .openInBackground, .openInOtherPane, .openInNewWindow:
+        case .openInNewTab, .openInPrivateTab, .openInBackground, .openInOtherPane, .openInNewWindow:
             guard let link else { return }
             let placement: LinkOpenPlacement = switch item {
+            case .openInPrivateTab: .privateTab
             case .openInBackground: .backgroundTab
             case .openInOtherPane: .otherPane
             case .openInNewWindow: .newWindow

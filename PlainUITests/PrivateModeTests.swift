@@ -74,8 +74,8 @@ final class PrivateModeTests: XCTestCase {
     // MARK: Tests
 
     /// Entering private shows everywhere the user looks: the pill's label and the switcher's
-    /// selected Private side with both counts (the start screen: `testStartScreenLeavesPrivate`;
-    /// New Private Tab from a page closes back to it untouched, so it is reached from the start).
+    /// selected Private side with both counts (the start screen: `testStartScreenLeavesPrivate`
+    /// and `testOwnerStepsStayPrivate`).
     func testPrivateIsVisibleEverywhere() throws {
         let app = try launch()
         go(app, to: "/a")
@@ -139,15 +139,15 @@ final class PrivateModeTests: XCTestCase {
     /// The start screen of an empty private tab says Private, and leaves private in one tap.
     func testStartScreenLeavesPrivate() throws {
         let app = try launch()
-        closeSearch(app)
+        close(app, .grabber)
         app.buttons["start.privateTab"].tap()
-        closeSearch(app)
+        close(app, .grabber)
         XCTAssertTrue(app.staticTexts["start.privateTitle"].waitForExistence(timeout: 2), "the start screen says Private")
         XCTAssertTrue(app.buttons["start.regularTab"].exists, "and how to leave")
         XCTAssertEqual(app.buttons["addressPill"].label, "Private Address")
         app.buttons["start.regularTab"].tap()
         XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 2))
-        closeSearch(app)
+        close(app, .grabber)
         XCTAssertEqual(app.buttons["addressPill"].label, "Address")
         XCTAssertFalse(app.staticTexts["start.privateTitle"].exists)
         XCTAssertTrue(app.buttons["start.privateTab"].exists)
@@ -224,6 +224,266 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["start.privateTitle"].exists)
     }
 
+    // MARK: Closing the field never changes the mode (docs/research/private-mode-edges.md)
+
+    /// A regular-width window (the Duo's inner screen): typed keys there are unreliable in the
+    /// simulator, so the key-driven steps run on the other screens only.
+    private func isWide(_ app: XCUIApplication) -> Bool {
+        app.windows.firstMatch.frame.width >= 640
+    }
+
+    /// The ways a person closes the search sheet by hand. `key` is ⌘. (Cancel's shortcut, the
+    /// same close as Escape: the simulator's typed Escape reaches no key command, GestureTests).
+    private enum Close: String, CaseIterable { case grabber, outside, swipe, key }
+
+    /// Closes the sheet `how`, then waits for the field to let go of the keyboard. The grabber
+    /// stands for Cancel where the field sits in a top bar.
+    private func close(_ app: XCUIApplication, _ how: Close, file: StaticString = #filePath, line: UInt = #line) {
+        let grabber = app.buttons["search.close"]
+        let cancel = app.buttons["search.cancel"]
+        // Cancel (a top bar's card, the Duo's inner screen) reports no hit point to XCUITest
+        // there although it takes a tap: its existence is the signal.
+        let ready = NSPredicate { _, _ in (grabber.exists && grabber.isHittable) || cancel.exists }
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 3), .completed,
+                       "the sheet is up", file: file, line: line)
+        let usesGrabber = grabber.exists && grabber.isHittable
+        switch how {
+        case .grabber: (usesGrabber ? grabber : cancel).tap()
+        case .outside:
+            // Outside the card, as SearchSheetTests: above a sheet, beside a top bar's card.
+            let card = app.otherElements["searchCard"].frame
+            let window = app.windows.firstMatch
+            let point = card.minY > 60
+                ? CGVector(dx: window.frame.width / 2, dy: card.minY / 2)
+                : CGVector(dx: max(8, card.minX / 2), dy: window.frame.height * 0.5)
+            window.coordinate(withNormalizedOffset: .zero).withOffset(point).tap()
+        case .swipe:
+            // Only a sheet swipes (a top bar's card has none); elsewhere this case is the grabber's.
+            guard usesGrabber else { return close(app, .grabber, file: file, line: line) }
+            let field = app.textFields["searchField"]
+            let start = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1.6))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 320)), withVelocity: 900, thenHoldForDuration: 0)
+        case .key:
+            guard !isWide(app) else { return close(app, .grabber, file: file, line: line) }
+            app.typeKey(".", modifierFlags: .command)
+        }
+        let field = app.textFields["searchField"]
+        let closed = NSPredicate { _, _ in !(field.exists && field.hasKeyboardFocus) }
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: closed, object: nil)], timeout: 4), .completed,
+                       "the sheet closed (\(how))", file: file, line: line)
+        Thread.sleep(forTimeInterval: 0.6)
+    }
+
+    /// The private start screen is on screen with the private chrome, and the regular page is not.
+    private func expectPrivateStart(_ app: XCUIApplication, _ why: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(app.staticTexts["start.privateTitle"].waitForExistence(timeout: 3), "\(why): the private start screen", file: file, line: line)
+        XCTAssertTrue(app.buttons["start.regularTab"].exists, "\(why): Leave Private is on it", file: file, line: line)
+        XCTAssertEqual(app.buttons["addressPill"].label, "Private Address", "\(why): the bar says private", file: file, line: line)
+        XCTAssertFalse(app.webViews.staticTexts["Page A"].exists, "\(why): not back on the regular page", file: file, line: line)
+    }
+
+    /// The owner's steps (TestFlight, 2026-11-28): on a page, go private, close the new tab's
+    /// sheet without going anywhere. Still private, on the private start screen.
+    func testOwnerStepsStayPrivate() throws {
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        tabsMenu(app, pick: "New Private Tab")
+        close(app, .grabber)
+        expectPrivateStart(app, "owner's steps")
+        // Leaving is one tap on that screen, and then it is regular.
+        app.buttons["start.regularTab"].tap()
+        close(app, .grabber)
+        XCTAssertEqual(app.buttons["addressPill"].label, "Address", "Leave Private left")
+        XCTAssertTrue(app.buttons["start.privateTab"].waitForExistence(timeout: 2), "the regular start screen")
+    }
+
+    /// Every way to close the sheet by hand keeps the mode.
+    func testEveryCloseStaysPrivate() throws {
+        let app = try launch()
+        for how in Close.allCases {
+            go(app, to: "/a")
+            waitForPage(app, "Page A")
+            tabsMenu(app, pick: "New Private Tab")
+            close(app, how)
+            expectPrivateStart(app, "closed by \(how)")
+            app.buttons["start.regularTab"].tap()
+            XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 2))
+        }
+    }
+
+    /// Every way in to private from a regular page keeps the mode when its field closes
+    /// untouched, with no private tabs yet and with some.
+    func testEveryEntryStaysPrivate() throws {
+        let app = try launch()
+        var entries: [(String, () -> Void)] = [
+            ("tabs menu", { self.tabsMenu(app, pick: "New Private Tab") }),
+            ("+ long press", {
+                app.buttons["newTab"].firstMatch.press(forDuration: 1)
+                XCTAssertTrue(app.buttons["newTabMenu.private"].waitForExistence(timeout: 3))
+                app.buttons["newTabMenu.private"].tap()
+            }),
+            ("More", {
+                app.buttons["more"].firstMatch.tap()
+                XCTAssertTrue(app.buttons["more.newPrivateTab"].waitForExistence(timeout: 3))
+                app.buttons["more.newPrivateTab"].tap()
+            }),
+        ]
+        // ⇧⌘N where the simulator's typed keys reach the app (not the Duo's inner screen, where
+        // a key typed right after a sheet closes is lost; GestureTests notes the same).
+        if !isWide(app) { entries.append(("shift-command-N", { app.typeKey("n", modifierFlags: [.command, .shift]) })) }
+        for round in ["no private tabs", "a private page open"] {
+            for (name, enter) in entries {
+                go(app, to: "/a")
+                waitForPage(app, "Page A")
+                enter()
+                XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3), "\(name): the field")
+                close(app, .grabber)
+                expectPrivateStart(app, "\(name), \(round)")
+                app.buttons["start.regularTab"].tap()
+                XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 2))
+            }
+            guard round == "no private tabs" else { break }
+            // A private page, then back to regular for the second round.
+            close(app, .grabber)
+            app.buttons["start.privateTab"].tap()
+            go(app, to: "/b")
+            waitForPage(app, "Page B")
+            app.buttons["newTab"].firstMatch.press(forDuration: 1)
+            XCTAssertTrue(app.buttons["newTabMenu.regular"].waitForExistence(timeout: 3))
+            app.buttons["newTabMenu.regular"].tap()
+        }
+    }
+
+    /// The reverse: New Tab from a private page, closed untouched, stays regular.
+    func testNewTabFromPrivateStaysRegular() throws {
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        tabsMenu(app, pick: "New Private Tab")
+        go(app, to: "/b")
+        waitForPage(app, "Page B")
+        app.buttons["newTab"].firstMatch.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["newTabMenu.regular"].waitForExistence(timeout: 3))
+        app.buttons["newTabMenu.regular"].tap()
+        close(app, .grabber)
+        XCTAssertEqual(app.buttons["addressPill"].label, "Address", "still regular")
+        XCTAssertFalse(app.webViews.staticTexts["Page B"].exists, "not back on the private page")
+        XCTAssertFalse(app.staticTexts["start.privateTitle"].exists)
+        XCTAssertTrue(app.buttons["start.privateTab"].waitForExistence(timeout: 2), "the regular start screen")
+    }
+
+    /// Same mode: a private "+" closed untouched goes back to its private page.
+    func testPrivatePlusGoesBackToThePrivatePage() throws {
+        let app = try launch()
+        // First run: no cards yet, so the start screen's Private Tab (the tabs button is hidden).
+        close(app, .grabber)
+        app.buttons["start.privateTab"].tap()
+        go(app, to: "/b")
+        waitForPage(app, "Page B")
+        app.buttons["newTab"].firstMatch.tap()
+        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3))
+        close(app, .grabber)
+        waitForPage(app, "Page B")
+        XCTAssertEqual(app.buttons["addressPill"].label, "Private Address")
+    }
+
+    /// A link's Open in Private Tab (a quiet way in, no chrome): the page opens in a private tab,
+    /// on screen, the bar private. A private page's link menu has no such item.
+    func testOpenLinkInPrivateTab() throws {
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        let link = app.webViews.links["Go to B"].firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 3))
+        link.press(forDuration: 1.2)
+        let item = app.buttons["Open in Private Tab"]
+        XCTAssertTrue(item.waitForExistence(timeout: 4), "the link menu offers Open in Private Tab")
+        item.tap()
+        waitForPage(app, "Page B")
+        let pill = app.buttons["addressPill"]
+        let privateNow = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Private Address"), object: pill)
+        XCTAssertEqual(XCTWaiter().wait(for: [privateNow], timeout: 3), .completed, "the page is private")
+        app.terminate()
+
+        // In a private tab, Open in New Tab is private already.
+        let again = try launch()
+        close(again, .grabber)
+        again.buttons["start.privateTab"].tap()
+        go(again, to: "/a")
+        waitForPage(again, "Page A")
+        let privateLink = again.webViews.links["Go to B"].firstMatch
+        privateLink.press(forDuration: 1.2)
+        XCTAssertTrue(again.buttons["Open in New Tab"].waitForExistence(timeout: 4))
+        XCTAssertFalse(again.buttons["Open in Private Tab"].exists)
+    }
+
+    /// The app backgrounded with the new private tab's sheet up comes back private.
+    func testBackgroundingStaysPrivate() throws {
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        tabsMenu(app, pick: "New Private Tab")
+        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3))
+        XCUIApplication.leaveForAnotherApp()
+        Thread.sleep(forTimeInterval: 2)
+        app.activate()
+        XCTAssertTrue(app.waitForFirstScreen())
+        let field = app.textFields["searchField"]
+        if field.exists, field.hasKeyboardFocus { close(app, .grabber) }
+        expectPrivateStart(app, "after the background")
+    }
+
+    /// The switcher opened from the private start screen (no private pages, a regular one open)
+    /// shows the regular list; leaving it without a choice (the empty space, Escape, after a look
+    /// at the Private side) comes back to the private start. A regular card leaves private.
+    func testSwitcherFromPrivateStartComesBackPrivate() throws {
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        tabsMenu(app, pick: "New Private Tab")
+        close(app, .grabber)
+        expectPrivateStart(app, "before the switcher")
+        // ⌘⇧\ stands for Escape too (the same `tabsButtonTapped`; the simulator's typed Escape
+        // reaches no key command). The empty space: under the one card, inside the scroll view.
+        let emptySpace: (XCUIElement) -> Void = { gallery in
+            // Between the card's foot and the gallery's bar (its controls below the card), which
+            // floats over the scroll view's bottom.
+            let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 2))
+            let controls = ["galleryNewTab", "galleryMenu", "galleryPrivate", "galleryRegular"].map { app.buttons[$0] }
+            let barTop = controls.filter(\.exists).map(\.frame.minY).filter { $0 > card.frame.maxY }.min() ?? gallery.frame.maxY
+            XCTAssertGreaterThan(barTop - card.frame.maxY, 24, "empty space under the card")
+            app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: card.frame.midX, dy: (card.frame.maxY + barTop) / 2)).tap()
+        }
+        let showAllTabs = { app.typeKey("\\", modifierFlags: [.command, .shift]) }
+        let lookAtPrivate = {
+            app.buttons["galleryPrivate"].tap()
+            XCTAssertTrue(self.waitForSelected(app.buttons["galleryPrivate"]))
+        }
+        var exits: [(String, (XCUIElement) -> Void)] = [("the empty space", emptySpace)]
+        if !isWide(app) {
+            exits.append(("Show All Tabs again", { _ in showAllTabs() }))
+            exits.append(("Private side, then Show All Tabs", { _ in lookAtPrivate(); showAllTabs() }))
+        }
+        for (name, leave) in exits {
+            let gallery = openGallery(app)
+            XCTAssertTrue(waitForSelected(app.buttons["galleryRegular"]), "\(name): the regular list (no private pages)")
+            leave(gallery)
+            let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: gallery)
+            XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 3), .completed, "\(name): the switcher left")
+            expectPrivateStart(app, "after \(name)")
+        }
+        // A regular card is a choice: it leaves private.
+        let gallery = openGallery(app)
+        let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 2))
+        card.tap()
+        waitForPage(app, "Page A")
+        XCTAssertEqual(app.buttons["addressPill"].label, "Address")
+    }
+
     // MARK: Captures
 
     /// Screenshots of each private state for design review, with `PLAIN_CAPTURE=1` only.
@@ -238,7 +498,6 @@ final class PrivateModeTests: XCTestCase {
         tabsMenu(app, pick: "New Private Tab")
         pause(1)
         shot("p2-private-focus")
-        // Typed straight away: closing the field untouched would go back to the regular page.
         go(app, to: "/long")
         waitForPage(app, "Long Read")
         pause(1.5)
@@ -265,6 +524,32 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertTrue(start.staticTexts["start.privateTitle"].waitForExistence(timeout: 5))
         pause(1)
         shot("p3-private-start")
+    }
+
+    /// The owner's steps, frame by frame for review, with `PLAIN_CAPTURE=1` only: a regular page,
+    /// New Private Tab, the sheet up, closed untouched, the screen it lands on; then the reverse.
+    func testCaptureOwnerSteps() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        pause(1)
+        shotScreens("os-1-regular-page")
+        tabsMenu(app, pick: "New Private Tab")
+        pause(1)
+        shotScreens("os-2-private-sheet")
+        close(app, .grabber)
+        pause(0.6)
+        shotScreens("os-3-closed-untouched")
+        go(app, to: "/b")
+        waitForPage(app, "Page B")
+        // The tabs menu's New Tab: at large text the outer screen's bar folds "+" into its "…".
+        tabsMenu(app, pick: "New Tab")
+        pause(1)
+        shotScreens("os-4-regular-sheet-from-private")
+        close(app, .grabber)
+        pause(0.6)
+        shotScreens("os-5-reverse-closed-untouched")
     }
 
     /// The start screen and the private one, for the sentence's ink on paper (design review), with

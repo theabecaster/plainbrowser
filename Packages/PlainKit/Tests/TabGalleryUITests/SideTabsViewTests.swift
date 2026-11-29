@@ -179,10 +179,8 @@ final class SideTabsViewTests: XCTestCase {
             strip.collectionView.layoutIfNeeded()
             return strip.collectionView.visibleCells.map(\.frame.width)
         }
-        // The Private | Tabs switch ends the strip, 2 pt in from its edge.
-        let switchWidth = strip.modeSwitch.sizeThatFits(.zero).width
-        XCTAssertGreaterThan(switchWidth, 100)
-        XCTAssertEqual(strip.preferredWidth, 378 + switchWidth + 2, "two tabs at 180 pt, their gaps and the switch")
+        // No mode switch on the strip (owner, 2026-11-28): the tabs and their gaps only.
+        XCTAssertEqual(strip.preferredWidth, 370, "two tabs at 180 pt, the gap between them and 2 pt at each end")
         strip.view.frame = CGRect(x: 12, y: 80, width: strip.preferredWidth, height: 34)
         strip.view.layoutIfNeeded()
         XCTAssertEqual(tabWidths().count, 2)
@@ -198,7 +196,7 @@ final class SideTabsViewTests: XCTestCase {
         data.regularTabs.append(TabGalleryItem(id: UUID(), title: "Third", url: URL(string: "https://third.example")))
         strip.reloadTabs()
         XCTAssertEqual(resized, 1)
-        XCTAssertEqual(strip.preferredWidth, 564 + switchWidth + 2)
+        XCTAssertEqual(strip.preferredWidth, 556)
         strip.view.layoutIfNeeded()
         XCTAssertEqual(tabWidths().count, 3)
         for width in tabWidths() { XCTAssertEqual(width, 180, accuracy: 1, "a grown strip leaves no empty glass") }
@@ -207,8 +205,7 @@ final class SideTabsViewTests: XCTestCase {
         strip.onPreferredWidthChange = nil
         strip.view.frame.size.width = 500
         strip.view.layoutIfNeeded()
-        // The switch keeps its room, so a 500 pt strip holds three tabs at their narrowest (140).
-        let share = floor((500 - 6 - switchWidth - 2 - 18) / 3)
+        let share = floor((500 - 4 - 12) / 3)
         for width in tabWidths() { XCTAssertEqual(width, max(140, share), accuracy: 1) }
     }
 
@@ -255,34 +252,27 @@ extension SideTabsViewTests {
         return nil
     }
 
-    /// Private is a mode on wide screens: the sidebar lists one mode's tabs, never both, and its
-    /// head's Private and Tabs rows switch between them, one tap each way; the shown side does
-    /// nothing (docs/decisions.md, "Private as a clear mode on wide screens").
-    func testTheSidebarShowsOneModeAndItsHeadSwitchesIt() throws {
+    /// Private is a mode on wide screens: the sidebar lists one mode's tabs, never both, and has
+    /// no switch of its own (owner, 2026-11-28: the tab switcher's Private | Tabs is the control).
+    func testTheSidebarShowsOneModeWithoutASwitch() throws {
         let data = FakeSideTabs(count: 3, cached: true)
         data.privateTabs = (0..<2).map { TabGalleryItem(id: UUID(), title: "Private \($0)", url: URL(string: "https://p\($0).example"), isPrivate: true) }
         let sidebar = showSidebar(data, width: SidebarState.expanded.width)
         XCTAssertEqual(cells(sidebar).count, 3, "the regular tabs only")
-        let privateRow = try XCTUnwrap(control("sideTabs.private", in: sidebar.view))
-        let tabsRow = try XCTUnwrap(control("sideTabs.regular", in: sidebar.view))
-        XCTAssertTrue(tabsRow.accessibilityTraits.contains(.selected))
-        XCTAssertEqual(privateRow.accessibilityValue, "2 tabs")
-        tabsRow.sendActions(for: .touchUpInside)
-        XCTAssertEqual(data.modeRequests, [], "the shown side does nothing")
-        privateRow.sendActions(for: .touchUpInside)
-        XCTAssertEqual(data.modeRequests, [true])
+        XCTAssertNil(control("sideTabs.private", in: sidebar.view), "no Private row")
+        XCTAssertNil(control("sideTabs.regular", in: sidebar.view), "no Tabs row")
+        data.showsPrivate = true
+        sidebar.reloadTabs()
         sidebar.collectionView.layoutIfNeeded()
         XCTAssertEqual(cells(sidebar).count, 2, "the private tabs only")
-        XCTAssertTrue(privateRow.accessibilityTraits.contains(.selected))
-        XCTAssertFalse(tabsRow.accessibilityTraits.contains(.selected))
-        tabsRow.sendActions(for: .touchUpInside)
-        XCTAssertEqual(data.modeRequests, [true, false])
+        data.showsPrivate = false
+        sidebar.reloadTabs()
         sidebar.collectionView.layoutIfNeeded()
         XCTAssertEqual(cells(sidebar).count, 3)
     }
 
-    /// The strip: one mode's tabs, the switch at its end.
-    func testTheStripShowsOneModeAndItsEndSwitchesIt() throws {
+    /// The strip: one mode's tabs, no switch at its end.
+    func testTheStripShowsOneModeWithoutASwitch() throws {
         let data = FakeSideTabs(count: 3, cached: true)
         data.privateTabs = [TabGalleryItem(id: UUID(), title: "Private", url: URL(string: "https://p.example"), isPrivate: true)]
         let strip = TabStripViewController(dataSource: data)
@@ -296,14 +286,14 @@ extension SideTabsViewTests {
         strip.view.layoutIfNeeded()
         strip.collectionView.layoutIfNeeded()
         XCTAssertEqual(strip.collectionView.numberOfItems(inSection: 0), 3)
-        XCTAssertFalse(strip.modeSwitch.isPrivate)
-        strip.modeSwitch.privateSide.sendActions(for: .primaryActionTriggered)
-        XCTAssertEqual(data.modeRequests, [true])
+        XCTAssertNil(control("tabStrip.private", in: strip.view), "no Private | Tabs at the strip's end")
+        data.showsPrivate = true
+        strip.reloadTabs()
+        strip.collectionView.layoutIfNeeded()
         XCTAssertEqual(strip.collectionView.numberOfItems(inSection: 0), 1, "the private tab only")
-        XCTAssertTrue(strip.modeSwitch.isPrivate)
-        strip.modeSwitch.privateSide.sendActions(for: .primaryActionTriggered)
-        XCTAssertEqual(data.modeRequests, [true], "the shown side does nothing")
-        strip.modeSwitch.tabsSide.sendActions(for: .primaryActionTriggered)
+        data.showsPrivate = false
+        strip.reloadTabs()
+        strip.collectionView.layoutIfNeeded()
         XCTAssertEqual(strip.collectionView.numberOfItems(inSection: 0), 3)
     }
 }
@@ -315,9 +305,6 @@ private final class FakeSideTabs: SideTabsDataSource {
     var privateTabs: [TabGalleryItem] = []
     var showsPrivate = false
     var tabs: [TabGalleryItem] { showsPrivate ? privateTabs : regularTabs }
-    var regularCount: Int { regularTabs.count }
-    var privateCount: Int { privateTabs.count }
-    private(set) var modeRequests: [Bool] = []
     var focusedTabID: UUID?
     var otherPaneTabID: UUID?
     var canOpenInOtherPane = false
@@ -358,11 +345,5 @@ private final class FakeSideTabs: SideTabsDataSource {
     private(set) var newTabs = 0
     func newTab(private isPrivate: Bool) { newTabs += 1 }
     func openInOtherPane(_ id: UUID) {}
-    func showMode(private isPrivate: Bool) {
-        modeRequests.append(isPrivate)
-        showsPrivate = isPrivate
-        focusedTabID = tabs.last?.id
-    }
-    func closeAllPrivateTabs() { privateTabs = [] }
 }
 #endif

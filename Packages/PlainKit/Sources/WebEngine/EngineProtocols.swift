@@ -234,6 +234,9 @@ public protocol DownloadPresenter: AnyObject {
 public enum LinkOpenPlacement: Sendable, Equatable {
     /// A new tab, shown at once.
     case newTab
+    /// A new private tab, shown at once, from a regular page: it has no opener (closing it never
+    /// goes back into the regular page), and the window turns private.
+    case privateTab
     /// A new tab behind the current one; the current tab stays on screen.
     case backgroundTab
     /// The other pane of a split (iPhone Duo). Offered only when `canOpenInOtherPane` is true.

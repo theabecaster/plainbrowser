@@ -33,7 +33,7 @@ Plain follows the interface style of Pteron, the owner's iOS remote for Rex: few
   change them. Never an alert, never a dead button, never a repeated nag; silent where nothing
   wanted is blocked (Spotlight, Handoff, Siri, Low Power Mode). Site Settings lists the
   permissions a site asked for with their value, "Off in Settings" included.
-- **Context menus on links, tabs and favorites:** Open in New Tab, Open in Other Pane, Copy Link, Share, Close, Pin, Rename favorite.
+- **Context menus on links, tabs and favorites:** Open in New Tab, Open in Private Tab (web links on a regular page), Open in Other Pane, Copy Link, Share, Close, Pin, Rename favorite.
 - **The pill's lead word:** the resting pill says one quiet word before the host, in the
   security word's place and style: Private, then Reader or Translated, then Not Secure
   (`PillLead`; docs/decisions.md). The page sheet's host still says Not Secure under any of them.
@@ -130,10 +130,11 @@ and the two-finger scrub closes the search field or the overview.
   the word say it together. The two sides are always named; the way out is the other word
   ("Tabs"), "Leave Private" on an empty private tab, or Close All Private Tabs.
 - **On wide screens private is a mode, as on the phone:** the strip and the sidebar list the
-  shown mode's tabs only, never the two mixed. The switch sits where the list lives: at the
-  strip's trailing end (the switcher's control at a tab's height), and as the sidebar's first two
-  rows, Private and Tabs (Safari's iPad sidebar order of rows; the shown one on its plate, in the
-  rail too). One tap each way; the list's tab seen last comes back, else a new tab of that kind.
+  shown mode's tabs only, never the two mixed, and show from that mode's second page tab. The
+  mode control is the tab switcher's Private | Tabs, on every screen; the strip and the sidebar
+  have none (owner, 2026-11-28: "keep the main interface clean"). Quiet ways in: the "+" long
+  press, the tabs menu and More (New Private Tab), ⇧⌘N, a link's Open in Private Tab. Ways out:
+  Leave Private, the "+" long press (New Tab), the switcher's Tabs side, Close All Private Tabs.
   While private the strip, the band and the whole sidebar column are Night. A split shows one
   mode.
 - **Wide screens (the Duo's inner screen) follow Safari there:** one top bar under the status bar,

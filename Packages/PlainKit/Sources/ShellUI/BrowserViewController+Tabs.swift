@@ -27,7 +27,7 @@ extension BrowserViewController {
             if let id = currentTab?.id, tabsUI.galleryTabs?.isShowingPrivateTabs == currentTab?.isPrivate {
                 galleryOpenTab(id)
             } else {
-                dismissGalleryFading()
+                leaveGalleryWithoutChoice()
             }
             return
         }
@@ -127,6 +127,8 @@ extension BrowserViewController {
         let wasShown = currentTab?.isPrivate == true
         if wasShown { clearPage() }
         session.tabs.closeAll(private: true)
+        // Things went away: one soft close, as Close All in the switcher and the bar's menu.
+        Haptic.close.play(in: view)
         tabsUI.toast.hide(animated: true)
         guard wasShown else {
             // An empty pane beside a private page was private: it is not any more.
@@ -199,8 +201,13 @@ extension BrowserViewController {
             beginAddressEditing()
             return
         }
-        // From a page: closing the field untouched goes back to it (`returnFromUntouchedNewTab`).
-        let back = fromGallery ? nil : currentTab.flatMap { session.tabs.isEmpty($0.id) ? nil : $0.id }
+        // From a page of the same kind: closing the field untouched goes back to it
+        // (`returnFromUntouchedNewTab`). Never across modes: closing the sheet must not change the
+        // mode, so a private tab over a regular page stays on the private start screen.
+        let back = fromGallery ? nil : currentTab.flatMap { page in
+            session.tabs.isEmpty(page.id) || !NewTabRules.keepsWayBack(newIsPrivate: isPrivate, backIsPrivate: page.isPrivate)
+                ? nil : page.id
+        }
         let tab = session.tabs.newTab(isPrivate: isPrivate)
         show(tab)
         // The pane after `show`: a tab of the other kind may have ended a split and moved the
@@ -392,6 +399,13 @@ extension BrowserViewController {
             openNewWindow(url, isPrivate: tab.isPrivate)
         case .newTab, .otherPane, .newWindow:
             let new = session.tabs.newTab(opener: tab)
+            new.load(url)
+            show(new)
+        case .privateTab:
+            // Private before the load, so nothing of it reaches history or the regular store; no
+            // opener, since its Back and its close stay in private (a dismissal or a close never
+            // changes the mode by itself).
+            let new = session.tabs.newTab(isPrivate: true)
             new.load(url)
             show(new)
         case .backgroundTab:

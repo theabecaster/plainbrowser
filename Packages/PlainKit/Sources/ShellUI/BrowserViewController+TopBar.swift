@@ -529,15 +529,22 @@ extension BrowserViewController {
 
     // MARK: The tab list's tab count
 
-    /// The strip and the sidebar show from the second tab: the layout reads the count kept here,
-    /// updated when the tabs change rather than on every layout pass.
+    /// The strip and the sidebar show from the shown mode's second page tab (they list that mode
+    /// only, with no switch to the other: docs/research/private-mode-edges.md, rule 11): the layout
+    /// reads the count kept here, updated when the tabs or the mode change rather than on every
+    /// layout pass (`show` runs it once the new tab is attached). When the mode changed since the
+    /// last count, the list comes or goes in place with a fade, as the lists swap modes: nothing
+    /// slides on a change of mode.
     func updatePageTabCount() {
-        let count = session.tabs.otherTabCount(besides: nil)
+        let isPrivate = showsPrivateMode
+        let count = session.tabs.pageEntries(private: isPrivate).count
+        let modeChanged = isPrivate != duo.pageTabCountIsPrivate
+        duo.pageTabCountIsPrivate = isPrivate
         guard count != duo.pageTabCount else { return }
         let crossed = (count > 1) != (duo.pageTabCount > 1)
         duo.pageTabCount = count
         guard crossed, duo.layout?.tabLayout != nil, view.window != nil else { return }
-        animateTabListPresence()
+        animateTabListPresence(fadeInPlace: modeChanged)
     }
 
     /// The second tab opened, or the tab list went back to one tab: the strip or the sidebar comes
@@ -545,7 +552,9 @@ extension BrowserViewController {
     /// inside the same spring. The list is built at its resting frame and only its transform and
     /// opacity move; the one leaving goes as a picture of itself, so the layout is already the
     /// one-tab layout while it fades. A second change mid-flight starts from what is on screen.
-    private func animateTabListPresence() {
+    /// `fadeInPlace` (a change of mode): the page takes its new frame at once and the lists only
+    /// fade, where they rest, with nothing moving.
+    private func animateTabListPresence(fadeInPlace: Bool = false) {
         let shows = { self.duo.layout.map { $0.showsStrip || $0.showsSidebar } ?? false }
         guard !Motion.prefersCrossfade else {
             // Reduce Motion: the list is there or gone inside one crossfade; nothing moves.
@@ -577,7 +586,7 @@ extension BrowserViewController {
             picture.alpha = CGFloat(shown.opacity)
             picture.isUserInteractionEnabled = false
             view.insertSubview(picture, aboveSubview: list)
-            leaving.append((picture, list, away))
+            leaving.append((picture, list, fadeInPlace ? .identity : away))
         }
         view.setNeedsLayout()
         // The new layout's constants, and the list coming in, built where it will rest.
@@ -589,7 +598,7 @@ extension BrowserViewController {
                 strip.frame = self.stripRestFrame(layout)
                 strip.layoutIfNeeded()
                 strip.alpha = 0
-                strip.transform = Self.stripAway
+                strip.transform = fadeInPlace ? .identity : Self.stripAway
             }
             if let sidebar = self.duo.sidebar?.view, sidebar !== sidebarBefore {
                 let width = layout.sidebar.width
@@ -601,7 +610,7 @@ extension BrowserViewController {
                 )
                 sidebar.layoutIfNeeded()
                 sidebar.alpha = 0
-                sidebar.transform = Self.sidebarAway(width: width, onRight: layout.sidebarOnRight)
+                sidebar.transform = fadeInPlace ? .identity : Self.sidebarAway(width: width, onRight: layout.sidebarOnRight)
             }
         }
         duo.isChangingTabListPresence = false
@@ -614,7 +623,9 @@ extension BrowserViewController {
         let pictures = leaving.map(\.view)
         duo.leavingTabLists = pictures
         Signposts.signposter.emitEvent(Signposts.tabListPresence, "\(shows() ? "shown" : "hidden")")
-        Motion.animate(Motion.sidebarSettle(flicked: false), changes: {
+        // A change of mode: the page takes its frame now; only the lists fade.
+        if fadeInPlace { UIView.performWithoutAnimation { self.view.layoutIfNeeded() } }
+        Motion.animate(fadeInPlace ? Motion.quick : Motion.sidebarSettle(flicked: false), changes: {
             // The strip rests at the bar's state (hidden with a collapsed bar).
             if let geometry = self.duo.topGeometry {
                 self.applyTopBarCollapse(self.collapseProgress, geometry: geometry)

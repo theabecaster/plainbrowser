@@ -37,10 +37,12 @@ final class NewTabTests: XCTestCase {
     private func closeSheet(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let grabber = app.buttons["search.close"]
         let cancel = app.buttons["search.cancel"]
-        let ready = NSPredicate { _, _ in grabber.isHittable || cancel.isHittable }
+        // Cancel (a top bar's card, the Duo's inner screen) reports no hit point to XCUITest there
+        // although it takes a tap: its existence is the signal.
+        let ready = NSPredicate { _, _ in (grabber.exists && grabber.isHittable) || cancel.exists }
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 3), .completed,
                        "the sheet's grabber or Cancel", file: file, line: line)
-        (grabber.isHittable ? grabber : cancel).tap()
+        (grabber.exists && grabber.isHittable ? grabber : cancel).tap()
         let field = app.textFields["searchField"]
         let closed = NSPredicate { _, _ in !(field.exists && field.hasKeyboardFocus) }
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: closed, object: nil)], timeout: 3), .completed,

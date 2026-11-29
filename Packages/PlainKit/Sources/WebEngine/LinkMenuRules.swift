@@ -2,7 +2,7 @@ import Foundation
 
 /// One item of the link context menu (docs/ui-reference.md, "Context menus on links").
 nonisolated public enum LinkMenuItem: String, Sendable, Equatable, CaseIterable {
-    case openInNewTab, openInBackground, openInOtherPane, openInNewWindow
+    case openInNewTab, openInPrivateTab, openInBackground, openInOtherPane, openInNewWindow
     case copyLink, share
     case downloadLinkedFile
     case saveImage, copyImage
@@ -10,6 +10,7 @@ nonisolated public enum LinkMenuItem: String, Sendable, Equatable, CaseIterable 
     public var title: String {
         switch self {
         case .openInNewTab: "Open in New Tab"
+        case .openInPrivateTab: "Open in Private Tab"
         case .openInBackground: "Open in Background"
         case .openInOtherPane: "Open in Other Pane"
         case .openInNewWindow: "Open in New Window"
@@ -24,6 +25,7 @@ nonisolated public enum LinkMenuItem: String, Sendable, Equatable, CaseIterable 
     public var symbolName: String {
         switch self {
         case .openInNewTab: "plus.square.on.square"
+        case .openInPrivateTab: "hand.raised"
         case .openInBackground: "square.on.square.dashed"
         case .openInOtherPane: "rectangle.split.2x1"
         case .openInNewWindow: "macwindow.badge.plus"
@@ -53,15 +55,20 @@ nonisolated enum LinkMenuRules {
     ///   - canOpenInOtherPane: the shell has a second pane on screen.
     ///   - canOpenInNewWindow: the system takes another window here (the Duo's inner screen).
     ///   - canSaveImages: the app may add to Photos (it declares `NSPhotoLibraryAddUsageDescription`).
+    ///   - inPrivateTab: the page is private. Its Open in New Tab is private already, so Open in
+    ///     Private Tab shows on regular pages only (a quiet way into private on every screen,
+    ///     docs/research/private-mode-edges.md).
     static func sections(
-        for element: LinkElement, canOpenInOtherPane: Bool, canOpenInNewWindow: Bool = false, canSaveImages: Bool
+        for element: LinkElement, canOpenInOtherPane: Bool, canOpenInNewWindow: Bool = false, canSaveImages: Bool,
+        inPrivateTab: Bool = false
     ) -> [[LinkMenuItem]] {
         var sections: [[LinkMenuItem]] = []
         if let link = element.linkURL {
             let isWeb = NavigationRules.schemeKind(of: link) == .web
             if isWeb {
                 sections.append(
-                    [.openInNewTab, .openInBackground] + (canOpenInOtherPane ? [.openInOtherPane] : [])
+                    [.openInNewTab] + (inPrivateTab ? [] : [.openInPrivateTab]) + [.openInBackground]
+                        + (canOpenInOtherPane ? [.openInOtherPane] : [])
                         + (canOpenInNewWindow ? [.openInNewWindow] : [])
                 )
             }

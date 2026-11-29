@@ -52,6 +52,10 @@ final class TabsUIState {
     /// closes before anything is opened, the page comes back and the empty tab goes, so a stray
     /// "+" or swipe costs nothing (docs/research/new-tab.md). Cleared by any load.
     var newTabReturn: NewTabReturn?
+    /// The switcher dropped an empty private tab on its way in: leaving it without a choice brings
+    /// a private start screen back (`leaveGalleryWithoutChoice`). One presentation, used once;
+    /// a close that empties the private list clears it (docs/research/private-mode-edges.md).
+    var galleryBackToPrivateStart = false
 }
 
 /// A New Tab opened from a page: the tab made, the page to go back to, and the pane it was in.
@@ -89,8 +93,10 @@ extension BrowserViewController: GalleryHost {
               )
         else { return nil }
         // Leaving an empty tab for the gallery drops it (principle 7): the start screen waits under
-        // the cards, with nothing selected.
+        // the cards, with nothing selected. A private one is the way back out (private stays).
+        tabsUI.galleryBackToPrivateStart = false
         if let tab = currentTab, session.tabs.isEmpty(tab.id) {
+            tabsUI.galleryBackToPrivateStart = tab.isPrivate
             clearPage()
             engineUI.typedVisitTabs.remove(tab.id)
             session.tabs.discard(tab.id, refillingPane: false)
@@ -265,6 +271,7 @@ extension BrowserViewController: GalleryHost {
         gallery.view.isHidden = true
         gallery.view.alpha = 1
         tabsUI.gallery = nil
+        tabsUI.galleryBackToPrivateStart = false
         tabsUI.spareGallery = gallery
         applyToolbarItems()
         setChromeHiddenForGallery(false, animated: false)
@@ -364,6 +371,8 @@ extension BrowserViewController: GalleryHost {
     func galleryCloseAll(private isPrivate: Bool, profile: ProfileID) {
         let closesShown = currentTab.map { $0.isPrivate == isPrivate && (isPrivate || $0.profileID == profile) } ?? false
         if closesShown { clearPage() }
+        // Ending private browsing on purpose: nothing brings private back afterwards.
+        if isPrivate { tabsUI.galleryBackToPrivateStart = false }
         session.tabs.closeAll(private: isPrivate, profile: profile)
         if closesShown, let next = session.tabs.selected { show(next) }
     }
@@ -405,7 +414,26 @@ extension BrowserViewController: GalleryHost {
     /// The empty space was tapped with no card of the tab on screen in the list (an empty tab, or
     /// the other list): back to that tab as it is.
     func galleryReturnToPage() {
+        leaveGalleryWithoutChoice()
+    }
+
+    /// Every way out of the gallery that picks nothing (the empty space, Done without a card, the
+    /// tabs button, Escape, Show All Tabs): back to where the user was, in the mode they were in.
+    /// Opened from an empty private tab (dropped on the way in), that is a private start screen,
+    /// shown before the gallery fades so the chrome under it is private from the first frame.
+    func leaveGalleryWithoutChoice() {
+        showPrivateStartIfGalleryLeftOne()
         dismissGalleryFading()
+    }
+
+    /// Uses the switcher's way back to the private start once: a new empty private tab on screen
+    /// when the gallery dropped one on its way in and nothing has been picked since.
+    private func showPrivateStartIfGalleryLeftOne() {
+        defer { tabsUI.galleryBackToPrivateStart = false }
+        guard NewTabRules.galleryExitShowsPrivateStart(
+            droppedEmptyPrivateTab: tabsUI.galleryBackToPrivateStart, tabOnScreen: currentTab != nil
+        ) else { return }
+        show(session.tabs.newTab(isPrivate: true))
     }
 
     func galleryShowArchive() {
@@ -418,6 +446,8 @@ extension BrowserViewController: GalleryHost {
     private func galleryLastTabClosed() {
         guard let tabs = tabsUI.galleryTabs, let gallery = tabsUI.gallery else { return }
         let wasPrivate = tabs.isShowingPrivateTabs
+        // The last private card closed is an explicit leave: no way back to private after it.
+        if wasPrivate { tabsUI.galleryBackToPrivateStart = false }
         let batch = wasPrivate ? nil : session.tabs.lastClosedBatchID
         let screenTabOpen = currentTab.map { session.tabs.entry($0.id) != nil } ?? false
         let otherCount = session.tabs.pageEntries(private: !wasPrivate).count
@@ -441,6 +471,8 @@ extension BrowserViewController: GalleryHost {
                 gallery.showReopenToast()
             }
         case .search:
+            // Opened from the private start, the search is a private one: nothing private closed.
+            showPrivateStartIfGalleryLeftOne()
             dismissGalleryFading()
             beginAddressEditing()
             if let batch { offerReopen(batch) }

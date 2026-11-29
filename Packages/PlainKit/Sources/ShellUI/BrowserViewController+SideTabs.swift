@@ -234,25 +234,6 @@ extension BrowserViewController {
         }
     }
 
-    /// The Private | Tabs switch (the strip's end, the sidebar's head): the list's tab seen last
-    /// comes on screen, else a new empty tab of that kind with the search field (the private one
-    /// over its own start screen). The tabs of the mode left stay open, as on the phone, until
-    /// closed.
-    func showTabMode(private isPrivate: Bool) {
-        guard isPrivate != showsPrivateMode else { return }
-        Signposts.signposter.emitEvent(Signposts.privateMode, "\(isPrivate ? "enter" : "leave")")
-        if isEditingAddress { endAddressEditing() }
-        if let id = session.tabs.mostRecent(private: isPrivate) {
-            show(session.tabs.tab(id))
-        } else {
-            openNewTab(private: isPrivate)
-            // The mode was asked for: closing the field untouched stays in it, on its start
-            // screen, rather than going back to the page of the other mode.
-            tabsUI.newTabReturn = nil
-        }
-        collapseFloatingSidebar()
-    }
-
     /// A split shows one mode (docs/decisions.md, "Private as a clear mode on wide screens"): a
     /// tab of the other kind coming into the focused pane first closes the other pane. Its tab
     /// stays open in its own list; the window shows the one pane. Nothing happens outside a

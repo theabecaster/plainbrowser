@@ -10,8 +10,8 @@ import UIKit
 /// "+" right above the strip's end, the one New Tab button on screen (docs/research/new-tab.md).
 /// Tap a tab to show it, long press for Open in Other Pane
 /// and Close Tab, drag to reorder; the focused tab also has a close button. It shows one mode's tabs,
-/// the regular ones or the private ones, never both: the Private | Tabs switch at its end moves
-/// between them (docs/decisions.md, "Private as a clear mode on wide screens"), and while private
+/// the regular ones or the private ones, never both: the tab switcher's Private | Tabs moves
+/// between them (docs/research/private-mode-edges.md, revision 2: no switch on the strip), and while private
 /// its glass is Night. It floats over the page with the bar; the host hides it with the bar.
 ///
 /// It reads the same `SideTabsDataSource` as the sidebar (the shell's `TabStore`), and never owns
@@ -44,10 +44,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     static var touchOutset: CGFloat { max(0, (touchHeight - CGFloat(FixedChoices.tabStripHeight)) / 2) }
     /// The gap between two tabs' plates: clear glass, so each plate reads as one tab.
     static let tabGap: CGFloat = Spacing.xs + Spacing.xxs
-    private static let sectionInset = UIEdgeInsets(top: 0, left: Spacing.xxs, bottom: 0, right: Spacing.xs)
-    /// The Private | Tabs switch at the strip's trailing end: it stays put while the tabs scroll.
-    let modeSwitch = GalleryModeSwitch(style: .strip)
-    private var modeSwitchWidth: NSLayoutConstraint!
+    /// The same at both ends: nothing follows the last tab since the mode switch left the strip.
+    private static let sectionInset = UIEdgeInsets(top: 0, left: Spacing.xxs, bottom: 0, right: Spacing.xxs)
     /// The mode the tabs shown belong to.
     private var showsPrivate = false
 
@@ -56,12 +54,10 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     /// lane, so the strip grows with its tabs. New Tab is the top bar's "+", not the strip's.
     public var preferredWidth: CGFloat {
         let inset = Self.sectionInset.left + Self.sectionInset.right
-        return inset + CGFloat(items.count) * (CGFloat(FixedChoices.tabStripRestingItemWidth) + Self.tabGap)
-            + switchWidth + Spacing.xxs
+        let count = CGFloat(items.count)
+        // Gaps between tabs only, none after the last.
+        return inset + count * CGFloat(FixedChoices.tabStripRestingItemWidth) + max(0, count - 1) * Self.tabGap
     }
-
-    /// The switch's width as it shows now.
-    private var switchWidth: CGFloat { modeSwitch.sizeThatFits(.zero).width }
 
     /// The number of tabs changed, so `preferredWidth` did: the host resizes the strip (inside
     /// its spring) before the tabs' own change is shown.
@@ -132,27 +128,11 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         view.addSubview(fade)
         fade.addSubview(collectionView)
 
-        modeSwitch.translatesAutoresizingMaskIntoConstraints = false
-        modeSwitch.onSelect = { [weak self] isPrivate in self?.modeTapped(isPrivate) }
-        modeSwitch.privateSide.menu = UIMenu(children: [
-            UIDeferredMenuElement.uncached { [weak self] completion in completion(self?.privateMenu() ?? []) },
-        ])
-        view.addSubview(modeSwitch)
-        modeSwitchWidth = modeSwitch.widthAnchor.constraint(equalToConstant: switchWidth)
-        // A text size change resizes the switch's words: the strip and its tabs follow.
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (strip: TabStripViewController, _) in
-            strip.modeSwitchWidth.constant = strip.switchWidth
-            strip.onPreferredWidthChange?()
-            strip.updateItemWidth()
-        }
-
+        // No Private | Tabs switch here (owner, 2026-11-28: keep the main interface plain): the
+        // tab switcher's is the mode control; the strip lists the shown mode's tabs only.
         NSLayoutConstraint.activate([
             fade.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            fade.trailingAnchor.constraint(equalTo: modeSwitch.leadingAnchor),
-            modeSwitch.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -Spacing.xxs),
-            modeSwitch.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            modeSwitch.heightAnchor.constraint(equalToConstant: Self.touchHeight),
-            modeSwitchWidth,
+            fade.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             fade.topAnchor.constraint(equalTo: view.topAnchor, constant: -Self.touchOutset),
             fade.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: Self.touchOutset),
             collectionView.leadingAnchor.constraint(equalTo: fade.leadingAnchor),
@@ -291,9 +271,9 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         let count = max(1, items.count)
         // From the strip's own width: the tabs' view is laid out a pass later than the strip, so
         // its bounds are still the old ones when the strip has just grown.
-        let available = view.bounds.width - (Self.sectionInset.left + Self.sectionInset.right) - switchWidth - Spacing.xxs
+        let available = view.bounds.width - (Self.sectionInset.left + Self.sectionInset.right)
         guard available > 0 else { return }
-        let share = (available - CGFloat(count) * Self.tabGap) / CGFloat(count)
+        let share = (available - CGFloat(count - 1) * Self.tabGap) / CGFloat(count)
         let limits = FixedChoices.tabStripItemWidth
         let width = floor(min(max(share, CGFloat(limits.minimum)), CGFloat(limits.maximum)))
         let size = CGSize(width: width, height: Self.touchHeight)
@@ -324,9 +304,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         items = next
         focusedID = focused
         otherID = other
-        let switchChanged = modeSwitch.set(isPrivate: showsPrivate, regularCount: dataSource.regularCount, privateCount: dataSource.privateCount)
-        if switchChanged || modeChanged { modeSwitchWidth.constant = switchWidth }
-        if countChanged || switchChanged {
+        if countChanged {
             // The bar takes its new width first (the host lays it out), so the tabs keep theirs.
             onPreferredWidthChange?()
             updateItemWidth()
@@ -347,33 +325,6 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         } else {
             apply()
         }
-    }
-
-    /// A side of the switch was tapped: the other mode comes on screen; the shown one does nothing.
-    private func modeTapped(_ isPrivate: Bool) {
-        guard isPrivate != showsPrivate else { return }
-        Haptic.selection.play()
-        dataSource.showMode(private: isPrivate)
-        reloadTabs()
-    }
-
-    /// The Private side's long press: a new private tab, and Close All Private Tabs while there
-    /// are any.
-    private func privateMenu() -> [UIMenuElement] {
-        let new = UIAction(title: String(localized: "New Private Tab"), image: UIImage(systemName: "hand.raised")) { [weak self] _ in
-            self?.dataSource.newTab(private: true)
-            self?.reloadTabs()
-        }
-        new.accessibilityIdentifier = "tabStrip.newPrivateTab"
-        guard dataSource.privateCount > 0 else { return [new] }
-        let closeAll = UIAction(
-            title: String(localized: "Close All Private Tabs"), image: UIImage(systemName: "hand.raised.slash"), attributes: .destructive
-        ) { [weak self] _ in
-            self?.dataSource.closeAllPrivateTabs()
-            self?.reloadTabs()
-        }
-        closeAll.accessibilityIdentifier = "tabStrip.closeAllPrivate"
-        return [new, UIMenu(options: .displayInline, children: [closeAll])]
     }
 
     /// Brings the focused tab into view when any of it is outside the strip.
@@ -555,7 +506,7 @@ final class TabStripCell: UICollectionViewCell {
             ? Palette.textPrimary : (item.isPrivate ? Palette.privateInactiveTitle : Palette.textSecondary)
         resolveBorder()
         closeButton.isHidden = !isFocused
-        // No hand on each tab: the strip lists one mode, its glass and switch say which (design
+        // No hand on each tab: the strip lists one mode, its glass says which (design
         // review, round 2: the marks cost the titles their room).
         accessibilityLabel = item.isPrivate ? "Private, \(item.displayTitle)" : item.displayTitle
         accessibilityValue = isFocused ? "Selected" : (isInOtherPane ? "In other pane" : nil)

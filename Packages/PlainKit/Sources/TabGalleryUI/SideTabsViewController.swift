@@ -18,9 +18,10 @@ import UIKit
 /// pane, drag to reorder, close from the row (Expanded) or its menu, New Tab on top (a long press
 /// offers the other kind).
 ///
-/// Private is a mode (docs/decisions.md, "Private as a clear mode on wide screens"): the head's two
-/// rows, Private and Tabs, are the Private | Tabs switch, one tap each way, and the list shows the
-/// shown mode's tabs only. While private the whole column is Night, drawn dark.
+/// Private is a mode (docs/decisions.md, "Private as a clear mode on wide screens"): the list shows
+/// the shown mode's tabs only, and while private the whole column is Night, drawn dark. The mode
+/// changes in the tab switcher (its Private | Tabs) or from a menu; the sidebar has no switch of
+/// its own (owner, 2026-11-28: keep the main interface plain).
 public final class SideTabsViewController: UIViewController, UICollectionViewDelegate,
     UICollectionViewDragDelegate, UICollectionViewDropDelegate, UIGestureRecognizerDelegate {
     public enum ResizePhase {
@@ -35,10 +36,6 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     private(set) var collectionView: UICollectionView!
     private var diffable: UICollectionViewDiffableDataSource<Int, UUID>!
     private let header = UIStackView()
-    private let privateRow = SideActionRow(symbolName: "hand.raised", title: String(localized: "Private"), prominent: false)
-    private let tabsRow = SideActionRow(symbolName: "square.on.square", title: String(localized: "Tabs"), prominent: false)
-    /// The hairline between the switch and the list.
-    private let headRule = UIView()
     private let newTabButton = SideActionRow(symbolName: "plus", title: String(localized: "New Tab"), prominent: true)
     private let titlesButton = SideActionRow(symbolName: "sidebar.left", title: String(localized: "Show Titles"), prominent: false)
     private let separator = UIView()
@@ -84,8 +81,6 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         for case let cell as SideTabCell in collectionView.visibleCells { cell.setVisibleWidth(width) }
         newTabButton.setVisibleWidth(width)
         titlesButton.setVisibleWidth(width)
-        privateRow.setVisibleWidth(width)
-        tabsRow.setVisibleWidth(width)
     }
 
     private func updateTitlesButton() {
@@ -178,18 +173,8 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
                 ) { [weak self] _ in self?.dataSource.newTab(private: toPrivate) }])
             },
         ])
-        privateRow.accessibilityIdentifier = "sideTabs.private"
-        tabsRow.accessibilityIdentifier = "sideTabs.regular"
-        for (row, isPrivate) in [(privateRow, true), (tabsRow, false)] {
-            row.addAction(UIAction { [weak self] _ in self?.modeTapped(isPrivate) }, for: .primaryActionTriggered)
-        }
-        privateRow.menu = UIMenu(children: [
-            UIDeferredMenuElement.uncached { [weak self] completion in completion(self?.privateMenu() ?? []) },
-        ])
-        headRule.backgroundColor = Palette.paperHairline
-        headRule.translatesAutoresizingMaskIntoConstraints = false
-        let ruleRow = UIView()
-        ruleRow.addSubview(headRule)
+        // No Private and Tabs rows (owner, 2026-11-28: keep the main interface plain): the tab
+        // switcher's Private | Tabs is the mode control, and the column's Night says private.
         titlesButton.accessibilityIdentifier = "sideTabs.titles"
         titlesButton.addAction(UIAction { [weak self] _ in self?.onToggleTitles?() }, for: .primaryActionTriggered)
         titlesButton.translatesAutoresizingMaskIntoConstraints = false
@@ -198,7 +183,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         updateTitlesButton()
         header.axis = .vertical
         header.translatesAutoresizingMaskIntoConstraints = false
-        for row in [privateRow, tabsRow, ruleRow, newTabButton] { header.addArrangedSubview(row) }
+        header.addArrangedSubview(newTabButton)
         content.addSubview(header)
 
         collectionView = UICollectionView(frame: .zero, collectionViewLayout: Self.makeLayout())
@@ -231,17 +216,8 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
             header.topAnchor.constraint(equalTo: content.topAnchor, constant: Spacing.xs),
             header.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             header.widthAnchor.constraint(equalToConstant: width),
-            privateRow.heightAnchor.constraint(equalToConstant: SideTabMetrics.rowHeight),
-            tabsRow.heightAnchor.constraint(equalToConstant: SideTabMetrics.rowHeight),
             // Below required: the stack collapses the row to zero while it is hidden.
             newTabButton.heightAnchor.constraint(equalToConstant: SideTabMetrics.rowHeight).withPriority(.required - 1),
-            // A hairline under the switch, as wide as the rail's tiles in the rail and the
-            // titled rows' plates past it (it is clipped with them).
-            ruleRow.heightAnchor.constraint(equalToConstant: Spacing.s + 1),
-            headRule.heightAnchor.constraint(equalToConstant: 1 / max(1, traitCollection.displayScale)),
-            headRule.centerYAnchor.constraint(equalTo: ruleRow.centerYAnchor),
-            headRule.leadingAnchor.constraint(equalTo: ruleRow.leadingAnchor, constant: Spacing.s),
-            headRule.trailingAnchor.constraint(equalTo: ruleRow.trailingAnchor, constant: -Spacing.s),
             collectionView.topAnchor.constraint(equalTo: header.bottomAnchor, constant: Spacing.xs),
             collectionView.bottomAnchor.constraint(equalTo: titlesButton.topAnchor),
             // The bottom row stands clear of the home indicator.
@@ -315,33 +291,6 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         }
     }
 
-    /// A row of the switch was tapped: the other mode comes on screen; the shown one does nothing.
-    private func modeTapped(_ isPrivate: Bool) {
-        guard isPrivate != showsPrivate else { return }
-        Haptic.selection.play()
-        dataSource.showMode(private: isPrivate)
-        reloadTabs()
-    }
-
-    /// The Private row's long press: a new private tab, and Close All Private Tabs while there
-    /// are any.
-    private func privateMenu() -> [UIMenuElement] {
-        let new = UIAction(title: String(localized: "New Private Tab"), image: UIImage(systemName: "hand.raised")) { [weak self] _ in
-            self?.dataSource.newTab(private: true)
-            self?.reloadTabs()
-        }
-        new.accessibilityIdentifier = "sideTabs.newPrivateTab"
-        guard dataSource.privateCount > 0 else { return [new] }
-        let closeAll = UIAction(
-            title: String(localized: "Close All Private Tabs"), image: UIImage(systemName: "hand.raised.slash"), attributes: .destructive
-        ) { [weak self] _ in
-            self?.dataSource.closeAllPrivateTabs()
-            self?.reloadTabs()
-        }
-        closeAll.accessibilityIdentifier = "sideTabs.closeAllPrivate"
-        return [new, UIMenu(options: .displayInline, children: [closeAll])]
-    }
-
     /// Reads the tabs again (a title, a selection, a close elsewhere) and shows what changed. A
     /// change of mode swaps the whole list in one crossfade.
     public func reloadTabs() {
@@ -354,9 +303,6 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         let focused = dataSource.focusedTabID
         let other = dataSource.otherPaneTabID
 
-        privateRow.set(symbolName: showsPrivate ? "hand.raised.fill" : "hand.raised", title: String(localized: "Private"))
-        privateRow.setMode(selected: showsPrivate, isPrivateRow: true, count: dataSource.privateCount)
-        tabsRow.setMode(selected: !showsPrivate, isPrivateRow: false, count: dataSource.regularCount)
         newTabButton.set(
             symbolName: "plus", title: showsPrivate ? String(localized: "New Private Tab") : String(localized: "New Tab")
         )

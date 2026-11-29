@@ -2,24 +2,29 @@ import XCTest
 
 /// Screenshots of today's phone bar beside the prototypes behind `-PlainBarVariant A|B|C`
 /// (docs/research/phone-bar.md), for the owner to pick from: a page at rest (light, dark,
-/// private), with somewhere forward, collapsed while reading, the page sheet that holds the moved
-/// items, the tabs menu, the search field with the keyboard up, and the start screen. Not a test
-/// of behavior: it skips unless `PLAIN_CAPTURE=1` reaches the runner. `PLAIN_CAPTURE_VARIANTS`
-/// (e.g. "0 A") limits the variants; "0" is today's bar.
+/// private), collapsed while reading, the page sheet that holds the moved items, the tabs menu,
+/// the search field with the keyboard up, somewhere forward, and the start screen. One test per
+/// variant ("0" is today's bar). Not a test of behavior: it skips unless `PLAIN_CAPTURE=1` reaches
+/// the runner.
 @MainActor
 final class PhoneBarCaptureTests: XCTestCase {
-    private static let first = "https://en.m.wikipedia.org/wiki/Paper"
+    private static let first = "https://developer.apple.com/design/human-interface-guidelines/toolbars"
+    private static let second = "https://developer.apple.com/design/human-interface-guidelines/tab-bars"
 
-    func testCapturePhoneBar() throws {
-        let environment = ProcessInfo.processInfo.environment
-        try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
-        let variants = (environment["PLAIN_CAPTURE_VARIANTS"] ?? "0 A B C").split(separator: " ").map(String.init)
+    func testCapture0Today() throws { try capture("0") }
+    func testCaptureA() throws { try capture("A") }
+    func testCaptureB() throws { try capture("B") }
+    func testCaptureC() throws { try capture("C") }
+
+    private func capture(_ variant: String) throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        XCUIDevice.shared.appearance = .light
         defer { XCUIDevice.shared.appearance = .light }
-        for variant in variants {
-            XCUIDevice.shared.appearance = .light
-            regular(variant)
-            privatePage(variant)
-        }
+        let server = try TestServer()
+        try server.start()
+        defer { server.stop() }
+        regular(variant, server: server)
+        privatePage(variant)
     }
 
     private func launch(_ variant: String, _ arguments: [String]) -> XCUIApplication {
@@ -31,19 +36,23 @@ final class PhoneBarCaptureTests: XCTestCase {
         return app
     }
 
-    private func regular(_ variant: String) {
+    /// A new query over the page's address: it opens in a new tab whose Back returns to the page.
+    private func go(_ app: XCUIApplication, _ address: String) {
+        app.buttons["addressPill"].tap()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        pause(0.8)
+        field.typeText(address + "\n")
+    }
+
+    private func regular(_ variant: String, server: TestServer) {
         let app = launch(variant, ["-PlainOpen", Self.first])
         let pill = app.buttons["addressPill"]
         XCTAssertTrue(pill.waitForExistence(timeout: 15))
-        pause(6)
-        // A second page in the same tab, so Back is live: the first article link of the page.
-        let link = app.webViews.links.matching(NSPredicate(format: "label ==[c] 'papyrus'")).firstMatch
-        if link.waitForExistence(timeout: 3), link.isHittable {
-            link.tap()
-        } else {
-            app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
-        }
         pause(5)
+        // A second page, so Back is live.
+        go(app, Self.second)
+        pause(6)
         shot(variant, "1-rest")
 
         // Collapsed while reading: a slow drag of 150 pt (past the 56 pt collapse, short of hiding).
@@ -52,36 +61,24 @@ final class PhoneBarCaptureTests: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -150)), withVelocity: 120, thenHoldForDuration: 0.3)
         pause(1.5)
         shot(variant, "2-collapsed")
-        // Back to the whole bar: a tap on the collapsed pill.
         pill.tap()
         pause(1.2)
 
         // The page sheet: where the moved items live.
         let more = app.buttons["more"].firstMatch
-        if more.isHittable {
-            more.tap()
-            pause(1.5)
-            shot(variant, "3-sheet")
-            app.tapOutsideOverlay()
-            pause(1)
-        }
+        more.tap()
+        pause(1.5)
+        shot(variant, "3-sheet")
+        app.tapOutsideOverlay()
+        pause(1)
 
-        // The tabs menu (the long press on Tabs, or on More where the bar has no Tabs).
+        // The tabs menu: the long press on Tabs, or on More where the bar has no Tabs.
         let tabs = app.buttons["tabs"].firstMatch
-        let holder = tabs.exists && tabs.isHittable ? tabs : more
-        holder.press(forDuration: 1)
+        (tabs.exists && tabs.isHittable ? tabs : more).press(forDuration: 1)
         pause(1)
         shot(variant, "4-tabs-menu")
         app.tapOutsideOverlay()
         pause(1)
-
-        // Somewhere forward: Back, then the bar as it shows Forward.
-        let back = app.buttons["back"].firstMatch
-        if back.isHittable {
-            back.tap()
-            pause(4)
-            shot(variant, "5-forward")
-        }
 
         // The search field, keyboard up.
         pill.tap()
@@ -90,7 +87,7 @@ final class PhoneBarCaptureTests: XCTestCase {
         closeSheet(app)
         pause(1)
 
-        // Dark.
+        // Dark, resting and collapsed.
         XCUIDevice.shared.appearance = .dark
         pause(2)
         shot(variant, "7-dark")
@@ -99,6 +96,20 @@ final class PhoneBarCaptureTests: XCTestCase {
         shot(variant, "8-dark-collapsed")
         XCUIDevice.shared.appearance = .light
         pause(1)
+        pill.tap()
+        pause(1)
+
+        // Somewhere forward: a local page, its link, then Back.
+        go(app, "http://" + server.address("/a"))
+        let link = app.webViews.links["Go to B"]
+        if link.waitForExistence(timeout: 10) {
+            link.tap()
+            XCTAssertTrue(app.webViews.staticTexts["Page B"].waitForExistence(timeout: 10))
+            pause(1)
+            app.buttons["back"].firstMatch.tap()
+            pause(2)
+            shot(variant, "5-forward")
+        }
         app.terminate()
 
         // The start screen (an empty tab, the field closed): the bar beside the pill.
@@ -110,7 +121,7 @@ final class PhoneBarCaptureTests: XCTestCase {
     }
 
     private func privatePage(_ variant: String) {
-        let app = launch(variant, ["-PlainOpenPrivate", Self.first])
+        let app = launch(variant, ["-PlainOpenPrivate", Self.second])
         XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 15))
         pause(7)
         shot(variant, "10-private")

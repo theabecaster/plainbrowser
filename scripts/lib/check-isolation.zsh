@@ -153,8 +153,8 @@ for file in $sources; do
   done < <(perl -e '
     my $f = shift; open my $h, "<", $f or exit; local $/; my $s = <$h>;
     $s =~ s{^[ \t]*/\*.*?\*/}{ (my $m = $&) =~ s/[^\n]//g; $m }gsme;
-    $s =~ s{^([ \t]*)//[^\n]*}{$1}gm;
     $s =~ s{"(?:[^"\\\n]|\\.)*"}{""}g;
+    $s =~ s{//[^\n]*}{}g;
     my @inside;
     while ($s =~ /SystemSync\.live\s*\{/g) {
       my ($from, $depth, $i) = ($-[0], 0, $+[0] - 1);

@@ -310,6 +310,14 @@ and the two-finger scrub closes the search field or the overview.
 - **Drag and drop:** a tab dragged out of the strip or the sidebar carries its page's link (to
   another app, to another window, or to the screen's edge for a new window); a private tab's page
   stays in the app. Links dropped on the strip or the sidebar open in new tabs.
+- **The lifted tab:** a tab held in the strip or the sidebar lifts as its own plate and nothing
+  else: the plate's rounded shape (`Radius.large`), the system's lift and shadow following that
+  shape, on a solid fill of the list's ground (Paper, Deep Lagoon in dark mode, Night while
+  private), so it reads as one object held above any page. Never the cell's rectangle or its
+  touch padding. The long-press menu lifts the same shape, the list opens a gap where the tab
+  will land and ticks per place, and the drop or a cancel settles back into the plate's shape
+  (`TabDragPreview`). The motion is the system's own, so Reduce Motion is honored as it is
+  everywhere else; Plain adds no tilt, wobble or second lift haptic.
 - **Sheets are form sheets:** Settings, History, Archive, Downloads, the favorites editor and the
   summary are a centered card in a regular window and a page sheet in a compact one; the page
   sheet is a popover under More. Nothing is a phone sheet stretched across the screen.

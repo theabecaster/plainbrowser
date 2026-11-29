@@ -1,0 +1,109 @@
+#if canImport(UIKit)
+import DesignSystem
+import UIKit
+
+/// The lifted tab of the strip and the sidebar: what the finger holds while it moves a tab along
+/// its list, out over the page, to the other pane or to the screen's edge for a new window.
+///
+/// Left to itself UIKit lifts the whole cell, an opaque rectangle the size of the 44 pt touch
+/// target, square, with the plate floating inside it (owner, 2026-11-29: "weird black
+/// backgrounds as I drag"). The lifted tab is the tab's plate alone: its own rounded shape, the
+/// system's lift and shadow following that shape, on a solid fill of the list's own ground
+/// (Paper, Deep Lagoon by night, Night while private), so a tab not on screen, a veil on the
+/// glass at rest, reads as one object held above any page rather than a see-through plate. The
+/// drop and the cancel settle back into the list in the same shape, so nothing jumps on the
+/// hand-over. The menu a long press opens lifts the same shape (docs/decisions.md, "The lifted tab").
+enum TabDragPreview {
+    /// The preview of a tab whose plate is `plate` (in the cell's coordinates) on a list whose
+    /// ground is `ground`, resolved for `traits` (dark, private, Increase Contrast).
+    static func parameters(plate: CGRect, ground: UIColor, traits: UITraitCollection) -> UIDragPreviewParameters {
+        let parameters = UIDragPreviewParameters()
+        // The plates' own corner (`Radius.large`, continuous): UIKit's rounded rect is continuous too.
+        parameters.visiblePath = UIBezierPath(roundedRect: plate, cornerRadius: Radius.large)
+        parameters.backgroundColor = ground.resolvedColor(with: traits)
+        return parameters
+    }
+
+    /// The same shape for the menu a long press opens before the drag: the tab lifts once, in
+    /// its own shape, whether it then shows its menu or moves.
+    static func targeted(_ cell: UICollectionViewCell?, _ parameters: UIPreviewParameters) -> UITargetedPreview? {
+        cell.map { UITargetedPreview(view: $0, parameters: parameters) }
+    }
+}
+
+extension TabStripViewController {
+    public func collectionView(
+        _ collectionView: UICollectionView, dragPreviewParametersForItemAt indexPath: IndexPath
+    ) -> UIDragPreviewParameters? {
+        liftedTab(at: indexPath)
+    }
+
+    public func collectionView(
+        _ collectionView: UICollectionView, dropPreviewParametersForItemAt indexPath: IndexPath
+    ) -> UIDragPreviewParameters? {
+        liftedTab(at: indexPath)
+    }
+
+    public func collectionView(
+        _ collectionView: UICollectionView, contextMenuConfiguration configuration: UIContextMenuConfiguration,
+        highlightPreviewForItemAt indexPath: IndexPath
+    ) -> UITargetedPreview? {
+        liftedTab(at: indexPath).flatMap { TabDragPreview.targeted(collectionView.cellForItem(at: indexPath), $0) }
+    }
+
+    public func collectionView(
+        _ collectionView: UICollectionView, contextMenuConfiguration configuration: UIContextMenuConfiguration,
+        dismissalPreviewForItemAt indexPath: IndexPath
+    ) -> UITargetedPreview? {
+        liftedTab(at: indexPath).flatMap { TabDragPreview.targeted(collectionView.cellForItem(at: indexPath), $0) }
+    }
+
+    /// The strip's plate: 30 pt high in the middle of the 44 pt cell (`TabStripCell`). The strip
+    /// is drawn dark while private (`setPrivate`); its ground is then Night.
+    private func liftedTab(at indexPath: IndexPath) -> UIDragPreviewParameters? {
+        guard let cell = collectionView.cellForItem(at: indexPath) else { return nil }
+        let bounds = cell.bounds
+        let plate = bounds.insetBy(dx: 0, dy: max(0, (bounds.height - Self.tabHeight) / 2))
+        let ground = view.overrideUserInterfaceStyle == .dark ? Palette.night : Palette.background
+        return TabDragPreview.parameters(plate: plate, ground: ground, traits: cell.traitCollection)
+    }
+}
+
+extension SideTabsViewController {
+    public func collectionView(
+        _ collectionView: UICollectionView, dragPreviewParametersForItemAt indexPath: IndexPath
+    ) -> UIDragPreviewParameters? {
+        liftedTab(at: indexPath)
+    }
+
+    public func collectionView(
+        _ collectionView: UICollectionView, dropPreviewParametersForItemAt indexPath: IndexPath
+    ) -> UIDragPreviewParameters? {
+        liftedTab(at: indexPath)
+    }
+
+    public func collectionView(
+        _ collectionView: UICollectionView, contextMenuConfiguration configuration: UIContextMenuConfiguration,
+        highlightPreviewForItemAt indexPath: IndexPath
+    ) -> UITargetedPreview? {
+        liftedTab(at: indexPath).flatMap { TabDragPreview.targeted(collectionView.cellForItem(at: indexPath), $0) }
+    }
+
+    public func collectionView(
+        _ collectionView: UICollectionView, contextMenuConfiguration configuration: UIContextMenuConfiguration,
+        dismissalPreviewForItemAt indexPath: IndexPath
+    ) -> UITargetedPreview? {
+        liftedTab(at: indexPath).flatMap { TabDragPreview.targeted(collectionView.cellForItem(at: indexPath), $0) }
+    }
+
+    /// The sidebar's plate: the row's selection mark, as wide as the sidebar shows the row
+    /// (`SideTabMetrics.markFrame`), so a rail lifts the tile's square and Expanded the whole row.
+    /// The column is drawn dark while private (`setPrivate`); its ground is then its own.
+    private func liftedTab(at indexPath: IndexPath) -> UIDragPreviewParameters? {
+        guard let cell = collectionView.cellForItem(at: indexPath) else { return nil }
+        let plate = SideTabMetrics.markFrame(rowHeight: cell.bounds.height, visibleWidth: visibleWidth)
+        let ground = view.overrideUserInterfaceStyle == .dark ? Palette.privateBackground : Palette.background
+        return TabDragPreview.parameters(plate: plate, ground: ground, traits: cell.traitCollection)
+    }
+}
+#endif

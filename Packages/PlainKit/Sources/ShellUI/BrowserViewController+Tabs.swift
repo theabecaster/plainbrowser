@@ -165,10 +165,10 @@ extension BrowserViewController {
     /// A prototype phone bar (`PhoneBarVariant`, Debug only) folds New Tab (and, for one variant,
     /// Tabs) out of the bar: the page sheet's tabs' places gain them, first. Nothing changes where
     /// the bar keeps them (the Duo's vertical bar, the top bar).
-    func phoneBarVariantSheetItems(_ rules: ControlRules) -> [UIMenuElement] {
+    func phoneBarVariantSheetItems(_ rules: ControlRules) -> [UIAction] {
         let variant = PhoneBarVariant.active
         guard variant != .current, !usesVerticalBar, !chromeOnTop else { return [] }
-        var items: [UIMenuElement] = []
+        var items: [UIAction] = []
         if variant.sheetHasTabs, rules.menuShowAllTabs {
             let tabs = UIAction(title: "Tabs", image: UIImage(systemName: "square.on.square")) { [weak self] _ in
                 self?.presentGallery(source: "menu")

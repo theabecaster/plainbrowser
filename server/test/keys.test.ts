@@ -1,61 +1,56 @@
 import { describe, expect, it } from "vitest";
-import { intParam, isThreadId, parseSite, siteHost } from "../src/keys";
+import { intParam, isThreadId, parseSite } from "../src/keys";
 import { BODY_MAX_SCALARS, bodyLength } from "../src/limits";
 import { urlHash } from "./fixtures";
+
+const LONGEST = `${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(61)}`; // 253
 
 describe("parseSite", () => {
   it.each([
     "nytimes.com",
     "alice.github.io",
-    "github.com/owner/repo",
-    "youtube.com/@channel",
-    "reddit.com/r/swift",
+    "alice.substack.com",
+    "bbc.co.uk",
     "xn--bcher-kva.example",
-    "a",
-    "a".repeat(253),
-    `example.com/${"a".repeat(100)}`,
-    "example.com/A.b_c~d-e",
+    "a.b",
+    "a1-b2.c3",
+    `${"a".repeat(63)}.com`,
+    LONGEST,
+    Array.from({ length: 11 }, () => "a").join("."), // eleven labels
   ])("accepts %s", (site) => {
     expect(parseSite(site)).toBe(site);
   });
 
   it.each([
     "",
+    "localhost",
+    "a",
     ".example.com",
     "example.com.",
+    "example..com",
     ".",
     "Example.com",
     "exa mple.com",
     "example.com/",
-    "example.com//x",
-    "example.com/a/b/c",
-    "example.com/..",
-    "example.com/.",
-    "example.com/a/..",
+    "github.com/owner/repo", // never a path
+    "youtube.com/@channel",
     "example.com:8080",
     "user@example.com",
     "example.com?x=1",
     "example.com#x",
     "exämple.com",
-    "example.com/ä",
     "example.com\n",
     "example.com\u0000",
-    "example.com‮",
+    "example.com\u202E",
     "<script>.com",
     "'.com",
-    "a".repeat(254),
-    `example.com/${"a".repeat(101)}`,
-    "/example.com",
-    "example.com\\x",
+    "example%2Ecom",
+    "under_score.com",
+    `${"a".repeat(64)}.com`,
+    `${LONGEST}d`, // 254
+    Array.from({ length: 12 }, () => "a").join("."), // twelve labels
   ])("refuses %j", (site) => {
     expect(parseSite(site)).toBeNull();
-  });
-});
-
-describe("siteHost", () => {
-  it("is the part before the first slash", () => {
-    expect(siteHost("github.com/owner/repo")).toBe("github.com");
-    expect(siteHost("nytimes.com")).toBe("nytimes.com");
   });
 });
 

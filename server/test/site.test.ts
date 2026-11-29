@@ -83,28 +83,26 @@ describe("GET /v1/s/{site}", () => {
     expect(body).toEqual({ site, state: "blocked", siteThread: null, threads: [], pageHashes: [] });
   });
 
-  it("blocks a path-based site through its host", async () => {
-    const host = uniqueSite();
-    const site = `${host}/owner/repo`;
-    await addThread({ site, listed: true });
-    await blockSite(host);
-    const { body } = await getJson(`/v1/s/${encodeURIComponent(site)}`);
-    expect(body.state).toBe("blocked");
-    expect(body.threads).toEqual([]);
+  it("a block names one exact site and never spreads", async () => {
+    const site = uniqueSite();
+    const sub = `alice.${site}`;
+    const parentThread = await addThread({ site, listed: true });
+    const subThread = await addThread({ site: sub, listed: true });
+    await blockSite(site);
+    expect((await getJson(`/v1/s/${site}`)).body.state).toBe("blocked");
+    const { body } = await getJson(`/v1/s/${sub}`);
+    expect(body.state).toBe("open");
+    expect(body.threads.map((t: { id: string }) => t.id)).toEqual([subThread]);
+    expect((await getJson(`/v1/t/${subThread}`)).status).toBe(200);
+    expect((await getJson(`/v1/t/${parentThread}`)).status).toBe(403);
   });
 
-  it("takes a path-based site percent-encoded as one segment", async () => {
-    const site = `${uniqueSite()}/owner/repo`;
-    const id = await addThread({ site, listed: true });
-    const { status, body } = await getJson(`/v1/s/${encodeURIComponent(site)}`);
-    expect(status).toBe(200);
-    expect(body.site).toBe(site);
-    expect(body.threads.map((t: { id: string }) => t.id)).toEqual([id]);
-    // Unencoded, the slashes make it another route.
-    expect((await get(`/v1/s/${site}`)).status).toBe(404);
+  it("a site with a path is another route or refused", async () => {
+    expect((await get(`/v1/s/github.com/owner/repo`)).status).toBe(404);
+    expect((await getJson(`/v1/s/github.com%2Fowner%2Frepo`)).status).toBe(400);
   });
 
-  it.each(["Example.com", ".example.com", "example.com.", "%E0%A4%A", "%3Cscript%3E", "example.com%2F..", "a%00b", "%20"])(
+  it.each(["Example.com", ".example.com", "example.com.", "localhost", "%E0%A4%A", "%3Cscript%3E", "example%2Ecom", "a%00b.com", "%20"])(
     "refuses %s with 400 bad_request",
     async (segment) => {
       const { status, body, response } = await getJson(`/v1/s/${segment}`);
@@ -182,11 +180,4 @@ describe("GET /v1/s/{site}: the server's cache, end to end", () => {
     await response.arrayBuffer();
   });
 
-  it("the cache key is the canonical site, not the spelling of the request", async () => {
-    const site = `${uniqueSite()}/owner/repo`;
-    await get(`/v1/s/${encodeURIComponent(site)}`).then((r) => r.arrayBuffer());
-    await addThread({ site, listed: true });
-    const response = await get(`/v1/s/${encodeURIComponent(site).replaceAll("%2F", "%2f")}`);
-    expect(((await response.json()) as { threads: unknown[] }).threads).toEqual([]);
-  });
 });

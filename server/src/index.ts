@@ -41,7 +41,7 @@ async function route(request: Request, env: Env, cache: Cache): Promise<Response
 
 type Route = { route: "site" | "history" | "live" | "page"; segment: string };
 
-/** The route for a path, with its one variable segment (still percent-encoded). */
+/** The route for a path, with its one variable segment, as sent. */
 function match(pathname: string): Route | null {
   const parts = pathname.split("/").slice(1); // "/v1/s/x" → ["v1", "s", "x"]
   const [a, b = "", c = "", d] = parts;
@@ -52,18 +52,12 @@ function match(pathname: string): Route | null {
   return null;
 }
 
-/** GET /v1/s/{site}: the site's room. The site arrives percent-encoded as one segment. */
+/** GET /v1/s/{site}: the site's room. */
 async function site(segment: string, url: URL, env: Env, cache: Cache): Promise<Response> {
-  let raw: string;
-  try {
-    raw = decodeURIComponent(segment);
-  } catch {
-    return errorResponse("bad_request");
-  }
-  const key = parseSite(raw);
+  // Checked as sent: a valid site key has nothing to percent-decode.
+  const key = parseSite(segment);
   if (!key) return errorResponse("bad_request");
-
-  const cacheKey = `${url.origin}/v1/s/${encodeURIComponent(key)}`;
+  const cacheKey = `${url.origin}/v1/s/${key}`;
   return cachedSite(cacheKey, cache, Date, async () => {
     const room = await readSite(env.DB, key);
     return {

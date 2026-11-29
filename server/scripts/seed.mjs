@@ -7,7 +7,7 @@
 //   example.com                  site thread SeedSite01; page threads SeedStory1 (listed, replies,
 //                                a deleted and a hidden message, hostile text), SeedQuiet1
 //                                (unlisted), SeedLock01 (locked, listed), SeedGone01 (removed)
-//   github.com/apple/swift       SeedRepo01 (listed page thread on a path-based site)
+//   github.com                   SeedRepo01 (a repository is a page of github.com)
 //   news.ycombinator.com         SeedHnItem (listed, no displayUrl: address not published)
 //   blocked.example              blocked site, with SeedBlock1 hidden behind the block
 import { createHash } from "node:crypto";
@@ -69,9 +69,9 @@ const threads = [
     messages: [["bo", "This thread was removed by moderation.", 500], ["ada", "Removed.", 499]],
   },
   {
-    id: "SeedRepo01", kind: "page", site: "github.com/apple/swift", pathKey: "/issues/1", title: "Issue 1",
+    id: "SeedRepo01", kind: "page", site: "github.com", pathKey: "/apple/swift/issues/1", title: "Issue 1",
     displayUrl: "https://github.com/apple/swift/issues/1", listed: 1,
-    messages: [["ada", "A thread on a path-based site.", 30], ["cy", "Per repository, not all of GitHub.", 20]],
+    messages: [["ada", "A repository's page is a page of github.com.", 30], ["cy", "One site, many pages.", 20]],
   },
   {
     id: "SeedHnItem", kind: "page", site: "news.ycombinator.com", pathKey: "/item?id=1", title: "Hacker News item",

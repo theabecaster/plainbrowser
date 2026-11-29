@@ -377,11 +377,13 @@ public struct ControlRules: Sendable, Equatable {
 
     /// Translate Page on a loaded page in a language the user doesn't read; Show Original while it
     /// is translated (also while loading: a translated page keeps translating what it adds).
-    /// Never under the reader (it would act out of sight) or on an error page.
+    /// Under the reader too: the reader follows the page's translation, so the item acts on the
+    /// article and the page; the article has finished, so the page's load state doesn't gate it
+    /// (nor does an error under it). Never on an error page without the reader.
     public var translate: TranslateItem {
-        guard isPageShowing, state.isWebPage, !state.isReaderOpen else { return .hidden }
+        guard state.isWebPage, state.isReaderOpen ? state.hasPage : isPageShowing else { return .hidden }
         if state.isTranslated { return .showOriginal }
-        return state.condition == .loaded && state.isForeignLanguage ? .translate : .hidden
+        return (state.condition == .loaded || state.isReaderOpen) && state.isForeignLanguage ? .translate : .hidden
     }
 
     /// Print and Save as PDF, Plain's actions in the share sheet, act on what finished loading: the

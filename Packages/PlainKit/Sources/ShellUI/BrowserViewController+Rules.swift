@@ -106,6 +106,8 @@ extension BrowserViewController {
     /// slot's face. Called whenever the tab on screen or the tab list changes.
     func updateButtons() {
         rules = currentRules()
+        // The reader follows the page's translation (Translate Page acts on both).
+        syncReaderTranslation()
         // The pill names the page's mode (Reader, Translated) where it says Not Secure: Translated
         // once translated text is on screen (the sheet's tile says "Translating…" before).
         pill.setMode(reader: rules.state.isReaderOpen, translated: currentTab?.translation == .translated)

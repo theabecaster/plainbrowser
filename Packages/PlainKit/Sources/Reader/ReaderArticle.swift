@@ -19,12 +19,18 @@ public struct ReaderArticle: Sendable, Equatable, Codable {
     public var dir: String?
     /// A short summary: the page's description, or the first paragraph.
     public var excerpt: String?
+    /// The section label some sites put over the title (Ars Technica's "Biz & IT —"), taken out
+    /// of the body so it doesn't read as a heading.
+    public var eyebrow: String?
+    /// The one-sentence summary under the title (a "deck" or "dek"), taken out of the body.
+    public var dek: String?
     /// The address of the page the article came from.
     public var url: URL?
 
     public init(
         title: String, byline: String? = nil, siteName: String? = nil, contentHTML: String,
-        textLength: Int, lang: String? = nil, dir: String? = nil, excerpt: String? = nil, url: URL? = nil
+        textLength: Int, lang: String? = nil, dir: String? = nil, excerpt: String? = nil, url: URL? = nil,
+        eyebrow: String? = nil, dek: String? = nil
     ) {
         self.title = title
         self.byline = byline
@@ -35,5 +41,7 @@ public struct ReaderArticle: Sendable, Equatable, Codable {
         self.dir = dir
         self.excerpt = excerpt
         self.url = url
+        self.eyebrow = eyebrow
+        self.dek = dek
     }
 }

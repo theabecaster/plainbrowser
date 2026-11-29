@@ -196,7 +196,8 @@ final class PageSheetController: UIViewController {
         row.maximumContentSizeCategory = Self.gridLimit
         row.axis = .horizontal
         row.distribution = .fillEqually
-        row.alignment = .top
+        // One height for every tile, so a tile with a second caption line doesn't stand taller.
+        row.alignment = .fill
         row.spacing = Spacing.s
         return row
     }
@@ -223,8 +224,20 @@ final class PageSheetController: UIViewController {
             .foregroundColor: isOn ? Palette.accentOnPaper : Palette.inkSecondary,
         ]))
         configuration.titleLineBreakMode = .byTruncatingTail
+        // Off with a subtitle (Translate Page's "French to English", state rules §4): a second,
+        // quieter line under the caption, wrapping at its words on a narrow tile.
+        if !isOn, let detail = action.subtitle {
+            configuration.attributedSubtitle = AttributedString(detail, attributes: AttributeContainer([
+                .font: Self.gridFont(.caption2), .foregroundColor: Palette.inkSecondary,
+            ]))
+            configuration.subtitleLineBreakMode = .byWordWrapping
+            configuration.titleAlignment = .center
+            configuration.titlePadding = Spacing.xxs
+        }
         configuration.contentInsets = NSDirectionalEdgeInsets(top: Spacing.m, leading: Spacing.xs, bottom: Spacing.s, trailing: Spacing.xs)
         let button = UIButton(configuration: configuration, primaryAction: perform(action, dismisses: true))
+        // Tiles share the row's height (one may have a second line): content stays at the top.
+        button.contentVerticalAlignment = .top
         Self.identify(button, as: action)
         button.isEnabled = !action.attributes.contains(.disabled)
         Pointer.lift(button, .rounded(Radius.large))

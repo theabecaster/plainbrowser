@@ -12,7 +12,14 @@ final class FakeTranslator: PageTranslator {
     var prepareAnswer = true
     var fails = false
     private(set) var requests: [[String]] = []
+    /// Every unit the page sent, runs as sent (a block's sentence across its links).
+    private(set) var units: [[String]] = []
     var characters: Int { requests.joined().reduce(0) { $0 + $1.count } }
+
+    func translate(units: [[String]], from source: Locale.Language, to target: Locale.Language) async throws -> [[String]] {
+        self.units += units
+        return try await PageTranslationRuns.eachRunAlone(units) { try await translate($0, from: source, to: target) }
+    }
 
     func target(for language: Locale.Language) async -> Locale.Language? {
         language.languageCode == userLanguage.languageCode ? nil : userLanguage
@@ -27,6 +34,21 @@ final class FakeTranslator: PageTranslator {
         if fails { throw CancellationError() }
         return texts.map { "EN \($0)" }
     }
+}
+
+/// Serves a reader-like page from the reader's scheme, so the engine's reader binding can be
+/// tested without the Reader module.
+@MainActor final class FakeReaderPages: NSObject, WKURLSchemeHandler {
+    func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
+        let html = "<!doctype html><html lang=fr><body><article><p id=a>Un article dans la vue de lecture</p></article></body></html>"
+        let data = Data(html.utf8)
+        urlSchemeTask.didReceive(URLResponse(
+            url: urlSchemeTask.request.url!, mimeType: "text/html", expectedContentLength: data.count, textEncodingName: "utf-8"))
+        urlSchemeTask.didReceive(data)
+        urlSchemeTask.didFinish()
+    }
+
+    func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {}
 }
 
 @Suite(.serialized) @MainActor
@@ -45,6 +67,33 @@ struct TranslationTests {
         case "/fr": return .html(Pages.page(title: "Accueil", body: french).replacingOccurrences(of: "<html>", with: "<html lang=fr>"))
         case "/fr2": return .html(Pages.page(title: "Deux", body: "<p id=two>Une autre page en français, avec beaucoup de mots pour la reconnaître.</p>"))
         case "/en": return .html(Pages.page(title: "Home", body: "<p>Welcome to our site. We are happy to see you here today, read on.</p>"))
+        case "/fr-attrs":
+            let body = """
+                <p>Remplissez le formulaire ci-dessous pour recevoir notre lettre chaque semaine.</p>
+                <input id=name placeholder="Votre nom" value="Jean">
+                <textarea id=note placeholder="Un petit mot"></textarea>
+                <img id=pic alt="Une photo du marché" width=20 height=20 src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
+                <button id=send title="Envoyer le formulaire" aria-label="Envoyer la lettre">Envoyer</button>
+                <input id=go type=submit value="Valider">
+                <input id=named type=submit name=action value="Supprimer">
+                <input id=reset type=reset value="Effacer">
+                <input id=keep type=text value="Valeur saisie">
+                <span id=marked translate=no title="Ne pas toucher">x</span>
+                """
+            return .html(Pages.page(title: "Formulaire", body: body).replacingOccurrences(of: "<html>", with: "<html lang=fr>"))
+        case "/fr-frames":
+            let body = """
+                <p id=main>Le texte principal de la page, en français, avec assez de mots.</p>
+                <div id=host></div>
+                <script>document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML =
+                  '<p id=shadow>Un texte dans une ombre ouverte</p><span id=inner-host></span>';
+                  document.getElementById('host').shadowRoot.getElementById('inner-host').attachShadow({ mode: 'open' })
+                    .innerHTML = '<b id=deep>Plus profond encore</b>';</script>
+                <iframe id=frame src="/fr-frame" style="width:300px;height:120px"></iframe>
+                """
+            return .html(Pages.page(title: "Cadres", body: body).replacingOccurrences(of: "<html>", with: "<html lang=fr>"))
+        case "/fr-frame":
+            return .html(Pages.page(title: "Cadre", body: "<p id=inner>Un texte dans un cadre</p>"))
         case "/fr-huge":
             let sentence = "Une phrase assez longue pour remplir la page en français. "
             return .html(Pages.page(title: "Énorme", body: "<p id=huge>\(String(repeating: sentence, count: 80))</p>"))
@@ -107,6 +156,16 @@ struct TranslationTests {
         #expect(try await text("skip2", in: harness, tab: tab) == "Marque déposée")
         #expect(try await text("code", in: harness, tab: tab) == "let x = 1")
         #expect(try await harness.evaluate("document.getElementById('field').value", in: tab) as? String == "Jean")
+
+        // The reader copies the page from its own world between two events: the copy has the
+        // site's words, the page keeps its translation (ReaderExtractor.originalCopy).
+        let copy = try await harness.pool.existingWebView(for: tab)!.evaluateJavaScript("""
+            (() => { document.dispatchEvent(new Event('plain-translate-original'));
+              let copy; try { copy = document.cloneNode(true); }
+              finally { document.dispatchEvent(new Event('plain-translate-translated')); }
+              return copy.getElementById('title').textContent + '|' + document.getElementById('title').textContent; })()
+            """, in: nil, contentWorld: .world(name: "PlainReaderTest")) as? String
+        #expect(copy == "Bienvenue sur notre site|EN Bienvenue sur notre site")
 
         tab.showOriginal()
         #expect(tab.translation == .original)
@@ -237,6 +296,205 @@ struct TranslationTests {
         #expect(translator.requests.joined().allSatisfy { $0.count <= 1_500 }, "each piece fits a batch")
         #expect(translator.requests.joined().count > 1)
         #expect(try await text("huge", in: harness, tab: tab)?.hasPrefix("EN Une phrase") == true)
+    }
+
+    /// A sentence split by a link goes to the translator whole, a run per text node, and each
+    /// run's translation goes back to its own node (the link stays the same element).
+    @Test func aSentenceAcrossALinkIsTranslatedWhole() async throws {
+        let translator = FakeTranslator()
+        let (harness, tab) = try await makeHarness(translator)
+        defer { harness.cleanUp() }
+        try await harness.load("/fr", in: tab)
+        try await waitUntil("language") { tab.translationTarget != nil }
+        tab.translate()
+        try await waitUntil("intro translated", timeout: .seconds(5)) {
+            translator.units.contains { $0.contains("Lisez la suite") }
+        }
+        let unit = try #require(translator.units.first { $0.contains("Lisez la suite") })
+        #expect(unit == ["Nous sommes heureux de vous voir. ", "Lisez la suite", " pour en savoir plus."], "\(unit)")
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(try await harness.evaluate("document.getElementById('intro').firstChild.nodeValue", in: tab) as? String
+            == "EN Nous sommes heureux de vous voir. ")
+        #expect(try await text("link", in: harness, tab: tab) == "EN Lisez la suite")
+        #expect(try await text("intro", in: harness, tab: tab)
+            == "EN Nous sommes heureux de vous voir. EN Lisez la suite EN pour en savoir plus.")
+        // Separate blocks stay separate units.
+        #expect(translator.units.contains(["Bienvenue sur notre site"]))
+    }
+
+    /// The runs of a block, marked for a translator that keeps formatting, and read back in the
+    /// source's order even when the translation reorders them.
+    @Test func runsRoundTripThroughAnAttributedString() throws {
+        let source = ["Le livre de ", "Jean", " est ici."]
+        let marked = PageTranslationRuns.attributed(source)
+        #expect(String(marked.characters) == "Le livre de Jean est ici.")
+        #expect(PageTranslationRuns.runs(of: marked, source: source) == source)
+        // The translation's spacing between runs is kept (a language without spaces has none).
+        #expect(PageTranslationRuns.runs(of: PageTranslationRuns.attributed(["这是", "例子"]), source: ["This is an ", "example"])
+            == ["这是", "例子"])
+        // "Jean's book is here.": the link's run moved first. The nodes can't move, so the block
+        // goes run by run instead.
+        var reordered = PageTranslationRuns.attributed(["Jean", "'s book", " is here."])
+        for run in reordered.runs {
+            let index = Int(run.link!.absoluteString.dropFirst("x-plain-run:".count))!
+            reordered[run.range].link = URL(string: "x-plain-run:\([1, 0, 2][index])")
+        }
+        #expect(PageTranslationRuns.runs(of: reordered, source: source) == nil)
+        // Text outside every mark joins the run before it.
+        var loose = PageTranslationRuns.attributed(["A ", "b"])
+        loose.append(AttributedString(" c"))
+        #expect(PageTranslationRuns.runs(of: loose, source: ["Un ", "b"]) == ["A ", "b c"])
+        // A run with words that came back empty: the block goes run by run instead.
+        let dropped = PageTranslationRuns.attributed(["All of it"])
+        #expect(PageTranslationRuns.runs(of: dropped, source: ["Tout ", "ça"]) == nil)
+    }
+
+    /// Hints, tooltips, image descriptions, spoken names and button labels are translated, and
+    /// Show Original puts each back. What the user typed never changes.
+    @Test func translatesAttributesAndRestoresThem() async throws {
+        let translator = FakeTranslator()
+        let (harness, tab) = try await makeHarness(translator)
+        defer { harness.cleanUp() }
+        try await harness.load("/fr-attrs", in: tab)
+        try await waitUntil("language") { tab.translationTarget != nil }
+        func attribute(_ id: String, _ name: String) async throws -> String? {
+            try await harness.evaluate("document.getElementById('\(id)').getAttribute('\(name)')", in: tab) as? String
+        }
+        tab.translate()
+        try await waitUntil("attributes translated", timeout: .seconds(5)) {
+            translator.requests.joined().contains("Valider") && translator.requests.joined().contains("Votre nom")
+        }
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(try await attribute("name", "placeholder") == "EN Votre nom")
+        #expect(try await attribute("note", "placeholder") == "EN Un petit mot")
+        #expect(try await attribute("pic", "alt") == "EN Une photo du marché")
+        #expect(try await attribute("send", "title") == "EN Envoyer le formulaire")
+        #expect(try await attribute("send", "aria-label") == "EN Envoyer la lettre")
+        #expect(try await attribute("go", "value") == "EN Valider")
+        #expect(try await attribute("reset", "value") == "EN Effacer")
+        #expect(try await attribute("named", "value") == "Supprimer", "a named submit sends its value: the site's")
+        #expect(try await attribute("name", "value") == "Jean", "a text field's value is the user's")
+        #expect(try await attribute("keep", "value") == "Valeur saisie")
+        #expect(try await attribute("marked", "title") == "Ne pas toucher", "translate=no keeps its attributes")
+        #expect(try await harness.evaluate("document.getElementById('name').value", in: tab) as? String == "Jean")
+
+        // The page changes a hint: its new text is translated too.
+        _ = try await harness.evaluate("document.getElementById('name').setAttribute('placeholder', 'Votre prénom')", in: tab)
+        try await waitUntil("changed hint", timeout: .seconds(5)) { translator.requests.joined().contains("Votre prénom") }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(try await attribute("name", "placeholder") == "EN Votre prénom")
+
+        tab.showOriginal()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(try await attribute("name", "placeholder") == "Votre prénom")
+        #expect(try await attribute("pic", "alt") == "Une photo du marché")
+        #expect(try await attribute("send", "aria-label") == "Envoyer la lettre")
+        #expect(try await attribute("go", "value") == "Valider")
+    }
+
+    /// Open shadow roots (nested too) and same-origin frames are translated, including a frame
+    /// the page adds later, and Show Original restores them.
+    @Test func translatesShadowRootsAndFrames() async throws {
+        let translator = FakeTranslator()
+        let (harness, tab) = try await makeHarness(translator)
+        defer { harness.cleanUp() }
+        try await harness.load("/fr-frames", in: tab)
+        try await waitUntil("language") { tab.translationTarget != nil }
+        let shadow = "document.getElementById('host').shadowRoot.getElementById('shadow').textContent"
+        let deep = "document.getElementById('host').shadowRoot.getElementById('inner-host').shadowRoot.getElementById('deep').textContent"
+        func inFrame(_ frame: String) -> String {
+            "(() => { const d = document.getElementById('\(frame)').contentDocument; const p = d && d.getElementById('inner'); return p ? p.textContent : null; })()"
+        }
+        for _ in 0..<100 {
+            if try await harness.evaluate(inFrame("frame"), in: tab) as? String != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        tab.translate()
+        try await waitUntil("frame and shadow text", timeout: .seconds(5)) {
+            let asked = translator.requests.joined()
+            return asked.contains("Un texte dans un cadre") && asked.contains("Un texte dans une ombre ouverte")
+                && asked.contains("Plus profond encore")
+        }
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(try await harness.evaluate(shadow, in: tab) as? String == "EN Un texte dans une ombre ouverte")
+        #expect(try await harness.evaluate(deep, in: tab) as? String == "EN Plus profond encore")
+        #expect(try await harness.evaluate(inFrame("frame"), in: tab) as? String == "EN Un texte dans un cadre")
+
+        // A frame added after Translate Page is translated once it loads.
+        _ = try await harness.evaluate("""
+            const f = document.createElement('iframe'); f.id = 'late'; f.src = '/fr-frame'; f.style.height = '80px';
+            document.body.prepend(f);
+            """, in: tab)
+        var late: String?
+        for _ in 0..<250 {
+            late = try await harness.evaluate(inFrame("late"), in: tab) as? String
+            if late?.hasPrefix("EN ") == true { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(late == "EN Un texte dans un cadre")
+
+        tab.showOriginal()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(try await harness.evaluate(shadow, in: tab) as? String == "Un texte dans une ombre ouverte")
+        #expect(try await harness.evaluate(deep, in: tab) as? String == "Plus profond encore")
+        #expect(try await harness.evaluate(inFrame("frame"), in: tab) as? String == "Un texte dans un cadre")
+        #expect(try await harness.evaluate(inFrame("late"), in: tab) as? String == "Un texte dans un cadre")
+    }
+
+    /// The reader is a view of the page: it follows the tab's translation (opened over a
+    /// translated page, or translated while it shows), and Show Original restores both.
+    @Test func theReaderFollowsTheTabsTranslation() async throws {
+        let translator = FakeTranslator()
+        let (harness, tab) = try await makeHarness(translator)
+        defer { harness.cleanUp() }
+        let pages = FakeReaderPages()
+        func openReader() async throws -> WKWebView {
+            let reader = harness.pool.makeAuxiliaryWebView { $0.setURLSchemeHandler(pages, forURLScheme: "plain-reader") }
+            reader.frame = harness.container.bounds
+            harness.container.addSubview(reader)
+            harness.pool.setReader(reader, for: tab)
+            reader.load(URLRequest(url: URL(string: "plain-reader://article/1")!))
+            try await waitUntil("reader page") { reader.url?.scheme == "plain-reader" && !reader.isLoading }
+            // The shell tells the pool again on each chrome update (the reader's load ending).
+            harness.pool.setReader(reader, for: tab)
+            return reader
+        }
+        func article(_ reader: WKWebView) async throws -> String? {
+            try await reader.evaluateJavaScript("document.getElementById('a').textContent") as? String
+        }
+        try await harness.load("/fr", in: tab)
+        try await waitUntil("language") { tab.translationTarget != nil }
+
+        // Opened first, then translated: Translate Page acts on the reader too.
+        let first = try await openReader()
+        tab.translate()
+        try await waitUntil("translated") { tab.translation == .translated }
+        try await waitUntil("reader translated", timeout: .seconds(5)) {
+            translator.requests.joined().contains("Un article dans la vue de lecture")
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(try await article(first) == "EN Un article dans la vue de lecture")
+        tab.showOriginal()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(try await article(first) == "Un article dans la vue de lecture")
+        first.removeFromSuperview()
+        harness.pool.setReader(nil, for: tab)
+
+        // Translated first, then opened: the new reader is translated as it shows.
+        tab.translate()
+        try await waitUntil("translated again") { tab.translation == .translated }
+        let second = try await openReader()
+        var text: String?
+        for _ in 0..<150 {
+            text = try await article(second)
+            if text?.hasPrefix("EN ") == true { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(text == "EN Un article dans la vue de lecture")
+        tab.showOriginal()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(try await article(second) == "Un article dans la vue de lecture")
+        second.removeFromSuperview()
     }
 
     @Test func recognizerPrefersTheTextOverAWrongDeclaration() {

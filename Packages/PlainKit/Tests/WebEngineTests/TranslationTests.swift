@@ -331,7 +331,7 @@ struct TranslationTests {
         try await harness.load("/fr", in: tab)
         try await waitUntil("language") { tab.translationTarget != nil }
         tab.translate()
-        try await waitUntil("intro translated", timeout: .seconds(5)) {
+        try await waitUntil("intro translated") {
             translator.units.contains { $0.contains("Lisez la suite") }
         }
         let unit = try #require(translator.units.first { $0.contains("Lisez la suite") })

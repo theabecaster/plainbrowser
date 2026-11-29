@@ -283,6 +283,14 @@ Owns `FeatureUI/Intro/*`, `TabGalleryUI/MarkView.swift`, a new DesignSystem mark
   came back a few paragraphs down (WebKit restores the place), with the bar out. The strip now
   tucks there; whether a pull to refresh from the top should land at the top is the reload's
   question, not the strip's.
+- **An animation that sometimes never ends on iPad simulators.** `FocusCaptureTests` on the iPad
+  mini (and once on the iPad Pro) can wait 60 s per step ("App animations complete notification
+  not received") from the moment the search sheet is open over a page, then run out of time. It
+  happens with and without the strip's change (1 of 7 runs before the page-alone latch, 1 of 6
+  after "no strip, no page-alone check", and on another lane's dev build), more often on an idle
+  host than a loaded one, so it is a race in the sheet or the keyboard, not the strip. Asking
+  the page's scroll view for its state on every band update with no strip made it frequent
+  (9 of 16), which is why the band no longer asks without a strip. Find what keeps animating.
 - **The address's text handoff (design review).** Through the collapse the pill's text fades out
   by 40% and the host fades in over the same span, leaving the capsule nearly empty for a frame or
   two; overlap the two curves so the host stays legible. Top band lane's motion, not the strip's.

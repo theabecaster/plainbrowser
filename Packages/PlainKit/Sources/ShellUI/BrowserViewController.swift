@@ -1474,22 +1474,30 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // the move back calls this again). Marked under the bottom pill too, so a page scrolled
         // there is not taken for one at its top after an unfold.
         let bar = duo.topGeometry
-        let last = pageMarks.object(forKey: scrollView)
+        let mark = pageMarks.object(forKey: scrollView)
+        // The mark's values from the last callback, read before it takes this one's.
+        let last = mark.map { (offsetY: $0.offsetY, layout: $0.layout, stripReveal: $0.stripReveal) }
         let layout = PageScrollMark.Layout(scrollView)
         var hold: (generation: Int, fitted: Bool)?
-        if let bar, let last, !scrollView.isMovedByReader,
+        // Only a page at its top or held has anything to check: one comparison per callback while
+        // reading.
+        if let bar, let mark, mark.holdsTop || mark.atTop, !scrollView.isMovedByReader,
            abs(scrollView.contentOffset.y + scrollView.adjustedContentInset.top) <= bar.expandedInset {
-            if last.holdsTop {
-                hold = (last.holdGeneration, last.fittedAtResize)
-            } else if last.atTop, layout.size.width != last.layout.size.width {
+            if mark.holdsTop {
+                hold = (mark.holdGeneration, mark.fittedAtResize)
+            } else if layout.size.width != mark.layout.size.width {
                 // A resize starts: held until it lands, and never longer than the backstop.
                 pageHolds += 1
-                hold = (pageHolds, last.layout.fitsWidth)
+                hold = (pageHolds, mark.layout.fitsWidth)
                 endPageHold(pageHolds, of: scrollView, after: FixedChoices.pageTopHoldLimit)
             }
         }
         let reveal = bar.flatMap { stripReveal($0, for: scrollView, keeping: hold != nil ? last?.stripReveal : nil) }
-        pageMarks.setObject(PageScrollMark(scrollView, layout: layout, stripReveal: reveal, hold: hold), forKey: scrollView)
+        if let mark {
+            mark.update(scrollView, layout: layout, stripReveal: reveal, hold: hold)
+        } else {
+            pageMarks.setObject(PageScrollMark(scrollView, layout: layout, stripReveal: reveal, hold: hold), forKey: scrollView)
+        }
         // The relayout for the new width landed (the page fits it, or changed size at all when it
         // did not fit the old one either): the hold ends once this turn of the run loop is
         // through, so the rest of WebKit's update for it (its content size and offset are set

@@ -1074,7 +1074,9 @@ extension UIScrollView {
     }
 }
 
-/// A page scroll view as it was at a scroll callback (`BrowserViewController.pageMarks`).
+/// A page scroll view as it was at its last scroll callback (`BrowserViewController.pageMarks`).
+/// One per scroll view, updated in place on every callback: no allocation and no map write while
+/// a page scrolls.
 @MainActor
 final class PageScrollMark {
     /// The scroll view's size (its pane's) and the page's.
@@ -1092,13 +1094,13 @@ final class PageScrollMark {
         var fitsWidth: Bool { abs(contentSize.width - size.width) <= 1 }
     }
 
-    let offsetY: CGFloat
-    let layout: Layout
+    private(set) var offsetY: CGFloat
+    private(set) var layout: Layout
     /// At its rest under the chrome (`-adjustedContentInset.top`), or pulled above it.
-    let atTop: Bool
+    private(set) var atTop: Bool
     /// The strip's share this page allows under a top bar with a strip, nil elsewhere
     /// (`BrowserViewController.stripReveal(_:for:keeping:)`).
-    let stripReveal: CGFloat?
+    private(set) var stripReveal: CGFloat?
     /// The page rested at its top when its scroll view changed width (a pane or window resize),
     /// and WebKit's relayout for that size is not through: a move the reader did not make within
     /// the chrome's height of its rest is the layout's, and the page goes back to its rest
@@ -1108,17 +1110,25 @@ final class PageScrollMark {
     /// its new width), or at the latest `FixedChoices.pageTopHoldLimit`. Never set without a
     /// resize, so a page's own scroll at the top (a smooth scroll, an accordion's jump) is left
     /// alone.
-    var holdsTop: Bool
+    var holdsTop = false
     /// Which resize the hold is for: a release meant for an older one leaves it alone.
-    let holdGeneration: Int
+    private(set) var holdGeneration = 0
     /// While held: the page fitted its width before the resize, so the relayout has landed only
     /// once it fits the new one.
-    let fittedAtResize: Bool
+    private(set) var fittedAtResize = false
 
     init(_ scrollView: UIScrollView, layout: Layout, stripReveal: CGFloat?, hold: (generation: Int, fitted: Bool)?) {
+        offsetY = 0
+        self.layout = layout
+        atTop = false
+        update(scrollView, layout: layout, stripReveal: stripReveal, hold: hold)
+    }
+
+    /// The scroll view as it is now (read the old values first).
+    func update(_ scrollView: UIScrollView, layout: Layout, stripReveal: CGFloat?, hold: (generation: Int, fitted: Bool)?) {
         offsetY = scrollView.contentOffset.y
         self.layout = layout
-        atTop = scrollView.contentOffset.y <= -scrollView.adjustedContentInset.top + 0.5
+        atTop = offsetY <= -scrollView.adjustedContentInset.top + 0.5
         self.stripReveal = stripReveal
         holdsTop = hold != nil
         holdGeneration = hold?.generation ?? 0

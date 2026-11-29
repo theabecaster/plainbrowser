@@ -81,7 +81,19 @@ final class StateRulesTests: XCTestCase {
     /// beside the page (it is where Find on Page opens).
     private func barIsOnTop(_ app: XCUIApplication) -> Bool {
         let pill = app.buttons["addressPill"].firstMatch
-        return pill.exists && pill.frame.midY < app.frame.height / 2
+        return pill.exists && pill.frame.midY < app.windows.firstMatch.frame.height / 2
+    }
+
+    /// Closes an open menu with a tap outside it, and checks that it went. The point is taken in
+    /// the window: on the Duo's inner screen in landscape the app element's frame is the screen's
+    /// upright one (669 x 951) while the window and everything in it is 951 x 669, so a point
+    /// taken in the app lands somewhere else. With the bar at the top the menu hangs from it and
+    /// the keyboard can be up (seen on the simulator), so the point is in the page, clear of both; with the bar at the
+    /// bottom the menu rises from it, so the point is near the top.
+    private func closeMenu(_ app: XCUIApplication, _ item: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        let point = barIsOnTop(app) ? CGVector(dx: 0.15, dy: 0.4) : CGVector(dx: 0.5, dy: 0.1)
+        app.windows.firstMatch.coordinate(withNormalizedOffset: point).tap()
+        XCTAssertTrue(item.waitForNonExistence(timeout: 3), "a tap outside closes the menu", file: file, line: line)
     }
 
     /// Swipes up on the bar's pill and checks that neither the switcher nor the search field
@@ -302,9 +314,7 @@ final class StateRulesTests: XCTestCase {
         app.buttons["tabs"].press(forDuration: 1.0)
         XCTAssertTrue(app.buttons["menu.newPrivateTab"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.buttons["menu.newTab"].exists)
-        // Outside the menu. With the bar at the top the menu hangs from it, and a tap near the top
-        // lands on one of its items (New Private Tab on the Duo's inner screen) or on the pill.
-        app.tapOutsideOverlay()
+        closeMenu(app, app.buttons["menu.newPrivateTab"])
         Thread.sleep(forTimeInterval: 0.5)
         // On the empty tab: Tabs (Page A is somewhere to switch to), and the gallery shows one card.
         app.buttons["tabs"].tap()

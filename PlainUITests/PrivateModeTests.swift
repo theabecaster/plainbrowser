@@ -617,6 +617,27 @@ final class PrivateModeTests: XCTestCase {
         shot("p3-private-start")
     }
 
+    /// The switcher opened from an empty private tab with a regular page open: the empty private
+    /// list, for design review, with `PLAIN_CAPTURE=1` only. Run once per appearance.
+    func testCaptureEmptyPrivateList() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        tabsMenu(app, pick: "New Private Tab")
+        close(app, .grabber)
+        expectPrivateStart(app, "before the switcher")
+        pause(1)
+        shotScreens("ep-1-private-start")
+        app.buttons["tabs"].tap()
+        XCTAssertTrue(app.scrollViews["tabGallery"].waitForExistence(timeout: 3))
+        pause(1.2)
+        shotScreens("ep-2-empty-private-list")
+        app.buttons["galleryRegular"].tap()
+        pause(1)
+        shotScreens("ep-3-tabs-side")
+    }
+
     /// The owner's steps, frame by frame for review, with `PLAIN_CAPTURE=1` only: a regular page,
     /// New Private Tab, the sheet up, closed untouched, the screen it lands on; then the reverse.
     func testCaptureOwnerSteps() throws {

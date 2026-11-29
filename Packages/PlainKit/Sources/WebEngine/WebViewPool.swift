@@ -756,7 +756,8 @@ public final class WebViewPool {
             webView.takeSnapshot(with: configuration) { image, _ in done(image) }
         } completion: { (image: UIImage?) in
             signposter.endInterval(Signposts.tabSnapshot, interval)
-            completion(image)
+            // The limit may have started while the snapshot ran.
+            completion(webView.isBlockedByScreenTime ? nil : image)
         }
     }
 
@@ -1789,7 +1790,15 @@ extension WebViewPool {
                         // `pushState` never ends a load: its new back-forward item is a visit
                         // here (`replaceState` keeps the item, so it adds none). A jump to an
                         // anchor on the same page is not a new page.
-                        if sameDocument, let previous, !Self.differOnlyInFragment(previous, url) { self.reportVisit() }
+                        // Its item still counts as reported, so a `replaceState` or a reload on it
+                        // adds no visit either.
+                        if sameDocument, let previous {
+                            if Self.differOnlyInFragment(previous, url) {
+                                self.markCurrentItemVisited()
+                            } else {
+                                self.reportVisit()
+                            }
+                        }
                     }
                 },
                 webView.observe(\.title, options: .new) { [weak self] webView, _ in

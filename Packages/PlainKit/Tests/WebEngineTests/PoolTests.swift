@@ -159,6 +159,9 @@ struct PoolTests {
         try await waitUntil("replaced address") { tab.url == harness.server.url("/a?three") }
         _ = try await harness.evaluate("location.hash = 'here'; 0", in: tab)
         try await waitUntil("anchor") { tab.url?.fragment() == "here" }
+        // The anchor's own item counts as seen: a `replaceState` on it is no visit either.
+        _ = try await harness.evaluate("history.replaceState({}, '', '/a?four'); 0", in: tab)
+        try await waitUntil("replaced after the anchor") { tab.url == harness.server.url("/a?four") }
         let webView = try #require(harness.pool.existingWebView(for: tab))
         webView.reload()
         try await waitUntil("reload starts") { webView.isLoading }

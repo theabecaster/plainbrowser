@@ -415,6 +415,7 @@ enum M4Pages {
         case "/framed-linked":
             return .html(Pages.page(title: "Framed Linked", body: """
                 <p id=plain>Main text</p>
+                <a href='/b'><img id=pic src='/image.png' width=40 height=40></a>
                 <iframe src='/linked' width=300 height=200></iframe>
                 """))
         case "/framed":

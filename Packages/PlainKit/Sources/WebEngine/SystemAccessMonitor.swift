@@ -110,8 +110,8 @@ public final class SystemAccessMonitor {
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    overrides.merge(overridesOnReturn) { _, later in later }
-                    overridesOnReturn = [:]
+                    self.overrides.merge(self.overridesOnReturn) { _, later in later }
+                    self.overridesOnReturn = [:]
                 }
             }
         }

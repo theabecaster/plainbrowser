@@ -59,6 +59,8 @@ public enum PageFind {
                         after: $0["after"] as? String ?? ""
                     )
                 }
+                // The limit may have started while the search ran.
+                if webView.isBlockedByScreenTime { return continuation.resume(returning: .none) }
                 continuation.resume(returning: PageFindResult(matches: matches, hasMore: reply["more"] as? Bool ?? false))
             }
         }

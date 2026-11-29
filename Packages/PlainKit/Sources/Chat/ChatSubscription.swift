@@ -2,53 +2,73 @@ import BrowserCore
 import Foundation
 import Synchronization
 
-/// One screen's watch on one thread's live events. See `ChatService` for the consumption
-/// contract.
+/// One screen's watch on one thread's live events, for the length of a
+/// `ChatService.withSubscription` call. See `ChatService` for the consumption contract.
 ///
 /// - `events`: read it from one task. It ends when the thread is removed, throws a `ChatError`
-///   that trying again can't fix, and ends empty once cancelled.
+///   that trying again can't fix (`.rateLimited` among them), and ends empty once the scope is
+///   over: nothing is delivered after that, whatever was waiting.
 /// - `caughtUp(through:)`: after each reload of the newest page, tell the subscription the newest
-///   `seq` the screen now holds without a hole. Gaps are counted from it (`LiveCursor`); it is
-///   never sent to the server.
-/// - `cancel()`: stops the socket, its pings and any reconnect wait, and returns once they have
-///   stopped. Dropping the subscription cancels it too, and so does cancelling the task that
-///   reads `events`. Breaking out of the loop alone does not: cancel when the sheet is dismissed,
-///   when the thread leaves the screen, and when the app goes to the background.
+///   `seq` the screen now holds. Gaps are counted from it (`LiveCursor`); it is never sent to the
+///   server.
+///
+/// There is nothing to cancel by hand: the scope owns the socket, its pings, deadlines and
+/// reconnect waits as child tasks, and returns only once they have all ended.
 public final class ChatSubscription: Sendable {
     public let events: AsyncThrowingStream<ChatLiveEvent, any Error>
-    private let onCaughtUp: @Sendable (Int) -> Void
-    private let task: Task<Void, Never>
+    let feed: LiveFeed
 
-    /// For stand-ins outside this module: `task` produces the events and stops when cancelled;
-    /// `caughtUp` receives each `caughtUp(through:)`.
-    public init(
-        events: AsyncThrowingStream<ChatLiveEvent, any Error>,
-        caughtUp: @escaping @Sendable (Int) -> Void = { _ in },
-        task: Task<Void, Never>
-    ) {
-        self.events = events
-        onCaughtUp = caughtUp
-        self.task = task
-    }
-
-    /// A subscription that has already ended with `error`.
-    static func failed(_ error: ChatError) -> ChatSubscription {
-        ChatSubscription(events: AsyncThrowingStream { $0.finish(throwing: error) }, task: Task {})
+    init(feed: LiveFeed) {
+        self.feed = feed
+        events = feed.buffer.stream
     }
 
     public func caughtUp(through seq: Int) {
-        onCaughtUp(seq)
+        feed.caughtUp(through: seq)
     }
 
-    /// Stops everything and waits until it has stopped. Safe to call more than once.
-    public func cancel() async {
-        task.cancel()
-        await task.value
+    /// Ends delivery: whatever is waiting is dropped and a reader waiting gets the end.
+    func end() {
+        feed.buffer.cancel()
     }
 
     deinit {
-        task.cancel()
+        feed.buffer.cancel()
     }
+}
+
+/// Runs `body` with a subscription fed by `producer`, a child task of this call. When `body`
+/// returns or throws (or the caller is cancelled), delivery ends, the producer is cancelled, and
+/// this returns only after it has ended: no work outlives the scope.
+func withLiveSubscription<R>(
+    feed: LiveFeed,
+    producer: @escaping @Sendable () async -> Void,
+    isolation: isolated (any Actor)?,
+    _ body: (ChatSubscription) async throws -> R
+) async throws -> R {
+    let subscription = ChatSubscription(feed: feed)
+    return try await withThrowingTaskGroup(of: Void.self, returning: R.self, isolation: isolation) { group in
+        group.addTask { await producer() }
+        do {
+            let result = try await body(subscription)
+            subscription.end()
+            group.cancelAll()
+            return result
+        } catch {
+            subscription.end()
+            group.cancelAll()
+            throw error
+        }
+    }
+}
+
+/// A scope whose subscription has already failed with `error`; nothing runs beside it.
+func withFailedSubscription<R>(
+    _ error: ChatError, isolation: isolated (any Actor)?, _ body: (ChatSubscription) async throws -> R
+) async throws -> R {
+    let feed = LiveFeed(buffer: LiveBuffer(capacity: 1), cursor: LiveCursor())
+    feed.buffer.finish(throwing: error)
+    return try await withLiveSubscription(feed: feed, producer: {}, isolation: isolation, body)
 }
 
 /// Live events waiting for the screen, at most `capacity` of them.
@@ -69,8 +89,6 @@ final class LiveBuffer: Sendable {
 
     let capacity: Int
     private let state = Mutex(State())
-    /// Called once when the reader's task is cancelled while it waits.
-    private let onReaderCancel: Mutex<(@Sendable () -> Void)?> = Mutex(nil)
 
     init(capacity: Int) {
         self.capacity = max(1, capacity)
@@ -78,10 +96,6 @@ final class LiveBuffer: Sendable {
 
     var stream: AsyncThrowingStream<ChatLiveEvent, any Error> {
         AsyncThrowingStream { [self] in try await next() }
-    }
-
-    func onCancelledReader(_ action: @escaping @Sendable () -> Void) {
-        onReaderCancel.withLock { $0 = action }
     }
 
     enum Push { case queued, dropped }
@@ -107,10 +121,26 @@ final class LiveBuffer: Sendable {
         return outcome
     }
 
+    /// Ends delivery now: what is waiting is dropped, later pushes are dropped, and the reader
+    /// (waiting or not) gets the end.
+    func cancel() {
+        let waiter = state.withLock { state in
+            state.cancelled = true
+            state.queue = []
+            state.overflowed = false
+            defer { state.waiter = nil }
+            return state.waiter
+        }
+        waiter?.resume(returning: nil)
+    }
+
+    /// How many events wait, for tests.
+    var waitingCount: Int { state.withLock(\.queue.count) }
+
     /// Ends the stream after what is waiting: cleanly, or with `error`.
     func finish(throwing error: (any Error)? = nil) {
         let waiter = state.withLock { state -> CheckedContinuation<ChatLiveEvent?, any Error>? in
-            guard state.end == nil else { return nil }
+            guard state.end == nil, !state.cancelled else { return nil }
             state.end = error.map { .failure($0) } ?? .success(())
             guard state.queue.isEmpty, !state.overflowed else { return nil }
             defer { state.waiter = nil }
@@ -150,7 +180,6 @@ final class LiveBuffer: Sendable {
                 return state.waiter
             }
             waiter?.resume(returning: nil)
-            onReaderCancel.withLock(\.self)?()
         }
     }
 }

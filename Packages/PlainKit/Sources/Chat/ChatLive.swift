@@ -10,20 +10,27 @@ public enum ChatSocketFrame: Sendable, Equatable {
 }
 
 /// An open WebSocket. `URLSessionWebSocketTask` in the app; tests use a fake.
+///
+/// The requirement every implementation keeps, on which the client's teardown rests: closing the
+/// transport releases every pending operation, and cancelling the task of a pending operation
+/// ends it. `close()` makes any waiting `receive()` and `sendPing()` throw at once; a cancelled
+/// `receive()` or `sendPing()` throws at once. Nothing an implementation starts outlives its
+/// `close()`.
 public protocol ChatSocket: Sendable {
-    /// The next frame. Throws once the connection is closed or dropped.
+    /// The next frame. Throws once the connection is closed or dropped, or the task is cancelled.
     func receive() async throws -> ChatSocketFrame
-    /// A protocol ping; returns when the pong arrives.
+    /// A protocol ping; returns when the pong arrives. Throws when the socket closes or the task
+    /// is cancelled first.
     func sendPing() async throws
-    /// Closes the connection. A `receive()` or `sendPing()` still waiting throws at once. Safe to
-    /// call more than once.
+    /// Closes the connection and releases every pending operation. Safe to call more than once.
     func close()
 }
 
 /// Opens WebSockets.
 public protocol ChatSocketConnecting: Sendable {
-    /// Returns once the connection is open; throws a `ChatError` (or `CancellationError`) when it
-    /// can't open, with the handshake's HTTP status mapped as for any request.
+    /// Returns once the connection is open; throws a `ChatError` when it can't open, with the
+    /// handshake's HTTP status mapped as for any request, and `CancellationError` at once when the
+    /// task is cancelled (leaving nothing open behind).
     func connect(to url: URL) async throws -> any ChatSocket
 }
 
@@ -44,7 +51,7 @@ public struct ChatTaskSleeper: ChatSleeping {
 }
 
 /// An open thread's live connection (`GET /v1/t/{id}/live`, contract "Read"). See `ChatService`
-/// for the consumption contract and `ChatSubscription` for its lifetime.
+/// for the consumption contract and `withSubscription` for its lifetime.
 ///
 /// - Each time the socket opens, `.connected`: the screen loads the newest page and merges.
 /// - A drop sends `.reconnecting` once and tries again after `FixedChoices.chatReconnectBackoff`
@@ -89,16 +96,22 @@ public struct ChatLive: Sendable {
         backoff[min(max(0, failures), backoff.count - 1)]
     }
 
-    /// Live events for thread `id`. Private tabs get a subscription that has already failed with
+    /// Runs `body` with live events for thread `id`; the connection lives exactly as long as the
+    /// call (`withLiveSubscription`). Private tabs get a subscription that has already failed with
     /// `ChatError.ineligible`, and a malformed id one failed with `.notFound`; neither connects.
-    public func subscribe(thread id: String, isPrivate: Bool = false) -> ChatSubscription {
-        guard ChatClient.allowsChat(isPrivate: isPrivate) else { return .failed(.ineligible) }
-        guard ChatWire.isThreadID(id), let url = ChatEndpoint.live(id, base: baseURL) else { return .failed(.notFound) }
+    public func withSubscription<R>(
+        thread id: String, isPrivate: Bool = false, isolation: isolated (any Actor)? = #isolation,
+        _ body: (ChatSubscription) async throws -> R
+    ) async throws -> R {
+        guard ChatClient.allowsChat(isPrivate: isPrivate) else {
+            return try await withFailedSubscription(.ineligible, isolation: isolation, body)
+        }
+        guard ChatWire.isThreadID(id), let url = ChatEndpoint.live(id, base: baseURL) else {
+            return try await withFailedSubscription(.notFound, isolation: isolation, body)
+        }
         let feed = LiveFeed(buffer: LiveBuffer(capacity: bufferSize), cursor: LiveCursor(noteCapacity: bufferSize))
         let live = self
-        let task = Task { await live.run(url: url, feed: feed) }
-        feed.buffer.onCancelledReader { task.cancel() }
-        return ChatSubscription(events: feed.buffer.stream, caughtUp: { feed.caughtUp(through: $0) }, task: task)
+        return try await withLiveSubscription(feed: feed, producer: { await live.run(url: url, feed: feed) }, isolation: isolation, body)
     }
 
     private enum End {
@@ -248,11 +261,17 @@ public struct URLSessionChatSockets: ChatSocketConnecting {
     private let session: URLSession
     private let timeout: Duration
     private let maxFrameBytes: Int
+    private let sleeper: any ChatSleeping
 
-    public init(session: URLSession, timeout: Duration = FixedChoices.chatRequestTimeout, maxFrameBytes: Int = FixedChoices.chatMaxFrameBytes) {
+    /// `sleeper` is the handshake's deadline clock.
+    public init(
+        session: URLSession, timeout: Duration = FixedChoices.chatRequestTimeout,
+        maxFrameBytes: Int = FixedChoices.chatMaxFrameBytes, sleeper: any ChatSleeping = ChatTaskSleeper()
+    ) {
         self.session = session
         self.timeout = timeout
         self.maxFrameBytes = maxFrameBytes
+        self.sleeper = sleeper
     }
 
     /// The socket task for `url`, set up but not started.
@@ -271,7 +290,9 @@ public struct URLSessionChatSockets: ChatSocketConnecting {
         task.delegate = opening
         task.resume()
         do {
-            try await withChatTimeout(timeout) { try await opening.wait() }
+            // The wait ends at the handshake, at the deadline, or at once when cancelled; the task
+            // is cancelled on any failure, so nothing is left open.
+            try await withChatTimeout(timeout, sleeper: sleeper) { try await opening.wait() }
         } catch {
             task.cancel()
             throw error
@@ -288,8 +309,15 @@ final class URLSessionChatSocket: ChatSocket {
         self.task = task
     }
 
+    /// Cancelling the receive closes the socket, which is what ends a pending `receive()` on a
+    /// `URLSessionWebSocketTask`.
     func receive() async throws -> ChatSocketFrame {
-        switch try await task.receive() {
+        let message = try await withTaskCancellationHandler {
+            try await task.receive()
+        } onCancel: {
+            close()
+        }
+        switch message {
         case .string(let text): return .text(text)
         case .data(let data): return .data(data)
         @unknown default: return .data(Data())
@@ -310,11 +338,20 @@ final class URLSessionChatSocket: ChatSocket {
 }
 
 /// Pings waiting for their pong. Each resumes exactly once: at the pong, when its task is
-/// cancelled, or when the socket closes (`failAll`), whichever comes first; a late pong is
-/// ignored.
+/// cancelled (before or after it was sent), or when the socket closes (`failAll`), whichever comes
+/// first; a late pong is ignored. Each ping has its own state from the moment it starts, so a
+/// cancellation that arrives before the ping is registered is never lost.
 final class PendingPings: Sendable {
+    private enum Phase {
+        /// Started, its continuation not installed yet.
+        case starting
+        /// Cancelled before its continuation was installed.
+        case cancelledEarly
+        case waiting(CheckedContinuation<Void, any Error>)
+    }
+
     private struct State {
-        var waiters: [Int: CheckedContinuation<Void, any Error>] = [:]
+        var pings: [Int: Phase] = [:]
         var next = 0
         var closed = false
     }
@@ -326,55 +363,109 @@ final class PendingPings: Sendable {
     func wait(_ send: (@escaping @Sendable ((any Error)?) -> Void) -> Void) async throws {
         let id = state.withLock { state in
             state.next += 1
+            state.pings[state.next] = .starting
             return state.next
         }
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-                let closed = state.withLock { state in
-                    if state.closed { return true }
-                    state.waiters[id] = continuation
-                    return false
+                enum Next { case send, closed, cancelled }
+                let next = state.withLock { state -> Next in
+                    if state.closed {
+                        state.pings[id] = nil
+                        return .closed
+                    }
+                    if case .cancelledEarly = state.pings[id] {
+                        state.pings[id] = nil
+                        return .cancelled
+                    }
+                    state.pings[id] = .waiting(continuation)
+                    return .send
                 }
-                if closed {
-                    continuation.resume(throwing: URLError(.networkConnectionLost))
-                    return
+                switch next {
+                case .closed: continuation.resume(throwing: URLError(.networkConnectionLost))
+                case .cancelled: continuation.resume(throwing: CancellationError())
+                case .send: send { [self] error in resume(id, with: error.map { .failure($0) } ?? .success(())) }
                 }
-                send { [self] error in resume(id, with: error.map { .failure($0) } ?? .success(())) }
             }
         } onCancel: {
-            resume(id, with: .failure(CancellationError()))
+            let waiter = state.withLock { state -> CheckedContinuation<Void, any Error>? in
+                switch state.pings[id] {
+                case .starting:
+                    state.pings[id] = .cancelledEarly
+                    return nil
+                case .waiting(let continuation):
+                    state.pings[id] = nil
+                    return continuation
+                case .cancelledEarly, nil:
+                    return nil
+                }
+            }
+            waiter?.resume(throwing: CancellationError())
         }
     }
 
     func failAll() {
         let waiters = state.withLock { state in
             state.closed = true
-            defer { state.waiters = [:] }
-            return Array(state.waiters.values)
+            let waiters = state.pings.values.compactMap { phase -> CheckedContinuation<Void, any Error>? in
+                if case .waiting(let continuation) = phase { return continuation }
+                return nil
+            }
+            state.pings = [:]
+            return waiters
         }
         for waiter in waiters { waiter.resume(throwing: URLError(.networkConnectionLost)) }
     }
 
-    var count: Int { state.withLock(\.waiters.count) }
+    /// Pings not yet resolved, for tests.
+    var count: Int { state.withLock(\.pings.count) }
 
     private func resume(_ id: Int, with result: Result<Void, any Error>) {
-        let waiter = state.withLock { $0.waiters.removeValue(forKey: id) }
+        let waiter = state.withLock { state -> CheckedContinuation<Void, any Error>? in
+            guard case .waiting(let continuation) = state.pings[id] else { return nil }
+            state.pings[id] = nil
+            return continuation
+        }
         waiter?.resume(with: result)
     }
 }
 
-/// Waits for one WebSocket's handshake: open, or the error it failed with.
+/// Waits for one WebSocket's handshake: open, the error it failed with, or cancellation.
 private final class ChatSocketOpening: NSObject, URLSessionWebSocketDelegate, Sendable {
-    private let outcome = ChatOutcome<Void>()
+    private struct State {
+        var result: Result<Void, any Error>?
+        var waiter: CheckedContinuation<Void, any Error>?
+    }
+
+    private let state = Mutex(State())
 
     func wait() async throws {
-        try await withCheckedThrowingContinuation { continuation in
-            outcome.attach(continuation)
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                let ready = state.withLock { state -> Result<Void, any Error>? in
+                    if let result = state.result { return result }
+                    state.waiter = continuation
+                    return nil
+                }
+                if let ready { continuation.resume(with: ready) }
+            }
+        } onCancel: {
+            resolve(.failure(CancellationError()))
         }
     }
 
+    private func resolve(_ result: Result<Void, any Error>) {
+        let waiter = state.withLock { state -> CheckedContinuation<Void, any Error>? in
+            guard state.result == nil else { return nil }
+            state.result = result
+            defer { state.waiter = nil }
+            return state.waiter
+        }
+        waiter?.resume(with: result)
+    }
+
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
-        outcome.resolve(.success(()))
+        resolve(.success(()))
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
@@ -382,7 +473,7 @@ private final class ChatSocketOpening: NSObject, URLSessionWebSocketDelegate, Se
             let failure = ChatError(
                 status: response.statusCode, body: Data(), retryAfter: response.value(forHTTPHeaderField: "Retry-After")
             )
-            outcome.resolve(.failure(failure))
+            resolve(.failure(failure))
             return
         }
         let failure: any Error
@@ -391,6 +482,6 @@ private final class ChatSocketOpening: NSObject, URLSessionWebSocketDelegate, Se
         } else {
             failure = ChatError.unavailable
         }
-        outcome.resolve(.failure(failure))
+        resolve(.failure(failure))
     }
 }

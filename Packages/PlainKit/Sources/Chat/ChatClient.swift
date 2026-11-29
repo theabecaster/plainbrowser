@@ -10,16 +10,21 @@ import PerfSignposts
 /// never reach the server (`allowsChat(isPrivate:)`); those calls throw `ChatError.ineligible`
 /// without a request.
 ///
-/// Latency: a room is kept in memory for `FixedChoices.chatRoomFreshness` (the server's own
-/// `max-age`), so reopening the sheet shows it without a request. `dropCache()` empties it; call
+/// Latency: a room is kept in memory for its response's `max-age`, at most
+/// `FixedChoices.chatRoomFreshness`, counted from before the request was sent, so reopening the
+/// sheet shows it without a request. `dropCache()` empties it; call
 /// it on a memory warning and on Clear History and Data. An answer still on its way when the
 /// cache is dropped is returned to its caller but not kept, and of two requests for one site
 /// only the one started last may fill the cache, so an older answer never replaces a newer one.
 /// Pages of messages are not cached here: the live connection keeps an open thread current, and
 /// the screen holds what it shows.
 ///
-/// Size: an answer is read up to `FixedChoices.chatMaxResponseBytes` and checked against the
-/// contract's caps before it is kept or returned (`ChatWire`).
+/// Size and identity: an answer is read up to `FixedChoices.chatMaxResponseBytes` and checked
+/// against the contract before it is kept or returned (`ChatWire`): a room must name the site
+/// asked for, a page must be the thread asked for.
+///
+/// Privacy: a site must pass the contract's grammar (`ChatWire.isSite`) before anything is sent:
+/// a registrable domain only, never a path. Anything else throws `ChatError.ineligible`.
 ///
 /// Every call throws a `ChatError`, or `CancellationError` when the caller was cancelled; a
 /// cancelled call caches nothing. Requests give up after `FixedChoices.chatRequestTimeout`.
@@ -29,6 +34,7 @@ public actor ChatClient {
     private let timeout: Duration
     private let freshness: Duration
     private let maxBytes: Int
+    private let sleeper: any ChatSleeping
     private let now: @Sendable () -> ContinuousClock.Instant
     private var rooms: ChatRoomCache
     /// Bumped by `dropCache()`: an answer to a request started before it is not kept.
@@ -37,7 +43,7 @@ public actor ChatClient {
     private var newestRoomRequest: [String: Int] = [:]
     private var requestCount = 0
 
-    /// `now` is the cache's clock, for tests of freshness.
+    /// `now` is the cache's clock and `sleeper` the requests' deadline clock, for tests.
     public init(
         http: any ChatHTTPLoading = URLSessionChatHTTP(session: ChatClient.makeSession()),
         baseURL: URL = FixedChoices.chatBaseURL,
@@ -45,8 +51,10 @@ public actor ChatClient {
         cacheSize: Int = FixedChoices.chatRoomCacheSize,
         freshness: Duration = FixedChoices.chatRoomFreshness,
         maxBytes: Int = FixedChoices.chatMaxResponseBytes,
+        sleeper: any ChatSleeping = ChatTaskSleeper(),
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
+        self.sleeper = sleeper
         self.http = http
         self.baseURL = baseURL
         self.timeout = timeout
@@ -86,13 +94,13 @@ public actor ChatClient {
             signposter.endInterval(Signposts.chatLoad, interval, "private")
             throw ChatError.ineligible
         }
-        if let cached = rooms.value(for: site, now: now(), freshness: freshness) {
+        guard ChatWire.isSite(site), let url = ChatEndpoint.siteRoom(site, base: baseURL) else {
+            signposter.endInterval(Signposts.chatLoad, interval, "ineligible")
+            throw ChatError.ineligible
+        }
+        if let cached = rooms.value(for: site, now: now()) {
             signposter.endInterval(Signposts.chatLoad, interval, "cached")
             return cached
-        }
-        guard !site.isEmpty, let url = ChatEndpoint.siteRoom(site, base: baseURL) else {
-            signposter.endInterval(Signposts.chatLoad, interval, "badRequest")
-            throw ChatError.badRequest
         }
         requestCount += 1
         let request = requestCount
@@ -101,13 +109,15 @@ public actor ChatClient {
         defer {
             if newestRoomRequest[site] == request { newestRoomRequest[site] = nil }
         }
+        let sent = now()
         do {
-            let room = try await Self.get(url, http: http, timeout: timeout, maxBytes: maxBytes) { data in
+            let (room, response) = try await Self.get(url, http: http, timeout: timeout, maxBytes: maxBytes, sleeper: sleeper) { data in
                 try ChatWire.siteRoom(from: data, requestedSite: site)
             }
             try Task.checkCancellation()
-            if generation == cacheGeneration, newestRoomRequest[site] == request {
-                rooms.insert(room, for: site, now: now())
+            if generation == cacheGeneration, newestRoomRequest[site] == request,
+               let lifetime = ChatFreshness.lifetime(of: response, ceiling: freshness) {
+                rooms.insert(room, for: site, expires: sent + lifetime)
             }
             signposter.endInterval(Signposts.chatLoad, interval, "network")
             return room
@@ -136,8 +146,8 @@ public actor ChatClient {
             throw ChatError.notFound
         }
         do {
-            let page = try await Self.get(url, http: http, timeout: timeout, maxBytes: maxBytes) { data in
-                try ChatWire.threadPage(from: data, before: before, limit: limit)
+            let (page, _) = try await Self.get(url, http: http, timeout: timeout, maxBytes: maxBytes, sleeper: sleeper) { data in
+                try ChatWire.threadPage(from: data, id: id, before: before, limit: limit)
             }
             try Task.checkCancellation()
             signposter.endInterval(Signposts.chatThread, interval, "network")
@@ -160,8 +170,9 @@ public actor ChatClient {
     /// error. Nonisolated, so the request and the decoding run on the global executor: never the
     /// main thread, and the actor stays free for cache hits.
     nonisolated static func get<T: Sendable>(
-        _ url: URL, http: any ChatHTTPLoading, timeout: Duration, maxBytes: Int, decode: (Data) throws -> T
-    ) async throws -> T {
+        _ url: URL, http: any ChatHTTPLoading, timeout: Duration, maxBytes: Int, sleeper: any ChatSleeping,
+        decode: (Data) throws -> T
+    ) async throws -> (T, HTTPURLResponse) {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.timeoutInterval = timeout.chatSeconds
@@ -172,7 +183,7 @@ public actor ChatClient {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await withChatTimeout(timeout) { try await http.load(finalRequest, limit: maxBytes) }
+            (data, response) = try await withChatTimeout(timeout, sleeper: sleeper) { try await http.load(finalRequest, limit: maxBytes) }
         } catch {
             guard let chatError = ChatError(transport: error) else { throw CancellationError() }
             throw chatError
@@ -182,7 +193,7 @@ public actor ChatClient {
         guard http.statusCode == 200 else {
             throw ChatError(status: http.statusCode, body: data, retryAfter: http.value(forHTTPHeaderField: "Retry-After"))
         }
-        return try decode(data)
+        return (try decode(data), http)
     }
 }
 
@@ -190,7 +201,7 @@ public actor ChatClient {
 struct ChatRoomCache {
     private struct Entry {
         var room: ChatSiteRoom
-        var storedAt: ContinuousClock.Instant
+        var expires: ContinuousClock.Instant
     }
 
     let capacity: Int
@@ -202,9 +213,9 @@ struct ChatRoomCache {
         self.capacity = max(0, capacity)
     }
 
-    mutating func value(for site: String, now: ContinuousClock.Instant, freshness: Duration) -> ChatSiteRoom? {
+    mutating func value(for site: String, now: ContinuousClock.Instant) -> ChatSiteRoom? {
         guard let entry = entries[site] else { return nil }
-        guard now - entry.storedAt < freshness else {
+        guard now < entry.expires else {
             entries[site] = nil
             order.removeAll { $0 == site }
             return nil
@@ -213,9 +224,9 @@ struct ChatRoomCache {
         return entry.room
     }
 
-    mutating func insert(_ room: ChatSiteRoom, for site: String, now: ContinuousClock.Instant) {
+    mutating func insert(_ room: ChatSiteRoom, for site: String, expires: ContinuousClock.Instant) {
         guard capacity > 0 else { return }
-        entries[site] = Entry(room: room, storedAt: now)
+        entries[site] = Entry(room: room, expires: expires)
         touch(site)
         while order.count > capacity {
             entries[order.removeFirst()] = nil

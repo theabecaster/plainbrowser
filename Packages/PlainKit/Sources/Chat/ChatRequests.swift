@@ -4,11 +4,11 @@ import Synchronization
 
 /// The contract's read URLs under a base such as `https://chat.example/v1`.
 enum ChatEndpoint {
-    /// `GET {base}/s/{site}`, the site percent-encoded as one path segment: `/` and `@` in a
-    /// path-based site key (`github.com/owner/repo`, `youtube.com/@channel`) are escaped, never
-    /// path separators.
+    /// `GET {base}/s/{site}`. Only a site the contract's grammar allows (`ChatWire.isSite`) gets
+    /// a URL, and it is percent-encoded as one segment besides.
     static func siteRoom(_ site: String, base: URL) -> URL? {
-        url(base: base, path: ["s", site])
+        guard ChatWire.isSite(site) else { return nil }
+        return url(base: base, path: ["s", site])
     }
 
     /// `GET {base}/t/{id}?before=&limit=`.
@@ -60,7 +60,9 @@ extension ChatError {
     /// The error for an HTTP answer that isn't a success: the body's code when it has a known
     /// one, else what the status means. `Retry-After` is read for `rate_limited`.
     init(status: Int, body: Data, retryAfter: String?) {
-        let wait = retryAfter.flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }.map { Duration.seconds(max(0, $0)) }
+        // Held to a day: a larger value is not a wait anyone would honour.
+        let wait = retryAfter.flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+            .map { Duration.seconds(min(max(0, $0), 86_400)) }
         switch ChatWire.errorCode(from: body) {
         case "not_found": self = .notFound
         case "ineligible": self = .ineligible
@@ -117,66 +119,38 @@ extension ChatError {
     }
 }
 
-/// Runs `operation` against a deadline, as `SuggestionClient` does: throws `ChatError.timedOut`
-/// once `timeout` passes on `sleeper` and `CancellationError` as soon as the caller is cancelled.
-/// Either way it returns at once and cancels `operation` without waiting for it, so a loader or a
-/// ping that ignores cancellation cannot hold the caller.
+/// Runs `operation` against a deadline on `sleeper`: throws `ChatError.timedOut` once `timeout`
+/// passes, `CancellationError` when the caller is cancelled, and otherwise what `operation` gives.
+///
+/// Structured: both the operation and the deadline are child tasks, and this returns only once
+/// both have ended. So nothing is left running afterwards, which needs `operation` to end when it
+/// is cancelled; every seam it is used with (`ChatHTTPLoading`, `ChatSocket`, the handshake)
+/// promises that.
 func withChatTimeout<T: Sendable>(
     _ timeout: Duration,
     sleeper: any ChatSleeping = ChatTaskSleeper(),
     _ operation: @escaping @Sendable () async throws -> T
 ) async throws -> T {
-    let outcome = ChatOutcome<T>()
-    let work = Task {
-        do { outcome.resolve(.success(try await operation())) } catch { outcome.resolve(.failure(error)) }
-    }
-    let timer = Task {
-        // Cancelled once the work is done (or the caller gave up): nothing to report then.
-        guard (try? await sleeper.sleep(for: timeout)) != nil else { return }
-        outcome.resolve(.failure(ChatError.timedOut))
-    }
-    defer {
-        work.cancel()
-        timer.cancel()
-    }
-    return try await withTaskCancellationHandler {
-        try await withCheckedThrowingContinuation { continuation in
-            outcome.attach(continuation)
+    return try await withThrowingTaskGroup(of: ChatTimed<T>.self) { group in
+        group.addTask { .done(try await operation()) }
+        group.addTask {
+            try await sleeper.sleep(for: timeout)
+            return .timedOut
         }
-    } onCancel: {
-        outcome.resolve(.failure(CancellationError()))
+        defer { group.cancelAll() }
+        guard let first = try await group.next() else { throw CancellationError() }
+        try Task.checkCancellation()
+        switch first {
+        case .done(let value): return value
+        case .timedOut: throw ChatError.timedOut
+        }
     }
 }
 
-/// The first of several racing results, handed to one waiting continuation exactly once.
-final class ChatOutcome<T: Sendable>: Sendable {
-    private struct State {
-        var result: Result<T, any Error>?
-        var continuation: CheckedContinuation<T, any Error>?
-    }
-
-    private let state = Mutex(State())
-
-    /// Records `result` if nothing was recorded yet, and resumes the waiter if there is one.
-    func resolve(_ result: Result<T, any Error>) {
-        let waiter = state.withLock { state -> CheckedContinuation<T, any Error>? in
-            guard state.result == nil else { return nil }
-            state.result = result
-            defer { state.continuation = nil }
-            return state.continuation
-        }
-        waiter?.resume(with: result)
-    }
-
-    /// Waits for the first result; resumes at once if it is already in.
-    func attach(_ continuation: CheckedContinuation<T, any Error>) {
-        let ready = state.withLock { state -> Result<T, any Error>? in
-            if let result = state.result { return result }
-            state.continuation = continuation
-            return nil
-        }
-        if let ready { continuation.resume(with: ready) }
-    }
+/// What finished first in `withChatTimeout`.
+enum ChatTimed<T: Sendable>: Sendable {
+    case done(T)
+    case timedOut
 }
 
 extension Duration {
@@ -212,7 +186,7 @@ public struct URLSessionChatHTTP: ChatHTTPLoading {
         let (bytes, response) = try await session.bytes(for: request)
         do {
             if response.expectedContentLength > Int64(limit) { throw ChatError.badResponse }
-            return (try await ChatBody.collect(bytes, limit: limit), response)
+            return (try await ChatDownload.collect(bytes, limit: limit), response)
         } catch {
             bytes.task.cancel()
             throw error
@@ -220,7 +194,7 @@ public struct URLSessionChatHTTP: ChatHTTPLoading {
     }
 }
 
-enum ChatBody {
+enum ChatDownload {
     /// The bytes of `bytes`, throwing `ChatError.badResponse` once there are more than `limit`.
     static func collect<Bytes: AsyncSequence>(_ bytes: Bytes, limit: Int) async throws -> Data where Bytes.Element == UInt8 {
         var data = Data()
@@ -229,5 +203,33 @@ enum ChatBody {
             data.append(byte)
         }
         return data
+    }
+}
+
+/// How long a room may be kept: the response's `max-age` (contract: at most 60 s, counted from
+/// before the server's read), less any `Age` a cache in between added, never above `ceiling`.
+/// Nil when it may not be kept at all (`no-store`, `no-cache`, `private`, or no time left). A
+/// response without `Cache-Control` gets the ceiling, the contract's own value.
+enum ChatFreshness {
+    static func lifetime(of response: HTTPURLResponse, ceiling: Duration) -> Duration? {
+        var lifetime = ceiling
+        if let control = response.value(forHTTPHeaderField: "Cache-Control") {
+            for directive in control.split(separator: ",") {
+                let parts = directive.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+                switch parts.first {
+                case "no-store", "no-cache", "private":
+                    return nil
+                case "max-age":
+                    guard parts.count == 2, let seconds = Int(parts[1]), seconds >= 0 else { return nil }
+                    lifetime = min(lifetime, .seconds(min(seconds, 86_400)))
+                default:
+                    continue
+                }
+            }
+        }
+        if let age = response.value(forHTTPHeaderField: "Age").flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }), age > 0 {
+            lifetime -= .seconds(min(age, 86_400))
+        }
+        return lifetime > .zero ? lifetime : nil
     }
 }

@@ -3,75 +3,93 @@ import Foundation
 
 /// The wire contract's JSON (docs/research/site-chat-api.md) read into BrowserCore's chat values.
 ///
-/// Lenient where the contract allows it, strict where a wrong value would mislead:
-/// - unknown fields are ignored and a missing optional field is nil (the contract's rules);
-/// - a site's room is an index: a thread in it that can't be read, or of an unknown `kind` (a
-///   later `dm`, say), is left out and the rest kept. A room past the contract's caps (50 listed
-///   threads, 2,000 page hashes) is refused whole;
-/// - a page of messages is content: any message that can't be read, a `seq` out of range,
-///   repeated or out of order, more messages than asked for, or one not under `before`, makes the
-///   whole page `ChatError.badResponse`. Nothing is repaired silently, since a repaired page would
-///   hide a hole in the thread;
-/// - a message obeys the contract: a deleted one has neither body nor author (both are cleared
-///   whatever the server sent); any other has a body of 1 to 500 Unicode scalars;
-/// - an unknown thread `state` reads as `.locked`, the safest value that still shows the
-///   messages: never `.live`, which would offer posting to a thread the server may have closed,
-///   and never `.removed`, which would hide a readable thread;
-/// - an unknown room `state` reads as `.blocked`, and a blocked room is always empty, so an
-///   owner's opt-out is honoured even by an older app;
-/// - thread ids must be the contract's 10 characters of `[0-9A-Za-z]`;
-/// - a live frame of an unknown `type` is skipped; a frame of a known type that can't be read is
-///   `malformed`, which the live connection treats as a possible hole (`ChatLiveEvent.resync`).
+/// Two rules, kept apart:
+/// - **Unknown fields are ignored**, and a missing optional field is nil (the contract's rules).
+///   So are unknown enum values, each read as its safe fallback: they are a newer server's
+///   vocabulary, not corruption (an unknown thread `state` is `.locked`, an unknown room `state`
+///   is `.blocked`, an unknown live frame `type` is skipped).
+/// - **Corrupt known data is `ChatError.badResponse`**, the whole answer: a missing required field
+///   (a missing list is not an empty list), a value of the wrong type or out of range, an id that
+///   isn't the contract's, a room for another site or with a thread of another site or kind,
+///   repeated or conflicting entries, a page that is not one run of adjacent `seq`s or not the
+///   thread asked for, a body outside the contract's length, a reply not below its message. Nothing
+///   is repaired silently, since a repaired answer could hide content or show another's.
+///
+/// No wire value reaches an operation that can trap: every number is range-checked with
+/// comparisons before any arithmetic, range or `Date` is made from it.
 ///
 /// Every function here is nonisolated and synchronous; callers run them off the main thread.
 enum ChatWire {
     /// The largest `seq` accepted: the largest integer a JavaScript server holds exactly. Anything
     /// above it is not a real position in a thread.
     static let maxSeq = 9_007_199_254_740_991
+    /// Times the contract can carry: from 1970 to JavaScript's last `Date` (year 275760), in ms.
+    static let maxMilliseconds: Int64 = 8_640_000_000_000_000
 
     static func siteRoom(from data: Data, requestedSite: String) throws(ChatError) -> ChatSiteRoom {
         let wire: SiteRoomWire
         do { wire = try JSONDecoder().decode(SiteRoomWire.self, from: data) } catch { throw .badResponse }
-        let state: ChatSiteRoom.State = wire.state == "open" ? .open : .blocked
-        let site = wire.site ?? requestedSite
-        guard state == .open else { return ChatSiteRoom(site: site, state: .blocked) }
-        let threads = wire.threads ?? []
-        let entries = wire.pageHashes ?? []
-        guard threads.count <= FixedChoices.chatMaxListedThreads, entries.count <= FixedChoices.chatMaxPageHashes else {
+        guard wire.site == requestedSite else { throw .badResponse }
+        switch wire.state {
+        case "open":
+            break
+        case "blocked":
+            // "Everything else is empty": a blocked room with content is not the contract's.
+            guard wire.siteThread == nil, wire.threads.isEmpty, wire.pageHashes.isEmpty else { throw .badResponse }
+            return ChatSiteRoom(site: requestedSite, state: .blocked)
+        default:
+            // A newer state: shown as blocked, the safe fallback, whatever came with it.
+            return ChatSiteRoom(site: requestedSite, state: .blocked)
+        }
+        guard wire.threads.count <= FixedChoices.chatMaxListedThreads, wire.pageHashes.count <= FixedChoices.chatMaxPageHashes else {
             throw .badResponse
+        }
+        func member(_ summary: ThreadSummaryWire, kind: ChatThreadSummary.Kind) throws(ChatError) -> ChatThreadSummary {
+            guard let summary = summary.summary, summary.kind == kind, summary.site == requestedSite else { throw .badResponse }
+            return summary
+        }
+        let siteThread = try wire.siteThread.map { (summary) throws(ChatError) in try member(summary, kind: .site) }
+        var threads: [ChatThreadSummary] = []
+        var ids = Set<String>()
+        for summary in wire.threads {
+            let thread = try member(summary, kind: .page)
+            guard ids.insert(thread.id).inserted else { throw .badResponse }
+            threads.append(thread)
         }
         var hashes: [String: String] = [:]
-        for entry in entries.compactMap(\.value) {
-            let hash = entry.h.lowercased()
-            guard isURLHash(hash), isThreadID(entry.id), hashes[hash] == nil else { continue }
-            hashes[hash] = entry.id
+        for entry in wire.pageHashes {
+            guard isURLHash(entry.h), isThreadID(entry.id) else { throw .badResponse }
+            if let known = hashes[entry.h] {
+                guard known == entry.id else { throw .badResponse }
+                continue
+            }
+            hashes[entry.h] = entry.id
         }
-        return ChatSiteRoom(
-            site: site,
-            state: .open,
-            siteThread: wire.siteThread?.value.flatMap(\.summary),
-            threads: threads.compactMap { $0.value?.summary },
-            pageHashes: hashes
-        )
+        return ChatSiteRoom(site: requestedSite, state: .open, siteThread: siteThread, threads: threads, pageHashes: hashes)
     }
 
-    /// A page asked for with `before` and `limit`; checked against both.
-    static func threadPage(from data: Data, before: Int? = nil, limit: Int = FixedChoices.chatPageSize) throws(ChatError) -> ChatThreadPage {
+    /// A page of thread `id` asked for with `before` and `limit`; checked against all three.
+    static func threadPage(
+        from data: Data, id: String, before: Int? = nil, limit: Int = FixedChoices.chatPageSize
+    ) throws(ChatError) -> ChatThreadPage {
         let wire: ThreadPageWire
         do { wire = try JSONDecoder().decode(ThreadPageWire.self, from: data) } catch { throw .badResponse }
-        guard let thread = wire.thread.thread, wire.messages.count <= min(limit, FixedChoices.chatPageSize) else {
-            throw .badResponse
-        }
+        guard let thread = wire.thread.thread, thread.id == id,
+              wire.messages.count <= min(limit, FixedChoices.chatPageSize), wire.here >= 0
+        else { throw .badResponse }
         var messages: [ChatMessage] = []
         messages.reserveCapacity(wire.messages.count)
         for element in wire.messages {
-            guard let message = element.message, messages.last.map({ $0.seq < message.seq }) ?? true else {
-                throw .badResponse
-            }
+            guard let message = element.message else { throw .badResponse }
+            // One run: each seq one above the last (both are at most `maxSeq`, so no overflow).
+            if let last = messages.last, message.seq != last.seq + 1 { throw .badResponse }
             if let before, message.seq >= before { throw .badResponse }
             messages.append(message)
         }
-        return ChatThreadPage(thread: thread, messages: messages, hasMore: wire.hasMore, here: max(0, wire.here ?? 0))
+        // With no holes in a thread, older messages exist exactly when the first isn't seq 1.
+        let hasOlder = messages.first.map { $0.seq > 1 } ?? false
+        guard wire.hasMore == hasOlder || (messages.isEmpty && before != nil) else { throw .badResponse }
+        return ChatThreadPage(thread: thread, messages: messages, hasMore: wire.hasMore, here: wire.here)
     }
 
     /// What one live frame says.
@@ -96,8 +114,8 @@ enum ChatWire {
             guard let seq = frame.seq, isSeq(seq), let hidden = frame.hidden else { return .malformed }
             return .event(.hidden(seq: seq, isHidden: hidden))
         case "here":
-            guard let count = frame.count else { return .malformed }
-            return .event(.here(count: max(0, count)))
+            guard let count = frame.count, count >= 0 else { return .malformed }
+            return .event(.here(count: count))
         case "state":
             guard let state = frame.state else { return .malformed }
             return .event(.state(threadState(state)))
@@ -117,6 +135,9 @@ enum ChatWire {
         (try? JSONDecoder().decode(ErrorWire.self, from: data))?.error.code
     }
 
+    /// An unknown state is a newer server's: `.locked`, the safest value that still shows the
+    /// messages (never `.live`, which would offer posting to a thread the server may have closed,
+    /// never `.removed`, which would hide a readable thread).
     static func threadState(_ raw: String) -> ChatThread.State {
         switch raw {
         case "live": .live
@@ -126,33 +147,68 @@ enum ChatWire {
     }
 
     static func isSeq(_ seq: Int) -> Bool {
-        (1...maxSeq).contains(seq)
+        seq >= 1 && seq <= maxSeq
+    }
+
+    static func isTime(_ milliseconds: Int64) -> Bool {
+        milliseconds >= 0 && milliseconds <= maxMilliseconds
+    }
+
+    static func isCount(_ count: Int) -> Bool {
+        count >= 0
     }
 
     /// The contract's thread id: exactly 10 characters of `[0-9A-Za-z]`.
     static func isThreadID(_ id: String) -> Bool {
         id.utf8.count == 10 && id.utf8.allSatisfy { byte in
-            (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte)
-                || (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(byte)
-                || (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(byte)
+            (byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9"))
+                || (byte >= UInt8(ascii: "a") && byte <= UInt8(ascii: "z"))
+                || (byte >= UInt8(ascii: "A") && byte <= UInt8(ascii: "Z"))
         }
     }
 
     /// A lowercase hex SHA-256: 64 characters of `[0-9a-f]`.
     static func isURLHash(_ hash: String) -> Bool {
         hash.utf8.count == 64 && hash.utf8.allSatisfy { byte in
-            (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte) || (UInt8(ascii: "a")...UInt8(ascii: "f")).contains(byte)
+            (byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9")) || (byte >= UInt8(ascii: "a") && byte <= UInt8(ascii: "f"))
         }
+    }
+
+    /// The contract's site key: `^[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63}){1,10}$`, at most 253
+    /// characters. A registrable domain only: no path, port, scheme, upper case or other character
+    /// can pass, so nothing but the site ever leaves the device.
+    static func isSite(_ site: String) -> Bool {
+        let bytes = Array(site.utf8)
+        guard bytes.count <= 253 else { return false }
+        var labels = 0
+        var labelLength = 0
+        for byte in bytes {
+            if byte == UInt8(ascii: ".") {
+                guard labelLength >= 1 else { return false }
+                labels += 1
+                labelLength = 0
+                continue
+            }
+            let allowed = (byte >= UInt8(ascii: "a") && byte <= UInt8(ascii: "z"))
+                || (byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9")) || byte == UInt8(ascii: "-")
+            guard allowed, labelLength < 63 else { return false }
+            labelLength += 1
+        }
+        guard labelLength >= 1 else { return false }
+        labels += 1
+        return labels >= 2 && labels <= 11
     }
 
     /// Whether `message` is one the contract allows. The scripted stand-in is held to this too.
     static func isValid(_ message: ChatMessage) -> Bool {
         guard isSeq(message.seq) else { return false }
+        if let reply = message.replyTo, !(reply >= 1 && reply < message.seq) { return false }
         if message.isDeleted { return message.body == nil && message.author == nil }
         guard let body = message.body else { return false }
-        return (1...FixedChoices.chatMaxBodyScalars).contains(body.unicodeScalars.count)
+        return ChatText.isAllowedBody(body)
     }
 
+    /// Only for checked values (`isTime`).
     static func date(_ milliseconds: Int64) -> Date {
         Date(timeIntervalSince1970: TimeInterval(milliseconds) / 1_000)
     }
@@ -160,8 +216,8 @@ enum ChatWire {
 
 // MARK: Wire shapes
 
-/// Decodes `T`, or holds nil when this one value doesn't decode, so one bad element never sinks
-/// the list it is in.
+/// Decodes `T`, or holds nil when this one value doesn't decode, so a frame's fields can be read
+/// one by one and the frame's type decide which must be there.
 private struct Lenient<T: Decodable>: Decodable {
     let value: T?
 
@@ -180,6 +236,7 @@ private struct ThreadSummaryWire: Decodable {
     let messageCount: Int
     let posterCount: Int
 
+    /// Nil when a value is corrupt, or of a kind this app doesn't know.
     var summary: ChatThreadSummary? {
         let kind: ChatThreadSummary.Kind
         switch self.kind {
@@ -187,11 +244,11 @@ private struct ThreadSummaryWire: Decodable {
         case "page": kind = .page
         default: return nil
         }
-        guard ChatWire.isThreadID(id) else { return nil }
+        guard ChatWire.isThreadID(id), ChatWire.isTime(lastMessageAt), ChatWire.isCount(messageCount), ChatWire.isCount(posterCount)
+        else { return nil }
         return ChatThreadSummary(
             id: id, kind: kind, site: site, title: title, displayURL: displayUrl,
-            lastMessageAt: ChatWire.date(lastMessageAt), messageCount: max(0, messageCount),
-            posterCount: max(0, posterCount)
+            lastMessageAt: ChatWire.date(lastMessageAt), messageCount: messageCount, posterCount: posterCount
         )
     }
 }
@@ -214,7 +271,7 @@ private struct ThreadWire: Decodable {
             id: id, kind: kind, site: site, title: title, displayUrl: displayUrl, lastMessageAt: lastMessageAt,
             messageCount: messageCount, posterCount: posterCount
         ).summary
-        guard let summary else { return nil }
+        guard let summary, ChatWire.isTime(createdAt) else { return nil }
         return ChatThread(
             summary: summary, state: ChatWire.threadState(state), isListed: listed, createdAt: ChatWire.date(createdAt)
         )
@@ -228,23 +285,22 @@ private struct AuthorWire: Decodable {
 
 private struct MessageWire: Decodable {
     let seq: Int
-    /// A present but unreadable author reads as a deleted account, not a lost message.
-    let author: Lenient<AuthorWire>?
+    let author: AuthorWire?
     let body: String?
     let createdAt: Int64
     let replyTo: Int?
     let deleted: Bool
     let hidden: Bool
 
-    /// The message, or nil when it breaks the contract (`ChatWire.isValid`). A deleted message
-    /// keeps neither its body nor its author, whatever was sent.
+    /// The message, or nil when it breaks the contract. `seq` and the time are checked before
+    /// anything is built from them. A deleted message keeps neither its body nor its author,
+    /// whatever was sent.
     var message: ChatMessage? {
-        let author = deleted ? nil : self.author?.value.map { ChatAuthor(id: $0.id, handle: $0.handle) }
+        guard ChatWire.isSeq(seq), ChatWire.isTime(createdAt) else { return nil }
+        let author = deleted ? nil : author.map { ChatAuthor(id: $0.id, handle: $0.handle) }
         let message = ChatMessage(
             seq: seq, author: author, body: deleted ? nil : body, createdAt: ChatWire.date(createdAt),
-            // A reply names an earlier top-level message; any other value is a broken link, shown as
-            // a top-level message (the text itself is intact).
-            replyTo: replyTo.flatMap { (1..<seq).contains($0) ? $0 : nil }, isDeleted: deleted, isHidden: hidden
+            replyTo: replyTo, isDeleted: deleted, isHidden: hidden
         )
         return ChatWire.isValid(message) ? message : nil
     }
@@ -256,15 +312,16 @@ private struct PageHashWire: Decodable {
 }
 
 private struct SiteRoomWire: Decodable {
-    let site: String?
+    let site: String
     let state: String
-    let siteThread: Lenient<ThreadSummaryWire>?
-    let threads: [Lenient<ThreadSummaryWire>]?
-    let pageHashes: [Lenient<PageHashWire>]?
+    /// Optional by the contract: missing equals null.
+    let siteThread: ThreadSummaryWire?
+    let threads: [ThreadSummaryWire]
+    let pageHashes: [PageHashWire]
 }
 
-/// A page's messages, each read leniently so a bad one is seen (nil) rather than failing the
-/// decoder; `threadPage` then refuses the page.
+/// A page's messages, each read so that a bad one is seen (nil) rather than failing the decoder;
+/// `threadPage` then refuses the page.
 private struct PageMessageWire: Decodable {
     let message: ChatMessage?
 
@@ -277,9 +334,7 @@ private struct ThreadPageWire: Decodable {
     let thread: ThreadWire
     let messages: [PageMessageWire]
     let hasMore: Bool
-    /// Missing reads as 0: the contract sends 0 until the count ships, and an older server may
-    /// leave it out.
-    let here: Int?
+    let here: Int
 }
 
 private struct LiveFrameWire: Decodable {
@@ -294,8 +349,8 @@ private struct LiveFrameWire: Decodable {
         case type, message, seq, hidden, count, state
     }
 
-    /// Only `type` is required; each other field is read leniently, since which ones a frame
-    /// carries depends on its type.
+    /// Only `type` is required; each other field is read on its own, since which ones a frame
+    /// carries depends on its type (`frame(from:)` then requires them).
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         type = try container.decode(String.self, forKey: .type)

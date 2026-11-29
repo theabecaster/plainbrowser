@@ -2,6 +2,7 @@
 import BrowserCore
 import CryptoKit
 import Foundation
+import Synchronization
 
 /// A stand-in chat server for tests, simulator UI tests (`-PlainTestChat`) and previews: fixed
 /// sites and threads in memory, no network. Every answer is the same on every run except the
@@ -50,6 +51,9 @@ public struct ScriptedChat: ChatService {
     private let liveDelay: Duration
     private let sleeper: any ChatSleeping
     private let now: Date
+    /// The scripted server's state, shared by reads and live connections: a message posted live
+    /// is in the next page read, and is posted once per thread for the stand-in's life.
+    private let server: ScriptedServer
 
     /// `latency` before each read answers, so a loading state shows for a moment.
     public init(
@@ -60,6 +64,7 @@ public struct ScriptedChat: ChatService {
         self.liveDelay = liveDelay
         self.sleeper = sleeper
         self.now = now
+        server = ScriptedServer(Self.script(now: now))
     }
 
     /// `urlHash` of a page (contract: SHA-256 of `site + "\n" + pathKey`, lowercase hex).
@@ -68,11 +73,11 @@ public struct ScriptedChat: ChatService {
     }
 
     public func siteRoom(site: String, isPrivate: Bool) async throws -> ChatSiteRoom {
-        guard ChatClient.allowsChat(isPrivate: isPrivate) else { throw ChatError.ineligible }
+        guard ChatClient.allowsChat(isPrivate: isPrivate), ChatWire.isSite(site) else { throw ChatError.ineligible }
         try await sleeper.sleep(for: latency)
+        let threads = server.threads
         switch site {
         case Site.example:
-            let threads = data.threads
             return ChatSiteRoom(
                 site: site, state: .open,
                 siteThread: threads[Thread.site]?.summary,
@@ -84,7 +89,7 @@ public struct ScriptedChat: ChatService {
                 ]
             )
         case Site.long:
-            return ChatSiteRoom(site: site, state: .open, siteThread: data.threads[Thread.long]?.summary)
+            return ChatSiteRoom(site: site, state: .open, siteThread: threads[Thread.long]?.summary)
         case Site.blocked:
             return ChatSiteRoom(site: site, state: .blocked)
         case Site.broken:
@@ -98,7 +103,7 @@ public struct ScriptedChat: ChatService {
         guard ChatClient.allowsChat(isPrivate: isPrivate) else { throw ChatError.ineligible }
         try await sleeper.sleep(for: latency)
         if id == Thread.removed { throw ChatError.removed }
-        guard let thread = data.threads[id], let all = data.messages[id] else { throw ChatError.notFound }
+        guard let (thread, all) = server.thread(id) else { throw ChatError.notFound }
         let limit = min(max(1, limit), FixedChoices.chatPageSize)
         let below = before.map { before in all.filter { $0.seq < before } } ?? all
         let page = Array(below.suffix(limit))
@@ -106,46 +111,52 @@ public struct ScriptedChat: ChatService {
     }
 
     /// Follows the consumption contract (`ChatService`) as the server does: `.connected`, the
-    /// people here, then for a live thread one new message `liveDelay` later; nothing is replayed.
-    /// Locked threads get no new message. Messages go through the same gap check as the real
-    /// connection.
-    public func subscribe(thread id: String, isPrivate: Bool) -> ChatSubscription {
-        guard ChatClient.allowsChat(isPrivate: isPrivate) else { return .failed(.ineligible) }
-        if id == Thread.removed { return .failed(.removed) }
-        guard let thread = data.threads[id], let messages = data.messages[id] else { return .failed(.notFound) }
+    /// people here, then, for a live thread not posted to yet, one new message `liveDelay` later,
+    /// added to the history reads return; nothing is replayed. Locked threads get no new message.
+    /// Messages go through the same gap check as the real connection.
+    public func withSubscription<R>(
+        thread id: String, isPrivate: Bool, isolation: isolated (any Actor)?, _ body: (ChatSubscription) async throws -> R
+    ) async throws -> R {
+        guard ChatClient.allowsChat(isPrivate: isPrivate) else {
+            return try await withFailedSubscription(.ineligible, isolation: isolation, body)
+        }
+        if id == Thread.removed { return try await withFailedSubscription(.removed, isolation: isolation, body) }
+        guard let (thread, _) = server.thread(id) else {
+            return try await withFailedSubscription(.notFound, isolation: isolation, body)
+        }
         let feed = LiveFeed(buffer: LiveBuffer(capacity: FixedChoices.chatLiveBufferSize), cursor: LiveCursor())
         let sleeper = sleeper
         let liveDelay = liveDelay
         let now = now
-        let task = Task {
+        let server = server
+        return try await withLiveSubscription(feed: feed, producer: {
             feed.cursor.reloadDue()
             feed.deliver(.connected)
             feed.deliver(.here(count: 2))
             do {
-                if thread.state == .live {
+                if thread.state == .live, server.claimLivePost(id) {
                     try await sleeper.sleep(for: liveDelay)
-                    let next = (messages.last?.seq ?? 0) + 1
                     let author = ChatAuthor(id: "u-maya", handle: "maya")
-                    let message = ChatMessage(seq: next, author: author, body: Self.liveMessageBody, createdAt: now)
-                    if feed.cursor.accept(next) == .gap { feed.deliver(.resync) }
+                    let message = server.post(to: id) { seq in
+                        ChatMessage(seq: seq, author: author, body: Self.liveMessageBody, createdAt: now)
+                    }
+                    if feed.cursor.accept(message.seq) == .gap { feed.deliver(.resync) }
                     feed.deliver(.message(message))
                     feed.deliver(.here(count: 3))
                 }
-                // Open until the consumer stops, as a quiet room is.
+                // Open until the scope ends, as a quiet room is.
                 while true { try await sleeper.sleep(for: .seconds(3_600)) }
             } catch {
                 feed.buffer.finish()
             }
-        }
-        feed.buffer.onCancelledReader { task.cancel() }
-        return ChatSubscription(events: feed.buffer.stream, caughtUp: { feed.caughtUp(through: $0) }, task: task)
+        }, isolation: isolation, body)
     }
 
     public func dropCache() async {}
 
     // MARK: The script
 
-    private var data: (threads: [String: ChatThread], messages: [String: [ChatMessage]]) {
+    private static func script(now: Date) -> (threads: [String: ChatThread], messages: [String: [ChatMessage]]) {
         let site = Site.example
         let maya = ChatAuthor(id: "u-maya", handle: "maya")
         let sam = ChatAuthor(id: "u-sam", handle: "sam_k")
@@ -215,6 +226,49 @@ public struct ScriptedChat: ChatService {
                 Thread.locked: lockedMessages, Thread.long: longMessages,
             ]
         )
+    }
+}
+
+/// The scripted server's threads and messages, changed by live posts.
+private final class ScriptedServer: Sendable {
+    private struct State {
+        var threads: [String: ChatThread]
+        var messages: [String: [ChatMessage]]
+        var posted: Set<String> = []
+    }
+
+    private let state: Mutex<State>
+
+    init(_ script: (threads: [String: ChatThread], messages: [String: [ChatMessage]])) {
+        state = Mutex(State(threads: script.threads, messages: script.messages))
+    }
+
+    var threads: [String: ChatThread] { state.withLock(\.threads) }
+
+    func thread(_ id: String) -> (ChatThread, [ChatMessage])? {
+        state.withLock { state in
+            guard let thread = state.threads[id], let messages = state.messages[id] else { return nil }
+            return (thread, messages)
+        }
+    }
+
+    /// True once per thread: the first live connection to it posts.
+    func claimLivePost(_ id: String) -> Bool {
+        state.withLock { $0.posted.insert(id).inserted }
+    }
+
+    /// Adds the message `make` builds for the next seq, and keeps the thread's summary in step.
+    func post(to id: String, _ make: (Int) -> ChatMessage) -> ChatMessage {
+        state.withLock { state in
+            let message = make((state.messages[id]?.last?.seq ?? 0) + 1)
+            state.messages[id, default: []].append(message)
+            if var thread = state.threads[id] {
+                thread.summary.messageCount += 1
+                thread.summary.lastMessageAt = message.createdAt
+                state.threads[id] = thread
+            }
+            return message
+        }
     }
 }
 #endif

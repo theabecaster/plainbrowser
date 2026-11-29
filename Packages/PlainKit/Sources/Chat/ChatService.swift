@@ -11,32 +11,42 @@ import Foundation
 /// never meant to call this; if one does, the call fails with `ChatError.ineligible` and nothing
 /// reaches the server.
 ///
-/// **Consuming an open thread (subscribe, then fetch).** This is the one way to show a thread:
+/// **Showing an open thread** (the contract's "load first, live beside it; subscribe, then
+/// fetch"). This is the one way to do it:
 ///
-/// 1. `subscribe(thread:)` first, and read `events` from one task.
-/// 2. On `.connected` (first time and after every reconnect) and on `.resync`, load the newest page
-///    with `thread(id:)` and merge it by `seq`: a message the page has replaces the one on screen.
-///    That repairs whatever happened while the screen wasn't connected, deletions and hidden
-///    changes included. The server replays nothing.
-/// 3. Then call `caughtUp(through:)` with the page's newest `seq` (0 for an empty thread).
-/// 4. Apply every other event as it comes, over whatever the screen has, the page included: a
-///    `.message` for a `seq` already on screen replaces it; `.deleted` and `.hidden` change the
-///    message with that `seq`, and are ignored when it isn't on screen.
-/// 5. `.reconnecting` means live updates are paused: keep showing the thread, with a quiet note,
-///    until the next `.connected`.
-/// 6. The stream ends after `.state(.removed)`, or throws: `.rateLimited` means the server is full
-///    (show the thread without live updates), the others that the thread can't be followed.
-/// 7. `cancel()` the subscription when the sheet is dismissed, when the thread leaves the screen
-///    and when the app goes to the background; subscribe again on return. Dropping it cancels it
-///    too, but breaking out of the loop alone does not.
+/// 1. Load the newest page with `thread(id:)` and show it. The thread is readable from here on,
+///    whatever happens to the live connection.
+/// 2. Beside it, call `withSubscription(thread:)` and read `events` inside the closure, from one
+///    task. Older pages load with `thread(id:before:)` as the user scrolls, and are kept.
+/// 3. On every `.connected` (the first one too) and on `.resync`: load the newest page again and
+///    **replace** everything retained with it, dropping older pages (they load again on scroll).
+///    That repairs whatever was missed while not connected, deletions and hidden changes to old
+///    messages included; the server replays nothing. Then call `caughtUp(through:)` with the
+///    page's newest `seq` (0 for an empty thread), and go on reading: the live events that
+///    arrived during the load are waiting and apply on top.
+/// 4. Apply every other event over what is retained: a `.message` for a `seq` already there
+///    replaces it, a new one is added; `.deleted` and `.hidden` change the message with that `seq`,
+///    and are ignored when it isn't retained.
+/// 5. `.reconnecting`: live updates are paused. Keep the thread as it is, with a quiet note, until
+///    the next `.connected`.
+/// 6. The stream ends after `.state(.removed)`: show the thread as removed. When it throws,
+///    `.rateLimited` (the server is full) or another `ChatError`, the thread stays readable from
+///    step 1 with live updates unavailable; nothing retries by itself.
+/// 7. Return from the closure, or cancel its task, when the sheet is dismissed, when the thread
+///    leaves the screen and when the app goes to the background; open a new scope on return. The
+///    call returns only after the socket, its pings and any waits have stopped, and nothing is
+///    delivered after it.
 public protocol ChatService: Sendable {
     /// The room for `site` (a site key). May come from memory.
     func siteRoom(site: String, isPrivate: Bool) async throws -> ChatSiteRoom
     /// A page of thread `id`'s messages, ascending: the newest `limit` without `before`, else the
     /// `limit` just under `before`.
     func thread(id: String, before: Int?, limit: Int, isPrivate: Bool) async throws -> ChatThreadPage
-    /// Starts following thread `id` live. See the consumption contract above.
-    func subscribe(thread id: String, isPrivate: Bool) -> ChatSubscription
+    /// Follows thread `id` live for as long as `body` runs; see the recipe above. Rethrows what
+    /// `body` throws; `body` runs on the caller's actor.
+    func withSubscription<R>(
+        thread id: String, isPrivate: Bool, isolation: isolated (any Actor)?, _ body: (ChatSubscription) async throws -> R
+    ) async throws -> R
     /// Forgets what is kept in memory. Call on a memory warning and on Clear History and Data.
     func dropCache() async
 }
@@ -50,8 +60,11 @@ extension ChatService {
         try await thread(id: id, before: before, limit: FixedChoices.chatPageSize, isPrivate: false)
     }
 
-    public func subscribe(thread id: String) -> ChatSubscription {
-        subscribe(thread: id, isPrivate: false)
+    public func withSubscription<R>(
+        thread id: String, isPrivate: Bool = false, isolation: isolated (any Actor)? = #isolation,
+        _ body: (ChatSubscription) async throws -> R
+    ) async throws -> R {
+        try await withSubscription(thread: id, isPrivate: isPrivate, isolation: isolation, body)
     }
 }
 
@@ -92,9 +105,11 @@ public struct LiveChatService: ChatService {
         return try await client.thread(id: id, before: before, limit: limit, isPrivate: isPrivate)
     }
 
-    public func subscribe(thread id: String, isPrivate: Bool) -> ChatSubscription {
-        guard allowsNetwork else { return .failed(.offline) }
-        return live.subscribe(thread: id, isPrivate: isPrivate)
+    public func withSubscription<R>(
+        thread id: String, isPrivate: Bool, isolation: isolated (any Actor)?, _ body: (ChatSubscription) async throws -> R
+    ) async throws -> R {
+        guard allowsNetwork else { return try await withFailedSubscription(.offline, isolation: isolation, body) }
+        return try await live.withSubscription(thread: id, isPrivate: isPrivate, isolation: isolation, body)
     }
 
     public func dropCache() async {

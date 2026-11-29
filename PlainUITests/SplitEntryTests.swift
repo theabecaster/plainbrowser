@@ -210,8 +210,11 @@ final class SplitEntryTests: XCTestCase {
         let app = try launch()
         openSplit(app)
         entryMenu(app, pick: "splitEntry.swap")
-        let c = heading(app, "C"), b = heading(app, "B")
-        wait("B is on the left now", timeout: 20) { c.exists && b.exists && b.frame.maxX <= c.frame.minX }
+        // The pages' own web views, not their headings: equal panes trade places without a resize,
+        // and WebKit keeps a moved page's text where it was for accessibility (seen on the iPad).
+        let c = app.webViews.containing(.staticText, identifier: "Page C").firstMatch
+        let b = app.webViews.containing(.staticText, identifier: "Page B").firstMatch
+        wait("B is on the left now", timeout: 20) { c.exists && b.exists && b.frame.maxX <= c.frame.minX + 1 }
         let entry = stripSplits(app).firstMatch
         wait("the entry reads B then C") { entry.label == "Split, Plain Test B and Plain Test C" }
         XCTAssertEqual(entry.value as? String, "Selected, Plain Test B focused", "the focus follows its page")

@@ -18,11 +18,27 @@ class Clock {
 class FakeCache {
   entries = new Map<string, { text: string; headers: Headers }>();
   putDelay = 0;
+  /** Seconds the hit's body takes to stream out. */
+  bodyDelay = 0;
   puts = 0;
   constructor(private clock: Clock) {}
   async match(key: string): Promise<Response | undefined> {
     const e = this.entries.get(key);
-    return e ? new Response(e.text, { headers: e.headers }) : undefined;
+    if (!e) return undefined;
+    const clock = this.clock;
+    const delay = this.bodyDelay;
+    // highWaterMark 0: nothing is pulled (and no time passes) until the body is read.
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          clock.advance(delay);
+          controller.enqueue(new TextEncoder().encode(e.text));
+          controller.close();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    return new Response(body, { headers: e.headers });
   }
   async put(key: string, response: Response): Promise<void> {
     this.clock.advance(this.putDelay);
@@ -48,7 +64,7 @@ function setup() {
   let readDelay = 0;
   const read = async () => {
     reads += 1;
-    const snapshot = { state }; // the snapshot is what D1 held when the read began
+    const snapshot = { snapshot: reads, state }; // what D1 held when this read began
     clock.advance(readDelay);
     return snapshot;
   };
@@ -118,43 +134,81 @@ describe("cachedSite", () => {
     expect(servedUntil - blockedAt).toBeLessThanOrEqual(60_000);
     expect(Number(t.cache.entries.get(KEY)?.headers.get(EXPIRES))).toBe(start + 60_000);
     t.clock.t = start + 60_000;
-    expect(await (await t.get()).json()).toEqual({ state: "blocked" });
+    expect(await (await t.get()).json()).toEqual({ snapshot: 1, state: "blocked" });
   });
 
   it("hits count down in whole seconds, rounded down, and an expired copy is read again", async () => {
     const t = setup();
-    await t.get();
+    expect(await (await t.get()).json()).toEqual({ snapshot: 1, state: "open" });
     t.clock.advance(30.5);
-    expect(maxAge(await t.get())).toBe(29);
+    const hit = await t.get();
+    expect(maxAge(hit)).toBe(29);
+    expect(await hit.json()).toEqual({ snapshot: 1, state: "open" });
     t.clock.advance(28.6); // 59.1 s in: 0.9 s left, which rounds to nothing
     t.setState("blocked");
     const fresh = await t.get();
-    expect(await fresh.json()).toEqual({ state: "blocked" });
+    expect(await fresh.json()).toEqual({ snapshot: 2, state: "blocked" });
     expect(maxAge(fresh)).toBe(60);
-    expect(t.reads()).toBe(2);
   });
 
-  it("never serves or stores a snapshot that outlived its minute", async () => {
+  it("freshness is counted after the cached body is read: a slow body means a fresh read", async () => {
+    const t = setup();
+    await t.get(); // snapshot 1, expires at 60 s
+    t.clock.advance(59);
+    t.cache.bodyDelay = 2; // the copy is matched at 59 s but finishes streaming at 61 s
+    t.setState("blocked");
+    const response = await t.get();
+    expect(await response.json()).toEqual({ snapshot: 2, state: "blocked" });
+    expect(maxAge(response)).toBe(60);
+  });
+
+  it("a slow body that still ends inside the minute is served with what is left after it", async () => {
+    const t = setup();
+    await t.get();
+    t.clock.advance(40);
+    t.cache.bodyDelay = 5;
+    const response = await t.get();
+    expect(await response.json()).toEqual({ snapshot: 1, state: "open" });
+    expect(maxAge(response)).toBe(15);
+  });
+
+  it("when every read outlives its minute, the answer is 500 internal, never a stale snapshot", async () => {
     const t = setup();
     t.setReadDelay(61);
     const response = await t.get();
-    // Both reads took over a minute: answered once, uncached, and nothing was stored.
+    expect(response.status).toBe(500);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await response.json()).toEqual({ error: { code: "internal" } });
     expect(t.cache.puts).toBe(0);
     expect(t.reads()).toBe(2);
   });
 
-  it("a slow read that is retried quickly is served from the second read", async () => {
+  it("a slow first read that is retried quickly is served from the second read", async () => {
     const t = setup();
-    let first = true;
+    let n = 0;
     const read = async () => {
-      t.clock.advance(first ? 61 : 1);
-      first = false;
-      return { n: t.reads() };
+      n += 1;
+      t.clock.advance(n === 1 ? 61 : 1);
+      return { snapshot: n };
     };
     const response = await cachedSite(KEY, t.cache.asCache(), t.clock, read);
+    expect(await response.json()).toEqual({ snapshot: 2 });
     expect(maxAge(response)).toBe(59);
     expect(t.cache.puts).toBe(1);
+  });
+
+  it("a cache write that outlives the minute: read again, then served from the second read", async () => {
+    const t = setup();
+    t.cache.putDelay = 61;
+    let n = 0;
+    const read = async () => {
+      n += 1;
+      if (n === 2) t.cache.putDelay = 0;
+      return { snapshot: n };
+    };
+    const response = await cachedSite(KEY, t.cache.asCache(), t.clock, read);
+    expect(await response.json()).toEqual({ snapshot: 2 });
+    expect(maxAge(response)).toBe(60);
   });
 
   it("concurrent fills: each answer and copy stays within its own read's minute", async () => {
@@ -162,10 +216,15 @@ describe("cachedSite", () => {
     const start = t.clock.now();
     t.setReadDelay(5);
     const [a, b] = await Promise.all([t.get(), t.get()]);
-    // The fake clock is shared, so the second read started 5 s later and ended 10 s in.
+    // The clock is shared: the first read ran 0-5 s, the second 5-10 s.
+    const bodies = [await a.json(), await b.json()] as { snapshot: number }[];
+    expect(bodies.map((x) => x.snapshot).sort()).toEqual([1, 2]);
     for (const r of [a, b]) expect(maxAge(r)).toBeLessThanOrEqual(55);
-    const expires = Number(t.cache.entries.get(KEY)?.headers.get(EXPIRES));
-    expect(expires).toBeLessThanOrEqual(start + 65_000);
+    const stored = t.cache.entries.get(KEY);
+    const storedSnapshot = (JSON.parse(stored?.text ?? "{}") as { snapshot: number }).snapshot;
+    const expires = Number(stored?.headers.get(EXPIRES));
+    // Whichever fill wrote last, its copy ends within the minute of its own read.
+    expect(expires).toBe(start + (storedSnapshot === 1 ? 60_000 : 65_000));
     expect(t.reads()).toBe(2);
   });
 });

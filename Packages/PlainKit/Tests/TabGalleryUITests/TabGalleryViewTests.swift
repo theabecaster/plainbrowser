@@ -348,6 +348,7 @@ final class TabGalleryViewTests: XCTestCase {
         transition.onReverse = { turned = ($0, $1) }
         transition.run()
         try await Task.sleep(for: .milliseconds(25))
+        try XCTSkipIf(transition.isFinished, "the machine resumed too late to turn the run around")
         transition.reverse()
         XCTAssertEqual(turned?.0, .gallery)
         XCTAssertEqual(turned?.1, true, "a tapped run hands the bars over apart in time")

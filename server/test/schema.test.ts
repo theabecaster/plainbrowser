@@ -1,8 +1,8 @@
 // The migration's constraints and the site queries' plans (migrations/0001_init.sql).
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { SITE_SQL } from "../src/store";
-import { threadId, uniqueSite } from "./fixtures";
+import { HISTORY_SQL, SITE_SQL } from "../src/store";
+import { addMessages, addThread, blockSite, threadId, uniqueSite } from "./fixtures";
 
 interface Shape {
   kind: string;
@@ -89,19 +89,19 @@ describe("GET /v1/s/{site}: query plans", () => {
   }
 
   it("the site thread comes from its partial index", async () => {
-    const detail = await plan(SITE_SQL.siteThread, "example.com", "example.com");
+    const detail = await plan(SITE_SQL.siteThread, "example.com");
     expect(detail).toMatch(/SEARCH t USING INDEX threads_site_thread \(site=\?\)/);
     expect(detail).not.toMatch(/SCAN t/);
   });
 
   it("listed threads come from their partial index, already in order", async () => {
-    const detail = await plan(SITE_SQL.listed, "example.com", "example.com", 50);
+    const detail = await plan(SITE_SQL.listed, "example.com", 50);
     expect(detail).toMatch(/SEARCH t USING INDEX threads_site_listed \(site=\?\)/);
     expect(detail).not.toMatch(/TEMP B-TREE/);
   });
 
   it("page hashes come from a covering partial index, already in order", async () => {
-    const detail = await plan(SITE_SQL.hashes, "example.com", "example.com", 2000);
+    const detail = await plan(SITE_SQL.hashes, "example.com", 2000);
     expect(detail).toMatch(/SEARCH t USING COVERING INDEX threads_site_hashes \(site=\?\)/);
     expect(detail).not.toMatch(/TEMP B-TREE/);
   });
@@ -110,9 +110,9 @@ describe("GET /v1/s/{site}: query plans", () => {
     // SQLite runs the uncorrelated key subquery once (never "CORRELATED"); for a blocked site it
     // yields NULL, and the index search for NULL reads no thread.
     for (const [sql, ...binds] of [
-      [SITE_SQL.siteThread, "example.com", "example.com"],
-      [SITE_SQL.listed, "example.com", "example.com", 50],
-      [SITE_SQL.hashes, "example.com", "example.com", 2000],
+      [SITE_SQL.siteThread, "example.com"],
+      [SITE_SQL.listed, "example.com", 50],
+      [SITE_SQL.hashes, "example.com", 2000],
     ] as const) {
       const detail = await plan(sql, ...binds);
       expect(detail).not.toMatch(/CORRELATED/);
@@ -126,8 +126,50 @@ describe("GET /v1/s/{site}: query plans", () => {
     )
       .bind(site)
       .run();
-    const result = await env.DB.prepare(SITE_SQL.hashes).bind(site, site, 2000).all();
+    const result = await env.DB.prepare(SITE_SQL.hashes).bind(site, 2000).all();
     expect(result.results).toEqual([]);
     expect(result.meta.rows_read).toBeLessThan(5);
+  });
+});
+
+describe("GET /v1/t/{id}: a denied thread reads no message", () => {
+  async function rowsRead(id: string): Promise<{ rows: number; read: number }> {
+    const result = await env.DB.prepare(HISTORY_SQL).bind(id, Number.MAX_SAFE_INTEGER, 51).all();
+    return { rows: result.results.length, read: result.meta.rows_read };
+  }
+
+  it("a readable thread reads its page", async () => {
+    const id = await addThread({ site: uniqueSite() });
+    await addMessages(id, Array.from({ length: 60 }, () => ({})));
+    const { rows, read } = await rowsRead(id);
+    expect(rows).toBe(51);
+    expect(read).toBeGreaterThanOrEqual(51);
+  });
+
+  it.each([
+    ["removed", async () => addThread({ site: uniqueSite(), state: "removed" })],
+    [
+      "blocked",
+      async () => {
+        const site = uniqueSite();
+        const id = await addThread({ site });
+        await blockSite(site);
+        return id;
+      },
+    ],
+    [
+      "private",
+      async () => {
+        const id = threadId();
+        await env.DB.prepare(`INSERT INTO threads (id, kind, visibility, created_at, last_msg_at) VALUES (?1, 'dm', 'private', 1, 1)`).bind(id).run();
+        return id;
+      },
+    ],
+  ] as const)("a %s thread: no rows, almost nothing read", async (_, make) => {
+    const id: string = await make();
+    await addMessages(id, Array.from({ length: 60 }, () => ({})));
+    const { rows, read } = await rowsRead(id);
+    expect(rows).toBe(0);
+    expect(read).toBeLessThan(5);
   });
 });

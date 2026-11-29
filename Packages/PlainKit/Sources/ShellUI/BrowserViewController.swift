@@ -203,6 +203,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             subview.translatesAutoresizingMaskIntoConstraints = false
             chromeGlass.contentView.addSubview(subview)
         }
+        // A prototype phone bar packs the buttons that show (`PhoneBarVariant`, Debug only).
+        buttonBar.packsHidden = PhoneBarVariant.active.packs
         installPanes()
         installSidePane()
         prepareLaunch()
@@ -472,6 +474,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 button.addAction(UIAction { [weak self, weak button] _ in
                     self?.showPageSheet(from: button)
                 }, for: .primaryActionTriggered)
+                // A prototype bar without Tabs (`PhoneBarVariant.compact`): More holds the tabs menu.
+                if PhoneBarVariant.active.moreHoldsTabsMenu {
+                    button.menu = tabsMenu()
+                    button.showsMenuAsPrimaryAction = false
+                    button.preferredMenuElementOrder = .fixed
+                }
                 let action = UIAction(title: kind.title, image: UIImage(systemName: kind.symbol)) { [weak self] _ in
                     self?.showPageSheet()
                 }
@@ -546,7 +554,22 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// height (ux-audit item 12). The start screen keeps its own one-row shape, More beside the
     /// pill.
     var usesSingleRow: Bool {
-        !usesVerticalBar && !chromeOnTop && traitCollection.verticalSizeClass == .compact && buttonBar.superview != nil
+        !usesVerticalBar && !chromeOnTop && buttonBar.superview != nil
+            && (traitCollection.verticalSizeClass == .compact || PhoneBarVariant.active.isOneRow)
+    }
+
+    /// A prototype bar (`PhoneBarVariant`) packs its capsules, so the pill's place in the one row
+    /// follows the buttons that show: one 44 pt slot each, and the gap.
+    func updateSingleRowPillInsets() {
+        guard PhoneBarVariant.active.packs, pillInSingleRow.count == 2 else { return }
+        let slot = CGFloat(FixedChoices.topBarHeight)
+        func shown(_ kinds: [PageButton]) -> CGFloat {
+            CGFloat(max(1, kinds.count { buttonBar.button($0).isUserInteractionEnabled }))
+        }
+        let leading = slot * shown([.back, .forward]) + ChromeGeometry.gap
+        let trailing = slot * shown(ButtonBar.trailingKinds) + ChromeGeometry.gap
+        if pillInSingleRow[0].constant != leading { pillInSingleRow[0].constant = leading }
+        if pillInSingleRow[1].constant != -trailing { pillInSingleRow[1].constant = -trailing }
     }
 
     func updatePillRestConstraint() {
@@ -579,8 +602,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // The start screen's bar: a round glass button at the row's end, the pill beside it.
         // Under a top bar: two groups of bare glyphs at the row's ends.
         // Compact height: two capsules at the bottom row's ends, the pill between them.
-        buttonBar.setSplit((onTop || singleRow) && hasBar, packsLeading: !singleRow)
+        buttonBar.setSplit((onTop || singleRow) && hasBar, packsLeading: !singleRow || PhoneBarVariant.active.packs)
         buttonBar.setBare(onTop && hasBar)
+        updateSingleRowPillInsets()
         buttonBar.setBesidePill(beside)
         if singleRow, !open {
             NSLayoutConstraint.activate(pillInSingleRow)
@@ -1256,7 +1280,13 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             return
         }
         let pillMove = geometry.pillTransform(progress: progress)
-        pill.transform = CGAffineTransform(translationX: 0, y: pillMove.translationY)
+        // A prototype one-row bar (`PhoneBarVariant`): the collapsed pill comes to the row's
+        // centre, as the buttons beside it drop away.
+        var centring: CGFloat = 0
+        if PhoneBarVariant.active.packs, usesSingleRow {
+            centring = (chromeRow.layoutFrame.midX - pill.center.x) * min(max(progress, 0), 1)
+        }
+        pill.transform = CGAffineTransform(translationX: centring, y: pillMove.translationY)
             .scaledBy(x: pillMove.scale, y: pillMove.scale)
         pill.alpha = ChromeGeometry.pillAlpha(progress: progress)
         pill.isCompact = progress > 0
@@ -1793,7 +1823,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         for case let inline as UIMenu in otherWindowsMenu() {
             for case let windows as UIMenu in inline.children { tail.append(.menu(windows)) }
         }
-        if !tabItems.isEmpty { tail.append(tabItems.count > 1 ? .chips(tabItems) : .action(tabItems[0])) }
+        let tabPlaces = phoneBarVariantSheetItems(rules) + tabItems
+        if !tabPlaces.isEmpty { tail.append(tabPlaces.count > 1 ? .chips(tabPlaces) : .action(tabPlaces[0])) }
         tail.append(.chips([history, readingList, favorites, settings]))
 
         guard rules.shareAndCopy, let tab = currentTab, let url = pageAddress else {

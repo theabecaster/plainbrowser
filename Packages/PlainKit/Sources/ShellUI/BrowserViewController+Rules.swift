@@ -126,12 +126,22 @@ extension BrowserViewController {
             .newTab: rules.newTab,
             .more: rules.more,
         ]
+        // A prototype phone bar (`PhoneBarVariant`, Debug only) leaves some buttons out of the
+        // phone's own bar; the Duo's vertical bar and the top bar keep them all.
+        let variant = PhoneBarVariant.active
+        let variantApplies = variant != .current && !usesVerticalBar && !chromeOnTop
+        let wasPlaced = buttonBar.buttons.mapValues(\.isUserInteractionEnabled)
         for (kind, rule) in visibility {
             let applied = onPage || kind == .tabs ? rule : (rule.isVisible ? .dimmed : .hidden)
-            buttonBar.setVisibility(applied, for: kind)
+            buttonBar.setVisibility(variantApplies && variant.hides(kind) ? .hidden : applied, for: kind)
             guard let item = barItems[kind] else { continue }
             if item.isHidden == applied.isVisible { item.isHidden = !applied.isVisible }
             if item.isEnabled != applied.isEnabled { item.isEnabled = applied.isEnabled }
+        }
+        if variantApplies, wasPlaced != buttonBar.buttons.mapValues(\.isUserInteractionEnabled), usesSingleRow {
+            // Forward coming or going moves the pill's leading end: one short spring.
+            updateSingleRowPillInsets()
+            if view.window != nil { Motion.animate(Motion.reflow) { self.view.layoutIfNeeded() } }
         }
         applyTabsFace()
         updateGestureMenus()

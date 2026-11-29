@@ -54,6 +54,9 @@ final class ButtonBar: UIView {
     private(set) var buttons: [PageButton: UIButton] = [:]
     /// Beside the pill on the start screen: only the buttons that show, each a round glass slot.
     private(set) var isBesidePill = false
+    /// A prototype phone bar (`PhoneBarVariant`): a hidden button gives up its slot under the pill
+    /// too, so the buttons that show share the row evenly.
+    var packsHidden = false
     private var stackLeading: NSLayoutConstraint!
     private var stackTrailing: NSLayoutConstraint!
     /// The bar's width while beside the pill: one `ChromeGeometry.barHeight` per button.
@@ -181,14 +184,14 @@ final class ButtonBar: UIView {
             leadingWidth = nil
             trailingWidth = nil
             for case let button as UIButton in stack.arrangedSubviews {
-                let removed = isBesidePill && !button.isUserInteractionEnabled
+                let removed = (isBesidePill || packsHidden) && !button.isUserInteractionEnabled
                 if button.isHidden != removed { button.isHidden = removed }
             }
             for kind in Self.trailingKinds {
                 let button = button(kind)
                 trailingStack.removeArrangedSubview(button)
                 stack.addArrangedSubview(button)
-                let removed = isBesidePill && !button.isUserInteractionEnabled
+                let removed = (isBesidePill || packsHidden) && !button.isUserInteractionEnabled
                 if button.isHidden != removed { button.isHidden = removed }
             }
             trailingGlass.removeFromSuperview()
@@ -260,7 +263,7 @@ final class ButtonBar: UIView {
         button.isAccessibilityElement = visibility.isVisible
         // Beside the pill a hidden button gives up its slot: the bar is only what it shows. So
         // does Back or Forward in the top bar's leading capsule.
-        let packs = isBesidePill || (isSplit && packsLeading && button.superview === stack)
+        let packs = isBesidePill || (packsHidden && !isSplit) || (isSplit && packsLeading && button.superview === stack)
             || (isSplit && packsLeading && button.superview === trailingStack)
         let removed = packs && !visibility.isVisible
         if button.isHidden != removed { button.isHidden = removed }
@@ -281,7 +284,7 @@ final class ButtonBar: UIView {
         guard beside != isBesidePill, !(beside && isSplit) else { return }
         isBesidePill = beside
         for button in buttons.values {
-            let removed = beside && !button.isUserInteractionEnabled
+            let removed = (beside || packsHidden) && !button.isUserInteractionEnabled
             if button.isHidden != removed { button.isHidden = removed }
         }
         let inset = beside ? 0 : Spacing.s

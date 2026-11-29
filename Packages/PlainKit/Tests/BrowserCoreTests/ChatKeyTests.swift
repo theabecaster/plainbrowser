@@ -1,4 +1,4 @@
-import BrowserCore
+@testable import BrowserCore
 import Foundation
 import Testing
 
@@ -66,8 +66,15 @@ import Testing
         ("https://bücher.de/x", "xn--bcher-kva.de"),
         ("https://www.食狮.公司.cn/x", "xn--85x722f.xn--55qx5d.cn"),
         ("https://xn--bcher-kva.de/x", "xn--bcher-kva.de"),
+        ("https://www.xn--bcherbestellung-online-xyz12.de/x", "xn--bcherbestellung-online-xyz12.de"),
         // A production site on a preview platform.
         ("https://myapp.vercel.app/x", "myapp.vercel.app"),
+        // Readable tenant names pass the stricter host-label rule (review 3, item 2).
+        ("https://my-blog-2024.github.io/report", "my-blog-2024.github.io"),
+        ("https://rust-lang.github.io/report", "rust-lang.github.io"),
+        ("https://web3-guide.github.io/report", "web3-guide.github.io"),
+        // A wildcard suffix's own label, readable, under a further label.
+        ("https://shop.myservice.run.app/report", "shop.myservice.run.app"),
     ])
     func site(address: String, site: String) async throws {
         let keys = try #require(await ChatKey.keys(for: url(address)))
@@ -125,6 +132,30 @@ import Testing
         ("https://www.phpbb.com/community/viewtopic.php?t=2158222", "/community/viewtopic.php?t=2158222"),
         ("https://www.phpbb.com/community/viewtopic.php?t=2158221&utm_source=x", "/community/viewtopic.php?t=2158221"),
         ("https://x.com/alice/status/1234567890123456789?s=20&t=AbCdEfGhIjKlMnOpQrStUv", "/alice/status/1234567890123456789"),
+        // YouTube's parameters by route (review 3, item 3): a playlist is its `list`; a video in
+        // a playlist is its `v` alone.
+        ("https://www.youtube.com/playlist?list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG", "/playlist?list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG"),
+        ("https://www.youtube.com/playlist?list=PL590L5WQmH8fJ54F369BLDSqIwcs-TCfs&si=abc", "/playlist?list=PL590L5WQmH8fJ54F369BLDSqIwcs-TCfs"),
+        ("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG", "/watch?v=dQw4w9WgXcQ"),
+        // Amazon and Stack Exchange forms (item 4).
+        ("https://www.amazon.com/Apple-iPhone-15-128GB-Black/dp/B0CHX1W1XY", "/dp/B0CHX1W1XY"),
+        ("https://www.amazon.com/gp/product/B0CHX1W1XY", "/dp/B0CHX1W1XY"),
+        ("https://www.amazon.com/dp/B0CHX1W1XY/ref=sr_1_3", "/dp/B0CHX1W1XY"),
+        ("https://www.amazon.co.uk/Some-Book/dp/0141036141/ref=x", "/dp/0141036141"),
+        ("https://stackoverflow.com/questions/12345/how-do-i-reset-a-git-branch", "/questions/12345"),
+        ("https://stackoverflow.com/questions/12345", "/questions/12345"),
+        ("https://stackoverflow.com/q/12345/111", "/questions/12345"),
+        ("https://stackoverflow.com/questions/12345/how-do-i-reset-a-git-branch/67890", "/a/67890"),
+        ("https://stackoverflow.com/a/67890/111", "/a/67890"),
+        ("https://stackoverflow.com/questions/tagged/swift", "/questions/tagged/swift"),
+        ("https://unix.stackexchange.com/questions/12345/some-title", "//unix.stackexchange.com/questions/12345"),
+        // Slugs the stricter token rules keep (item 2).
+        ("https://example.com/p/how-to-do-it", "/p/how-to-do-it"),
+        ("https://example.com/p/how-to-do-it-on-a-mac-in-a-day", "/p/how-to-do-it-on-a-mac-in-a-day"),
+        ("https://example.com/p/iphone-15-pro-max", "/p/iphone-15-pro-max"),
+        ("https://example.com/p/v2-0-1", "/p/v2-0-1"),
+        ("https://example.com/2024-11-06/facade-and-decade", "/2024-11-06/facade-and-decade"),
+        ("https://example.com/p/hello-world-a1b2c3d4e5f", "/p/hello-world-a1b2c3d4e5f"),
         // Other addresses of one page (B7).
         ("https://www.youtube.com/embed/dQw4w9WgXcQ", "/watch?v=dQw4w9WgXcQ"),
         ("https://www.youtube.com/embed/dQw4w9WgXcQ?start=30", "/watch?v=dQw4w9WgXcQ"),
@@ -287,6 +318,15 @@ import Testing
         // A token for the label that names the site (B2).
         ("https://a3f9c0e1b2d4f6a8c0e2.github.io/x", .opaqueSite),
         ("https://qmzprtwxybncvjkhlfdsgahu.substack.com/p/x", .opaqueSite),
+        // Wildcard suffix labels (review 3, item 1): a host that is only `*.run.app`'s expansion,
+        // and a token swallowed into the suffix under a further label.
+        ("https://a3f9c0e1b2d4f6a8.run.app/report", .opaqueSite),
+        ("https://app.a3f9c0e1b2d4f6a8.run.app/report", .opaqueSite),
+        ("https://myservice.run.app/report", .opaqueSite),
+        // A tenant label made of a token's chunks (item 2), and hex with a digit.
+        ("https://a3f9-bec-d2c8-efa.github.io/report", .opaqueSite),
+        ("https://a3f9c0e1.github.io/report", .opaqueSite),
+        ("https://abc123def456.substack.com/p/x", .opaqueSite),
         // An AMP copy of an address that may not have a thread.
         ("https://www.google.com/amp/s/localhost/a", .localNetwork),
         // The original address is checked before it is rewritten.
@@ -424,6 +464,23 @@ import Testing
         ("https://example.com/i/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0", .secretSegment),
         ("https://example.com/#!/doc/Zk3pQ9xLm2Rt7Vw1Yb5Nc8", .secretSegment),
         ("https://chat.example.com/AbCdEfGhIjKlMnOpQrStUv", .secretSegment),
+        // Review 3, item 2: tokens split into short chunks, hex letters, a UUID with an extension,
+        // in a path, a parameter value and a hash route.
+        ("https://example.com/p/a3f9-bec-d2c8-efa", .secretSegment),
+        ("https://example.com/document?download=a3f9-bec-d2c8-efa", .secretParameter),
+        ("https://example.com/app#/doc/a3f9-bec-d2c8-efa", .secretSegment),
+        ("https://example.com/p/Qm-Zp-Rt-Wx-Yb-Nc-Vj-Kh-Lf-Ds-Ga-Hu", .secretSegment),
+        ("https://example.com/document?download=Qm-Zp-Rt-Wx-Yb-Nc-Vj-Kh-Lf-Ds-Ga-Hu", .secretParameter),
+        ("https://example.com/app#/doc/Qm-Zp-Rt-Wx-Yb-Nc-Vj-Kh-Lf-Ds-Ga-Hu", .secretSegment),
+        ("https://example.com/p/eacbafedcafeabedfeacbafedcafeabedf", .secretSegment),
+        ("https://example.com/document?download=eacbafedcafeabedfeacbafedcafeabedf", .secretParameter),
+        ("https://example.com/app#/doc/eacbafedcafeabedfeacbafedcafeabedf", .secretSegment),
+        ("https://example.com/p/12345678-abcd-4abc-abcd-a1b2c3d4e5f6.pdf", .secretSegment),
+        ("https://example.com/document?download=12345678-abcd-4abc-abcd-a1b2c3d4e5f6.pdf", .secretParameter),
+        ("https://example.com/app#/doc/12345678-abcd-4abc-abcd-a1b2c3d4e5f6.pdf", .secretSegment),
+        ("https://example.com/p/hello-a1b2c3d4e5f", .secretSegment),
+        // A personal playlist's id is not a public one.
+        ("https://www.youtube.com/playlist?list=LLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG", .secretParameter),
         // A run of letters and digits as long as a token reads as one (a known false positive).
         ("https://example.com/p/verylongarticletitle2026", .secretSegment),
         // An opaque label above the site (B2).
@@ -457,69 +514,100 @@ import Testing
     /// Public pages that must get a page thread: news, video, code hosting, forums,
     /// encyclopedias, documentation, shops and social posts. Two real shapes stay site only and
     /// are in `knownSiteOnlyPublicPages` instead.
-    static let publicPages: [(String, String)] = [
-        ("https://www.nytimes.com/2024/11/06/us/politics/trump-wins-election.html", "nytimes.com"),
-        ("https://www.theguardian.com/technology/2024/sep/09/apple-iphone-16-launch", "theguardian.com"),
-        ("https://www.bbc.co.uk/news/articles/c4g0lexz9l2o", "bbc.co.uk"),
-        ("https://www.bbc.com/news/world-us-canada-67891234", "bbc.com"),
-        ("https://www.washingtonpost.com/technology/2026/11/28/ai-chips-export-rules/", "washingtonpost.com"),
-        ("https://www.reuters.com/world/europe/eu-leaders-meet-brussels-2026-11-28/", "reuters.com"),
-        ("https://www.lemonde.fr/international/article/2026/11/28/la-france-et-l-europe_6400000_3210.html", "lemonde.fr"),
-        ("https://arstechnica.com/gadgets/2026/11/review-the-new-iphone/", "arstechnica.com"),
-        ("https://www.theverge.com/2026/11/29/24312345/apple-iphone-duo-review", "theverge.com"),
-        ("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s", "youtube.com"),
-        ("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG&index=3", "youtube.com"),
-        ("https://www.youtube.com/@mkbhd", "youtube.com"),
-        ("https://vimeo.com/76979871", "vimeo.com"),
-        ("https://www.twitch.tv/videos/2012345678", "twitch.tv"),
-        ("https://github.com/swiftlang/swift/issues/12345", "github.com"),
-        ("https://github.com/apple/swift-nio/blob/main/Sources/NIOCore/ByteBuffer-core.swift", "github.com"),
-        ("https://github.com/alice/merger-plans-2027/issues/1", "github.com"),
-        ("https://gitlab.com/gitlab-org/gitlab/-/merge_requests/123456", "gitlab.com"),
-        ("https://www.reddit.com/r/swift/comments/1h2abcd/using_swift_on_linux/", "reddit.com"),
-        ("https://news.ycombinator.com/item?id=42345678", "news.ycombinator.com"),
-        ("https://lobste.rs/s/abc123/some_story_title", "lobste.rs"),
-        ("https://stackoverflow.com/questions/12345/how-do-i-reset-a-git-branch", "stackoverflow.com"),
-        ("https://discourse.mozilla.org/t/firefox-sync-issues/123456", "mozilla.org"),
-        ("https://www.phpbb.com/community/viewtopic.php?t=2158221", "phpbb.com"),
-        ("https://en.wikipedia.org/wiki/United_States_Declaration_of_Independence", "wikipedia.org"),
-        ("https://en.wikipedia.org/wiki/Internationalization_and_localization", "wikipedia.org"),
-        ("https://en.wikipedia.org/wiki/Password", "wikipedia.org"),
-        ("https://en.wikipedia.org/w/index.php?title=Earth", "wikipedia.org"),
-        ("https://de.wikipedia.org/wiki/Bundesrepublik_Deutschland", "wikipedia.org"),
-        ("https://www.britannica.com/biography/Albert-Einstein", "britannica.com"),
-        ("https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/encodeURIComponent", "mozilla.org"),
-        ("https://docs.djangoproject.com/en/5.2/topics/auth/default/", "djangoproject.com"),
-        ("https://developer.apple.com/documentation/foundation/urlsessionconfiguration", "apple.com"),
-        ("https://docs.python.org/3/library/asyncio-task.html", "python.org"),
-        ("https://doc.rust-lang.org/std/collections/struct.HashMap.html", "rust-lang.org"),
-        ("https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.dictionary-2", "microsoft.com"),
-        ("https://kubernetes.io/docs/concepts/workloads/pods/", "kubernetes.io"),
-        ("https://www.amazon.com/dp/B0CHX1W1XY", "amazon.com"),
-        ("https://www.amazon.com/Apple-iPhone-15-128GB-Black/dp/B0CHX1W1XY", "amazon.com"),
-        ("https://www.ebay.com/itm/123456789012", "ebay.com"),
-        ("https://www.etsy.com/listing/1234567890/handmade-ceramic-mug", "etsy.com"),
-        ("https://www.ikea.com/us/en/p/billy-bookcase-white-00263850/", "ikea.com"),
-        ("https://x.com/alice/status/1234567890123456789?s=20&t=AbCdEfGhIjKlMnOpQrStUv", "x.com"),
-        ("https://www.instagram.com/p/C1a2B3c4D5e/", "instagram.com"),
-        ("https://www.linkedin.com/posts/alice-smith_product-launch-activity-7123456789012345678-AbCd", "linkedin.com"),
-        ("https://mastodon.social/@alice/112233445566778899", "mastodon.social"),
-        ("https://bsky.app/profile/alice.bsky.social/post/3kabcdefghi2x", "bsky.app"),
-        ("https://alice.substack.com/p/why-browsers-matter", "alice.substack.com"),
-        ("https://medium.com/@alice/my-long-post-title-here-3f9a8b7c6d5e", "medium.com"),
-        ("https://www.imdb.com/title/tt0111161/", "imdb.com"),
-        ("https://www.goodreads.com/book/show/5907.The_Hobbit", "goodreads.com"),
-        ("https://www.allrecipes.com/recipe/20144/banana-banana-bread/", "allrecipes.com"),
-        ("https://example.com/2026/11/29/the-strengths-of-plain-browsers", "example.com"),
-        ("https://www.figma.com/community/file/123", "figma.com"),
-        ("https://example.com/a?keyword_id=7&fbclid=IwAR2xQmZpRtWxYbNcVjKhLfDsGaHu&utm_campaign=QmZpRtWxYbNcVjKhLfDsGaHu", "example.com"),
+    static let publicPages: [(String, String, String)] = [
+        ("https://www.nytimes.com/2024/11/06/us/politics/trump-wins-election.html", "nytimes.com", "/2024/11/06/us/politics/trump-wins-election.html"),
+        ("https://www.theguardian.com/technology/2024/sep/09/apple-iphone-16-launch", "theguardian.com", "/technology/2024/sep/09/apple-iphone-16-launch"),
+        ("https://www.bbc.co.uk/news/articles/c4g0lexz9l2o", "bbc.co.uk", "/news/articles/c4g0lexz9l2o"),
+        ("https://www.bbc.com/news/world-us-canada-67891234", "bbc.com", "/news/world-us-canada-67891234"),
+        ("https://www.washingtonpost.com/technology/2026/11/28/ai-chips-export-rules/", "washingtonpost.com", "/technology/2026/11/28/ai-chips-export-rules"),
+        ("https://www.reuters.com/world/europe/eu-leaders-meet-brussels-2026-11-28/", "reuters.com", "/world/europe/eu-leaders-meet-brussels-2026-11-28"),
+        ("https://www.lemonde.fr/international/article/2026/11/28/la-france-et-l-europe_6400000_3210.html", "lemonde.fr", "/international/article/2026/11/28/la-france-et-l-europe_6400000_3210.html"),
+        ("https://arstechnica.com/gadgets/2026/11/review-the-new-iphone/", "arstechnica.com", "/gadgets/2026/11/review-the-new-iphone"),
+        ("https://www.theverge.com/2026/11/29/24312345/apple-iphone-duo-review", "theverge.com", "/2026/11/29/24312345/apple-iphone-duo-review"),
+        ("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s", "youtube.com", "/watch?v=dQw4w9WgXcQ"),
+        ("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG&index=3", "youtube.com", "/watch?v=dQw4w9WgXcQ"),
+        ("https://www.youtube.com/@mkbhd", "youtube.com", "/@mkbhd"),
+        ("https://vimeo.com/76979871", "vimeo.com", "/76979871"),
+        ("https://www.twitch.tv/videos/2012345678", "twitch.tv", "/videos/2012345678"),
+        ("https://github.com/swiftlang/swift/issues/12345", "github.com", "/swiftlang/swift/issues/12345"),
+        ("https://github.com/apple/swift-nio/blob/main/Sources/NIOCore/ByteBuffer-core.swift", "github.com", "/apple/swift-nio/blob/main/Sources/NIOCore/ByteBuffer-core.swift"),
+        ("https://github.com/alice/merger-plans-2027/issues/1", "github.com", "/alice/merger-plans-2027/issues/1"),
+        ("https://gitlab.com/gitlab-org/gitlab/-/merge_requests/123456", "gitlab.com", "/gitlab-org/gitlab/-/merge_requests/123456"),
+        ("https://www.reddit.com/r/swift/comments/1h2abcd/using_swift_on_linux/", "reddit.com", "/r/swift/comments/1h2abcd"),
+        ("https://news.ycombinator.com/item?id=42345678", "news.ycombinator.com", "/item?id=42345678"),
+        ("https://lobste.rs/s/abc123/some_story_title", "lobste.rs", "/s/abc123/some_story_title"),
+        ("https://stackoverflow.com/questions/12345/how-do-i-reset-a-git-branch", "stackoverflow.com", "/questions/12345"),
+        ("https://discourse.mozilla.org/t/firefox-sync-issues/123456", "mozilla.org", "//discourse.mozilla.org/t/firefox-sync-issues/123456"),
+        ("https://www.phpbb.com/community/viewtopic.php?t=2158221", "phpbb.com", "/community/viewtopic.php?t=2158221"),
+        ("https://en.wikipedia.org/wiki/United_States_Declaration_of_Independence", "wikipedia.org", "//en.wikipedia.org/wiki/United_States_Declaration_of_Independence"),
+        ("https://en.wikipedia.org/wiki/Internationalization_and_localization", "wikipedia.org", "//en.wikipedia.org/wiki/Internationalization_and_localization"),
+        ("https://en.wikipedia.org/wiki/Password", "wikipedia.org", "//en.wikipedia.org/wiki/Password"),
+        ("https://en.wikipedia.org/w/index.php?title=Earth", "wikipedia.org", "//en.wikipedia.org/w/index.php?title=Earth"),
+        ("https://de.wikipedia.org/wiki/Bundesrepublik_Deutschland", "wikipedia.org", "//de.wikipedia.org/wiki/Bundesrepublik_Deutschland"),
+        ("https://www.britannica.com/biography/Albert-Einstein", "britannica.com", "/biography/Albert-Einstein"),
+        ("https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/encodeURIComponent", "mozilla.org", "//developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/encodeURIComponent"),
+        ("https://docs.djangoproject.com/en/5.2/topics/auth/default/", "djangoproject.com", "//docs.djangoproject.com/en/5.2/topics/auth/default"),
+        ("https://developer.apple.com/documentation/foundation/urlsessionconfiguration", "apple.com", "//developer.apple.com/documentation/foundation/urlsessionconfiguration"),
+        ("https://docs.python.org/3/library/asyncio-task.html", "python.org", "//docs.python.org/3/library/asyncio-task.html"),
+        ("https://doc.rust-lang.org/std/collections/struct.HashMap.html", "rust-lang.org", "//doc.rust-lang.org/std/collections/struct.HashMap.html"),
+        ("https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.dictionary-2", "microsoft.com", "//learn.microsoft.com/en-us/dotnet/api/system.collections.generic.dictionary-2"),
+        ("https://kubernetes.io/docs/concepts/workloads/pods/", "kubernetes.io", "/docs/concepts/workloads/pods"),
+        ("https://www.amazon.com/dp/B0CHX1W1XY", "amazon.com", "/dp/B0CHX1W1XY"),
+        ("https://www.amazon.com/Apple-iPhone-15-128GB-Black/dp/B0CHX1W1XY", "amazon.com", "/dp/B0CHX1W1XY"),
+        ("https://www.ebay.com/itm/123456789012", "ebay.com", "/itm/123456789012"),
+        ("https://www.etsy.com/listing/1234567890/handmade-ceramic-mug", "etsy.com", "/listing/1234567890/handmade-ceramic-mug"),
+        ("https://www.ikea.com/us/en/p/billy-bookcase-white-00263850/", "ikea.com", "/us/en/p/billy-bookcase-white-00263850"),
+        ("https://x.com/alice/status/1234567890123456789?s=20&t=AbCdEfGhIjKlMnOpQrStUv", "x.com", "/alice/status/1234567890123456789"),
+        ("https://www.instagram.com/p/C1a2B3c4D5e/", "instagram.com", "/p/C1a2B3c4D5e"),
+        ("https://www.linkedin.com/posts/alice-smith_product-launch-activity-7123456789012345678-AbCd", "linkedin.com", "/posts/alice-smith_product-launch-activity-7123456789012345678-AbCd"),
+        ("https://mastodon.social/@alice/112233445566778899", "mastodon.social", "/@alice/112233445566778899"),
+        ("https://bsky.app/profile/alice.bsky.social/post/3kabcdefghi2x", "bsky.app", "/profile/alice.bsky.social/post/3kabcdefghi2x"),
+        ("https://alice.substack.com/p/why-browsers-matter", "alice.substack.com", "/p/why-browsers-matter"),
+        ("https://medium.com/@alice/my-long-post-title-here-3f9a8b7c6d5e", "medium.com", "/@alice/my-long-post-title-here-3f9a8b7c6d5e"),
+        ("https://www.imdb.com/title/tt0111161/", "imdb.com", "/title/tt0111161"),
+        ("https://www.goodreads.com/book/show/5907.The_Hobbit", "goodreads.com", "/book/show/5907.The_Hobbit"),
+        ("https://www.allrecipes.com/recipe/20144/banana-banana-bread/", "allrecipes.com", "/recipe/20144/banana-banana-bread"),
+        ("https://example.com/2026/11/29/the-strengths-of-plain-browsers", "example.com", "/2026/11/29/the-strengths-of-plain-browsers"),
+        ("https://www.figma.com/community/file/123", "figma.com", "/community/file/123"),
+        ("https://example.com/a?keyword_id=7&fbclid=IwAR2xQmZpRtWxYbNcVjKhLfDsGaHu&utm_campaign=QmZpRtWxYbNcVjKhLfDsGaHu", "example.com", "/a"),
+        ("https://arxiv.org/abs/1706.03762", "arxiv.org", "/abs/1706.03762"),
+        ("https://www.npmjs.com/package/react", "npmjs.com", "/package/react"),
+        ("https://www.youtube.com/playlist?list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG", "youtube.com", "/playlist?list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG"),
+        ("https://stackoverflow.com/questions/12345/how-do-i-reset-a-git-branch/67890", "stackoverflow.com", "/a/67890"),
+        ("https://unix.stackexchange.com/questions/12345/some-title", "stackexchange.com", "//unix.stackexchange.com/questions/12345"),
+        ("https://my-blog-2024.github.io/report", "my-blog-2024.github.io", "/report"),
+        ("https://rust-lang.github.io/report", "rust-lang.github.io", "/report"),
+        ("https://example.com/p/how-to-do-it-on-a-mac-in-a-day", "example.com", "/p/how-to-do-it-on-a-mac-in-a-day"),
+        ("https://example.com/p/iphone-15-pro-max", "example.com", "/p/iphone-15-pro-max"),
     ]
 
     @Test(arguments: publicPages)
-    func publicPageGetsAPageThread(address: String, site: String) async throws {
+    func publicPageGetsAPageThread(address: String, site: String, pathKey: String) async throws {
         let keys = try #require(await ChatKey.keys(for: url(address)))
         #expect(keys.eligibility == .siteAndPage)
         #expect(keys.site == site)
+        #expect(keys.pathKey == pathKey)
+    }
+
+    /// Review 3, item 4, and the playlists of item 3: alternate forms of one page share a key and
+    /// a hash; two pages that look alike do not.
+    @Test(arguments: [
+        ("https://www.amazon.com/dp/B0CHX1W1XY", "https://www.amazon.com/Apple-iPhone-15-128GB-Black/dp/B0CHX1W1XY", true),
+        ("https://www.amazon.com/dp/B0CHX1W1XY", "https://www.amazon.com/gp/product/B0CHX1W1XY", true),
+        ("https://stackoverflow.com/questions/12345", "https://stackoverflow.com/questions/12345/how-do-i-reset-a-git-branch", true),
+        ("https://stackoverflow.com/a/67890", "https://stackoverflow.com/questions/12345/how-do-i-reset-a-git-branch/67890", true),
+        ("https://stackoverflow.com/questions/12345", "https://stackoverflow.com/a/67890", false),
+        ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG", true),
+        ("https://www.youtube.com/playlist?list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG", "https://www.youtube.com/playlist?list=PL590L5WQmH8fJ54F369BLDSqIwcs-TCfs", false),
+        ("https://github.com/topics/amp", "https://github.com/topics", false),
+        ("https://en.wikipedia.org/w/index.php?title=Earth", "https://en.wikipedia.org/w/index.php?title=Mars", false),
+    ])
+    func pairs(first: String, second: String, same: Bool) async throws {
+        let one = try #require(await ChatKey.keys(for: url(first)))
+        let two = try #require(await ChatKey.keys(for: url(second)))
+        #expect(one.pageHash != nil && two.pageHash != nil)
+        #expect((one.pathKey == two.pathKey) == same)
+        #expect((one.pageHash == two.pageHash) == same)
     }
 
     /// Public pages the rules cannot tell from a capability link: a slug followed by a 32-digit

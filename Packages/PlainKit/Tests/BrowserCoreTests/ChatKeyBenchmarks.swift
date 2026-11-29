@@ -7,20 +7,21 @@ import Testing
 /// (`swift test`) run several times slower than the app's release build; the device numbers
 /// come from the perf gate once chat is wired into the shell.
 @Suite(.serialized) struct ChatKeyBenchmarks {
-    /// Each kind of address the rules take apart, with its debug ceiling per call.
-    private static let cases: [(name: String, url: String, ceiling: Duration)] = [
-        ("article", "https://www.nytimes.com/2026/11/29/world/story.html?utm_source=x&fbclid=abc", .microseconds(400)),
-        ("code", "https://github.com/apple/swift/issues/5", .microseconds(400)),
-        ("video", "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s&list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG", .microseconds(400)),
-        ("AMP cache", "https://www.google.com/amp/s/www.bbc.co.uk/news/story", .microseconds(800)),
-        ("short link", "https://youtu.be/dQw4w9WgXcQ?si=abc", .microseconds(800)),
-        ("alias", "https://www.reddit.com/r/swift/comments/1h2abcd/using_swift_on_linux/", .microseconds(800)),
-        ("share link", "https://docs.google.com/document/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit", .microseconds(400)),
-        ("hash route", "https://example.com/app#/photos/summer-trip?view=grid&id=4", .microseconds(400)),
-        ("2 KB query", "https://example.com/a?" + (0..<200).map { "p\($0)=\($0)" }.joined(separator: "&"), .milliseconds(8)),
-        ("8 KB query", "https://example.com/a?" + (0..<800).map { "p\($0)=\($0)" }.joined(separator: "&"), .milliseconds(30)),
-        ("over the cap", "https://example.com/a?" + (0..<20_000).map { "p\($0)=\($0)" }.joined(separator: "&"), .microseconds(400)),
-        ("huge authority", "https://" + String(repeating: "a.", count: 10_000) + "com/x", .microseconds(400)),
+    /// Each kind of address the rules take apart, its debug ceiling per call, and the answer it
+    /// must give (the eligibility), so the loop measures the real path.
+    private static let cases: [(name: String, url: String, ceiling: Duration, answer: ChatEligibility)] = [
+        ("article", "https://www.nytimes.com/2026/11/29/world/story.html?utm_source=x&fbclid=abc", .microseconds(400), .siteAndPage),
+        ("code", "https://github.com/apple/swift/issues/5", .microseconds(400), .siteAndPage),
+        ("video", "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s&list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG", .microseconds(400), .siteAndPage),
+        ("AMP cache", "https://www.google.com/amp/s/www.bbc.co.uk/news/story", .microseconds(800), .siteAndPage),
+        ("short link", "https://youtu.be/dQw4w9WgXcQ?si=abc", .microseconds(800), .siteAndPage),
+        ("alias", "https://www.reddit.com/r/swift/comments/1h2abcd/using_swift_on_linux/", .microseconds(800), .siteAndPage),
+        ("share link", "https://docs.google.com/document/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit", .microseconds(400), .siteOnly(.shareLink)),
+        ("hash route", "https://example.com/app#/photos/summer-trip?view=grid&id=4", .microseconds(400), .siteAndPage),
+        ("2 KB query", "https://example.com/a?" + (0..<200).map { "p\($0)=\($0)" }.joined(separator: "&"), .milliseconds(8), .siteAndPage),
+        ("8 KB query", "https://example.com/a?" + (0..<800).map { "p\($0)=\($0)" }.joined(separator: "&"), .milliseconds(30), .siteAndPage),
+        ("over the cap", "https://example.com/a?" + (0..<20_000).map { "p\($0)=\($0)" }.joined(separator: "&"), .microseconds(400), .siteOnly(.tooLong)),
+        ("huge authority", "https://" + String(repeating: "a.", count: 10_000) + "com/x", .microseconds(400), .none(.invalidHost)),
     ]
 
     @Test func coldPublicSuffixList() {
@@ -41,18 +42,19 @@ import Testing
         _ = suffixes.count
         let clock = ContinuousClock()
         let rounds = 50
-        var answered = 0
+        var answers: [ChatEligibility] = []
+        answers.reserveCapacity(rounds)
         let total = clock.measure {
             for _ in 0..<rounds {
                 switch ChatKey.resolve(url, canonical: nil, facts: ChatPageFacts(), suffixes: suffixes) {
-                case .keys(let keys): answered += keys.siteHash.count
-                case .refused: answered += 1
+                case .keys(let keys): answers.append(keys.eligibility)
+                case .refused(let reason): answers.append(.none(reason))
                 }
             }
         }
         let each = total / rounds
         print("chat bench: warm \(item.name): \(each)")
-        #expect(answered > 0)
+        #expect(answers.count == rounds && answers.allSatisfy { $0 == item.answer }, "\(item.name)")
         #expect(each < item.ceiling, "\(item.name)")
     }
 

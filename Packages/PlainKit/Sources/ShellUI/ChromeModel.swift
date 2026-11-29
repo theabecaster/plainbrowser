@@ -113,9 +113,12 @@ struct ChromeGeometry: Equatable {
         return (viewHeight - restBottom + Self.barHeight) * p
     }
 
+    /// The collapse progress by which the bar's buttons are gone.
+    static let barGoneProgress: CGFloat = 0.6
+
     /// The bar's opacity at `progress`: gone by 60% of the way, so it never covers the pill.
     static func barAlpha(progress: CGFloat) -> CGFloat {
-        max(0, 1 - progress / 0.6)
+        max(0, 1 - progress / barGoneProgress)
     }
 
     /// The hidden chrome's height over the page: the edge strip only. The smallest bottom inset

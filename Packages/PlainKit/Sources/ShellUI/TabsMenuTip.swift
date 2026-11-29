@@ -12,8 +12,16 @@ struct TabsMenuTip: Tip {
     /// The gallery opened from a tap on the Tabs button.
     static let galleryOpenedByTap = Tips.Event(id: "galleryOpenedByTap")
 
-    var title: Text { Text("Touch and Hold for More") }
-    var message: Text? { Text("New private tab, closed tabs and archived tabs are a long press on Tabs away.") }
+    /// The phone bar has no "+" (`ControlRules.usesPhoneBar`): there the menu's first item is the
+    /// bar's New Tab, so the tip names it. One tip either way (the same identity and count).
+    var namesNewTab = false
+
+    var title: Text { Text(namesNewTab ? "Touch and Hold for New Tab and More" : "Touch and Hold for More") }
+    var message: Text? {
+        Text(namesNewTab
+            ? "New tab, new private tab, closed tabs and archived tabs are a long press on Tabs away."
+            : "New private tab, closed tabs and archived tabs are a long press on Tabs away.")
+    }
     var image: Image? { Image(systemName: "hand.tap") }
 
     /// `FixedChoices.tabsTipOpens` taps on Tabs. TipKit's event rule takes only a literal count,
@@ -92,7 +100,7 @@ final class TabsTipPresenter {
         let source: any UIPopoverPresentationControllerSourceItem = browser.usesVerticalBar
             ? (browser.barItems[.tabs] ?? browser.buttonBar.button(.tabs))
             : browser.buttonBar.button(.tabs)
-        let controller = TipUIPopoverViewController(TabsMenuTip(), sourceItem: source)
+        let controller = TipUIPopoverViewController(TabsMenuTip(namesNewTab: browser.rules.usesPhoneBar), sourceItem: source)
         popover = controller
         didShow = true
         Signposts.signposter.emitEvent(Signposts.tipShow, "tabsMenu")

@@ -1,20 +1,16 @@
 import XCTest
 
-/// Screenshots of today's phone bar beside the prototypes behind `-PlainBarVariant A|B|C`
-/// (docs/research/phone-bar.md), for the owner to pick from: a page at rest (light, dark,
-/// private), collapsed while reading, the page sheet that holds the moved items, the tabs menu,
-/// the search field with the keyboard up, somewhere forward, and the start screen. One test per
-/// variant ("0" is today's bar). Not a test of behavior: it skips unless `PLAIN_CAPTURE=1` reaches
-/// the runner.
+/// Screenshots of the phone bar (docs/research/phone-bar.md, option A; docs/state-rules.md §3):
+/// a page at rest (light, dark, private), collapsed while reading, the page sheet with its New
+/// Tab chip, the tabs menu, the search field with the keyboard up, Forward joining Back (with the
+/// frames of its arrival), and the start screen. Not a test of behavior: it skips unless
+/// `PLAIN_CAPTURE=1` reaches the runner.
 @MainActor
 final class PhoneBarCaptureTests: XCTestCase {
     private static let first = "https://developer.apple.com/design/human-interface-guidelines/toolbars"
     private static let second = "https://developer.apple.com/design/human-interface-guidelines/tab-bars"
 
-    func testCapture0Today() throws { try capture("0") }
-    func testCaptureA() throws { try capture("A") }
-    func testCaptureB() throws { try capture("B") }
-    func testCaptureC() throws { try capture("C") }
+    func testCapturePhoneBar() throws { try capture("A") }
 
     private func capture(_ variant: String) throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -27,7 +23,6 @@ final class PhoneBarCaptureTests: XCTestCase {
 
     private func launch(_ variant: String, _ arguments: [String]) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
-        if variant != "0" { app.launchArguments += ["-PlainBarVariant", variant] }
         app.launchArguments += arguments
         app.launch()
         XCTAssertTrue(app.waitForFirstScreen(timeout: 10))
@@ -70,9 +65,8 @@ final class PhoneBarCaptureTests: XCTestCase {
         app.tapOutsideOverlay()
         pause(1)
 
-        // The tabs menu: the long press on Tabs, or on More where the bar has no Tabs.
-        let tabs = app.buttons["tabs"].firstMatch
-        (tabs.exists && tabs.isHittable ? tabs : more).press(forDuration: 1)
+        // The tabs menu: the long press on Tabs.
+        app.buttons["tabs"].firstMatch.press(forDuration: 1)
         pause(1)
         shot(variant, "4-tabs-menu")
         app.tapOutsideOverlay()
@@ -93,6 +87,8 @@ final class PhoneBarCaptureTests: XCTestCase {
             XCTAssertTrue(app.webViews.staticTexts["Page B"].waitForExistence(timeout: 10))
             pause(1)
             app.buttons["back"].firstMatch.tap()
+            // Forward's arrival, as fast as the runner takes the frames.
+            for frame in 1...8 { shot(variant, "5-forward-arriving-\(frame)") }
             pause(2)
             shot(variant, "5-forward")
             app.buttons["back"].firstMatch.tap()

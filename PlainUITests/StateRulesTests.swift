@@ -225,6 +225,79 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(app.buttons["more.newPrivateTab"].waitForExistence(timeout: 3))
     }
 
+    /// The phone bar (every iPhone but the Duo; owner, 2026-11-29): one row, Back, the pill, then
+    /// Tabs and More, with no "+" and no empty Forward slot. Forward joins Back's capsule while
+    /// there is somewhere forward, and only the pill's leading end moves for it: Back, Tabs and
+    /// More keep their frames. New Tab is the page sheet's first tab chip and the tabs menu's
+    /// first item.
+    func testPhoneBarIsOneRowAndForwardJoinsBack() throws {
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        let more = app.buttons["more"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 3))
+        let window = app.windows.firstMatch.frame
+        try XCTSkipIf(app.toolbars.firstMatch.exists || app.buttons["addressPill"].frame.midY < window.height / 2,
+                      "the Duo's vertical bar and top bar keep their own buttons")
+        let back = app.buttons["back"].firstMatch, tabs = app.buttons["tabs"].firstMatch
+        let pill = app.buttons["addressPill"], forward = app.buttons["forward"].firstMatch
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertFalse(app.buttons["newTab"].exists, "no + in the phone bar")
+        XCTAssertFalse(forward.exists, "no Forward, and no slot for it, with nowhere forward")
+        let rest = (back: back.frame, pill: pill.frame, tabs: tabs.frame, more: more.frame)
+        for frame in [rest.back, rest.tabs, rest.more] {
+            XCTAssertEqual(frame.midY, rest.pill.midY, accuracy: 2, "one row")
+            XCTAssertGreaterThanOrEqual(frame.width, 44, "a 44 pt target")
+            XCTAssertGreaterThanOrEqual(frame.height, 44, "a 44 pt target")
+        }
+        XCTAssertLessThan(rest.back.maxX, rest.pill.minX + 1, "Back, then the pill")
+        XCTAssertLessThan(rest.pill.maxX, rest.tabs.minX + 1, "the pill, then Tabs")
+        XCTAssertLessThan(rest.tabs.maxX, rest.more.minX + 1, "Tabs, then More")
+        XCTAssertFalse(back.isEnabled, "Back stays, dimmed")
+
+        // Somewhere forward: the link's page, then Back.
+        app.webViews.links["Go to B"].tap()
+        waitForPage(app, "Page B")
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: back)
+        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 5), .completed)
+        back.tap()
+        waitForPage(app, "Page A")
+        XCTAssertTrue(forward.waitForExistence(timeout: 3), "Forward joins Back")
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertEqual(back.frame, rest.back, "Back never moves")
+        XCTAssertEqual(tabs.frame, rest.tabs, "Tabs never moves")
+        XCTAssertEqual(more.frame, rest.more, "More never moves")
+        XCTAssertEqual(forward.frame.minX, rest.back.maxX, accuracy: 1, "Forward sits beside Back")
+        XCTAssertGreaterThanOrEqual(forward.frame.width, 44)
+        XCTAssertEqual(pill.frame.minX, rest.pill.minX + forward.frame.width, accuracy: 1, "the pill gives Forward its slot")
+        XCTAssertEqual(pill.frame.maxX, rest.pill.maxX, accuracy: 1, "the pill's trailing end stays")
+
+        // Forward used up: it leaves, and the pill takes its room back.
+        forward.tap()
+        waitForPage(app, "Page B")
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: forward)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 3), .completed, "Forward leaves with nowhere forward")
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertEqual(pill.frame, rest.pill, "the pill is back where it rested")
+        XCTAssertEqual(back.frame, rest.back)
+
+        // New Tab's places without the "+": the page sheet's chip, first among the tab chips.
+        more.tap()
+        let chip = app.buttons["more.newTab"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 3), "the page sheet has New Tab")
+        XCTAssertEqual(chip.label, "New Tab")
+        XCTAssertLessThan(chip.frame.minX, app.buttons["more.newPrivateTab"].frame.minX, "New Tab comes first")
+        chip.tap()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 3), "the chip opens a new tab with its field")
+        go(app, to: "/c")
+        waitForPage(app, "Page C")
+        // And the tabs menu's first item.
+        tabs.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["menu.newTab"].waitForExistence(timeout: 3), "the tabs menu has New Tab")
+        XCTAssertLessThan(app.buttons["menu.newTab"].frame.minY, app.buttons["menu.newPrivateTab"].frame.minY, "first in the menu")
+    }
+
     /// One page tab: the slot is Tabs, and a tap opens the switcher the swipe up opens, with the
     /// page's card alone (no New Tab card); the bar's + adds the second tab.
     func testOneTabTabsButtonOpensTheSwitcher() throws {

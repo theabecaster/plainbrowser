@@ -120,12 +120,16 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     private var barSpansRow: NSLayoutConstraint!
     /// The pill's leading edge on the bottom row (off while the top bar holds it, `+TopBar`).
     private var pillOnRowLeading: NSLayoutConstraint!
-    /// The pill between the split bar's capsules in the single bottom row (compact height).
+    /// The pill between the capsules of the phone bar's one row (`usesSingleRow`).
     private var pillInSingleRow: [NSLayoutConstraint] = []
-    /// A prototype one-row bar (`PhoneBarVariant`, Debug only): once the bar starts to collapse
-    /// the pill takes the whole row (the capsules are leaving), so the collapsed pill keeps
-    /// today's width and the host whole (design review, round 2).
+    /// Once the phone bar's capsules are gone in a collapse (`ChromeGeometry.barGoneProgress`) the
+    /// pill takes the whole row, so the reading pill shows the host whole; it is back between
+    /// them before they show again (docs/research/phone-bar.md, round 2).
     private var pillWideWhileCollapsed = false
+    /// Fingers on the phone bar: Forward's place waits for them to lift (`updateButtons`).
+    let barTouches = BarTouchTracker()
+    /// Forward's place changed under a finger and was kept; the lift applies it.
+    var forwardWaitsForLift = false
     /// Set while `applyEditingLayout` runs, which lays out the bar's shape in its own animation.
     private var isApplyingEditingLayout = false
     private(set) var geometry = ChromeGeometry(viewHeight: 0, safeBottom: 0, hasButtonBar: true)
@@ -207,8 +211,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             subview.translatesAutoresizingMaskIntoConstraints = false
             chromeGlass.contentView.addSubview(subview)
         }
-        // A prototype phone bar packs the buttons that show (`PhoneBarVariant`, Debug only).
-        buttonBar.packsHidden = PhoneBarVariant.active.packs
+        barTouches.tracked = [pill, buttonBar]
+        barTouches.onLift = { [weak self] in self?.barTouchesLifted() }
+        chromeGlass.contentView.addGestureRecognizer(barTouches)
         installPanes()
         installSidePane()
         prepareLaunch()
@@ -447,8 +452,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         pillBesideBar = pill.trailingAnchor.constraint(equalTo: buttonBar.leadingAnchor, constant: -ChromeGeometry.gap)
         barSpansRow = buttonBar.leadingAnchor.constraint(equalTo: row.leadingAnchor)
         pillOnRowLeading = pill.leadingAnchor.constraint(equalTo: row.leadingAnchor)
-        // A fixed place, room for both of Back and Forward, so the pill never moves when Forward
-        // comes and goes (state rules, principle 5).
+        // Between the capsules; the constants follow the buttons that show
+        // (`updateSingleRowPillInsets`).
         pillInSingleRow = [
             pill.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: ButtonBar.splitLeadingWidth + ChromeGeometry.gap),
             pill.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -(ButtonBar.splitTrailingWidth + ChromeGeometry.gap)),
@@ -478,12 +483,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 button.addAction(UIAction { [weak self, weak button] _ in
                     self?.showPageSheet(from: button)
                 }, for: .primaryActionTriggered)
-                // A prototype bar without Tabs (`PhoneBarVariant.compact`): More holds the tabs menu.
-                if PhoneBarVariant.active.moreHoldsTabsMenu {
-                    button.menu = tabsMenu()
-                    button.showsMenuAsPrimaryAction = false
-                    button.preferredMenuElementOrder = .fixed
-                }
                 let action = UIAction(title: kind.title, image: UIImage(systemName: kind.symbol)) { [weak self] _ in
                     self?.showPageSheet()
                 }
@@ -553,19 +552,18 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if changed { updateButtons() }
     }
 
-    /// Compact height (an iPhone on its side): one bottom row, Back and Forward, the pill, then
-    /// Tabs, Share and More, as Safari keeps one row there; the two rows took about 40% of the
-    /// height (ux-audit item 12). The start screen keeps its own one-row shape, More beside the
-    /// pill.
+    /// The phone bar (`ControlRules.usesPhoneBar`): one bottom row on every iPhone without the
+    /// Duo's bars, upright and on its side: Back (and Forward while there is somewhere forward),
+    /// the pill, then Tabs and More (owner, 2026-11-29; docs/research/phone-bar.md). The start
+    /// screen keeps its own one-row shape, the buttons beside the pill.
     var usesSingleRow: Bool {
         !usesVerticalBar && !chromeOnTop && buttonBar.superview != nil
-            && (traitCollection.verticalSizeClass == .compact || PhoneBarVariant.active.isOneRow)
     }
 
-    /// A prototype bar (`PhoneBarVariant`) packs its capsules, so the pill's place in the one row
-    /// follows the buttons that show: one 44 pt slot each, and the gap.
+    /// The phone bar's capsules hold only the buttons that show, so the pill's place in the row
+    /// follows them: one 44 pt slot each, and the gap.
     func updateSingleRowPillInsets() {
-        guard PhoneBarVariant.active.packs, pillInSingleRow.count == 2 else { return }
+        guard pillInSingleRow.count == 2 else { return }
         let slot = CGFloat(FixedChoices.topBarHeight)
         func shown(_ kinds: [PageButton]) -> CGFloat {
             CGFloat(max(1, kinds.count { buttonBar.button($0).isUserInteractionEnabled }))
@@ -605,10 +603,13 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         // The start screen's bar: a round glass button at the row's end, the pill beside it.
         // Under a top bar: two groups of bare glyphs at the row's ends.
-        // Compact height: two capsules at the bottom row's ends, the pill between them.
-        buttonBar.setSplit((onTop || singleRow) && hasBar, packsLeading: !singleRow || PhoneBarVariant.active.packs)
+        // The phone bar: two capsules at the bottom row's ends, the pill between them.
+        buttonBar.setSplit((onTop || singleRow) && hasBar)
         buttonBar.setBare(onTop && hasBar)
         updateSingleRowPillInsets()
+        // Only the phone bar's pill is narrow enough to need its fitting rules.
+        pill.fitsNarrowRow = usesSingleRow
+        buttonBar.keepsDimmedGlyphReadable = usesSingleRow
         buttonBar.setBesidePill(beside)
         if singleRow, !open, !pillWideWhileCollapsed {
             NSLayoutConstraint.activate(pillInSingleRow)
@@ -1284,12 +1285,13 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             return
         }
         let pillMove = geometry.pillTransform(progress: progress)
-        // A prototype one-row bar (`PhoneBarVariant`): the collapsed pill comes to the row's
-        // centre, as the buttons beside it drop away.
+        // The phone bar: the collapsed pill comes to the row's centre, as the buttons beside it
+        // drop away.
         var centring: CGFloat = 0
-        if PhoneBarVariant.active.packs, usesSingleRow {
+        if usesSingleRow {
             centring = (chromeRow.layoutFrame.midX - pill.center.x) * min(max(progress, 0), 1)
-            let wide = progress > 0
+            // Never over a capsule still in sight: wide only once they have faded out.
+            let wide = progress >= ChromeGeometry.barGoneProgress
             if wide != pillWideWhileCollapsed {
                 pillWideWhileCollapsed = wide
                 // One width change per motion, after this layout pass: a short spring.
@@ -1840,7 +1842,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         for case let inline as UIMenu in otherWindowsMenu() {
             for case let windows as UIMenu in inline.children { tail.append(.menu(windows)) }
         }
-        let tabPlaces = phoneBarVariantSheetItems(rules) + tabItems
+        let tabPlaces = newTabItemForMore(rules) + tabItems
         if !tabPlaces.isEmpty { tail.append(tabPlaces.count > 1 ? .chips(tabPlaces) : .action(tabPlaces[0])) }
         tail.append(.chips([history, readingList, favorites, settings]))
 

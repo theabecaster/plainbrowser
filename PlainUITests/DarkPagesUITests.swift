@@ -245,7 +245,7 @@ final class DarkPagesUITests: XCTestCase {
         // A first tab with a dark design of its own (nothing to suggest), then the light page in a
         // second, so the strip shows.
         go(app, to: server.address("/dark-site"), heading: "Own Dark Design")
-        app.buttons["newTab"].firstMatch.tap()
+        app.tapNewTab()
         go(app, to: server.address("/light-site"), heading: "Light Only")
         let strip = app.otherElements["tabStrip"]
         XCTAssertTrue(strip.waitForExistence(timeout: 3), "two tabs: the strip shows")

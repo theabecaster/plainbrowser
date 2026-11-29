@@ -8,8 +8,9 @@ import UIKit
 ///
 /// Where the system has a vertical bar (the iPhone Duo's outer screen), they are the navigation
 /// controller's toolbar items with `.verticalPreferred`, so the system places them in its side
-/// column (docs/plan.md, section 6). Elsewhere they are this glass bar under the URL pill, which
-/// collapses with the pill as the page scrolls. A system toolbar would change the page's safe
+/// column (docs/plan.md, section 6). Elsewhere they are this glass bar: two capsules at the ends of
+/// the pill's row (a phone's bottom row without New Tab, the top bar with it), which collapse
+/// with the pill as the page scrolls. A system toolbar would change the page's safe
 /// area as it hides, which relayouts the page; this bar moves by transform only.
 enum PageButton: CaseIterable {
     case back, forward, tabs, newTab, more
@@ -45,7 +46,7 @@ enum PageButton: CaseIterable {
     }
 }
 
-/// The glass button bar under the pill on iPhones without a vertical bar.
+/// The glass button bar beside the pill on iPhones without a vertical bar.
 final class ButtonBar: UIView {
     private let glass = Glass.makeView(shape: .capsule)
     /// The soft paper glow under the glass shapes, so the symbols read over any page.
@@ -54,20 +55,29 @@ final class ButtonBar: UIView {
     private(set) var buttons: [PageButton: UIButton] = [:]
     /// Beside the pill on the start screen: only the buttons that show, each a round glass slot.
     private(set) var isBesidePill = false
-    /// A prototype phone bar (`PhoneBarVariant`): a hidden button gives up its slot under the pill
-    /// too, so the buttons that show share the row evenly.
-    var packsHidden = false
+    /// The phone bar: a dimmed glyph on the private (Night) glass is drawn in
+    /// `Palette.privateGlyphDimmed`, whatever UIKit would dim it to. There a dimmed Back sits
+    /// alone in its capsule and must still read as a chevron. Off in the top bar, as it was.
+    var keepsDimmedGlyphReadable = false {
+        didSet {
+            guard keepsDimmedGlyphReadable != oldValue else { return }
+            for button in buttons.values { button.setNeedsUpdateConfiguration() }
+        }
+    }
     private var stackLeading: NSLayoutConstraint!
     private var stackTrailing: NSLayoutConstraint!
     /// The bar's width while beside the pill: one `ChromeGeometry.barHeight` per button.
     private(set) var besideWidth: NSLayoutConstraint!
 
-    /// The split shape (the top bar of a wide screen, and a phone's one bottom row on its side):
-    /// Back and Forward in a group at the row's leading end, Tabs, New Tab and More in one at its
-    /// trailing end, the pill between them, where Safari has them on the Duo's inner screen and
-    /// on iPad. In the top bar Back and Forward are always there (`ControlRules.back`), and the
-    /// trailing group holds only what shows and grows away from More (Tabs and New Tab come in to
-    /// its left), so More never moves. The pill keeps its place either way.
+    /// The split shape, the top bar's (a wide screen) and the phone bar's one bottom row: Back and
+    /// Forward in a group at the row's leading end, Tabs, New Tab and More in one at its trailing
+    /// end, the pill between them, where Safari has them. Each group holds only what shows. In the
+    /// top bar Back and Forward are always there (`ControlRules.back`, `.forward`), so its leading
+    /// group never changes; in the phone bar it grows away from Back (Forward comes in to its
+    /// right), so Back never moves. The trailing group grows away from More (Tabs and New Tab come
+    /// in to its left), so More never moves and the start screen has no empty glass beside it
+    /// (clarity audit: "the inner start screen shows an empty trailing capsule"). The pill keeps
+    /// its place either way.
     private(set) var isSplit = false
     /// The top bar's look (owner, 2026-11-29: "I'd like the buttons around the search bar to not
     /// have that bubble-like background; the bare button glyphs are better"): no glass behind the
@@ -75,10 +85,6 @@ final class ButtonBar: UIView {
     /// pointer's highlight and the button's own press dimming. The pill keeps its glass.
     private(set) var isBare = false
     private var isPrivate = false
-    /// The split shape's leading capsule holds only the buttons that show (the top bar, as Safari
-    /// has it); off, it keeps both slots and Forward hides in place (the one bottom row in compact
-    /// height, so the capsule never changes shape under the thumb inside a mode).
-    private(set) var packsLeading = true
     private let trailingGlass = Glass.makeView(shape: .capsule)
     private let trailingStack = UIStackView()
     private var glassTrailing: NSLayoutConstraint!
@@ -147,12 +153,7 @@ final class ButtonBar: UIView {
     /// move between the capsules and keep their actions and menus. The caller owns the constraints
     /// that place the bar: in the split shape it spans the row, and the pill sits between the
     /// capsules. Call inside the layout's animation.
-    func setSplit(_ split: Bool, packsLeading packs: Bool = true) {
-        if split, isSplit, packs != packsLeading {
-            packsLeading = packs
-            return updateCapsules()
-        }
-        packsLeading = packs
+    func setSplit(_ split: Bool) {
         guard split != isSplit else { return }
         if split { setBesidePill(false) }
         isSplit = split
@@ -184,14 +185,14 @@ final class ButtonBar: UIView {
             leadingWidth = nil
             trailingWidth = nil
             for case let button as UIButton in stack.arrangedSubviews {
-                let removed = (isBesidePill || packsHidden) && !button.isUserInteractionEnabled
+                let removed = isBesidePill && !button.isUserInteractionEnabled
                 if button.isHidden != removed { button.isHidden = removed }
             }
             for kind in Self.trailingKinds {
                 let button = button(kind)
                 trailingStack.removeArrangedSubview(button)
                 stack.addArrangedSubview(button)
-                let removed = (isBesidePill || packsHidden) && !button.isUserInteractionEnabled
+                let removed = isBesidePill && !button.isUserInteractionEnabled
                 if button.isHidden != removed { button.isHidden = removed }
             }
             trailingGlass.removeFromSuperview()
@@ -215,23 +216,21 @@ final class ButtonBar: UIView {
     private func updateCapsules() {
         let leadingShown = stack.arrangedSubviews.filter { $0.isUserInteractionEnabled }
         if isSplit {
-            // Back and Forward: only what shows, packed from Back; or both slots, kept.
+            // Back and Forward: only what shows, packed from Back.
             for view in stack.arrangedSubviews {
-                let hidden = packsLeading && !view.isUserInteractionEnabled
+                let hidden = !view.isUserInteractionEnabled
                 if view.isHidden != hidden { view.isHidden = hidden }
             }
-            let slots = packsLeading ? max(1, leadingShown.count) : stack.arrangedSubviews.count
-            let width = Self.slot * CGFloat(slots)
+            let width = Self.slot * CGFloat(max(1, leadingShown.count))
             if leadingWidth?.constant != width { leadingWidth?.constant = width }
             // Tabs, New Tab and More: only what shows, packed toward More.
             var trailingShown = 0
             for view in trailingStack.arrangedSubviews {
-                // Only the top bar packs (`packsLeading`): a phone's one bottom row keeps its slots.
-                let hidden = packsLeading && !view.isUserInteractionEnabled
+                let hidden = !view.isUserInteractionEnabled
                 if !hidden { trailingShown += 1 }
                 if view.isHidden != hidden { view.isHidden = hidden }
             }
-            let trailing = packsLeading ? Self.slot * CGFloat(max(1, trailingShown)) : Self.splitTrailingWidth
+            let trailing = Self.slot * CGFloat(max(1, trailingShown))
             if trailingWidth?.constant != trailing { trailingWidth?.constant = trailing }
         }
         let showsLeading = !isSplit || !leadingShown.isEmpty
@@ -252,39 +251,53 @@ final class ButtonBar: UIView {
 
     func button(_ kind: PageButton) -> UIButton { buttons[kind]! }
 
-    /// Shows, dims or hides a button in place (docs/state-rules.md, principle 5). A hidden button
-    /// keeps its slot, so the others never move under the thumb, and leaves the accessibility tree.
-    func setVisibility(_ visibility: ControlVisibility, for kind: PageButton) {
+    /// Shows, dims or hides a button (docs/state-rules.md, principle 5). A hidden button leaves
+    /// the accessibility tree and gives up its slot: each capsule holds what shows, growing away
+    /// from its anchored button (Back, More), which never moves. `animatesAlpha` off inside the
+    /// caller's own animation, which then carries the fade.
+    func setVisibility(_ visibility: ControlVisibility, for kind: PageButton, animatesAlpha: Bool = true) {
         let button = button(kind)
         button.isEnabled = visibility.isEnabled
         let alpha: CGFloat = visibility.isVisible ? 1 : 0
         button.isUserInteractionEnabled = visibility.isVisible
         button.accessibilityElementsHidden = !visibility.isVisible
         button.isAccessibilityElement = visibility.isVisible
-        // Beside the pill a hidden button gives up its slot: the bar is only what it shows. So
-        // does Back or Forward in the top bar's leading capsule.
-        let packs = isBesidePill || (packsHidden && !isSplit) || (isSplit && packsLeading && button.superview === stack)
-            || (isSplit && packsLeading && button.superview === trailingStack)
-        let removed = packs && !visibility.isVisible
+        // Beside the pill and in the split shape a hidden button gives up its slot: the bar is
+        // only what it shows.
+        let removed = (isBesidePill || isSplit) && !visibility.isVisible
         if button.isHidden != removed { button.isHidden = removed }
         if isBesidePill { updateBesideWidth() }
         if isSplit { updateCapsules() }
         guard button.alpha != alpha else { return }
-        if window == nil || UIView.inheritedAnimationDuration > 0 {
+        if window == nil || UIView.inheritedAnimationDuration > 0 || !animatesAlpha {
             button.alpha = alpha
         } else {
             Motion.animate(Motion.quick) { button.alpha = alpha }
         }
     }
 
-    /// Between the full-width bar (a page) and the round glass button beside the pill (the start
+    /// Before a hidden button joins the leading capsule inside an animation: it starts in the slot
+    /// it will take, beside the last button showing, clear, so it fades in where it lands while
+    /// the capsule grows over it (never sliding in from a stale frame).
+    func prepareArrival(of kind: PageButton) {
+        let button = button(kind)
+        guard isSplit, button.superview === stack, button.isHidden,
+              let last = stack.arrangedSubviews.last(where: { !$0.isHidden }) else { return }
+        let leftToRight = effectiveUserInterfaceLayoutDirection == .leftToRight
+        UIView.performWithoutAnimation {
+            button.alpha = 0
+            button.frame = last.frame.offsetBy(dx: leftToRight ? last.frame.width : -last.frame.width, dy: 0)
+        }
+    }
+
+    /// Between the split shape (a page) and the round glass button beside the pill (the start
     /// screen, `ControlRules.barBesidePill`). The caller owns the constraints that place the bar;
     /// this sets its own width and packs the buttons that show. Call inside the layout's animation.
     func setBesidePill(_ beside: Bool) {
         guard beside != isBesidePill, !(beside && isSplit) else { return }
         isBesidePill = beside
         for button in buttons.values {
-            let removed = (beside || packsHidden) && !button.isUserInteractionEnabled
+            let removed = beside && !button.isUserInteractionEnabled
             if button.isHidden != removed { button.isHidden = removed }
         }
         let inset = beside ? 0 : Spacing.s
@@ -331,17 +344,28 @@ final class ButtonBar: UIView {
         for button in buttons.values {
             if isPrivate {
                 // Over a white page the glass still drew the glyphs dark on Night.
-                button.configurationUpdateHandler = { button in
-                    button.configuration?.baseForegroundColor = button.isEnabled ? .white : UIColor(white: 1, alpha: 0.45)
+                button.configurationUpdateHandler = { [weak self] button in
+                    guard self?.keepsDimmedGlyphReadable == true else {
+                        button.configuration?.baseForegroundColor = button.isEnabled ? .white : UIColor(white: 1, alpha: 0.45)
+                        button.configuration?.imageColorTransformer = nil
+                        return
+                    }
+                    let color: UIColor = button.isEnabled ? .white : Palette.privateGlyphDimmed
+                    button.configuration?.baseForegroundColor = color
+                    // A disabled button dims its color again on its own: on Night that left a
+                    // lone Back as an empty capsule. The transformer has the last word.
+                    button.configuration?.imageColorTransformer = UIConfigurationColorTransformer { _ in color }
                 }
             } else if isBare {
                 // Bare, on the band: ink, and the system's disabled weight of it when dimmed.
                 button.configurationUpdateHandler = { button in
                     button.configuration?.baseForegroundColor = button.isEnabled ? Palette.ink : Palette.inkDisabled
+                    button.configuration?.imageColorTransformer = nil
                 }
             } else {
                 button.configurationUpdateHandler = nil
                 button.configuration?.baseForegroundColor = nil
+                button.configuration?.imageColorTransformer = nil
             }
             button.setNeedsUpdateConfiguration()
         }

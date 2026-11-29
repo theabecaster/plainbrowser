@@ -4,11 +4,15 @@ Owner: "on regular non-Duo iPhones the bottom bar is kind of crowded. Research a
 one, more fitting to our 'Plain' app name, while not taking away any features the user already
 has."
 
+**Outcome (2026-11-29): the owner picked A, and it shipped as the phone bar** (docs/decisions.md,
+"The phone bar is one row"; docs/state-rules.md §3, "The phone bar"). The prototypes of B and C
+and the Debug launch argument are gone. What follows is the research as it stood when the owner
+chose; "the prototype" below is what A was built from.
+
 Scope: iPhones in portrait (SE, 13 mini, 17, Pro Max), where Plain draws its own bottom bar. The
 Duo's outer screen keeps the system's vertical bar and the wide screens keep the top bar; no option
-here changes them. Nothing ships: the three options are prototypes behind a Debug-only launch
-argument, `-PlainBarVariant A|B|C` (`ShellUI/PhoneBarVariant.swift`); without it every build is
-today's bar.
+here changes them. The three options were prototypes behind a Debug-only launch argument,
+`-PlainBarVariant A|B|C`.
 
 **Bottom line: recommend A, one row.** Back on the left, the pill in the middle, Tabs and More on
 the right. Forward joins Back only while there is somewhere forward. The bar loses its second row
@@ -31,8 +35,6 @@ What the owner picks between:
 | New Tab | 1 tap | the pill, the tabs menu, the sheet | the pill, the sheet, More's hold | as A |
 | Forward | 1 tap when it applies | 1 tap when it applies | 1 tap when it applies | More, then Forward; the edge swipe |
 | Pill on a 375 pt phone | 343 pt | 199 pt (155 with Forward) | 243 pt | 343 pt |
-
-Try them: a Debug build with `-PlainBarVariant A` (or `B`, `C`); without it the bar is today's.
 
 **Why A.**
 - **It is the shape the field converged on.** Safari 27 has Back, the pill and Tabs; every browser
@@ -69,16 +71,11 @@ Try them: a Debug build with `-PlainBarVariant A` (or `B`, `C`); without it the 
 - **Unchanged:** the pill and its Reload, the gestures, the search sheet, the start screen, the
   haptics, and the Duo's vertical bar and top bar.
 
-**Before it ships** (not done here): the rules move into `ControlRules` with tests, and these
-docs change: docs/state-rules.md §3 and §8, docs/ui-reference.md "Chrome", and docs/decisions.md.
-It also needs:
-- Forward's width change waits while a finger is on the bar.
-- A recognizable disabled Back on Night.
-- 44 pt targets.
-- VoiceOver's order: Back, the pill, Tabs, More.
-- The perf gate.
-- The full matrix: large text, landscape, iPad compact windows.
-- The B and C code removed.
+**Before it ships** (all done with the shipped bar, 2026-11-29): the rules in `ControlRules`
+with tests (`usesPhoneBar`, `newTab`, `moreNewTab`, `forwardHeld`); docs/state-rules.md §3 and §8,
+docs/ui-reference.md "Chrome" and docs/decisions.md; Forward's width change waits while a finger is
+on the bar; a readable dimmed Back on Night; 44 pt targets; the row's order for VoiceOver; the B and
+C code removed.
 
 **If the owner wants one-tap "+" back:** `[‹] [pill] [⧉ + ⋯]` costs the pill another 44 pt
 (155 pt on an SE, 111 with Forward), which brings back the crowding on small phones. It was
@@ -319,25 +316,17 @@ refinements, all now in the prototype:
   sheet." The recommendation should call the pill a quick way into a new search, not a literal
   replacement for opening an empty tab.
 
-## 7. The prototype, and what shipping one would take
+## 7. The prototype, and what shipped
 
-- `-PlainBarVariant A|B|C` in a Debug build (`ShellUI/PhoneBarVariant.swift`). Release builds, and
-  Debug without the argument, are today's bar: every change is behind `PhoneBarVariant.active`,
-  which is `.current` there.
-- What it does: the one-row options reuse compact height's single row (`usesSingleRow`) in
-  portrait, with both capsules packed (`ButtonBar.setSplit(packsLeading: true)`) and the pill's
-  ends following the buttons that show (`updateSingleRowPillInsets`). Once the bar starts to
-  collapse, the pill takes the whole row (`pillWideWhileCollapsed`). In the narrow pill:
-  - Page Appearance's glyph yields when the host wouldn't fit (`AddressPill.appearanceYields`).
-  - A private page keeps the word and cuts the host at its head, or drops the word under ten
-    host characters (`fitPrivateHost`).
-
-  C packs the full-width bar (`ButtonBar.packsHidden`). The page sheet gains New Tab
-  (and Tabs in B) among the tabs' places (`phoneBarVariantSheetItems`); B gives More the tabs menu
-  on a long press. The Duo's vertical bar and the top bar are untouched.
-- Captures: `PlainUITests/PhoneBarCaptureTests` (one test per variant, skipped unless
-  `PLAIN_CAPTURE=1`), run with `scripts/matrix.sh --rows 17,se,mini,max
-  -only-testing:PlainUITests/PhoneBarCaptureTests`.
-- Not done, as the prototype is for choosing: see "Before it ships" at the top. The prototype
-  was checked only by these captures. No unit or Smoke tests ran against it, and no perf gate.
-  Without the argument the code paths are today's.
+- The prototypes ran behind `-PlainBarVariant A|B|C` in Debug builds (removed with B and C).
+- What A does, as shipped: the phone bar is the one row compact height already had
+  (`BrowserViewController.usesSingleRow`), with both capsules holding only what shows
+  (`ButtonBar`) and the pill's ends following them (`updateSingleRowPillInsets`). Forward's place
+  is `placeForward`, held under a finger by `BarTouchTracker`. Once the bar starts to collapse the
+  pill takes the whole row (`pillWideWhileCollapsed`). In the narrow pill
+  (`AddressPill.fitsNarrowRow`) Page Appearance's glyph yields when the host wouldn't fit
+  (`appearanceYields`), and a private page keeps the word and cuts the host at its head, or drops
+  the word under ten host characters (`fitPrivateHost`). The page sheet's New Tab chip is
+  `newTabItemForMore`.
+- Captures: `PlainUITests/PhoneBarCaptureTests` (skipped unless `PLAIN_CAPTURE=1`), run with
+  `scripts/matrix.sh --rows 17,se,mini,max -only-testing:PlainUITests/PhoneBarCaptureTests`.

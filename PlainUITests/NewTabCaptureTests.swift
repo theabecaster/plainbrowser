@@ -34,9 +34,10 @@ final class NewTabCaptureTests: XCTestCase {
         pause(1.5)
         shot("nt-1-page-bar")
 
-        let plus = app.buttons["newTab"].firstMatch
-        XCTAssertTrue(plus.waitForExistence(timeout: 2))
-        plus.press(forDuration: 1)
+        // The other kind's menu: the long press on "+" (the Duo), or the tabs menu (a phone,
+        // whose bar has no "+").
+        XCTAssertTrue(app.buttons["more"].firstMatch.waitForExistence(timeout: 2))
+        (app.barHasNewTab ? app.buttons["newTab"] : app.buttons["tabs"]).firstMatch.press(forDuration: 1)
         pause(0.8)
         shot("nt-2-plus-menu")
         // Close the menu without choosing: a tap on the page, far from the menu on every screen.
@@ -44,7 +45,7 @@ final class NewTabCaptureTests: XCTestCase {
         pause(0.8)
 
         // The tap, and the frames right after it, as fast as the runner takes them.
-        plus.tap()
+        app.tapNewTab()
         for frame in 1...6 { shot("nt-3-after-tap-\(frame)") }
         pause(1)
         shot("nt-4-new-tab-field")
@@ -55,7 +56,7 @@ final class NewTabCaptureTests: XCTestCase {
         shot("nt-5-two-tabs")
 
         // A stray "+": the field closed untouched goes back to the page, with frames of the way.
-        plus.tap()
+        app.tapNewTab()
         pause(1)
         closeSheet(app)
         for frame in 1...4 { shot("nt-6-cancel-\(frame)") }

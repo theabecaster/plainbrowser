@@ -154,7 +154,7 @@ import Testing
         #expect(rules.menuShowAllTabs, "same predicate as the swipe up")
         #expect(rules.back == .dimmed)
         #expect(rules.forward == .hidden)
-        #expect(rules.newTab == .shown)
+        #expect(rules.newTab == .hidden && rules.moreNewTab, "the phone bar has no +; the sheet's chip is it")
         #expect(rules.offersNewTabCard)
         #expect(rules.pullToRefresh)
         #expect(rules.menuPreviousTab == .hidden)
@@ -173,7 +173,7 @@ import Testing
         }
     }
 
-    @Test func backDimsAndForwardHidesInPlace() {
+    @Test func backDimsAndForwardHides() {
         #expect(ControlRules(Self.page(canGoBack: true)).back == .shown)
         #expect(ControlRules(Self.page(canGoForward: true)).forward == .shown)
         #expect(ControlRules(Self.page()).forward == .hidden)
@@ -305,7 +305,7 @@ import Testing
         #expect(rules.desktopSite)
         #expect(rules.blockingToggle)
         #expect(!rules.pullToRefresh, "Try Again owns it")
-        #expect(rules.back == .dimmed && rules.newTab == .shown)
+        #expect(rules.back == .dimmed && rules.moreNewTab)
     }
 
     @Test func readLaterFollowsFavoritesAndTheCopyOpensOnlyForNetworkFailures() {
@@ -707,39 +707,119 @@ import Testing
         #expect(GalleryRules.afterLastCard(screenTabStillOpen: false, otherListCount: 0) == .search)
     }
 
-    // MARK: The bar's New Tab button (docs/research/new-tab.md)
+    // MARK: New Tab: "+" in the Duo's bars, the sheet's chip on a phone (docs/research/new-tab.md,
+    // docs/research/phone-bar.md)
 
-    @Test func newTabButtonShowsOnEveryPageAndNeverOnStart() {
+    /// The three places the buttons can sit.
+    static func bars(_ state: ChromeState) -> (phone: ChromeState, vertical: ChromeState, top: ChromeState) {
+        var vertical = state
+        vertical.usesVerticalBar = true
+        var top = state
+        top.usesTopBar = true
+        return (state, vertical, top)
+    }
+
+    @Test func thePhoneBarIsTheBarWithoutTheDuosBars() {
+        let bars = Self.bars(Self.page())
+        #expect(ControlRules(bars.phone).usesPhoneBar)
+        #expect(!ControlRules(bars.vertical).usesPhoneBar)
+        #expect(!ControlRules(bars.top).usesPhoneBar)
+    }
+
+    @Test func newTabButtonShowsOnEveryPageInTheDuosBarsAndNeverOnStart() {
         // Every page condition, regular or private, first tab or last, side tabs or not.
         for condition: PageCondition in [.loading, .loaded, .failed, .crashed, .awaitingResubmit] {
             for isPrivate in [false, true] {
                 for hasNext in [false, true] {
-                    var state = Self.page(others: 1, condition: condition, isPrivate: isPrivate, hasNext: hasNext)
-                    #expect(ControlRules(state).newTab == .shown, "\(condition), private \(isPrivate), next \(hasNext)")
-                    state.sideTabs = true
-                    #expect(ControlRules(state).newTab == .shown)
+                    let page = Self.page(others: 1, condition: condition, isPrivate: isPrivate, hasNext: hasNext)
+                    let bars = Self.bars(page)
+                    for var state in [bars.vertical, bars.top] {
+                        #expect(ControlRules(state).newTab == .shown, "\(condition), private \(isPrivate), next \(hasNext)")
+                        #expect(!ControlRules(state).moreNewTab, "one New Tab on screen (principle 8)")
+                        state.sideTabs = true
+                        #expect(ControlRules(state).newTab == .shown)
+                    }
                 }
             }
         }
         var reader = Self.page()
         reader.isReaderOpen = true
-        #expect(ControlRules(reader).newTab == .shown)
-        // Start: already a new tab, with or without others, regular or private.
-        #expect(ControlRules(Self.firstRun).newTab == .hidden)
-        #expect(ControlRules(Self.emptyTab()).newTab == .hidden)
-        #expect(ControlRules(Self.emptyTab(others: 3)).newTab == .hidden)
-        #expect(ControlRules(Self.emptyTab(isPrivate: true)).newTab == .hidden)
+        #expect(ControlRules(Self.bars(reader).vertical).newTab == .shown)
+        // Start: already a new tab, with or without others, regular or private, in every bar.
+        for start in [Self.firstRun, Self.emptyTab(), Self.emptyTab(others: 3), Self.emptyTab(isPrivate: true)] {
+            let bars = Self.bars(start)
+            for state in [bars.phone, bars.vertical, bars.top] {
+                #expect(ControlRules(state).newTab == .hidden)
+                #expect(!ControlRules(state).moreNewTab)
+            }
+        }
+    }
+
+    @Test func thePhoneBarHasNoPlusAndThePageSheetHasNewTab() {
+        for condition: PageCondition in [.loading, .loaded, .failed, .crashed, .awaitingResubmit] {
+            for isPrivate in [false, true] {
+                for hasNext in [false, true] {
+                    let rules = ControlRules(Self.page(others: 1, condition: condition, isPrivate: isPrivate, hasNext: hasNext))
+                    #expect(rules.newTab == .hidden, "\(condition), private \(isPrivate), next \(hasNext)")
+                    #expect(rules.moreNewTab)
+                    // The other ways in stay: the tabs menu's items and, on the last tab, the card.
+                    #expect(rules.menuNewTab && rules.menuNewPrivateTab)
+                    #expect(rules.offersNewTabCard == !hasNext)
+                }
+            }
+        }
+        var reader = Self.page()
+        reader.isReaderOpen = true
+        #expect(ControlRules(reader).newTab == .hidden && ControlRules(reader).moreNewTab)
+        // The phone bar keeps the rest: Back, Tabs and More on every page.
+        let rules = ControlRules(Self.page())
+        #expect(rules.back == .dimmed && rules.tabsSlot == .tabs && rules.more == .shown)
     }
 
     @Test func newTabButtonAndTheSwipePastTheLastTabAgreeOnPages() {
         // The card is the same action as the button, offered only where the swipe can reach it.
         for hasNext in [false, true] {
-            let rules = ControlRules(Self.page(others: 2, hasNext: hasNext))
-            #expect(rules.newTab == .shown)
-            #expect(rules.offersNewTabCard == !hasNext)
+            let page = Self.page(others: 2, hasNext: hasNext)
+            let bars = Self.bars(page)
+            #expect(ControlRules(bars.vertical).newTab == .shown && ControlRules(bars.top).newTab == .shown)
+            #expect(ControlRules(bars.phone).moreNewTab)
+            for state in [bars.phone, bars.vertical, bars.top] {
+                #expect(ControlRules(state).offersNewTabCard == !hasNext)
+            }
         }
         let empty = ControlRules(Self.emptyTab(others: 2))
-        #expect(empty.newTab == .hidden && !empty.offersNewTabCard, "neither makes a second empty tab")
+        #expect(empty.newTab == .hidden && !empty.moreNewTab && !empty.offersNewTabCard, "neither makes a second empty tab")
+    }
+
+    // MARK: Forward in the phone bar (docs/research/phone-bar.md)
+
+    @Test func forwardJoinsThePhoneBarOnlyWithSomewhereForward() {
+        for bar in [Self.bars(Self.page()).phone, Self.bars(Self.page()).top] {
+            var state = bar
+            #expect(ControlRules(state).forward == .hidden, "it gives its slot to the pill")
+            state.canGoForward = true
+            #expect(ControlRules(state).forward == .shown)
+            state.isReaderOpen = true
+            #expect(ControlRules(state).forward == .dimmed, "does nothing in the reader, but keeps its place")
+        }
+    }
+
+    @Test func forwardKeepsItsPlaceWhileAFingerIsOnTheBar() {
+        for rule: ControlVisibility in [.shown, .dimmed, .hidden] {
+            for isPlaced in [false, true] {
+                // No finger: the rule, whatever is on screen.
+                #expect(ControlRules.forwardHeld(rule, isPlaced: isPlaced, fingerOnBar: false) == rule)
+                let held = ControlRules.forwardHeld(rule, isPlaced: isPlaced, fingerOnBar: true)
+                #expect(held.isVisible == isPlaced, "the bar's width never changes under a touch: \(rule), placed \(isPlaced)")
+            }
+        }
+        // Nothing to hold when the place already agrees.
+        #expect(ControlRules.forwardHeld(.shown, isPlaced: true, fingerOnBar: true) == .shown)
+        #expect(ControlRules.forwardHeld(.dimmed, isPlaced: true, fingerOnBar: true) == .dimmed)
+        #expect(ControlRules.forwardHeld(.hidden, isPlaced: false, fingerOnBar: true) == .hidden)
+        // A Forward that must leave stays but cannot act; one that would arrive waits.
+        #expect(ControlRules.forwardHeld(.hidden, isPlaced: true, fingerOnBar: true) == .dimmed)
+        #expect(ControlRules.forwardHeld(.shown, isPlaced: false, fingerOnBar: true) == .hidden)
     }
 }
 

@@ -1044,6 +1044,11 @@ public enum FixedChoices {
     /// too soon (a first look around); later, the habit is set. TipKit's event rule takes only a
     /// literal, so `TabsMenuTip.rules` repeats this number.
     public static let tabsTipOpens = 2
+    /// A private page in the phone bar's narrow pill keeps the word Private only while at least
+    /// this many characters of the host fit beside it; with fewer the site would be unreadable
+    /// ("Private …com"), so the word gives its room to the host. The mark and the Night glass
+    /// still say private (docs/research/phone-bar.md, design review round 3).
+    public static let privatePillKeepsHostCharacters = 10
     /// The tip shows this many times at most: it teaches one gesture, and every item in that menu
     /// is also in More, so nobody is stuck without it.
     public static let tabsTipDisplays = 1

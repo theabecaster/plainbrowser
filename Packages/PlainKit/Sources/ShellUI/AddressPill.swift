@@ -148,9 +148,23 @@ final class AddressPill: UIView {
     /// What the resting pill says, and its short form for a pill too narrow for it.
     private var restingText: NSAttributedString?
     private var compactText: NSAttributedString?
-    /// A private page's text without the private mark, for a prototype phone bar's narrow pill
-    /// (`PhoneBarVariant`, Debug only): see `fitPrivateHost`.
+    /// A private page's text without the private mark, for the phone bar's narrow pill: see
+    /// `fitPrivateHost`.
     private var privateUnmarked: NSAttributedString?
+    /// The pill sits between the phone bar's capsules (`BrowserViewController.usesSingleRow`),
+    /// where a long host may not fit: the Page Appearance glyph gives the host its room
+    /// (`appearanceYields`) and a private page keeps its site in sight (`fitPrivateHost`). Off
+    /// for the Duo's pills, which keep their own rules.
+    var fitsNarrowRow = false {
+        didSet {
+            guard fitsNarrowRow != oldValue else { return }
+            if !fitsNarrowRow, privateUnmarked != nil, !notSecure, let text = restingText {
+                // Back to the whole text, cut in the middle as a private pill's always was.
+                hostLabel.attributedText = text
+            }
+            setNeedsLayout()
+        }
+    }
     /// The reader is open over the page, or the page is translated (`setMode`).
     private var isReader = false
     private var isTranslated = false
@@ -300,7 +314,7 @@ final class AddressPill: UIView {
     /// "Not Secure — host": cut at the head it read "…ure — localhost". There the warning
     /// becomes its symbol and the host stays whole.
     private func fitHostText() {
-        if PhoneBarVariant.active.packs, !notSecure, let plain = privateUnmarked, bounds.width > 0 {
+        if fitsNarrowRow, !notSecure, let plain = privateUnmarked, bounds.width > 0 {
             return fitPrivateHost(plain)
         }
         guard notSecure, let full = restingText, let compact = compactText, bounds.width > 0 else { return }
@@ -318,10 +332,17 @@ final class AddressPill: UIView {
         if hostLabel.lineBreakMode != mode { hostLabel.lineBreakMode = mode }
     }
 
-    /// A prototype phone bar's narrow pill (`PhoneBarVariant`): a private page keeps its mark and
-    /// the word Private whole and cuts the host at its head ("…per.apple.com"), so the end of
-    /// the address, the part that names the site, stays (design review, round 1).
+    /// The phone bar's narrow pill: a private page keeps its mark and the word Private whole and
+    /// cuts the host at its head ("…per.apple.com"), so the end of the address, the part that
+    /// names the site, stays (docs/research/phone-bar.md, design review round 1).
     private func fitPrivateHost(_ plain: NSAttributedString) {
+        let room = hostRoom
+        // Fitted once per text and width: layout passes in between reuse the answer (and the
+        // same attachment, so the label sees an equal text and does not lay out again).
+        if let fit = privateFit, fit.room == room, fit.font == hostLabel.font, fit.plain.isEqual(to: plain) {
+            if hostLabel.attributedText != fit.result { hostLabel.attributedText = fit.result }
+            return
+        }
         let font = hostLabel.font as Any
         func width(_ text: NSAttributedString) -> CGFloat {
             let measured = NSMutableAttributedString(attributedString: text)
@@ -334,21 +355,31 @@ final class AddressPill: UIView {
         // characters, the word gives its room to the host (the mark and the Night glass still say
         // private; design review, round 3).
         func fitted(word: Bool) -> (NSAttributedString, Int) {
-            var wanted = Self.privateMarked(plain, onPage: word)
-            var cut = 0
-            while width(wanted) > hostRoom, cut < plain.length - 4 {
-                cut += 1
+            func text(cut: Int) -> NSAttributedString {
+                guard cut > 0 else { return Self.privateMarked(plain, onPage: word) }
                 let rest = NSMutableAttributedString(attributedString: plain.attributedSubstring(from: NSRange(location: cut, length: plain.length - cut)))
                 rest.insert(NSAttributedString(string: "…", attributes: rest.attributes(at: 0, effectiveRange: nil)), at: 0)
-                wanted = Self.privateMarked(rest, onPage: word)
+                return Self.privateMarked(rest, onPage: word)
             }
-            return (wanted, plain.length - cut)
+            // The smallest cut that fits (a longer cut is never wider), found by halving: a long
+            // private search query is a few measurements, not one per character.
+            var low = 0, high = max(0, plain.length - 4)
+            guard width(text(cut: 0)) > room, high > 0 else { return (text(cut: 0), plain.length) }
+            while low < high {
+                let middle = (low + high) / 2
+                if width(text(cut: middle)) > room { low = middle + 1 } else { high = middle }
+            }
+            return (text(cut: low), plain.length - low)
         }
         var result = fitted(word: true)
-        if result.1 < min(10, plain.length) { result = fitted(word: false) }
+        if result.1 < min(FixedChoices.privatePillKeepsHostCharacters, plain.length) { result = fitted(word: false) }
         let wanted = result.0
+        privateFit = (plain, room, hostLabel.font, wanted)
         if hostLabel.attributedText != wanted { hostLabel.attributedText = wanted }
     }
+
+    /// The last private fit (`fitPrivateHost`): what was fitted, into which room, and the answer.
+    private var privateFit: (plain: NSAttributedString, room: CGFloat, font: UIFont?, result: NSAttributedString)?
 
     /// The top bar's pill, which a side pane or a sidebar can make narrow: there a warning that
     /// does not fit becomes its symbol (`fitHostText`). The bottom pill keeps the words.
@@ -402,8 +433,8 @@ final class AddressPill: UIView {
         darkPagesIndicator != .hidden && !isEditing && !isCompact && !isSlidingHost && !appearanceYields
     }
 
-    /// A prototype phone bar's narrow pill (`PhoneBarVariant`, Debug only): the Page Appearance
-    /// glyph gives its room to the host when the host would not fit beside it (design review,
+    /// The phone bar's narrow pill: the Page Appearance glyph gives its room to the host when the
+    /// host would not fit beside it, by measured width (docs/research/phone-bar.md, design review
     /// round 2). Site Settings and the page sheet keep the control.
     private var appearanceYields = false
 
@@ -413,7 +444,7 @@ final class AddressPill: UIView {
     }
 
     private var appearanceShouldYield: Bool {
-        guard PhoneBarVariant.active.packs, darkPagesIndicator != .hidden, let text = restingText, bounds.width > 0 else { return false }
+        guard fitsNarrowRow, darkPagesIndicator != .hidden, let text = restingText, bounds.width > 0 else { return false }
         let room = bounds.width - (Spacing.xxs + Metrics.tapTarget) + hostTrailing.constant
         return Self.width(of: text, font: hostLabel.font) > room
     }

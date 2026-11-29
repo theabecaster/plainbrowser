@@ -65,8 +65,13 @@ extension BrowserViewController {
     // MARK: Translate Page
 
     /// Translate Page on a page in a language the user doesn't read, subtitled with the pair
-    /// ("French to English"); Show Original while it is translated (state rules §4).
+    /// ("French to English"); Show Original while it is translated (state rules §4). Under the
+    /// reader too: the reader is a view of the page and follows its translation
+    /// (`WebViewPool.setReader(_:for:)`), so the item acts on what the user reads.
     func translateMenuItems(for tab: Tab, item: TranslateItem) -> [UIMenuElement] {
+        // TODO(B5): fold this into `ControlRules.translate` (`isReaderOpen` no longer hides it:
+        // `.showOriginal` while translated, `.translate` on a foreign page) and drop the override.
+        let item = isShowingReader ? Self.readerTranslateItem(for: tab) : item
         switch item {
         case .hidden:
             return []
@@ -80,6 +85,8 @@ extension BrowserViewController {
             show.state = .on
             return [show]
         case .translate:
+            // A page Screen Time covers offers nothing to translate (the engine refuses too).
+            guard !session.pool.isBlockedByScreenTime(tab) else { return [] }
             let translate = UIAction(
                 title: "Translate Page", subtitle: Self.languagePair(tab), image: UIImage(systemName: "translate")
             ) { [weak tab] _ in
@@ -88,6 +95,21 @@ extension BrowserViewController {
             translate.accessibilityIdentifier = "menu.translate"
             return [translate]
         }
+    }
+
+    /// The translate item while the reader shows the tab's article: as on the page, minus the
+    /// page's load state (the article has finished).
+    static func readerTranslateItem(for tab: Tab) -> TranslateItem {
+        if tab.translation != .original { return .showOriginal }
+        return tab.translationTarget != nil ? .translate : .hidden
+    }
+
+    /// Keeps the engine told which reader view is over the tab on screen, so the reader follows
+    /// the page's translation. Called with every chrome update (`updateButtons()`); the pool acts
+    /// only when something changed.
+    func syncReaderTranslation() {
+        guard let tab = currentTab else { return }
+        session.pool.setReader(isShowingReader ? engineUI.reader.webView : nil, for: tab)
     }
 
     /// "French to English", in the user's language; nil when either name is unknown.
@@ -115,7 +137,7 @@ extension BrowserViewController {
         let page = tab.url
         showToastWhenFree { [weak self, weak tab] in
             guard let self, let tab, tab === self.currentTab, tab.url == page, tab.translationTarget != nil,
-                  tab.translation == .original, !defaults.bool(forKey: key)
+                  tab.translation == .original, !defaults.bool(forKey: key), !self.session.pool.isBlockedByScreenTime(tab)
             else { return }
             defaults.set(true, forKey: key)
             self.tabsUI.toast.show(String(localized: "This page is in \(language)"), button: "Translate") { [weak tab] in

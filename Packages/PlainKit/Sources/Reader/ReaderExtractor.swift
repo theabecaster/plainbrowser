@@ -173,6 +173,17 @@ import WebKit
         return result
     }
 
+    /// A copy of the page in the site's own words, an expression. A translated page (WebEngine's
+    /// `PageTranslation`) puts its original text in place for the copy and its translation back
+    /// inside the two dispatches, before anything paints; an untranslated page just clones. So
+    /// the reader and a reading-list copy keep the original, and the reader follows the
+    /// translation itself.
+    static let originalCopy = """
+        (() => { document.dispatchEvent(new Event("plain-translate-original"));
+          try { return document.cloneNode(true); }
+          finally { document.dispatchEvent(new Event("plain-translate-translated")); } })()
+        """
+
     private static let missing = "missing"
     /// The reader-world global that names the current document.
     private static let tokenName = "__plainReaderDocument"
@@ -190,8 +201,12 @@ import WebKit
         if (typeof Readability !== "function" || typeof isProbablyReaderable !== "function") return "missing";
         const token = globalThis.\(tokenName) ??= Math.random().toString(36).slice(2) + Date.now().toString(36);
         try {
-          if (!document.body || !isProbablyReaderable(document)) return token + "\\nnone";
-          const a = new Readability(document.cloneNode(true)).parse();
+          if (!document.body) return token + "\\nnone";
+          // The check and the parse both read the site's words (a translation can shorten
+          // paragraphs under the check's threshold).
+          const copy = \(originalCopy);
+          if (!isProbablyReaderable(copy)) return token + "\\nnone";
+          const a = new Readability(copy).parse();
           if (!a || !a.content || !(a.textContent || "").trim()) return token + "\\nnone";
           const t = document.createElement("template");
           t.innerHTML = a.content;
@@ -220,9 +235,41 @@ import WebKit
             const here = href.startsWith("#") || (href.includes("#") && href.split("#")[0] === document.URL.split("#")[0]);
             if ((text === "" || text === "#" || text === "¶" || text === "§") && here) link.remove();
           });
+          // Opening blocks some sites put before the article: a short section label ending in a
+          // dash ("Biz & IT —", the eyebrow) and a one-sentence summary heading (the dek, often the
+          // page's description). They move to the reader's header instead of reading as headings.
+          // Only headings among the first few blocks count, so a first paragraph always stays.
+          const norm = s => (s || "").replace(/\\s+/g, " ").trim();
+          const excerpt = norm(a.excerpt);
+          let eyebrow = null, dek = null;
+          const lead = Array.from(t.content.querySelectorAll("h1,h2,h3,h4,h5,h6,p")).slice(0, 3);
+          for (const [i, el] of lead.entries()) {
+            const text = norm(el.textContent);
+            if (!text) continue;
+            const heading = /^H[1-6]$/.test(el.tagName);
+            if (!heading) break;
+            // The title, if Readability kept it, is the header's already: look past it.
+            if (text === norm(a.title)) continue;
+            const next = lead[i + 1];
+            const nextIsDek = next && /^H[1-6]$/.test(next.tagName) && norm(next.textContent).length >= 40;
+            if (!eyebrow && !dek && text.length <= 40 && text.split(" ").length <= 5
+                && (/\\s[\\u2014\\u2013|:-]$/.test(text) || /[\\u2014\\u2013]$/.test(text) || nextIsDek)) {
+              eyebrow = text.replace(/\\s*[\\u2014\\u2013|:-]\\s*$/, "");
+              el.remove();
+              continue;
+            }
+            if (!dek && ((excerpt && text === excerpt) || (text.length >= 40 && /[.!?\\u2026]$/.test(text)))) {
+              dek = text;
+              el.remove();
+              continue;
+            }
+            break;
+          }
           const box = document.createElement("div");
           box.appendChild(t.content);
           return token + "\\n" + JSON.stringify({
+            eyebrow: eyebrow || null,
+            dek: dek || null,
             title: a.title || document.title || "",
             byline: a.byline || null,
             siteName: a.siteName || null,

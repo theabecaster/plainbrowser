@@ -57,6 +57,8 @@ final class PageFeatureTests: XCTestCase {
         let translate = app.buttons["menu.translate"]
         XCTAssertTrue(translate.waitForExistence(timeout: 3), "a French page offers Translate Page")
         XCTAssertTrue(translate.label.hasPrefix("Translate Page"), translate.label)
+        // The tile keeps its language pair, as a second caption line (state rules §4).
+        XCTAssertTrue(translate.label.hasSuffix("French to English"), translate.label)
         shot("t1-menu-translate")
         translate.tap()
         XCTAssertTrue(app.webViews.staticTexts["The Saturday market"].waitForExistence(timeout: 10), "the page is translated")
@@ -73,6 +75,44 @@ final class PageFeatureTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Le marché du samedi"].waitForExistence(timeout: 5), "the original is back")
         Thread.sleep(forTimeInterval: 0.5)
         shot("t4-original")
+    }
+
+    /// Under the reader, Translate Page translates the article the user reads (and the page
+    /// under it); Show Original brings both back. Hiding the reader shows the page translated.
+    func testTranslateInTheReader() throws {
+        let app = try launch()
+        go(app, to: "/french-article", heading: "La page tranquille")
+        // Show Reader waits for the article check, Translate Page for the language check.
+        Thread.sleep(forTimeInterval: 2)
+        openPageMenu(app)
+        let reader = app.buttons["menu.reader"]
+        XCTAssertTrue(reader.waitForExistence(timeout: 3))
+        reader.tap()
+        let readerView = app.webViews["readerView"]
+        XCTAssertTrue(readerView.waitForExistence(timeout: 5))
+        let paragraph = readerView.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Paragraphe 1 '")).firstMatch
+        XCTAssertTrue(paragraph.waitForExistence(timeout: 5), "the reader shows the article")
+        Thread.sleep(forTimeInterval: 0.6)
+
+        openPageMenu(app)
+        let translate = app.buttons["menu.translate"]
+        XCTAssertTrue(translate.waitForExistence(timeout: 3), "Translate Page is offered under the reader")
+        XCTAssertTrue(translate.label.hasPrefix("Translate Page"), translate.label)
+        shot("r1-reader-menu-translate")
+        translate.tap()
+        let translated = readerView.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '[EN] Paragraphe 1 '")).firstMatch
+        XCTAssertTrue(translated.waitForExistence(timeout: 10), "the reader's article is translated")
+        Thread.sleep(forTimeInterval: 0.8)
+        shot("r2-reader-translated")
+
+        openPageMenu(app)
+        let original = app.buttons["menu.translate"]
+        XCTAssertTrue(original.waitForExistence(timeout: 3))
+        XCTAssertTrue(original.label.hasPrefix("Show Original"), original.label)
+        shot("r3-reader-menu-show-original")
+        original.tap()
+        XCTAssertTrue(paragraph.waitForExistence(timeout: 5), "the reader's original is back")
+        XCTAssertFalse(translated.exists)
     }
 
     func testForeignPageHintShowsOnce() throws {
@@ -199,10 +239,91 @@ final class PageFeatureTests: XCTestCase {
         closeMenu(app)
     }
 
+    /// The reader and Translate for screenshots (`TEST_RUNNER_PLAIN_CAPTURE=1`, the matrix sets
+    /// it): an article in the reader, a French article's page sheet (the tile's language pair),
+    /// the reader translated, and on a regular width (the Duo's inner screen) the side pane's
+    /// reader at its narrow width and at Full Width.
+    func testCaptureReader() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        var app = try launch()
+        // The side pane's reader first, where the screen has room for the pane (its own launch).
+        go(app, to: "/article", heading: "The Quiet Page")
+        Thread.sleep(forTimeInterval: 1.5)
+        openPageMenu(app)
+        let sidePane = app.buttons["menu.sidePane"]
+        if sidePane.waitForExistence(timeout: 2) {
+            sidePane.tap()
+            let picker = app.segmentedControls["sidePane.picker"]
+            XCTAssertTrue(picker.waitForExistence(timeout: 3))
+            picker.buttons.element(boundBy: 0).tap()
+            XCTAssertTrue(app.webViews["sidePane.readerView"].waitForExistence(timeout: 10))
+            Thread.sleep(forTimeInterval: 1.2)
+            shot("pane-reader")
+            let full = app.buttons.matching(NSPredicate(format: "label == 'Full Width'")).firstMatch
+            if full.waitForExistence(timeout: 2) {
+                full.tap()
+                Thread.sleep(forTimeInterval: 1.2)
+                shot("pane-reader-full-width")
+            }
+            app.terminate()
+            app = try launch()
+            go(app, to: "/article", heading: "The Quiet Page")
+            Thread.sleep(forTimeInterval: 1.5)
+        } else {
+            closeMenu(app)
+        }
+
+        // Captures, not checks (testTranslateInTheReader checks these): on the inner screen
+        // XCUITest can wait on the app's idle past a step's timeout.
+        openPageMenu(app)
+        app.buttons["menu.reader"].tap()
+        let readerView = app.webViews["readerView"]
+        if readerView.waitForExistence(timeout: 10) {
+            Thread.sleep(forTimeInterval: 1)
+            shot("reader-article")
+        }
+
+        go(app, to: "/french-article", heading: "La page tranquille")
+        Thread.sleep(forTimeInterval: 2)
+        openPageMenu(app)
+        XCTAssertTrue(app.buttons["menu.translate"].waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 0.6)
+        shot("sheet-translate-pair")
+        app.buttons["menu.reader"].tap()
+        let translated = readerView.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '[EN] '")).firstMatch
+        if readerView.waitForExistence(timeout: 10) {
+            Thread.sleep(forTimeInterval: 0.8)
+            openPageMenu(app)
+            XCTAssertTrue(app.buttons["menu.translate"].waitForExistence(timeout: 3))
+            Thread.sleep(forTimeInterval: 0.6)
+            shot("reader-sheet-translate")
+            app.buttons["menu.translate"].tap()
+            if translated.waitForExistence(timeout: 10) {
+                Thread.sleep(forTimeInterval: 0.8)
+                shot("reader-translated")
+            }
+            openPageMenu(app)
+            app.buttons["menu.translate"].tap()
+            Thread.sleep(forTimeInterval: 0.5)
+            openPageMenu(app)
+            app.buttons["menu.reader"].tap()
+            Thread.sleep(forTimeInterval: 0.8)
+        } else {
+            closeMenu(app)
+        }
+    }
+
+    /// Every screen (the Duo has two, and the one that is off is black); the matrix keeps the one
+    /// that shows something.
     private func shot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        for screen in XCUIScreen.screens {
+            let image = screen.screenshot()
+            let size = image.image.size
+            let suffix = XCUIScreen.screens.count > 1 ? "-\(Int(size.width))x\(Int(size.height))" : ""
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = "\(name)\(suffix)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
     }
 }

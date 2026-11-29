@@ -75,34 +75,8 @@ Owns `Reader/*` (including `reader.css`), WebEngine `PageTranslation`, `WebViewP
 `PlainUITests/PageFeatureTests.swift`. A state-rules change (§4) goes to the lead with the hand-back
 (B5 owns docs/state-rules.md).
 
-- [B3] **Reader kicker and deck.** Opening blocks some sites put before the article (Ars'
-  "Biz & IT —" kicker and bold deck) read as two extra headings. Tag them `.eyebrow`/`.dek` during
-  extraction and style them. Verify: ReaderExtractorTests on the Ars fixture.
-- [B3] **Reader latest-show race.** No test where an older `ReaderSchemeHandler.show` finishes after
-  a newer one. Add one (a delay seam in the handler if needed). Verify: the new ReaderRendererTests
-  case.
-- [B3] **Reader and Reduce Transparency.** WebKit has no `prefers-reduced-transparency`, so the
-  reader keeps its texture. Set a root class from the setting and update it on change while the
-  reader is open. Verify: a ReaderRendererTests case; a reader capture with Reduce Transparency.
-- [B3] **Reader in the side pane at 250 pt.** Infobox tables look clipped; the publisher line,
-  large title and rule fill the first screen. Add a narrow-width reader style. Verify: SidePaneTests
-  reader capture on the inner screen.
-- [B3] **Reader line length at Full Width.** About 95 characters a line across the inner screen.
-  Cap the measure near 70 characters. Verify: the pane reader capture at Full Width; phone reader
-  unchanged.
-- [B3] **Translate: sentence context across links.** Each text node is translated alone. Translate
-  a block as one `AttributedString` with a run per node and map the runs back. Verify: a
-  TranslationTests split-sentence case; the Duo.
-- [B3] **Translate: frames and shadow roots.** Only the main document is translated. Walk open
-  shadow roots and same-origin frames. Verify: TranslationTests fixtures.
-- [B3] **Translate: attributes.** `placeholder`, `title`, `alt`, `aria-label` and button values
-  stay in the original language. Translate them and restore them on Show Original. Verify: a
-  TranslationTests case.
-- [B3] **Translate: the reader.** Translate Page is hidden under the reader. Run the translator in
-  the reader's web view and offer it there. Verify: a PageFeatureTests case with the reader open.
-- [B3] **Translate tile loses its language pair.** The captioned tile drops "French to English"
-  (state rules §4 asks for it). Show the pair as a second caption line. Verify: PageFeatureTests;
-  the page sheet on the Duo outer screen.
+All ten items done 2026-11-28 (B3 lane). What only the Duo can tell is under Device pass
+("Translate's block runs").
 
 ### B4: Duo panes and side pane
 
@@ -319,7 +293,10 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
   on real links and images, and on images inside iframes (Save Image, Copy Image); the find bar
   above the keyboard with the bottom pill; PiP and fullscreen with a real video; `<input
   type=file>` and `capture` pickers; location and camera prompts; Translate's download sheet,
-  `.lowLatency` quality and timings; HTTPS-first on a `.local` or intranet name; WebKit removing a
+  `.lowLatency` quality and timings; Translate's block runs (a sentence across a link goes as one
+  `AttributedString` with a link mark per run: whether the framework keeps the marks and their
+  order, so each part returns to its node; the log line "blocks lost their runs" says when it
+  falls back to run by run), on a French page with links mid-sentence; HTTPS-first on a `.local` or intranet name; WebKit removing a
   deleted profile's store with real pages.
 - **Duo tests the simulator skips:** Save Image and the summary-ends test (no synthesized long
   press or Home on the Duo simulator); after a card's long press with drag-to-reorder, that no

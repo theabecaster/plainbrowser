@@ -18,15 +18,20 @@ public struct ReaderRenderer: Sendable {
 
     public init() {}
 
+    /// The root class that flattens the paper while Reduce Transparency is on. WebKit has no
+    /// `prefers-reduced-transparency`, so the reader sets it from the system setting.
+    static let reduceTransparencyClass = "reduce-transparency"
+
     /// The full reader page for `article`. Reads the template on first use and builds the page off
-    /// the main thread.
-    @concurrent public func page(for article: ReaderArticle) async throws -> String {
-        try await ReaderResources.template().render(Self.values(for: article))
+    /// the main thread. `reduceTransparency` is the system setting, read by the caller on the main
+    /// thread.
+    @concurrent public func page(for article: ReaderArticle, reduceTransparency: Bool = false) async throws -> String {
+        try await ReaderResources.template().render(Self.values(for: article, reduceTransparency: reduceTransparency))
     }
 
     /// The page as UTF-8 data, ready to serve. Built off the main thread.
-    @concurrent func pageData(for article: ReaderArticle) async throws -> Data {
-        Data(try await page(for: article).utf8)
+    @concurrent func pageData(for article: ReaderArticle, reduceTransparency: Bool) async throws -> Data {
+        Data(try await page(for: article, reduceTransparency: reduceTransparency).utf8)
     }
 
     /// Whether `url` is a reader page or its stylesheet. The reader web view's navigation
@@ -37,17 +42,22 @@ public struct ReaderRenderer: Sendable {
 
     /// The template slots for `article`. Text values are escaped; `content` is Readability's
     /// cleaned HTML and goes in as is.
-    static func values(for article: ReaderArticle) -> [String: String] {
+    static func values(for article: ReaderArticle, reduceTransparency: Bool = false) -> [String: String] {
         let site = clean(article.siteName) ?? article.url?.host().map(Self.displayHost)
         var byline = clean(article.byline)
         if let line = byline, let site, line.caseInsensitiveCompare(site) == .orderedSame { byline = nil }
 
         var meta = ""
         if site != nil || byline != nil {
-            let parts = [site.map { #"<span class="site">\#(escape($0))</span>"# }, byline.map(escape)]
+            let parts = [site.map { #"<span class="site" translate="no">\#(escape($0))</span>"# }, byline.map(escape)]
             meta = #"<p class="meta">\#(parts.compactMap { $0 }.joined(separator: " · "))</p>"#
         }
+        let eyebrow = clean(article.eyebrow).map { #"<p class="eyebrow">\#(escape($0))</p>"# } ?? ""
+        let dek = clean(article.dek).map { #"<p class="dek">\#(escape($0))</p>"# } ?? ""
         return [
+            "class": reduceTransparency ? reduceTransparencyClass : "",
+            "eyebrow": eyebrow,
+            "dek": dek,
             "lang": escape(sanitizedLanguage(article.lang)),
             "dir": ["ltr", "rtl"].contains(article.dir?.lowercased()) ? article.dir!.lowercased() : "auto",
             "title": escape(clean(article.title) ?? ""),

@@ -58,19 +58,37 @@ final class AppleTranslator: PageTranslator {
     }
 
     func translate(_ texts: [String], from source: Locale.Language, to target: Locale.Language) async throws -> [String] {
-        try await translate(texts, from: source, to: target, retry: true)
+        try await run(from: source, to: target, retry: true) { try await $0.translate(texts) }
     }
 
-    private func translate(
-        _ texts: [String], from source: Locale.Language, to target: Locale.Language, retry: Bool
-    ) async throws -> [String] {
+    /// A block's runs go as one `AttributedString`, each run marked, so the sentence is
+    /// translated with its context and each part comes back to its node. A unit whose marks
+    /// don't all come back (the framework merged or dropped one) is translated run by run.
+    func translate(units: [[String]], from source: Locale.Language, to target: Locale.Language) async throws -> [[String]] {
+        let answers = try await run(from: source, to: target, retry: true) { try await $0.translate(units: units) }
+        let lost = answers.indices.filter { answers[$0] == nil }
+        guard !lost.isEmpty else { return answers.map { $0! } }
+        logger.notice("translate: \(lost.count, privacy: .public) of \(units.count, privacy: .public) blocks lost their runs; translated run by run")
+        let alone = try await PageTranslationRuns.eachRunAlone(lost.map { units[$0] }) {
+            try await self.translate($0, from: source, to: target)
+        }
+        var out = answers
+        for (index, runs) in zip(lost, alone) { out[index] = runs }
+        return out.map { $0! }
+    }
+
+    /// Runs `work` on the pair's session, one batch after another on that session.
+    private func run<T: Sendable>(
+        from source: Locale.Language, to target: Locale.Language, retry: Bool,
+        _ work: @escaping @Sendable (SessionBox) async throws -> T
+    ) async throws -> T {
         let key = "\(source.maximalIdentifier)>\(target.maximalIdentifier)"
         let box = sessions[key] ?? SessionBox(source: source, target: target)
         sessions[key] = box
         let previous = lastBatch[key]
-        let batch = Task { () -> Result<[String], any Error> in
+        let batch = Task { () -> Result<T, any Error> in
             await previous?.value
-            do { return .success(try await box.translate(texts)) } catch { return .failure(error) }
+            do { return .success(try await work(box)) } catch { return .failure(error) }
         }
         lastBatch[key] = Task { _ = await batch.value }
         do {
@@ -81,7 +99,7 @@ final class AppleTranslator: PageTranslator {
             if sessions[key] === box { sessions[key] = nil }
             guard retry, await askToDownload(source, target) else { throw error }
             // Through the chain again, with a new session.
-            return try await translate(texts, from: source, to: target, retry: false)
+            return try await run(from: source, to: target, retry: false, work)
         }
     }
 
@@ -147,6 +165,23 @@ private nonisolated final class SessionBox: @unchecked Sendable {
     func translate(_ texts: [String]) async throws -> [String] {
         let responses = try await session.translations(from: texts.map { TranslationSession.Request(sourceText: $0) })
         return responses.map(\.targetText)
+    }
+
+    /// `units` in one batch: a one-run unit as plain text, a longer one as an `AttributedString`
+    /// whose runs carry their index (`PageTranslationRuns.attributed(_:)`). Nil for a unit whose
+    /// runs didn't all come back.
+    func translate(units: [[String]]) async throws -> [[String]?] {
+        let requests = units.enumerated().map { index, runs in
+            let id = String(index)
+            guard runs.count > 1 else { return TranslationSession.Request(sourceText: runs.first ?? "", clientIdentifier: id) }
+            return TranslationSession.Request(sourceText: PageTranslationRuns.attributed(runs), clientIdentifier: id)
+        }
+        let responses = try await session.translations(from: requests)
+        guard responses.count == units.count else { throw CancellationError() }
+        return zip(units, responses).map { runs, response in
+            guard runs.count > 1 else { return [response.targetText] }
+            return response.attributedTargetText.flatMap { PageTranslationRuns.runs(of: $0, source: runs) }
+        }
     }
 }
 

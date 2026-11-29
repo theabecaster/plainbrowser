@@ -150,6 +150,23 @@ import WebKit
         #expect(reloaded?.title != first.title)
     }
 
+    /// Ars' "Biz & IT —" kicker and bold deck sit before the article: they come out of the body
+    /// as the eyebrow and the dek, so they no longer read as two extra headings.
+    @Test func takesTheKickerAndDeckOutOfTheBody() async throws {
+        let article = try #require(try await ReaderExtractor().article(in: try await load("ars-1")))
+        #expect(article.eyebrow == "Biz & IT")
+        #expect(article.dek == "Two-year-old bug exposes thousands of servers to crippling attack.")
+        #expect(!article.contentHTML.contains("Biz &amp; IT"), "the kicker left the body")
+        #expect(!article.contentHTML.contains("Two-year-old bug exposes"), "the deck left the body")
+        #expect(article.contentHTML.contains("<p"), "the body keeps its paragraphs")
+        // Articles without an opening block keep every heading and paragraph.
+        for name in ["v8-blog", "dropbox-blog", "wikipedia"] {
+            let other = try #require(try await ReaderExtractor().article(in: try await load(name)))
+            #expect(other.eyebrow == nil, "\(name): \(other.eyebrow ?? "")")
+            #expect(other.dek == nil, "\(name): \(other.dek ?? "")")
+        }
+    }
+
     /// Readability lives in the reader world: the page's own scripts cannot see it.
     @Test func runsOutsideThePageWorld() async throws {
         let webView = try await load("v8-blog")

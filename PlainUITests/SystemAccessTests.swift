@@ -152,6 +152,9 @@ final class SystemAccessTests: XCTestCase {
     /// WebKit's link menu: then the test skips, and the line itself is covered by
     /// `SystemAccessTests.photos` in BrowserCoreTests.
     func testSaveImageWithPhotosOff() throws {
+        // The link's live preview keeps the app from idling for about a minute, and XCUITest waits
+        // for idle before the press ends and again before the tap: more than the default two.
+        executionTimeAllowance = 240
         let app = try launch(["-PlainSystemAccess", "photos=denied"])
         go(app, to: "/photo", heading: "Photo")
         Thread.sleep(forTimeInterval: 1)

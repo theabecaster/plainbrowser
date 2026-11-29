@@ -454,16 +454,17 @@ the same card. The states in this document read "darkened" for both directions (
 code). Decision: docs/decisions.md, "Page appearance works both ways"; facts and numbers:
 docs/research/notes.md, "Page appearance, both ways".
 
-Verification of that change: `swift test` all suites; WebEngineTests/DarkPagesTests 38/38 on the
-iPhone 17 simulator (fixtures: light-only, dark-only, both schemes, `only dark`, a dark scheme
-with no colors, a photo gallery, a photo viewer, a video page, a map on a canvas, a code editor,
-a hidden player, heroes, a single-page app, inline buttons, frames, added content);
-DarkPagesUITests on the iPhone SE, 17 and 18 Pro Max 9/9 (the inner-screen test skips), on the
-Duo's outer screen 8/9 and its inner screen (unfolded through Device Hub) 9/10. The one failure
-on both Duo screens, `testIgnoredShowsAgainOnAnotherSiteNextTime`, fails the same way on dev
-(run there on the same simulator): not this change's. Captures read on all five in both of
-Plain's themes. Codex: three code rounds (4, 2 and 1 blocking, all fixed), one design round (no
-blocking; the status-bar strip, the card's order and shadow, the footer fixed).
+Verification of that change, rebased on dev (2026-11-28): `swift test` all suites;
+WebEngineTests/DarkPagesTests all 38 on the iPhone 17 simulator (fixtures: light-only, dark-only,
+both schemes, `only dark`, a dark scheme with no colors, photo galleries small, large and
+captioned, a photo viewer, a video page, a map on a canvas, a code editor, a hidden and a
+faded-out player, heroes, an article that opens on two illustrations, a single-page app, inline
+buttons, frames, added content); DarkPagesUITests on the iPhone SE, 17, 18 Pro Max, the Duo's
+outer screen and the iPad mini 9/9 (the inner-screen test skips), on the Duo's inner screen
+(unfolded through Device Hub) and the iPad Pro 13-inch in both orientations 10/10. Captures read
+on each in both of Plain's themes. Codex: eight code rounds (4, 2, 1, 2, 2, 1, 1 blocking, all
+fixed, then clean), one design round (no blocking; the status-bar strip, the card's order and
+shadow, the footer fixed).
 
 Inner screen (2026-11-28): the card did not show on the Duo's inner screen. Logged there, the
 moment's checks never ran: the light check judged `/light-site` native, because its full-width

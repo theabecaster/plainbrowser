@@ -204,3 +204,8 @@ The decision is in docs/decisions.md, "Page appearance works both ways".
     (`testLinkTapToFirstPaint`, medians of 5) dev 82, 59, 58 ms, this change 53, 52, 52 ms;
     memory with ten tabs (`testMemoryWithTenTabs`, absolute footprint) dev 69.0, 68.7, 67.9 MB,
     this change 67.3, 69.4, 56.2 MB. No regression in either; the differences are the machine's.
+    Again after the rebase on dev (fc519cd6), same method, load 119 falling to 5: link paint dev
+    326 (the loaded first round), 52, 55 ms, this change 57, 50, 54 ms; memory dev 68.1, 68.2,
+    62.7 MB, this change 67.9, 68.1, 67.6 MB. The footprint lands on either of two levels about
+    5 MB apart on both sides (dev's third round here, this change's third round before); no
+    regression.

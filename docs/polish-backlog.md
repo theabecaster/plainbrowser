@@ -575,8 +575,19 @@ inner screen, whose design the iPad inherits, so it belongs to the lane that own
   past its edges when a later view adds one.
 - **The suggestion card's saturated glass and the pill's halo over dark pages** (design review):
   chrome, not this lane's.
-- **`DarkPagesUITests.testIgnoredShowsAgainOnAnotherSiteNextTime` fails on both Duo screens, on
-  dev too** (line "ignored: it comes back next time"; passes on the SE, 17 and 18 Pro Max). After
-  the app returns from the Home Screen the card does not come back on the next site. Not looked
-  into here: a test or a Duo-only bug of the suggestion's sessions.
+- **The gallery check counts hidden pictures of the same size** (code review 8). Two pictures
+  over the check points are a gallery when a third of their size follows; the scan of
+  `document.images` doesn't skip one that is `visibility:hidden` or faded out, so an article that
+  opens on two illustrations and hides a third of the same size stays dark under Light. Fails
+  safe (the page as made). Check `checkVisibility` before counting.
+- **The gallery and article fixtures run at one pane size** (code review 5): 390 x 780 in the
+  engine tests, in viewport units. The device rows cover the screens through the UI tests' pages
+  only; a wide and an iPad pane for `/dark-large-gallery`, `/dark-captioned-gallery` and
+  `/dark-illustrated` would pin the rule there.
+- **An article with three or more pictures of one size, two of them filling the first screen**
+  reads as a gallery and stays dark under Light. Rare, and safe; prose against pictures was
+  tried and dropped (captions and footers are paragraphs too).
+- **Capture test on the iPad Pro simulator:** a run's first launch there takes a minute to go
+  idle, and the suggestion card can be gone before the capture test looks, so that shot is
+  taken only when the card is up. The suggestion's own tests pass there.
 

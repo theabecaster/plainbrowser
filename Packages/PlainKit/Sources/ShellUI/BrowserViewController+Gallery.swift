@@ -67,6 +67,8 @@ final class TabsUIState {
     var isStartPrewarmScheduled = false
     /// The page on screen takes a fresh thumbnail at that moment (its appearance changed).
     var refreshesPageThumbnail = false
+    /// The start screen's size and safe area as last laid out (`startGeometryMayHaveChanged`).
+    var startGeometry: [CGFloat] = []
     /// The recently closed batch the gallery's last close made: nil when it made none (a private
     /// tab, an empty tab), so its Reopen offer never brings back an older close.
     var galleryCloseBatch: UUID?

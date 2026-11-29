@@ -27,11 +27,16 @@ extension BrowserViewController {
         let size = start.bounds.size
         guard !start.isHidden, start.window != nil, size.width > 0, size.height > 0,
               !isEditingAddress, !start.isReceded, !start.isSearchFieldActive else { return nil }
+        // What it shows must be the look it is filed under: leaving for another profile's tab
+        // the window's profile has already changed while this screen still shows the old one.
+        let profile = session.tabs.activeProfile
+        guard start.message == startScreenMessage(private: start.isPrivate, profile: profile),
+              tabsUI.startShortcuts == startShortcuts(private: start.isPrivate, profile: profile) else { return nil }
         let top = startPictureTop
         let picture = startPictureRenderer(size: size, top: top).image { _ in
             start.drawHierarchy(in: CGRect(x: 0, y: -top, width: size.width, height: size.height), afterScreenUpdates: false)
         }
-        let key = startPictureKey(private: start.isPrivate, profile: session.tabs.activeProfile)
+        let key = startPictureKey(private: start.isPrivate, profile: profile)
         tabsUI.startPictures[key] = picture
         // Cards of this look take this exact picture (a spun mark included); other looks keep
         // their decoded ones.
@@ -133,6 +138,17 @@ extension BrowserViewController {
                 MainActor.assumeIsolated { self?.refreshStartLook() }
             }
         }
+    }
+
+    /// A layout pass: a rotation, a resize or a pane change gives the start screen a new size or
+    /// safe area, a new look for every empty card, drawn again at idle. One comparison per pass.
+    func startGeometryMayHaveChanged() {
+        let start = tabsUI.start
+        let geometry = [start.bounds.width, start.bounds.height, start.safeAreaInsets.top, start.safeAreaInsets.left,
+                        start.safeAreaInsets.bottom, start.safeAreaInsets.right]
+        guard geometry != tabsUI.startGeometry else { return }
+        tabsUI.startGeometry = geometry
+        scheduleStartLookRefresh()
     }
 
     private func refreshStartLook() {

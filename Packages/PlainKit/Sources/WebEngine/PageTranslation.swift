@@ -333,20 +333,30 @@ enum PageTranslation {
             return true;
           };
 
-          // An open shadow root's text and attributes, watched like the document.
+          // An open shadow root's text and attributes, watched like the document. Collected each
+          // time its host is (a host the page takes away and puts back); what is translated or
+          // waiting already is skipped.
           const enter = (el) => {
-            if (el.shadowRoot && watch(el.shadowRoot)) collect(el.shadowRoot);
+            if (!el.shadowRoot) return;
+            watch(el.shadowRoot);
+            collect(el.shadowRoot);
           };
 
           // A same-origin frame's document (a cross-origin one can't be reached), now and after
-          // each load.
+          // each load. A load is a new document: the last one's text is let go first.
           const frame = (el) => {
             if (!frames.has(el)) { frames.add(el); el.addEventListener('load', onFrameLoad); }
             let doc = null;
             try { doc = el.contentDocument; } catch (e) {}
-            if (doc && doc.documentElement && watch(doc)) collect(doc.body || doc.documentElement);
+            if (!doc || !doc.documentElement) return;
+            watch(doc);
+            collect(doc.body || doc.documentElement);
           };
-          const onFrameLoad = (event) => { if (active) frame(event.currentTarget); };
+          const onFrameLoad = (event) => {
+            if (!active) return;
+            prune();
+            frame(event.currentTarget);
+          };
 
           const collect = (root) => {
             if (!root) return;
@@ -553,9 +563,14 @@ enum PageTranslation {
                   if (record.removedNodes.length > 0) removed = true;
                 }
               }
-              // What the page took away is let go, so an endless page doesn't keep it alive. A text
-              // Plain translated gets its original back first, in case the page puts it back.
-              if (removed) {
+              if (removed) prune();
+            }, MUTATION_DELAY);
+          };
+
+          // What left the page (removed, or in a frame that left or loaded another document) is
+          // let go, so an endless page doesn't keep it alive. A text Plain translated gets its
+          // original back first, in case the page puts it back.
+          const prune = () => {
                 for (const el of frames) {
                   if (live(el)) continue;
                   el.removeEventListener('load', onFrameLoad);
@@ -579,8 +594,6 @@ enum PageTranslation {
                   })).filter((unit) => unit.length > 0);
                   waiting.set(el, kept);
                 }
-              }
-            }, MUTATION_DELAY);
           };
 
           const start = () => {

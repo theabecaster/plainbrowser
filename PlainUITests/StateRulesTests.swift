@@ -505,8 +505,11 @@ final class StateRulesTests: XCTestCase {
         app.buttons["tabs"].tap()
         XCTAssertTrue(gallery.waitForExistence(timeout: 3))
         XCTAssertTrue(waitForTabCount(gallery, 3))
-        // Opening Page A leaves the empty tabs where they are.
-        cards.matching(NSPredicate(format: "label != 'New Tab'")).firstMatch.tap()
+        // Back to the New Tab on screen (⌘⇧\ again), then Page A with ⌘1, the list's first tab
+        // (in the cascade the New Tab cards lie over its card): the empty tabs stay where they are.
+        app.typeKey("\\", modifierFlags: [.command, .shift])
+        XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
+        app.typeKey("1", modifierFlags: .command)
         waitForPage(app, "Page A")
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
         app.buttons["tabs"].tap()

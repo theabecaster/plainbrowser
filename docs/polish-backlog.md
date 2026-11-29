@@ -225,8 +225,9 @@ bucket B7"). Left: one of them, and one found on the way.
 - **⌘⇧\ from a New Tab with its field up opens no switcher** (seen on the iPhone 17 simulator):
   the key reaches the shell but the switcher stays shut while the search sheet is up. Tabs and
   the swipe up are hidden while editing, so the switcher from a fresh New Tab is reached once its
-  field closes; a hardware keyboard should reach it directly. `presentGallery`'s guards
-  (`presentedViewController`) are the place to look.
+  field closes; a hardware keyboard should reach it directly. `allowsShortcut` refuses every key
+  while a view controller is presented (the search sheet is one), and `presentGallery` has the
+  same guard.
 - **A New Tab card drawn under the open field** (the switcher opened while editing, the wide top
   bar or a hardware keyboard) uses the mode's resting start screen, drawn at idle
   (`prewarmGallery`). Before the first idle draw it is the editing-state screen (keyboard up), and

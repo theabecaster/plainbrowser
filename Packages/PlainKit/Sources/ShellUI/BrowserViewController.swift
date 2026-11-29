@@ -570,7 +570,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             && buttonBar.superview === row && pill.superview === row
         guard phoneRowOrdered != phoneRow else { return }
         phoneRowOrdered = phoneRow
-        row.accessibilityElements = phoneRow ? buttonBar.accessibilityOrder(around: pill) : nil
+        // On the glass container and its content view both: the container answers for its
+        // children itself, and the UI tests still read the pill first with the content view's alone.
+        let order = phoneRow ? buttonBar.accessibilityOrder(around: pill) : nil
+        chromeGlass.accessibilityElements = order
+        row.accessibilityElements = order
     }
 
     var usesSingleRow: Bool {

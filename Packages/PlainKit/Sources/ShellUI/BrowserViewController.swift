@@ -651,6 +651,20 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         ), in: bounds)
     }
 
+    /// How far the pages run past the safe area on each side. A phone on its side (compact
+    /// height, the single bottom row) has the camera's safe area on both sides, and the page
+    /// stopped at it: paper bars beside the page. There the web view runs to the screen's edges, as
+    /// Safari's does: WebKit keeps the page's content inside the safe area and draws the page's
+    /// own background beside it. Not beside the system's vertical bar (the Duo's outer screen),
+    /// whose column is glass with no page behind it, nor under a top bar (regular windows have no
+    /// side safe area to cross).
+    func pageSideBleed(chromeOnTop: Bool) -> (leading: CGFloat, trailing: CGFloat) {
+        guard traitCollection.verticalSizeClass == .compact, !usesVerticalBar, !chromeOnTop else { return (0, 0) }
+        let safe = view.safeAreaInsets
+        let isRTL = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        return isRTL ? (safe.right, safe.left) : (safe.left, safe.right)
+    }
+
     /// Off where the top bar holds the buttons (`+TopBar`): the Duo's inner screen, as Safari.
     override public var preferredVerticalBarBehavior: UIVerticalBarBehavior {
         wantsHorizontalBars ? .disabled : .automatic

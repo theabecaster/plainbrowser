@@ -6,6 +6,7 @@ import PerfSignposts
 import TabGalleryUI
 import UIKit
 import WebEngine
+import WebKit
 
 /// What the browser keeps for the Duo layout: the last layout, the constraints it drives, the
 /// sidebar and the running fold. One stored property on `BrowserViewController`.
@@ -21,6 +22,12 @@ final class DuoUIState {
     var panesTop: NSLayoutConstraint!
     /// Which tab each pane slot has attached, so a pane change attaches or detaches only what moved.
     var slotTabs: [Int: TabID] = [:]
+    /// Each split pane's page background, watched for the gutter's part behind the top bar
+    /// (`PaneSlot.setPageBackground`): the web view it is read from, and the observation.
+    var pageColorWatches: [Int: (webView: WKWebView, observation: NSKeyValueObservation)] = [:]
+    /// How far the pages run past the safe area on each side (a phone on its side,
+    /// `BrowserViewController.pageSideBleed`), as applied to the panes' edges.
+    var pageBleed: (leading: CGFloat, trailing: CGFloat) = (0, 0)
     /// A fold, unfold or rotation is running: page insets wait for its completion.
     var isResizing = false
     var resizeGeneration = 0
@@ -84,6 +91,14 @@ extension BrowserViewController {
             slot.onTouch = { [weak self] onControl in self?.paneTouched(index, onControl: onControl) }
         }
         panes.show([0], primaryWidth: nil)
+        // A tab dragged out of the strip or the sidebar and dropped on the pages opens in the
+        // other pane.
+        panes.dropTarget.destination = { [weak self] id, point in self?.paneDropDestination(for: id, at: point) }
+        panes.dropTarget.onDrop = { [weak self] id, pane in self?.dropTab(id, inPane: pane) }
+        NotificationCenter.default.addObserver(self, selector: #selector(tabDragDidBegin(_:)), name: TabDrag.didBegin, object: nil)
+        #if DEBUG
+        installPaneProbe()
+        #endif
     }
 
     /// The window has two panes (TabStore), shown side by side or not.
@@ -163,6 +178,9 @@ extension BrowserViewController {
         // The row's place follows the status zone even when nothing else in the layout changed.
         applyTopBarPlacement(layout.chromeOnTop ? makeTopGeometry(stripHeight: layout.stripHeight) : nil, layout: layout)
         applySidePaneLayout(layout)
+        // The pages' reach past the safe area follows the bar's mode, which may change without
+        // the layout changing.
+        applyPaneEdges(layout, force: false)
         let shown = layout.splitShown ? [0, 1] : [session.tabs.focusedPane]
         guard layout != previous || shown != panes.shown else { return }
         duo.layout = layout
@@ -171,8 +189,7 @@ extension BrowserViewController {
             active \(input.isDivisionActive) occlusions \(String(describing: input.occlusions)) band \(String(describing: input.chromeBand)) split \(layout.splitShown) sidebar \(layout.sidebar.rawValue) \
             panes \(String(describing: layout.paneFrames)) lane \(String(describing: layout.chromeLane))
             """)
-        duo.panesLeading.constant = layout.sidebarOnRight ? 0 : layout.sidebarDockWidth
-        duo.panesTrailing.constant = (layout.sidebarOnRight ? -layout.sidebarDockWidth : 0) - layout.sidePaneDockWidth
+        applyPaneEdges(layout, force: true)
         if previous?.chromeOnTop != layout.chromeOnTop { topBarModeDidChange() }
         pill.shortensWarning = layout.chromeOnTop
         // A layout from another moment ends a tab list still on its way out.
@@ -204,6 +221,18 @@ extension BrowserViewController {
         if let previous, previous.showsSidebar != layout.showsSidebar { updateButtons() }
         // The side pane left the screen with the layout (a fold to the outer screen).
         if previous?.sidePaneColumn != nil, layout.sidePaneColumn == nil { sidePaneUI.controller?.paneWillHide() }
+    }
+
+    /// The panes' leading and trailing edges: beside a docked sidebar and the side pane, and past
+    /// the safe area where the page runs edge to edge (`pageSideBleed(chromeOnTop:)`). `force`:
+    /// the layout changed; otherwise only a change of the bleed is applied.
+    private func applyPaneEdges(_ layout: DuoLayout, force: Bool) {
+        let bleed = pageSideBleed(chromeOnTop: layout.chromeOnTop)
+        guard force || bleed != duo.pageBleed else { return }
+        duo.pageBleed = bleed
+        duo.panesLeading.constant = (layout.sidebarOnRight ? 0 : layout.sidebarDockWidth) - bleed.leading
+        duo.panesTrailing.constant = (layout.sidebarOnRight ? -layout.sidebarDockWidth : 0) - layout.sidePaneDockWidth
+            + bleed.trailing
     }
 
     /// Tells the pool that the panes are about to get other sizes, before any web view has one:
@@ -240,6 +269,29 @@ extension BrowserViewController {
         session.tabs.excludedFromNeighbours = split
             ? Set(panes.indices.filter { $0 != focused }.compactMap { panes[$0] })
             : []
+        watchPaneBackgrounds(looksSplit: looksSplit)
+    }
+
+    /// Each split pane's slot follows its page's background (what WebKit shows past the page's
+    /// edges) for the gutter's part behind the top bar. One observation per pane, only while the
+    /// split look shows; a slot whose web view changed is observed anew.
+    private func watchPaneBackgrounds(looksSplit: Bool) {
+        for (index, slot) in panes.slots.enumerated() {
+            let webView = looksSplit ? duo.slotTabs[index].flatMap { session.tabs.existingTab($0) }
+                .flatMap { session.pool.webView(for: $0) } : nil
+            if duo.pageColorWatches[index]?.webView === webView { continue }
+            duo.pageColorWatches[index]?.observation.invalidate()
+            duo.pageColorWatches[index] = nil
+            guard let webView else {
+                slot.setPageBackground(nil)
+                continue
+            }
+            slot.setPageBackground(webView.underPageBackgroundColor)
+            let observation = webView.observe(\.underPageBackgroundColor) { [weak slot] webView, _ in
+                Task { @MainActor in slot?.setPageBackground(webView.underPageBackgroundColor) }
+            }
+            duo.pageColorWatches[index] = (webView, observation)
+        }
     }
 
     /// Makes the other pane match the store: its tab attached when the split shows, detached when
@@ -285,6 +337,7 @@ extension BrowserViewController {
         }
         for (index, tab) in duo.slotTabs where tab == id && index != slot { duo.slotTabs[index] = nil }
         duo.slotTabs[slot] = id
+        if !duo.pageColorWatches.isEmpty || duo.layout?.splitShown == true { updatePaneLooks() }
     }
 
     /// `id`'s web view left the screen.
@@ -461,6 +514,63 @@ extension BrowserViewController {
         updatePageInsets()
     }
 
+    // MARK: A tab dropped on the pages
+
+    /// A tab's drag began in a strip or a sidebar: this window's page area takes its drop when the
+    /// tab is one of the window's.
+    @objc func tabDragDidBegin(_ note: Notification) {
+        guard let id = note.userInfo?[TabDrag.tabKey] as? TabID, session.tabs.entry(id) != nil else { return }
+        panes.dropTarget.arm()
+    }
+
+    /// Where a dragged tab would land at `point` (in the panes' view): the pane under the finger
+    /// in a split, else the second pane the drop opens. nil where a drop does nothing: no split
+    /// can show, the tab is of the other mode (a split shows one), it already shows in that pane,
+    /// or the side pane has the second pane's place.
+    func paneDropDestination(for id: TabID, at point: CGPoint) -> (pane: Int, frame: CGRect)? {
+        guard canSplit, !isShowingGallery, presentedViewController == nil, !isEditingAddress, !sidePaneUI.isRequested,
+              let entry = session.tabs.entry(id), entry.isPrivate == showsPrivateMode,
+              session.tabs.entries(private: entry.isPrivate).contains(where: { $0.id == id }) else { return nil }
+        let frames: [CGRect]
+        if isSplit {
+            guard let layout = duo.layout, layout.splitShown else { return nil }
+            frames = layout.paneFrames
+        } else {
+            var input = layoutInput()
+            input.paneCount = 2
+            let layout = DuoLayout(input)
+            guard layout.splitShown else { return nil }
+            frames = layout.paneFrames
+        }
+        guard frames.count == 2 else { return nil }
+        let top = duo.topGeometry?.expandedInset ?? pageStatusInset
+        let local = frames.map { frame -> CGRect in
+            var frame = panes.view.convert(frame, from: view)
+            let bottom = panes.view.bounds.maxY
+            frame.origin.y = top
+            frame.size.height = max(0, bottom - top)
+            return frame
+        }
+        // Not split yet: the drop opens the second pane, wherever on the pages it lands.
+        let pane = isSplit ? (point.x < local[1].minX ? 0 : 1) : 1
+        if isSplit, session.tabs.panes.indices.contains(pane), session.tabs.panes[pane] == id { return nil }
+        return (pane, local[pane])
+    }
+
+    /// The dragged tab was dropped on pane `pane`: a split opens with it in the new pane, or the
+    /// pane of a showing split takes it.
+    func dropTab(_ id: TabID, inPane pane: Int) {
+        guard paneDropDestination(for: id, at: CGPoint(x: pane == 0 ? 0 : panes.view.bounds.maxX, y: 0))?.pane == pane else { return }
+        Haptic.drop.play(in: panes.view)
+        guard isSplit else { return openInOtherPane(session.tabs.tab(id)) }
+        let signposter = Signposts.signposter
+        let interval = signposter.beginInterval(Signposts.splitOpen, id: signposter.makeSignpostID(), "drop")
+        defer { signposter.endInterval(Signposts.splitOpen, interval) }
+        let focusBefore = session.tabs.focusedPane
+        session.tabs.show(id, inPane: pane)
+        reconcilePanes(focusBefore: focusBefore)
+    }
+
     /// The page menu's pane items: Open in Other Pane where a split can show, Swap Panes and
     /// Close Pane while one shows.
     func paneMenuItems(for tab: Tab?, rules: ControlRules) -> [UIMenuElement] {
@@ -531,4 +641,53 @@ extension BrowserViewController {
         })
     }
 }
+
+#if DEBUG
+// MARK: - The panes as a UI test reads them (`-PlainPaneProbe`)
+
+/// An accessibility element whose value says what no screenshot can: each shown pane's page
+/// insets and which of its scroll edge effects are hidden. Debug builds, on request only.
+final class PaneProbe: UIView {
+    var read: (@MainActor () -> String)?
+
+    override var accessibilityValue: String? {
+        get { read?() }
+        set {}
+    }
+}
+
+extension BrowserViewController {
+    /// `-PlainPaneProbe`: an element `duo.paneProbe` whose value lists, per shown pane ("0*" is the
+    /// focused one), the page's obscured insets, where its top rests, whether the scroll view's
+    /// edge effects show, and the web view's frame in the window.
+    func installPaneProbe() {
+        guard ProcessInfo.processInfo.arguments.contains("-PlainPaneProbe") else { return }
+        let probe = PaneProbe(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        probe.isAccessibilityElement = true
+        probe.accessibilityIdentifier = "duo.paneProbe"
+        probe.isUserInteractionEnabled = false
+        probe.read = { [weak self] in self?.paneProbeValue() ?? "" }
+        view.addSubview(probe)
+    }
+
+    private func paneProbeValue() -> String {
+        let panes = session.tabs.panes
+        let focused = session.tabs.focusedPane
+        return shownPanes.map { index -> String in
+            let name = "\(index)\(index == focused ? "*" : "")"
+            guard panes.indices.contains(index), let id = panes[index], let tab = session.tabs.existingTab(id),
+                  let webView = session.pool.webView(for: tab) else { return "\(name):empty" }
+            let obscured = webView.obscuredContentInsets
+            let scrollView = webView.scrollView
+            let frame = webView.convert(webView.bounds, to: view)
+            return "\(name):top=\(Int(obscured.top.rounded())),bottom=\(Int(obscured.bottom.rounded()))"
+                + ",left=\(Int(obscured.left.rounded())),right=\(Int(obscured.right.rounded()))"
+                + ",start=\(Int(scrollView.adjustedContentInset.top.rounded()))"
+                + ",topEdge=\(scrollView.topEdgeEffect.isHidden ? "hidden" : "shown")"
+                + ",bottomEdge=\(scrollView.bottomEdgeEffect.isHidden ? "hidden" : "shown")"
+                + ",x=\(Int(frame.minX.rounded())),width=\(Int(frame.width.rounded()))"
+        }.joined(separator: ";")
+    }
+}
+#endif
 #endif

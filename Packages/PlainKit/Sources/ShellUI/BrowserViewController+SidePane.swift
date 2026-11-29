@@ -180,14 +180,17 @@ extension BrowserViewController {
             if !sidePaneUI.isAnimating, controller.view.transform != .identity, sidePaneUI.dragColumn == nil {
                 controller.view.transform = .identity
             }
-            setConstant(sidePaneUI.leading, column.minX)
-            setConstant(sidePaneUI.width, column.width)
+            // Partly folded, the fold lies between the page and the pane's column: the pane's
+            // paper runs from the page's edge across it (the gap read as a blank column), and its
+            // header and content keep to the column, off the fold.
+            let acrossFold = foldBefore(column)
+            setConstant(sidePaneUI.leading, column.minX - acrossFold)
+            setConstant(sidePaneUI.width, column.width + acrossFold)
+            controller.setLeadingInset(acrossFold)
             controller.setHeaderTop(sidePaneHeaderTop(column: column, layout: layout))
         }
-        // Partly folded, a gap (the fold) lies between the page and the pane.
-        controller.setSeparatorHidden(
-            layout.sidePaneDockWidth > column.width + 0.5 && sidePaneUI.dragColumn == nil && !layout.sidePaneTakesOver
-        )
+        // The hairline shows wherever the pane's paper meets the page.
+        controller.setSeparatorHidden(false)
         if sidePaneUI.isRequested { controller.setTakeOver(available: layout.sidePaneDivider != nil, active: layout.sidePaneTakesOver) }
         // A covered second pane keeps its page, out of sight (no touches, no drawing); with the
         // whole width every page does, at the frame it keeps for coming back.
@@ -210,6 +213,20 @@ extension BrowserViewController {
             return max(geometry.rowBottom, corner.maxY) + TopChromeGeometry.gap
         }
         return geometry.rowTop
+    }
+
+    /// The width of an active fold that ends where `column` starts (book pose: the page on one
+    /// side, the pane's column on the other), else 0.
+    func foldBefore(_ column: CGRect) -> CGFloat {
+        guard let division = view.reservedRegions(kind: .division, options: .includeInactive).first, division.isActive,
+              let fold = DuoLayout.verticalFold(division.frame), abs(column.minX - fold.maxX) < 0.5 else { return 0 }
+        return fold.width
+    }
+
+    /// How far the pane travels between its column and out of sight past the trailing edge: its
+    /// width, the fold its paper crosses, and a little more for its shadowless edge.
+    private func sidePaneTravel(_ column: CGRect) -> CGFloat {
+        column.width + foldBefore(column) + Spacing.s
     }
 
     private func setConstant(_ constraint: NSLayoutConstraint?, _ value: CGFloat) {
@@ -254,7 +271,7 @@ extension BrowserViewController {
         sidePaneUI.isAnimating = true
         saveSidePaneState()
         // The column it opens into (the divider may have left the constraint at another width).
-        let offset = ((open ? sidePaneColumnIfOpened()?.width : nil) ?? sidePaneUI.width?.constant ?? 0) + Spacing.s
+        let offset = (open ? sidePaneColumnIfOpened().map { sidePaneTravel($0) } : nil) ?? (sidePaneUI.width?.constant ?? 0) + Spacing.s
         if open {
             controller.view.isHidden = false
             if sidePaneUI.dragColumn == nil { controller.view.transform = CGAffineTransform(translationX: offset, y: 0) }
@@ -391,11 +408,11 @@ extension BrowserViewController {
             sidePaneUI.dragColumn = column
             if let layout = duo.layout { applySidePaneLayout(layout) }
             view.layoutIfNeeded()
-            controller.view.transform = CGAffineTransform(translationX: column.width + Spacing.s - travel, y: 0)
+            controller.view.transform = CGAffineTransform(translationX: sidePaneTravel(column) - travel, y: 0)
         case .changed:
             guard let column = sidePaneUI.dragColumn, let controller = sidePaneUI.controller else { return }
             // Past the column it moves at a quarter of the finger's speed.
-            let reach = column.width + Spacing.s
+            let reach = sidePaneTravel(column)
             let moved = travel <= reach ? travel : reach + (travel - reach) * CGFloat(FixedChoices.sidePaneOverdragFactor)
             controller.view.transform = CGAffineTransform(translationX: reach - moved, y: 0)
         case .ended, .cancelled, .failed:
@@ -414,7 +431,7 @@ extension BrowserViewController {
             } else {
                 sidePaneUI.isAnimating = true
                 Motion.animate(Motion.sidebarSettle(flicked: false), changes: {
-                    controller.view.transform = CGAffineTransform(translationX: column.width + Spacing.s, y: 0)
+                    controller.view.transform = CGAffineTransform(translationX: self.sidePaneTravel(column), y: 0)
                 }, completion: { [weak self] in
                     guard let self else { return }
                     sidePaneUI.isAnimating = false

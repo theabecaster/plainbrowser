@@ -139,6 +139,37 @@ final class IPadSplitTests: XCTestCase {
         wait("the tapped pane has the focus") { back.exists && back.isEnabled }
     }
 
+    /// A tab dragged out of the strip and dropped on the pages opens in the other pane: the split
+    /// opens with it in the second pane; dropped on a pane of a showing split, that pane takes it
+    /// (the two trade places when it was in the other one).
+    func testDroppingATabOnThePagesOpensItInTheOtherPane() throws {
+        let app = try launch(.landscapeLeft)
+        openTwoTabs(app)
+        let a = app.webViews.staticTexts["Page A"]
+        let b = app.webViews.staticTexts["Page B"]
+        let strip = app.otherElements["tabStrip"].descendants(matching: .any).matching(identifier: "stripTab")
+        let window = app.windows.firstMatch
+        func drop(_ label: String, atX x: CGFloat) {
+            let tab = strip.matching(NSPredicate(format: "label == %@", label)).firstMatch
+            XCTAssertTrue(tab.waitForExistence(timeout: 3), "\(label) is in the strip")
+            let target = window.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.6))
+            tab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.8, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.6)
+        }
+        // B shows; A's tab dropped on the pages opens A in a second pane beside it.
+        drop("Plain Test A", atX: 0.7)
+        wait("B and A side by side, A in the new pane", timeout: 10) { a.exists && b.exists && b.frame.maxX <= a.frame.minX }
+        attachEveryScreen("split-by-drop")
+        XCTAssertEqual(strip.count, 2, "the drop moved no tab in the strip")
+        // Dropped on the first pane, A takes it: the two pages trade places.
+        drop("Plain Test A", atX: 0.25)
+        wait("A and B traded panes", timeout: 10) { a.exists && b.exists && a.frame.maxX <= b.frame.minX }
+        // A touch on the page still reaches it after the drag: the target takes no touches.
+        b.tap()
+        let pill = app.buttons["addressPill"]
+        wait("the touched pane has the focus") { (pill.value as? String)?.hasSuffix("/b") == true }
+    }
+
     /// Portrait: two 375 pt panes fit in a window at least 750 pt wide (the iPad Pro 13" and the
     /// current mini both are), and the split shows there with narrower panes than in landscape.
     /// A narrower window never offers Open in Other Pane.

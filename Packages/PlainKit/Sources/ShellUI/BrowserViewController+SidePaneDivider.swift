@@ -270,6 +270,9 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
             browser.view.layoutIfNeeded()
         }
         pane?.view.transform = CGAffineTransform(translationX: x - span.lowerBound, y: 0)
+        // The header keeps to what is in view: expand and close at the trailing edge, the picker
+        // as wide as the column allows. Three small controls lay out; nothing else in the pane.
+        pane?.setVisibleWidthWhileMoving(span.upperBound - x)
         // The card ends at the pages' span (a Right sidebar lies past it): a mask, no layout.
         CATransaction.begin()
         CATransaction.setDisableActions(true)

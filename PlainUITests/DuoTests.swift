@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// The Duo's inner-screen layouts: split tabs (open from the page menu, focus by touch, close a
@@ -128,6 +129,93 @@ final class DuoTests: XCTestCase {
         // The tab is still open: the tabs menu goes back to it.
         tabsMenu(app, pick: "Previous Tab")
         XCTAssertTrue(headingA.waitForExistence(timeout: 5))
+    }
+
+    /// What the app's pane probe says (`-PlainPaneProbe`): one entry per shown pane, the focused
+    /// one's name ending in "*", each a list of `key=value`.
+    private func paneProbe(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> [String: [String: String]] {
+        let probe = app.descendants(matching: .any)["duo.paneProbe"]
+        XCTAssertTrue(probe.waitForExistence(timeout: 3), "the pane probe is not on screen", file: file, line: line)
+        var panes: [String: [String: String]] = [:]
+        for entry in ((probe.value as? String) ?? "").split(separator: ";") {
+            let parts = entry.split(separator: ":", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { continue }
+            var values: [String: String] = [:]
+            for pair in parts[1].split(separator: ",") {
+                let keyValue = pair.split(separator: "=", maxSplits: 1).map(String.init)
+                if keyValue.count == 2 { values[keyValue[0]] = keyValue[1] }
+            }
+            panes[parts[0]] = values
+        }
+        return panes
+    }
+
+    /// A split's two pages under the one top bar: both hide the scroll edge effects (the bar's
+    /// glass is the only band), and the other pane has the focused pane's insets, so a focus
+    /// switch relayouts neither. The unit tests cover the inset values; this reads them off the
+    /// web views on screen.
+    func testSplitPanesShareInsetsAndHideEdgeEffects() throws {
+        let app = try launch(["-PlainInMemoryStore", "-PlainPaneProbe"])
+        try requireInnerLandscape(app)
+        go(app, to: "/a", heading: "Page A")
+        tabsMenu(app, pick: "New Tab")
+        go(app, to: "/b", heading: "Page B")
+        pageMenu(app, pick: "menu.otherPane")
+        waitForSplit(app)
+        waitForPill(app, showing: "/b")
+
+        func check(focused: String, other: String, file: StaticString = #filePath, line: UInt = #line) {
+            var panes: [String: [String: String]] = [:]
+            wait("both panes report with \(focused) focused", file: file, line: line) {
+                panes = self.paneProbe(app)
+                return panes[focused]?["top"] != nil && panes[other]?["top"] != nil
+            }
+            guard let first = panes[focused], let second = panes[other] else { return }
+            for (name, pane) in [(focused, first), (other, second)] {
+                XCTAssertEqual(pane["topEdge"], "hidden", "pane \(name): no scroll edge effect under the top bar", file: file, line: line)
+                XCTAssertEqual(pane["bottomEdge"], "hidden", "pane \(name): no scroll edge effect at the bottom", file: file, line: line)
+                XCTAssertGreaterThan(Int(pane["top"] ?? "") ?? 0, 0, "pane \(name): the top bar obscures the page's top", file: file, line: line)
+                XCTAssertGreaterThan(Int(pane["start"] ?? "") ?? 0, 0, "pane \(name): the page starts under the bar", file: file, line: line)
+            }
+            for key in ["top", "bottom", "left", "right", "start"] {
+                XCTAssertEqual(first[key], second[key], "the other pane's \(key) inset is the focused pane's", file: file, line: line)
+            }
+        }
+        check(focused: "1*", other: "0")
+        attachEveryScreen("duo-split")
+        // Focus moves to the first pane: the same insets on both, still.
+        app.webViews.staticTexts["Page A"].tap()
+        waitForPill(app, showing: "/a")
+        check(focused: "0*", other: "1")
+    }
+
+    /// A phone on its side: the page runs to the screen's edges (no paper bars beside the camera's
+    /// safe area), and WebKit keeps the page's content inside the safe area. Not on a wide screen
+    /// (the top bar's layout has no side safe area) nor beside the system's vertical bar.
+    func testPhoneLandscapePageRunsEdgeToEdge() throws {
+        continueAfterFailure = false
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "phones only")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        let app = try launch(["-PlainInMemoryStore", "-PlainPaneProbe"])
+        let window = app.windows.firstMatch.frame
+        try XCTSkipUnless(window.width > window.height && window.height < 500, "needs a phone on its side (\(window.size))")
+        go(app, to: "/a", heading: "Page A")
+        // The single bottom row has Back beside the pill; the system's vertical bar (the Duo's
+        // outer screen) holds it at the side, and the page stops at that bar's column.
+        let back = app.buttons["back"].firstMatch
+        try XCTSkipUnless(back.exists && abs(back.frame.midY - app.buttons["addressPill"].frame.midY) < 30,
+                          "the system's vertical bar has the side here")
+        var pane: [String: String] = [:]
+        wait("the page reports") {
+            pane = self.paneProbe(app)["0*"] ?? [:]
+            return pane["width"] != nil
+        }
+        XCTAssertEqual(Int(pane["x"] ?? ""), 0, "the page starts at the screen's leading edge")
+        XCTAssertEqual(CGFloat(Int(pane["width"] ?? "") ?? 0), window.width, accuracy: 1, "the page runs to the trailing edge")
+        let heading = app.webViews.staticTexts["Page A"].frame
+        XCTAssertGreaterThan(heading.minX, 20, "the page's content keeps inside the safe area")
+        attachEveryScreen("phone-landscape-page")
     }
 
     func testOpenInOtherPaneFromTheLinkMenu() throws {

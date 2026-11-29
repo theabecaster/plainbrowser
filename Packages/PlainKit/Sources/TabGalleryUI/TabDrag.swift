@@ -7,7 +7,7 @@ import UIKit
 /// moves the tab, as before. Out of the list it carries the page's link, so another app takes it as
 /// a link, another of Plain's windows opens it in a new tab, and the screen's edge opens it in a new
 /// window. A private tab's page never leaves the app: its drag carries only the move.
-enum TabDrag {
+public enum TabDrag {
     static func item(id: UUID, tab: TabGalleryItem?, newWindow: NSUserActivity?) -> UIDragItem {
         let provider = NSItemProvider()
         let carriesLink = tab.map { !$0.isPrivate && $0.url != nil } ?? false
@@ -19,7 +19,18 @@ enum TabDrag {
         }
         let item = UIDragItem(itemProvider: provider)
         item.localObject = id
+        // The page area arms its drop target for this drag (a split by drop, `PaneDropTarget`).
+        NotificationCenter.default.post(name: didBegin, object: nil, userInfo: [tabKey: id])
         return item
+    }
+
+    /// A tab's drag began in a strip or a sidebar (`item(id:tab:newWindow:)`); `tabKey` holds its id.
+    public static let didBegin = Notification.Name("plain.tabDrag.didBegin")
+    public static let tabKey = "tab"
+
+    /// The dragged tab of a drag that began in this app, nil for another app's drag.
+    public static func localTab(_ session: any UIDropSession) -> UUID? {
+        session.localDragSession?.items.first?.localObject as? UUID
     }
 
     /// A drop this list takes as links: from another app, or a tab of another of Plain's windows.

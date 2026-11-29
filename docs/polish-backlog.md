@@ -353,3 +353,9 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
   (B4's drop): the split is one strip entry, which drags as one and does nothing on the pages.
   Swap Sides in the entry's menu (and Swap Panes in the page sheet) trades them. A drag that
   names a half would need the strip's custom drag.
+- Design review (Codex, captures Duo inner and iPad, light, dark, private): nothing must-fix.
+  Should-fix: in the dark sidebar rail the unfocused half's tile letter nearly disappears at
+  `splitEntryUnfocusedAlpha` (the rail has no titles to name it); keep more contrast on the tile
+  there. Should-fix: the parked split's row in the light sidebar has so faint a plate that the
+  pair reads as two stacked tabs; strengthen its hairline or veil a little. Polish: the hairline
+  between the halves of a parked entry in the light strip almost disappears.

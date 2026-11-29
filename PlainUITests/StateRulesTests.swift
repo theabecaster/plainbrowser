@@ -237,10 +237,15 @@ final class StateRulesTests: XCTestCase {
         let more = app.buttons["more"].firstMatch
         XCTAssertTrue(more.waitForExistence(timeout: 3))
         let window = app.windows.firstMatch.frame
-        try XCTSkipIf(app.toolbars.firstMatch.exists || app.buttons["addressPill"].frame.midY < window.height / 2,
-                      "the Duo's vertical bar and top bar keep their own buttons")
         let back = app.buttons["back"].firstMatch, tabs = app.buttons["tabs"].firstMatch
         let pill = app.buttons["addressPill"], forward = app.buttons["forward"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 3))
+        // The Duo keeps its own bars: the top bar (the pill high on a wide window), or the
+        // system's vertical bar (Back in a column beside the pill's row, far above it).
+        let inColumn = (back.frame.maxX <= pill.frame.minX + 1 || back.frame.minX >= pill.frame.maxX - 1)
+            && abs(back.frame.midY - pill.frame.midY) > 60
+        try XCTSkipIf(window.width >= 640 || pill.frame.midY < window.height / 2 || inColumn,
+                      "the Duo's vertical bar and top bar keep their own buttons")
         Thread.sleep(forTimeInterval: 0.8)
         XCTAssertFalse(app.buttons["newTab"].exists, "no + in the phone bar")
         XCTAssertFalse(forward.exists, "no Forward, and no slot for it, with nowhere forward")

@@ -122,9 +122,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     private var pillOnRowLeading: NSLayoutConstraint!
     /// The pill between the capsules of the phone bar's one row (`usesSingleRow`).
     private var pillInSingleRow: [NSLayoutConstraint] = []
-    /// Once the phone bar's capsules are gone in a collapse (`ChromeGeometry.barGoneProgress`) the
-    /// pill takes the whole row, so the reading pill shows the host whole; it is back between
-    /// them before they show again (docs/research/phone-bar.md, round 2).
+    /// Once the phone bar has collapsed to the small pill, the pill takes the whole row, so the
+    /// reading pill shows the host whole: one width change as the collapse settles, about the
+    /// row's centre. On the way back it narrows first, at the start of the rise, while the
+    /// capsules are still out of sight (docs/research/phone-bar.md, round 2).
     private var pillWideWhileCollapsed = false
     /// Fingers on the phone bar: Forward's place waits for them to lift (`updateButtons`).
     let barTouches = BarTouchTracker()
@@ -1290,8 +1291,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         var centring: CGFloat = 0
         if usesSingleRow {
             centring = (chromeRow.layoutFrame.midX - pill.center.x) * min(max(progress, 0), 1)
-            // Never over a capsule still in sight: wide only once they have faded out.
-            let wide = progress >= ChromeGeometry.barGoneProgress
+            // Never over a capsule in sight: wide only at the small pill's rest and past it; the
+            // capsules show again only below `ChromeGeometry.barGoneProgress`.
+            let wide = progress >= ChromeRest.pill.progress
             if wide != pillWideWhileCollapsed {
                 pillWideWhileCollapsed = wide
                 // One width change per motion, after this layout pass: a short spring.

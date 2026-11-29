@@ -24,6 +24,33 @@ function insert(shape: Shape): Promise<unknown> {
 
 const hash = () => crypto.randomUUID();
 
+describe("threads: the id", () => {
+  function insertId(id: string | null): Promise<unknown> {
+    return env.DB.prepare(
+      `INSERT INTO threads (id, kind, site, path_key, url_hash, visibility, created_at, last_msg_at)
+       VALUES (?1, 'page', ?2, '/x', ?3, 'public', 1, 1)`,
+    )
+      .bind(id, uniqueSite(), crypto.randomUUID())
+      .run();
+  }
+
+  it.each([
+    ["null", null, /NOT NULL constraint failed/],
+    ["nine characters", "abcdefghi", /CHECK constraint failed/],
+    ["eleven characters", "abcdefghijk", /CHECK constraint failed/],
+    ["punctuation", "abcde-ghij", /CHECK constraint failed/],
+    ["a space", "abcde ghij", /CHECK constraint failed/],
+    ["a non-ASCII letter", "abcdéfghij", /CHECK constraint failed/],
+    ["a percent sign", "abcde%ghij", /CHECK constraint failed/],
+  ] as const)("refuses %s", async (_, id, error) => {
+    await expect(insertId(id)).rejects.toThrow(error);
+  });
+
+  it("accepts ten letters and digits", async () => {
+    await expect(insertId(threadId())).resolves.toBeDefined();
+  });
+});
+
 describe("threads: the shape CHECK", () => {
   it.each<[string, () => Shape]>([
     ["a site thread with a null path_key", () => ({ kind: "site", site: uniqueSite(), pathKey: null, urlHash: hash(), visibility: "public" })],

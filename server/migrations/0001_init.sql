@@ -28,7 +28,8 @@ CREATE INDEX identities_user ON identities (user_id);
 
 -- A conversation. Site and page threads are public; a direct message (phase 5) is private.
 CREATE TABLE threads (
-  id           TEXT    PRIMARY KEY CHECK (length(id) = 10),
+  -- NOT NULL: SQLite lets a TEXT primary key be NULL, and a CHECK on NULL passes.
+  id           TEXT    NOT NULL PRIMARY KEY CHECK (length(id) = 10 AND id NOT GLOB '*[^0-9A-Za-z]*'),
   kind         TEXT    NOT NULL CHECK (kind IN ('site', 'page', 'dm')),
   site         TEXT,                            -- site key; null for a direct message
   path_key     TEXT,                            -- opaque, as the app sent it; '' for the site

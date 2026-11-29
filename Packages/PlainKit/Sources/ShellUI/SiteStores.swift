@@ -368,27 +368,20 @@ nonisolated struct StorageSiteAllowListStore: SiteAllowListStore {
 extension ContentBlocker: UserContentRules {}
 
 /// Content blocking for one window's pool. The pool's seam (`UserContentRules`) carries a
-/// controller and a page; this adds what the blocker also needs for each page: whether the web
-/// view is a private tab's (its blocking choice is the private session's) and whether Cookie
-/// Banner Blocking is off for the page (the cookie lists stay out). The session sets both
-/// questions once its tabs and cookie banners exist.
+/// controller, a page and whether the web view is private (its blocking choice is then the
+/// private session's); this adds whether Cookie Banner Blocking is off for the page (the cookie
+/// lists stay out). The session sets that question once its cookie banners exist.
 final class SessionContentRules: UserContentRules {
     let blocker: ContentBlocker
-    /// Whether `controller` is the controller of one of this window's private tabs' web views.
-    var isPrivateController: (WKUserContentController) -> Bool = { _ in false }
     /// Whether Cookie Banner Blocking is off for the page (private: the private session's choice).
     var cookieBannersOff: (URL?, _ isPrivate: Bool) -> Bool = { _, _ in false }
-    /// Controllers found to be private ones: a controller never changes kind, so it is looked up
-    /// once. One not found is asked again (its tab may not have been attached yet).
-    private let knownPrivate = NSHashTable<WKUserContentController>.weakObjects()
 
     init(blocker: ContentBlocker) {
         self.blocker = blocker
     }
 
-    func apply(to controller: WKUserContentController, forMainFrameURL mainFrameURL: URL?) {
-        // No page yet (a new web view): every list applies whatever the kind.
-        let isPrivate = mainFrameURL != nil && resolvePrivacy(of: controller)
+    func apply(to controller: WKUserContentController, forMainFrameURL mainFrameURL: URL?, isPrivate: Bool) {
+        // No page yet (a new web view): every list applies.
         blocker.apply(
             to: controller, forMainFrameURL: mainFrameURL, isPrivate: isPrivate,
             cookieBannersOff: mainFrameURL != nil && cookieBannersOff(mainFrameURL, isPrivate)
@@ -396,15 +389,7 @@ final class SessionContentRules: UserContentRules {
     }
 
     func release(_ controller: WKUserContentController) {
-        knownPrivate.remove(controller)
         blocker.release(controller)
-    }
-
-    private func resolvePrivacy(of controller: WKUserContentController) -> Bool {
-        if knownPrivate.contains(controller) { return true }
-        guard isPrivateController(controller) else { return false }
-        knownPrivate.add(controller)
-        return true
     }
 }
 

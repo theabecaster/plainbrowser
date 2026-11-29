@@ -123,8 +123,12 @@ public protocol SitePageZoomStore: AnyObject {
 /// Every web view gets its own controller, so detaching rules for one site never touches another
 /// tab. The pool calls `apply` once when it creates a web view and again at the start of every
 /// main-frame navigation, before allowing it; it calls `release` when the web view goes away.
+///
+/// `isPrivate` says whether the web view is a private one (a private tab's, its popups', or a
+/// link preview opened from one): its per-site choices are then the private session's. The pool
+/// knows it at every call, so the rules never have to find out which tab a controller belongs to.
 public protocol UserContentRules: AnyObject {
-    func apply(to controller: WKUserContentController, forMainFrameURL mainFrameURL: URL?)
+    func apply(to controller: WKUserContentController, forMainFrameURL mainFrameURL: URL?, isPrivate: Bool)
     func release(_ controller: WKUserContentController)
 }
 

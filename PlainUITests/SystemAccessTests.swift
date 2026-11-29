@@ -147,6 +147,61 @@ final class SystemAccessTests: XCTestCase {
         shot("s1-site-settings")
     }
 
+    /// Clear History and Data forgets the remembered answers at once: the page still on screen
+    /// lists none in Site Settings, without a reload.
+    func testClearHistoryForgetsSiteSettingsAnswersAtOnce() throws {
+        server = try TestServer()
+        try server.start()
+        addTeardownBlock { [server] in server?.stop() }
+        let app = try launch([
+            "-PlainSystemAccess", "camera=allowed",
+            "-PlainSeedSitePermissions", site, "camera=true",
+        ])
+        go(app, to: "/a", heading: "Page A")
+        Thread.sleep(forTimeInterval: 1)
+        let camera = app.buttons["menu.permission.camera"]
+        openSiteSettings(app)
+        XCTAssertTrue(camera.waitForExistence(timeout: 3), "the seeded answer is listed")
+        closeMenus(app)
+
+        app.buttons["more"].tap()
+        let settings = app.buttons["menu.settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 3))
+        settings.tap()
+        let clear = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Clear History and Data'"))
+        XCTAssertTrue(clear.firstMatch.waitForExistence(timeout: 3))
+        clear.firstMatch.tap()
+        // The confirmation's own button, over the row of the same name.
+        let confirm = app.sheets.buttons["Clear History and Data"].exists
+            ? app.sheets.buttons["Clear History and Data"] : clear.element(boundBy: clear.count - 1)
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3))
+        confirm.tap()
+        Thread.sleep(forTimeInterval: 2)
+        shot("c1-cleared")
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(settings.waitForNonExistence(timeout: 3))
+
+        openSiteSettings(app)
+        XCTAssertTrue(app.buttons["menu.siteSettings"].exists || app.buttons["menu.settings"].exists)
+        XCTAssertFalse(camera.waitForExistence(timeout: 2), "no answer is left after the clear")
+        shot("c2-site-settings-after-clear")
+    }
+
+    private func openSiteSettings(_ app: XCUIApplication) {
+        app.buttons["more"].tap()
+        let siteSettings = app.buttons["menu.siteSettings"]
+        XCTAssertTrue(siteSettings.waitForExistence(timeout: 3))
+        siteSettings.tap()
+    }
+
+    /// A tap above closes the Site Settings menu first, then the sheet under it.
+    private func closeMenus(_ app: XCUIApplication) {
+        for _ in 0..<3 {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+            if app.buttons["menu.settings"].waitForNonExistence(timeout: 1.5) { return }
+        }
+    }
+
     /// Save Image while Photos is off for Plain (`-PlainSystemAccess photos=denied`; on the device,
     /// Settings > Plain > Photos > None). The simulator's synthesized long press doesn't always open
     /// WebKit's link menu: then the test skips, and the line itself is covered by

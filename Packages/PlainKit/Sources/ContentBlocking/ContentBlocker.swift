@@ -317,9 +317,9 @@ public final class ContentBlocker {
         sync(controller, state)
     }
 
-    /// A regular tab's page with Cookie Banner Blocking on (`UserContentRules`).
-    public func apply(to controller: WKUserContentController, forMainFrameURL mainFrameURL: URL?) {
-        apply(to: controller, forMainFrameURL: mainFrameURL, isPrivate: false, cookieBannersOff: false)
+    /// A page with Cookie Banner Blocking on (`UserContentRules`); a regular tab's by default.
+    public func apply(to controller: WKUserContentController, forMainFrameURL mainFrameURL: URL?, isPrivate: Bool = false) {
+        apply(to: controller, forMainFrameURL: mainFrameURL, isPrivate: isPrivate, cookieBannersOff: false)
     }
 
     /// Detaches the lists from `controller` and stops managing it.
@@ -396,7 +396,8 @@ public final class ContentBlocker {
         syncAllControllers()
     }
 
-    /// Clear History and Data: every site gets blocking back, the private session's too. The
+    /// Clear History and Data: every site gets blocking and the cookie lists back, the private
+    /// session's too, on the pages already open as well. The
     /// empty list is saved after any save already running, so no earlier save lands over it.
     public func removeAllSiteChoices() {
         allowedSites = []
@@ -406,6 +407,11 @@ public final class ContentBlocker {
             persistAllowList()
         } else {
             editsBeforeLoad.append { $0 = [] }
+        }
+        // Cookie Banner Blocking is back on every site too (its choices went with the clear): the
+        // cookie lists return to pages that had them left out, as the blocking lists do.
+        for case let controller as WKUserContentController in controllers.keyEnumerator().allObjects {
+            controllers.object(forKey: controller)?.cookieBannersOff = false
         }
         syncAllControllers()
     }

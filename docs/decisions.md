@@ -4761,3 +4761,27 @@ switcher dropped the empty private tab on the way in.
 - **Cost.** Drawing the start screen when an empty tab leaves the screen or the switcher opens over
   it: one `drawHierarchy` of a few views at about 2x on the main thread (docs/perf-log.md, empty-tab
   lane). Stale until the next draw after a change of appearance, as page thumbnails are.
+
+## Private web views say so through the content-rules seam; Clear History and Data reaches the pool (2026-11-29)
+
+`UserContentRules.apply` now carries `isPrivate`. The pool knows the kind at every call (a tab's
+web view, its popups, a link preview opened from a tab), so the shell no longer scans its private
+tabs to find out whether a controller is a private one (`SessionContentRules`). The scan was a
+cost on every main-frame navigation and wrong for a link preview, whose web view is in no tab: a
+private tab's preview got the regular blocking and cookie banner choice. Hidden pages (Browse for
+Me) pass regular: they are no tab's page, and no page URL is applied to them.
+
+On `LiveBrowsingDataClearer.siteSettingsCleared` each window's pool now runs
+`siteSettingsWereCleared()`: it drops every remembered permission answer (regular and private),
+ignores a read that started before the clear (it may hold rows that are gone), and drops the
+private session's own choices (permissions, zoom, desktop or mobile, page appearance). Before, Site
+Settings showed old answers until the page committed again, and private choices lasted until the
+session ended. The private session itself stays: its tabs and website data are not site choices.
+A permission request that was reading answers when the clear came reads again; a prompt answered
+after the clear is a new answer and is kept (a private one in the private answers left); a
+private prompt belongs to its own private session. The blocker also gives the cookie lists back to
+open pages at once, as it already did the blocking lists. Left for later (polish-backlog): an
+answer written in the milliseconds between Storage's delete and the pool hearing of it.
+Kept: the permissions a site asked for while iOS had them off (`askedWhileOff`). They are no
+answer the user gave; the row says Off in Settings, which stays true after the clear.
+

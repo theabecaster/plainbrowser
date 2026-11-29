@@ -157,7 +157,7 @@ extension WebViewPool {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.linkPreview, id: signposter.makeSignpostID())
         let (webView, controller) = makePreviewWebView(isPrivate: isPrivate, profile: profile)
-        contentRules?.apply(to: controller, forMainFrameURL: url)
+        contentRules?.apply(to: controller, forMainFrameURL: url, isPrivate: isPrivate)
         webView.load(URLRequest(url: url))
         signposter.endInterval(Signposts.linkPreview, interval)
         return LinkPreviewController(webView: webView) { [weak self] webView in

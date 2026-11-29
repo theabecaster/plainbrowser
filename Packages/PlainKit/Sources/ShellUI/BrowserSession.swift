@@ -83,18 +83,7 @@ public final class BrowserSession {
             guard let pool else { return }
             Task { await pool.darkPagesChoicesDidChange() }
         }
-        // The pool's seam carries no tab: which web views are private tabs' is found here, and
-        // so is the page's cookie banner choice (the cookie lists follow it).
-        contentRules.isPrivateController = { [weak tabs, weak pool] controller in
-            guard let tabs, let pool else { return false }
-            for entry in tabs.store.tabs.values where entry.isPrivate {
-                if let tab = tabs.existingTab(entry.id), let webView = pool.webView(for: tab),
-                   webView.configuration.userContentController === controller {
-                    return true
-                }
-            }
-            return false
-        }
+        // The page's cookie banner choice: the cookie lists follow it.
         contentRules.cookieBannersOff = { [cookieBanners] url, isPrivate in
             cookieBanners.isOff(for: url, isPrivate: isPrivate)
         }
@@ -107,10 +96,12 @@ public final class BrowserSession {
             self?.privateSessionDidEnd?()
         }
         // Clear History and Data: blocking is back on every site, and cookie banners' private
-        // choices go too (the regular ones are the app's store's, which empties itself).
+        // choices go too (the regular ones are the app's store's, which empties itself). The
+        // pool forgets the answers it remembered and the private session's own choices.
         siteSettingsObserver = onSiteSettingsCleared { [cookieBanners, weak self] in
             self?.stores.blocker.removeAllSiteChoices()
             cookieBanners.endPrivateSession()
+            self?.pool.siteSettingsWereCleared()
         }
     }
 

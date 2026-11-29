@@ -179,6 +179,9 @@ public final class WebViewPool {
     private var askedWhileOff: [String: Set<SitePermission>] = [:]
     /// Bumped when the private session ends, so a private read still on its way is dropped.
     private var privateSessionGeneration = 0
+    /// Bumped when Clear History and Data deleted the stored site choices, so a read of any kind
+    /// still on its way is dropped (it may have read rows that are gone now).
+    private var siteSettingsGeneration = 0
     /// False while the app is in the background or inactive. Tests never leave the active state.
     private(set) var isAppActive = true
     /// Presses a page dispatched itself count (tests only, `UserScripts.trustCheck`).
@@ -449,7 +452,7 @@ public final class WebViewPool {
         Task { await applyDarkPagesChoice(to: slot, waiting: false) }
     }
 
-    private func makeWebView(configuration: WKWebViewConfiguration, controller: WKUserContentController) -> WKWebView {
+    private func makeWebView(configuration: WKWebViewConfiguration, controller: WKUserContentController, isPrivate: Bool) -> WKWebView {
         let webView = WKWebView(frame: .zero, configuration: configuration)
         #if DEBUG
         webView.isInspectable = true
@@ -458,7 +461,7 @@ public final class WebViewPool {
         webView.allowsBackForwardNavigationGestures = true
         // The system find bar for "Find on Page" (`Tab.beginFind()`).
         webView.isFindInteractionEnabled = true
-        contentRules?.apply(to: controller, forMainFrameURL: nil)
+        contentRules?.apply(to: controller, forMainFrameURL: nil, isPrivate: isPrivate)
         return webView
     }
 
@@ -489,7 +492,7 @@ public final class WebViewPool {
         guard warm == nil else { return }
         let state = Signposts.signposter.beginInterval(Signposts.webViewWarmUp)
         let (configuration, controller) = makeConfiguration()
-        let webView = makeWebView(configuration: configuration, controller: controller)
+        let webView = makeWebView(configuration: configuration, controller: controller, isPrivate: false)
         webView.loadHTMLString("", baseURL: nil)
         warm = (webView, controller)
         Signposts.signposter.endInterval(Signposts.webViewWarmUp, state)
@@ -539,7 +542,7 @@ public final class WebViewPool {
             return warm
         }
         let (configuration, controller) = makeConfiguration(isPrivate: isPrivate, profile: profile)
-        return (makeWebView(configuration: configuration, controller: controller), controller)
+        return (makeWebView(configuration: configuration, controller: controller, isPrivate: isPrivate), controller)
     }
 
     /// Where a pane keeps the web view of a page the app makes itself (the reader view): one per
@@ -728,6 +731,19 @@ public final class WebViewPool {
         darkPagesScripts[true] = nil
         favicons.endPrivateSession()
         Task { await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) }
+    }
+
+    /// Clear History and Data has deleted every site's stored choices: the pool forgets the
+    /// permission answers it remembered (regular and private, and any read still on its way) and
+    /// the private session's own choices (permissions, zoom, desktop or mobile, page appearance),
+    /// so Site Settings and the next page see none of them. The private session itself (its
+    /// tabs and website data) goes on. Pages on screen take the page appearance at once.
+    public func siteSettingsWereCleared() {
+        siteAnswers = [:]
+        siteSettingsGeneration += 1
+        privateSiteChoices = nil
+        privatePageAppearanceStore = nil
+        Task { await darkPagesChoicesDidChange() }
     }
 
     /// A picture of the attached tab's page at `width` points and
@@ -1385,9 +1401,11 @@ public final class WebViewPool {
         let key = Self.answersKey(site, isPrivate: tab.isPrivate)
         let store = siteChoices(for: tab).permissions
         let generation = privateSessionGeneration
+        let cleared = siteSettingsGeneration
         Task { [weak self] in
             let answers = await store.answers(forSite: site)
-            guard let self, !tab.isPrivate || generation == privateSessionGeneration else { return }
+            guard let self, !tab.isPrivate || generation == privateSessionGeneration,
+                  cleared == siteSettingsGeneration else { return }
             siteAnswers[key] = answers
         }
     }
@@ -1475,7 +1493,7 @@ public final class WebViewPool {
         guard let host, popupLimiter.allow(opener.id) else { return nil }
         let controller = makeController(isPrivate: opener.isPrivate)
         configuration.userContentController = controller
-        let webView = makeWebView(configuration: configuration, controller: controller)
+        let webView = makeWebView(configuration: configuration, controller: controller, isPrivate: opener.isPrivate)
         // WebKit's configuration carries the opener's data store: a private opener's child is private.
         let child = Tab(
             id: UUID(), openerID: opener.id, isPrivate: opener.isPrivate, profileID: opener.profileID, pool: self, restoring: nil
@@ -1516,8 +1534,8 @@ public final class WebViewPool {
         return NavigationRules.contentMode(forPaneSize: paneSize(of: tab))
     }
 
-    func applyContentRules(_ slot: Slot, mainFrameURL: URL) {
-        contentRules?.apply(to: slot.controller, forMainFrameURL: mainFrameURL)
+    func applyContentRules(_ slot: Slot, mainFrameURL: URL, isPrivate: Bool) {
+        contentRules?.apply(to: slot.controller, forMainFrameURL: mainFrameURL, isPrivate: isPrivate)
     }
 
     /// A WebContent process ended. iOS kills suspended ones under memory pressure all the time;
@@ -1567,9 +1585,15 @@ public final class WebViewPool {
         }
         // A private tab's answers last for its private session and never reach disk.
         let permissionStore = siteChoices(for: tab).permissions
+        let cleared = siteSettingsGeneration
+        let session = privateSessionGeneration
         var unknown: [SitePermission] = []
         for permission in permissions {
-            switch await permissionStore.isAllowed(permission, forSite: site) {
+            let answer = await permissionStore.isAllowed(permission, forSite: site)
+            // Clear History and Data came while the answers were read: they may be the deleted
+            // ones, so read again from what is left.
+            if cleared != siteSettingsGeneration { return await decide(permissions, site: site, for: tab) }
+            switch answer {
             case false?: return false
             case true?: continue
             case nil: unknown.append(permission)
@@ -1577,26 +1601,31 @@ public final class WebViewPool {
         }
         guard !unknown.isEmpty else { return true }
         guard isAttached(tab), let host else { return false }
-        let key = unknown.map(\.rawValue).joined(separator: ",") + " " + site + (tab.isPrivate ? " private" : "")
+        // A private ask belongs to its private session: a later session never shares it.
+        let key = unknown.map(\.rawValue).joined(separator: ",") + " " + site + (tab.isPrivate ? " private \(session)" : "")
         if let pending = pendingPermissionAsks[key] { return await pending.value }
-        let store = permissionStore
-        let ask = Task {
+        let ask = Task { [weak self] in
             let allowed = await Signposts.prompt("permission") {
                 await host.tab(tab, allow: unknown, forSite: site)
             }
-            for permission in unknown {
+            // Kept in the answers in effect when the user answered (after Clear History and Data:
+            // the ones left, private ones included), unless the private session has ended.
+            guard let self, !tab.isPrivate || session == privateSessionGeneration else { return allowed }
+            let answeredAt = siteSettingsGeneration
+            let store = siteChoices(for: tab).permissions
+            for permission in unknown where answeredAt == siteSettingsGeneration {
                 await store.setAllowed(allowed, permission, forSite: site)
             }
+            // A clear that came while it was written takes this answer too.
+            guard answeredAt == siteSettingsGeneration, !tab.isPrivate || session == privateSessionGeneration else {
+                return allowed
+            }
+            for permission in unknown { siteAnswers[Self.answersKey(site, isPrivate: tab.isPrivate), default: [:]][permission] = allowed }
             return allowed
         }
         pendingPermissionAsks[key] = ask
-        let generation = privateSessionGeneration
         let allowed = await ask.value
         pendingPermissionAsks[key] = nil
-        // A private answer that arrives after its session ended is not kept.
-        if !tab.isPrivate || generation == privateSessionGeneration {
-            for permission in unknown { siteAnswers[Self.answersKey(site, isPrivate: tab.isPrivate), default: [:]][permission] = allowed }
-        }
         return allowed
     }
 

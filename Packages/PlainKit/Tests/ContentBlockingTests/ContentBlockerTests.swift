@@ -293,6 +293,12 @@ import WebKit
         blocker.setBlockingEnabled(false, forHost: "cookies.example")
         blocker.apply(to: controller, forMainFrameURL: pageURL, isPrivate: false, cookieBannersOff: false)
         #expect(try await probe.load(pageURL, in: webView) == .init(adLoaded: true, ownImageLoaded: true, adElementHidden: true))
+
+        // Clear History and Data: both kinds of list come back to the page at once, before any
+        // navigation applies the rules again.
+        blocker.apply(to: controller, forMainFrameURL: pageURL, isPrivate: true, cookieBannersOff: true)
+        blocker.removeAllSiteChoices()
+        #expect(try await probe.load(pageURL, in: webView) == .init(adLoaded: false, ownImageLoaded: true, adElementHidden: true))
     }
 
     /// The bundled cookie lists are marked as such, and the blocking lists keep no rule of the

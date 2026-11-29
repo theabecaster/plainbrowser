@@ -220,7 +220,7 @@ body > article > header h1 {
 .content sup, .content sub { line-height: 0; }
 
 /* Narrow: the Duo's side pane (about 250 pt). The header gives the first screen back to the text
-   (one quiet meta line, a smaller title and rule), and a two-column table (an infobox) fits the
+   (a smaller meta line, title and rule), and a two-column table (an infobox) fits the
    column and wraps instead of being cut at its edge; a wider table still scrolls sideways.
    Phones are wider than this, so they are unchanged. */
 @media (max-width: 320px) {
@@ -228,13 +228,7 @@ body > article > header h1 {
   body > article { padding: 1rem 0.875rem 3rem; }
   body > article > header { margin-bottom: 1rem; }
   body > article > header::after { width: 2rem; height: 2px; margin-top: 0.75rem; }
-  .meta {
-    font-size: 0.75rem;
-    margin-bottom: 0.4rem;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+  .meta { font-size: 0.75rem; margin-bottom: 0.4rem; overflow-wrap: anywhere; }
   .eyebrow { font-size: 0.6875rem; }
   body > article > header h1 { font-size: 1.3em; line-height: 1.2; letter-spacing: -0.006em; }
   .dek { font-size: 0.95em; margin-top: 0.45rem; }

@@ -18,9 +18,10 @@ enum ChatEndpoint {
         return url(base: base, path: ["t", id], query: query)
     }
 
-    /// `GET {base}/t/{id}/live?after=` as a WebSocket URL: `wss` for `https`, `ws` for `http`.
-    static func live(_ id: String, after: Int, base: URL) -> URL? {
-        guard let url = url(base: base, path: ["t", id, "live"], query: [URLQueryItem(name: "after", value: String(after))]),
+    /// `GET {base}/t/{id}/live` as a WebSocket URL: `wss` for `https`, `ws` for `http`. No query:
+    /// the server replays nothing, so there is no cursor to send.
+    static func live(_ id: String, base: URL) -> URL? {
+        guard let url = url(base: base, path: ["t", id, "live"]),
               var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         else { return nil }
         switch components.scheme?.lowercased() {
@@ -73,6 +74,7 @@ extension ChatError {
         case "internal": self = .unavailable
         default:
             switch status {
+            case 202: self = .held
             // The contract's statuses (site-chat-api.md, "Basics"), for a body without a known code.
             case 400, 405, 422, 426: self = .badRequest
             case 401: self = .unauthorized
@@ -116,11 +118,12 @@ extension ChatError {
 }
 
 /// Runs `operation` against a deadline, as `SuggestionClient` does: throws `ChatError.timedOut`
-/// once `timeout` passes and `CancellationError` as soon as the caller is cancelled. Either way it
-/// returns at once and cancels `operation` without waiting for it, so a loader that ignores
-/// cancellation cannot hold the caller.
+/// once `timeout` passes on `sleeper` and `CancellationError` as soon as the caller is cancelled.
+/// Either way it returns at once and cancels `operation` without waiting for it, so a loader or a
+/// ping that ignores cancellation cannot hold the caller.
 func withChatTimeout<T: Sendable>(
     _ timeout: Duration,
+    sleeper: any ChatSleeping = ChatTaskSleeper(),
     _ operation: @escaping @Sendable () async throws -> T
 ) async throws -> T {
     let outcome = ChatOutcome<T>()
@@ -128,7 +131,8 @@ func withChatTimeout<T: Sendable>(
         do { outcome.resolve(.success(try await operation())) } catch { outcome.resolve(.failure(error)) }
     }
     let timer = Task {
-        try? await Task.sleep(for: timeout)
+        // Cancelled once the work is done (or the caller gave up): nothing to report then.
+        guard (try? await sleeper.sleep(for: timeout)) != nil else { return }
         outcome.resolve(.failure(ChatError.timedOut))
     }
     defer {
@@ -179,5 +183,51 @@ extension Duration {
     var chatSeconds: TimeInterval {
         let (seconds, attoseconds) = components
         return TimeInterval(seconds) + TimeInterval(attoseconds) / 1e18
+    }
+}
+
+// MARK: Loading with a size limit
+
+/// Loads one chat request, reading at most `limit` bytes of body.
+///
+/// Chat's own seam rather than BrowserCore's `HTTPLoading`: that one hands back the whole body,
+/// so a size check could only come after the download, and changing it would touch search
+/// suggestions too. Here the limit bounds the download itself.
+public protocol ChatHTTPLoading: Sendable {
+    /// The body and response. Throws `ChatError.badResponse` as soon as the body is longer than
+    /// `limit` (by its declared length, or while reading it), and stops the download there.
+    func load(_ request: URLRequest, limit: Int) async throws -> (Data, URLResponse)
+}
+
+/// `ChatHTTPLoading` over a URLSession: the body streams in and the download is cancelled the
+/// moment it passes the limit.
+public struct URLSessionChatHTTP: ChatHTTPLoading {
+    private let session: URLSession
+
+    public init(session: URLSession) {
+        self.session = session
+    }
+
+    public func load(_ request: URLRequest, limit: Int) async throws -> (Data, URLResponse) {
+        let (bytes, response) = try await session.bytes(for: request)
+        do {
+            if response.expectedContentLength > Int64(limit) { throw ChatError.badResponse }
+            return (try await ChatBody.collect(bytes, limit: limit), response)
+        } catch {
+            bytes.task.cancel()
+            throw error
+        }
+    }
+}
+
+enum ChatBody {
+    /// The bytes of `bytes`, throwing `ChatError.badResponse` once there are more than `limit`.
+    static func collect<Bytes: AsyncSequence>(_ bytes: Bytes, limit: Int) async throws -> Data where Bytes.Element == UInt8 {
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { throw ChatError.badResponse }
+            data.append(byte)
+        }
+        return data
     }
 }

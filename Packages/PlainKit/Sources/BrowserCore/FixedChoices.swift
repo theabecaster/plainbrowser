@@ -1253,4 +1253,25 @@ public enum FixedChoices {
     /// Private tabs never reach the chat server: no row, no request, no cache (plan, section 5).
     /// The client refuses them as well, in case a caller forgets.
     public static let chatInPrivateTabs = false
+    /// A live connection's ping gives up after this long without its pong, and the connection
+    /// counts as dropped: a dead socket is found within one ping interval plus this, never later.
+    public static let chatPingTimeout = Duration.seconds(10)
+    /// The largest chat answer read (bytes). The contract's largest answer, a room with 50
+    /// threads and 2,000 page hashes, or a page of 50 messages of 500 characters each written as
+    /// JSON escapes, is under 400 KB; past this the download stops and the answer is unreadable.
+    public static let chatMaxResponseBytes = 1_048_576
+    /// The largest live frame read (bytes): one message of 500 characters as JSON escapes with
+    /// its fields is under 8 KB. The socket refuses larger frames, which drops the connection.
+    public static let chatMaxFrameBytes = 65_536
+    /// Live events held for a screen that hasn't read them yet. A screen busy reloading falls this
+    /// far behind at most; past it the waiting events are dropped and the screen is told to
+    /// reload (`ChatLiveEvent.resync`), so nothing is lost silently and memory stays bounded.
+    public static let chatLiveBufferSize = 256
+    /// The contract's caps on a site's room: listed threads and page hashes. A room past either
+    /// is not the contract's and is refused whole.
+    public static let chatMaxListedThreads = 50
+    public static let chatMaxPageHashes = 2_000
+    /// The contract's longest message body, in Unicode scalars (`unicodeScalars.count`, as the
+    /// server counts). A longer body is not the contract's and is refused.
+    public static let chatMaxBodyScalars = 500
 }

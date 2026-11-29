@@ -16,8 +16,8 @@ import Foundation
 /// - `blocked.example`: the owner opted out.
 /// - `broken.example`: the server fails (`ChatError.unavailable`).
 ///
-/// A live connection sends the people here, the messages after `after`, then one new message
-/// `liveDelay` after connecting, and stays open until the consumer stops.
+/// A live subscription follows the consumption contract (`ChatService`): `.connected`, the people
+/// here, and for a live thread one new message `liveDelay` later; it stays open until cancelled.
 public struct ScriptedChat: ChatService {
     public enum Site {
         public static let example = "example.com"
@@ -105,42 +105,40 @@ public struct ScriptedChat: ChatService {
         return ChatThreadPage(thread: thread, messages: page, hasMore: below.count > page.count, here: 2)
     }
 
-    public func liveEvents(thread id: String, after: Int, isPrivate: Bool) -> AsyncThrowingStream<ChatLiveEvent, any Error> {
-        let (stream, continuation) = AsyncThrowingStream.makeStream(of: ChatLiveEvent.self)
-        guard ChatClient.allowsChat(isPrivate: isPrivate) else {
-            continuation.finish(throwing: ChatError.ineligible)
-            return stream
-        }
-        if id == Thread.removed {
-            continuation.finish(throwing: ChatError.removed)
-            return stream
-        }
-        guard let messages = data.messages[id] else {
-            continuation.finish(throwing: ChatError.notFound)
-            return stream
-        }
+    /// Follows the consumption contract (`ChatService`) as the server does: `.connected`, the
+    /// people here, then for a live thread one new message `liveDelay` later; nothing is replayed.
+    /// Locked threads get no new message. Messages go through the same gap check as the real
+    /// connection.
+    public func subscribe(thread id: String, isPrivate: Bool) -> ChatSubscription {
+        guard ChatClient.allowsChat(isPrivate: isPrivate) else { return .failed(.ineligible) }
+        if id == Thread.removed { return .failed(.removed) }
+        guard let thread = data.threads[id], let messages = data.messages[id] else { return .failed(.notFound) }
+        let feed = LiveFeed(buffer: LiveBuffer(capacity: FixedChoices.chatLiveBufferSize), cursor: LiveCursor())
         let sleeper = sleeper
         let liveDelay = liveDelay
         let now = now
         let task = Task {
-            continuation.yield(.here(count: 2))
-            for message in messages where message.seq > after {
-                continuation.yield(.message(message))
-            }
+            feed.cursor.reloadDue()
+            feed.deliver(.connected)
+            feed.deliver(.here(count: 2))
             do {
-                try await sleeper.sleep(for: liveDelay)
-                let next = (messages.last?.seq ?? 0) + 1
-                let author = ChatAuthor(id: "u-maya", handle: "maya")
-                continuation.yield(.message(ChatMessage(seq: next, author: author, body: Self.liveMessageBody, createdAt: now)))
-                continuation.yield(.here(count: 3))
+                if thread.state == .live {
+                    try await sleeper.sleep(for: liveDelay)
+                    let next = (messages.last?.seq ?? 0) + 1
+                    let author = ChatAuthor(id: "u-maya", handle: "maya")
+                    let message = ChatMessage(seq: next, author: author, body: Self.liveMessageBody, createdAt: now)
+                    if feed.cursor.accept(next) == .gap { feed.deliver(.resync) }
+                    feed.deliver(.message(message))
+                    feed.deliver(.here(count: 3))
+                }
                 // Open until the consumer stops, as a quiet room is.
                 while true { try await sleeper.sleep(for: .seconds(3_600)) }
             } catch {
-                continuation.finish()
+                feed.buffer.finish()
             }
         }
-        continuation.onTermination = { _ in task.cancel() }
-        return stream
+        feed.buffer.onCancelledReader { task.cancel() }
+        return ChatSubscription(events: feed.buffer.stream, caughtUp: { feed.caughtUp(through: $0) }, task: task)
     }
 
     public func dropCache() async {}
@@ -158,7 +156,7 @@ public struct ScriptedChat: ChatService {
         let siteMessages = [
             ChatMessage(seq: 1, author: maya, body: "Anyone else find the new layout easier to read?", createdAt: ago(180)),
             ChatMessage(seq: 2, author: sam, body: "Much better on the phone. The old one cut the photos off.", createdAt: ago(170), replyTo: 1),
-            ChatMessage(seq: 3, author: jo, body: nil, createdAt: ago(150), isDeleted: true),
+            ChatMessage(seq: 3, author: nil, body: nil, createdAt: ago(150), isDeleted: true),
             ChatMessage(seq: 4, author: jo, body: "This one was hidden after reports.", createdAt: ago(120), isHidden: true),
             ChatMessage(seq: 5, author: nil, body: "Posted from an account that is gone now.", createdAt: ago(60)),
             ChatMessage(seq: 6, author: lee, body: "The dark pages work well here too.", createdAt: ago(12), replyTo: 1),

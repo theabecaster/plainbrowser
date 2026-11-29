@@ -84,7 +84,7 @@ public struct ChatAuthor: Sendable, Equatable, Hashable, Identifiable {
 public struct ChatMessage: Sendable, Equatable, Identifiable {
     /// The message's place in its thread: starts at 1 and rises by one per message.
     public let seq: Int
-    /// Nil for a deleted account.
+    /// Nil for a deleted account and for a deleted message.
     public var author: ChatAuthor?
     /// Nil when the message is deleted.
     public var body: String?
@@ -169,8 +169,15 @@ public struct ChatThreadPage: Sendable, Equatable {
     }
 }
 
-/// Something that happened in an open thread, from its live connection.
+/// Something that happened in an open thread, from its live connection. See `ChatService` for
+/// how a screen consumes them.
 public enum ChatLiveEvent: Sendable, Equatable {
+    /// The live connection opened (first time or again). Load the newest page now and merge it by
+    /// `seq`: it repairs anything missed while away, deletions and hidden changes included.
+    case connected
+    /// The connection dropped and is trying again; live updates are paused meanwhile. Show the
+    /// thread as it is, with a quiet note.
+    case reconnecting
     /// A new message (or one missed while away, on reconnect).
     case message(ChatMessage)
     case deleted(seq: Int)
@@ -180,8 +187,9 @@ public enum ChatLiveEvent: Sendable, Equatable {
     case here(count: Int)
     /// The thread was locked, reopened or removed. After `.removed` the connection ends.
     case state(ChatThread.State)
-    /// The app was too far behind for the server to replay what it missed: load the thread again
-    /// (`GET /v1/t/{id}`). Live events go on arriving after it.
+    /// What the screen has may be incomplete: load the newest page again, as for `.connected`.
+    /// Sent when the server was too far behind to replay, when a frame was unreadable or skipped a
+    /// `seq`, and when the screen fell too far behind reading. Live events go on after it.
     case resync
 }
 

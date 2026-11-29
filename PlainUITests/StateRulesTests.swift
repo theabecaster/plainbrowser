@@ -262,15 +262,16 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(forward.waitForExistence(timeout: 3))
     }
 
-    /// Taps the page's `button` (history changes 2.5 s later), then holds a short swipe on the
-    /// pill (toward a previous tab there is none of: it springs back) for 4.5 s. The bar log's
+    /// Taps the page's `button` (history changes 4 s later), then holds a short swipe on the pill
+    /// (toward a previous tab there is none of: it springs back) for 8 s, so the change falls
+    /// inside the hold even on a slow simulator. The bar log's
     /// events since the tap.
     private func holdOnBar(_ app: XCUIApplication, log: XCUIElement, after button: String) -> [String] {
         let (before, _) = barLog(log)
         app.webViews.buttons[button].tap()
         let start = app.buttons["addressPill"].coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 30, dy: 0)),
-                    withVelocity: .slow, thenHoldForDuration: 4.5)
+                    withVelocity: .slow, thenHoldForDuration: 8)
         Thread.sleep(forTimeInterval: 1.5)
         let (after, recent) = barLog(log)
         return Array(recent.suffix(max(0, min(after - before, recent.count))))

@@ -794,14 +794,17 @@ import Testing
     // MARK: Forward in the phone bar (docs/research/phone-bar.md)
 
     @Test func forwardJoinsThePhoneBarOnlyWithSomewhereForward() {
-        for bar in [Self.bars(Self.page()).phone, Self.bars(Self.page()).top] {
-            var state = bar
-            #expect(ControlRules(state).forward == .hidden, "it gives its slot to the pill")
-            state.canGoForward = true
-            #expect(ControlRules(state).forward == .shown)
-            state.isReaderOpen = true
-            #expect(ControlRules(state).forward == .dimmed, "does nothing in the reader, but keeps its place")
-        }
+        var state = Self.bars(Self.page()).phone
+        #expect(ControlRules(state).forward == .hidden, "it gives its slot to the pill")
+        state.canGoForward = true
+        #expect(ControlRules(state).forward == .shown)
+        state.isReaderOpen = true
+        #expect(ControlRules(state).forward == .dimmed, "does nothing in the reader, but keeps its place")
+        // The wide top bar always has it, dimmed with nowhere forward (owner, 2026-11-29).
+        var top = Self.bars(Self.page()).top
+        #expect(ControlRules(top).forward == .dimmed)
+        top.canGoForward = true
+        #expect(ControlRules(top).forward == .shown)
     }
 
     @Test func forwardKeepsItsPlaceWhileAFingerIsOnTheBar() {

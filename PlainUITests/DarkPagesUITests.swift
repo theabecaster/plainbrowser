@@ -207,9 +207,10 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertFalse(control(app).exists)
         // Plain is light; the page can still be dark: the first pick is the default for every site.
         pickFromSiteSettings(app, "dark")
-        XCTAssertTrue(waitForValue(shown(app), "Dark, all sites"))
+        // The toast first: it is up for a few seconds only, and `shown` may turn the phone first.
         let toast = app.buttons["toastButton"]
         XCTAssertTrue(toast.waitForExistence(timeout: 3), "the toast says it is now the default, with This Site Only")
+        XCTAssertTrue(waitForValue(shown(app), "Dark, all sites"))
         go(app, to: otherSite("/light-site"), heading: "Light Only")
         XCTAssertTrue(waitForValue(shown(app), "Dark, all sites"), "the learned default reaches another site")
 

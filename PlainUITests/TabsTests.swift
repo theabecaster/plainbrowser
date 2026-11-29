@@ -94,6 +94,8 @@ final class TabsTests: XCTestCase {
 
         // Swipe Page A's card up (scrolled back to the first card: the gallery opens on the
         // selected, last one): it closes, and the toast offers it back.
+        // Two swipes to the first card: a flick moves about one card on the `.fast` cascade.
+        gallery.swipeRight(velocity: .fast)
         gallery.swipeRight(velocity: .fast)
         let first = card(gallery, "Plain Test A")
         XCTAssertTrue(first.waitForExistence(timeout: 2))
@@ -149,6 +151,9 @@ final class TabsTests: XCTestCase {
         XCTAssertTrue(waitForTabCount(gallery, 3))
 
         // Page A's card is focused with two cards over it: its × shows in the part that is uncovered.
+        // Two swipes: a flick moves about one card since the cascade decelerates at `.fast` (a
+        // second one at the first card only rubber-bands).
+        gallery.swipeRight(velocity: .fast)
         gallery.swipeRight(velocity: .fast)
         let close = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Close Plain Test A")).firstMatch
         XCTAssertTrue(close.waitForExistence(timeout: 2), "the card has a Close button")
@@ -197,6 +202,8 @@ final class TabsTests: XCTestCase {
         let gallery = openGallery(app)
         XCTAssertTrue(waitForTabCount(gallery, 3), "\(String(describing: gallery.value)) came back, not 3 tabs")
         // A tab that was never on screen this launch opens with its page.
+        // Two swipes to the first card: a flick moves about one card on the `.fast` cascade.
+        gallery.swipeRight(velocity: .fast)
         gallery.swipeRight(velocity: .fast)
         let first = card(gallery, "Plain Test A")
         XCTAssertTrue(first.waitForExistence(timeout: 2))

@@ -275,6 +275,11 @@ public final class TabGalleryViewController: UIViewController {
         let anchor = metrics.width > 0 ? focusedSlot() : nil
         let oldThumbnail = CGSize(width: metrics.cardWidth, height: metrics.thumbnailHeight)
         metrics = next
+        // The cascade's flicks slow down sooner than a list's (`FixedChoices.galleryCascadeDeceleration`,
+        // UIKit's `.fast`; it honors only its two rates).
+        let deceleration = next.style == .cascade
+            ? UIScrollView.DecelerationRate(rawValue: CGFloat(FixedChoices.galleryCascadeDeceleration)) : .normal
+        if scrollView.decelerationRate != deceleration { scrollView.decelerationRate = deceleration }
         motion.reset()
         updateContentSize()
         if let anchor { scroll(to: metrics.restingOffset(for: anchor), animated: false) }
@@ -1113,11 +1118,18 @@ extension TabGalleryViewController: UIScrollViewDelegate {
     public func scrollViewWillEndDragging(
         _ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>
     ) {
+        let natural = targetContentOffset.pointee.x
         let target = metrics.snappedOffset(
-            projected: targetContentOffset.pointee.x, current: dragStartOffset, velocity: velocity.x, count: slotCount
+            projected: natural, current: dragStartOffset, velocity: velocity.x, count: slotCount
         )
-        targetContentOffset.pointee.x = target
         snapTarget = target
+        // A flick that would run past the first or last card, and rests there anyway: the system's
+        // own target is kept, so the stack runs into its rubber band and comes back to that card
+        // with the flick's speed, as iOS lists and the app switcher do. Moving the target onto
+        // the end card made the scroll view brake to a stop there instead (motion audit).
+        let maxOffset = metrics.maxOffset(for: slotCount)
+        if (natural <= 0 && target == 0) || (natural >= maxOffset && target == maxOffset) { return }
+        targetContentOffset.pointee.x = target
     }
 
     public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {

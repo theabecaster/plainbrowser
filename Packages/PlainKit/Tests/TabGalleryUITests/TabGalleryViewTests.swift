@@ -470,6 +470,41 @@ final class TabGalleryViewTests: XCTestCase {
         return (numbers, gallery)
     }
 
+    /// One scroll frame's layout pass (`layoutCards`, what `scrollViewDidScroll` runs) against the
+    /// number of tabs, in the cascade: the visible set is a handful of cards whatever the count, so
+    /// the pass must stay flat (docs/research/motion-audit.md). Prints the medians and p95s.
+    func testLayoutPassCostByTabCount() {
+        let clock = ContinuousClock()
+        var medians: [Duration] = []
+        for count in [2, 10, 50, 200] {
+            let gallery = show(TabGalleryDemoData(count: count, selectedIndex: count / 2))
+            let scroll = gallery.scrollView!
+            let end = gallery.metrics.maxOffset(for: count)
+            let step = max(1, end / 240)
+            var passes: [Duration] = []
+            var x: CGFloat = 0
+            // Warm: every card in the range made once.
+            while x < end { x += step; scroll.contentOffset.x = x }
+            x = 0
+            for _ in 0..<240 {
+                x = (x + step).truncatingRemainder(dividingBy: max(end, 1))
+                let start = clock.now
+                // The delegate lays the cards out, as on a scroll frame.
+                scroll.contentOffset.x = x
+                passes.append(clock.now - start)
+            }
+            let sorted = passes.sorted()
+            let median = sorted[sorted.count / 2]
+            let p95 = sorted[Int(Double(sorted.count) * 0.95)]
+            medians.append(median)
+            let us = { (d: Duration) in String(format: "%.0f", Double(d.components.attoseconds) / 1e12 + Double(d.components.seconds) * 1e6) }
+            print("[plain-measure] gallery.layoutPass tabs=\(count) cards=\(gallery.cards.count) median=\(us(median))us p95=\(us(p95))us")
+        }
+        // Flat in the tab count: 200 tabs cost at most a little more than 10.
+        XCTAssertLessThan(medians[3], medians[1] * 3 + .microseconds(200), "the layout pass grows with the tab count")
+        XCTAssertLessThan(medians[3], .milliseconds(2), "a scroll frame's layout leaves room in 8.3 ms")
+    }
+
     /// Thumbnails decode off the main thread: 100 cards' previews prepared through the pipeline.
     func testThumbnailPipelineDecodesHundredPreviews() async {
         let data = TabGalleryDemoData(count: 100)

@@ -4077,3 +4077,67 @@ tests: docs/research/private-mode-edges.md, revision 2.
   runs on a change of mode too). One private page beside regular tabs has no list, as one tab
   never has. A list that comes or goes with a change of mode crossfades in place; only a tab
   opened or closed within a mode springs it in or out.
+
+## Motion that answers at once: the switcher's zoom, its flick, the rest of the springs (2026-11-28)
+
+- **Chosen:** the gallery zoom (Tabs button, swipe up's release, a card's tap) springs at
+  `spring(0.3, bounce 0.1)`, was 0.42 / 0.06: 90% of the way in ~170 ms (was 242), at rest by
+  ~0.3 s (was ~0.48), the stiffer spring being the faster start the owner asked for ("accelerating
+  faster"). iOS's own card-to-app zoom and Safari's overview-to-page reach 90% in ~150-180 ms in the
+  same capture. Damping 0.9 gives under a point of give on a full-screen travel: a physical
+  landing, no wobble. Perf, simulator Release: `gallery.show` 499 → 333 ms, `gallery.openTab`
+  514 → 347 ms (docs/research/motion-audit.md).
+- **The swipe up follows the finger closer:** the tracking spring is `interactiveSpring(0.06)`, was
+  0.12 (~35 ms behind a moving finger, now ~16), still carrying the finger's velocity into the
+  release spring.
+- **The two bars hand over apart in time** on a button or a tap (the page's bar and the switcher's):
+  the leaving one fades on `spring(0.1)`, gone by ~80 ms, and the arriving one on `spring(0.2)`
+  after 0.12 s, in by about when the page lands. Each opacity has one animation. Under the zoom
+  spring both opacities rode the whole run and both bars read at once for ~100 ms (design review,
+  three rounds). A swipe keeps its finger-mapped fades (the page's bar gone by a third of the way,
+  the switcher's from half way). A zoom into the switcher turned back to the page fades the page's
+  bar back in instead of popping it.
+- **The switcher's flick decelerates at UIKit's `.fast`** (0.99 per ms), was `.normal` (0.998): a
+  medium flick carried three cards and crawled for ~1.5 s more, which the owner called fabricated;
+  the iOS app switcher's flicks are still within ~0.4 s. Snapping stays the system's projected
+  stop rounded to a card in `scrollViewWillEndDragging`, one native deceleration, no second
+  animation. A flick that runs past the first or last card keeps the system's target, so the stack
+  runs into its rubber band and comes back, as iOS does, instead of braking onto the end card. The
+  grid keeps `.normal` (one page per flick). **Rejected:** a rate between the two (0.995):
+  measured exactly as `.normal`, UIKit honors only its two rates; driving the offset with our own
+  spring (loses the system's deceleration, touch-down stop and rubber band for no gain).
+- **Also quicker:** cards closing a gap `Spring(0.3, bounce 0.1)` (was 0.35), Back to the opener
+  `spring(0.3)` (was 0.35), the intro's step change (exit 0.3 s, parts 0.42 s after 0.12 s, was
+  0.38 / 0.52 / 0.16). The card edge on landing starts at 0.16 s for 0.12 s (was 0.24 / 0.14, timed
+  to the old spring). **Kept:** the search sheet (Arc's own, measured), the bar swipe (retuned the
+  day before), toolbar snap and hide, toasts, the splash, Reduce Motion's 0.2 s crossfade; the Duo
+  inner screen's top bar, strip and sidebar are the Duo lane's.
+- **Measured from now on:** `gallery.showFirstFrame` and `gallery.openTabFirstFrame`, the tap to
+  the first frame the page moves, beside the two gallery metrics (unbudgeted). Simulator: 33 ms for
+  the Tabs button (two 60 Hz frames: the tap's 13 ms of work and the render pipeline, the floor) and
+  50 ms for a card (its turn takes ~22 ms, 16 of them attaching the tab's web view in `show`): one
+  frame to win there next (docs/polish-backlog.md).
+
+## The switcher's zoom moves on the first frame after the tap (2026-11-28)
+
+- **Chosen:** a zoom started by a button or a tap (Tabs, a card, Done) runs as a Core Animation
+  spring, `UIView.animate(springDuration: 0.3, bounce: 0.1)` (`Motion.galleryZoomSpring`, the
+  same curve as `galleryZoom`). It starts in the render server at the tap's commit, so the first
+  frame after the tap already shows the page moving. A swipe up's release keeps the SwiftUI
+  spring, which takes the finger's velocity from the tracking spring.
+- **Why:** with the held-card stacking fix and the other lanes of that day, the tap to the page's
+  first moved frame grew to 50-66 ms (Tabs) and 66-84 ms (a card) on the simulator. Signposts
+  split it: the tap's own turn was unchanged (13-17 ms; the hold itself 0-1 ms), the first display
+  tick came ~23 ms after, and then the page held still for two more frames: UIKit's SwiftUI-
+  animation bridge steps the values from the main thread, a frame or two behind the commit.
+  Interleaved A/B on one host, same build otherwise: 33 ms (Tabs, Duo outer and iPhone 17) and
+  33-50 ms (a card), was 50-66 and 66-84; `gallery.show` 333 → 300 ms (Duo), 350 → 317 (iPhone
+  17); `gallery.openTab` ~339 → ~304 ms (docs/research/motion-audit.md, section 7).
+- **The run's end stops both kinds of spring:** `stopSpringsWhereShown()` reads where the view
+  shows, removes the layer's animations (the Core Animation spring) and sets those values with the
+  zero-length animation that replaces a SwiftUI-driven spring.
+- **Held cards keep the gallery's traits:** the clip they ride in over the page is always dark
+  with the gallery's text cap, so moving a card in re-resolves nothing (`applyColors`) and, in
+  light mode, it no longer lost its dark hairline while held.
+- **Rejected:** holding the later cards a turn late on the way in (they lie under the full-size
+  page, so a late hold is invisible): measured no gain, the hold costs under a millisecond.

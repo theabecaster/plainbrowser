@@ -5,8 +5,12 @@ import UIKit
 extension Motion {
     /// A finger moving something 1:1 (a card being flicked, a page pulled toward the gallery).
     /// Each gesture update animates with it, so the spring that ends the gesture starts with the
-    /// finger's velocity (WWDC24, "Enhance your UI animations and transitions").
-    public static let tracking = Animation.interactiveSpring(duration: 0.12)
+    /// finger's velocity (WWDC24, "Enhance your UI animations and transitions"). 0.06 s (was
+    /// 0.12, 2026-11-28, motion audit): the page trailed a moving finger by ~35 ms (2ζ/ω), four
+    /// 120 Hz frames, which read as a rubbery pull; now ~16 ms, two frames, near the card drag's
+    /// 1:1, still smoothing touch samples and still carrying the velocity into the release
+    /// spring (docs/research/motion-audit.md).
+    public static let tracking = Animation.interactiveSpring(duration: 0.06)
 
     /// `throwClose` for a property animator that starts with a gesture's velocity (pt/s) over
     /// `distance` points: a thrown card that leaves its cell and flies on as a snapshot.

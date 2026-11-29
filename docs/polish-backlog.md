@@ -268,6 +268,25 @@ Owns `FeatureUI/Intro/*`, `TabGalleryUI/MarkView.swift`, a new DesignSystem mark
   idle, and the suggestion card can be gone before the capture test looks, so that shot is
   taken only when the card is up. The suggestion's own tests pass there.
 
+### Switcher motion follow-ups (2026-11-28) — bucket B8 (unassigned)
+
+- **First-frame watch tests:** a focused test of `TabGalleryTransition`'s display-link watch (first
+  move, a finger-driven run, cancel before moving, Reduce Motion), which today only the perf tests
+  exercise (code review, motion lane).
+- **The Duo outer screen's vertical bar fades in after the page lands** on a card's open (its glass
+  reaches full contrast ~100 ms after the page rests; design review, motion lane).
+- **Gallery bar on a quick reversal:** a card's zoom turned back to the switcher right away can
+  rest before the gallery bar's delayed fade-in (`Motion.galleryChromeArrive`) ends; the run's end
+  then sets it to full at once, a small pop (code review round 3, motion lane).
+- **A tapped zoom turned back to the page:** the page's bar comes back only after the page has
+  landed, then waits `galleryChromeArrive`'s 0.12 s, so the page sits a moment without its
+  controls. The shell could start the handoff when the transition reverses (code review, motion
+  lane).
+- **The zoom's first step can be large on a loaded simulator:** the Core Animation spring keeps the
+  wall clock, so a first frame rendered late shows a bigger first step (Duo outer, 6 tabs: 0 → 17
+  ms larger than 17 → 33). Check on the device; if it shows there, a `beginTime` at the first frame
+  would trade it for the frame of dead time the spring removed (design review, motion lane).
+
 ## Wait (active lanes)
 
 - [WAIT gallery] **Decided gallery values outside FixedChoices.** `TabGalleryChoices` (Reopen toast

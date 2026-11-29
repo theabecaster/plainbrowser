@@ -4848,7 +4848,8 @@ swapped the card's paper and mark for the live start screen at its start.
 - **One picture per look, drawn at rest.** Every empty tab of a mode and profile shows the same
   card, keyed by everything it shows (`startPictureKey`: mode, appearance, text size, contrast,
   bold text, Reduce Transparency, size, safe area, the strip left out at the top, the sentence
-  with the profile's name, the shortcuts). A tab keeps no picture of its own. The live start
+  with the profile's name, the shortcuts). A private tab's look takes the window's profile, as its
+  live screen does (private tabs belong to none). A tab keeps no picture of its own. The live start
   screen draws its look's picture when it leaves the screen at rest or the switcher opens over it
   at rest (`drawHierarchy`, as before), so the zoom lands on exactly what moved. Any other time
   (under the open field, after a relaunch, after a change of look) a resting copy draws it:
@@ -4861,7 +4862,8 @@ swapped the card's paper and mark for the live start screen at its start.
   of the wrong layout on screen).
 - **No invalidation to forget.** A card's revision is a hash of its look's key (and of a fresh live
   draw), so a new look is a new revision: the card asks again and gets a fresh picture. Pictures
-  for looks no tab has any more are dropped. A trait change, a tab change or a profile rename
+  for looks no tab of any profile has any more are dropped. A trait change, Reduce Transparency,
+  a tab change or a profile rename
   schedules an idle pass (`FixedChoices.startPictureIdleDelay`, the spare gallery's second, in the
   default run loop mode, never under a transition or a bar swipe) that draws the missing pictures
   and reloads the kept gallery, so the switcher's open and a card's tap do not draw. The page on

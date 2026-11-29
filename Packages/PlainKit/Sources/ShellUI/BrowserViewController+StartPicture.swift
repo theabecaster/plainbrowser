@@ -31,27 +31,38 @@ extension BrowserViewController {
         let picture = startPictureRenderer(size: size, top: top).image { _ in
             start.drawHierarchy(in: CGRect(x: 0, y: -top, width: size.width, height: size.height), afterScreenUpdates: false)
         }
-        tabsUI.startPictures[startPictureKey(private: start.isPrivate, profile: session.tabs.activeProfile)] = picture
-        // Cards already showing this look take this exact picture (a spun mark included).
-        tabsUI.startPictureGeneration += 1
+        let key = startPictureKey(private: start.isPrivate, profile: session.tabs.activeProfile)
+        tabsUI.startPictures[key] = picture
+        // Cards of this look take this exact picture (a spun mark included); other looks keep
+        // their decoded ones.
+        tabsUI.startPictureGenerations[key, default: 0] += 1
         return picture
     }
 
     /// An empty tab's card picture: its mode's resting start screen, drawn now if this look has
     /// none yet. Nil only before the start screen was ever laid out (the card's paper and mark).
     func startPicture(for id: TabID) -> UIImage? {
-        guard let entry = session.tabs.entry(id) else { return nil }
-        return restingStartPicture(private: entry.isPrivate, profile: entry.profileID)
+        guard let look = startLook(of: id) else { return nil }
+        return restingStartPicture(private: look.isPrivate, profile: look.profile)
     }
 
     /// The card revision of an empty tab: it moves with the look (`startPictureKey`) and with a
-    /// fresh live picture, so its card reloads then and only then.
+    /// fresh live picture of it, so its card reloads then and only then.
     func startPictureRevision(for id: TabID) -> Int {
-        guard let entry = session.tabs.entry(id) else { return 0 }
+        guard let look = startLook(of: id) else { return 0 }
+        let key = startPictureKey(private: look.isPrivate, profile: look.profile)
         var hasher = Hasher()
-        hasher.combine(startPictureKey(private: entry.isPrivate, profile: entry.profileID))
-        hasher.combine(tabsUI.startPictureGeneration)
+        hasher.combine(key)
+        hasher.combine(tabsUI.startPictureGenerations[key, default: 0])
         return hasher.finalize()
+    }
+
+    /// The look an empty tab's start screen has: its mode, and its profile when regular. A private
+    /// tab belongs to no profile: its screen follows the window's (the shortcuts' Reopen and
+    /// Archive), as the live one does.
+    private func startLook(of id: TabID) -> (isPrivate: Bool, profile: ProfileID)? {
+        guard let entry = session.tabs.entry(id) else { return nil }
+        return (entry.isPrivate, entry.isPrivate ? session.tabs.activeProfile : entry.profileID)
     }
 
     /// The resting start screen of a mode in `profile`, as cached or drawn now off screen.
@@ -72,17 +83,17 @@ extension BrowserViewController {
     func prewarmStartPictures() {
         let tabs = session.tabs
         var looks: [(Bool, ProfileID)] = []
-        for entry in tabs.entries(private: false) + tabs.entries(private: true) where tabs.isEmpty(entry.id) {
-            if !looks.contains(where: { $0.0 == entry.isPrivate && $0.1 == entry.profileID }) {
-                looks.append((entry.isPrivate, entry.profileID))
-            }
+        func add(_ id: TabID) {
+            guard let look = startLook(of: id), !looks.contains(where: { $0.0 == look.isPrivate && $0.1 == look.profile }) else { return }
+            looks.append((look.isPrivate, look.profile))
         }
-        // The look on screen too: a New Tab opened into the switcher with its field still up.
-        if let tab = currentTab, !looks.contains(where: { $0.0 == tab.isPrivate && $0.1 == tab.profileID }) {
-            looks.append((tab.isPrivate, tab.profileID))
-        }
+        // Every profile's list: the switcher shows another profile's cards too.
+        let regular = tabs.profiles.flatMap { tabs.entries(private: false, profile: $0.id) }
+        // A New Tab with its field still up among them: its card is ready before the switcher.
+        for entry in regular + tabs.entries(private: true) where tabs.isEmpty(entry.id) { add(entry.id) }
         let keys = Set(looks.map { startPictureKey(private: $0.0, profile: $0.1) })
         tabsUI.startPictures = tabsUI.startPictures.filter { keys.contains($0.key) }
+        tabsUI.startPictureGenerations = tabsUI.startPictureGenerations.filter { keys.contains($0.key) }
         let missing = looks.filter { tabsUI.startPictures[startPictureKey(private: $0.0, profile: $0.1)] == nil }
         guard !missing.isEmpty else { return }
         for (isPrivate, profile) in missing { _ = restingStartPicture(private: isPrivate, profile: profile) }
@@ -101,6 +112,12 @@ extension BrowserViewController {
         ]
         registerForTraitChanges(traits) { (controller: BrowserViewController, _) in
             controller.scheduleStartLookRefresh(page: true)
+        }
+        // Reduce Transparency flattens the paper: a setting, not a trait.
+        NotificationCenter.default.addObserver(
+            forName: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.scheduleStartLookRefresh() }
         }
     }
 

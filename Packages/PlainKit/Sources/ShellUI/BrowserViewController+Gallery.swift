@@ -59,8 +59,8 @@ final class TabsUIState {
     /// The resting start screen of each look an empty tab has (`startPictureKey`): every empty tab
     /// of a mode and profile shows the same card (`+StartPicture`).
     var startPictures: [String: UIImage] = [:]
-    /// Bumped when the live start screen redraws a look's picture, so its cards take that one.
-    var startPictureGeneration = 0
+    /// Bumped when the live start screen redraws a look's picture, so that look's cards take it.
+    var startPictureGenerations: [String: Int] = [:]
     /// The start screen laid out at rest off screen, for drawing a card no live screen showed.
     var restingStart: EmptyTabView?
     /// Start pictures are waiting for an idle moment to be drawn again.

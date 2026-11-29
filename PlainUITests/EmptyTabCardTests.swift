@@ -177,6 +177,8 @@ final class EmptyTabCardTests: XCTestCase {
     func testNewTabCardFollowsTheAppearance() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
+        // Light whatever the system's appearance.
+        chooseAppearance(app, "Light")
         app.buttons["tabs"].firstMatch.tap()
         XCTAssertTrue(gallery(app).waitForExistence(timeout: 3))
         app.buttons["galleryNewTab"].tap()

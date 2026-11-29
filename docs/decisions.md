@@ -4377,9 +4377,11 @@ Site chat (`docs/research/site-chat.md`) needs a server. Phase 1 builds its read
 
 - **Site cache: the Cache API, not Workers Caching.** Both honour `Cache-Control`, but Workers
   Caching answers before the Worker runs, so a hit cannot shorten its `max-age` by the copy's
-  age, and it cannot be exercised in the local tests. With the Cache API the Worker serves a hit
-  with what is left of the 60 s, so the server's and the app's caches together never hide a new
-  thread or a block for longer than the contract's minute, and a test proves a repeat skips D1.
+  age, and it cannot be exercised in the local tests. With the Cache API the minute starts before
+  the D1 read, every answer carries what is left of it (rounded down), and an expired snapshot is
+  never served or stored, so the server's and the app's caches together never hide a new thread
+  or a block for longer than the contract's minute. Tests with a controlled clock prove it, and
+  one proves a repeat skips D1.
   Cost: the cache is per data center, and it does nothing on `workers.dev`, so it needs the
   custom domain.
 - **Presence: one alarm-driven pass per room, at most once a second.** Sending `here` to every
@@ -4388,3 +4390,16 @@ Site chat (`docs/research/site-chat.md`) needs a server. Phase 1 builds its read
   few milliseconds, and each `setAlarm` is one row written; an idle room schedules nothing. The
   new socket still hears its own count at once; the others hear changes up to a second later,
   and only when their count changed.
+
+## Chat server: no replay on the socket; the room decides "closed" (2026-11-29)
+
+- **Subscribe, then fetch.** The socket replays nothing; on every connect the app loads the
+  newest page over HTTP and merges by seq (contract, "live"). Replay needed a pending queue, a
+  watermark and a resync path, and each round of review found another race in them. Without
+  replay, admission is a limit check, a D1 read, a second check and an accept.
+- **The room holds removed threads and site blocks** in its own SQLite storage, read
+  synchronously, and moderation calls the room before writing D1. A socket can then never be
+  admitted after a close has entered the room: admission checks the flags after its D1 read with
+  no await before the accept. The operations are idempotent, so an interrupted moderation is
+  repeated; a host-wide block reaches every path-based site's room through `roomsForBlock`.
+- **Cost:** two tiny tables per room; one indexed lookup per admission.

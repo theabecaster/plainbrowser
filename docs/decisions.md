@@ -4397,9 +4397,11 @@ Site chat (`docs/research/site-chat.md`) needs a server. Phase 1 builds its read
   newest page over HTTP and merges by seq (contract, "live"). Replay needed a pending queue, a
   watermark and a resync path, and each round of review found another race in them. Without
   replay, admission is a limit check, a D1 read, a second check and an accept.
-- **The room holds removed threads and site blocks** in its own SQLite storage, read
+- **The room holds removed threads and its site's block** in its own SQLite storage, read
   synchronously, and moderation calls the room before writing D1. A socket can then never be
   admitted after a close has entered the room: admission checks the flags after its D1 read with
-  no await before the accept. The operations are idempotent, so an interrupted moderation is
-  repeated; a host-wide block reaches every path-based site's room through `roomsForBlock`.
-- **Cost:** two tiny tables per room; one indexed lookup per admission.
+  no await before the accept. Each flag carries the version of the operation that set it
+  (`moderation_actions.id`, which only rises), so a repeated or delayed older call never undoes a
+  newer one, and an interrupted moderation is repeated from its D1 row. A block names one exact
+  site (the contract has no path-based sites), so it reaches exactly one room.
+- **Cost:** two tiny tables per room; two indexed lookups per admission.

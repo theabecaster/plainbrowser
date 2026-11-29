@@ -39,7 +39,7 @@ public final class MarkView: UIView {
     private static let spinFriction: CGFloat = 0.12
 
     /// The mark's proportions, from the icon (Brand/tools/gen_icon.py): width over height.
-    public static let aspect: CGFloat = 600.0 / 620.0
+    public static let aspect = MarkGeometry.aspect
 
     override public init(frame: CGRect) {
         super.init(frame: frame)
@@ -95,12 +95,13 @@ public final class MarkView: UIView {
     /// The geometry in the icon's own units (a 600 x 620 box: ring radius 300, band 90, the stem
     /// one band wide down the left), scaled to fit `size`.
     private func buildLayers(in size: CGSize) {
-        let unit = min(size.width / 600, size.height / 620)
-        let origin = CGPoint(x: (size.width - 600 * unit) / 2, y: (size.height - 620 * unit) / 2)
+        let box = MarkGeometry.box
+        let unit = min(size.width / box.width, size.height / box.height)
+        let origin = CGPoint(x: (size.width - box.width * unit) / 2, y: (size.height - box.height * unit) / 2)
         func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: origin.x + x * unit, y: origin.y + y * unit) }
         let center = p(300, 300)
         ringCenter = center
-        let outer = 300 * unit, inner = 210 * unit
+        let outer = MarkGeometry.outer * unit, inner = 210 * unit
 
         spinner.layer.anchorPoint = CGPoint(x: center.x / size.width, y: center.y / size.height)
         spinner.bounds = CGRect(origin: .zero, size: size)

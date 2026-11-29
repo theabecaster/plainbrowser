@@ -197,41 +197,16 @@ docs/research/permissions-states.md.
 No open items: the seven were done on 2026-11-28 (the local network prompt's device check is in
 "Device pass (owner)").
 
-### B6: Intro, the mark, scripts and UI tests
-
-Owns `FeatureUI/Intro/*`, `TabGalleryUI/MarkView.swift`, a new DesignSystem mark file,
-`DesignSystem/Palette.swift`, docs/ui-reference.md, `scripts/lib/check-isolation.zsh`;
-`PlainUITests/CaptureTests`, `IntroTests`, `SystemTests`, `IPadCaptureTests`, `FocusCaptureTests`.
-
-- [B6] **CaptureTests close menus with a tap near the top**, which lands on the address bar on the
-  Duo's inner screen: `testCaptureStateRules` (lines ~411, 449, 464) and `testCapturePolish`
-  (~606). Use `app.tapOutsideOverlay()`. Verify: both tests on the Duo inner simulator and an
-  iPhone.
-- [B6] **Reader captures.** Add reader captures at an accessibility text size and on the Duo outer
-  screen. Verify: matrix quick reader screens.
-- [B6] **The focus rim.** The field's mint-to-blue rim reads as a second accent. Record it as a
-  brand exception in docs/ui-reference.md, or make it accent only. Verify: FocusCaptureTests.
-- [B6] **Splash-skip UI test proves little.** Add a Debug argument that holds the splash until a
-  tap; `testTapSkipsTheSplash` uses it. Verify: the test fails with the tap handler removed.
-- [B6] **Icon step on tall screens.** The 2 x 2 grid leaves a large empty middle on an iPhone 17.
-  Lower or enlarge the grid there; keep the Duo's arrangement. Verify: IntroTests capture, iPhone 17
-  and Duo outer.
-- [B6] **The intro's vertical gaps on regular windows.** The picture, headline and Next sit far
-  apart on iPad. Cap the content height there; keep the compact layout. Verify: IPadCaptureTests
-  intro capture.
-- [B6] **Duo cluttered demo.** The cookie wall covers most of the photo on the outer screen. A
-  shorter wall or smaller masthead in compact height. Verify: IntroTests blocking step, Duo outer.
-- [B6] **Two Stem mark views.** The intro's `StemMarkView` and the start screen's `MarkView` were
-  built in parallel. Move one shared mark (geometry from `Brand/tools/gen_icon.py`) to DesignSystem
-  and use it in both. Do not touch `EmptyTabView`. Verify: SplashTests; intro and start screen
-  captures unchanged. (Opus.)
-- [B6] **Cold-launch command sequences.** Show Tabs then another command during restore has no UI
-  test. Add one: the later command wins. Verify: the new SystemTests case.
-- [B6] **Isolation check limits.** The guard check skips `//` lines but not `/* … */` comments, and
-  the App Shortcuts check uses a three-line window. Strip block comments and match the closure.
-  Verify: the script on a fixture.
-- [B6] **Side pane in portrait: the pill's short "Not Secure"** is not captured. Add an http page
-  with the side pane in portrait (`-PlainSidePane`) to IPadCaptureTests.
+### B6: left over
+- [B6] **CaptureTests still stop on the Duo's inner screen** after the four menu taps were moved to
+  `tapOutsideOverlay`/`closeStartSheet`: `testCaptureStateRules` goes on to the blind taps at the
+  top of the screen near its "more" sheets (the `0.5, 0.1` taps in that test), and
+  `testCapturePolish` stops at `galleryNewTab` after the pill's pull (the switcher does not open
+  there). `tapOutsideOverlay` itself picks the bottom-left corner on an iPhone 17 in some states
+  (the first-run page, the more sheet), where it did not close the sheet; do not swap the other
+  taps until its bar-on-top check is fixed (SmokeTests, not B6's file). Two `IntroTests` icon
+  tests also fail on the Duo inner screen on dev (`testSettingsOffersAppIconWhereTheIconCanChange`,
+  `testNoIconPickerWhereTheIconCannotChange`).
 
 ### Page appearance, both ways (2026-11-28) — bucket B7 (unassigned)
 
@@ -374,6 +349,13 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
   during motion (no flash); the collapse and reveal over a fixed header; the expanded sidebar's
   shadow edge, light and dark; private tint in dark mode; dark supporting text at 76 % paper at
   night; a blank frame when a tab moves between panes.
+- **Intro and the mark:** the blocking demo on the Duo's outer screen (compact page: no masthead,
+  a smaller photo, a one-line cookie wall: does the wall still cover too much of the photo while
+  the demo plays, at the real pace?); the icon step's lowered grid on an iPhone 17. The two Stem
+  marks (`StemMarkView`, the intro's animated one, and `MarkView`, the start screen's spinnable
+  one) share only their box (`DesignSystem/MarkGeometry`): they differ in ring (inner radius
+  212 vs 210), crease, web, gradients and motion, so one view for both would change a look the
+  owner asked to keep. Decide whether the start screen's mark should take the intro's drawing.
 - **Screen Time:** a website limit (Settings > Screen Time > App Limits, a site) covers the page
   with the system's view once reached (WebKit's own controller, docs/decisions.md "Screen Time
   website limits"); the tab's card has no thumbnail then; Plain shows once in Screen Time's

@@ -1,17 +1,18 @@
 import CoreGraphics
+import DesignSystem
 import Foundation
 
 /// The Stem mark's shapes in the icon's 1024 canvas: the same geometry and values as
 /// Brand/tools/gen_icon.py (`P`), so the animated mark lands exactly on the icon.
 nonisolated struct StemGeometry {
     static let center = CGPoint(x: 540, y: 488)
-    static let outer: CGFloat = 300
+    static let outer = MarkGeometry.outer
     static let inner: CGFloat = 212
     /// The crease: its normal's direction (degrees, y down) and its distance from the centre.
     static let creaseAngle: CGFloat = -45
     static let creaseDistance: CGFloat = 222
     static let stemWidth: CGFloat = 88
-    static let stemDrop: CGFloat = 20
+    static let stemDrop = MarkGeometry.stemDrop
     static let footRadius: CGFloat = 14
     static let web: CGFloat = 14
     static let horizon: CGFloat = 0.26

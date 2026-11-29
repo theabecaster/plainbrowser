@@ -408,7 +408,7 @@ final class CaptureTests: XCTestCase {
         field.typeText("Plain Test")
         pause(1.5)
         shot("s7b-start-typing-after")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        closeStartSheet(app)
         pause(1)
         // Back to the page: the empty tab goes away when left.
         app.buttons["addressPill"].swipeRight(velocity: .fast)
@@ -446,7 +446,7 @@ final class CaptureTests: XCTestCase {
         app.buttons["tabs"].press(forDuration: 1)
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch.tap()
         pause(0.8)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        closeStartSheet(app)
         pause(0.8)
         app.buttons["addressPill"].swipeRight(velocity: .fast)
         pause(1.5)
@@ -461,7 +461,7 @@ final class CaptureTests: XCTestCase {
         app.buttons["tabs"].press(forDuration: 1)
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch.tap()
         pause(0.8)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        closeStartSheet(app)
         pause(1.2)
         shot("s8b-start-with-closed")
     }
@@ -505,6 +505,36 @@ final class CaptureTests: XCTestCase {
         app.buttons["tabs"].tap()
         pause(1.5)
         shot("cc-private-\(name)")
+    }
+
+    /// The reader view on its own, for the matrix rows that stress it: an accessibility text size
+    /// (`se-ax3`, `17-xxxl`) and the Duo's outer screen. The page, then the reader at the top and
+    /// scrolled. `PLAIN_CAPTURE_TAG` names the shots.
+    func testCaptureReader() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let name = ProcessInfo.processInfo.environment["PLAIN_CAPTURE_TAG"] ?? "reader"
+        let server = try TestServer()
+        try server.start()
+        defer { server.stop() }
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainInMemoryStore"]
+        app.launch()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText(server.address("/article") + "\n")
+        XCTAssertTrue(app.webViews.staticTexts["The Quiet Page"].waitForExistence(timeout: 10))
+        pause(1.5)
+        app.buttons["more"].tap()
+        let reader = app.buttons["Show Reader"]
+        XCTAssertTrue(reader.waitForExistence(timeout: 3), "the article offers the reader")
+        reader.tap()
+        let readerView = app.webViews["readerView"]
+        XCTAssertTrue(readerView.waitForExistence(timeout: 5))
+        pause(1.5)
+        shot("rd1-reader-\(name)")
+        readerView.swipeUp(velocity: .slow)
+        pause(1)
+        shot("rd2-reader-scrolled-\(name)")
     }
 
     /// The Paper surfaces: the intro, the start screen (keyboard up and down), the page sheet, the reader view,
@@ -603,7 +633,7 @@ final class CaptureTests: XCTestCase {
             pause(1)
             shot("p2-site-settings")
         }
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        app.tapOutsideOverlay()
         pause(1)
 
         app.buttons["more"].tap()
@@ -1009,6 +1039,21 @@ final class CaptureTests: XCTestCase {
         XCTAssertTrue(item.waitForExistence(timeout: 3))
         item.tap()
         XCTAssertTrue(app.otherElements["archiveSheet"].waitForExistence(timeout: 3))
+    }
+
+    /// Leaves the start screen's search sheet (the keyboard is up): its handle (the sheet rises
+    /// from the bottom) or Cancel (the bar is at the top, the Duo's inner screen), else a tap
+    /// outside. A blind tap would land on the address bar at the top, or on a key at the bottom.
+    private func closeStartSheet(_ app: XCUIApplication) {
+        let close = app.buttons["search.close"]
+        let cancel = app.buttons["search.cancel"]
+        if close.exists, close.isHittable {
+            close.tap()
+        } else if cancel.exists, cancel.isHittable {
+            cancel.tap()
+        } else {
+            app.tapOutsideOverlay()
+        }
     }
 
     private func pause(_ seconds: TimeInterval) {

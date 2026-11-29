@@ -110,6 +110,34 @@ final class SystemTests: XCTestCase {
         XCTAssertTrue(app.scrollViews["tabGallery"].waitForExistence(timeout: 10))
     }
 
+    /// Show Tabs, then another command before the saved tabs are back: the later command wins, and
+    /// the switcher the first one was waiting to open never appears. The test cannot hold the
+    /// restore open (no argument does that), so on a fast launch Show Tabs may finish first and be
+    /// closed by the later command; the end state it checks is the same either way.
+    func testALaterCommandBeatsAShowTabsWaitingOnTheRestore() {
+        var app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainTestStore", "-PlainResetStore"]
+        app.launch()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText(server.address("/a") + "\n")
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 10))
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 2)
+        app.terminate()
+
+        app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainTestStore"]
+        open(app, link("tabs"), cold: true)
+        open(app, link("search"))
+        let searchField = app.textFields["searchField"]
+        XCTAssertTrue(searchField.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitFor(10) { searchField.hasKeyboardFocus }, "the later command (search) is the one that ran")
+        // The switcher would have opened by now if Show Tabs had survived the later command.
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertFalse(app.scrollViews["tabGallery"].exists, "Show Tabs does not open after a later command")
+    }
+
     private func waitFor(_ timeout: TimeInterval = 5, _ condition: () -> Bool) -> Bool {
         let end = Date().addingTimeInterval(timeout)
         while Date() < end {

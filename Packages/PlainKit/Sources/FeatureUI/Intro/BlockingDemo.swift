@@ -19,10 +19,17 @@ struct BlockingDemo: View {
     @State private var inlineAd = true
     @State private var trackersBlocked = false
     @State private var autoPlay: Task<Void, Never>?
+    /// The page's height, to tell a short window (the Duo's outer screen) from a tall one.
+    @State private var pageHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
     private static let trackerCount = 9
+    /// Under this page height the mock is compact: the masthead goes, the photo and the cookie
+    /// wall are smaller, so the wall does not cover most of the photo.
+    private static let compactPageHeight: CGFloat = 340
+
+    private var compact: Bool { pageHeight > 0 && pageHeight < Self.compactPageHeight }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -59,6 +66,7 @@ struct BlockingDemo: View {
     private var page: some View {
         Color.white
             .frame(minHeight: 220)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { pageHeight = $0 })
             .overlay(alignment: .top) {
                 VStack(alignment: .leading, spacing: 0) {
                     addressBar
@@ -133,18 +141,21 @@ struct BlockingDemo: View {
 
     private var article: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Field Notes")
-                .font(.system(size: 22, weight: .black, design: .serif))
-                .foregroundStyle(.black)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 6)
-                .padding(.bottom, 8)
+            if !compact {
+                Text("Field Notes")
+                    .font(.system(size: 22, weight: .black, design: .serif))
+                    .foregroundStyle(.black)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 6)
+                    .padding(.bottom, 8)
+            }
             Text("Twelve Quiet Trails Near the Coast")
                 .font(.system(size: 20, weight: .bold))
                 .foregroundStyle(.black)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 14)
+                .padding(.top, compact ? 8 : 0)
             Text("NOV 26 · 6 MIN READ")
                 .font(.system(size: 9, weight: .semibold, design: .monospaced))
                 .foregroundStyle(.black.opacity(0.45))
@@ -174,7 +185,7 @@ struct BlockingDemo: View {
             Ellipse().fill(Color(uiColor: BrandArt.nightLagoon)).frame(height: 60).offset(x: -40, y: 30)
             Ellipse().fill(Color(uiColor: BrandArt.planet[0])).frame(height: 50).offset(x: 70, y: 28)
         }
-        .frame(height: 96)
+        .frame(height: compact ? 72 : 96)
         .clipShape(.rect(cornerRadius: 10, style: .continuous))
     }
 
@@ -223,8 +234,8 @@ struct BlockingDemo: View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("We value your privacy").font(.system(size: 13, weight: .bold)).foregroundStyle(.black)
-                Text("We and 214 partners use cookies to follow you.")
-                    .font(.system(size: 10)).foregroundStyle(.black.opacity(0.6)).lineLimit(2)
+                Text(compact ? "214 partners use cookies to follow you." : "We and 214 partners use cookies to follow you.")
+                    .font(.system(size: 10)).foregroundStyle(.black.opacity(0.6)).lineLimit(compact ? 1 : 2)
             }
             Spacer(minLength: 0)
             Text("Accept All")
@@ -233,7 +244,7 @@ struct BlockingDemo: View {
                 .frame(minHeight: 30)
                 .background(Color(red: 0.1, green: 0.4, blue: 0.95), in: .rect(cornerRadius: 6)).foregroundStyle(.white)
         }
-        .padding(12)
+        .padding(compact ? 8 : 12)
         .padding(.bottom, 20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.white)

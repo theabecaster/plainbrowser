@@ -218,6 +218,7 @@ and the two-finger scrub closes the search field or the overview.
 ## Visual and motion
 
 - One accent color (Lagoon Blue, from `Brand/identity.md`) and semantic colors from `DesignSystem`. No hard-coded colors in features.
+- **One brand exception to the single accent: the focus rim.** The focused address field's rim and the load-progress bar run from Shallows Mint to Lagoon Blue (`Brand/identity.md`, "URL bar"), and the bar ends in a Coral tip. That gradient is the brand's own mark of "the page is live here", drawn only on those two things; mint appears nowhere else as a control color. A change that adds mint or a second gradient to a control breaks this rule. Checked by `FocusCaptureTests`.
 - A tab is shown by its site's icon on a small lifted tile (the sidebar, the strip, the switcher's cards), the same tile for every site; a site without an icon shows its first letter in New York on that tile. The tab on screen is marked in Lagoon.
 - System text styles with Dynamic Type. Tap targets are at least 44 pt (the tappable area, not only the frame around it).
 - Lists of pages with a time (History, Archived Tabs) put the time under the title from the

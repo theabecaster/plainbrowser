@@ -56,10 +56,15 @@ final class IntroTests: XCTestCase {
     }
 
     func testTapSkipsTheSplash() {
-        let app = launch()
-        // A tap during the splash lands the mark at once; the promise step follows.
-        app.tap()
-        XCTAssertTrue(app.buttons["introNext"].waitForExistence(timeout: 0.9), "the tap did not cut the splash short")
+        // `-PlainIntroSplashHold` keeps the splash until a tap, so only the tap can end it.
+        let app = launch(["-PlainIntroSplashHold"])
+        // Well past the mark's 1.1 s assembly: the splash is still up, no step has come.
+        Thread.sleep(forTimeInterval: 3)
+        XCTAssertFalse(app.buttons["introNext"].exists, "the splash ended without a tap")
+        // A tap lands the mark at once; the promise step follows. The window's middle, not the app
+        // element's: on the Duo's inner screen a tap on the app element missed the splash.
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons["introNext"].waitForExistence(timeout: 8), "the tap did not end the splash")
     }
 
     func testFullPath() {

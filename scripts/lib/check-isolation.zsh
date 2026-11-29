@@ -27,8 +27,22 @@ cd "${0:A:h:h:h}"
 
 problems=()
 tests=(PlainUITests/*.swift)
-# file:line: code, with comment lines left out.
-code_matching() { grep -nE "$1" $tests | grep -vE '^[^:]+:[0-9]+: *//' || true; }
+# Swift source with its comments left out and its line numbers kept: `//` lines, and `/* ... */`
+# blocks that start a line (a block opened mid-line, like the "*/*" in a string, is left alone).
+# code_grep PATTERN FILE...  prints file:line:code for each code line matching the (Perl) pattern.
+code_grep() {
+  perl -e '
+    my $re = qr/@{[shift]}/;
+    for my $f (@ARGV) {
+      open my $h, "<", $f or next;
+      local $/; my $s = <$h>;
+      $s =~ s{^[ \t]*/\*.*?\*/}{ (my $m = $&) =~ s/[^\n]//g; $m }gsme;
+      my $n = 0;
+      for my $l (split /\n/, $s, -1) { $n++; next if $l =~ m{^\s*//}; print "$f:$n:$l\n" if $l =~ $re; }
+    }' "$@"
+}
+# The same for the UI tests.
+code_matching() { code_grep "$1" $tests; }
 
 while IFS= read -r line; do
   [[ -n $line ]] && problems+="bare XCUIApplication (use XCUIApplication.isolated()): $line"
@@ -119,7 +133,7 @@ for pattern in ${(k)allowed}; do
     file=${line%%:*}
     [[ $file =~ ${allowed[$pattern]} ]] && continue
     problems+="owner state outside TestIsolation ($pattern): $line"
-  done < <(grep -nE "$pattern" $sources | grep -vE '^[^:]+:[0-9]+: *//' || true)
+  done < <(code_grep "$pattern" $sources)
 done
 
 # The files above that reach the system for Plain decide with TestIsolation themselves, and the
@@ -127,17 +141,38 @@ done
 for file in Packages/PlainKit/Sources/SystemSync/SpotlightIndex.swift Packages/PlainKit/Sources/SystemSync/SystemSync.swift \
     Packages/PlainKit/Sources/PlainShared/SharedFavorites.swift Packages/PlainKit/Sources/ShellUI/BrowserViewController+System.swift; do
   [[ -f $file ]] || continue
-  grep -vE '^[[:space:]]*//' $file | grep -q 'TestIsolation.isActive' \
+  code_grep 'TestIsolation\.isActive' $file | grep -q . \
     || problems+="$file reaches the system without checking TestIsolation.isActive"
 done
-# The only App Shortcuts update is SystemSync.live's onChange (dropped in an isolated run): within
-# the three lines after `SystemSync.live {`.
-while IFS= read -r line; do
-  [[ -z $line ]] && continue
-  n=${${line#*:}%%:*}
-  sed -n "$(( n > 3 ? n - 3 : 1 )),$(( n - 1 ))p" ${line%%:*} | grep -q 'SystemSync.live {' \
-    || problems+="App Shortcuts updated outside SystemSync.live's onChange (isolated runs skip only that): $line"
-done < <(grep -nE 'updateAppShortcutParameters' $sources | grep -vE '^[^:]+:[0-9]+: *//' || true)
+# The only App Shortcuts update is SystemSync.live's onChange (dropped in an isolated run): it must
+# sit inside the braces of a `SystemSync.live { ... }` closure, not merely near one.
+for file in $sources; do
+  grep -q 'updateAppShortcutParameters' $file || continue
+  while IFS= read -r line; do
+    [[ -n $line ]] && problems+="App Shortcuts updated outside SystemSync.live's onChange (isolated runs skip only that): $line"
+  done < <(perl -e '
+    my $f = shift; open my $h, "<", $f or exit; local $/; my $s = <$h>;
+    $s =~ s{^[ \t]*/\*.*?\*/}{ (my $m = $&) =~ s/[^\n]//g; $m }gsme;
+    $s =~ s{"(?:[^"\\\n]|\\.)*"}{""}g;
+    $s =~ s{//[^\n]*}{}g;
+    my @inside;
+    while ($s =~ /SystemSync\.live\s*\{/g) {
+      my ($from, $depth, $i) = ($-[0], 0, $+[0] - 1);
+      for (; $i < length $s; $i++) {
+        my $c = substr $s, $i, 1;
+        $depth++ if $c eq "{"; $depth-- if $c eq "}";
+        last if $depth == 0;
+      }
+      push @inside, [$from, $i];
+    }
+    while ($s =~ /updateAppShortcutParameters/g) {
+      my $at = $-[0];
+      next if grep { $at > $_->[0] && $at < $_->[1] } @inside;
+      my $line = 1 + (() = substr($s, 0, $at) =~ /\n/g);
+      my $text = (split /\n/, $s)[$line - 1];
+      print "$f:$line:$text\n";
+    }' $file)
+done
 
 # 5. A plan that runs the hosted unit tests passes the isolation argument to their host app.
 for plan in PlainUITests/*.xctestplan(N); do

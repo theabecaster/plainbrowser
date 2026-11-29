@@ -92,10 +92,6 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate {
     var onDismiss: (Dismissal) -> Void = { _ in }
     /// A drag on the card (`.sheet`): the shell moves the progress with the finger.
     var onPan: (UIPanGestureRecognizer) -> Void = { _ in }
-    /// Whether a touch at a point (in the sheet) outside the card belongs to what is under the
-    /// sheet (the start screen's spinnable mark): the sheet then takes no part in it, so it
-    /// neither closes the sheet nor keeps the touch from the view under it.
-    var passesTouches: (CGPoint, SearchSheet) -> Bool = { _, _ in false }
     /// Browse for Me for what is typed (the row under the field).
     var onBrowse: (String) -> Void = { _ in }
     /// "Edit Favorites" from a long press on the favorites strip.
@@ -467,13 +463,6 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate {
         favoritesStrip.show(favorites)
         hasFavorites = !favorites.isEmpty
         scheduleFlush()
-    }
-
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        let hit = super.hitTest(point, with: event)
-        // Only the sheet's own clear space: never the card, the rows or the field.
-        if hit === self, passesTouches(point, self) { return nil }
-        return hit
     }
 
     @objc private func backgroundTapped() {

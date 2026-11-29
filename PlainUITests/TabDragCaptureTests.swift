@@ -2,7 +2,7 @@ import XCTest
 
 /// Frames of a tab held and dragged in the strip and the sidebar (iPad, the Duo's inner screen),
 /// for design review of the lifted tab: lift, a move across the list, a settle, and a drag out
-/// over the page. Not a test of behavior: it skips unless `PLAIN_TABDRAG_CAPTURE=1` reaches the
+/// over the page, then both again for the tab on screen (it has the close button). Not a test of behavior: it skips unless `PLAIN_TABDRAG_CAPTURE=1` reaches the
 /// runner (`TEST_RUNNER_PLAIN_TABDRAG_CAPTURE=1`). A screenshot taken inside the app freezes the
 /// drag, so the job script shoots the simulator from outside (`simctl io screenshot`) while
 /// `PLAIN_TABDRAG_MARK` (a file on the Mac) names the phase in progress.
@@ -64,10 +64,27 @@ final class TabDragCaptureTests: XCTestCase {
             let to = grip(layout == "left" ? list[0] : list[3])
             from.press(forDuration: 1.2, thenDragTo: to, withVelocity: 120, thenHoldForDuration: 2.5)
         }
-        // Out of the list, over the page (the owner's report), held, then back home.
+        // The tab on screen, the one with a close button: held along the list, then over the
+        // page, before the other tab's drop there makes a split (whose entry is not a single
+        // tab). The lifted tab leaves its × behind while it moves, and has it again once dropped.
+        let selected = tabs.matching(NSPredicate(format: "value == %@", "Selected")).firstMatch
+        // In the sidebar the reorder above already held the tab on screen up to the top, and a
+        // drag down from there lands on its menu.
+        if layout != "left" {
+            phase("heldlist") {
+                let list = ordered()
+                let target = list.first { $0.frame != selected.frame } ?? list[0]
+                grip(selected).press(forDuration: 1.2, thenDragTo: grip(target), withVelocity: 120, thenHoldForDuration: 2.5)
+            }
+        }
+        phase("heldpage") {
+            let page = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.45))
+            grip(selected).press(forDuration: 1.2, thenDragTo: page, withVelocity: 150, thenHoldForDuration: 2.5)
+        }
+        // Out of the list, over the page (the owner's report), held, then let go there.
         phase("overpage") {
             let list = ordered()
-            let from = grip(list[2])
+            let from = grip(list[min(2, list.count - 1)])
             let window = app.windows.firstMatch
             let page = window.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.45))
             from.press(forDuration: 1.2, thenDragTo: page, withVelocity: 150, thenHoldForDuration: 2.5)

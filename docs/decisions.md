@@ -4379,11 +4379,16 @@ the same rectangle, white below the plate in the sidebar.
   see-through plate. The held feel comes from the system: the lift's scale and shadow, the gap
   the list opens where the tab will land (`insertAtDestinationIndexPath`), a tick per place and
   the drop haptic, and a settle into the same shape.
+- **No × while held (Codex design review):** `UIDragItem.previewProvider` gives the moving tab a
+  picture of the cell drawn without its × when the drag is asked for (the × hidden for that one
+  drawing only), same shape and fill; the cell on screen keeps its ×, so it is there at rest, in
+  both lifts and in every drop or cancel (toggling the cell's × around the drag could be left hidden).
 - **Rejected:** a tilt or squeeze toward the finger. The lifted view belongs to UIKit inside a
   collection view; a hand-made transform would fight its lift and drop animations (a jump at
   hand-over) and need its own Reduce Motion path. A clear fill: the inactive plate's veil then
-  showed the page through it mid-drag. A custom `previewProvider` image: a second picture of the
-  tab to keep in step with the cell, for no gain over the cell itself.
+  showed the page through it mid-drag. A custom `previewProvider` image for the lift itself: a
+  second picture of the tab to keep in step with the cell, for no gain over the cell itself (the
+  held picture above only replaces it once the tab moves).
 
 ## Wide top bar: bare glyphs, Back and Forward always there (2026-11-29)
 

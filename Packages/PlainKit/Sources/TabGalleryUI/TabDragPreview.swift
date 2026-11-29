@@ -13,6 +13,12 @@ import UIKit
 /// glass at rest, reads as one object held above any page rather than a see-through plate. The
 /// drop and the cancel settle back into the list in the same shape, so nothing jumps on the
 /// hand-over. The menu a long press opens lifts the same shape (docs/decisions.md, "The lifted tab").
+///
+/// Once the tab moves, the finger holds a picture of it without its close button: a held tab has
+/// nothing to close, and an × under the finger reads as a live control. The picture is drawn when
+/// the drag is asked for, the × hidden for that one drawing only; the cell on screen keeps it, so
+/// the × is there at rest, in the lift and the menu's lift, and where the drop or the cancel
+/// settles the tab back, however the drag ends.
 enum TabDragPreview {
     /// The preview of a tab whose plate is `plate` (in the cell's coordinates) on a list whose
     /// ground is `ground`, resolved for `traits` (dark, private, Increase Contrast).
@@ -32,6 +38,25 @@ enum TabDragPreview {
         return (CGRect(origin: .zero, size: attributes.size), collectionView.traitCollection)
     }
 
+    /// The tab as the finger holds it once it moves (`UIDragItem.previewProvider`, which UIKit
+    /// asks for after the lift): the cell drawn as it is when the drag is asked for
+    /// (`itemsForBeginning`), its close button left out, in the lifted tab's shape and fill.
+    /// Drawn then, while the cell is on screen; the close button is hidden only for that drawing,
+    /// inside one transaction, so the screen never shows it gone.
+    static func held(_ cell: UICollectionViewCell?, _ parameters: UIDragPreviewParameters?) -> (() -> UIDragPreview?)? {
+        guard let cell, let parameters, cell.bounds.width > 0, cell.bounds.height > 0 else { return nil }
+        let close = (cell as? TabDragHeldCell)?.closeControl
+        let wasHidden = close?.layer.isHidden ?? true
+        let format = UIGraphicsImageRendererFormat(for: cell.traitCollection)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        close?.layer.isHidden = true
+        let image = UIGraphicsImageRenderer(bounds: cell.bounds, format: format).image { cell.layer.render(in: $0.cgContext) }
+        close?.layer.isHidden = wasHidden
+        CATransaction.commit()
+        return { UIDragPreview(view: UIImageView(image: image), parameters: parameters) }
+    }
+
     /// The same shape for the menu a long press opens before the drag: the tab lifts once, in
     /// its own shape, whether it then shows its menu or moves.
     static func targeted(_ cell: UICollectionViewCell?, _ parameters: UIPreviewParameters) -> UITargetedPreview? {
@@ -39,7 +64,17 @@ enum TabDragPreview {
     }
 }
 
+/// A strip or sidebar cell with a close button, which the tab held in a drag leaves out.
+protocol TabDragHeldCell: UICollectionViewCell {
+    var closeControl: UIView { get }
+}
+
 extension TabStripViewController {
+    /// The tab the finger holds once it moves: the strip's plate without its close button.
+    func heldTab(at indexPath: IndexPath) -> (() -> UIDragPreview?)? {
+        TabDragPreview.held(collectionView.cellForItem(at: indexPath), liftedTab(at: indexPath))
+    }
+
     public func collectionView(
         _ collectionView: UICollectionView, dragPreviewParametersForItemAt indexPath: IndexPath
     ) -> UIDragPreviewParameters? {
@@ -77,6 +112,11 @@ extension TabStripViewController {
 }
 
 extension SideTabsViewController {
+    /// The tab the finger holds once it moves: the row's mark without its close button.
+    func heldTab(at indexPath: IndexPath) -> (() -> UIDragPreview?)? {
+        TabDragPreview.held(collectionView.cellForItem(at: indexPath), liftedTab(at: indexPath))
+    }
+
     public func collectionView(
         _ collectionView: UICollectionView, dragPreviewParametersForItemAt indexPath: IndexPath
     ) -> UIDragPreviewParameters? {

@@ -442,7 +442,9 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         Haptic.drop.prepare(in: collectionView)
         // A split moves as one; outside the list it carries its focused half's page.
         let tab = entry.tabs.first { $0.id == entry.primaryTabID }
-        return [TabDrag.item(id: id, tab: tab, newWindow: dataSource.newWindowActivity(for: entry.primaryTabID))]
+        let item = TabDrag.item(id: id, tab: tab, newWindow: dataSource.newWindowActivity(for: entry.primaryTabID))
+        item.previewProvider = heldTab(at: indexPath)
+        return [item]
     }
 
     public func collectionView(
@@ -485,7 +487,7 @@ private final class StripView: UIView {
 }
 
 /// One tab in the strip: the site tile, the title, and a close button on the focused tab.
-final class TabStripCell: UICollectionViewCell {
+final class TabStripCell: UICollectionViewCell, TabDragHeldCell {
     static let reuseID = "TabStripCell"
     var onClose: (() -> Void)?
 
@@ -493,6 +495,7 @@ final class TabStripCell: UICollectionViewCell {
     private let tile = SiteIconView(side: TabStripCell.tileSize, iconSide: TabStripCell.iconSize, radius: Radius.small)
     private let titleLabel = UILabel()
     private let closeButton = UIButton(type: .system)
+    var closeControl: UIView { closeButton }
     private var isInOtherPane = false
     private var isOnScreen = false
     /// The tab the cell shows: a change of its mark animates only for the same tab.

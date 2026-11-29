@@ -245,15 +245,43 @@ final class PageFeatureTests: XCTestCase {
     /// reader at its narrow width and at Full Width.
     func testCaptureReader() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
-        let app = try launch()
+        var app = try launch()
+        // The side pane's reader first, where the screen has room for the pane (its own launch).
         go(app, to: "/article", heading: "The Quiet Page")
         Thread.sleep(forTimeInterval: 1.5)
         openPageMenu(app)
+        let sidePane = app.buttons["menu.sidePane"]
+        if sidePane.waitForExistence(timeout: 2) {
+            sidePane.tap()
+            let picker = app.segmentedControls["sidePane.picker"]
+            XCTAssertTrue(picker.waitForExistence(timeout: 3))
+            picker.buttons.element(boundBy: 0).tap()
+            XCTAssertTrue(app.webViews["sidePane.readerView"].waitForExistence(timeout: 10))
+            Thread.sleep(forTimeInterval: 1.2)
+            shot("pane-reader")
+            let full = app.buttons.matching(NSPredicate(format: "label == 'Full Width'")).firstMatch
+            if full.waitForExistence(timeout: 2) {
+                full.tap()
+                Thread.sleep(forTimeInterval: 1.2)
+                shot("pane-reader-full-width")
+            }
+            app.terminate()
+            app = try launch()
+            go(app, to: "/article", heading: "The Quiet Page")
+            Thread.sleep(forTimeInterval: 1.5)
+        } else {
+            closeMenu(app)
+        }
+
+        // Captures, not checks (testTranslateInTheReader checks these): on the inner screen
+        // XCUITest can wait on the app's idle past a step's timeout.
+        openPageMenu(app)
         app.buttons["menu.reader"].tap()
         let readerView = app.webViews["readerView"]
-        XCTAssertTrue(readerView.waitForExistence(timeout: 5))
-        Thread.sleep(forTimeInterval: 1)
-        shot("reader-article")
+        if readerView.waitForExistence(timeout: 10) {
+            Thread.sleep(forTimeInterval: 1)
+            shot("reader-article")
+        }
 
         go(app, to: "/french-article", heading: "La page tranquille")
         Thread.sleep(forTimeInterval: 2)
@@ -262,8 +290,6 @@ final class PageFeatureTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.6)
         shot("sheet-translate-pair")
         app.buttons["menu.reader"].tap()
-        // A capture, not a check (testTranslateInTheReader checks this): on the inner screen the
-        // second reader of a run can be slow to report, and the pane's shots still matter.
         let translated = readerView.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '[EN] '")).firstMatch
         if readerView.waitForExistence(timeout: 10) {
             Thread.sleep(forTimeInterval: 0.8)
@@ -284,26 +310,6 @@ final class PageFeatureTests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.8)
         } else {
             closeMenu(app)
-        }
-
-        // The side pane's reader, where the screen has room for the pane.
-        go(app, to: "/article", heading: "The Quiet Page")
-        Thread.sleep(forTimeInterval: 1.5)
-        openPageMenu(app)
-        let sidePane = app.buttons["menu.sidePane"]
-        guard sidePane.waitForExistence(timeout: 2) else { return closeMenu(app) }
-        sidePane.tap()
-        let picker = app.segmentedControls["sidePane.picker"]
-        XCTAssertTrue(picker.waitForExistence(timeout: 3))
-        picker.buttons.element(boundBy: 0).tap()
-        XCTAssertTrue(app.webViews["sidePane.readerView"].waitForExistence(timeout: 10))
-        Thread.sleep(forTimeInterval: 1.2)
-        shot("pane-reader")
-        let full = app.buttons.matching(NSPredicate(format: "label == 'Full Width'")).firstMatch
-        if full.waitForExistence(timeout: 2) {
-            full.tap()
-            Thread.sleep(forTimeInterval: 1.2)
-            shot("pane-reader-full-width")
         }
     }
 

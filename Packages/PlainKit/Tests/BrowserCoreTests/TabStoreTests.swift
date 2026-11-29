@@ -113,18 +113,6 @@ final class RecordingPersistence: TabPersistence {
         #expect(store.tabs.isEmpty)
     }
 
-    @Test func closingNeverPicksATabShownInTheOtherPane() {
-        let store = makeStore()
-        let window = store.windows[0].id
-        let a = store.open(url("a")), b = store.open(url("b")), c = store.open(url("c"))
-        store.select(a)
-        store.split(window, showing: b)
-        #expect(store.windows[0].panes == [a, b])
-        store.select(a)
-        store.close(a)
-        #expect(store.windows[0].panes == [c, b])
-    }
-
     @Test func closedChildrenLoseTheirOpener() {
         let store = makeStore()
         let a = store.open(url("a"))
@@ -355,11 +343,12 @@ final class RecordingPersistence: TabPersistence {
         let window = store.windows[0].id
         let a = store.open(url("a"))
         let p = store.open(url("p"), isPrivate: true)
-        store.split(window, showing: nil)
-        store.select(a)
-        #expect(store.windows[0].panes == [p, a])
+        let q = store.open(url("q"), inBackground: true, isPrivate: true)
+        store.split(window, showing: q)
+        #expect(store.windows[0].panes == [p, q])
         let session = store.session
-        #expect(session.windows[0].panes == [nil, a])
+        #expect(session.windows[0].panes == [nil, nil])
+        #expect(session.windows[0].splits.isEmpty, "a private split is never written")
         #expect(session.tabs.map(\.id) == [a])
     }
 

@@ -352,7 +352,8 @@ final class DuoTests: XCTestCase {
     }
 
     /// One tab has nothing to switch to: no sidebar and no strip until the second tab, and the
-    /// page has the whole width. The list leaves again with the last but one.
+    /// page has the whole width. Once shown the list stays: closing down to one tab never takes
+    /// it away under the finger (`FixedChoices.tabListStaysOnceShown`).
     func testTabListShowsFromTheSecondTab() throws {
         let app = try launch(["-PlainInMemoryStore", "-PlainTabLayout", "left"])
         try requireInnerLandscape(app)
@@ -368,8 +369,11 @@ final class DuoTests: XCTestCase {
         XCTAssertTrue(sidebar.waitForExistence(timeout: 5), "the second tab brings the sidebar in")
         wait("the page sits beside the rail") { abs(app.webViews.firstMatch.frame.minX - sidebar.frame.maxX) < 2 }
         tabsMenu(app, pick: "Close Tab")
-        wait("back to one tab: the sidebar left") { !sidebar.exists }
-        wait("the page has the whole width again") { abs(app.webViews.firstMatch.frame.width - window.frame.width) < 1 }
+        let rows = sidebar.descendants(matching: .any).matching(identifier: "sideTab")
+        wait("back to one tab: the sidebar lists it") { rows.count == 1 }
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(sidebar.exists, "the list stays once shown")
+        XCTAssertEqual(app.webViews.firstMatch.frame.minX, sidebar.frame.maxX, accuracy: 2, "the page keeps its place beside the rail")
     }
 
     func testSidebarAndStripListTheTabsAndSwitchThem() throws {

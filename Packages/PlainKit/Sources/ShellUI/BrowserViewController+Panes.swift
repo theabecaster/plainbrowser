@@ -76,6 +76,20 @@ final class DuoUIState {
     var pageTabCount = 0
     /// The mode `pageTabCount` was counted in: a change of it fades the list in or out in place.
     var pageTabCountIsPrivate = false
+    /// The lists (a profile's regular tabs by its id, the private tabs by nil) that have shown in
+    /// this window and still have a tab: such a list stays with one tab
+    /// (`FixedChoices.tabListStaysOnceShown`, `updatePageTabCount`).
+    var tabListHeld: Set<UUID?> = []
+    /// The list `pageTabCount` was counted in: a profile's id, or nil for the private tabs.
+    var pageTabList: UUID??
+    /// The store's panes the last layout pass read: how many, and which had the focus. A change of
+    /// the store that leaves both alone (a tab switch, a title, a load's progress) needs no pass
+    /// (`needsPaneLayout`).
+    var laidOutPanes: (count: Int, focused: Int)?
+    /// The tab list shows: two or more page tabs, or one in a list that has shown.
+    var listsTabs: Bool {
+        pageTabCount > 1 || (pageTabCount == 1 && pageTabList.map(tabListHeld.contains) == true)
+    }
 
     static let logger = Logger(subsystem: Signposts.subsystem, category: "duo")
 }
@@ -150,7 +164,7 @@ extension BrowserViewController {
             tabLayout: duo.tabLayout,
             requestedSidebar: duo.sidebarRequest,
             paneCount: session.tabs.panes.count,
-            tabCount: duo.pageTabCount,
+            tabCount: duo.listsTabs ? max(2, duo.pageTabCount) : duo.pageTabCount,
             focusedPane: session.tabs.focusedPane,
             division: division?.frame,
             isDivisionActive: division?.isActive ?? false,
@@ -166,12 +180,19 @@ extension BrowserViewController {
 
     /// Decides the layout for the view's current geometry and applies what changed: the sidebar,
     /// which panes show and how wide, and the chrome's lane. Called before every layout pass.
+    /// The store's panes changed since the last layout pass in what the layout reads (their
+    /// number, the focus): the panes need laying out again.
+    var needsPaneLayout: Bool {
+        duo.laidOutPanes.map { $0.count != session.tabs.panes.count || $0.focused != session.tabs.focusedPane } ?? true
+    }
+
     func updateDuoLayout() {
         guard view.bounds.width > 0 else { return }
         restoreSidebarStateIfNeeded()
         restoreSidePaneIfNeeded()
         duo.statusCorner = readStatusCorner()
         let input = layoutInput()
+        duo.laidOutPanes = (input.paneCount, input.focusedPane)
         let layout = DuoLayout(input)
         let previous = duo.layout
         // Before anything is applied: the pages still have the layout the reader sees.
@@ -323,8 +344,13 @@ extension BrowserViewController {
             record(wanted, inSlot: index)
             applyOtherPaneInsets(to: tab)
         }
-        // A slot no pane uses any more (a closed pane).
+        // A slot no pane uses any more (a closed pane, a split that went off screen for another
+        // tab): its page leaves the screen unless a pane still shows it.
         for index in duo.slotTabs.keys where index >= panes.count {
+            if let old = duo.slotTabs[index], old != currentTab?.id, !isShownInOtherPane(old),
+               let tab = session.tabs.existingTab(old) {
+                session.pool.detach(tab)
+            }
             duo.slotTabs[index] = nil
         }
         updatePaneLooks()

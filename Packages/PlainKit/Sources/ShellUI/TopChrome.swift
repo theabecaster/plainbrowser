@@ -367,11 +367,13 @@ struct TopChromeGeometry: Equatable {
     /// fixed or sticky header, which rests at the slim band's bottom, and moving the page's inset
     /// with the strip would make the header jump (design review): so mid-page the bar comes back
     /// without the strip, as with one tab, and the strip comes back with the page's top. 1 without
-    /// a strip.
-    func stripReveal(offset: CGFloat) -> CGFloat {
+    /// a strip. `rest`: where that scroll view's page rests at its top (its
+    /// `-adjustedContentInset.top`), `-expandedInset` once the bar's inset is applied.
+    func stripReveal(offset: CGFloat, rest: CGFloat? = nil) -> CGFloat {
         let travel = expandedInset - obscuredInset
         guard stripHeight > 0, travel > 0 else { return 1 }
-        return min(max((-offset - obscuredInset) / travel, 0), 1)
+        let scrolled = offset - (rest ?? -expandedInset)
+        return min(max(1 - scrolled / travel, 0), 1)
     }
 
 

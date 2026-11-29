@@ -1247,4 +1247,36 @@ public enum FixedChoices {
     public static let sidePaneFieldHeight: Double = 36
     public static let sidePaneFieldPadding: Double = 10
     public static let sidePaneFieldSymbolGap: Double = 6
+
+    // MARK: Split tab entry (docs/research/split-tab-entry.md)
+
+    /// Two tabs side by side are one entry in the strip and the sidebar, and stay one while
+    /// another tab is on screen (owner, 2026-11-29: "the tabs on top should mix into one tab").
+    /// Chrome and Arc do the same; a pair that vanished when a third tab was tapped was the old
+    /// behavior.
+    public static let splitIsOneTabEntry = true
+    /// The half of the entry on screen that does not have the focus: its tile and title at this
+    /// opacity, the same language as the dim over the unfocused pane. Enough to tell the halves
+    /// apart at a glance, with the title still readable.
+    public static let splitEntryUnfocusedAlpha: CGFloat = 0.55
+    /// Characters of a page's title in the entry's Close "<title>" items: two fit a menu's width
+    /// on the Duo's inner screen without wrapping.
+    public static let splitEntryMenuTitleLimit = 24
+    /// Closing a half of a split ends the split: the page left takes the whole window, and no
+    /// empty pane or empty tab stands where the closed one was (owner, 2026-11-29: "the one left
+    /// should become a single view, not give me an empty tab on the closed one").
+    public static let closingAHalfEndsTheSplit = true
+    /// The tab list (the strip, the sidebar) comes with a mode's second tab and then stays while
+    /// that mode has a tab, so closing tabs never takes the bar away under the finger (owner,
+    /// 2026-11-29: "when I close tabs on the Duo it closes the tabs bar, that shouldn't be"). A
+    /// window that never had two tabs still shows none (owner, 2026-11-27: one tab with a whole
+    /// bar "looks weird"). Chrome and Firefox on iPad always show the bar; Safari hides it at one
+    /// tab, the moment the owner objected to.
+    public static let tabListStaysOnceShown = true
+    /// The longest a page resting at its top is held there after its pane or window changed
+    /// width, when WebKit's relayout never shows as landed (a page that stops fitting its width):
+    /// a relayout lands within a few frames, and a page's own scroll at its top is never undone
+    /// for longer than this. Only a backstop: the hold ends on the relayout itself, the reader's
+    /// move or a move past the chrome (`PageScrollMark.holdsTop`).
+    public static let pageTopHoldLimit: TimeInterval = 1
 }

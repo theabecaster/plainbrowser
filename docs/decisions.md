@@ -4585,3 +4585,85 @@ has." Three options were prototyped, captured on four phones and reviewed three 
   the same height); `[‹] [pill] [⧉ + ⋯]` (brings the crowding back on small phones).
 - **Cost accepted:** New Tab is two taps or a hold instead of one tap, and on 375 pt phones a long
   host loses its start.
+
+
+## A split is one tab entry; closing a half ends it; the tab list stays once shown (2026-11-29)
+
+Owner, on the Duo and the iPad: "when I use the side by side tabs [...] the tabs on top should
+mix into one tab with options to split them and turn them into single view each." "The app
+behaves weird when I close a tab in split mode [...] once I close one of them the one left should
+become a single view, not give me an empty tab on the closed one." "When I close tabs on the Duo
+it closes the tabs bar, that shouldn't be." Plan, model and edge cases:
+docs/research/split-tab-entry.md.
+
+- **Looked at.** Chrome's split view (desktop, 2025) and Arc's keep the two tabs as one tab in
+  the strip, which stays when another tab is chosen and has Separate, Swap and Close for each
+  side in its menu; closing one side leaves the other as a normal tab. Safari on iPad has no
+  pair: its Split View is two windows. Vivaldi tiles tabs but keeps two entries.
+- **Chosen: the pair is a thing the store keeps** (`TabWindow.splits`, next to `panes`). Two tabs
+  on screen are a split; a tab chosen while a split shows takes the whole window and the split
+  stays one entry; a tap on the entry brings it back. Before, a tab chosen in a split replaced
+  the focused pane's page and the pair was gone, and a closed half left its pane to a neighbour
+  or to a start page, the "empty tab on the closed one".
+- **One owner.** `TabStore` owns `panes` (what is on screen) and `splits` (which tabs belong
+  together) and keeps them in step in one function (`settleSplits`); the panes controller owns
+  only the views' arrangement. The lists read entries (`TabListEntries.make`).
+- **Closing a half ends the split,** from anywhere (the entry's menu or close button, Close Tab,
+  ⌘W, the switcher, a page closing itself): the page left takes the window, in one short spring
+  (`beginPaneCollapse`: the page widens from its pane, a picture of the closed pane closes toward
+  its edge; Reduce Motion: the picture fades). No close leaves an empty pane: a tab beside
+  another takes its pane with it, and two start pages side by side are one. A half closed alone
+  reopens as a tab of its own; a split closed whole (Close All Tabs, a closed window) reopens a
+  split.
+- **Where a split is managed:** the entry's menu (Separate Tabs, Swap Sides, Close for each
+  half). The page sheet keeps Swap Panes and Close Pane.
+- **Not chosen: one card in the switcher.** It would need a composed thumbnail and a second zoom
+  path, and the switcher is also the phone's list, where the pair is two tabs. The two cards sit
+  side by side and either brings the split back.
+- **Not chosen: dropping a tab on the entry** to replace a half: the strip's drag is the system
+  reorder session. Open in Other Pane does it.
+- **The tab list stays once shown.** Safari on iPad and macOS hides its tab bar at one tab unless
+  told to always show it (so closing the second tab makes the bar go, the moment the owner
+  objected to); Chrome, Firefox and Edge on iPad always show the strip, one tab alone in it;
+  Arc's sidebar is always there. The owner's earlier word stands for a window that never had two
+  tabs ("if I have one tab, the whole bar shows, and this looks weird", 2026-11-27): no list. But
+  a list that is on screen is where the finger is while closing tabs, so it now stays until the
+  list's last tab closes (`FixedChoices.tabListStaysOnceShown`; `DuoUIState.tabListHeld`, per
+  window and per list, each profile's tabs and the private tabs on their own; not saved: a cold
+  launch with one tab starts without the list). Not
+  chosen: always showing it on wide layouts (the 2026-11-27 objection), or a delay before it
+  leaves (it would still leave under the finger, only later). It does not touch the strip's
+  collapse on scroll: that hides the strip with the bar; this decides whether there is a strip.
+- **Private:** a split is one mode, and each mode's list is held on its own: a private window's
+  list stays after its second private tab, and goes when private browsing ends.
+- **A page at its top stays at its top when its pane changes width, and only the reader's
+  scrolling takes the strip away.** On the Duo's inner screen a split opening left both pages
+  under their rest (logged: rest -118, then -84.5 and -74.67: WebKit lays a page out again for
+  its new width and leaves it near its own top, the obscured inset; `keepPageTopUnderBar` only
+  answers a move to exactly that offset), and the strip, which read every offset as the
+  reader's, hid: the split's entry was gone the moment the split opened. Plain dev before this
+  lane kept the strip (2 of 2 runs, Duo inner, a split opened from the page menu): the lane's
+  pane changes (the panes laid out before the page attaches, store-driven pane changes) give
+  WebKit the resize while a page rests at its top. Two rules at the root,
+  per page scroll view, at its scroll callback (`PageScrollMark`):
+  1. A page resting at its top whose scroll view changes width (its pane or window) is held
+     there until WebKit's relayout for that size has landed (`PageScrollMark.holdsTop`): a move
+     the reader did not make within the chrome's height of its rest goes back to the rest in the
+     same pass, before anything is drawn (`UIScrollView.holdPageTop`). The hold ends with the
+     reader's move (finger, coast, bounce, pinch), a move farther than the chrome (the page's
+     own), or the run loop turn in which the page came to fit its new width (WebKit sets the
+     content size and the offset apart in one update), and never outlives
+     `FixedChoices.pageTopHoldLimit` (a backstop for a page that stops fitting its width; each
+     resize's hold has its own generation, so a late release never ends a newer one). No hold
+     starts without a width change, so
+     a page's own scroll at its top (a smooth scroll, an accordion that scrolls to its heading)
+     is never undone (Codex code review: content size alone does not prove a relayout).
+  2. While held, the strip keeps the share it had: a relayout's move can bring the strip out,
+     never send it under. Outside a hold the share is the offset's, so a page's own scroll still
+     tucks it (Back to a scrolled page, an anchor), as docs/research/strip-collapse.md rule 3
+     says. It is measured from each scroll view's own rest (`-adjustedContentInset.top`), not the
+     bar's geometry, which changes a pass before a page's inset in a fold or with the strip
+     coming.
+  Not chosen: putting the pages back on a timer after a resize (the first version: five passes
+  over two seconds with the strip held meanwhile; it raced pages that reload for a new width,
+  and a timer is no rule).

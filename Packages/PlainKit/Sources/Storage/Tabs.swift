@@ -116,6 +116,8 @@ struct TabWindowRecord: Hashable, Codable, FetchableRecord, PersistableRecord {
     var panes: String
     var focusedPane: Int
     var profileID: UUID
+    /// The window's splits as JSON; empty for none.
+    var splits: String
 
     init(_ window: WindowSession, position: Int) {
         id = window.id
@@ -123,6 +125,15 @@ struct TabWindowRecord: Hashable, Codable, FetchableRecord, PersistableRecord {
         panes = window.panes.map { $0?.uuidString ?? "" }.joined(separator: ",")
         focusedPane = window.focusedPane
         profileID = window.profileID
+        splits = window.splits.isEmpty
+            ? "" : (try? JSONEncoder().encode(window.splits)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+    }
+
+    /// Text that does not decode is no splits: the tabs and the window still load, and
+    /// `TabStore` checks every split it is given.
+    var tabSplits: [TabSplit] {
+        guard !splits.isEmpty, let data = splits.data(using: .utf8) else { return [] }
+        return (try? JSONDecoder().decode([TabSplit].self, from: data)) ?? []
     }
 
     var paneTabIDs: [TabID?] {
@@ -147,6 +158,8 @@ struct ClosedTabRecord: Hashable, Codable, FetchableRecord, PersistableRecord {
     var previousTabID: UUID?
     var pane: Int?
     var wasFocused: Bool
+    var splitID: UUID?
+    var splitSide: Int?
     var url: URL?
     var title: String?
     var openerID: UUID?
@@ -167,6 +180,8 @@ struct ClosedTabRecord: Hashable, Codable, FetchableRecord, PersistableRecord {
         previousTabID = tab.previousTabID
         pane = tab.pane
         wasFocused = tab.wasFocused
+        splitID = tab.splitID
+        splitSide = tab.splitSide
         url = tab.entry.url
         title = tab.entry.title
         openerID = tab.entry.openerID
@@ -186,7 +201,7 @@ struct ClosedTabRecord: Hashable, Codable, FetchableRecord, PersistableRecord {
                 thumbnail: thumbnailFile.map { TabThumbnail(fileName: $0, revision: thumbnailRevision ?? 0) }
             ),
             windowID: windowID, index: windowIndex, previousTabID: previousTabID, pane: pane,
-            wasFocused: wasFocused
+            wasFocused: wasFocused, splitID: splitID, splitSide: splitSide
         )
     }
 }
@@ -212,7 +227,7 @@ extension AppDatabase {
         let windows = windowRecords.map { record in
             WindowSession(
                 id: record.id, tabIDs: idsByWindow[record.id] ?? [], panes: record.paneTabIDs,
-                focusedPane: record.focusedPane, profileID: record.profileID
+                focusedPane: record.focusedPane, profileID: record.profileID, splits: record.tabSplits
             )
         }
         let profiles = try ProfileRecord.order(Column("position")).fetchAll(db).map(\.profile)

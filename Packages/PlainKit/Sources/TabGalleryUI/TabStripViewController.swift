@@ -13,16 +13,25 @@ import UIKit
 /// the regular ones or the private ones, never both: the tab switcher's Private | Tabs moves
 /// between them (docs/research/private-mode-edges.md, revision 2: no switch on the strip), and while private
 /// its glass is Night. It floats over the page with the bar; the host hides it with the bar.
+/// Two tabs side by side are one entry, as wide as two tabs (`SplitStripCell`,
+/// docs/research/split-tab-entry.md): it stays while another tab is on screen, a tap brings the
+/// split back, and its menu separates, swaps or closes its halves.
 ///
 /// It reads the same `SideTabsDataSource` as the sidebar (the shell's `TabStore`), and never owns
 /// tab state.
-public final class TabStripViewController: UIViewController, UICollectionViewDelegate,
+public final class TabStripViewController: UIViewController, UICollectionViewDelegate, UICollectionViewDelegateFlowLayout,
     UICollectionViewDragDelegate, UICollectionViewDropDelegate {
     private let dataSource: any SideTabsDataSource
     private(set) var collectionView: UICollectionView!
     private var diffable: UICollectionViewDiffableDataSource<Int, UUID>!
-    private var items: [UUID: TabGalleryItem] = [:]
+    /// The entries shown, by id: a tab's id, or a split's.
+    private var items: [UUID: TabListEntry] = [:]
+    /// Tabs the entries stand for: a split counts two, so the strip's width and the tabs' share
+    /// of it never change when two tabs merge or separate.
+    private var tabCount = 0
+    /// The entry holding the focused pane's tab.
     private var focusedID: UUID?
+    private var focusedTabID: UUID?
     private var otherID: UUID?
     private var flow: UICollectionViewFlowLayout!
     /// Holds the tabs and fades the edge a scrolled tab leaves under, so a cut-off tab reads as
@@ -54,7 +63,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     /// lane, so the strip grows with its tabs. New Tab is the top bar's "+", not the strip's.
     public var preferredWidth: CGFloat {
         let inset = Self.sectionInset.left + Self.sectionInset.right
-        let count = CGFloat(items.count)
+        let count = CGFloat(tabCount)
         // Gaps between tabs only, none after the last.
         return inset + count * CGFloat(FixedChoices.tabStripRestingItemWidth) + max(0, count - 1) * Self.tabGap
     }
@@ -118,6 +127,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         collectionView.dropDelegate = self
         collectionView.dragInteractionEnabled = true
         collectionView.register(TabStripCell.self, forCellWithReuseIdentifier: TabStripCell.reuseID)
+        collectionView.register(SplitStripCell.self, forCellWithReuseIdentifier: SplitStripCell.reuseID)
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         fade.translatesAutoresizingMaskIntoConstraints = false
         fadeMask.startPoint = CGPoint(x: 0, y: 0.5)
@@ -142,10 +152,18 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         ])
 
         diffable = UICollectionViewDiffableDataSource<Int, UUID>(collectionView: collectionView) { [weak self] collectionView, indexPath, id in
+            if let self, case .split(let split, let left, let right) = items[id] {
+                let cell = collectionView.dequeueReusableCell(withReuseIdentifier: SplitStripCell.reuseID, for: indexPath)
+                if let cell = cell as? SplitStripCell {
+                    cell.configure(split: split, left: left, right: right, icons: dataSource)
+                    cell.actions = splitActions(split)
+                }
+                return cell
+            }
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: TabStripCell.reuseID, for: indexPath)
-            if let self, let cell = cell as? TabStripCell, let item = items[id] {
+            if let self, let cell = cell as? TabStripCell, case .tab(let item) = items[id] {
                 cell.configure(
-                    item: item, isFocused: id == focusedID, isInOtherPane: id == otherID && id != focusedID, icons: dataSource
+                    item: item, isFocused: id == focusedTabID, isInOtherPane: id == otherID && id != focusedTabID, icons: dataSource
                 )
                 cell.onClose = { [weak self] in self?.close(id) }
             }
@@ -157,7 +175,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             let moves = TabListReorder.moves(in: transaction)
             for move in moves {
                 Signposts.signposter.emitEvent(Signposts.galleryReorder, "strip")
-                dataSource.moveTab(move.id, to: move.index)
+                dataSource.moveEntry(move.id, to: move.index)
             }
             // One drop for the landing, however many moves the transaction holds.
             if !moves.isEmpty { Haptic.drop.play(in: view) }
@@ -268,7 +286,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
 
     /// The tabs share the strip's width, between the narrowest and the widest a tab may be.
     private func updateItemWidth() {
-        let count = max(1, items.count)
+        let count = max(1, tabCount)
         // From the strip's own width: the tabs' view is laid out a pass later than the strip, so
         // its bounds are still the old ones when the strip has just grown.
         let available = view.bounds.width - (Self.sectionInset.left + Self.sectionInset.right)
@@ -281,6 +299,31 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         flow.itemSize = size
     }
 
+    /// A split's entry is as wide as its two tabs and the gap between them.
+    public func collectionView(
+        _ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath
+    ) -> CGSize {
+        let size = flow.itemSize
+        guard let id = diffable.itemIdentifier(for: indexPath), case .split = items[id] else { return size }
+        return CGSize(width: size.width * 2 + Self.tabGap, height: size.height)
+    }
+
+    private func splitActions(_ split: TabListSplit) -> SplitEntryActions {
+        SplitEntryActions(
+            separate: { [weak self] in
+                Haptic.selection.play()
+                self?.dataSource.separateSplit(split.id)
+                self?.reloadTabs()
+            },
+            swap: { [weak self] in
+                Haptic.selection.play()
+                self?.dataSource.swapSplit(split.id)
+                self?.reloadTabs()
+            },
+            closeHalf: { [weak self] half in self?.close(half == 1 ? split.right : split.left) }
+        )
+    }
+
     /// Reads the tabs again and shows what changed; the focused tab scrolls into view when the
     /// focus moved. A change of mode swaps the whole list in one crossfade: the other mode's tabs
     /// never slide in among these.
@@ -288,10 +331,11 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         guard isViewLoaded else { return }
         let modeChanged = dataSource.showsPrivate != showsPrivate
         showsPrivate = dataSource.showsPrivate
-        let shown = dataSource.tabs
-        var next: [UUID: TabGalleryItem] = [:]
-        for item in shown { next[item.id] = item }
-        let focused = dataSource.focusedTabID
+        let shown = dataSource.entries
+        var next: [UUID: TabListEntry] = [:]
+        for entry in shown { next[entry.id] = entry }
+        let focusedTab = dataSource.focusedTabID
+        let focused = focusedTab.flatMap { tab in shown.first { $0.contains(tab) }?.id }
         let other = dataSource.otherPaneTabID
         var snapshot = NSDiffableDataSourceSnapshot<Int, UUID>()
         snapshot.appendSections([Self.regularSection])
@@ -300,9 +344,12 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         let marked = Set([focusedID, otherID, focused, other].compactMap { $0 })
         snapshot.reconfigureItems(next.keys.filter { old.indexOfItem($0) != nil && (items[$0] != next[$0] || marked.contains($0)) })
         let focusMoved = focused != focusedID
-        let countChanged = next.count != items.count
+        let count = shown.reduce(0) { $0 + $1.tabs.count }
+        let countChanged = count != tabCount
         items = next
+        tabCount = count
         focusedID = focused
+        focusedTabID = focusedTab
         otherID = other
         if countChanged {
             // The bar takes its new width first (the host lays it out), so the tabs keep theirs.
@@ -349,8 +396,14 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
 
     public func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: false)
-        guard let id = diffable.itemIdentifier(for: indexPath) else { return }
-        dataSource.selectTab(id)
+        guard let id = diffable.itemIdentifier(for: indexPath), let entry = items[id] else { return }
+        if case .split(let split, _, _) = entry {
+            // The half under the finger gets the focus; without a touch, the half that had it.
+            let half = (collectionView.cellForItem(at: indexPath) as? SplitStripCell)?.takeTouchedHalf() ?? split.focused
+            dataSource.selectTab(half == 1 ? split.right : split.left)
+        } else {
+            dataSource.selectTab(id)
+        }
         reloadTabs()
     }
 
@@ -361,8 +414,11 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         else { return nil }
         return UIContextMenuConfiguration(identifier: id as NSUUID, previewProvider: nil) { [weak self] _ in
             guard let self else { return nil }
+            if case .split(let split, let left, let right) = items[id] {
+                return SplitEntryLook.menu(left: left, right: right, actions: splitActions(split))
+            }
             var top: [UIMenuElement] = []
-            if dataSource.canOpenInOtherPane, id != focusedID || otherID != nil {
+            if dataSource.canOpenInOtherPane, id != focusedTabID || otherID != nil {
                 top.append(UIAction(title: "Open in Other Pane", image: UIImage(systemName: "rectangle.split.2x1")) { [weak self] _ in
                     self?.dataSource.openInOtherPane(id)
                     self?.reloadTabs()
@@ -380,11 +436,13 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     public func collectionView(
         _ collectionView: UICollectionView, itemsForBeginning session: any UIDragSession, at indexPath: IndexPath
     ) -> [UIDragItem] {
-        guard let id = diffable.itemIdentifier(for: indexPath) else { return [] }
+        guard let id = diffable.itemIdentifier(for: indexPath), let entry = items[id] else { return [] }
         dragDestination = nil
         Haptic.selection.prepare(in: collectionView)
         Haptic.drop.prepare(in: collectionView)
-        return [TabDrag.item(id: id, tab: items[id], newWindow: dataSource.newWindowActivity(for: id))]
+        // A split moves as one; outside the list it carries its focused half's page.
+        let tab = entry.tabs.first { $0.id == entry.primaryTabID }
+        return [TabDrag.item(id: id, tab: tab, newWindow: dataSource.newWindowActivity(for: entry.primaryTabID))]
     }
 
     public func collectionView(

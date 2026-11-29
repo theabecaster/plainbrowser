@@ -149,10 +149,14 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     private var snapInterval: OSSignpostIntervalState?
     /// Which resting state the page's bottom inset follows, and a change waiting for a bounce.
     private var pageInset = PageInsetState()
-    /// Each page scroll view's vertical offset at its last scroll callback under the top bar, so
-    /// `keepPageTopUnderBar` acts only on a move to WebKit's top, not on a page left there. Weak
-    /// keys: a web view's scroll view leaves with it.
-    private let lastPageOffsetY = NSMapTable<UIScrollView, NSNumber>.weakToStrongObjects()
+    /// Each page scroll view as it was at its last scroll callback (`PageScrollMark`): its offset,
+    /// so `keepPageTopUnderBar` acts only on a move to WebKit's top, not on a page left there; its
+    /// layout and whether it rested at its top, for `holdPageTop` and the strip
+    /// (`stripReveal(_:for:)`). Weak keys: a web view's scroll view leaves with it.
+    let pageMarks = NSMapTable<UIScrollView, PageScrollMark>.weakToStrongObjects()
+    /// Counts the holds of pages at their top through a resize (`PageScrollMark.holdGeneration`),
+    /// so a release meant for one never ends a newer one.
+    private var pageHolds = 0
     /// A page started loading under the finger: the bar comes back when the finger lifts.
     private var expandOnRelease = false
     /// The bar came back at the page's end while the finger was down: the page's end (before the
@@ -1516,12 +1520,46 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         let step = signposter.isEnabled && scrollView === pageScrollView ? signposter.beginInterval(Signposts.scrollStep) : nil
         defer { if let step { signposter.endInterval(Signposts.scrollStep, step) } }
         // Any page under the top bar, a split's other pane and the reader too: WebKit's own move
-        // to a page's top goes on to under the bar (its move back calls this again).
-        if let top = duo.topGeometry {
-            let previousY = lastPageOffsetY.object(forKey: scrollView)?.doubleValue
-            lastPageOffsetY.setObject(NSNumber(value: Double(scrollView.contentOffset.y)), forKey: scrollView)
-            if scrollView.keepPageTopUnderBar(webKitTop: top.obscuredInset, previousY: previousY.map { CGFloat($0) }) { return }
-            topBarPageDidScroll(top)
+        // to a page's top goes on to under the bar, and a page resting at its top whose pane or
+        // window changed size stays there through WebKit's relayout (`PageScrollMark.holdsTop`;
+        // the move back calls this again). Marked under the bottom pill too, so a page scrolled
+        // there is not taken for one at its top after an unfold.
+        let bar = duo.topGeometry
+        let mark = pageMarks.object(forKey: scrollView)
+        // The mark's values from the last callback, read before it takes this one's.
+        let last = mark.map { (offsetY: $0.offsetY, layout: $0.layout, stripReveal: $0.stripReveal) }
+        let layout = PageScrollMark.Layout(scrollView)
+        var hold: (generation: Int, fitted: Bool)?
+        // Only a page at its top or held has anything to check: one comparison per callback while
+        // reading.
+        if let bar, let mark, mark.holdsTop || mark.atTop, !scrollView.isMovedByReader,
+           abs(scrollView.contentOffset.y + scrollView.adjustedContentInset.top) <= bar.expandedInset {
+            if mark.holdsTop {
+                hold = (mark.holdGeneration, mark.fittedAtResize)
+            } else if layout.size.width != mark.layout.size.width {
+                // A resize starts: held until it lands, and never longer than the backstop.
+                pageHolds += 1
+                hold = (pageHolds, mark.layout.fitsWidth)
+                endPageHold(pageHolds, of: scrollView, after: FixedChoices.pageTopHoldLimit)
+            }
+        }
+        let reveal = bar.flatMap { stripReveal($0, for: scrollView, keeping: hold != nil ? last?.stripReveal : nil) }
+        if let mark {
+            mark.update(scrollView, layout: layout, stripReveal: reveal, hold: hold)
+        } else {
+            pageMarks.setObject(PageScrollMark(scrollView, layout: layout, stripReveal: reveal, hold: hold), forKey: scrollView)
+        }
+        // The relayout for the new width landed (the page fits it, or changed size at all when it
+        // did not fit the old one either): the hold ends once this turn of the run loop is
+        // through, so the rest of WebKit's update for it (its content size and offset are set
+        // apart) still counts as the layout's.
+        if let hold, let last, layout.contentSize != last.layout.contentSize, layout.fitsWidth || !hold.fitted {
+            endPageHold(hold.generation, of: scrollView, after: 0)
+        }
+        if let bar {
+            if scrollView.keepPageTopUnderBar(webKitTop: bar.obscuredInset, previousY: last?.offsetY) { return }
+            if hold != nil, scrollView.holdPageTop() { return }
+            topBarPageDidScroll(bar)
             updateSplitGutterTop()
         }
         guard scrollView === pageScrollView, !isEditingAddress else { return }
@@ -1561,6 +1599,16 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             hideChrome(tracking ? "reading" : "coast")
         case .reveal:
             revealChrome(offset <= top ? .pageTop : offset >= pageEnd(scrollView) ? .pageEnd : .scrollUp)
+        }
+    }
+
+    /// Ends hold `generation` of `scrollView`'s page at its top (`PageScrollMark.holdsTop`) after
+    /// `delay` (0: once this turn of the run loop is through); a newer hold is left alone.
+    private func endPageHold(_ generation: Int, of scrollView: UIScrollView, after delay: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak scrollView] in
+            guard let self, let scrollView, let mark = pageMarks.object(forKey: scrollView),
+                  mark.holdGeneration == generation else { return }
+            mark.holdsTop = false
         }
     }
 

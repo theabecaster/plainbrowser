@@ -358,6 +358,11 @@ extension BrowserViewController {
         setPrivateChrome(tab.isPrivate)
         // A typed load that ended while the tab was off screen left its marker behind.
         if !tab.isLoading { engineUI.typedVisitTabs.remove(tab.id) }
+        // The store may have changed the panes with the tab: a split goes off screen for a tab of
+        // its own, or comes back with one of its halves (docs/research/split-tab-entry.md). The
+        // layout reads only how many panes there are and which has the focus, so an ordinary
+        // switch (a bar swipe, a tap in the strip) skips the pass.
+        if needsPaneLayout { updateDuoLayout() }
         if session.tabs.focusedPane != focusBefore { focusDidChange() }
         if tab.id != launchUI.plan.hint?.tabID { dropLaunchCover(animated: false) }
         session.pool.attach(tab, to: webContainer)
@@ -452,6 +457,7 @@ extension BrowserViewController {
     /// the last tab closes (docs/ui-reference.md). `offerReopen` shows the Reopen toast (a close
     /// from the tabs menu) when the close can be undone; it shows over the search field too.
     func closeTab(_ tab: Tab, offerReopen: Bool = false) {
+        let collapse = beginPaneCollapse()
         let wasShown = tab === self.currentTab
         if wasShown { clearPage() }
         engineUI.crashedTabs.remove(tab.id)
@@ -464,6 +470,11 @@ extension BrowserViewController {
         } else if offerReopen {
             // An earlier offer must not read as this close's undo.
             tabsUI.toast.hide(animated: true)
+        }
+        // A closed half of a split took its pane with it: the page left takes the window.
+        defer {
+            settlePanesWithStore()
+            collapse?()
         }
         guard wasShown else { return updateButtons() }
         if let next = session.tabs.selected {
@@ -1029,6 +1040,22 @@ extension UIScrollView {
         return true
     }
 
+    /// The scroll view moves for the reader: a finger, a fling's coast or a bounce, a pinch.
+    var isMovedByReader: Bool { isTracking || isDragging || isDecelerating || isZooming || isZoomBouncing }
+
+    /// Puts a page back at its rest while a resize holds it at its top (`PageScrollMark.holdsTop`):
+    /// WebKit lays a page out again when its pane or window changes size (a split opening, ending
+    /// or coming back, a fold, a web view moving to another pane) and leaves it a little off its
+    /// rest, near its own top (logged on the Duo's inner screen with the strip: rest -118, after a
+    /// split opened -84.5 and -74.67); `keepPageTopUnderBar` answers only a move to exactly
+    /// WebKit's top. Returns true when it moved the page.
+    func holdPageTop() -> Bool {
+        let start = -adjustedContentInset.top
+        guard abs(contentOffset.y - start) > 0.5 else { return false }
+        contentOffset.y = start
+        return true
+    }
+
     /// No scroll edge effect where Plain's chrome floats: the page runs under the bottom pill and
     /// under the inner screen's top bar, and the glass's own dense tint keeps the controls readable
     /// (owner's rule: no band, docs/decisions.md). The top one would otherwise blur and dim a band
@@ -1046,6 +1073,68 @@ extension UIScrollView {
     /// screen's top bar, whose inset is the bar's (`hideChromeEdgeEffects`). Set with the insets.
     func showStatusEdgeEffect(_ show: Bool) {
         if topEdgeEffect.isHidden == show { topEdgeEffect.isHidden = !show }
+    }
+}
+
+/// A page scroll view as it was at its last scroll callback (`BrowserViewController.pageMarks`).
+/// One per scroll view, updated in place on every callback: no allocation and no map write while
+/// a page scrolls.
+@MainActor
+final class PageScrollMark {
+    /// The scroll view's size (its pane's) and the page's.
+    struct Layout: Equatable {
+        let size: CGSize
+        let contentSize: CGSize
+
+        @MainActor init(_ scrollView: UIScrollView) {
+            size = scrollView.bounds.size
+            contentSize = scrollView.contentSize
+        }
+
+        /// The page is as wide as its scroll view: WebKit has laid it out for this width at its
+        /// fitting scale (not zoomed in, nothing wider than the viewport).
+        var fitsWidth: Bool { abs(contentSize.width - size.width) <= 1 }
+    }
+
+    private(set) var offsetY: CGFloat
+    private(set) var layout: Layout
+    /// At its rest under the chrome (`-adjustedContentInset.top`), or pulled above it.
+    private(set) var atTop: Bool
+    /// The strip's share this page allows under a top bar with a strip, nil elsewhere
+    /// (`BrowserViewController.stripReveal(_:for:keeping:)`).
+    private(set) var stripReveal: CGFloat?
+    /// The page rested at its top when its scroll view changed width (a pane or window resize),
+    /// and WebKit's relayout for that size is not through: a move the reader did not make within
+    /// the chrome's height of its rest is the layout's, and the page goes back to its rest
+    /// (`UIScrollView.holdPageTop`) with the strip's share it had. Ends with a move of the reader
+    /// (finger, coast, bounce, pinch), a move farther than the chrome (the page's own: a restored
+    /// position, an anchor), the turn of the run loop in which the relayout landed (the page fits
+    /// its new width), or at the latest `FixedChoices.pageTopHoldLimit`. Never set without a
+    /// resize, so a page's own scroll at the top (a smooth scroll, an accordion's jump) is left
+    /// alone.
+    var holdsTop = false
+    /// Which resize the hold is for: a release meant for an older one leaves it alone.
+    private(set) var holdGeneration = 0
+    /// While held: the page fitted its width before the resize, so the relayout has landed only
+    /// once it fits the new one.
+    private(set) var fittedAtResize = false
+
+    init(_ scrollView: UIScrollView, layout: Layout, stripReveal: CGFloat?, hold: (generation: Int, fitted: Bool)?) {
+        offsetY = 0
+        self.layout = layout
+        atTop = false
+        update(scrollView, layout: layout, stripReveal: stripReveal, hold: hold)
+    }
+
+    /// The scroll view as it is now (read the old values first).
+    func update(_ scrollView: UIScrollView, layout: Layout, stripReveal: CGFloat?, hold: (generation: Int, fitted: Bool)?) {
+        offsetY = scrollView.contentOffset.y
+        self.layout = layout
+        atTop = offsetY <= -scrollView.adjustedContentInset.top + 0.5
+        self.stripReveal = stripReveal
+        holdsTop = hold != nil
+        holdGeneration = hold?.generation ?? 0
+        fittedAtResize = hold?.fitted ?? false
     }
 }
 #endif

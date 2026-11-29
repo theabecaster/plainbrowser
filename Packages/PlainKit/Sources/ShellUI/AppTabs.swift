@@ -170,12 +170,13 @@ public final class AppTabs {
                     session.windows[target].tabIDs += window.tabIDs
                     session.windows[target].panes = window.panes
                     session.windows[target].focusedPane = window.focusedPane
+                    session.windows[target].splits += window.splits
                     openedBeforeLoad.insert(id)
                 }
             } else {
                 session.windows.append(WindowSession(
                     id: window.id, tabIDs: window.tabIDs, panes: window.panes, focusedPane: window.focusedPane,
-                    profileID: window.profileID
+                    profileID: window.profileID, splits: window.splits
                 ))
                 if hasTabs { openedBeforeLoad.insert(window.id) }
             }

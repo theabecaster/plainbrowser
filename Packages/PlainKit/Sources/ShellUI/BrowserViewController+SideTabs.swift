@@ -274,6 +274,9 @@ extension BrowserViewController {
         let panes = session.tabs.panes
         guard panes.count > 1 else { return }
         let focused = session.tabs.focusedPane
+        // Two pages on screen are a split the store keeps: it goes off screen whole for `tab`
+        // (`TabStore.select`), and stays an entry in its own mode's list.
+        guard panes[focused] == nil else { return }
         guard let other = panes.indices.first(where: { $0 != focused }), let otherID = panes[other], otherID != tab.id,
               let entry = session.tabs.store.tabs[otherID], entry.isPrivate != tab.isPrivate else { return }
         Signposts.signposter.emitEvent(Signposts.privateMode, "split ended")

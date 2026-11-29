@@ -20,6 +20,18 @@ final class SideTabs: SideTabsDataSource {
     var otherPaneTabID: UUID? { host?.otherShownPaneTabID }
     var canOpenInOtherPane: Bool { host?.canSplit ?? false }
 
+    /// The shown mode's splits, where a split can show: elsewhere (the outer screen, a compact
+    /// window) the two list as normal tabs.
+    var splits: [TabListSplit] {
+        guard let host, host.canSplit else { return [] }
+        let shown = engineTabs.shownSplit?.id
+        return engineTabs.splits(private: showsPrivate).map { split in
+            TabListSplit(
+                id: split.id, left: split.tabs[0], right: split.tabs[1], focused: split.focused, isOnScreen: split.id == shown
+            )
+        }
+    }
+
     func cachedIcon(for item: TabGalleryItem, pixelSize: Int) -> SiteIcon? {
         guard let site = FaviconService.site(of: item.url) else { return nil }
         return engineTabs.pool.favicons.cachedIcon(site: site, scope: engineTabs.iconScope(of: item.id), pixelSize: pixelSize)
@@ -40,6 +52,24 @@ final class SideTabs: SideTabsDataSource {
 
     func moveTab(_ id: UUID, to index: Int) {
         engineTabs.move(id, to: index)
+    }
+
+    func moveEntry(_ id: UUID, to index: Int) {
+        let entries = self.entries
+        let tabIndex = TabListEntries.tabIndex(forEntry: id, movedTo: index, in: entries, tabs: tabs.map(\.id))
+        if entries.contains(where: { $0.id == id && $0.tabs.count == 2 }) {
+            engineTabs.moveSplit(id, to: tabIndex)
+        } else {
+            engineTabs.move(id, to: tabIndex)
+        }
+    }
+
+    func separateSplit(_ id: UUID) {
+        host?.separateSplit(id)
+    }
+
+    func swapSplit(_ id: UUID) {
+        host?.swapSplit(id)
     }
 
     func newTab(private isPrivate: Bool) {

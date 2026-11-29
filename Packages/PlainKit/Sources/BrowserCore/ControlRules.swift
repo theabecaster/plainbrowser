@@ -350,8 +350,9 @@ public struct ControlRules: Sendable, Equatable {
         return isPageShowing || state.condition == .failed
     }
 
-    /// Like Desktop Site, regular tabs only (the allow-list is saved to disk).
-    public var blockingToggle: Bool { desktopSite && !state.isPrivate }
+    /// Like Desktop Site. In a private tab the choice is kept for the private session only, as
+    /// Cookie Banner Blocking's is (`ContentBlocker`'s private choices are never saved).
+    public var blockingToggle: Bool { desktopSite }
 
     /// Site Settings' "Page Appearance" (Dark, Light, Off) on every web page itself (not under the
     /// reader, not on an error page): how the site looks is the user's to choose in any colors of

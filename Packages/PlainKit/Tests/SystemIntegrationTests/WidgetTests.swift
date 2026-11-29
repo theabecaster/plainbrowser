@@ -2,6 +2,7 @@
 import PlainShared
 import SwiftUI
 import Testing
+import UIKit
 import WidgetKit
 @testable import WidgetUI
 
@@ -46,6 +47,21 @@ import WidgetKit
         .background(Color(white: 0.55))
     }
 
+    /// A stand-in site icon: a rounded square with a white mark, 96 px as icons are stored.
+    private static func icon(_ color: UIColor) -> Data {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 96, height: 96), format: {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            return format
+        }())
+        return renderer.pngData { context in
+            color.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: 96, height: 96), cornerRadius: 20).fill()
+            UIColor.white.setFill()
+            UIBezierPath(ovalIn: CGRect(x: 28, y: 28, width: 40, height: 40)).fill()
+        }
+    }
+
     private func render(_ view: some View, name: String, dark: Bool) throws {
         let renderer = ImageRenderer(content: view.environment(\.colorScheme, dark ? .dark : .light))
         renderer.scale = 3
@@ -64,6 +80,12 @@ import WidgetKit
         try render(homeScreen(MediumSearch(favorites: Array(SearchWidgetContent.sample.favorites.prefix(2))), size: medium),
                    name: "medium-two", dark: dark)
         try render(homeScreen(MediumSearch(favorites: []), size: medium), name: "medium-empty", dark: dark)
+        // Site icons for three of the four (the fourth never had one: its monogram).
+        let favorites = SearchWidgetContent.sample.favorites
+        let colors: [UIColor] = [.systemOrange, .black, .systemPurple]
+        var icons: [String: Data] = [:]
+        for (favorite, color) in zip(favorites, colors) { icons[favorite.id] = Self.icon(color) }
+        try render(homeScreen(MediumSearch(favorites: favorites, icons: icons), size: medium), name: "medium-icons", dark: dark)
         let lock = ZStack { Color.black; HStack(spacing: 24) {
             AccessoryCircular().frame(width: 72, height: 72)
             AccessoryRectangular().frame(width: 172, height: 76)

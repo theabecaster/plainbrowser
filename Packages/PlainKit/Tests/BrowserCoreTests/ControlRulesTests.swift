@@ -209,7 +209,7 @@ import Testing
         #expect(rules.tabsSlot == .tabs)
         #expect(rules.swipeUpOpensGallery)
         #expect(rules.menuShowAllTabs)
-        #expect(!rules.blockingToggle, "the allow-list is saved to disk")
+        #expect(rules.blockingToggle, "kept for the private session only")
         #expect(rules.desktopSite)
     }
 

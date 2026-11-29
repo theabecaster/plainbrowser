@@ -186,4 +186,38 @@ extension AppDatabase {
             }
         }
     }
+
+    // MARK: Clearing
+
+    /// Forgets every choice of `kinds` for every site, in one transaction (Clear History and Data
+    /// clears them all; docs/privacy.md). The default page appearance is a setting, not a site's
+    /// choice, and stays.
+    public func clearSiteSettings(_ kinds: [SiteSetting] = SiteSetting.allCases) async throws {
+        try await writer.write { db in
+            for kind in kinds {
+                try db.execute(sql: "DELETE FROM \(kind.table)")
+            }
+        }
+    }
+}
+
+/// One kind of per-site choice, for clearing (Clear History and Data).
+public enum SiteSetting: Sendable, CaseIterable {
+    case permissions
+    case contentModes
+    case pageZooms
+    case blockingAllowList
+    case pageAppearances
+    case cookieBannersOff
+
+    var table: String {
+        switch self {
+        case .permissions: Schema.sitePermission
+        case .contentModes: Schema.siteContentMode
+        case .pageZooms: Schema.sitePageZoom
+        case .blockingAllowList: Schema.blockingAllowList
+        case .pageAppearances: Schema.sitePageAppearance
+        case .cookieBannersOff: Schema.cookieBannersOff
+        }
+    }
 }

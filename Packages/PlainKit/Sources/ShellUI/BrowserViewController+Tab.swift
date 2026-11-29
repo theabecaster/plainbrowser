@@ -579,18 +579,17 @@ extension BrowserViewController {
             tab?.setContentModeOverride(isDesktop ? .mobile : .desktop)
         }
         desktop.accessibilityIdentifier = "menu.desktopSite"
-        // The blocking allow-list is saved to disk: a private tab must not add its site to it
-        // (the rules leave the toggle out there). Private tabs follow the regular choice instead
-        // (polish backlog: a private-only toggle).
+        // In a private tab the choice is the private session's only (`ContentBlocker`).
         let cookies = cookieBannerMenuItems(for: tab, url: url)
         guard showsBlocking else { return [desktop] + cookies + darkPagesMenuItems(for: tab, shown: darkPages) }
 
-        let blocking = session.isBlockingEnabled(for: url)
+        let blocking = session.isBlockingEnabled(for: url, isPrivate: tab.isPrivate)
+        let isPrivate = tab.isPrivate
         let toggle = UIAction(
             title: "Content Blocking", image: UIImage(systemName: "shield.lefthalf.filled"), state: blocking ? .on : .off
         ) { [weak self, weak tab] _ in
             Haptic.selection.play(in: self?.view)
-            self?.session.blocker.setBlockingEnabled(!blocking, forHost: host)
+            self?.session.blocker.setBlockingEnabled(!blocking, forHost: host, isPrivate: isPrivate)
             tab?.reload()
         }
         toggle.accessibilityIdentifier = "menu.blocking"

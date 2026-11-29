@@ -80,4 +80,29 @@ import Testing
         try await database.setCookieBannersOff(false, forSite: "a.example")
         #expect(try await database.cookieBannersOffSites() == ["b.example"])
     }
+
+    /// Clear History and Data forgets every site's choices; a partial clear only its kinds.
+    @Test func clearingForgetsEverySitesChoices() async throws {
+        let database = try AppDatabase.inMemory()
+        try await database.setSitePermission(false, "location", forSite: "https://a.example")
+        try await database.setSiteContentMode("desktop", forSite: "a.example")
+        try await database.setSitePageZoom(1.25, forSite: "a.example")
+        try await database.saveBlockingAllowList(["a.example"])
+        try await database.setPageAppearance(.dark, forSite: "a.example")
+        try await database.setCookieBannersOff(true, forSite: "a.example")
+
+        try await database.clearSiteSettings([.pageZooms])
+        #expect(try await database.sitePageZooms().isEmpty)
+        #expect(try await database.siteContentModes() == ["a.example": "desktop"], "only the kind asked for")
+
+        try await database.clearSiteSettings()
+        #expect(try await database.sitePermissions(forSite: "https://a.example").isEmpty)
+        #expect(try await database.siteContentModes().isEmpty)
+        #expect(try await database.blockingAllowList().isEmpty)
+        #expect(try await database.sitePageAppearances().isEmpty)
+        #expect(try await database.cookieBannersOffSites().isEmpty)
+        // A choice made after the clear is kept as usual.
+        try await database.setCookieBannersOff(true, forSite: "b.example")
+        #expect(try await database.cookieBannersOffSites() == ["b.example"])
+    }
 }

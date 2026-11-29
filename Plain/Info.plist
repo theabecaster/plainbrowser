@@ -90,6 +90,8 @@
 	<string>The microphone in the search field turns what you say into text. It happens on your phone; nothing you say is sent anywhere.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Websites you allow can see your location, for maps and places nearby.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Pages on your network, such as a router or a printer, open when you go to them.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Images you save from websites go to your photo library.</string>
 	<!-- Windows: the iPhone Duo's inner screen and iPad-size windows take more than one

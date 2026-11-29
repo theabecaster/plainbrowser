@@ -29,6 +29,7 @@ public final class BrowserSession {
     /// never open the same files twice.
     public var profileData: ProfileDatabases { stores.profileData }
     private var started = false
+    private var siteSettingsObserver: (any NSObjectProtocol)?
     /// The last private tab closed: the shell drops what it kept for the private session.
     var privateSessionDidEnd: (() -> Void)?
 
@@ -57,11 +58,12 @@ public final class BrowserSession {
         #else
         translator = AppleTranslator()
         #endif
+        let contentRules = SessionContentRules(blocker: stores.blocker)
         pool = WebViewPool(
             tabStates: tabStates,
             permissionStore: StorageSitePermissionStore(database: database),
             contentModes: stores.contentModes,
-            contentRules: stores.blocker,
+            contentRules: contentRules,
             pageScripts: ShellPageScripts([readerScripts, cookieBanners]),
             thumbnailDirectory: thumbnailDirectory,
             pageZooms: stores.pageZooms,
@@ -81,10 +83,39 @@ public final class BrowserSession {
             guard let pool else { return }
             Task { await pool.darkPagesChoicesDidChange() }
         }
+        // The pool's seam carries no tab: which web views are private tabs' is found here, and
+        // so is the page's cookie banner choice (the cookie lists follow it).
+        contentRules.isPrivateController = { [weak tabs, weak pool] controller in
+            guard let tabs, let pool else { return false }
+            for entry in tabs.store.tabs.values where entry.isPrivate {
+                if let tab = tabs.existingTab(entry.id), let webView = pool.webView(for: tab),
+                   webView.configuration.userContentController === controller {
+                    return true
+                }
+            }
+            return false
+        }
+        contentRules.cookieBannersOff = { [cookieBanners] url, isPrivate in
+            cookieBanners.isOff(for: url, isPrivate: isPrivate)
+        }
         tabs.privateSessionDidEnd = { [cookieBanners, weak self] in
             cookieBanners.endPrivateSession()
+            // The blocker is the app's: its private choices go with the app's last private tab.
+            if let self, !self.tabs.store.tabs.values.contains(where: \.isPrivate) {
+                self.stores.blocker.endPrivateSession()
+            }
             self?.privateSessionDidEnd?()
         }
+        // Clear History and Data: blocking is back on every site, and cookie banners' private
+        // choices go too (the regular ones are the app's store's, which empties itself).
+        siteSettingsObserver = onSiteSettingsCleared { [cookieBanners, weak self] in
+            self?.stores.blocker.removeAllSiteChoices()
+            cookieBanners.endPrivateSession()
+        }
+    }
+
+    isolated deinit {
+        if let siteSettingsObserver { NotificationCenter.default.removeObserver(siteSettingsObserver) }
     }
 
     /// The window this scene shows. Keep it with the scene (`UISceneSession.userInfo`) so the next
@@ -144,9 +175,9 @@ public final class BrowserSession {
         await tabs.flush()
     }
 
-    /// Whether blocking is on for `url`'s site.
-    func isBlockingEnabled(for url: URL?) -> Bool {
-        stores.blocker.isBlockingEnabled(for: url)
+    /// Whether blocking is on for `url`'s site (in a private tab: the private session's choice).
+    func isBlockingEnabled(for url: URL?, isPrivate: Bool = false) -> Bool {
+        stores.blocker.isBlockingEnabled(for: url, isPrivate: isPrivate)
     }
 }
 #endif

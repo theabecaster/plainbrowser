@@ -7,6 +7,14 @@ import Foundation
 /// filter lists itself; it only compiles the generated WebKit JSON, and only when a list's content
 /// hash is not in the store yet.
 public struct RuleListManifest: Codable, Sendable {
+    /// What a list is for, so the blocker can attach it only where its feature is on.
+    public enum Kind: String, Codable, Sendable {
+        /// Ads and trackers (EasyList, EasyPrivacy): off where Content Blocking is off.
+        case blocking
+        /// The EasyList Cookie List's hiding and blocking: off where Cookie Banner Blocking is off.
+        case cookieBanners
+    }
+
     public struct List: Codable, Sendable, Equatable {
         /// Stable name, for example `blocklist-01`. Every bundled list starts with `namePrefix`.
         public let name: String
@@ -15,12 +23,28 @@ public struct RuleListManifest: Codable, Sendable {
         /// SHA-256 of the file, lowercase hex.
         public let sha256: String
         public let ruleCount: Int
+        /// `blocking` when the manifest names none.
+        public let kind: Kind
 
-        public init(name: String, file: String, sha256: String, ruleCount: Int) {
+        public init(name: String, file: String, sha256: String, ruleCount: Int, kind: Kind = .blocking) {
             self.name = name
             self.file = file
             self.sha256 = sha256
             self.ruleCount = ruleCount
+            self.kind = kind
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case name, file, sha256, ruleCount, kind
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            name = try container.decode(String.self, forKey: .name)
+            file = try container.decode(String.self, forKey: .file)
+            sha256 = try container.decode(String.self, forKey: .sha256)
+            ruleCount = try container.decode(Int.self, forKey: .ruleCount)
+            kind = try container.decodeIfPresent(Kind.self, forKey: .kind) ?? .blocking
         }
 
         /// `<name>-<hash>`: the name plus the first 16 hex digits of the file's SHA-256. A changed

@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import UIKit
 
 /// Turns the data source's images into ready-to-draw bitmaps at the size a card shows them.
@@ -24,7 +25,7 @@ final class ThumbnailPipeline {
     private let cache = NSCache<KeyBox, UIImage>()
     private var inFlight: [Key: Task<UIImage?, Never>] = [:]
 
-    init(costLimit: Int = TabGalleryChoices.thumbnailCacheCost) {
+    init(costLimit: Int = FixedChoices.tabGalleryPreviewCacheBytes) {
         cache.totalCostLimit = costLimit
     }
 

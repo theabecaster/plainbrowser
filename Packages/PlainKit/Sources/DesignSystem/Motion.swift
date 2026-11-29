@@ -82,8 +82,10 @@ public enum Motion {
     public static let galleryChromeArrive = Animation.spring(duration: 0.2, bounce: 0).delay(0.12)
     /// The edge leaving as a card grows into its page: at once.
     public static let galleryEdgeOut: TimeInterval = 0.08
-    /// A thrown card closing (M2).
-    public static let throwClose = Animation.spring(duration: 0.3, bounce: 0.15)
+    /// The most a page held by the swipe up goes above its resting top (into the status bar), in
+    /// points: past its own top edge it resists like a scroll view's rubber band, so the page's
+    /// heading never slides under the clock and the island.
+    public static let galleryHeldTopOvershoot: CGFloat = 12
     /// The gallery bar's controls gliding to a re-centred row after one leaves or arrives (UX
     /// audit, 2026-11-27): short, no bounce, after the leaving control has faded.
     public static let barGlide = Animation.spring(duration: 0.3, bounce: 0)
@@ -114,6 +116,10 @@ public enum Motion {
     /// The divider's handle and the side that would go (a dim, the bar spanning the pane) answering
     /// a line crossed while the finger is down.
     public static let sidePaneArm = Animation.spring(duration: 0.2, bounce: 0)
+    /// The whole-window crossfade when Settings > Appearance changes the colors: one change of
+    /// the whole screen, at the top of the motion table's 0.15–0.3 s range so the colors visibly
+    /// settle rather than blink.
+    public static let appearanceCrossfadeDuration: TimeInterval = 0.3
     /// The Reduce Motion replacement for any movement.
     public static let crossfadeDuration: TimeInterval = 0.2
 

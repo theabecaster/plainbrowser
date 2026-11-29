@@ -124,10 +124,10 @@ struct TabGalleryMetricsTests {
         // as wide as two rows allow.
         #expect(innerLandscape.columns == 2)
         #expect(innerLandscape.rows == 2)
-        #expect(innerLandscape.cardWidth >= TabGalleryChoices.minGridCardWidth)
+        #expect(innerLandscape.cardWidth >= TabGalleryMetrics.minGridCardWidth)
         #expect(innerPortrait.columns == 2)
         #expect(innerPortrait.rows == 2)
-        #expect(innerPortrait.cardWidth >= TabGalleryChoices.minGridCardWidth)
+        #expect(innerPortrait.cardWidth >= TabGalleryMetrics.minGridCardWidth)
         for metrics in [innerLandscape, innerPortrait] {
             #expect(metrics.columns % 2 == 0)
             let lastRow = metrics.gridPoint(metrics.cardsPerPage - 1)
@@ -160,6 +160,62 @@ struct TabGalleryMetricsTests {
         var phone = phone
         phone.centeredRow = 1
         #expect(phone.placement(slot: 0, offset: 0).center == phone.focusPoint)
+    }
+
+    /// A 13-inch screen in landscape has room for four columns; with a few tabs they show as two
+    /// larger columns, centered, and no wider than a thumbnail stays sharp.
+    @Test func aSparseWideGridShowsLargerCenteredCards() {
+        var wide = TabGalleryMetrics(
+            width: 1366, height: 1024, safeTop: 24, safeBottom: 20, isCompactWidth: false, titleLineHeight: 18, bottomChrome: 68
+        )
+        wide.tabCount = 9
+        #expect(!wide.isSparse)
+        #expect(wide.columns == 4)
+        let full = wide.cardWidth
+        var sparse = wide
+        sparse.tabCount = 3
+        #expect(sparse.isSparse)
+        #expect(sparse.columns == 2)
+        #expect(sparse.cardWidth > full)
+        #expect(sparse.cardWidth <= 390)
+        // The two columns sit around the middle of the screen, and the two rows it has around
+        // the middle of the cards' area.
+        let left = sparse.gridPoint(0), right = sparse.gridPoint(1), below = sparse.gridPoint(2)
+        #expect(abs((left.x + right.x) / 2 - sparse.width / 2) <= 1)
+        #expect(below.x == left.x)
+        let top = left.y - sparse.thumbnailHeight / 2 - sparse.headerHeight
+        let bottom = below.y + sparse.thumbnailHeight / 2
+        #expect(abs((top + bottom) / 2 - (sparse.contentMinY + sparse.contentHeight / 2)) <= 1)
+        // One row of two is centered top to bottom as well.
+        sparse.tabCount = 2
+        let one = sparse.gridPoint(0)
+        let middle = one.y - sparse.thumbnailHeight / 2 - sparse.headerHeight + sparse.cardSize.height / 2
+        #expect(abs(middle - (sparse.contentMinY + sparse.contentHeight / 2)) <= 1)
+        // Everything fits one page.
+        sparse.tabCount = 4
+        #expect(sparse.stopCount(for: 4) == 1)
+        // The Duo's inner screen shows two columns either way: nothing there is sparse.
+        var inner = innerLandscape
+        inner.tabCount = 2
+        #expect(!inner.isSparse)
+        #expect(inner.gridPoint(0) == innerLandscape.gridPoint(0))
+        #expect(inner.cardSize == innerLandscape.cardSize)
+    }
+
+    /// A camera the system reports below the safe area's top (the Duo's outer screen) pushes the
+    /// cascade down under it; one inside the safe area, or any in the grid, changes nothing.
+    @Test func theCascadeStartsUnderACameraBelowTheSafeArea() {
+        var covered = outer
+        covered.occludedTop = outer.safeTop + 30
+        #expect(covered.contentMinY == outer.contentMinY + 30)
+        #expect(covered.focusPoint.y > outer.focusPoint.y)
+        #expect(covered.pageAspect == outer.pageAspect, "the card keeps the page's shape")
+        var inside = outer
+        inside.occludedTop = outer.safeTop - 10
+        #expect(inside.contentMinY == outer.contentMinY)
+        var grid = innerLandscape
+        grid.occludedTop = innerLandscape.safeTop + 30
+        #expect(grid.contentMinY == innerLandscape.contentMinY)
     }
 
     @Test func gridCardsTakeThePageShapeWithinBounds() {

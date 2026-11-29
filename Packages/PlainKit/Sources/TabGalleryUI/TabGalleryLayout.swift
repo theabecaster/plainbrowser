@@ -92,16 +92,24 @@ struct TabGalleryMetrics: Equatable {
     var centeredRow = 0
     /// The page's top that a floating bar covers; thumbnails leave it out (`pageAspect`).
     var pageTopInset: CGFloat = 0
+    /// The bottom edge of a sensor the system reports over the cards' top (the camera on the Duo's
+    /// outer screen, which sits below the safe area's top there): the cascade starts under it,
+    /// so the card right of the focus never runs under the camera. 0 with none, and in the grid.
+    var occludedTop: CGFloat = 0
+    /// How many tabs the list has: a wide grid with a few shows them larger and centered
+    /// (`isSparse`). 0 leaves the grid as it is.
+    var tabCount = 0
 
     /// Space around the cards and between grid cards.
     static let margin: CGFloat = 16
     static let spacing: CGFloat = 16
     /// A cascade card is this much of the space it has: the Arc measurement (0.66 of the screen).
     static let cascadeWidthFraction: CGFloat = 0.66
-    /// Grid cards take the page's shape (below a floating top bar, about 0.6 on the Duo's inner
-    /// screen in landscape), kept inside these bounds (height over width). Taller than
-    /// 1.1 and a portrait grid fits only one row.
-    static let gridAspect: ClosedRange<CGFloat> = 0.55...1.1
+    /// Grid cards take the page's shape, kept inside these bounds (height over width;
+    /// `FixedChoices.tabGalleryGridAspect`).
+    static let gridAspect = CGFloat(FixedChoices.tabGalleryGridAspect.min)...CGFloat(FixedChoices.tabGalleryGridAspect.max)
+    /// The narrowest grid card (`FixedChoices.tabGalleryMinGridCardWidth`).
+    static let minGridCardWidth = CGFloat(FixedChoices.tabGalleryMinGridCardWidth)
     /// The site icon over each card.
     static let faviconSize: CGFloat = 20
     /// The gap between the title row and its card.
@@ -123,7 +131,7 @@ struct TabGalleryMetrics: Equatable {
     /// The area cards may use: inside the safe area, above the floating bar.
     var contentMinX: CGFloat { safeLeft }
     var contentWidth: CGFloat { max(1, width - safeLeft - safeRight) }
-    var contentMinY: CGFloat { safeTop + topChrome + Self.margin }
+    var contentMinY: CGFloat { max(safeTop, style == .cascade ? occludedTop : 0) + topChrome + Self.margin }
     var contentHeight: CGFloat { max(1, height - safeBottom - bottomChrome - Self.margin - contentMinY) }
 
     /// The row above a card with its icon and title.
@@ -159,8 +167,18 @@ struct TabGalleryMetrics: Equatable {
             let byHeight = (contentHeight - headerHeight) / thumbnailAspect
             return max(1, min(byWidth, byHeight).rounded(.down))
         case .grid:
-            return min(gridCardWidth(columns: columns), gridWidthForTwoRows)
+            let width = min(gridCardWidth(columns: columns), gridWidthForTwoRows)
+            return isSparse ? min(width, CGFloat(FixedChoices.tabGallerySparseCardWidth)) : width
         }
+    }
+
+    /// A wide grid (four columns) with only a few tabs: they show as the narrow grid would,
+    /// larger and centered, instead of small in the top left corner of a large screen
+    /// (`FixedChoices.tabGallerySparseCount`). Never on a width that shows the narrow grid anyway.
+    var isSparse: Bool {
+        guard style == .grid, (1...FixedChoices.tabGallerySparseCount).contains(tabCount) else { return false }
+        let wide = TabGalleryLayout.columnCount(forWidth: contentWidth)
+        return wide > FixedChoices.tabGalleryColumns.narrow && gridCardWidth(columns: wide) >= Self.minGridCardWidth
     }
 
     /// The widest grid card that still leaves room for two rows above the bar, so a page of the
@@ -199,10 +217,10 @@ struct TabGalleryMetrics: Equatable {
         let wide = TabGalleryLayout.columnCount(forWidth: contentWidth)
         // Fewer, wider cards when the wide count would leave titles unreadable (the Duo's inner
         // screen in portrait). Still even.
-        if wide > FixedChoices.tabGalleryColumns.narrow, gridCardWidth(columns: wide) < TabGalleryChoices.minGridCardWidth {
+        if wide > FixedChoices.tabGalleryColumns.narrow, gridCardWidth(columns: wide) < Self.minGridCardWidth {
             return FixedChoices.tabGalleryColumns.narrow
         }
-        return wide
+        return isSparse ? FixedChoices.tabGalleryColumns.narrow : wide
     }
 
     private func gridCardWidth(columns: Int) -> CGFloat {
@@ -219,6 +237,12 @@ struct TabGalleryMetrics: Equatable {
     }
 
     var cardsPerPage: Int { columns * rows }
+
+    /// The rows a page centers top to bottom: every row of a full page, or only the rows a sparse
+    /// grid has.
+    var centeredRows: Int {
+        isSparse ? min(rows, (tabCount + columns - 1) / columns) : rows
+    }
 
     /// The inset that centers the columns in the safe area. With an even column count the middle
     /// gap sits on the center line, where the Duo folds.
@@ -249,7 +273,9 @@ struct TabGalleryMetrics: Equatable {
         let within = index % perPage
         let row = within / columns
         let column = within % columns
-        let block = CGFloat(rows) * rowHeight + CGFloat(rows - 1) * Self.spacing
+        // A sparse grid centers the rows it has, not the rows a full page would have.
+        let shownRows = centeredRows
+        let block = CGFloat(shownRows) * rowHeight + CGFloat(shownRows - 1) * Self.spacing
         let top = contentMinY + ((contentHeight - block) / 2).rounded()
         let x = CGFloat(page) * pageWidth + contentMinX + sideInset + CGFloat(column) * (cardWidth + Self.spacing) + cardWidth / 2
         let y = top + CGFloat(row) * (rowHeight + Self.spacing) + headerHeight + thumbnailHeight / 2
@@ -481,22 +507,6 @@ enum CardTitle {
     static func alpha(visibleFraction: CGFloat) -> CGFloat {
         ((visibleFraction - hidden) / (shown - hidden)).clamped(to: 0...1)
     }
-}
-
-/// Values the gallery decides on its own (AGENTS.md: decided values carry a reason). They belong
-/// in `FixedChoices` once the gallery is wired into the shell (docs/polish-backlog.md).
-enum TabGalleryChoices {
-    /// The "Reopen" toast stays this long after a close: long enough to read and reach, short
-    /// enough that it is gone before the next close.
-    static let reopenToastDuration: TimeInterval = 4
-    /// Decoded previews kept in memory. 100 phone-size previews at 3x are about 60 MB; the cache
-    /// evicts under pressure, and the rest decode again in about a frame each.
-    static let thumbnailCacheCost = 64 * 1024 * 1024
-    /// A grid card is never narrower than this: smaller, a page is hard to recognise and a title
-    /// shows only a word or two (UX audit, 2026-11-27: four 217 pt columns on the Duo's inner
-    /// screen read as a quarter of it each). The inner screen gets two columns either way: in
-    /// landscape two rows of about 334 pt cards, one each side of the fold.
-    static let minGridCardWidth: CGFloat = 300
 }
 
 extension Comparable {

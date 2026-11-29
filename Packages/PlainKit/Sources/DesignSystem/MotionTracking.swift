@@ -12,13 +12,6 @@ extension Motion {
     /// spring (docs/research/motion-audit.md).
     public static let tracking = Animation.interactiveSpring(duration: 0.06)
 
-    /// `throwClose` for a property animator that starts with a gesture's velocity (pt/s) over
-    /// `distance` points: a thrown card that leaves its cell and flies on as a snapshot.
-    public static func throwCloseTiming(distance: CGFloat, velocity: CGFloat) -> UISpringTimingParameters {
-        let relative = distance != 0 ? velocity / distance : 0
-        return UISpringTimingParameters(duration: 0.3, bounce: 0.15, initialVelocity: CGVector(dx: relative, dy: 0))
-    }
-
     /// A card swiped up and away. Started right after `tracking`, it keeps the finger's velocity;
     /// no bounce, since it ends off screen.
     public static let cardThrow = Animation.spring(duration: 0.3, bounce: 0)

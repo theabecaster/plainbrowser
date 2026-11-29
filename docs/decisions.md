@@ -4220,3 +4220,56 @@ covers a page a parent's limit blocks with the system's view, the default
 - **Open:** whether WebKit's controller records a private tab's usage is not checked. It has no
   public switch for that (`suppressUsageRecording` belongs to `STWebpageController`). Checking it,
   and the cover itself, needs a Screen Time limit on the Duo (polish-backlog, Device pass).
+
+## The switcher's backlog pass (2026-11-28)
+
+Eighteen items left by the stacking-order and timing lanes (docs/polish-backlog.md). The zoom's
+spring, its held cards and the tap's turn are untouched; A/B below.
+
+- **A zoom turned around hands the bars over at the turn.** `TabGalleryTransition.onReverse`
+  tells the shell when a tap on the moving page turns a run; the page's bar then leaves or
+  returns with the page (`galleryTransitionReversed`), where it used to wait for the landing and
+  then `Motion.galleryChromeArrive`'s 0.12 s. Each animated change of the bar has a generation,
+  so an older hide's end never hides a bar a newer change shows.
+- **The gallery bar's fade-in outlives a quick rest.** A run that comes to rest heading to the
+  switcher leaves the bar's delayed fade to finish (it is heading for the end value already);
+  stopping it there set it to full in one frame. A run cut short still stops everything.
+- **Page dots under the grid.** With more tabs than a page holds, a row of dots sits in the
+  margin between the cards and the bar (no room taken from the cards, nothing moves when a second
+  page appears). Marks, not a control; none in the cascade, whose cards peek from both sides.
+  **Rejected:** a narrow peek of the next page (it moves the middle gap off the Duo's fold).
+- **A sparse wide grid.** A width that fits four columns (a 13-inch iPad in landscape) with four
+  tabs or fewer shows them as two columns, centered, at most 390 pt wide
+  (`FixedChoices.tabGallerySparseCount`, `tabGallerySparseCardWidth`: one and a half thumbnails,
+  still pixel for pixel on a 2x screen). The fifth tab brings four columns back in one crossfade.
+  The Duo's inner screen shows two columns either way and is unchanged.
+- **The cascade starts under a camera.** A sensor region the system reports below the safe
+  area's top (`reservedRegions(kind: .occlusion)`) lowers the cascade's top; the card keeps the
+  page's shape. Regions inside the safe area change nothing, and the grid ignores it.
+- **A covered card's menu brings it to the middle.** The long press eases the stack to the
+  card's resting place on the cards' own spring (`CardMotion.shiftScroll`, 0.3 s, frame by
+  frame), done before the menu shows. **Rejected:** `setContentOffset(animated:)` (UIKit's
+  timing, and it does not run without a screen, so it could not be tested).
+- **A new tab's card watches its window's appearance** (the card's own traits are always dark).
+- **Each profile's archive.** The switcher's Archived Tabs presents the shown profile's archive
+  and shows when that archive holds something (`EngineTabs.hasArchivedTabs(in:)`, counted when
+  the list shows). It used to be offered on the window's profile's list only.
+- **Values.** The gallery's decided values are in `FixedChoices` (minimum grid card, grid aspect
+  bounds, preview cache; its Reopen toast uses `toastDuration`); the appearance crossfade and the
+  held page's overshoot are in `Motion`; `Motion.throwClose` and `throwCloseTiming` are gone.
+- **Signposts.** `gallery.reorder` now also marks "lift" and "cancel"; VoiceOver's page scroll
+  is a `gallery.scroll` interval ("voiceover").
+- **Already done, removed from the backlog:** the moving page leaves at the visual settle (the
+  settle watch ends the run there since the timing lane; a test now pins it). **Obsolete:** a new
+  tab's zoom into the start screen (an empty tab is never a card since state rules principle 7,
+  so no zoom ends on the start screen).
+- **Left to the device** (docs/polish-backlog.md, Device pass): the first step under load, the
+  vertical bar's system fade on a card's open, the covered card's menu and the camera on the Duo.
+- **A/B against dev** (simulator, Release, one host, A and B interleaved twice, medians of 5):
+  tap to first moved frame 33.0 / 33.0 ms (iPhone 17) and 33.2-33.3 / 33.3 ms (Duo outer) for
+  Tabs, 33.1 / 33.1-33.8 ms and 50.0-50.2 / 50.1-50.2 ms for a card; `gallery.show` 316.6-316.7
+  / 316.5-316.7 ms and 299.6-299.8 / 299.6-299.7 ms; `gallery.openTab` 305.3-305.4 / 303.7-304.0
+  ms and 299.1-299.3 / 298.4-298.7 ms. Nothing moved. `gallery.scroll100` work p95 1.6-1.8 ms.
+  Frames (6 and 12 tabs, both screens): no order swap, no pop, the bars never readable together.
+  On the Duo simulator the camera sits in the vertical bar's lane, which the cards' clip already
+  leaves out, so the cascade's top is unchanged there.

@@ -15,8 +15,10 @@ protocol GalleryHost: AnyObject {
     func galleryNewTab(private isPrivate: Bool, profile: ProfileID) -> TabID
     func galleryReopen(batch: UUID?) -> TabID?
     var galleryLastClosedBatch: UUID? { get }
-    func galleryShowArchive()
-    var galleryCanShowArchive: Bool { get }
+    /// Presents `profile`'s archive (the list the gallery shows).
+    func galleryShowArchive(of profile: ProfileID)
+    /// Whether `profile`'s archive holds anything and can be shown.
+    func galleryCanShowArchive(of profile: ProfileID) -> Bool
     var galleryCanOpenInOtherPane: Bool { get }
     /// The window is in private mode (`BrowserViewController.showsPrivateMode`).
     var showsPrivateMode: Bool { get }
@@ -61,9 +63,10 @@ final class GalleryTabs: TabGalleryDataSource {
     func openInOtherPane(_ id: UUID) {
         host?.galleryOpenInOtherPane(id)
     }
-    /// The archive screen shows the window's profile's archive, so it is offered on that list.
+    /// The archive of the list shown: each profile's is counted, and Archived Tabs presents the
+    /// shown one's. Private tabs are never archived.
     var canShowArchive: Bool {
-        !isShowingPrivateTabs && shownProfile == engineTabs.activeProfile && (host?.galleryCanShowArchive ?? false)
+        !isShowingPrivateTabs && (host?.galleryCanShowArchive(of: shownProfile) ?? false)
     }
 
     func thumbnail(for id: UUID) async -> UIImage? {
@@ -138,6 +141,8 @@ final class GalleryTabs: TabGalleryDataSource {
     func setShowingProfile(_ profile: ProfileID) {
         isShowingPrivateTabs = false
         shownProfile = profile
+        // Another profile's archive is counted when its list shows (the window's is kept current).
+        engineTabs.refreshArchiveState(of: profile)
     }
 
     var profileCount: Int { engineTabs.profiles.count }
@@ -159,7 +164,7 @@ final class GalleryTabs: TabGalleryDataSource {
     }
 
     func showArchive() {
-        host?.galleryShowArchive()
+        host?.galleryShowArchive(of: shownProfile)
     }
 
     func returnToPage() {

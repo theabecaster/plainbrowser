@@ -71,7 +71,7 @@ final class TabGalleryViewTests: XCTestCase {
         // The Duo's inner screen: two columns, one each side of the fold, never cards narrower
         // than `minGridCardWidth` (docs/decisions.md, "Duo inner: bigger cards"; was four).
         XCTAssertEqual(gallery.metrics.columns, 2)
-        XCTAssertGreaterThanOrEqual(gallery.metrics.cardWidth, TabGalleryChoices.minGridCardWidth)
+        XCTAssertGreaterThanOrEqual(gallery.metrics.cardWidth, TabGalleryMetrics.minGridCardWidth)
         let first = gallery.cards[data.tabs[0].id]!.center
         let second = gallery.cards[data.tabs[1].id]!.center
         XCTAssertEqual(first.y, second.y)
@@ -237,6 +237,236 @@ final class TabGalleryViewTests: XCTestCase {
         }
     }
 
+    // MARK: The first-frame watch (`gallery.showFirstFrame`, `gallery.openTabFirstFrame`)
+
+    private func makeTransition(
+        _ gallery: TabGalleryViewController, _ id: UUID, from start: TabGalleryTransition.End = .page, crossfades: Bool = false,
+        completion: @escaping (TabGalleryTransition.End) -> Void = { _ in }
+    ) -> TabGalleryTransition {
+        TabGalleryTransition(
+            tabID: id, gallery: gallery, container: gallery.view, snapshot: UIView(frame: gallery.view.bounds),
+            pageFrame: gallery.view.bounds, from: start, crossfades: crossfades, completion: completion
+        )
+    }
+
+    /// Waits (at most `seconds`) until `condition` holds, a frame at a time.
+    private func wait(_ seconds: Double = 2, until condition: () -> Bool) async throws {
+        let end = Date().addingTimeInterval(seconds)
+        while !condition(), Date() < end { try await Task.sleep(for: .milliseconds(8)) }
+    }
+
+    /// A tapped run: the watch sees the page's first move while the spring is still under way,
+    /// then its rest, where the run ends and the moving page is gone (not at the spring's tail).
+    func testTheWatchSeesTheFirstMoveThenTheRest() async throws {
+        let data = TabGalleryDemoData(count: 6, selectedIndex: 2)
+        let gallery = show(data)
+        let page = UIView(frame: gallery.view.bounds)
+        var ended: TabGalleryTransition.End?
+        var movedBeforeTheEnd: Bool?
+        var transition: TabGalleryTransition!
+        // The run's end reads the transition, which keeps that end: let go of it afterwards.
+        defer { transition = nil }
+        transition = TabGalleryTransition(
+            tabID: data.tabs[2].id, gallery: gallery, container: gallery.view, snapshot: page,
+            pageFrame: gallery.view.bounds, from: .page, crossfades: false
+        ) { end in
+            ended = end
+            movedBeforeTheEnd = transition.firstFrameMoved
+        }
+        XCTAssertNil(transition.firstFrameMoved, "nothing moved yet")
+        transition.run()
+        try await wait { ended != nil }
+        XCTAssertEqual(ended, .gallery)
+        XCTAssertEqual(movedBeforeTheEnd, true, "the first move was seen before the rest")
+        XCTAssertEqual(transition.firstFrameMoved, true)
+        XCTAssertNil(page.superview?.superview, "the moving page left at the rest")
+        XCTAssertTrue(gallery.scrollView.isScrollEnabled)
+    }
+
+    /// A finger-driven run: the first move is the finger's, with no spring running, and the run
+    /// does not end on its own.
+    func testTheWatchSeesAFingersFirstMove() async throws {
+        let data = TabGalleryDemoData(count: 6, selectedIndex: 2)
+        let gallery = show(data)
+        var ended: TabGalleryTransition.End?
+        let transition = makeTransition(gallery, data.tabs[2].id) { ended = $0 }
+        transition.track(translation: .zero)
+        try await Task.sleep(for: .milliseconds(60))
+        XCTAssertNil(transition.firstFrameMoved, "a finger down that has not moved is no first frame")
+        transition.track(translation: CGPoint(x: 0, y: -120))
+        try await wait { transition.firstFrameMoved != nil }
+        XCTAssertEqual(transition.firstFrameMoved, true)
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertNil(ended, "a held page is not a rest: only a spring's end is watched")
+        XCTAssertFalse(transition.isFinished)
+        transition.cancel()
+    }
+
+    /// A run dropped before the page moved ends the wait with "none", once.
+    func testCancelBeforeMovingEndsTheWaitWithNone() {
+        let data = TabGalleryDemoData(count: 6, selectedIndex: 2)
+        let gallery = show(data)
+        var ends = 0
+        let transition = makeTransition(gallery, data.tabs[2].id) { _ in ends += 1 }
+        transition.cancel()
+        XCTAssertEqual(transition.firstFrameMoved, false)
+        XCTAssertEqual(ends, 1)
+        transition.cancel()
+        XCTAssertEqual(ends, 1, "a finished run ends once")
+    }
+
+    /// Reduce Motion: nothing moves, so there is no first frame to wait for; the run still ends.
+    func testReduceMotionHasNoFirstFrame() async throws {
+        let data = TabGalleryDemoData(count: 6, selectedIndex: 2)
+        let gallery = show(data)
+        var ended: TabGalleryTransition.End?
+        let transition = makeTransition(gallery, data.tabs[2].id, crossfades: true) { ended = $0 }
+        XCTAssertEqual(transition.firstFrameMoved, false)
+        XCTAssertTrue(gallery.scrollView.isScrollEnabled, "no cards are held for a crossfade")
+        transition.run()
+        try await wait { ended != nil }
+        XCTAssertEqual(ended, .gallery)
+        XCTAssertEqual(transition.firstFrameMoved, false)
+    }
+
+    /// A card's zoom turned back to the switcher right away: the shell hears of the turn at once,
+    /// and the gallery bar's delayed fade-in, still under way when the page rests, runs on instead
+    /// of jumping to full on the run's last frame.
+    func testAQuickReversalLetsTheBarFinishItsFade() async throws {
+        let data = TabGalleryDemoData(count: 6, selectedIndex: 2)
+        let gallery = show(data)
+        let bar = gallery.transitionContent[1]
+        var ended: TabGalleryTransition.End?
+        var shownAtEnd: Float?
+        var endedAt = Date()
+        let transition = makeTransition(gallery, data.tabs[2].id, from: .gallery) { end in
+            ended = end
+            shownAtEnd = bar.layer.presentation()?.opacity
+            endedAt = Date()
+        }
+        var turned: (TabGalleryTransition.End, Bool)?
+        transition.onReverse = { turned = ($0, $1) }
+        transition.run()
+        try await Task.sleep(for: .milliseconds(25))
+        try XCTSkipIf(transition.isFinished, "the machine resumed too late to turn the run around")
+        transition.reverse()
+        XCTAssertEqual(turned?.0, .gallery)
+        XCTAssertEqual(turned?.1, true, "a tapped run hands the bars over apart in time")
+        try await wait { ended != nil }
+        XCTAssertEqual(ended, .gallery)
+        XCTAssertEqual(bar.alpha, 1, "the bar is heading for full")
+        // Only when the page rested while the bar was still well on its way, and this check runs
+        // right after (a loaded machine can land late, or resume late): the bar still fades, where
+        // stopping it at the rest set it to full at once.
+        if let shownAtEnd, shownAtEnd < 0.5 {
+            try await Task.sleep(for: .milliseconds(8))
+            let shown = bar.layer.presentation()?.opacity ?? 1
+            if Date().timeIntervalSince(endedAt) < 0.03 {
+                XCTAssertLessThan(shown, 0.999, "the fade ran on past the rest")
+            }
+        }
+        try await wait { (bar.layer.presentation()?.opacity ?? 1) > 0.99 }
+        XCTAssertEqual(bar.layer.presentation()?.opacity ?? 1, 1, accuracy: 0.02)
+    }
+
+    // MARK: Pages, menus, paper
+
+    /// The grid says how many pages it has and which one shows; the cascade and a single page
+    /// show no dots.
+    func testTheGridShowsItsPagesAsDots() throws {
+        let data = TabGalleryDemoData(count: 30)
+        let gallery = show(data, size: CGSize(width: 951, height: 669))
+        gallery.traitOverrides.horizontalSizeClass = .regular
+        gallery.view.setNeedsLayout()
+        gallery.view.layoutIfNeeded()
+        let dots = try XCTUnwrap(gallery.transitionContent.compactMap { $0 as? GalleryPageDots }.first)
+        let pages = gallery.metrics.stopCount(for: 30)
+        XCTAssertGreaterThan(pages, 1)
+        XCTAssertFalse(dots.isHidden)
+        XCTAssertEqual(dots.pageCount, min(pages, 12))
+        XCTAssertEqual(dots.currentPage, 0)
+        // Between the cards and the bar, centered, clear of both.
+        let bar = gallery.transitionContent[1].frame
+        XCTAssertEqual(dots.frame.midX, bar.midX, accuracy: 1)
+        XCTAssertLessThan(dots.frame.maxY, bar.minY)
+        XCTAssertGreaterThan(dots.frame.minY, gallery.metrics.contentMinY + gallery.metrics.contentHeight)
+        gallery.scrollView.contentOffset.x = gallery.metrics.pageWidth * 2
+        XCTAssertEqual(dots.currentPage, 2)
+
+        let few = show(TabGalleryDemoData(count: 3), size: CGSize(width: 951, height: 669))
+        few.traitOverrides.horizontalSizeClass = .regular
+        few.view.setNeedsLayout()
+        few.view.layoutIfNeeded()
+        XCTAssertTrue(try XCTUnwrap(few.transitionContent.compactMap { $0 as? GalleryPageDots }.first).isHidden, "one page: no dots")
+
+        let cascade = show(TabGalleryDemoData(count: 30))
+        XCTAssertTrue(try XCTUnwrap(cascade.transitionContent.compactMap { $0 as? GalleryPageDots }.first).isHidden, "the cascade has none")
+    }
+
+    /// A 13-inch screen with a few tabs: two larger columns in the middle; a fifth tab brings the
+    /// four columns back.
+    func testAFewTabsOnAWideScreenShowLargerInTheMiddle() {
+        let data = TabGalleryDemoData(count: 4)
+        let gallery = show(data, size: CGSize(width: 1366, height: 1024))
+        gallery.traitOverrides.horizontalSizeClass = .regular
+        gallery.view.setNeedsLayout()
+        gallery.view.layoutIfNeeded()
+        XCTAssertTrue(gallery.metrics.isSparse)
+        XCTAssertEqual(gallery.metrics.columns, 2)
+        let first = gallery.cards[data.tabs[0].id]!, second = gallery.cards[data.tabs[1].id]!
+        XCTAssertEqual(
+            (first.center.x + second.center.x) / 2, gallery.metrics.contentMinX + gallery.metrics.contentWidth / 2, accuracy: 1
+        )
+        XCTAssertEqual(first.bounds.width, gallery.metrics.cardWidth)
+        let sparseWidth = gallery.metrics.cardWidth
+        data.newTab()
+        gallery.reloadTabs(animated: false)
+        XCTAssertFalse(gallery.metrics.isSparse)
+        XCTAssertEqual(gallery.metrics.columns, 4)
+        XCTAssertLessThan(gallery.metrics.cardWidth, sparseWidth)
+        XCTAssertEqual(gallery.cards[data.tabs[0].id]!.bounds.width, gallery.metrics.cardWidth, "the cards took the new size")
+    }
+
+    /// A long press on a card partly under its neighbours brings it to rest in the middle as the
+    /// menu lifts; the focused card's menu moves nothing.
+    func testACoveredCardsMenuBringsItToTheMiddle() async throws {
+        let data = TabGalleryDemoData(count: 10, selectedIndex: 4)
+        let gallery = show(data)
+        let rest = gallery.metrics.restingOffset(for: 4)
+        XCTAssertEqual(gallery.scrollView.contentOffset.x, rest, accuracy: 0.5)
+        func menu(for index: Int) throws -> UIContextMenuConfiguration? {
+            let card = try XCTUnwrap(gallery.cards[data.tabs[index].id])
+            let interaction = try XCTUnwrap(card.body.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
+            return gallery.contextMenuInteraction(interaction, configurationForMenuAtLocation: .zero)
+        }
+        XCTAssertNotNil(try menu(for: 4))
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(gallery.scrollView.contentOffset.x, rest, accuracy: 0.5, "the focused card stays")
+        let covered = try XCTUnwrap(gallery.cards[data.tabs[3].id])
+        let shownAt = screenX(covered, in: gallery)
+        XCTAssertNotNil(try menu(for: 3))
+        let target = gallery.metrics.restingOffset(for: 3)
+        // The scroll position is the card's at once; the cards ease there from where they showed.
+        XCTAssertEqual(gallery.scrollView.contentOffset.x, target, accuracy: 0.5)
+        XCTAssertEqual(screenX(covered, in: gallery), shownAt, accuracy: 1, "nothing jumps on the press")
+        gallery.motion.settleForTesting()
+        XCTAssertEqual(screenX(covered, in: gallery), gallery.metrics.focusPoint.x, accuracy: 0.5, "the card rests in the middle")
+    }
+
+    /// A new tab's card draws paper in the window's appearance, and follows it when it changes
+    /// while the card is up (the card's own traits are always dark).
+    func testANewTabsPaperFollowsTheWindowsAppearance() async throws {
+        let data = BlankTabData()
+        window.overrideUserInterfaceStyle = .light
+        let gallery = show(data)
+        let card = try XCTUnwrap(gallery.cards[data.tabs[0].id])
+        XCTAssertEqual(card.thumbnailContainer.overrideUserInterfaceStyle, .light)
+        window.overrideUserInterfaceStyle = .dark
+        try await wait { card.thumbnailContainer.overrideUserInterfaceStyle == .dark }
+        XCTAssertEqual(card.thumbnailContainer.overrideUserInterfaceStyle, .dark)
+        window.overrideUserInterfaceStyle = .unspecified
+    }
+
     func testSwipeUpTracksTheFingerAndReleaseDecides() {
         let data = TabGalleryDemoData(count: 10, selectedIndex: 4)
         let gallery = show(data)
@@ -258,7 +488,7 @@ final class TabGalleryViewTests: XCTestCase {
         XCTAssertEqual(progress, 0.5, accuracy: 0.01)
         // The moving page's bottom edge follows the finger until the page's top would pass its own
         // top edge (the status bar); past it the page resists like a rubber band, at most 12 pt
-        // (`topOvershoot`). It moved sideways with the finger.
+        // (`Motion.galleryHeldTopOvershoot`). It moved sideways with the finger.
         let finger = gallery.view.bounds.height - 175
         let overshoot = max(0, wrapper.frame.height - finger)
         let resisted = TabGalleryTransition.rubberBand(overshoot, limit: 12)
@@ -525,6 +755,23 @@ final class TabGalleryViewTests: XCTestCase {
         XCTAssertNotNil(first)
         XCTAssertEqual(first.map { $0.size.height / $0.size.width } ?? 0, 0.72, accuracy: 0.01)
     }
+}
+
+/// One tab with no page yet (a new tab that is loading): its card shows paper and the mark.
+@MainActor
+private final class BlankTabData: TabGalleryDataSource {
+    var tabs = [TabGalleryItem(id: UUID(), title: "", url: nil)]
+    var selectedTabID: UUID? { tabs.first?.id }
+    var canReopenClosedTab: Bool { false }
+
+    func thumbnail(for id: UUID) async -> UIImage? { nil }
+    func favicon(for id: UUID) async -> UIImage? { nil }
+    func selectTab(_ id: UUID) {}
+    func closeTab(_ id: UUID) {}
+    func closeAllTabs() {}
+    func moveTab(_ id: UUID, to index: Int) {}
+    func newTab() -> UUID { UUID() }
+    func reopenClosedTab() -> UUID? { nil }
 }
 
 /// One tab whose icon is missing until `iconReady`.

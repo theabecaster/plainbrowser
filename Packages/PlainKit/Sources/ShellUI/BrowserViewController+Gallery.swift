@@ -25,6 +25,9 @@ final class TabsUIState {
     /// Bumped whenever a running transition is replaced or dropped, so its late completion is
     /// ignored instead of removing the gallery a newer transition uses.
     var galleryGeneration = 0
+    /// Bumped by each animated change of the page's bar for the gallery, so an older change's
+    /// end (hide the bar) never lands on a newer one (show it).
+    var galleryChromeGeneration = 0
     var galleryTabs: GalleryTabs?
     let swipe = TabSwipe()
     let toast = ShellToast()
@@ -152,6 +155,7 @@ extension BrowserViewController: GalleryHost {
         ) { [weak self] end in
             self?.galleryTransitionEnded(at: end, generation: generation)
         }
+        transition.onReverse = { [weak self] end, staggered in self?.galleryTransitionReversed(to: end, staggered: staggered) }
         // The chrome stays above the zooming page while it fades.
         view.bringSubviewToFront(chromeGlass)
         view.bringSubviewToFront(tabsUI.toast)
@@ -243,8 +247,11 @@ extension BrowserViewController: GalleryHost {
     ///   apart in time (`Motion.galleryChromeLeave` / `galleryChromeArrive`); false after a swipe,
     ///   whose finger already moved them apart, so the fade simply follows the zoom.
     func setChromeHiddenForGallery(_ hidden: Bool, animated: Bool, staggered: Bool = true) {
+        tabsUI.galleryChromeGeneration += 1
+        let current = tabsUI.galleryChromeGeneration
         let finish = { [weak self] in
-            guard let self else { return }
+            // A newer change took over (a zoom turned around): its own end decides.
+            guard let self, current == tabsUI.galleryChromeGeneration else { return }
             // Hidden, the chrome's glass and controls leave the accessibility tree too.
             chromeGlass.isHidden = hidden && isShowingGallery
         }
@@ -267,6 +274,16 @@ extension BrowserViewController: GalleryHost {
             self.duo.top.galleryFade = 1 - target
             self.updateTopBandAlpha()
         }
+    }
+
+    /// A zoom turned around mid-flight (a tap on the moving page): the page's bar turns with it,
+    /// from where it shows. Left to the run's end, a zoom turned back to the page landed without
+    /// its controls and the bar came in after `Motion.galleryChromeArrive`'s wait; one turned
+    /// back to the switcher kept the page's bar until the end and dropped it in one frame.
+    private func galleryTransitionReversed(to end: TabGalleryTransition.End, staggered: Bool) {
+        setChromeHiddenForGallery(end == .gallery, animated: true, staggered: staggered)
+        // The system's vertical bar (Duo) follows: the page's buttons come or go with the page.
+        applyToolbarItems()
     }
 
     private func galleryTransitionEnded(at end: TabGalleryTransition.End, generation: Int) {
@@ -346,6 +363,7 @@ extension BrowserViewController: GalleryHost {
         ) { [weak self] end in
             self?.galleryTransitionEnded(at: end, generation: generation)
         }
+        transition.onReverse = { [weak self] end, staggered in self?.galleryTransitionReversed(to: end, staggered: staggered) }
         view.bringSubviewToFront(chromeGlass)
         view.bringSubviewToFront(tabsUI.toast)
         tabsUI.galleryTransition = transition
@@ -433,7 +451,9 @@ extension BrowserViewController: GalleryHost {
 
     var galleryLastClosedBatch: UUID? { session.tabs.lastClosedBatchID }
 
-    var galleryCanShowArchive: Bool { sheets.isReady && session.tabs.hasArchivedTabs }
+    func galleryCanShowArchive(of profile: ProfileID) -> Bool {
+        sheets.isReady && session.tabs.hasArchivedTabs(in: profile)
+    }
 
     /// The empty space was tapped with no card of the tab on screen in the list (an empty tab, or
     /// the other list): back to that tab as it is.
@@ -460,8 +480,8 @@ extension BrowserViewController: GalleryHost {
         show(session.tabs.newTab(isPrivate: true))
     }
 
-    func galleryShowArchive() {
-        showArchive()
+    func galleryShowArchive(of profile: ProfileID) {
+        showArchive(of: profile)
     }
 
     /// The gallery's list is empty after a close (state rules §6), first match: the tab on screen

@@ -4405,3 +4405,95 @@ Site chat (`docs/research/site-chat.md`) needs a server. Phase 1 builds its read
   newer one, and an interrupted moderation is repeated from its D1 row. A block names one exact
   site (the contract has no path-based sites), so it reaches exactly one room.
 - **Cost:** two tiny tables per room; two indexed lookups per admission.
+||||||| 5e008f84
+
+## Site chat keys: the Public Suffix List, built in (2026-11-29)
+
+Site chat keys a thread by site and page (docs/research/site-chat.md, section 6). A site is a
+registrable domain, which needs the Public Suffix List: without it `alice.github.io` and
+`bob.github.io` are one site.
+
+- **Chosen:** Mozilla's Public Suffix List, both sections (ICANN and private), version
+  2026-11-28, 10,509 rules. Licence MPL-2.0: file-level copyleft, compatible with the AGPL
+  (MPL-2.0 section 3.3; the list is not marked "Incompatible With Secondary Licenses"). The
+  generated file keeps the MPL notice, the list's version and commit, and the source URL.
+  `ChatKey` (BrowserCore) builds the keys and decides eligibility; `PublicSuffixList` does the
+  lookups by the list's algorithm (exceptions first, then the longest rule, wildcards, the
+  implicit `*`), checked against the list's official test cases.
+- **Shipped as a generated Swift string literal, not a package resource:**
+  `BrowserCore/PublicSuffixRules.swift`, one rule per line, lowercased, Unicode labels in
+  punycode (the form URL hosts take). A literal sits in the binary's read-only data and costs
+  nothing until read; no `Bundle.module`, no file I/O, no `Package.swift` change.
+- **Why not the alternatives:** a resource in BrowserCore would give it a resource bundle, which
+  the widget extension then carries too (it links BrowserCore through PlainShared), and adds a
+  file read and decode; a Swift array or set literal of 10k strings is slow to compile; a dependency (swift-psl, already a build-time tool for the block lists) adds a
+  package to the app for one lookup; host-only keys (`NavigationRules.siteKey`) merge every
+  GitHub Pages, Blogspot or Vercel site into one.
+- **Refresh:** `tools/psl/generate.sh` downloads the current list into a temporary folder,
+  rewrites the file and prints its rule count and SHA-256, which
+  `PublicSuffixListTests.bundledListIsThePinnedOne` pins; then `swift test --filter
+  "PublicSuffix|ChatKey"` from `Packages/PlainKit`.
+  Before a release when the list has moved on; an old list only misses suffixes registered since.
+- **The site is the registrable domain, never a path (review 2, 2026-11-29).** `github.com` is one
+  site and a repository is a page of it. A short table adds hosted platforms the list does not
+  split (Substack, Medium, WordPress.com, Tumblr) and Hacker News. The site key is sent when chat
+  opens, before any confirmation, so no chat at all when the host's suffix matches no listed rule
+  (the implicit `*` would make `payroll.corp` a site), when the host is a tunnel, workspace or
+  preview host (`chatTunnelHostSuffixes`, Vercel's `-git-` and Netlify's `--` preview names), or
+  when a label of the site key that the host chose reads as a token: the registrable label, and
+  the label a wildcard rule swallowed into the suffix (`*.run.app`); a host that is only a
+  wildcard's expansion (`abc.run.app`) gets none either (review 3). Those labels are judged more
+  strictly than paths: from 8 characters, hex with a digit or a letter-and-digit part that no
+  word vouches for is a token (`a3f9c0e1.github.io`), while `my-blog-2024` and `rust-lang` are
+  names; punycode labels are not judged. A token label above the site makes the page site only.
+- **The rules are a filter for the obvious, not permission to publish.** Permission is the
+  user's: before a page thread starts, the sheet shows the exact address that becomes public. So
+  the rules close deterministic bypasses and keep ordinary pages:
+  - The original address is checked before any rewrite (length first, before Foundation takes it
+    apart; then scheme, credentials, port, host), then a separate decoded view of the path,
+    matrix parameters, query, hash route and a parameter fragment, and the rewritten
+    destination again.
+  - Account, sign-in, admin and personal routes (`/feed`, `/history`, `/orders`) and share,
+    invitation and download routes (`/s`, `/share`, `/invite`) count only as the first path
+    segment (after a locale such as `/en-US/`), as a whole or as a word of a compound segment of
+    any length. Deeper down they are subjects: `/wiki/Password` and `/topics/auth/` keep their
+    pages. Known share-link hosts (Docs, Drive, Dropbox, OneDrive, iCloud, Notion, Figma files,
+    meetings, Discord and WhatsApp invites) are always site only.
+  - Search results: `search` and `results` segments and the search parameters, `s` and `k`
+    included, except where a site uses them otherwise (X's `s`).
+  - Opaque tokens: each run of a token's characters at least 16 long is judged, so punctuation
+    cannot hide one. UUIDs (also before a file extension), hex of 16 or more and runs mixing
+    letters and digits are tokens; one- to three-letter chunks never vouch for a mixed part
+    (`a3f9-bec-d2c8-efa`, `Qm-Zp-Rt-…`), and count as words only with a vowel; letters are judged
+    by word-likeness (camel-case humps against per-character case flips, vowels, consonant
+    pairs), so `encodeURIComponent` and `Internationalization_and_localization` pass and
+    `QmZpRtWxYbNcVjKhLfDsGaHu` does not. Numbers stay public ids. Every threshold is in
+    `FixedChoices` with its reason.
+  - Accepted residual risk: a secret made of ordinary words or shorter than 16 characters passes.
+  - Known false positives: a slug followed by a 32-digit hex id or a UUID (AP News, Spiegel) is
+    the shape of Notion and Outline share pages, so it stays site only.
+- **Identity parameters are kept, sorted:** a common list (`id`, `p`, `t`, `v`, `title`,
+  `article`, `story`, `item`, `post`, `thread`, `topic`, `tid`, `pid`, `page_id`) or a site's own
+  list, per route where it matters: YouTube's watch page is its `v` (`list`, `index`, `t`, `si`,
+  `pp` are context there), its playlist page its `list`, whose public ids (`PL`, `OL`, `UU`) are
+  allowed and whose personal ones (`LL`, `WL`) are not. In the query and in a hash route's query. A script page (`viewtopic.php`, `index.*`) with other parameters is site
+  only: its identity cannot be told. YouTube's embed, Shorts and live addresses map to the watch
+  page; a Reddit post with or without its slug is one page, a comment keeps its id; an Amazon
+  product is its ASIN (`/dp/<ASIN>` from any slug or `/gp/product/` form); a Stack Exchange
+  question is its number without the slug, and an answer its own `/a/<id>`. A site's own
+  `/amp` ending is no longer stripped (`/topics/amp` is a page); AMP caches, the `amp.` host and
+  `?amp=1` still map back, and `rel=canonical` covers the rest.
+- **A page on a subdomain keeps its host** in its page key, as a network-path reference
+  (`//docs.example.com/intro`), so the same path on two subdomains of one site is two pages. A
+  real path that starts with `//` is site only, so the form never collides. Same-site labels
+  (`www.`, `m.`, `mobile.`, `amp.`) are stripped only above the registrable domain or hosted
+  tenant: `m.github.io` stays its own site.
+- **Perf cost:** about 150 KB in the binary. Nothing at launch or on page load. The main thread
+  only asks `ChatKey.quickRefusal` (the caller's facts and the scheme, about 30 ns). The full
+  answer (`eligibility`, `keys`) is `@concurrent`, reads the address once, builds the list on
+  first use and makes both hashes there; `urlHash` is internal, so nothing hashes an arbitrary
+  string on another thread (fixtures take hashes from `keys(for:)`). Measured on an M-series Mac, release build: the list in
+  about 3 ms with 550 KB of heap kept (about 1.4 MB of footprint growth), under 1 µs a lookup;
+  an ordinary address in 17 to 37 µs, a 2 KB query in 0.42 ms, an 8 KB one (the cap) in 1.8 ms,
+  an overlong address in 6 µs, a huge authority refused in 0.5 µs. `ChatKeyBenchmarks` prints each case in debug and holds it under its own
+  ceiling; the device numbers come from the perf gate once chat is in the shell.

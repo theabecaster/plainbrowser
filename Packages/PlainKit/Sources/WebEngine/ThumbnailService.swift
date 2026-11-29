@@ -61,14 +61,15 @@ public final class ThumbnailService {
         } completion: { [weak self, weak tab, weak webView] (image: UIImage?) in
             signposter.endInterval(Signposts.tabSnapshot, interval)
             let snapshotTime = ContinuousClock.now - started
-            guard let self, let image, self.generations[id] == generation else { return }
+            guard let self, self.generations[id] == generation else { return }
             // A Screen Time limit that began meanwhile covers the page: the picture would show it,
-            // and so would the card's last one.
+            // and so would the card's last one (also when the snapshot failed).
             if webView?.isBlockedByScreenTime == true {
                 self.remove(id)
                 tab?.thumbnailRevision += 1
                 return
             }
+            guard let image else { return }
             self.cache.setObject(image, forKey: id as NSUUID, cost: Self.cost(of: image))
             tab?.thumbnailRevision += 1
             // A private tab's page never reaches the disk; its thumbnail lives in memory only.

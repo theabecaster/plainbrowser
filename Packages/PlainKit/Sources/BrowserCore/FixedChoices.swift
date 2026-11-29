@@ -1224,17 +1224,23 @@ public enum FixedChoices {
 
     // MARK: Chat (docs/research/site-chat.md, section 6; docs/research/site-chat-api.md, "Keys")
     //
-    // These rules decide which addresses become public. When in doubt they give the site's thread
-    // only: a false "site only" costs a page thread, a published secret link cannot be taken back.
+    // These rules are a filter for the obvious, not permission to publish: before a page thread
+    // starts, the sheet shows the exact address that becomes public, and the user decides. They
+    // lean to "site thread only", but not so far that articles and documentation lose their
+    // threads. The site key is sent as soon as chat opens, so anything that could make it
+    // private means no chat at all.
 
     /// A page key longer than this (UTF-8 bytes) gets no page thread, only the site's: the
     /// server's limit, and a key that long is a generated address, not a page people share.
     public static let chatMaxPathKeyBytes = 2_048
     /// An address longer than this (UTF-8 bytes) is not read past its host: site thread only. Four
     /// page keys' worth is past every address people share, and it bounds the work a hostile
-    /// address can cost: about 1.6 ms off the main thread at the cap (928 parameters, M-series
-    /// Mac, release), 2 µs past it.
+    /// address can cost (about 1.6 ms off the main thread at the cap, M-series Mac, release).
     public static let chatMaxAddressBytes = 8_192
+    /// Past `chatMaxAddressBytes`, the host is read only when the address's authority (between
+    /// `//` and the path) is at most this long; otherwise no chat. A real host is at most 253
+    /// bytes; the rest is room for a port. Longer means a hostile address.
+    public static let chatMaxAuthorityBytes = 300
     /// Leading labels above a site's own host that serve the same pages: the mobile and AMP
     /// copies of an article share its thread. Only labels above the registrable domain or the
     /// hosted tenant are stripped, so `m.github.io` and `mobile.wordpress.com` stay sites of their own.
@@ -1247,53 +1253,31 @@ public enum FixedChoices {
     ]
     /// Hosts the Public Suffix List does not split where each subdomain is its own site
     /// (`alice.substack.com`), plus Hacker News, which is a community of its own and not Y
-    /// Combinator's site. `www.` directly above one of them is the platform itself.
+    /// Combinator's site.
     public static let chatSubdomainSites: Set<String> = [
         "substack.com", "medium.com", "wordpress.com", "tumblr.com", "news.ycombinator.com",
     ]
-    /// Platforms where the site is a path: a repository, a channel, a subreddit, a writer. The
-    /// pattern is the path's leading segments: `*` any name, `@*` a name starting with `@`, other
-    /// text that literal segment. A page further down (`/issues/5`) is a page of that site. Names
-    /// are case-insensitive on all four, so they are lowercased. A name only becomes part of a
-    /// site key when it passes every safety rule below and is not one of the platform's reserved
-    /// first segments; otherwise the site is the domain alone.
-    public static let chatPathSites: [String: [String]] = [
-        "github.com": ["*", "*"], "youtube.com": ["@*"], "reddit.com": ["r", "*"], "medium.com": ["@*"],
-    ]
-    /// First path segments of a path-based platform that are the platform's own pages, not an
-    /// owner: GitHub's sections and its sign-in and account routes.
-    public static let chatPathSiteReserved: [String: Set<String>] = [
-        "github.com": [
-            "about", "account", "apps", "codespaces", "collections", "contact", "copilot", "customer-stories",
-            "dashboard", "enterprise", "explore", "features", "join", "login", "logout", "marketplace", "new",
-            "notifications", "organizations", "orgs", "password_reset", "pricing", "pulls", "issues", "search",
-            "security", "session", "sessions", "settings", "signup", "sponsors", "topics", "trending", "users",
-        ],
-    ]
-    /// The query parameters that name the page itself on sites that identify pages by query, per
-    /// host and its subdomains. Every other parameter is dropped from the page key, which drops
-    /// tracking, sorting and session parameters with it. Small on purpose: an entry only where
-    /// the path alone is the same for every page (YouTube's `/watch`, Hacker News' `/item`,
-    /// Google Play's `/store/apps/details`).
-    public static let chatIdentityParameters: [String: [String]] = [
-        "youtube.com": ["v"], "news.ycombinator.com": ["id"], "play.google.com": ["id"],
-    ]
-    /// Short-link hosts whose first path segment is a page id, and the address it stands for:
-    /// one thread for a video however it was shared.
-    public static let chatShortLinks: [String: String] = ["youtu.be": "https://www.youtube.com/watch?v="]
-    /// AMP caches that serve a copy of another site's article under a path prefix, by host (a key
-    /// starting with `.` matches every host ending with it). After the prefix, `s/` means https.
-    /// The article's own thread is the right one; the cache is only how it was reached.
-    public static let chatAMPCaches: [String: String] = [
-        "google.com": "/amp/", "www.google.com": "/amp/", ".cdn.ampproject.org": "/c/",
-    ]
-    /// Path endings of a site's own AMP copy of an article (`/story/amp`), dropped from the page
-    /// key. Never applied inside a path-based site's names, where `amp` can be a repository.
-    public static let chatAMPPathSuffixes = ["/amp"]
+    /// Labels directly above a hosted platform that are the platform's own host, not a tenant:
+    /// `www.substack.com` is Substack. `m.` and `mobile.` there can be someone's blog.
+    public static let chatPlatformOwnLabels: Set<String> = ["www"]
     /// Host endings that never name a public website: the machine itself, the local network,
     /// private DNS zones, the tailnet and the names reserved for testing (RFC 6761, RFC 8375).
     /// A thread there would publish the name of someone's own machine.
     public static let chatLocalHostSuffixes = ["localhost", "local", "lan", "internal", "home.arpa", "ts.net", "test", "invalid"]
+    /// Hosts that tunnel to someone's own machine or serve a development workspace or preview
+    /// under a machine-made name: the name itself is the way in, and sending it as a site key
+    /// would publish it. No chat at all there.
+    public static let chatTunnelHostSuffixes: Set<String> = [
+        // Tunnels to a local server.
+        "ngrok.io", "ngrok.app", "ngrok.dev", "ngrok-free.app", "ngrok-free.dev", "trycloudflare.com", "loca.lt",
+        "localtunnel.me", "serveo.net", "localhost.run", "lhr.life", "devtunnels.ms",
+        // Cloud workspaces and sandbox previews with generated names.
+        "github.dev", "app.github.dev", "gitpod.io", "csb.app", "webcontainer.io", "replit.dev",
+    ]
+    /// Hosting platforms that serve production sites and generated previews under one suffix,
+    /// with the text that marks a preview's tenant label: Vercel's `<app>-git-<branch>-<team>`
+    /// and Netlify's `deploy-preview-<n>--<site>` name a branch or change, so no chat there.
+    public static let chatPreviewTenantMarkers: [String: [String]] = ["vercel.app": ["-git-"], "netlify.app": ["--"]]
     /// Hosts (with their subdomains) and path prefixes whose pages are capability links: whoever
     /// has the address can open the document, file or meeting. Always the site's thread only,
     /// however ordinary the address looks. Small: the share links people most often paste.
@@ -1315,35 +1299,50 @@ public enum FixedChoices {
         "teams.microsoft.com": ["/"], "teams.live.com": ["/"],
         // Box and WeTransfer downloads.
         "box.com": ["/s/"], "wetransfer.com": ["/downloads/"], "we.tl": ["/"],
+        // Chat invitations: the link lets anyone join the server or group.
+        "discord.gg": ["/"], "chat.whatsapp.com": ["/"],
     ]
-    /// Path segments (lowercased, extension dropped, also when written as one word like
-    /// `signIn`) of pages that belong to one person: signing in, accounts, mail, carts, payment
-    /// and admin. Their address can carry a secret and their content is nobody else's.
-    public static let chatPrivatePathSegments: Set<String> = [
-        "login", "logon", "signin", "signup", "register", "logout", "signout", "account", "accounts",
-        "myaccount", "settings", "preferences", "inbox", "messages", "message", "mail", "checkout", "cart",
-        "basket", "billing", "payment", "payments", "orders", "admin", "administrator", "wpadmin", "wplogin",
-        "dashboard", "auth", "oauth", "oauth2", "sso", "password", "passwordreset", "resetpassword",
-        "forgotpassword", "reset", "verify", "unsubscribe", "invite", "invitation", "2fa", "mfa", "twofactor",
-        "magiclink", "callback",
+    /// First path segments (lowercased, letters and digits only, after an optional locale such as
+    /// `/en-US/`) of pages that belong to one person: signing in, accounts, mail, carts, payment,
+    /// admin, and personal lists such as a feed or history. Only the first segment: deeper down
+    /// these words are subjects (`/wiki/Password`, `/topics/auth/`), not routes.
+    public static let chatPrivateFirstSegments: Set<String> = [
+        "login", "logon", "signin", "signup", "register", "logout", "signout", "account", "accounts", "my",
+        "myaccount", "me", "settings", "preferences", "inbox", "messages", "message", "mail",
+        "checkout", "cart", "basket", "billing", "payment", "payments", "orders", "order", "admin",
+        "administrator", "wpadmin", "wplogin", "dashboard", "auth", "oauth", "oauth2", "sso", "password",
+        "passwordreset", "resetpassword", "forgotpassword", "reset", "2fa", "mfa", "twofactor", "callback",
+        "feed", "history", "library", "notifications", "wishlist", "subscriptions", "saved", "favorites",
+        "favourites", "bookmarks", "watchlist", "purchases", "wallet",
     ]
-    /// Words that make a short compound segment private too (`reset-password`, `account-settings`,
-    /// `sign-in`): a segment of at most `chatShortRouteWords` words with one of these in it. A
-    /// longer segment is an article's slug and keeps its page.
-    public static let chatPrivatePathWords: Set<String> = [
+    /// Words that make a compound first segment private too (`reset-your-account-password`,
+    /// `account-settings`, `signIn`), however many words it has. Words of three letters or more.
+    public static let chatPrivateFirstSegmentWords: Set<String> = [
         "login", "logon", "signin", "signup", "logout", "signout", "account", "accounts", "settings", "inbox",
         "checkout", "cart", "billing", "payment", "admin", "dashboard", "auth", "oauth", "sso", "password",
-        "reset", "verify", "unsubscribe", "invite", "2fa", "mfa",
+        "reset", "2fa", "mfa", "orders",
     ]
-    /// The most words a path segment can have and still read as a route (`forgot-password`)
-    /// rather than an article's slug (`how-to-reset-a-router-in-2026`).
-    public static let chatShortRouteWords = 3
+    /// First path segments of a share, invitation, download or confirmation route on any site:
+    /// whatever follows is usually the capability (`/s/<id>`, `/invite/<code>`). Site only, even
+    /// when what follows looks like words or a number. Matched whole, and as a word of three
+    /// letters or more in a compound segment (`share-link`).
+    public static let chatShareFirstSegments: Set<String> = [
+        "share", "shared", "sharing", "s", "invite", "invitation", "invites", "join", "download", "downloads",
+        "dl", "verify", "verification", "confirm", "confirmation", "unsubscribe", "magic", "magiclink",
+        "activate", "activation", "claim", "redeem",
+    ]
+    /// Sites where one of those first segments is a public section: Lobsters' stories live under `/s/`.
+    public static let chatShareFirstSegmentExemptions: [String: Set<String>] = ["lobste.rs": ["s"]]
     /// Search results get the site's thread only: a results page is what one person typed, not a
-    /// page others land on, and its address carries the query. Path segments that mean results.
+    /// page others land on, and its address carries the query. Path segments that mean results,
+    /// in any position.
     public static let chatSearchPathSegments: Set<String> = ["search", "results"]
-    /// The query parameters that carry a typed search. `s` (WordPress) is left out: X's share
-    /// links carry `?s=` on every post.
-    public static let chatSearchParameters: Set<String> = ["q", "query", "search", "searchquery"]
+    /// The query parameters that carry a typed search (compared lowercased, separators removed):
+    /// `k` is Amazon's, `s` WordPress's and Amazon's. A site where one of them means something
+    /// else lists it in `chatIgnoredParameters`.
+    public static let chatSearchParameters: Set<String> = [
+        "q", "query", "search", "searchquery", "k", "keyword", "keywords", "term", "s",
+    ]
     /// Query and matrix parameter names that mean the address holds a secret: a sign-in code, a
     /// signed link, a key, a password reset, an invitation. Matched against the whole name with
     /// separators removed (`access_token` as `accesstoken`, `APIKey` as `apikey`) and against
@@ -1357,29 +1356,108 @@ public enum FixedChoices {
     /// Endings of a parameter name written as one word that mean a secret (`csrftoken`,
     /// `clientsecret`, `userpassword`).
     public static let chatSecretParameterEndings = ["token", "secret", "signature", "password", "apikey", "sessionid", "jwt"]
-    /// Parameters that carry an ad click or campaign id: an opaque value there is tracking, not
-    /// access to anything, and the page key drops them anyway. Every other opaque value is
-    /// treated as a secret. `utm_` covers every campaign parameter.
+    /// Parameters that carry an ad click or campaign id, by name (lowercased) or prefix: tracking,
+    /// not access to anything, and never part of a page key. Every other opaque value is treated
+    /// as a secret.
     public static let chatTrackingParameters: Set<String> = [
         "fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "yclid", "twclid", "ttclid", "igshid", "si",
-        "mc_eid", "_ga", "_gl", "ref_src", "ref_url",
+        "mc_eid", "mc_cid", "_ga", "_gl", "ref_src", "ref_url", "ref",
     ]
-    /// A path segment or parameter value at least this long, made only of a token's characters
-    /// (letters, digits, `-`, `_`, `.`, `~`, `+`, `=`, `/`), is a secret unless it reads as a
-    /// slug: words, short numbers and at most one short id. Sixteen is past YouTube (11) and
-    /// Amazon (10) ids; a shorter capability gets through, which is the rules' known gap.
+    public static let chatTrackingParameterPrefixes = ["utm_"]
+    /// Parameter names that name the page on most sites that identify pages by query: ids of
+    /// posts, items, threads and topics (forums: phpBB's `t`, vBulletin's `p`, WordPress's `p`),
+    /// wiki titles (MediaWiki's `title`, `page_id`), video ids (`v`). They stay in the page key,
+    /// sorted, so `index.php?title=Earth` and `?title=Mars` are two pages. Short: every name here
+    /// is kept on every site without its own entry below.
+    public static let chatIdentityParameters: Set<String> = [
+        "id", "p", "t", "v", "title", "article", "story", "item", "post", "thread", "topic", "tid", "pid", "page_id",
+    ]
+    /// Sites whose page names are a different set of parameters: this list replaces
+    /// `chatIdentityParameters` there. YouTube's `t` is a start time, not a page; X has none.
+    public static let chatSiteIdentityParameters: [String: Set<String>] = [
+        "youtube.com": ["v"], "x.com": [], "news.ycombinator.com": ["id"], "play.google.com": ["id"],
+    ]
+    /// Parameters a site uses for something public that is not the page's identity: not kept, not
+    /// read as a search or a secret, not counted against a script-like page. YouTube's playlist,
+    /// position, start time and share ids; X's share-source `s` and tracking `t`.
+    public static let chatIgnoredParameters: [String: Set<String>] = [
+        "youtube.com": ["list", "index", "t", "si", "pp", "feature", "ab_channel", "start"],
+        "x.com": ["s", "t"],
+    ]
+    /// The last path segment of a script page whose identity is in its query (`viewtopic.php`,
+    /// `index.aspx`), and `index.*` of any kind. Such a page with parameters beyond identity and
+    /// tracking ones is site only: which of them name the page cannot be told.
+    public static let chatScriptExtensions: Set<String> = ["php", "aspx", "asp", "jsp", "cgi", "do", "pl", "cfm"]
+    /// Other addresses of one page, per site: `{name}` matches one path segment, and the first
+    /// pattern that matches the whole path gives the page's own address. YouTube's embed, Shorts
+    /// and live players show the watch page's video; a Reddit post with or without its title
+    /// slug is one post, and a comment keeps its own id.
+    public static let chatPageAliases: [String: [(pattern: String, page: String)]] = [
+        "youtube.com": [
+            ("/embed/{id}", "/watch?v={id}"), ("/shorts/{id}", "/watch?v={id}"), ("/live/{id}", "/watch?v={id}"),
+        ],
+        "reddit.com": [
+            ("/r/{sub}/comments/{id}/comment/{comment}", "/r/{sub}/comments/{id}/comment/{comment}"),
+            ("/r/{sub}/comments/{id}/{slug}/{comment}", "/r/{sub}/comments/{id}/comment/{comment}"),
+            ("/r/{sub}/comments/{id}/{slug}", "/r/{sub}/comments/{id}"),
+        ],
+    ]
+    /// Short-link hosts whose first path segment is a page id, and the address it stands for:
+    /// one thread for a video however it was shared.
+    public static let chatShortLinks: [String: String] = ["youtu.be": "https://www.youtube.com/watch?v="]
+    /// AMP caches that serve a copy of another site's article under a path prefix, by host (a key
+    /// starting with `.` matches every host ending with it). After the prefix, `s/` means https.
+    /// The article's own thread is the right one; the cache is only how it was reached. A site's
+    /// own `/amp` path endings are left alone: `/topics/amp` is a page, and `rel=canonical` maps
+    /// real AMP pages back.
+    public static let chatAMPCaches: [String: String] = [
+        "google.com": "/amp/", "www.google.com": "/amp/", ".cdn.ampproject.org": "/c/",
+    ]
+
+    // Opaque tokens. A path segment, host label or parameter value is judged on each run of a
+    // token's characters (letters, digits, `-`, `_`, `.`, `~`, `+`, `=`, `/`) in it, so a stray
+    // `!` does not hide a token. A run at least `chatSecretTokenLength` long is a token unless it
+    // reads as a slug: separated parts that are word-like letters, numbers, a few short mixed parts
+    // and at most one trailing id. UUIDs, hex and runs mixing letters and digits are tokens.
+    // Accepted residual risk: a secret made of real words (`correct-horse-battery-staple`) or
+    // shorter than the threshold passes, which the address shown before a page thread covers.
+
+    /// The shortest run judged as a possible token: past YouTube (11), Amazon (10) and BBC (12) ids.
     public static let chatSecretTokenLength = 16
-    /// The longest run of digits that still reads as a public id in a slug: post and status ids
-    /// (X's are 19 digits) are numbers, not keys.
+    /// The longest run of digits that still reads as a public id: post and status ids (X's are
+    /// 19 digits) are numbers, not keys.
     public static let chatSlugNumberMaxDigits = 20
-    /// The longest id (letters and digits mixed) a slug may end with after its words, as
+    /// Parts mixing letters and digits that a slug may hold when they are this short or shorter
+    /// (`v2`, `mp3`, `h264`, `128GB`, `1080p`), and how many: model numbers and versions, not a
+    /// token's groups.
+    public static let chatSlugShortMixedLength = 6
+    public static let chatSlugMaxShortMixed = 2
+    /// The longest id (letters and digits mixed) a slug may end with after two words or more, as
     /// Medium's `my-post-title-3f9a8b7c6d5e` does.
     public static let chatSlugTrailingIDLength = 12
-    /// A word in a slug has no run of more consonants than this (`y` counts as a vowel): English
-    /// stops at five (`strengths`), and random letters pass six within twenty letters about half
-    /// the time; mixed case and digits catch most of the rest.
+    /// The share of a slug's letters that must sit in word-like humps: an article title with an odd
+    /// word (`strengths`) passes, random letters do not.
+    public static let chatSlugWordShare = 0.6
+    /// A word's humps (`encode`, `URI`, `Component`) average at least this many letters; random
+    /// mixed case flips case every one or two (`QmZpRtWx`).
+    public static let chatWordMinHumpLength = 3.0
+    /// An all-capitals hump this short is an acronym (`URI`, `HTML`, `NASA`) and counts as a word.
+    public static let chatAcronymMaxLength = 5
+    /// Humps shorter than this count as words without the letter tests below.
+    public static let chatWordMinCheckedLength = 4
+    /// From this length a hump must also look like language over its whole length: enough vowels
+    /// and few consonant pairs (`chatWordLongMinVowelShare`, `chatWordLongMaxConsonantPairs`).
+    public static let chatWordLongLength = 8
+    /// A hump of four letters or more has at least this share of vowels (`y` counts): `rhythm` has 0.17.
+    public static let chatWordMinVowelShare = 0.15
+    /// A long hump has at least this share of vowels: `urlsessionconfiguration` has 0.43, random
+    /// letters about 0.23.
+    public static let chatWordLongMinVowelShare = 0.25
+    /// A long hump has at most this share of neighbouring consonant pairs: English about 0.3,
+    /// random letters about 0.6.
+    public static let chatWordLongMaxConsonantPairs = 0.5
+    /// A word has no run of more consonants than this: English stops at five (`strengths`).
     public static let chatWordMaxConsonantRun = 5
-    /// A word in a slug of four letters or more has at least this share of vowels: `strengths`
-    /// has 0.11; random letters average 0.23, so this only stops vowel-free runs.
-    public static let chatWordMinVowelShare = 0.1
+    /// A file extension dropped before a run is judged (`.html`, `.jpg`): at most this long.
+    public static let chatFileExtensionMaxLength = 5
 }

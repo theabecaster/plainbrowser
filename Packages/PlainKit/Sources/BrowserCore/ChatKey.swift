@@ -5,10 +5,13 @@ import Foundation
 // contract's "Keys" (docs/research/site-chat-api.md). Pure rules: the shell passes the page's
 // final URL and what it knows about the page; nothing here reads a web view or the network.
 //
-// These rules decide which addresses become public, so when in doubt a page gets the site's
-// thread only. They are heuristics and cannot prove an address safe: a short or word-like secret
-// can pass them. So before a page thread is started, the UI also shows the address that will
-// become public.
+// The rules are a filter for the obvious, not permission to publish. Permission is the user's:
+// before a page thread starts, the sheet shows the exact address that becomes public. A secret
+// made of ordinary words (`/s/correct-horse-battery-staple` aside, which the share route catches)
+// or shorter than `FixedChoices.chatSecretTokenLength` passes them; that is the accepted risk.
+// The site key is different: it is sent as soon as chat opens, before any confirmation, so
+// anything that could make it private (an unlisted suffix, a tunnel, a token for a tenant) means
+// no chat at all.
 
 /// Which threads a page can have. The UI shows no reason; the tests check each one.
 public enum ChatEligibility: Sendable, Equatable {
@@ -48,15 +51,24 @@ public enum ChatNoThreadReason: Sendable, Equatable {
     case singleLabel
     /// A port that is not the scheme's default: a development or self-hosted server.
     case port
+    /// No rule of the Public Suffix List names the host's suffix (`payroll.corp`): a private
+    /// DNS zone, not a public site.
+    case unlistedSuffix
+    /// A tunnel to someone's machine, or a generated workspace or preview host
+    /// (`FixedChoices.chatTunnelHostSuffixes`, `chatPreviewTenantMarkers`).
+    case tunnelHost
+    /// The label that would name the site reads as a token (`a3f9c0e1b2d4f6a8.github.io`).
+    case opaqueSite
 }
 
 /// Why a page gets the site's thread but none of its own.
 public enum ChatSiteOnlyReason: Sendable, Equatable {
     /// The site's front page: its thread is the site's.
     case siteHome
-    /// A document, file or meeting share link (`FixedChoices.chatShareLinkRoutes`).
+    /// A document, file or meeting share link (`FixedChoices.chatShareLinkRoutes`), or a share,
+    /// invitation or download route (`FixedChoices.chatShareFirstSegments`).
     case shareLink
-    /// Signing in, an account, mail, a cart, payment or admin (`FixedChoices.chatPrivatePathSegments`).
+    /// Signing in, an account, mail, a cart, payment, admin or a personal list (`FixedChoices.chatPrivateFirstSegments`).
     case privatePath
     /// Search results.
     case searchResults
@@ -64,6 +76,11 @@ public enum ChatSiteOnlyReason: Sendable, Equatable {
     case secretParameter
     /// A path segment that reads as an opaque token: a private share link.
     case secretSegment
+    /// A label of the host above the site reads as a token (`a3f9c0e1b2d4f6a8.example.com`).
+    case opaqueHost
+    /// A script page (`viewtopic.php`) with parameters beyond its identity ones: which of them
+    /// name the page cannot be told.
+    case unclearIdentity
     /// A path starting with `//`, which page keys use for a subdomain's host.
     case ambiguousPath
     /// The page has a password field.
@@ -90,20 +107,29 @@ public struct ChatPageFacts: Sendable, Equatable {
     }
 }
 
-/// A page's thread keys, as the server knows them.
+/// A page's thread keys, as the server knows them, with their hashes made once, off the main
+/// thread, when the keys were.
 public struct ChatKeys: Sendable, Equatable {
-    /// The site key: `nytimes.com`, `alice.github.io`, `github.com/owner/repo`.
+    /// The site key: the registrable domain or a hosted tenant (`nytimes.com`, `alice.github.io`,
+    /// `alice.substack.com`). Never a path.
     public let site: String
     /// The page key (`/2026/11/29/story`, `/watch?v=abc`, `//docs.example.com/intro`); nil when
     /// the page has no thread of its own, and then `eligibility` says why.
     public let pathKey: String?
     /// `.siteAndPage` with a page key, `.siteOnly` without.
     public let eligibility: ChatEligibility
-
     /// The site thread's hash (its page key is empty).
-    public var siteHash: String { ChatKey.urlHash(site: site, pathKey: "") }
+    public let siteHash: String
     /// The page thread's hash, looked up in the site answer's `pageHashes`.
-    public var pageHash: String? { pathKey.map { ChatKey.urlHash(site: site, pathKey: $0) } }
+    public let pageHash: String?
+
+    init(site: String, pathKey: String?, eligibility: ChatEligibility) {
+        self.site = site
+        self.pathKey = pathKey
+        self.eligibility = eligibility
+        siteHash = ChatKey.urlHash(site: site, pathKey: "")
+        pageHash = pathKey.map { ChatKey.urlHash(site: site, pathKey: $0) }
+    }
 }
 
 /// Site and page keys for chat, and which threads a page may have.
@@ -128,11 +154,11 @@ public enum ChatKey {
         }
     }
 
-    /// The page's keys, or nil when it may have no thread. `canonical` is the page's
-    /// `rel=canonical`; it names the page instead of the address only when it is on the same
-    /// site, may have a page thread itself, and is not the front page for a deeper page, and only
-    /// when the address itself may have a page thread. The first call builds the Public Suffix
-    /// List (a few milliseconds); like every call it runs off the main thread.
+    /// The page's keys and their hashes, or nil when it may have no thread. `canonical` is the
+    /// page's `rel=canonical`; it names the page instead of the address only when it is on the
+    /// same site, may have a page thread itself, and is not the front page for a deeper page,
+    /// and only when the address itself may have a page thread. The first call builds the Public
+    /// Suffix List (a few milliseconds); like every call it runs off the main thread.
     @concurrent
     public static func keys(for url: URL, canonical: URL? = nil, facts: ChatPageFacts = ChatPageFacts()) async -> ChatKeys? {
         if case .keys(let keys) = resolve(url, canonical: canonical, facts: facts) { return keys }
@@ -164,9 +190,11 @@ public enum ChatKey {
         case .refused(let reason): return .refused(reason)
         case .address(let read): address = read
         }
-        let site = address.site.key
-        if facts.hasPasswordField, address.siteOnly != .tooLong { return .keys(ChatKeys(site: site, pathKey: nil, eligibility: .siteOnly(.passwordField))) }
-        if let reason = address.siteOnly { return .keys(ChatKeys(site: site, pathKey: nil, eligibility: .siteOnly(reason))) }
+        let site = address.site
+        func siteOnly(_ reason: ChatSiteOnlyReason) -> Resolution { .keys(ChatKeys(site: site, pathKey: nil, eligibility: .siteOnly(reason))) }
+        if address.siteOnly == .tooLong { return siteOnly(.tooLong) }
+        if facts.hasPasswordField { return siteOnly(.passwordField) }
+        if let reason = address.siteOnly { return siteOnly(reason) }
 
         var page = address
         if let canonical, case .address(let named) = ChatAddress.read(canonical, suffixes: suffixes), named.siteOnly == nil,
@@ -174,10 +202,8 @@ public enum ChatKey {
             page = named
         }
         let pathKey = page.pathKey
-        if pathKey.isEmpty { return .keys(ChatKeys(site: site, pathKey: nil, eligibility: .siteOnly(.siteHome))) }
-        if pathKey.utf8.count > FixedChoices.chatMaxPathKeyBytes {
-            return .keys(ChatKeys(site: site, pathKey: nil, eligibility: .siteOnly(.tooLong)))
-        }
+        if pathKey.isEmpty { return siteOnly(.siteHome) }
+        if pathKey.utf8.count > FixedChoices.chatMaxPathKeyBytes { return siteOnly(.tooLong) }
         return .keys(ChatKeys(site: site, pathKey: pathKey, eligibility: .siteAndPage))
     }
 
@@ -189,28 +215,20 @@ public enum ChatKey {
     }
 }
 
-/// A web address read the way chat keys it. The original address is checked first (scheme,
-/// credentials, port, host, length, then every safety rule); an AMP cache or short link is then
-/// unwrapped and its destination checked the same way, keeping the stricter answer.
+/// A web address read the way chat keys it. The original address is checked first (length,
+/// scheme, credentials, port, host, then every safety rule); an AMP cache copy, a short link or
+/// another address of the same page is then rewritten and the destination checked the same way,
+/// keeping the stricter answer.
 struct ChatAddress: Sendable {
-    /// The site a page belongs to.
-    struct Site: Sendable, Equatable {
-        /// The site key.
-        let key: String
-        /// The host the key names (its part before any `/`).
-        let host: String
-    }
-
-    let site: Site
-    /// Lowercase ASCII, no trailing dot, same-site labels above the site's own host stripped,
-    /// aliases applied.
+    /// The site key.
+    let site: String
+    /// Lowercase ASCII, no trailing dot, same-site labels above the site stripped, aliases applied.
     let host: String
-    /// The path after the site's own segments, in one percent-encoding, trailing slashes and a
-    /// site's AMP ending dropped; "" for the front.
+    /// The path in one percent-encoding, trailing slashes dropped; "" for the front.
     let path: String
     /// The identity parameters kept, `name=value`, in name order.
     let parameters: [String]
-    /// The hash route's path (`/inbox`, `!/post/1`), normalised; nil without one.
+    /// The hash route's path (`/inbox`, `!/post/1`) and its identity parameters; nil without one.
     let route: String?
     /// Why the address may not have a page thread; nil when it may.
     let siteOnly: ChatSiteOnlyReason?
@@ -223,7 +241,7 @@ struct ChatAddress: Sendable {
     /// The page key: a subdomain's host as a network-path reference (`//docs.example.com`), then
     /// the path, the identity parameters and the route. "" is the site's front page.
     var pathKey: String {
-        let prefix = host == site.host ? "" : "//" + host
+        let prefix = host == site ? "" : "//" + host
         var body = path
         if body.isEmpty, !parameters.isEmpty || route != nil { body = "/" }
         if !parameters.isEmpty { body += "?" + parameters.joined(separator: "&") }
@@ -234,7 +252,12 @@ struct ChatAddress: Sendable {
     /// The front page of its host: no path, identity parameters or route, whatever the host.
     var isFrontOfHost: Bool { path.isEmpty && parameters.isEmpty && route == nil }
 
-    static func read(_ url: URL, suffixes: PublicSuffixList, unwrapping: Bool = true) -> Read {
+    static func read(_ url: URL, suffixes: PublicSuffixList, rewriting: Bool = true) -> Read {
+        // The length first, before Foundation takes the address apart.
+        let text = url.absoluteString
+        let overlong = text.utf8.count > FixedChoices.chatMaxAddressBytes
+        if overlong, !ChatHost.hasShortAuthority(text) { return .refused(.invalidHost) }
+
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return .refused(.notWeb) }
         guard url.user(percentEncoded: true) == nil, url.password(percentEncoded: true) == nil else { return .refused(.credentials) }
         if let port = url.port, port != (scheme == "http" ? 80 : 443) { return .refused(.port) }
@@ -243,17 +266,22 @@ struct ChatAddress: Sendable {
         case .refused(let reason): return .refused(reason)
         case .host(let valid): host = valid
         }
-        let hostSite = ChatHost.site(of: host, suffixes: suffixes)
+        let boundary: ChatHost.Boundary
+        switch ChatHost.site(of: host, suffixes: suffixes) {
+        case .refused(let reason): return .refused(reason)
+        case .site(let found): boundary = found
+        }
 
-        // Past the cap nothing but the host is read: the site's thread, keyed by the domain.
-        if url.absoluteString.utf8.count > FixedChoices.chatMaxAddressBytes {
-            return .address(ChatAddress(site: hostSite.site, host: hostSite.host, path: "", parameters: [], route: nil, siteOnly: .tooLong))
+        // Past the cap nothing but the host is read: the site's thread.
+        if overlong {
+            return .address(ChatAddress(site: boundary.site, host: boundary.host, path: "", parameters: [], route: nil, siteOnly: .tooLong))
         }
         let view = SafetyView(url)
-        let unsafe = view.siteOnlyReason(host: host)
+        let parameters = ChatParameters(host: boundary.host)
+        let unsafe = view.siteOnlyReason(host: host, parameters: parameters) ?? (boundary.hasOpaqueLabel ? .opaqueHost : nil)
 
-        if unwrapping, let destination = ChatRewrite.destination(of: url, host: host) {
-            switch read(destination, suffixes: suffixes, unwrapping: false) {
+        if rewriting, let destination = ChatRewrite.destination(of: url, host: host, keyedHost: boundary.host) {
+            switch read(destination, suffixes: suffixes, rewriting: false) {
             case .refused(let reason): return .refused(reason)
             case .address(let inner):
                 return .address(ChatAddress(
@@ -263,39 +291,55 @@ struct ChatAddress: Sendable {
             }
         }
 
-        let fullPath = PercentEncoding.normalized(url.path(percentEncoded: true)[...], literal: PercentEncoding.pathLiteral)
-        // A path-based platform's names, only when every name is safe to publish.
-        var site = hostSite.site
-        var path = fullPath
-        if hostSite.host == hostSite.site.host, let pattern = FixedChoices.chatPathSites[hostSite.host],
-           let names = ChatHost.pathSiteNames(fullPath, pattern: pattern, platform: hostSite.host) {
-            site = Site(key: ([hostSite.host] + names.names).joined(separator: "/"), host: hostSite.host)
-            path = names.rest
-        }
+        var path = PercentEncoding.normalized(url.path(percentEncoded: true)[...], literal: PercentEncoding.pathLiteral)
         while path.hasSuffix("/") { path.removeLast() }
-        if site.key == site.host, let suffix = FixedChoices.chatAMPPathSuffixes.first(where: path.hasSuffix) {
-            path.removeLast(suffix.count)
-            while path.hasSuffix("/") { path.removeLast() }
-        }
         let ambiguous: ChatSiteOnlyReason? = path.hasPrefix("//") ? .ambiguousPath : nil
-
-        let kept = FixedChoices.chatIdentityParameters.first { hostSite.host == $0.key || hostSite.host.hasSuffix("." + $0.key) }?.value ?? []
-        let parameters = view.keyQuery.enumerated()
-            .filter { kept.contains($0.element.name) }
-            .sorted { ($0.element.name, $0.offset) < ($1.element.name, $1.offset) }
-            .map { item in item.element.value.map { item.element.name + "=" + $0 } ?? item.element.name }
+        let kept = parameters.identity(of: view.keyQuery)
+        let unclear: ChatSiteOnlyReason? = view.isScriptPage && kept.hasOthers ? .unclearIdentity : nil
+        let route = view.keyRoute.map { route in
+            let routeKept = parameters.identity(of: view.keyRouteQuery).kept
+            return routeKept.isEmpty ? route : route + "?" + routeKept.joined(separator: "&")
+        }
         return .address(ChatAddress(
-            site: site, host: hostSite.host, path: path, parameters: parameters, route: view.keyRoute,
-            siteOnly: unsafe ?? ambiguous
+            site: boundary.site, host: boundary.host, path: path, parameters: kept.kept, route: route,
+            siteOnly: unsafe ?? ambiguous ?? unclear
         ))
     }
 }
 
-/// Host rules: validation, the site boundary, same-site labels and path-based platforms.
+/// Host rules: validation, the site boundary and same-site labels.
 enum ChatHost {
     enum Validated {
         case host(String)
         case refused(ChatNoThreadReason)
+    }
+
+    /// Where the site is in a host.
+    struct Boundary {
+        /// The site key: the registrable domain or hosted tenant.
+        let site: String
+        /// The host as keyed: same-site labels above the site stripped, aliases applied.
+        let host: String
+        /// A label above the site reads as a token.
+        let hasOpaqueLabel: Bool
+    }
+
+    enum Found {
+        case site(Boundary)
+        case refused(ChatNoThreadReason)
+    }
+
+    /// Whether the authority (after `//`, up to the path, query or fragment) is short enough to
+    /// read cheaply; scans at most `FixedChoices.chatMaxAuthorityBytes` bytes past the scheme.
+    static func hasShortAuthority(_ text: String) -> Bool {
+        var utf8 = text.utf8[...]
+        guard let colon = utf8.prefix(16).firstIndex(of: UInt8(ascii: ":")) else { return false }
+        utf8 = utf8[utf8.index(after: colon)...]
+        guard utf8.starts(with: "//".utf8) else { return false }
+        utf8 = utf8.dropFirst(2)
+        let window = utf8.prefix(FixedChoices.chatMaxAuthorityBytes + 1)
+        return window.contains { $0 == UInt8(ascii: "/") || $0 == UInt8(ascii: "?") || $0 == UInt8(ascii: "#") }
+            || window.count <= FixedChoices.chatMaxAuthorityBytes
     }
 
     /// The host lowercased, in punycode, without a trailing dot, or why chat cannot use it.
@@ -314,54 +358,60 @@ enum ChatHost {
         return .host(host)
     }
 
-    /// The host's site and the host as keyed. The boundary comes first: a hosted platform's
-    /// tenant (`alice.substack.com`) or the registrable domain, or the host itself when it is a
+    /// The site and the host as keyed. The boundary comes first: a hosted platform's tenant
+    /// (`alice.substack.com`) or the registrable domain, or the host itself when it is a listed
     /// public suffix. Only labels above that boundary can be same-site labels (`www.`, `m.`).
-    static func site(of host: String, suffixes: PublicSuffixList) -> (site: ChatAddress.Site, host: String) {
+    static func site(of host: String, suffixes: PublicSuffixList) -> Found {
+        if FixedChoices.chatTunnelHostSuffixes.contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
+            return .refused(.tunnelHost)
+        }
         var siteHost: String
         var above: [Substring]
+        var tenant: Substring?
         if let platform = FixedChoices.chatSubdomainSites.first(where: { host == $0 || host.hasSuffix("." + $0) }) {
             above = host == platform ? [] : host.dropLast(platform.count + 1).split(separator: ".")
-            if let tenant = above.last, !(tenant == "www" && above.count == 1) {
-                siteHost = tenant + "." + platform
+            if let label = above.last, !(above.count == 1 && FixedChoices.chatPlatformOwnLabels.contains(String(label))) {
+                siteHost = label + "." + platform
+                tenant = label
                 above.removeLast()
             } else {
                 siteHost = platform
                 above.removeAll()
             }
         } else {
-            siteHost = suffixes.registrableDomain(of: host).map(String.init) ?? host
+            guard let match = suffixes.match(host) else { return .refused(.invalidHost) }
+            guard match.isListed else { return .refused(.unlistedSuffix) }
+            if let domain = suffixes.registrableDomain(of: host) {
+                siteHost = String(domain)
+                tenant = domain.split(separator: ".").first
+            } else {
+                siteHost = host
+            }
             above = host == siteHost ? [] : host.dropLast(siteHost.count + 1).split(separator: ".")
         }
+        if let tenant, SafetyView.isOpaqueToken(String(tenant)) { return .refused(.opaqueSite) }
+        if let tenant, let markers = FixedChoices.chatPreviewTenantMarkers.first(where: { siteHost.hasSuffix("." + $0.key) })?.value,
+           markers.contains(where: tenant.contains) {
+            return .refused(.tunnelHost)
+        }
         while let first = above.first, FixedChoices.chatSameSiteHostLabels.contains(String(first)) { above.removeFirst() }
+        let hasOpaqueLabel = above.contains { SafetyView.isOpaqueToken(String($0)) }
         var keyed = (above.map(String.init) + [siteHost]).joined(separator: ".")
         if let alias = FixedChoices.chatHostAliases[keyed] {
             keyed = alias
             siteHost = alias
         }
-        return (ChatAddress.Site(key: siteHost, host: siteHost), keyed)
+        guard isSiteKey(siteHost) else { return .refused(.invalidHost) }
+        return .site(Boundary(site: siteHost, host: keyed, hasOpaqueLabel: hasOpaqueLabel))
     }
 
-    /// A path-based platform's names from the start of a normalised path, lowercased, and the
-    /// path after them; nil when the path does not start with safe names of the right shape.
-    static func pathSiteNames(_ path: String, pattern: [String], platform: String) -> (names: [String], rest: String)? {
-        let segments = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard segments.first == "", segments.count > pattern.count else { return nil }
-        var names: [String] = []
-        for (segment, rule) in zip(segments.dropFirst(), pattern) {
-            let name = segment.lowercased()
-            guard (1...100).contains(name.utf8.count), name.utf8.allSatisfy(isSiteNameByte),
-                  !SafetyView.isPrivateSegment(name), !SafetyView.isSearchSegment(name), !SafetyView.isOpaqueToken(name) else { return nil }
-            switch rule {
-            case "*": guard !name.hasPrefix("."), !name.hasPrefix("@") else { return nil }
-            case "@*": guard name.hasPrefix("@"), name.count > 1 else { return nil }
-            default: guard name == rule else { return nil }
-            }
-            names.append(name)
+    /// The contract's site check: 2 to 11 labels of 1 to 63 letters, digits and hyphens, at most
+    /// 253 bytes.
+    static func isSiteKey(_ site: String) -> Bool {
+        let labels = site.split(separator: ".", omittingEmptySubsequences: false)
+        return site.utf8.count <= 253 && (2...11).contains(labels.count) && labels.allSatisfy { label in
+            (1...63).contains(label.utf8.count) && label.utf8.allSatisfy { ASCII.isLower($0) || ASCII.isDigit($0) || $0 == UInt8(ascii: "-") }
         }
-        if let reserved = FixedChoices.chatPathSiteReserved[platform], reserved.contains(names[0]) { return nil }
-        let rest = segments.dropFirst(pattern.count + 1)
-        return (names, rest.isEmpty ? "" : "/" + rest.joined(separator: "/"))
     }
 
     /// A DNS name in ASCII: at most 253 bytes, labels of 1 to 63 letters, digits and hyphens.
@@ -378,17 +428,50 @@ enum ChatHost {
         guard let last = host.split(separator: ".").last else { return false }
         return last.utf8.allSatisfy(ASCII.isDigit) || (last.hasPrefix("0x") && last.dropFirst(2).allSatisfy(\.isHexDigit))
     }
+}
 
-    /// The contract's characters for a path-based site's names, lowercase.
-    private static func isSiteNameByte(_ byte: UInt8) -> Bool {
-        ASCII.isLower(byte) || ASCII.isDigit(byte) || "._~@-".utf8.contains(byte)
+/// Which query parameters name a page on a host: identity ones are kept, tracking and the host's
+/// ignored ones are dropped quietly, the rest are dropped and counted (`hasOthers`).
+struct ChatParameters {
+    let identity: Set<String>
+    let ignored: Set<String>
+
+    init(host: String) {
+        func entry<Value>(_ table: [String: Value]) -> Value? {
+            table.first { host == $0.key || host.hasSuffix("." + $0.key) }?.value
+        }
+        identity = entry(FixedChoices.chatSiteIdentityParameters) ?? FixedChoices.chatIdentityParameters
+        ignored = entry(FixedChoices.chatIgnoredParameters) ?? []
+    }
+
+    /// A parameter that is neither identity nor something else that is known: tracking, or ignored here.
+    func isQuiet(_ name: String) -> Bool {
+        let lowered = name.lowercased()
+        return ignored.contains(lowered) || FixedChoices.chatTrackingParameters.contains(lowered)
+            || FixedChoices.chatTrackingParameterPrefixes.contains(where: lowered.hasPrefix)
+    }
+
+    /// The identity parameters, `name=value`, sorted by name (then as written), and whether
+    /// others were there.
+    func identity(of query: [(name: String, value: String?)]) -> (kept: [String], hasOthers: Bool) {
+        var hasOthers = false
+        var kept: [(offset: Int, name: String, item: String)] = []
+        for (offset, parameter) in query.enumerated() {
+            let lowered = parameter.name.lowercased()
+            if identity.contains(lowered), !ignored.contains(lowered) {
+                kept.append((offset, parameter.name, parameter.value.map { parameter.name + "=" + $0 } ?? parameter.name))
+            } else if !isQuiet(parameter.name) {
+                hasOthers = true
+            }
+        }
+        return (kept.sorted { ($0.name, $0.offset) < ($1.name, $1.offset) }.map(\.item), hasOthers)
     }
 }
 
-/// Addresses that stand for another page: AMP cache copies and short links
-/// (`FixedChoices.chatAMPCaches`, `FixedChoices.chatShortLinks`).
+/// Addresses that stand for another page: AMP cache copies, short links and a site's other
+/// addresses of one page (`FixedChoices.chatAMPCaches`, `chatShortLinks`, `chatPageAliases`).
 enum ChatRewrite {
-    static func destination(of url: URL, host: String) -> URL? {
+    static func destination(of url: URL, host: String, keyedHost: String) -> URL? {
         let path = url.path(percentEncoded: true)
         if let template = FixedChoices.chatShortLinks[host] {
             let id = path.dropFirst()
@@ -398,11 +481,39 @@ enum ChatRewrite {
             return URL(string: template + id)
         }
         let cache = FixedChoices.chatAMPCaches.first { key, _ in key.hasPrefix(".") ? host.hasSuffix(key) : host == key }
-        guard let prefix = cache?.value, path.hasPrefix(prefix) else { return nil }
-        let target = path.dropFirst(prefix.count)
-        let rest = (url.query(percentEncoded: true).map { "?" + $0 } ?? "") + (url.fragment(percentEncoded: true).map { "#" + $0 } ?? "")
-        if target.hasPrefix("s/") { return URL(string: "https://" + target.dropFirst(2) + rest) }
-        return URL(string: "http://" + target + rest)
+        if let prefix = cache?.value, path.hasPrefix(prefix) {
+            let target = path.dropFirst(prefix.count)
+            let rest = (url.query(percentEncoded: true).map { "?" + $0 } ?? "") + (url.fragment(percentEncoded: true).map { "#" + $0 } ?? "")
+            if target.hasPrefix("s/") { return URL(string: "https://" + target.dropFirst(2) + rest) }
+            return URL(string: "http://" + target + rest)
+        }
+        if let aliases = FixedChoices.chatPageAliases.first(where: { keyedHost == $0.key || keyedHost.hasSuffix("." + $0.key) })?.value {
+            var trimmed = path[...]
+            while trimmed.hasSuffix("/") { trimmed.removeLast() }
+            let segments = trimmed.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
+            for alias in aliases {
+                guard let page = Self.page(segments, pattern: alias.pattern, page: alias.page) else { continue }
+                guard page != trimmed else { return nil }
+                return URL(string: "https://" + keyedHost + page)
+            }
+        }
+        return nil
+    }
+
+    /// `page` with the pattern's names filled in, when `segments` match the whole pattern.
+    private static func page(_ segments: ArraySlice<Substring>, pattern: String, page: String) -> String? {
+        let rules = pattern.split(separator: "/")
+        guard rules.count == segments.count else { return nil }
+        var page = page
+        for (rule, segment) in zip(rules, segments) {
+            if rule.hasPrefix("{") {
+                guard !segment.isEmpty else { return nil }
+                page = page.replacingOccurrences(of: rule, with: segment)
+            } else if rule != segment {
+                return nil
+            }
+        }
+        return page
     }
 }
 
@@ -412,35 +523,33 @@ enum ChatRewrite {
 /// (`#access_token=...`) read as parameters. Also the pieces the page key keeps from the query
 /// and the route, normalised.
 struct SafetyView {
-    /// Every path segment, of the path and of the hash route, decoded, without its matrix parameters.
-    private(set) var segments: [String] = []
-    /// The address's own path, decoded, lowercased, for the share-link routes.
-    private(set) var path = ""
+    /// The path's segments, decoded, without their matrix parameters.
+    private(set) var pathSegments: [String] = []
+    /// The hash route's segments, the same way.
+    private(set) var routeSegments: [String] = []
     /// Every parameter: query, matrix, the route's query and a parameter fragment; decoded.
     private(set) var parameters: [(name: String, value: String)] = []
-    /// The query as the page key reads it (each part normalised, not decoded).
+    /// The query and the route's query as the page key reads them (each part normalised).
     private(set) var keyQuery: [(name: String, value: String?)] = []
+    private(set) var keyRouteQuery: [(name: String, value: String?)] = []
     /// The hash route's path as the page key keeps it, or nil.
     private(set) var keyRoute: String?
 
     init(_ url: URL) {
-        addPath(url.path(percentEncoded: true))
-        path = "/" + segments.joined(separator: "/").lowercased()
+        pathSegments = Self.segments(url.path(percentEncoded: true), parameters: &parameters)
         let query = url.query(percentEncoded: true) ?? ""
         addParameters(query)
-        keyQuery = query.split(separator: "&").map { item in
-            let parts = item.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-            let name = PercentEncoding.normalized(parts[0], literal: PercentEncoding.queryLiteral)
-            return (name, parts.count > 1 ? PercentEncoding.normalized(parts[1], literal: PercentEncoding.queryLiteral) : nil)
-        }
+        keyQuery = Self.keyItems(query[...])
         guard let fragment = url.fragment(percentEncoded: true) else { return }
         if fragment.hasPrefix("/") || fragment.hasPrefix("!") {
-            let body = fragment.hasPrefix("!") ? fragment.dropFirst() : fragment[...]
-            let parts = body.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
-            addPath(String(parts[0]))
-            if parts.count > 1 { addParameters(String(parts[1])) }
-            // The route's query is state, never a page's identity: the key keeps its path only.
-            var route = PercentEncoding.normalized(fragment.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)[0], literal: PercentEncoding.fragmentLiteral)
+            let parts = fragment.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+            let routePath = parts[0].hasPrefix("!") ? parts[0].dropFirst() : parts[0]
+            routeSegments = Self.segments(String(routePath), parameters: &parameters)
+            if parts.count > 1 {
+                addParameters(String(parts[1]))
+                keyRouteQuery = Self.keyItems(parts[1])
+            }
+            var route = PercentEncoding.normalized(parts[0], literal: PercentEncoding.fragmentLiteral)
             while route.hasSuffix("/") { route.removeLast() }
             keyRoute = route == "" || route == "!" ? nil : route
         } else if fragment.contains("=") {
@@ -448,61 +557,95 @@ struct SafetyView {
         }
     }
 
+    /// The path's last segment is a script (`viewtopic.php`) or an `index.*` page.
+    var isScriptPage: Bool {
+        guard let last = pathSegments.last?.lowercased(), let dot = last.lastIndex(of: ".") else { return false }
+        return FixedChoices.chatScriptExtensions.contains(String(last[last.index(after: dot)...])) || last[..<dot] == "index"
+    }
+
     /// Why these pieces make the address site only; nil when none does. `host` is the address's
-    /// own host, for the share-link routes.
-    func siteOnlyReason(host: String) -> ChatSiteOnlyReason? {
+    /// own host, for the share-link routes; `parameters` the host's parameter rules.
+    func siteOnlyReason(host: String, parameters rules: ChatParameters) -> ChatSiteOnlyReason? {
+        let path = "/" + pathSegments.joined(separator: "/").lowercased()
         let route = FixedChoices.chatShareLinkRoutes.first { host == $0.key || host.hasSuffix("." + $0.key) }
         if let prefixes = route?.value, prefixes.contains(where: path.hasPrefix) { return .shareLink }
-        if segments.contains(where: Self.isPrivateSegment) { return .privatePath }
-        if segments.contains(where: Self.isSearchSegment)
-            || parameters.contains(where: { FixedChoices.chatSearchParameters.contains(Self.compact($0.name)) }) {
+        let firsts = Self.firstSegments(pathSegments) + Self.firstSegments(routeSegments)
+        let checked = parameters.filter { !rules.isQuiet($0.name) }
+        if firsts.contains(where: { Self.matches($0, FixedChoices.chatPrivateFirstSegments, words: FixedChoices.chatPrivateFirstSegmentWords) }) {
+            return .privatePath
+        }
+        if (pathSegments + routeSegments).contains(where: { FixedChoices.chatSearchPathSegments.contains(Self.compact(Self.dropExtension($0))) })
+            || checked.contains(where: { FixedChoices.chatSearchParameters.contains(Self.compact($0.name)) }) {
             return .searchResults
         }
-        if parameters.contains(where: { Self.isSecretParameterName($0.name) || (!Self.isTracking($0.name) && Self.isOpaqueToken($0.value)) }) {
+        let exempt = FixedChoices.chatShareFirstSegmentExemptions.first { host == $0.key || host.hasSuffix("." + $0.key) }?.value ?? []
+        let shares = FixedChoices.chatShareFirstSegments.subtracting(exempt)
+        if firsts.contains(where: { Self.matches($0, shares, words: shares) }) { return .shareLink }
+        if checked.contains(where: { Self.isSecretParameterName($0.name) || Self.isOpaqueToken($0.value) }) {
             return .secretParameter
         }
-        if segments.contains(where: Self.isOpaqueToken) { return .secretSegment }
+        if (pathSegments + routeSegments).contains(where: Self.isOpaqueToken) { return .secretSegment }
         return nil
     }
 
-    private mutating func addPath(_ encoded: String) {
-        let decoded = (encoded.removingPercentEncoding ?? encoded).replacingOccurrences(of: "\\", with: "/")
+    // MARK: Taking the address apart
+
+    private static func segments(_ encoded: String, parameters: inout [(name: String, value: String)]) -> [String] {
+        let decoded = (encoded.contains("%") ? encoded.removingPercentEncoding ?? encoded : encoded)
+            .replacingOccurrences(of: "\\", with: "/")
+        var segments: [String] = []
         for segment in decoded.split(separator: "/") {
             let pieces = segment.split(separator: ";", omittingEmptySubsequences: false)
             segments.append(String(pieces[0]))
-            for matrix in pieces.dropFirst() { addParameter(matrix) }
+            for matrix in pieces.dropFirst() { parameters.append(parameter(matrix)) }
         }
+        return segments
     }
 
     private mutating func addParameters(_ encoded: String) {
         for item in encoded.split(whereSeparator: { $0 == "&" || $0 == ";" }) {
             let decoded = item.contains("+") ? item.replacingOccurrences(of: "+", with: " ") : String(item)
-            addParameter(Substring(decoded.contains("%") ? decoded.removingPercentEncoding ?? decoded : decoded))
+            parameters.append(Self.parameter(Substring(decoded.contains("%") ? decoded.removingPercentEncoding ?? decoded : decoded)))
         }
     }
 
-    private mutating func addParameter(_ item: Substring) {
+    private static func parameter(_ item: Substring) -> (name: String, value: String) {
         let parts = item.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-        parameters.append((String(parts[0]), parts.count > 1 ? String(parts[1]) : ""))
+        return (String(parts[0]), parts.count > 1 ? String(parts[1]) : "")
+    }
+
+    private static func keyItems(_ query: Substring) -> [(name: String, value: String?)] {
+        query.split(separator: "&").map { item in
+            let parts = item.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            let name = PercentEncoding.normalized(parts[0], literal: PercentEncoding.queryLiteral)
+            return (name, parts.count > 1 ? PercentEncoding.normalized(parts[1], literal: PercentEncoding.queryLiteral) : nil)
+        }
+    }
+
+    /// The segments that can name a route: the first, and the next one too when the first looks
+    /// like a locale (`en`, `en-US`, `zh-Hans`, `es-419`). Both are checked, since a two-letter
+    /// route (`dl`) looks like a locale as well.
+    private static func firstSegments(_ segments: [String]) -> [String] {
+        guard let first = segments.first else { return [] }
+        return isLocale(first) && segments.count > 1 ? [first, segments[1]] : [first]
+    }
+
+    /// A language tag's shape as sites put it in paths: two letters, then an optional region or
+    /// script.
+    private static func isLocale(_ segment: String) -> Bool {
+        let parts = segment.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "-" || $0 == "_" })
+        guard (1...2).contains(parts.count), parts[0].count == 2, parts[0].allSatisfy(\.isASCIILetter) else { return false }
+        return parts.count == 1 || ((2...4).contains(parts[1].count) && parts[1].allSatisfy { $0.isASCIILetter || $0.isASCIIDigit })
     }
 
     // MARK: Rules
 
-    /// A private page's segment: a private name as a whole (also written as one word, `signIn`),
-    /// or a short route with a private word in it (`reset-password`, `account-settings`).
-    static func isPrivateSegment(_ segment: String) -> Bool {
+    /// A segment named by `names` as a whole (letters and digits only, so `sign-in` is
+    /// `signin`), or holding one of `words` as a word of three letters or more.
+    static func matches(_ segment: String, _ names: Set<String>, words: Set<String>) -> Bool {
         let stem = dropExtension(segment)
-        if FixedChoices.chatPrivatePathSegments.contains(compact(stem)) { return true }
-        let words = words(of: stem)
-        return words.count <= FixedChoices.chatShortRouteWords && words.contains(where: FixedChoices.chatPrivatePathWords.contains)
-    }
-
-    /// A results page's segment: `search`, `results`, or a short route with one of them in it.
-    static func isSearchSegment(_ segment: String) -> Bool {
-        let stem = dropExtension(segment)
-        if FixedChoices.chatSearchPathSegments.contains(compact(stem)) { return true }
-        let words = words(of: stem)
-        return words.count <= FixedChoices.chatShortRouteWords && words.contains(where: FixedChoices.chatSearchPathSegments.contains)
+        if names.contains(compact(stem)) { return true }
+        return Self.words(of: stem).contains { $0.count >= 3 && words.contains($0) }
     }
 
     /// A parameter name that names a secret: as a whole without separators (`accesstoken`,
@@ -517,72 +660,95 @@ struct SafetyView {
         }
     }
 
-    /// A campaign or ad-click parameter (`FixedChoices.chatTrackingParameters`, `utm_*`).
-    static func isTracking(_ name: String) -> Bool {
-        let lowered = name.lowercased()
-        return lowered.hasPrefix("utm_") || FixedChoices.chatTrackingParameters.contains(lowered)
-    }
-
-    /// An opaque token: a UUID, or at least `chatSecretTokenLength` characters (after a file
-    /// extension) made only of a token's characters, that does not read as a slug.
+    /// An opaque token: a UUID, or a run of a token's characters at least
+    /// `chatSecretTokenLength` long (after a file extension) that does not read as a slug. Any
+    /// other character splits runs instead of hiding them (`QmZpRtWxYbNcVjKhLfDsGaHu!`).
     static func isOpaqueToken(_ text: String) -> Bool {
-        // A handle's `@` (`@a3f9...`) does not make a token any less one.
-        let text = text.hasPrefix("@") ? String(text.dropFirst()) : text
-        if isUUID(text) { return true }
-        let stem = dropExtension(text)
-        guard stem.utf8.count >= FixedChoices.chatSecretTokenLength,
-              stem.utf8.allSatisfy({ ASCII.isLetter($0) || ASCII.isDigit($0) || "-_.~+=/".utf8.contains($0) }) else { return false }
-        return !readsAsSlug(stem)
+        let runs = text.split { character in
+            !(character.isASCIILetter || character.isASCIIDigit || "-_.~+=/".contains(character))
+        }
+        return runs.contains { run in
+            let run = String(run)
+            if isUUID(run) { return true }
+            let stem = dropExtension(run)
+            return stem.utf8.count >= FixedChoices.chatSecretTokenLength && !readsAsSlug(stem)
+        }
     }
 
-    /// Words, short numbers and short parts joined by separators, optionally ending in one short
-    /// id after two words or more (`how-to-bake-bread-in-2026`, `IMG_20261129_123456`,
-    /// `my-post-title-3f9a8b7c6d5e`). One unbroken run as long as a token is never a slug.
+    /// Parts joined by separators that read as a title or a name: word-like letters (most of
+    /// them), numbers, a few short mixed parts (`v2`, `h264`) and one short trailing id after two
+    /// words (`my-post-title-3f9a8b7c6d5e`). A long part mixing letters and digits never does.
     static func readsAsSlug(_ text: String) -> Bool {
         let parts = text.split(whereSeparator: { "-_.~+=/".contains($0) })
-        guard parts.count > 1 || parts.first.map({ $0.allSatisfy(\.isASCIIDigit) && $0.count <= FixedChoices.chatSlugNumberMaxDigits }) == true
-        else { return false }
+        var letters = 0
+        var wordLetters = 0
         var words = 0
         var mixedShorts = 0
         for (index, part) in parts.enumerated() {
-            if isOrdinaryWord(part) {
-                words += 1
-            } else if part.allSatisfy(\.isASCIIDigit), part.count <= FixedChoices.chatSlugNumberMaxDigits {
-                continue
-            } else if part.count <= 4, part.allSatisfy({ $0.isASCIILetter || $0.isASCIIDigit }) {
+            if part.allSatisfy(\.isASCIIDigit) {
+                guard part.count <= FixedChoices.chatSlugNumberMaxDigits else { return false }
+            } else if part.allSatisfy(\.isASCIILetter) {
+                let wordLike = wordLikeLetters(part)
+                letters += part.count
+                wordLetters += wordLike
+                if wordLike == part.count { words += 1 }
+            } else if part.count <= FixedChoices.chatSlugShortMixedLength {
                 mixedShorts += 1
-                if mixedShorts > 1 { return false }
-            } else if index == parts.count - 1, words >= 2, part.count <= FixedChoices.chatSlugTrailingIDLength,
-                      part.allSatisfy({ $0.isASCIILetter || $0.isASCIIDigit }) {
-                continue
-            } else {
+                guard mixedShorts <= FixedChoices.chatSlugMaxShortMixed else { return false }
+            } else if !(index == parts.count - 1 && words >= 2 && part.count <= FixedChoices.chatSlugTrailingIDLength) {
                 return false
             }
         }
-        return words > 0 || parts.count == 1
+        guard letters > 0 else { return mixedShorts == 0 }
+        return Double(wordLetters) / Double(letters) >= FixedChoices.chatSlugWordShare
     }
 
-    /// A word as people write it: letters, all lowercase, capitalised, or a short acronym;
-    /// shorter than a token; once four letters or longer, with enough vowels and no long run of
-    /// consonants (`FixedChoices.chatWordMinVowelShare`, `chatWordMaxConsonantRun`).
-    static func isOrdinaryWord(_ part: Substring) -> Bool {
-        guard !part.isEmpty, part.count < FixedChoices.chatSecretTokenLength, part.allSatisfy(\.isASCIILetter) else { return false }
-        let rest = part.dropFirst()
-        let isAcronym = part.count <= 5 && part.allSatisfy(\.isUppercase)
-        guard isAcronym || rest.allSatisfy(\.isLowercase) else { return false }
-        if isAcronym || part.count < 4 { return true }
+    /// How many of a letters-only part's letters sit in word-like humps. Humps are split at case
+    /// changes with acronyms kept whole (`encode`, `URI`, `Component`); if they average fewer than
+    /// `chatWordMinHumpLength` letters the part flips case like random text and none count.
+    static func wordLikeLetters(_ part: Substring) -> Int {
+        let humps = humps(of: Array(part.utf8))
+        guard !humps.isEmpty else { return 0 }
+        if humps.count > 1, Double(part.count) / Double(humps.count) < FixedChoices.chatWordMinHumpLength { return 0 }
+        return humps.reduce(0) { total, hump in isWordLike(hump) ? total + hump.count : total }
+    }
+
+    /// One hump: an acronym, a short word, or letters with the vowels and consonant pattern of a word.
+    private static func isWordLike(_ hump: [UInt8]) -> Bool {
+        if hump.count <= FixedChoices.chatAcronymMaxLength, hump.allSatisfy({ !ASCII.isLower($0) }) { return true }
+        if hump.count < FixedChoices.chatWordMinCheckedLength { return true }
+        let lowered = hump.map { ASCII.isLower($0) ? $0 : $0 + 32 }
+        let isVowel = lowered.map { "aeiouy".utf8.contains($0) }
+        let vowels = isVowel.filter { $0 }.count
         var run = 0
-        var vowels = 0
-        for character in part.lowercased() {
-            if "aeiouy".contains(character) {
-                vowels += 1
-                run = 0
-            } else {
-                run += 1
-                if run > FixedChoices.chatWordMaxConsonantRun { return false }
+        for vowel in isVowel {
+            run = vowel ? 0 : run + 1
+            if run > FixedChoices.chatWordMaxConsonantRun { return false }
+        }
+        let share = Double(vowels) / Double(hump.count)
+        guard hump.count >= FixedChoices.chatWordLongLength else { return share >= FixedChoices.chatWordMinVowelShare }
+        let consonantPairs = zip(isVowel, isVowel.dropFirst()).filter { !$0 && !$1 }.count
+        return share >= FixedChoices.chatWordLongMinVowelShare
+            && Double(consonantPairs) / Double(hump.count - 1) <= FixedChoices.chatWordLongMaxConsonantPairs
+    }
+
+    /// Letters split at case changes, acronyms kept whole: `encodeURIComponent` is `encode`,
+    /// `URI`, `Component`; `QmZp` is `Qm`, `Zp`.
+    private static func humps(of bytes: [UInt8]) -> [[UInt8]] {
+        var humps: [[UInt8]] = []
+        var start = 0
+        for index in bytes.indices where index > start {
+            let byte = bytes[index]
+            guard !ASCII.isLower(byte) else { continue }
+            let previous = bytes[index - 1]
+            let nextIsLower = index + 1 < bytes.count && ASCII.isLower(bytes[index + 1])
+            if ASCII.isLower(previous) || (!ASCII.isLower(previous) && nextIsLower) {
+                humps.append(Array(bytes[start..<index]))
+                start = index
             }
         }
-        return Double(vowels) / Double(part.count) >= FixedChoices.chatWordMinVowelShare
+        if start < bytes.count { humps.append(Array(bytes[start...])) }
+        return humps
     }
 
     /// Lowercased, letters and digits only: `access_token` and `AccessToken` both `accesstoken`.
@@ -594,56 +760,24 @@ struct SafetyView {
     }
 
     /// Words of a name, lowercased, split at anything but letters and digits and at case changes,
-    /// acronyms kept whole: `APIKey` is `api`, `key`; `signIn` is `sign`, `in`; `X-Amz-Signature`
-    /// is `x`, `amz`, `signature`.
+    /// acronyms kept whole: `APIKey` is `api`, `key`; `signIn` is `sign`, `in`.
     static func words(of text: String) -> [String] {
-        if text.utf8.allSatisfy({ $0 < 0x80 }) { return asciiWords(of: Array(text.utf8)) }
         var words: [String] = []
-        var word: [Character] = []
-        let characters = Array(text)
-        for (index, character) in characters.enumerated() {
-            guard character.isLetter || character.isNumber else {
-                if !word.isEmpty { words.append(String(word).lowercased()) }
-                word = []
-                continue
-            }
-            if let previous = word.last, character.isUppercase {
-                let next = index + 1 < characters.count ? characters[index + 1] : nil
-                if previous.isLowercase || previous.isNumber || (previous.isUppercase && next?.isLowercase == true) {
-                    words.append(String(word).lowercased())
-                    word = []
+        for piece in text.split(whereSeparator: { !($0.isASCIILetter || $0.isASCIIDigit) }) {
+            let bytes = Array(piece.utf8)
+            var start = 0
+            for index in bytes.indices where index > start {
+                let byte = bytes[index]
+                guard ASCII.isLetter(byte), !ASCII.isLower(byte) else { continue }
+                let previous = bytes[index - 1]
+                let nextIsLower = index + 1 < bytes.count && ASCII.isLower(bytes[index + 1])
+                if ASCII.isLower(previous) || ASCII.isDigit(previous) || (ASCII.isLetter(previous) && nextIsLower) {
+                    words.append(compact(String(decoding: bytes[start..<index], as: UTF8.self)))
+                    start = index
                 }
             }
-            word.append(character)
+            words.append(compact(String(decoding: bytes[start...], as: UTF8.self)))
         }
-        if !word.isEmpty { words.append(String(word).lowercased()) }
-        return words
-    }
-
-    /// `words(of:)` over ASCII bytes, the common case, without building characters.
-    private static func asciiWords(of bytes: [UInt8]) -> [String] {
-        var words: [String] = []
-        var start = 0
-        func isUpper(_ byte: UInt8) -> Bool { ASCII.isLetter(byte) && !ASCII.isLower(byte) }
-        func close(_ end: Int) {
-            if end > start { words.append(String(decoding: bytes[start..<end].map { isUpper($0) ? $0 + 32 : $0 }, as: UTF8.self)) }
-        }
-        for index in bytes.indices {
-            let byte = bytes[index]
-            guard ASCII.isLetter(byte) || ASCII.isDigit(byte) else {
-                close(index)
-                start = index + 1
-                continue
-            }
-            guard index > start, isUpper(byte) else { continue }
-            let previous = bytes[index - 1]
-            let next = index + 1 < bytes.count ? bytes[index + 1] : nil
-            if ASCII.isLower(previous) || ASCII.isDigit(previous) || (isUpper(previous) && next.map(ASCII.isLower) == true) {
-                close(index)
-                start = index
-            }
-        }
-        close(bytes.count)
         return words
     }
 
@@ -651,7 +785,8 @@ struct SafetyView {
     static func dropExtension(_ text: String) -> String {
         guard let dot = text.lastIndex(of: "."), dot != text.startIndex else { return text }
         let ext = text[text.index(after: dot)...]
-        guard (1...5).contains(ext.count), ext.allSatisfy({ $0.isASCIILetter || $0.isASCIIDigit }), ext.contains(where: \.isASCIILetter)
+        guard (1...FixedChoices.chatFileExtensionMaxLength).contains(ext.count),
+              ext.allSatisfy({ $0.isASCIILetter || $0.isASCIIDigit }), ext.contains(where: \.isASCIILetter)
         else { return text }
         return String(text[..<dot])
     }

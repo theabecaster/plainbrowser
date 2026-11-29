@@ -4547,7 +4547,8 @@ has." Three options were prototyped, captured on four phones and reviewed three 
   Appearance glyph gives the host its room (Site Settings and the page sheet keep the control);
   a private page cuts the host at its head and keeps "Private" until fewer than ten host
   characters would be left (`FixedChoices.privatePillKeepsHostCharacters`), then keeps the mark
-  alone. The collapsed pill takes the whole row, so the reading pill is as wide as before. These
+  alone. The collapsed pill takes the whole row once the collapse rests (and narrows before the
+  capsules show again), so the reading pill is as wide as before and never lies over a capsule. These
   rules apply only between the phone bar's capsules (`AddressPill.fitsNarrowRow`); the Duo's
   pills are as they were.
 - **A dimmed Back on the phone bar's private glass is half white** (`Palette.privateGlyphDimmed`), set through

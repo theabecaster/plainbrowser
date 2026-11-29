@@ -176,7 +176,7 @@ import WebKit
             return (line.first ?? 0, line.last ?? 0, h1, table)
         }
         let wide = try await measure(width: 900)
-        #expect(wide.chars > 55 && wide.chars < 80, "about 70 a line at Full Width: \(wide.chars)")
+        #expect(wide.chars > 62 && wide.chars < 78, "about 70 a line at Full Width: \(wide.chars)")
         let phone = try await measure(width: 402)
         #expect(phone.width >= 401, "the phone's column is not capped: \(phone.width)")
         let pane = try await measure(width: 250)

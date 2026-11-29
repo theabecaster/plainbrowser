@@ -68,9 +68,9 @@ body {
 
 body > article {
   /* About 70 characters a line where the screen is wide (the Duo's inner screen at Full Width,
-     an iPad): 66ch measured about 95 in this serif, whose letters average narrower than its
-     "0". A phone's column is narrower than this, so it is unchanged there. */
-  max-width: 48ch;
+     an iPad), where 66ch gave 80 to 95: this serif's letters average narrower than its "0"
+     (48ch measured 58). A phone's column is narrower than this, so it is unchanged there. */
+  max-width: 58ch;
   margin: 0 auto;
   padding: 1.75rem 1.25rem 4rem;
 }

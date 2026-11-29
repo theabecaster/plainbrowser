@@ -472,3 +472,22 @@ picture covered 3 of the 5 points at 951 pt and pictures counted as not light. P
 the vote (rule 4); the card sits under the lowest of the pill, the button row and the tab strip.
 `DarkPagesTests.offByDefaultPicturesLeaveTheLightCheck` and
 `DarkPagesUITests.testInnerScreenSuggestionShowsOnceUnderTheTopBarAndStrip` cover it.
+
+## 8. Polish bucket B7 (2026-11-28)
+
+The review leftovers and two engine limits; what changed and why is in docs/decisions.md, "Page
+appearance: polish bucket B7".
+
+- `WebEngineTests/DarkPagesTests`: 44 of 44 on the iPhone 17 simulator, with new cases: a brand
+  button's label toward dark (`/light-buttons`), shadows through channel variables
+  (`/dark-shadow-channels`), a later view's background both ways (`/bare-spa`, `/dark-bare-spa`),
+  a border held in one variable (`/border-variable`: an alias, an override with no color, a
+  fallback, a color function over variables, a border in parts), a swapped logo picture, and the
+  galleries and illustrated articles at 390 x 780, 950 x 668 and 1032 x 1376
+  (`/dark-large-gallery`, `/dark-captioned-gallery`, `/dark-illustrated`, and the new
+  `/dark-article-third`, `/dark-hidden-third`).
+- `DarkPagesUITests` with `testCapturePageThemes`: iPhone 17 9/9, the Duo's outer screen 9/9
+  (the inner-screen test skips on both), iPad Pro 13-inch 9/9, the card's shot asserted on each.
+  Captures read on the three: the light-only site's white header label stays white on its blue
+  under Dark.
+- Codex code review: five rounds (3, 2, 1, 1 blocking, all fixed, then clean).

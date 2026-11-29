@@ -573,3 +573,7 @@ inner screen, whose design the iPad inherits, so it belongs to the lane that own
   landed, then waits `galleryChromeArrive`'s 0.12 s, so the page sits a moment without its
   controls. The shell could start the handoff when the transition reverses (code review, motion
   lane).
+- **The zoom's first step can be large on a loaded simulator:** the Core Animation spring keeps the
+  wall clock, so a first frame rendered late shows a bigger first step (Duo outer, 6 tabs: 0 → 17
+  ms larger than 17 → 33). Check on the device; if it shows there, a `beginTime` at the first frame
+  would trade it for the frame of dead time the spring removed (design review, motion lane).

@@ -269,6 +269,12 @@ noted as polish); rounds 2 and 3 blocking on the bars overlapping ~50-150 ms, fi
 them over apart in time (0.1 s out, in after 0.12 s), verified in the final frames (no frame shows
 both); the flick accepted from round 2 ("more native… neither too stubby nor floaty").
 
+Final round (rebased, Core Animation zoom): code review blocking on the Duo's top band not
+following the bar on the staggered handoff (fixed: it fades with the bar); polish on a tapped zoom
+turned back to the page (in docs/polish-backlog.md). Design review: no blocking; "fast, controlled,
+and native"; no order swaps, flicker or rejoin pops with 6 and 12 tabs on the Duo outer screen and
+iPhone 17; one polish note on a large first step on a loaded simulator (backlog).
+
 ## Sources
 
 - [WWDC23 10158] Apple, "Animate with springs": https://developer.apple.com/videos/play/wwdc2023/10158/

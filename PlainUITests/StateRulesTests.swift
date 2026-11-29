@@ -76,6 +76,49 @@ final class StateRulesTests: XCTestCase {
         closeSearch(app)
     }
 
+    /// The bar is at the top: the Duo's inner screen and iPad-size windows (docs/decisions.md,
+    /// "Duo inner screen: Safari's top bar"). That bar has no swipe up, and the side pane can show
+    /// beside the page (it is where Find on Page opens).
+    private func barIsOnTop(_ app: XCUIApplication) -> Bool {
+        let pill = app.buttons["addressPill"].firstMatch
+        return pill.exists && pill.frame.midY < app.windows.firstMatch.frame.height / 2
+    }
+
+    /// Closes an open menu with a tap outside it, and checks that it went. The point is taken in
+    /// the window: on the Duo's inner screen in landscape the app element's frame is the screen's
+    /// upright one (669 x 951) while the window and everything in it is 951 x 669, so a point
+    /// taken in the app lands somewhere else. With the bar at the top the menu hangs from it and
+    /// the keyboard can be up (seen on the simulator), so the point is in the page, clear of both; with the bar at the
+    /// bottom the menu rises from it, so the point is near the top.
+    private func closeMenu(_ app: XCUIApplication, _ item: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        let point = barIsOnTop(app) ? CGVector(dx: 0.15, dy: 0.4) : CGVector(dx: 0.5, dy: 0.1)
+        app.windows.firstMatch.coordinate(withNormalizedOffset: point).tap()
+        XCTAssertTrue(item.waitForNonExistence(timeout: 3), "a tap outside closes the menu", file: file, line: line)
+    }
+
+    /// Swipes up on the bar's pill and checks that neither the switcher nor the search field
+    /// came of it: the swipe with nothing to open (the start screen alone), and every swipe up on
+    /// a top bar, which has none (a short swipe to the screen's top edge must not pass for a tap).
+    private func swipeUpOpensNothing(_ app: XCUIApplication, _ why: String, file: StaticString = #filePath, line: UInt = #line) {
+        app.buttons["addressPill"].swipeUp(velocity: .fast)
+        XCTAssertFalse(app.scrollViews["tabGallery"].waitForExistence(timeout: 1), "no switcher: \(why)", file: file, line: line)
+        let field = app.textFields["searchField"]
+        XCTAssertFalse(field.exists && field.hasKeyboardFocus, "the swipe up never opens search: \(why)", file: file, line: line)
+    }
+
+    /// Opens the switcher from a page the way this screen's bar does: the swipe up on the pill
+    /// where the bar is at the bottom. A top bar has no swipe up ("it would pull away from the
+    /// page", docs/decisions.md), so there the swipe must open nothing and Tabs is the way in,
+    /// with the same predicate (state rules, principle 3).
+    private func openSwitcherFromTheBar(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        if barIsOnTop(app) {
+            swipeUpOpensNothing(app, "a top bar has no swipe up", file: file, line: line)
+            app.buttons["tabs"].tap()
+        } else {
+            app.buttons["addressPill"].swipeUp(velocity: .fast)
+        }
+    }
+
     /// Picks an item from the tabs slot's long-press menu.
     private func tabsMenu(_ app: XCUIApplication, pick item: String, file: StaticString = #filePath, line: UInt = #line) {
         let tabs = app.buttons["tabs"]
@@ -94,7 +137,8 @@ final class StateRulesTests: XCTestCase {
 
     // MARK: Tests
 
-    /// A failed load names the address that was tried, and Find on Page takes the bar's place.
+    /// A failed load names the address that was tried, and Find on Page takes the bar's place;
+    /// where the side pane can show, it opens there beside the page and the bar stays.
     func testFailedPillAndFindReplacesTheBar() throws {
         let app = try launch()
         go(app, to: "/long")
@@ -104,14 +148,37 @@ final class StateRulesTests: XCTestCase {
         app.buttons["more"].tap()
         let find = app.buttons["Find on Page"]
         XCTAssertTrue(find.waitForExistence(timeout: 3))
+        let onTop = barIsOnTop(app)
         find.tap()
-        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: pill)
-        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 3), .completed, "the find bar replaces the page's bar")
-        app.typeText("Paragraph\n")
-        let close = app.buttons.matching(NSPredicate(format: "label IN {'Done', 'Close'}")).firstMatch
-        XCTAssertTrue(close.waitForExistence(timeout: 3))
-        close.tap()
-        XCTAssertTrue(pill.waitForExistence(timeout: 3), "the bar comes back when the find bar closes")
+        if onTop {
+            // The top bar's screens (the Duo's inner screen, an iPad): Find on Page opens the side
+            // pane's Find, a list of matches beside the page (state rules, section 4). There is no
+            // find bar, so nothing replaces the page's bar: it stays, and the pane closes itself.
+            let pane = app.otherElements["sidePane"]
+            let field = app.descendants(matching: .any)["sidePane.findField"]
+            XCTAssertTrue(field.waitForExistence(timeout: 3), "Find on Page opens the side pane's Find")
+            field.tap()
+            field.typeText("Paragraph")
+            let count = app.staticTexts["sidePane.findCount"]
+            let found = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "label CONTAINS 'match' AND NOT (label BEGINSWITH 'No')"), object: count
+            )
+            XCTAssertEqual(XCTWaiter.wait(for: [found], timeout: 5), .completed, "the pane lists the matches")
+            XCTAssertTrue(pill.exists, "the pane's Find is beside the page: the bar stays")
+            XCTAssertTrue(app.buttons["more"].firstMatch.isHittable, "the bar's buttons stay in reach")
+            app.buttons["sidePane.close"].tap()
+            let closed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !pane.exists || !pane.isHittable }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 5), .completed, "the pane closes")
+            XCTAssertTrue(pill.exists, "the bar is there when the pane closes")
+        } else {
+            let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: pill)
+            XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 3), .completed, "the find bar replaces the page's bar")
+            app.typeText("Paragraph\n")
+            let close = app.buttons.matching(NSPredicate(format: "label IN {'Done', 'Close'}")).firstMatch
+            XCTAssertTrue(close.waitForExistence(timeout: 3))
+            close.tap()
+            XCTAssertTrue(pill.waitForExistence(timeout: 3), "the bar comes back when the find bar closes")
+        }
 
         pill.tap()
         app.textFields["searchField"].typeText("127.0.0.1:9/nothing-here\n")
@@ -140,10 +207,9 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(app.buttons["start.privateTab"].exists, "a private tab is always one tap away")
         XCTAssertFalse(app.buttons["start.reopenClosedTab"].exists, "nothing was closed")
 
-        // A swipe up on the bar bumps; it never opens the gallery or the search field.
-        app.buttons["addressPill"].swipeUp(velocity: .fast)
-        XCTAssertFalse(app.scrollViews["tabGallery"].waitForExistence(timeout: 1))
-        XCTAssertFalse(app.textFields["searchField"].exists && app.textFields["searchField"].hasKeyboardFocus)
+        // A swipe up on the bar bumps (a top bar has no swipe up at all); it never opens the
+        // gallery or the search field.
+        swipeUpOpensNothing(app, "nothing is open")
 
         // More holds New Private Tab where they all can see it.
         app.buttons["more"].tap()
@@ -182,15 +248,16 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(waitForTabCount(gallery, 2))
     }
 
-    /// One page tab: the swipe up opens the switcher with its card alone, and the bar's + opens a
-    /// second tab's search field. There is no New Tab card (owner, 2026-11-27).
+    /// One page tab: the swipe up opens the switcher with its card alone (under a top bar, which
+    /// has no swipe up, Tabs does), and the bar's + opens a second tab's search field. There is no
+    /// New Tab card (owner, 2026-11-27).
     func testOneTabSwipeUpShowsItsCardAlone() throws {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
-        app.buttons["addressPill"].swipeUp(velocity: .fast)
+        openSwitcherFromTheBar(app)
         let gallery = app.scrollViews["tabGallery"]
-        XCTAssertTrue(gallery.waitForExistence(timeout: 3), "the swipe up reaches the switcher with one tab")
+        XCTAssertTrue(gallery.waitForExistence(timeout: 3), "the bar reaches the switcher with one tab")
         XCTAssertTrue(waitForTabCount(gallery, 1))
         let newTabCard = app.descendants(matching: .any)["galleryNewTabCard"]
         XCTAssertFalse(newTabCard.exists, "no New Tab card beside the lone card")
@@ -220,7 +287,7 @@ final class StateRulesTests: XCTestCase {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
-        app.buttons["addressPill"].swipeUp(velocity: .fast)
+        openSwitcherFromTheBar(app)
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitForExistence(timeout: 3))
         let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
@@ -233,8 +300,7 @@ final class StateRulesTests: XCTestCase {
         // The start screen alone has nothing to show: the swipe up bumps.
         closeSearch(app)
         XCTAssertFalse(app.buttons["tabs"].exists)
-        app.buttons["addressPill"].swipeUp(velocity: .fast)
-        XCTAssertFalse(gallery.waitForExistence(timeout: 1))
+        swipeUpOpensNothing(app, "the start screen alone")
     }
 
     /// New Tab on an empty tab reuses it, and leaving an empty tab drops it: no blank cards.
@@ -248,7 +314,7 @@ final class StateRulesTests: XCTestCase {
         app.buttons["tabs"].press(forDuration: 1.0)
         XCTAssertTrue(app.buttons["menu.newPrivateTab"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.buttons["menu.newTab"].exists)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+        closeMenu(app, app.buttons["menu.newPrivateTab"])
         Thread.sleep(forTimeInterval: 0.5)
         // On the empty tab: Tabs (Page A is somewhere to switch to), and the gallery shows one card.
         app.buttons["tabs"].tap()

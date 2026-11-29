@@ -93,7 +93,11 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         }
         // Up only, and not while a sideways swipe is settling. A top bar (the Duo's inner screen)
         // has no swipe up: it would pull away from the page, and Tabs and the strip are at hand.
-        return velocity.y < 0 && swipe == nil && !browser.chromeOnTop
+        // On its pill the swipe still begins and does nothing (`panned`): left alone, the short
+        // way from the pill to the screen's top edge passed for a tap and opened search, and the
+        // swipe up never opens search (state rules, section 3). The buttons keep their own touch.
+        guard velocity.y < 0, swipe == nil else { return false }
+        return !browser.chromeOnTop || view === browser.pill
     }
 
     @objc private func panned(_ pan: UIPanGestureRecognizer) {
@@ -112,6 +116,8 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
                 } else {
                     beginBump(vertical: false)
                 }
+            } else if browser.chromeOnTop {
+                // No swipe up from a top bar: nothing moves, and the pill's tap has lost the touch.
             } else if rules.swipeUpOpensGallery {
                 mode = .gallery
                 galleryLatch.reset()

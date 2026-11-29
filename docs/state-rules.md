@@ -113,6 +113,11 @@ tap follows the swipe up's predicate (principle 3), so the button and the gestur
   empty tab with nothing else open (or no tab) does the page lift a few points, rubber-band back
   and play "nothing there". It never opens search: the search field is one tap on the pill, and
   the swipe must keep one meaning.
+- **A top bar has no swipe up** (the Duo's inner screen, iPad-size windows; docs/decisions.md,
+  "Duo inner screen: Safari's top bar": it would pull away from the page). Tabs, with the same
+  predicate, is the way to the switcher there. A swipe up on the top bar's pill does nothing: it
+  moves nothing, plays nothing and never opens search (the few points from the pill to the
+  screen's top edge must not pass for a tap).
 
 ### Every bar control
 

@@ -4363,18 +4363,26 @@ Backlog bucket B4. What changed and why, for whoever touches the panes next.
   bar's bottom with its page's own background (`PaneSlot.gutterCap`, the color WebKit shows past
   the page's edges, watched while a split shows), and the page's top corner beside the gutter is
   square there. Behind the glass the two pages read as one surface; the gutter and the rounded
-  cards start under the bar. A mask over the web view was rejected (an offscreen pass per frame).
+  cards start under the bar. The cap ends at the band's bottom as drawn now (read from the band's
+  glass after each change of it, `updateSplitGutterTop`), so it follows the bar's collapse and the
+  strip's tuck, and it carries the pane's dim. A mask over the web view was rejected (an offscreen
+  pass per frame).
 - **The focus ring** went with "Split focus: the other pane dims, no border" above; the backlog's
   thinner ring was not built.
 - **A tab dropped on the pages opens in the other pane.** `PaneDropTarget` lies over the pages
   and takes part in hit testing only while a tab's drag is under way (`TabDrag.didBegin`), since
   the web views take drops themselves. Not split: the drop opens the split with the tab in the
-  second pane. Split: the pane under the finger takes it. It follows Open in Other Pane's rules
+  second pane. Split: the pane under the finger takes it; a tab already in the other pane trades
+  places with it. The target is armed per drag and per window (the drag's own token; the store
+  says which window holds the tab) and disarmed when the drag ends. It follows Open in Other Pane's rules
   (a split shows one mode; not while the side pane holds the second pane's place).
 - **A phone on its side: the page runs edge to edge** (`pageSideBleed`). The panes were pinned to
   the safe area, so paper bars stood beside the page. The web view now reaches the screen's edges
-  and WebKit keeps the content inside the safe area with the page's own background beside it, as
-  Safari does. The chrome's lane still comes from the safe area. Not beside the system's vertical
+  with the safe area's sides as obscured insets (`applyEdgeToEdgePageInsets`), so WebKit lays the
+  page out between them with the page's own background beside it, as Safari does. Measured on an
+  iPhone 17 on its side: 750 pt of layout in an 874 pt web view, the content 62 pt in. Counting
+  the sides in the scroll view's safe area adjustment (`.always`) was tried and did nothing: the
+  content stayed at the edge. The chrome's lane still comes from the safe area. Not beside the system's vertical
   bar (the Duo's outer screen: no page behind that glass, owner's rule).
 - **Book pose: the pane's paper runs to the page.** Partly folded, the pane's view starts at the
   page's edge and crosses the fold; its header and content start after the fold

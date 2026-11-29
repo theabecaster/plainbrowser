@@ -64,6 +64,20 @@ Owns ShellUI `PanesController`, `BrowserViewController+Panes`, `BrowserViewContr
   attach screenshots; none fails if the veil stops showing or stays on a lone pane. Sample each
   pane's brightness from the screenshot (or a debug probe). Verify: a new IPadSplitTests case.
 
+- [B4] **The side pane's header in a right-to-left layout while the divider moves.** The pane's
+  code works in physical x throughout (`SidePaneDivider`, `setVisibleWidthWhileMoving`); mirrored,
+  the header would follow the wrong edge mid-move. Mirror the pane as a whole, not the header
+  alone. Verify: SidePaneDividerTests with a right-to-left launch argument.
+- [B4] **A tab drag's end comes from the drag item's release** (`TabDrag.EndMark`), which can
+  trail the drop by a moment. The strip and the side tabs know the end at once
+  (`dragSessionDidEnd`); have them post `TabDrag.didEnd` (their files belong to the strip's lane).
+  Verify: IPadSplitTests' drop case.
+
+- [B4] **After two panes trade places the simulator's accessibility frames for the pages stay
+  where they were** (Swap Panes and a drop on the other pane; the screen is right). Check with
+  VoiceOver on a device; if real, nudge WebKit after the web views change parents. Verify:
+  IPadSplitTests' drop case reading the pages' frames again instead of the pane probe.
+
 ### B5: Blocking, privacy, permissions and widgets
 
 Owns `ContentBlocking/*`, `tools/blocklists`, `tools/autoconsent`, `BrowserCore/ControlRules.swift`,

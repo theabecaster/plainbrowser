@@ -175,9 +175,19 @@ final class IPadSplitTests: XCTestCase {
         XCTAssertEqual(strip.count, 2, "the drop moved no tab in the strip")
         // Dropped on the first pane, A takes it: the two pages trade places.
         drop("Plain Test A", atX: 0.25)
-        expectSideBySide(a, b, "A and B traded panes")
+        // Read from the panes themselves: after two web views trade parents the simulator's
+        // accessibility frames for their pages stay where they were (the screenshot shows the trade).
+        let traded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let panes = ((probe.value as? String) ?? "").split(separator: ";")
+            return panes.count >= 2 && panes[0].hasSuffix("page=a") && panes[1].hasSuffix("page=b")
+        }, object: nil)
+        if XCTWaiter().wait(for: [traded], timeout: 10) != .completed {
+            attachEveryScreen("split-drop-missed")
+            XCTFail("A and B did not trade panes: probe \((probe.value as? String) ?? "none")")
+        }
+        attachEveryScreen("split-traded-by-drop")
         // A touch on the page still reaches it after the drag: the target takes no touches.
-        b.tap()
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.6)).tap()
         let pill = app.buttons["addressPill"]
         wait("the touched pane has the focus") { (pill.value as? String)?.hasSuffix("/b") == true }
     }

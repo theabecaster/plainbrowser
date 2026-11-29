@@ -4273,3 +4273,25 @@ spring, its held cards and the tap's turn are untouched; A/B below.
   Frames (6 and 12 tabs, both screens): no order swap, no pop, the bars never readable together.
   On the Duo simulator the camera sits in the vertical bar's lane, which the cards' clip already
   leaves out, so the cascade's top is unchanged there.
+
+## The page sheet's popover is one paper surface (2026-11-29)
+
+Owner (Duo inner, dark): the sheet from "…" had "a weird outline on the top right". On a wide
+screen the page sheet is a popover; the system drew its arrow and rim in glass around the paper
+content, so a grey arrow and outline framed the card and the card's corner sat inside the glass
+corner.
+
+- **Chosen:** `PaperPopoverBackground`, a `UIPopoverBackgroundView` (`popoverBackgroundViewClass`)
+  that draws card and arrow as one closed shape: filled with `Paper`, edged with
+  `Palette.paperHairline` (the cards' edge, stronger with Increase Contrast); the shadow stays
+  the system's, which follows the shape (a second one of Plain's doubled it). The content draws no
+  background in the popover, so there is one surface and no seam. The card's corner is concentric with the cards
+  inside (`Radius.large` + `Spacing.l`). The arrow stays where UIKit puts it, on the button: the
+  corner beside it rounds less as it comes near, and closer still the arrow's side runs straight
+  on into the card's side, as UIKit's own popovers did (an earlier clamp moved the arrow about
+  7 pt off More on the Duo). Sizes in `FixedChoices.pageSheetPopoverArrow`.
+- **Rejected:** the popover's `backgroundColor` set to Paper. It fixes the arrow, but the system
+  then draws no rim and only a faint shadow, so over a page of the same paper (the start screen)
+  the card's edge disappeared (captures, Duo inner and iPad). Clear content on the system's glass:
+  changes the sheet from paper to glass, which the owner didn't ask for. No arrow: UIKit centers an
+  arrowless popover on its source, covering the button, and nothing else in Plain floats unanchored.

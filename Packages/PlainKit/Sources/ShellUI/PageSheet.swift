@@ -89,6 +89,10 @@ final class PageSheetController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         Paper.apply(to: view)
+        updateSurface()
+        registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (controller: PageSheetController, _) in
+            controller.updateSurface()
+        }
         view.accessibilityIdentifier = "pageSheet"
         view.addInteraction(UILargeContentViewerInteraction())
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -110,6 +114,17 @@ final class PageSheetController: UIViewController {
             stack.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -Spacing.l),
         ])
         reload()
+    }
+
+    /// In the popover (a regular width, as the shell presents it) the paper is
+    /// `PaperPopoverBackground`'s, arrow and card in one piece, so the content draws none and
+    /// clips to the card's corner; as a bottom sheet the content is the paper.
+    private func updateSurface() {
+        let popover = traitCollection.horizontalSizeClass == .regular
+            && popoverPresentationController?.popoverBackgroundViewClass is PaperPopoverBackground.Type
+        view.backgroundColor = popover ? .clear : Paper.background
+        view.layer.cornerRadius = popover ? PaperPopoverBackground.cornerRadius : 0
+        view.clipsToBounds = popover
     }
 
     /// The content's height at `width`: the sheet's detent and the popover's size.

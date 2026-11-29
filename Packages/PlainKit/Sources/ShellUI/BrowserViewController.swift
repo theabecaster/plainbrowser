@@ -1608,6 +1608,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             controller.modalPresentationStyle = .popover
             controller.popoverPresentationController?.sourceItem = source ?? moreSource
             controller.popoverPresentationController?.permittedArrowDirections = [.up, .down]
+            // Arrow and card as one paper surface (PaperPopoverBackground), not a glass arrow
+            // and rim around a paper card.
+            controller.popoverPresentationController?.popoverBackgroundViewClass = PaperPopoverBackground.self
         } else {
             controller.modalPresentationStyle = .pageSheet
             if let sheet = controller.sheetPresentationController {

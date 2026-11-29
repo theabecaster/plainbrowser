@@ -801,6 +801,13 @@ public enum FixedChoices {
     /// controls under the status bar, as Safari puts it there. The page gets the full width and
     /// height under it, and the bar shrinks to the address while reading.
     public static let topBarHeight: Double = 44
+    /// The page sheet's popover arrow on a wide screen, in points: height and base (UIKit's classic
+    /// popover arrow is about 13 by 37; a little narrower suits the 44 pt More button it points
+    /// at), then the rounding of its shoulders and tip (soft, so it reads as part of the card, not
+    /// a pasted-on triangle). Plain draws the arrow and card as one paper surface
+    /// (`PaperPopoverBackground`): the system's glass arrow and rim read as a grey outline around
+    /// the paper (owner, Duo inner).
+    public static let pageSheetPopoverArrow: (height: Double, base: Double, shoulder: Double, tip: Double) = (13, 30, 4, 3)
     /// The top bar's address pill at its widest: about Safari's address field there. Wider, an
     /// address reads as a sentence across the screen and the buttons drift from it.
     public static let topBarPillMaxWidth: Double = 560

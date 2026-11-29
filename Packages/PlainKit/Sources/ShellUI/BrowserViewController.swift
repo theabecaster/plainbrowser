@@ -131,6 +131,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     let barTouches = BarTouchTracker()
     /// Forward's place changed under a finger and was kept; the lift applies it.
     var forwardWaitsForLift = false
+    /// The chrome row reads in the phone bar's order for VoiceOver (`updatePillRestConstraint`).
+    /// Its own flag: the glass's content view answers `accessibilityElements` with its subviews.
+    private var phoneRowOrdered = false
     /// Set while `applyEditingLayout` runs, which lays out the bar's shape in its own animation.
     private var isApplyingEditingLayout = false
     private(set) var geometry = ChromeGeometry(viewHeight: 0, safeBottom: 0, hasButtonBar: true)
@@ -615,7 +618,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // More. By frames alone the pill, a little taller than the capsules, came first.
         let row = chromeGlass.contentView
         let phoneRow = singleRow && hasBar && buttonBar.superview === row && pill.superview === row
-        if (row.accessibilityElements != nil) != phoneRow {
+        if phoneRowOrdered != phoneRow {
+            phoneRowOrdered = phoneRow
             row.accessibilityElements = phoneRow ? buttonBar.accessibilityOrder(around: pill) : nil
         }
         buttonBar.setBesidePill(beside)

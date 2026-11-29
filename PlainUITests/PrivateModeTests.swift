@@ -543,9 +543,8 @@ final class PrivateModeTests: XCTestCase {
         shotScreens("os-3-closed-untouched")
         go(app, to: "/b")
         waitForPage(app, "Page B")
-        app.buttons["newTab"].firstMatch.press(forDuration: 1)
-        XCTAssertTrue(app.buttons["newTabMenu.regular"].waitForExistence(timeout: 3))
-        app.buttons["newTabMenu.regular"].tap()
+        // The tabs menu's New Tab: at large text the outer screen's bar folds "+" into its "…".
+        tabsMenu(app, pick: "New Tab")
         pause(1)
         shotScreens("os-4-regular-sheet-from-private")
         close(app, .grabber)

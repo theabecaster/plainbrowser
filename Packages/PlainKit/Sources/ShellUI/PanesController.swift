@@ -164,8 +164,10 @@ final class PaneSlot: UIViewController {
     func setGutterTop(_ top: CGFloat) {
         loadViewIfNeeded()
         guard capHeight != top else { return }
+        // The corners depend only on whether there is a cap: a moving bar changes the frames alone.
+        let cornersChange = (capHeight > 0) != (top > 0)
         capHeight = top
-        applyCorners()
+        if cornersChange { applyCorners() }
         updateGutterCap()
     }
 

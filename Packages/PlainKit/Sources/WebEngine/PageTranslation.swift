@@ -291,7 +291,7 @@ enum PageTranslation {
           const blockOf = (node) => {
             let el = node.parentElement;
             while (el && INLINE.has(el.tagName)) el = el.parentElement;
-            return el || node.parentElement;
+            return el || node.parentElement || (node.parentNode && node.parentNode.host) || null;
           };
 
           // `targets` as one unit, translated together: a block's sentence across its links and
@@ -418,9 +418,15 @@ enum PageTranslation {
               if (!connected(t) || read(t) !== original || outOfBounds(t)) return;
               const run = after[i] || '';
               const core = run.trim();
-              if (!core) return;
               let value = core;
-              if (isText(t)) {
+              if (!core) {
+                // A run of only spaces between a block's runs may go: the translation's spacing
+                // decides (a language without spaces between words). A run with words never
+                // goes blank.
+                if (!isText(t) || unit.length === 1 || LETTER.test(original)) return;
+                value = run.replace(/\\s+/g, ' ');
+                if (value === original) return;
+              } else if (isText(t)) {
                 if (unit.length === 1) value = lead(original) + core + trail(original);
                 else value = (i === 0 ? lead(original) : lead(run).replace(/\\s+/g, ' ')) + core
                   + (i === unit.length - 1 ? trail(original) : trail(run).replace(/\\s+/g, ' '));
@@ -534,16 +540,16 @@ enum PageTranslation {
                   if (written.get(node) === node.nodeValue) continue;
                   // The page changed text Plain had translated: its new text is the original now.
                   originals.delete(node); written.delete(node);
-                  if (node.isConnected && !excluded(node)) consider([node], blockOf(node));
+                  if (live(node) && !excluded(node)) consider([node], blockOf(node));
                 } else if (record.type === 'attributes') {
                   const el = record.target;
                   const names = attributeTargets.get(el);
                   const t = names && names.get(record.attributeName);
                   if (t && written.get(t) === el.getAttribute(record.attributeName)) continue;
                   if (t) { originals.delete(t); written.delete(t); }
-                  if (el.isConnected && !excluded(el, true)) attributes(el);
+                  if (live(el) && !excluded(el, true)) attributes(el);
                 } else {
-                  for (const node of record.addedNodes) collect(node);
+                  for (const node of record.addedNodes) if (live(node)) collect(node);
                   if (record.removedNodes.length > 0) removed = true;
                 }
               }

@@ -89,6 +89,8 @@ struct TranslationTests {
                   '<p id=shadow>Un texte dans une ombre ouverte</p><span id=inner-host></span>';
                   document.getElementById('host').shadowRoot.getElementById('inner-host').attachShadow({ mode: 'open' })
                     .innerHTML = '<b id=deep>Plus profond encore</b>';</script>
+                <div id=bare></div>
+                <script>document.getElementById('bare').attachShadow({ mode: 'open' }).textContent = 'Du texte nu dans une ombre';</script>
                 <iframe id=frame src="/fr-frame" style="width:300px;height:120px"></iframe>
                 """
             return .html(Pages.page(title: "Cadres", body: body).replacingOccurrences(of: "<html>", with: "<html lang=fr>"))
@@ -418,6 +420,8 @@ struct TranslationTests {
         try await Task.sleep(for: .milliseconds(150))
         #expect(try await harness.evaluate(shadow, in: tab) as? String == "EN Un texte dans une ombre ouverte")
         #expect(try await harness.evaluate(deep, in: tab) as? String == "EN Plus profond encore")
+        #expect(try await harness.evaluate("document.getElementById('bare').shadowRoot.textContent", in: tab) as? String
+            == "EN Du texte nu dans une ombre", "text right under a shadow root")
         #expect(try await harness.evaluate(inFrame("frame"), in: tab) as? String == "EN Un texte dans un cadre")
 
         // A frame added after Translate Page is translated once it loads.

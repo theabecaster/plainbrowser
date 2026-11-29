@@ -201,8 +201,12 @@ import WebKit
         if (typeof Readability !== "function" || typeof isProbablyReaderable !== "function") return "missing";
         const token = globalThis.\(tokenName) ??= Math.random().toString(36).slice(2) + Date.now().toString(36);
         try {
-          if (!document.body || !isProbablyReaderable(document)) return token + "\\nnone";
-          const a = new Readability(\(originalCopy)).parse();
+          if (!document.body) return token + "\\nnone";
+          // The check and the parse both read the site's words (a translation can shorten
+          // paragraphs under the check's threshold).
+          const copy = \(originalCopy);
+          if (!isProbablyReaderable(copy)) return token + "\\nnone";
+          const a = new Readability(copy).parse();
           if (!a || !a.content || !(a.textContent || "").trim()) return token + "\\nnone";
           const t = document.createElement("template");
           t.innerHTML = a.content;

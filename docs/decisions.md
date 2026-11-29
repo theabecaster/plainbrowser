@@ -4566,7 +4566,10 @@ docs/research/split-tab-entry.md.
   under their rest (logged: rest -118, then -84.5 and -74.67: WebKit lays a page out again for
   its new width and leaves it near its own top, the obscured inset; `keepPageTopUnderBar` only
   answers a move to exactly that offset), and the strip, which read every offset as the
-  reader's, hid: the split's entry was gone the moment the split opened. Two rules at the root,
+  reader's, hid: the split's entry was gone the moment the split opened. Plain dev before this
+  lane kept the strip (2 of 2 runs, Duo inner, a split opened from the page menu): the lane's
+  pane changes (the panes laid out before the page attaches, store-driven pane changes) give
+  WebKit the resize while a page rests at its top. Two rules at the root,
   per page scroll view, at its scroll callback (`PageScrollMark`):
   1. A page resting at its top whose scroll view changes width (its pane or window) is held
      there until WebKit's relayout for that size has landed (`PageScrollMark.holdsTop`): a move

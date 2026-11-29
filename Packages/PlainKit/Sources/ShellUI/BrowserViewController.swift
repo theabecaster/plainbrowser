@@ -89,6 +89,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     var lastPageMarks: PageMarks?
     /// The page sheet while it is up, so a change under it (zoom) shows at once.
     weak var pageSheet: PageSheetController?
+    /// The view the page sheet's popover hangs from, for what it hands on (Share).
+    weak var pageSheetAnchor: UIView?
+    /// The open `pageSheet.show` interval: More's tap to the sheet at rest.
+    private var pageSheetShow: OSSignpostIntervalState?
     /// Show Tabs asked for before the saved tabs were in (a cold launch from Siri); it runs once
     /// they are (`+System`).
     var showTabsAwaitingSession = false
@@ -1649,6 +1653,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if isEditingAddress { endAddressEditing() }
         Signposts.signposter.emitEvent(Signposts.pageMenu)
         Signposts.signposter.emitEvent(Signposts.pageSheet)
+        endPageSheetShow()
+        pageSheetShow = Signposts.signposter.beginInterval(Signposts.pageSheetShow)
         // The address the items act on (`pageAddress`): under a saved copy over a failed load,
         // that is the page that failed, not the one the tab last showed.
         guard let url = pageAddress, LiveAddressBarData.isRecordable(url), currentRules().favorite else {
@@ -1671,8 +1677,33 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         return button.window == nil ? pill : button
     }
 
+    #if DEBUG
+    /// `-PlainAnimationSpeed <share>`: Debug builds only, for the page sheet's frame strips.
+    static let debugAnimationSpeed: Float? = debugNumber("-PlainAnimationSpeed").map { Float($0) }
+    /// `-PlainPageSheetCloseAfter <seconds>`: Debug builds only; the page sheet closes itself that
+    /// long after it was asked for (a close mid-open for the frame strips).
+    static let debugCloseAfter: TimeInterval? = debugNumber("-PlainPageSheetCloseAfter")
+
+    private static func debugNumber(_ flag: String) -> Double? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: flag), index + 1 < arguments.count,
+              let value = Double(arguments[index + 1]), value > 0 else { return nil }
+        return value
+    }
+    #endif
+
+    private func endPageSheetShow() {
+        guard let state = pageSheetShow else { return }
+        pageSheetShow = nil
+        Signposts.signposter.endInterval(Signposts.pageSheetShow, state)
+    }
+
     private func presentPageSheet(from source: (any UIPopoverPresentationControllerSourceItem)?) {
-        guard presentedViewController == nil else { return }
+        // Two quick taps: the first one's sheet, still growing, ends the open interval at rest.
+        guard presentedViewController == nil else {
+            if presentedViewController !== pageSheet { endPageSheetShow() }
+            return
+        }
         let controller = PageSheetController { [weak self] in
             self?.pageSheetModel(marks: self?.lastPageMarks) ?? PageSheetModel()
         }
@@ -1681,15 +1712,21 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             controller?.dismiss(animated: true)
             self?.beginEditingPageAddress()
         }
+        let anchor = source ?? moreSource
+        pageSheetAnchor = anchor as? UIView
         // A wide screen (the Duo's inner screen): a popover under More, as Safari's page menu
         // there. Otherwise a bottom sheet over the dimmed page, sized to its content.
         if traitCollection.horizontalSizeClass == .regular {
             controller.modalPresentationStyle = .popover
-            controller.popoverPresentationController?.sourceItem = source ?? moreSource
+            controller.popoverPresentationController?.sourceItem = anchor
             controller.popoverPresentationController?.permittedArrowDirections = [.up, .down]
             // Arrow and card as one paper surface (PaperPopoverBackground), not a glass arrow
             // and rim around a paper card.
             controller.popoverPresentationController?.popoverBackgroundViewClass = PaperPopoverBackground.self
+            // It grows out of the button (PagePopoverMotion) in place of the system's fade,
+            // which stays under Reduce Motion: a crossfade.
+            controller.growsFromSource = !Motion.prefersCrossfade
+            controller.onRest = { [weak self] in self?.endPageSheetShow() }
         } else {
             controller.modalPresentationStyle = .pageSheet
             if let sheet = controller.sheetPresentationController {
@@ -1704,7 +1741,22 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         controller.onDismissed = { [weak self] in self?.sheetDidClose() }
         pageSheet = controller
-        present(controller, animated: true)
+        #if DEBUG
+        // Frame strips of the motion (PageSheetMotionCaptureTests): the window's animations run
+        // at this share of their speed, so screenshots can sample every frame's worth.
+        if let speed = Self.debugAnimationSpeed, view.window?.layer.speed != speed { view.window?.layer.speed = speed }
+        #endif
+        if controller.growsFromSource {
+            present(controller, animated: false)
+        } else {
+            present(controller, animated: true) { [weak self] in self?.endPageSheetShow() }
+        }
+        #if DEBUG
+        // A close mid-open for the frame strips: XCUITest can't tap during an animation.
+        if let delay = Self.debugCloseAfter {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak controller] in controller?.dismiss(animated: true) }
+        }
+        #endif
     }
 
     /// The sheet's content: every item follows docs/state-rules.md §4 through ControlRules, built
@@ -1808,7 +1860,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         tiles += translateMenuItems(for: tab, item: rules.translate).compactMap { $0 as? UIAction }
         let share = UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
             guard let self else { return }
-            self.share(from: self.moreSource)
+            // From the button the sheet hung from: a bar item that isn't on screen has no view
+            // to point from, and UIKit raises on presenting from it.
+            let anchor = self.pageSheetAnchor.flatMap { $0.window == nil ? nil : $0 }
+            self.share(from: anchor ?? self.moreSource)
         }
         share.accessibilityIdentifier = "menu.share"
         model.tiles = Array(tiles.prefix(3)) + [share]

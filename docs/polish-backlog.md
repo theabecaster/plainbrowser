@@ -153,6 +153,40 @@ bucket B7"). Left: one of them, and one found on the way.
   collapses a few frames before the page's content moves, leaving the page's top inset as white
   under the slim band for those frames (before this change too). Check on the device.
 
+### Page sheet popover motion (2026-11-29, sheet motion lane)
+
+- **Wide-screen UI tests that fail on `dev` too** (iPad Pro 13" and Duo inner, origin/dev
+  b1f6a37b, same results with the motion): `FeatureSheetTests` `testAddedFavorite…` ("Remove
+  from Favorites" is not a button in the page sheet: Favorite is a captioned chip there),
+  `testHistoryShows…` and `testSheetDoneSits…` (History opens in the side pane on a regular
+  width; the tests wait for `historySheet`); on the Duo inner screen only, `PageFeatureTests`
+  `testPrintAndSaveAsPDF` and `testTranslatePageAndShowOriginal` (next item) and
+  `testPageMenuFitsTheScreen`
+  (menu.history ends 4 pt below the 669 pt window: the popover scrolls by 4 pt there).
+- **iPhone 17 tests that fail on `dev` too** (origin/dev c3d4a513, test Mac): `EngineTests`
+  `testBlockingTurnsOffAndOnForTheSite` and `testDesktopSiteIsRememberedAcrossReloads` ("Reload"
+  matches two buttons: the pill's and the page sheet's), `MediaTests`
+  `testNativePlayerRotatesToLandscapeAndBack` (the page never says "Left native player, scroll
+  kept"). On GitHub's runners 9 more Smoke tests timed out at 120 s and passed on a test Mac;
+  the runners' third shard stopped at once ("tests the shards don't know: PlainTests").
+- **Taps from the app's frame miss on the Duo's inner screen.** XCUITest reports the app's
+  frame there in the screen's portrait axes (669 × 951) while the window and its elements are
+  in the interface's landscape ones (951 × 669), so `app.coordinate(withNormalizedOffset:)`
+  lands off the screen and closes nothing; the next More tap then closes the menu instead of
+  opening it. `tapOutsideOverlay` now takes its point from the window (the "tap outside doesn't
+  close the popover on the Duo inner" report: a test bug, not the app's). About 20 other tests
+  still tap from `app.coordinate` (`PageFeatureTests.closeMenu`, `AppearanceTests`,
+  `PillReloadTests`, `SuggestionTests` and others); move them to the window too.
+- **Hit testing during the popover's growth** (code review): taps land where the menu rests,
+  not where its 0.36 s growth shows it, like every UIKit transform animation. A tap in the first
+  ~0.15 s on a row near the card's far corner could hit its neighbor. Not seen; check on the
+  device.
+- **Share from the page sheet on iPad crashed** ("UIPopoverPresentationController should have a
+  non-nil sourceView or barButtonItem"): Share pointed from the More toolbar item, which is not
+  on screen under the wide top bar. It now points from the view the sheet hung from, and
+  `testPrintAndSaveAsPDF` passes on iPad (on `dev` it failed: no share sheet cells; why `dev`
+  didn't raise is not known).
+
 ## Wait (active lanes)
 
 - [WAIT private] **Bar over a dense grid.** In the inner-landscape grid, titles and close buttons

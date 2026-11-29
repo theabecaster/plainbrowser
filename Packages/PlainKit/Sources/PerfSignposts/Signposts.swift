@@ -76,6 +76,16 @@ public enum Signposts {
     public static let focusAction: StaticString = "urlBar.focusAction"
     /// Event: the page sheet opened (More, or a long press on the pill).
     public static let pageSheet: StaticString = "pageSheet.open"
+    /// Interval from the page sheet being asked for (the tap on More) to it at rest: the popover's
+    /// growth done on a wide screen (`Motion.popoverOpenRest` after the first frame), the system's
+    /// presentation done otherwise.
+    public static let pageSheetShow: StaticString = "pageSheet.show"
+    /// Event: the page sheet's first frame is handed to the commit (its view is about to appear
+    /// and, in a popover, its growth is added). From `pageSheet.show`'s start: the main thread's
+    /// part of the tap's dead time, not the frame reaching the glass.
+    public static let pageSheetFirstFrame: StaticString = "pageSheet.firstFrame"
+    /// Event: the page sheet's popover starts shrinking back into its button.
+    public static let pageSheetClose: StaticString = "pageSheet.close"
     /// Event: editing the page's address began (the page sheet's address, or the page's row).
     public static let editAddress: StaticString = "urlBar.editAddress"
     /// Interval from a tap on the URL pill to the keyboard at rest under the focused field

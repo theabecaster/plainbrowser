@@ -74,6 +74,17 @@ final class PaperPopoverBackground: UIPopoverBackgroundView {
         CATransaction.commit()
     }
 
+    /// The arrow's tip in this view: where the popover grows from and shrinks back to
+    /// (`PagePopoverMotion`). Without an arrow, the middle of the top edge.
+    var arrowTip: CGPoint {
+        switch direction {
+        case .down: CGPoint(x: bounds.midX + offset, y: bounds.maxY)
+        case .left: CGPoint(x: bounds.minX, y: bounds.midY + offset)
+        case .right: CGPoint(x: bounds.maxX, y: bounds.midY + offset)
+        default: CGPoint(x: bounds.midX + offset, y: bounds.minY)
+        }
+    }
+
     /// The card and its arrow as one closed shape in `bounds`. The arrow's center sits `offset`
     /// from the middle of its edge (UIKit's `arrowOffset`), so its tip stays on the button. Near
     /// a corner, that corner rounds less; closer still, the arrow's side runs straight on into the

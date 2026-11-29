@@ -49,6 +49,12 @@ final class PageSheetController: UIViewController {
     /// The sheet is gone, by a choice or a swipe (the shell's sheet lifecycle: a waiting toast
     /// shows then).
     var onDismissed: () -> Void = {}
+    /// The shell presents the popover without the system's fade and it grows out of its button
+    /// instead (`PagePopoverMotion`). Off under Reduce Motion: the system's crossfade stays.
+    var growsFromSource = false
+    /// The popover's growth is at rest (the shell's `pageSheet.show` interval ends).
+    var onRest: () -> Void = {}
+    private var hasGrown = false
     private let scroll = UIScrollView()
     private let stack = UIStackView()
     private var copyToken = 0
@@ -61,6 +67,35 @@ final class PageSheetController: UIViewController {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        Signposts.signposter.emitEvent(Signposts.pageSheetFirstFrame)
+        guard growsFromSource, !hasGrown else { return }
+        hasGrown = true
+        grow()
+    }
+
+    /// The popover's arrival: it grows out of its button, or, when the system's popover views are
+    /// not the shape the motion expects, fades in as the system's would (it was presented without
+    /// the system's fade).
+    func grow() {
+        let container = presentationController?.containerView
+        if let parts = PagePopoverMotion.parts(of: view, in: container) {
+            PagePopoverMotion.open(card: parts.card.layer, content: view.layer, tip: parts.tip, rest: onRest)
+        } else {
+            PagePopoverMotion.fadeIn(PagePopoverMotion.fallbackView(of: view, in: container).layer)
+            DispatchQueue.main.asyncAfter(deadline: .now() + Motion.crossfadeDuration) { [weak self] in self?.onRest() }
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        guard animated, growsFromSource, isBeingDismissed, !Motion.prefersCrossfade,
+              let parts = PagePopoverMotion.parts(of: view, in: presentationController?.containerView) else { return }
+        Signposts.signposter.emitEvent(Signposts.pageSheetClose)
+        PagePopoverMotion.close(card: parts.card.layer, content: view.layer, tip: parts.tip)
+    }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)

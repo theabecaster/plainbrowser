@@ -1228,4 +1228,28 @@ public enum FixedChoices {
     /// A change of focus eases the veil from one pane to the other over this long (s). Short: it
     /// answers the tap, and the page tapped is already the one being read.
     public static let paneFocusFade = 0.15
+    /// The accent's share in the wash over the pane a dragged tab would land in: a tint that says
+    /// "here" over any page without hiding it (the wash's 2 pt accent edge carries the shape).
+    public static let paneDropTint = 0.12
+
+    // MARK: B4: the side pane's measures
+
+    /// From the side pane's edges to its header, its search fields, Clear… and its cards (pt): one
+    /// margin, the lists' own. They were 12, 12, 12 and the list's 16–20, so nothing lined up.
+    public static let sidePaneMargin: Double = 16
+    /// From the pane's trailing edge to the close button's 44 pt target (pt): its symbol, centered
+    /// in the target, then ends on `sidePaneMargin`.
+    public static let sidePaneHeaderTrailing: Double = 1
+    /// The expand and close targets overlap by this much (pt): each stays 44 pt to the finger,
+    /// their symbols sit as one group, and the picker gets the room (at Narrow, 250 pt, it was
+    /// packed tight beside a wide gap).
+    public static let sidePaneHeaderButtonOverlap: Double = 8
+    /// The picker runs this far into the next button's target (pt), whose symbol sits about 13 pt
+    /// inside it: the gap between the picker and the symbol reads as the gap between the symbols.
+    public static let sidePanePickerOverlap: Double = 4
+    /// The pane's search fields (Find's and History's are one field): the capsule's least height,
+    /// its padding and the gap after the magnifying glass (pt), the system search field's own.
+    public static let sidePaneFieldHeight: Double = 36
+    public static let sidePaneFieldPadding: Double = 10
+    public static let sidePaneFieldSymbolGap: Double = 6
 }

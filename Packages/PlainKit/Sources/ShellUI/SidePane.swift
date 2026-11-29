@@ -354,25 +354,17 @@ final class SidePaneController: UIViewController {
     }
 }
 
-/// The side pane's own measures. Fixed visual values; the pane's rules live in `FixedChoices`.
+/// The side pane's measures as points (`FixedChoices`, "B4: the side pane's measures").
 enum SidePaneMetrics {
-    /// From the pane's edges to its header, its fields and its cards: one margin, the lists' own
-    /// (History's cards, `HistoryView.paneMargin`).
-    static let margin: CGFloat = Spacing.l
-    /// From the pane's trailing edge to the close button's 44 pt target: its symbol then ends on
-    /// `margin`.
-    static let headerTrailing: CGFloat = 1
-    /// How far the expand and close targets overlap.
-    static let buttonOverlap: CGFloat = 8
-    /// How far the picker runs into the next button's target, whose symbol sits well inside it.
-    static let pickerIntoButton: CGFloat = 4
+    static let margin = CGFloat(FixedChoices.sidePaneMargin)
+    static let headerTrailing = CGFloat(FixedChoices.sidePaneHeaderTrailing)
+    static let buttonOverlap = CGFloat(FixedChoices.sidePaneHeaderButtonOverlap)
+    static let pickerIntoButton = CGFloat(FixedChoices.sidePanePickerOverlap)
     /// The header at the pane's minimum width.
     static let minimumHeaderWidth = CGFloat(FixedChoices.sidePaneMinimumWidth) - margin - headerTrailing
-    /// The search fields in the pane (Find's here, History's in `HistoryView`): one height, one
-    /// padding, one gap after the magnifying glass.
-    static let fieldHeight: CGFloat = 36
-    static let fieldPadding: CGFloat = 10
-    static let fieldSymbolGap: CGFloat = 6
+    static let fieldHeight = CGFloat(FixedChoices.sidePaneFieldHeight)
+    static let fieldPadding = CGFloat(FixedChoices.sidePaneFieldPadding)
+    static let fieldSymbolGap = CGFloat(FixedChoices.sidePaneFieldSymbolGap)
 }
 
 /// One section of the side pane.

@@ -144,7 +144,12 @@ final class SidePaneTests: XCTestCase {
         let picker = app.segmentedControls["sidePane.picker"]
         XCTAssertLessThanOrEqual(pane.frame.minX, page.frame.maxX + 1, "no blank column between the page and the pane's paper")
         let inset = picker.frame.minX - pane.frame.minX
-        try XCTSkipUnless(inset > 30, "needs the Duo partly open (the pane's controls start \(Int(inset)) pt in)")
+        // The job that set the fold says so (`TEST_RUNNER_PLAIN_BOOK_POSE=1`): then a missing
+        // inset fails. Without it the test skips on a flat screen.
+        if ProcessInfo.processInfo.environment["PLAIN_BOOK_POSE"] != "1" {
+            try XCTSkipUnless(inset > 30, "needs the Duo partly open (the pane's controls start \(Int(inset)) pt in)")
+        }
+        XCTAssertGreaterThan(inset, 30, "the pane's controls start after the fold")
         XCTAssertGreaterThanOrEqual(app.buttons["sidePane.close"].frame.maxX, pane.frame.maxX - 8, "close stays at the trailing edge")
         attachEveryScreen("pane-book-pose")
     }

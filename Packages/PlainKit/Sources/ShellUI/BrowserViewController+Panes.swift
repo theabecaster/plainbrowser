@@ -96,6 +96,7 @@ extension BrowserViewController {
         panes.dropTarget.destination = { [weak self] id, point in self?.paneDropDestination(for: id, at: point) }
         panes.dropTarget.onDrop = { [weak self] id, pane in self?.dropTab(id, inPane: pane) }
         NotificationCenter.default.addObserver(self, selector: #selector(tabDragDidBegin(_:)), name: TabDrag.didBegin, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(tabDragDidEnd(_:)), name: TabDrag.didEnd, object: nil)
         #if DEBUG
         installPaneProbe()
         #endif
@@ -519,8 +520,20 @@ extension BrowserViewController {
     /// A tab's drag began in a strip or a sidebar: this window's page area takes its drop when the
     /// tab is one of the window's.
     @objc func tabDragDidBegin(_ note: Notification) {
-        guard let id = note.userInfo?[TabDrag.tabKey] as? TabID, session.tabs.entry(id) != nil else { return }
+        // Only the window the tab is in: in another window the drag is a link (the strip and the
+        // sidebar open it in a new tab), and the pages keep WebKit's own drops.
+        guard let id = note.userInfo?[TabDrag.tabKey] as? TabID, isTabInThisWindow(id) else { return }
         panes.dropTarget.arm()
+    }
+
+    /// The drag is over, wherever it ended: the pages take drops and touches themselves again.
+    @objc func tabDragDidEnd(_ note: Notification) {
+        panes.dropTarget.disarm()
+    }
+
+    private func isTabInThisWindow(_ id: TabID) -> Bool {
+        guard let entry = session.tabs.entry(id) else { return false }
+        return session.tabs.entries(private: entry.isPrivate, profile: entry.profileID).contains { $0.id == id }
     }
 
     /// Where a dragged tab would land at `point` (in the panes' view): the pane under the finger
@@ -529,8 +542,7 @@ extension BrowserViewController {
     /// or the side pane has the second pane's place.
     func paneDropDestination(for id: TabID, at point: CGPoint) -> (pane: Int, frame: CGRect)? {
         guard canSplit, !isShowingGallery, presentedViewController == nil, !isEditingAddress, !sidePaneUI.isRequested,
-              let entry = session.tabs.entry(id), entry.isPrivate == showsPrivateMode,
-              session.tabs.entries(private: entry.isPrivate).contains(where: { $0.id == id }) else { return nil }
+              let entry = session.tabs.entry(id), entry.isPrivate == showsPrivateMode, isTabInThisWindow(id) else { return nil }
         let frames: [CGRect]
         if isSplit {
             guard let layout = duo.layout, layout.splitShown else { return nil }

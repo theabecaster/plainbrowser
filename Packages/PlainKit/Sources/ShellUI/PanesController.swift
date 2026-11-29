@@ -232,8 +232,6 @@ final class PaneSlot: UIViewController {
 enum PaneMetrics {
     /// Between two panes, so the rounded corners read as two pages.
     static let gutter: CGFloat = 6
-    /// The accent's share in the wash over the pane a dragged tab would land in.
-    static let dropTint: CGFloat = 0.12
 }
 
 /// A view that reports each touch that lands in it (or in its subviews) before the touch is
@@ -270,8 +268,8 @@ final class TouchReportingView: UIView {
 ///
 /// The pages' web views take drops of their own, so the target is a view over them that takes
 /// part in hit testing only while a tab's drag is under way: armed when one begins
-/// (`TabDrag.didBegin`), disarmed when its session ends here, or by the next touch (a drag that
-/// ended elsewhere, never having come over the pages). Touches always pass through it.
+/// (`TabDrag.didBegin`), disarmed when the drag ends wherever it ends (`TabDrag.didEnd`), when its
+/// session ends here, or by the next touch. Touches and the pointer always pass through it.
 final class PaneDropTarget: UIView, UIDropInteractionDelegate {
     /// Whether the dragged tab may land on the pages now, and the frame (in this view) of the
     /// pane it would take at `point`; nil where it can't.
@@ -288,7 +286,7 @@ final class PaneDropTarget: UIView, UIDropInteractionDelegate {
         isAccessibilityElement = false
         highlight.isUserInteractionEnabled = false
         highlight.alpha = 0
-        highlight.backgroundColor = Palette.accent.withAlphaComponent(PaneMetrics.dropTint)
+        highlight.backgroundColor = Palette.accent.withAlphaComponent(CGFloat(FixedChoices.paneDropTint))
         highlight.layer.borderColor = Palette.accent.cgColor
         highlight.layer.borderWidth = 2
         highlight.layer.cornerCurve = .continuous
@@ -303,7 +301,8 @@ final class PaneDropTarget: UIView, UIDropInteractionDelegate {
     /// A tab's drag began: the target takes part in the drag's hit testing.
     func arm() { isArmed = true }
 
-    private func disarm() {
+    /// The drag is over: the pages take every drop and touch again.
+    func disarm() {
         isArmed = false
         show(nil)
     }

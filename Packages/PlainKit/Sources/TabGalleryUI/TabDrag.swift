@@ -19,14 +19,34 @@ public enum TabDrag {
         }
         let item = UIDragItem(itemProvider: provider)
         item.localObject = id
-        // The page area arms its drop target for this drag (a split by drop, `PaneDropTarget`).
+        // The page area arms its drop target for this drag (a split by drop, `PaneDropTarget`),
+        // and lets go when the drag is over: UIKit keeps the item for the session and releases it
+        // at its end, wherever the drag ended (dropped, cancelled, in another app), and the mark
+        // goes with it.
         NotificationCenter.default.post(name: didBegin, object: nil, userInfo: [tabKey: id])
+        objc_setAssociatedObject(item, &endMarkKey, EndMark(id: id), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return item
     }
 
     /// A tab's drag began in a strip or a sidebar (`item(id:tab:newWindow:)`); `tabKey` holds its id.
     public static let didBegin = Notification.Name("plain.tabDrag.didBegin")
+    /// That drag is over (posted on the main queue; `tabKey` holds the tab's id).
+    public static let didEnd = Notification.Name("plain.tabDrag.didEnd")
     public static let tabKey = "tab"
+
+    private nonisolated(unsafe) static var endMarkKey: UInt8 = 0
+
+    /// Lives as long as its drag item; says so when the item goes.
+    private final class EndMark: Sendable {
+        let id: UUID
+        init(id: UUID) { self.id = id }
+        deinit {
+            let id = id
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: TabDrag.didEnd, object: nil, userInfo: [TabDrag.tabKey: id])
+            }
+        }
+    }
 
     /// The dragged tab of a drag that began in this app, nil for another app's drag.
     public static func localTab(_ session: any UIDropSession) -> UUID? {

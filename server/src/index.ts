@@ -22,23 +22,32 @@ export default {
 
 async function route(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
-  const parts = url.pathname.split("/").slice(1); // "/v1/s/x" → ["v1", "s", "x"]
-  if (request.method !== "GET" && request.method !== "HEAD") {
-    return isRoute(parts) ? methodNotAllowed() : errorResponse("not_found");
+  const found = match(url.pathname);
+  if (!found) return errorResponse("not_found");
+  if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed();
+  switch (found.route) {
+    case "site":
+      return site(found.segment, env);
+    case "history":
+      return history(found.segment, url, env);
+    case "live":
+      return live(found.segment, url, request, env);
+    case "page":
+      return page(found.segment, env);
   }
-  const [a, b = "", c = "", d] = parts;
-  if (a === "v1" && b === "s" && parts.length === 3) return site(c, env);
-  if (a === "v1" && b === "t" && parts.length === 3) return history(c, url, env);
-  if (a === "v1" && b === "t" && parts.length === 4 && d === "live") return live(c, url, request, env);
-  if (a === "t" && parts.length === 2) return page(b, env);
-  return errorResponse("not_found");
 }
 
-function isRoute(parts: string[]): boolean {
-  return (
-    (parts[0] === "v1" && (parts[1] === "s" || parts[1] === "t") && (parts.length === 3 || (parts.length === 4 && parts[3] === "live"))) ||
-    (parts[0] === "t" && parts.length === 2)
-  );
+type Route = { route: "site" | "history" | "live" | "page"; segment: string };
+
+/** The route for a path, with its one variable segment (still percent-encoded). */
+function match(pathname: string): Route | null {
+  const parts = pathname.split("/").slice(1); // "/v1/s/x" → ["v1", "s", "x"]
+  const [a, b = "", c = "", d] = parts;
+  if (a === "v1" && b === "s" && parts.length === 3 && c) return { route: "site", segment: c };
+  if (a === "v1" && b === "t" && parts.length === 3 && c) return { route: "history", segment: c };
+  if (a === "v1" && b === "t" && parts.length === 4 && c && d === "live") return { route: "live", segment: c };
+  if (a === "t" && parts.length === 2 && b) return { route: "page", segment: b };
+  return null;
 }
 
 /** GET /v1/s/{site}: the site's room. The site arrives percent-encoded as one segment. */

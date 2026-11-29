@@ -1120,8 +1120,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         guard view.bounds.height > 0, !duo.isResizing else { return }
         if let top = duo.topGeometry {
             applyTopBarInsets(top)
+            // A split's gutter starts at the bar's bottom edge (`PaneSlot.setGutterTop`).
+            for slot in panes.slots { slot.setGutterTop(top.expandedBandBottom) }
             return
         }
+        for slot in panes.slots { slot.setGutterTop(0) }
         // Back from a top bar (a fold to the outer screen): the page's top rests at the top again.
         setPageTopStart(0, for: pageScrollView)
         // The reader's bottom inset was the top bar's own (`pageBottomInset`); the safe area is

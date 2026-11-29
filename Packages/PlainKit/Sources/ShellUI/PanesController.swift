@@ -24,6 +24,10 @@ final class PaneSlot: UIViewController {
     /// under the bar, and behind the bar's glass the two pages read as one surface (the gutter ran
     /// up behind the bar as a paper line). A plain view the gutter's half wide, placed on layout.
     private let gutterCap = UIView()
+    /// The pane's dim over the cap, so the dim pane's cap is not a bright line beside it.
+    private let capVeil = UIView()
+    /// The top bar's bottom, from the pane's top: the cap's height (0: no bar over the panes).
+    private var capHeight: CGFloat = 0
     /// A touch went down in the pane: it becomes the focused one. `onControl`: it landed on
     /// something that handles it itself (a button, the spinnable mark).
     var onTouch: (@MainActor @Sendable (_ onControl: Bool) -> Void)?
@@ -53,6 +57,10 @@ final class PaneSlot: UIViewController {
         }
         gutterCap.isUserInteractionEnabled = false
         gutterCap.isHidden = true
+        capVeil.backgroundColor = .black
+        capVeil.alpha = 0
+        capVeil.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        gutterCap.addSubview(capVeil)
         view.addSubview(gutterCap)
         view.addSubview(clip)
         clip.addSubview(container)
@@ -119,19 +127,22 @@ final class PaneSlot: UIViewController {
         // fold just after a tap) ends now, so a lone page is never left dim for its last frames.
         if !isSplit {
             veil.layer.removeAnimation(forKey: "opacity")
+            capVeil.layer.removeAnimation(forKey: "opacity")
             ring.layer.removeAnimation(forKey: "opacity")
         }
         // The same look again (the browser refreshes the panes several times per change): a fade
         // on its way there keeps running.
         guard veil.alpha != dim || ring.alpha != ringAlpha else { return }
-        let changes = { [veil, ring] in
+        let changes = { [veil, ring, capVeil] in
             veil.alpha = dim
+            capVeil.alpha = dim
             ring.alpha = ringAlpha
         }
         guard animated, view.window != nil else {
             // Another look at once (a split opening or closing, a trait change): a fade still
             // running from a change of focus ends here, or the pane left alone would go on fading.
             veil.layer.removeAnimation(forKey: "opacity")
+            capVeil.layer.removeAnimation(forKey: "opacity")
             ring.layer.removeAnimation(forKey: "opacity")
             return UIView.performWithoutAnimation(changes)
         }
@@ -145,10 +156,17 @@ final class PaneSlot: UIViewController {
     /// it marks only the page it acts on.
     func setRingTopInset(_ inset: CGFloat) {
         loadViewIfNeeded()
-        guard ringTop.constant != inset else { return }
-        ringTop.constant = inset
+        if ringTop.constant != inset { ringTop.constant = inset }
+    }
+
+    /// The top bar's bottom edge, from the pane's top (0 without a bar over the panes): the
+    /// gutter starts there, and above it the cap stands in for it.
+    func setGutterTop(_ top: CGFloat) {
+        loadViewIfNeeded()
+        guard capHeight != top else { return }
+        capHeight = top
         applyCorners()
-        view.setNeedsLayout()
+        updateGutterCap()
     }
 
     /// The page's own background (what WebKit shows past the page's edges), for the gutter's part
@@ -164,17 +182,20 @@ final class PaneSlot: UIViewController {
         updateGutterCap()
     }
 
-    /// The cap fills the gutter's half on this pane's side from the top edge to the bar's bottom
-    /// (where the hairline starts). Hidden outside a split, without a bar, or without a page color.
+    /// The cap fills the gutter's half on this pane's side from the top edge to the bar's bottom.
+    /// Hidden outside a split, without a bar, or without a page color.
     private func updateGutterCap() {
         let half = PaneMetrics.gutter / 2
-        let height = ringTop.constant
+        let height = capHeight
         let shows = isSplit && height > 0 && gutterCap.backgroundColor != nil && (gutterOnLeading || gutterOnTrailing)
         if gutterCap.isHidden == shows { gutterCap.isHidden = !shows }
         guard shows else { return }
         let onLeft = gutterOnLeading != (view.effectiveUserInterfaceLayoutDirection == .rightToLeft)
         let frame = CGRect(x: onLeft ? 0 : view.bounds.width - half, y: 0, width: half, height: height)
-        if gutterCap.frame != frame { gutterCap.frame = frame }
+        if gutterCap.frame != frame {
+            gutterCap.frame = frame
+            capVeil.frame = gutterCap.bounds
+        }
     }
 
     private func resolveRingColor() {
@@ -197,7 +218,7 @@ final class PaneSlot: UIViewController {
         }
         let round = UICornerRadius.containerConcentric(minimum: Radius.large)
         ring.cornerConfiguration = .corners(radius: round)
-        guard ringTop.constant > 0, gutterOnLeading || gutterOnTrailing else {
+        guard capHeight > 0, gutterOnLeading || gutterOnTrailing else {
             clip.cornerConfiguration = .corners(radius: round)
             return
         }

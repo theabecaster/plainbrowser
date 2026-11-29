@@ -611,6 +611,13 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Only the phone bar's pill is narrow enough to need its fitting rules.
         pill.fitsNarrowRow = usesSingleRow
         buttonBar.keepsDimmedGlyphReadable = usesSingleRow
+        // VoiceOver reads the phone bar in its order on screen: Back, Forward, the address, Tabs,
+        // More. By frames alone the pill, a little taller than the capsules, came first.
+        let row = chromeGlass.contentView
+        let phoneRow = singleRow && hasBar && buttonBar.superview === row && pill.superview === row
+        if (row.accessibilityElements != nil) != phoneRow {
+            row.accessibilityElements = phoneRow ? buttonBar.accessibilityOrder(around: pill) : nil
+        }
         buttonBar.setBesidePill(beside)
         if singleRow, !open, !pillWideWhileCollapsed {
             NSLayoutConstraint.activate(pillInSingleRow)

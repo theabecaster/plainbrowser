@@ -94,6 +94,34 @@ struct PageExportTests {
         #expect(pages > 20)
     }
 
+    /// Save as PDF on a very long page says so once, committed to the screen before the first
+    /// page's draw, the long hold on the main thread (the count before it is short); a short page
+    /// says nothing.
+    @Test func longPageCueComesBeforeTheLongHold() async throws {
+        let harness = try await Harness(route: Self.route)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/long", in: tab)
+        let webView = try #require(harness.pool.existingWebView(for: tab))
+        var told = 0
+        let data = await PageExport.pdf(of: webView, title: "Long") { told += 1 }
+        let pages = PDFDocument(data: data)?.pageCount ?? 0
+        let timings = PageExport.lastTimings
+        report("save as PDF cue: \(pages) pages, count \(timings.layout), longest page \(timings.longestPage)")
+        #expect(pages > 100)
+        #expect(told == 1, "one cue")
+        #expect(PageExport.lastCueCommitted, "the cue was committed before the pages drew")
+        #expect(timings.layout < timings.longestPage, "the wait is in the drawing, after the cue")
+
+        try await harness.load("/article", in: tab)
+        told = 0
+        let short = await PageExport.pdf(of: webView, title: "Print Me") { told += 1 }
+        #expect((PDFDocument(data: short)?.pageCount ?? 0) <= 20)
+        #expect(told == 0, "a short page is done before a cue could be read")
+        #expect(!PageExport.lastCueCommitted)
+    }
+
     @Test func fileNamesFilesAccepts() {
         #expect(PageExport.fileName(title: "Report: Q3/Q4 *final*", url: nil) == "Report Q3 Q4 final.pdf")
         #expect(PageExport.fileName(title: "  ", url: URL(string: "https://www.example.com/x")) == "example.com.pdf")

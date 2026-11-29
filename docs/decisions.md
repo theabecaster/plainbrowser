@@ -4353,3 +4353,38 @@ corner.
   the card's edge disappeared (captures, Duo inner and iPad). Clear content on the system's glass:
   changes the sheet from paper to glass, which the owner didn't ask for. No arrow: UIKit centers an
   arrowless popover on its source, covering the button, and nothing else in Plain floats unanchored.
+
+## Duo panes and the side pane: polish (2026-11-29)
+
+Backlog bucket B4. What changed and why, for whoever touches the panes next.
+
+- **The split's gutter starts under the top bar.** The 6 pt paper gutter ran to the top edge and
+  showed through the bar's glass as a line. Each pane now fills its half of the gutter above the
+  bar's bottom with its page's own background (`PaneSlot.gutterCap`, the color WebKit shows past
+  the page's edges, watched while a split shows), and the page's top corner beside the gutter is
+  square there. Behind the glass the two pages read as one surface; the gutter and the rounded
+  cards start under the bar. A mask over the web view was rejected (an offscreen pass per frame).
+- **The focus ring** went with "Split focus: the other pane dims, no border" above; the backlog's
+  thinner ring was not built.
+- **A tab dropped on the pages opens in the other pane.** `PaneDropTarget` lies over the pages
+  and takes part in hit testing only while a tab's drag is under way (`TabDrag.didBegin`), since
+  the web views take drops themselves. Not split: the drop opens the split with the tab in the
+  second pane. Split: the pane under the finger takes it. It follows Open in Other Pane's rules
+  (a split shows one mode; not while the side pane holds the second pane's place).
+- **A phone on its side: the page runs edge to edge** (`pageSideBleed`). The panes were pinned to
+  the safe area, so paper bars stood beside the page. The web view now reaches the screen's edges
+  and WebKit keeps the content inside the safe area with the page's own background beside it, as
+  Safari does. The chrome's lane still comes from the safe area. Not beside the system's vertical
+  bar (the Duo's outer screen: no page behind that glass, owner's rule).
+- **Book pose: the pane's paper runs to the page.** Partly folded, the pane's view starts at the
+  page's edge and crosses the fold; its header and content start after the fold
+  (`SidePaneController.setLeadingInset`). The hairline sits where the paper meets the page.
+- **One margin and one search field in the pane.** The header, Find's field, History's field,
+  Clear… and History's cards all keep 16 pt from the pane's edges (`SidePaneMetrics.margin`,
+  `HistoryView.paneMargin`). Find's field is History's: a card-colored capsule, 36 pt, a
+  magnifying glass, the text.
+- **The header follows the divider.** While the divider moves the header takes the width in view
+  each frame, so expand and close stay at the trailing edge and the picker grows and shrinks with
+  the column. Three small controls lay out per frame; the content and the pages stay frozen.
+- **Expand and close sit as one group.** Their 44 pt targets overlap by 8 pt and close's symbol
+  ends on the margin, which gives the picker about 15 pt more at Narrow.

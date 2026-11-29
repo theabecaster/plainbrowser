@@ -60,27 +60,6 @@ Owns ShellUI `PanesController`, `BrowserViewController+Panes`, `BrowserViewContr
 `PlainUITests/DuoTests`, `SidePaneTests`, `SidePaneDividerTests`, `IPadSplitTests`. Not `DuoLayout`
 (B1).
 
-- [B4] **Split divider** runs up behind the top bar. Stop it under the bar. Verify: duo-inner split
-  capture.
-- [B4] **Integration coverage.** Unit tests cover the inset values only. Add UI checks for the
-  hidden edge effects and the split's other pane insets (a debug probe). Verify: a new DuoTests case.
-- [B4] **History and Find search fields differ** in height and fill inside the pane. Make them one
-  style. Verify: SidePaneTests capture.
-- [B4] **History in the side pane: "Clear…"** sits tight against the trailing edge. Match the
-  pane's card margin. Verify: the pane History capture on the inner screen and iPad.
-- [B4] **Book pose gutter.** The 40 pt fold gap between the page and the pane reads as a blank
-  column. Let the pane's paper run to the page's edge with its controls off the fold. Verify:
-  `scripts/duo-fold.sh` book pose capture; the look on the Duo.
-- [B4] **Landscape side bars.** In compact height the page is pillarboxed with paper bars beside
-  the safe area. Let the web view run edge to edge with horizontal obscured insets. Verify: the
-  landscape iPhone matrix row.
-- [B4] **Drop a tab on the other pane to split** (plan, side tabs). Add a drop target on the page
-  area that opens the dragged tab (`TabDrag`) in the other pane. Verify: a new IPadSplitTests case.
-- [B4] **Frozen header during a divider move.** While the pane widens the picker keeps its old
-  size; while it narrows, expand and close slide off the edge. Keep the trailing controls in view
-  and grow the picker with the settle. Verify: SidePaneDividerTests; a recording. (Fable.)
-- [B4] **Portrait header spacing.** At Narrow in inner portrait the picker is packed tight with a
-  wide gap before expand and close. Verify: iPad portrait capture at Narrow.
 - [B4] **The split's dim has no pixel assertion.** DuoTests and IPadSplitTests check focus and
   attach screenshots; none fails if the veil stops showing or stays on a lone pane. Sample each
   pane's brightness from the screenshot (or a debug probe). Verify: a new IPadSplitTests case.
@@ -202,6 +181,17 @@ bucket B7"). Left: one of them, and one found on the way.
 ## Device pass (owner)
 
 On the Duo unless noted. Each is a look, a feel or a number the simulator cannot give.
+
+- **Panes and the side pane (B4):** the split's dim on the Duo's panel, by day and at night
+  (`FixedChoices.paneUnfocusedDim` 0.10, `paneUnfocusedDimDark` 0.14: enough to tell, never
+  harder to read), and its 0.15 s move on a tap; the gutter behind the top bar over a page with a
+  colored header (it takes the page's background, not the header's color); book pose with the
+  side pane open: the pane's paper across the fold, its hairline at the page's edge, its controls
+  clear of the crease; dragging a tab from the strip onto the pages with a finger (the lift, the
+  wash over the pane it would take, the drop) and the same drag ending back on the strip; the
+  side pane's header while the divider moves at 120 Hz (the picker lays out each frame: no
+  hitch); a phone on its side: the page's own background beside the camera, a fixed header and a
+  full-bleed page (`viewport-fit=cover`) at the edges.
 
 - **Local network (B5):** load a LAN address (a router's page) in a regular tab: does iOS ask for
   local network access (Plain now has `NSLocalNetworkUsageDescription`), and what does the page

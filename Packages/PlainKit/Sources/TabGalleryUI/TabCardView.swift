@@ -53,8 +53,10 @@ final class TabCardView: UIView {
     private var isPrivateTab = false
     private let blankMark = MarkView()
     private var titleAlpha: CGFloat = 1
-    /// Watches the window's appearance for a new tab's paper (`didMoveToWindow`).
-    private var windowStyleWatch: (window: UIWindow, registration: any UITraitChangeRegistration)?
+    /// Watches the window's appearance for a new tab's paper (`didMoveToWindow`). The window is
+    /// held weakly: it owns the card.
+    private weak var watchedWindow: UIWindow?
+    private var windowStyleWatch: (any UITraitChangeRegistration)?
     private var visibleWidth: CGFloat = 0
     /// Whether a finger is moving this card, or it is still springing back from one.
     var isSwiping: Bool { drag.isActive }
@@ -406,16 +408,17 @@ final class TabCardView: UIView {
     /// stayed as it was until the card was configured again.
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if let watch = windowStyleWatch, watch.window !== window {
-            watch.window.unregisterForTraitChanges(watch.registration)
+        if let registration = windowStyleWatch, watchedWindow !== window {
+            watchedWindow?.unregisterForTraitChanges(registration)
             windowStyleWatch = nil
+            watchedWindow = nil
         }
         if let window, windowStyleWatch == nil {
-            let registration = window.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { [weak self] (_: UIWindow, _) in
+            watchedWindow = window
+            windowStyleWatch = window.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { [weak self] (_: UIWindow, _) in
                 guard let self, isBlankTab else { return }
                 updatePlaceholder()
             }
-            windowStyleWatch = (window, registration)
         }
         if window != nil, isBlankTab { updatePlaceholder() }
     }

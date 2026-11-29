@@ -238,6 +238,12 @@ struct TabGalleryMetrics: Equatable {
 
     var cardsPerPage: Int { columns * rows }
 
+    /// The rows a page centers top to bottom: every row of a full page, or only the rows a sparse
+    /// grid has.
+    var centeredRows: Int {
+        isSparse ? min(rows, (tabCount + columns - 1) / columns) : rows
+    }
+
     /// The inset that centers the columns in the safe area. With an even column count the middle
     /// gap sits on the center line, where the Duo folds.
     var sideInset: CGFloat {
@@ -268,7 +274,7 @@ struct TabGalleryMetrics: Equatable {
         let row = within / columns
         let column = within % columns
         // A sparse grid centers the rows it has, not the rows a full page would have.
-        let shownRows = isSparse ? min(rows, (tabCount + columns - 1) / columns) : rows
+        let shownRows = centeredRows
         let block = CGFloat(shownRows) * rowHeight + CGFloat(shownRows - 1) * Self.spacing
         let top = contentMinY + ((contentHeight - block) / 2).rounded()
         let x = CGFloat(page) * pageWidth + contentMinX + sideInset + CGFloat(column) * (cardWidth + Self.spacing) + cardWidth / 2

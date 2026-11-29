@@ -275,7 +275,8 @@ public final class TabGalleryViewController: UIViewController {
             centeredRow: order.count == 1 ? 1 : 0,
             pageTopInset: pageTopInset,
             occludedTop: occludedTop(within: clip),
-            tabCount: order.count
+            // A zoom measured the cards as they are: a new size waits for its end.
+            tabCount: isTransitionLocked ? metrics.tabCount : order.count
         )
         if next != metrics { apply(next) }
         if !didFocusSelection, bounds.width > 0 {
@@ -516,11 +517,17 @@ public final class TabGalleryViewController: UIViewController {
         var next = metrics
         next.centeredRow = centeredRow
         next.tabCount = order.count
-        // Into or out of the sparse grid (a wide screen with a few tabs) the cards change size
-        // too: one crossfade as well.
-        let regrids = animated && metrics.style == .grid
-            && (metrics.centeredRow != centeredRow || metrics.isSparse != next.isSparse)
-        if next.cardSize != metrics.cardSize, metrics.width > 0 { apply(next) } else { metrics = next }
+        // Into or out of the sparse grid (a wide screen with a few tabs) the cards change size.
+        // A zoom under way measured them as they are: the new size waits for its end
+        // (`setTransitionLock`).
+        if isTransitionLocked, next.cardSize != metrics.cardSize { next.tabCount = metrics.tabCount }
+        // The sparse grid coming, going or changing its rows moves every card as well: one
+        // crossfade, with the new sizes inside it.
+        let regrids = animated && metrics.style == .grid && (
+            metrics.centeredRow != centeredRow || metrics.isSparse != next.isSparse || metrics.centeredRows != next.centeredRows
+        )
+        let resized: TabGalleryMetrics? = next.cardSize != metrics.cardSize && metrics.width > 0 ? next : nil
+        if resized == nil { metrics = next } else if !animated { apply(next) }
 
         let oldOffset = scrollView.contentOffset.x
         updateContentSize()
@@ -571,7 +578,10 @@ public final class TabGalleryViewController: UIViewController {
         }
         if animated, Motion.prefersCrossfade || regrids {
             if regrids { motion.reset() }
-            Motion.crossfade(scrollView, changes: { self.layoutCards() }, completion: finish)
+            Motion.crossfade(scrollView, changes: {
+                if let resized { self.apply(resized) }
+                self.layoutCards()
+            }, completion: finish)
         } else {
             layoutCards()
             motion.run(in: view, completion: finish)
@@ -992,6 +1002,8 @@ public final class TabGalleryViewController: UIViewController {
     func setTransitionLock(_ locked: Bool) {
         isTransitionLocked = locked
         if scrollView.isScrollEnabled == locked { scrollView.isScrollEnabled = !locked }
+        // A tab count that changed mid-run kept the cards' size: the next layout takes it.
+        if !locked, metrics.tabCount != order.count { view.setNeedsLayout() }
     }
 
     /// Moves the cards later than `id`'s (on top of it in the cascade) into `clip`, a view over
@@ -1242,15 +1254,20 @@ extension TabGalleryViewController: UIContextMenuInteractionDelegate {
         card(for: interaction).map { cardPreview($0.1) }
     }
 
-    /// A cascade card partly under its neighbours comes to rest in the middle as its menu lifts
-    /// (the system's own scroll, done before the menu shows about half a second into the press),
+    /// A cascade card partly under its neighbours comes to rest in the middle as its menu lifts,
     /// so the menu's card is the one the stack shows whole, and its preview lands back on a
-    /// whole card, not on one drawn over the card that covered it.
+    /// whole card, not on one drawn over the card that covered it. The stack eases there on the
+    /// cards' own spring (`Motion.cardReflow`, frame by frame like a closed gap): at rest about
+    /// 0.3 s in, before the menu shows; a second press or a scroll joins it mid-flight.
     private func revealForMenu(_ id: UUID) {
         guard metrics.style == .cascade, !isTransitionLocked, reorder == nil, let slot = slots[id] else { return }
         let rest = min(metrics.restingOffset(for: slot), metrics.maxOffset(for: slotCount))
-        guard abs(rest - scrollView.contentOffset.x) > 0.5 else { return }
-        scroll(to: rest, animated: true)
+        let from = scrollView.contentOffset.x
+        guard abs(rest - from) > 0.5 else { return }
+        // The offset lands at once and the cards ease to it from where they show.
+        motion.shiftScroll(by: from - rest)
+        scroll(to: rest, animated: false)
+        motion.run(in: view)
     }
 
     private func cardPreview(_ card: TabCardView) -> UITargetedPreview {

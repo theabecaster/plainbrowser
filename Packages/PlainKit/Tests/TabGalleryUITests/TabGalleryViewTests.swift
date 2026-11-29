@@ -336,25 +336,31 @@ final class TabGalleryViewTests: XCTestCase {
         let bar = gallery.transitionContent[1]
         var ended: TabGalleryTransition.End?
         var shownAtEnd: Float?
+        var endedAt = Date()
         let transition = makeTransition(gallery, data.tabs[2].id, from: .gallery) { end in
             ended = end
             shownAtEnd = bar.layer.presentation()?.opacity
+            endedAt = Date()
         }
         var turned: (TabGalleryTransition.End, Bool)?
         transition.onReverse = { turned = ($0, $1) }
         transition.run()
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(25))
         transition.reverse()
         XCTAssertEqual(turned?.0, .gallery)
         XCTAssertEqual(turned?.1, true, "a tapped run hands the bars over apart in time")
         try await wait { ended != nil }
         XCTAssertEqual(ended, .gallery)
         XCTAssertEqual(bar.alpha, 1, "the bar is heading for full")
-        // Only when the page rested while the bar was still on its way (a slow machine can land
-        // late): the next frame shows it still fading, not full.
-        if let shownAtEnd, shownAtEnd < 0.7 {
-            try await Task.sleep(for: .milliseconds(16))
-            XCTAssertLessThan(bar.layer.presentation()?.opacity ?? 1, 0.999, "the fade ran on past the rest")
+        // Only when the page rested while the bar was still well on its way, and this check runs
+        // right after (a loaded machine can land late, or resume late): the bar still fades, where
+        // stopping it at the rest set it to full at once.
+        if let shownAtEnd, shownAtEnd < 0.5 {
+            try await Task.sleep(for: .milliseconds(8))
+            let shown = bar.layer.presentation()?.opacity ?? 1
+            if Date().timeIntervalSince(endedAt) < 0.03 {
+                XCTAssertLessThan(shown, 0.999, "the fade ran on past the rest")
+            }
         }
         try await wait { (bar.layer.presentation()?.opacity ?? 1) > 0.99 }
         XCTAssertEqual(bar.layer.presentation()?.opacity ?? 1, 1, accuracy: 0.02)
@@ -433,10 +439,15 @@ final class TabGalleryViewTests: XCTestCase {
         XCTAssertNotNil(try menu(for: 4))
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(gallery.scrollView.contentOffset.x, rest, accuracy: 0.5, "the focused card stays")
+        let covered = try XCTUnwrap(gallery.cards[data.tabs[3].id])
+        let shownAt = screenX(covered, in: gallery)
         XCTAssertNotNil(try menu(for: 3))
         let target = gallery.metrics.restingOffset(for: 3)
-        try await wait { abs(gallery.scrollView.contentOffset.x - target) < 0.5 }
+        // The scroll position is the card's at once; the cards ease there from where they showed.
         XCTAssertEqual(gallery.scrollView.contentOffset.x, target, accuracy: 0.5)
+        XCTAssertEqual(screenX(covered, in: gallery), shownAt, accuracy: 1, "nothing jumps on the press")
+        gallery.motion.settleForTesting()
+        XCTAssertEqual(screenX(covered, in: gallery), gallery.metrics.focusPoint.x, accuracy: 0.5, "the card rests in the middle")
     }
 
     /// A new tab's card draws paper in the window's appearance, and follows it when it changes

@@ -266,6 +266,75 @@ struct DarkPagesTests {
                 window.showArticle = () => { document.getElementById('player').remove(); history.pushState({}, '', '/dark-spa?read'); };
                 </script>
                 """))
+        // An article with a third illustration of the same size further down, after its prose,
+        // and one whose third (right after the two) is hidden: neither is a gallery.
+        case "/dark-article-third":
+            return .html(darkPage("<h1 id=text style=\"margin:0;height:10vh\">An article</h1>"
+                + "<img src=\"/grey-photo.png\" style=\"display:block;width:100%;height:45vh\">"
+                + "<img src=\"/grey-photo.png\" style=\"display:block;width:100%;height:45vh\">"
+                + (1...12).map { "<p>Paragraph \($0) of a dark page.</p>" }.joined()
+                + "<img src=\"/grey-photo.png\" style=\"display:block;width:100%;height:45vh\">"
+                + (13...40).map { "<p>Paragraph \($0) of a dark page.</p>" }.joined()))
+        case "/dark-hidden-third":
+            return .html(darkPage("<h1 id=text style=\"margin:0;height:10vh\">An article</h1>"
+                + "<img src=\"/grey-photo.png\" style=\"display:block;width:100%;height:45vh\">"
+                + "<img src=\"/grey-photo.png\" style=\"display:block;width:100%;height:45vh\">"
+                + "<img src=\"/grey-photo.png\" style=\"display:block;width:100%;height:45vh;visibility:hidden\">"
+                + "<img src=\"/grey-photo.png\" style=\"display:block;width:100%;height:45vh;opacity:0\">"
+                + (1...40).map { "<p>Paragraph \($0) of a dark page.</p>" }.joined()))
+        // Shadows whose channels come from a variable (both syntaxes, an alias, one held in a
+        // variable), a light glow, and a plain shadow to compare with.
+        case "/dark-shadow-channels":
+            return .html(page(style: """
+                :root{--ink: 0 0 0; --inkc: 0, 0, 0; --glow: 255 255 255; --alias: var(--ink); --lift: 0 2px 8px rgb(var(--ink) / .8)}
+                body{margin:0;background:#111;color:#eee} div{margin:16px;padding:8px;background:#1c1c1e}
+                #space{box-shadow:0 2px 8px rgb(var(--ink) / .8)} #comma{box-shadow:0 2px 8px rgba(var(--inkc), .8)}
+                #glow{box-shadow:0 0 8px rgb(var(--glow) / .8)} #alias{box-shadow:0 2px 8px rgb(var(--alias) / 80%)}
+                #held{box-shadow:var(--lift)} #plain{box-shadow:0 2px 8px rgba(0,0,0,.8)}
+                """, body: """
+                <p id=text>Shadows</p><div id=space>a</div><div id=comma>b</div><div id=glow>c</div>
+                <div id=alias>d</div><div id=held>e</div><div id=plain>f</div>
+                """))
+        // A light page's buttons on surfaces the site made mid-toned or dark: a white label on a
+        // brand blue (4.2:1), a black one on a burnt orange (4.1:1), and a pair that doesn't read.
+        case "/light-buttons":
+            return .html(page(style: base + """
+                 .brand{background:#2973ff;color:#fff;padding:8px} .warm{background:#c2410c;color:#000;padding:8px}
+                .bad{background:#333;color:#555;padding:8px}
+                """, body: """
+                <p id=text>Buttons</p><a id=brand class=brand>Buy</a><div id=warm class=warm>Warm</div>
+                <a id=inline style="display:block;background:#2973ff;color:white">Inline</a><div id=bad class=bad>Low</div>
+                <div id=faint class=brand style="-webkit-text-fill-color:rgba(255,255,255,.1)">Faint fill</div>
+                """))
+        // A single-page app with no background of its own (light, and with a dark scheme alone)
+        // whose later view brings one: a new sheet, or a class on the body.
+        case "/bare-spa", "/dark-bare-spa":
+            return .html(page(head: path == "/dark-bare-spa" ? "<meta name=color-scheme content='dark'>" : "",
+                              style: ".tinted{background:\(path == "/dark-bare-spa" ? "#3a1d10" : "#ffe8d6")}", body: """
+                <p id=text>A view</p>
+                <script>
+                window.showView = (color) => { const s = document.createElement('style'); s.id = 'view';
+                  s.textContent = 'body{background:' + color + '}'; document.head.append(s); history.pushState({}, '', location.pathname + '?view'); };
+                window.leaveView = () => { document.getElementById('view').remove(); history.pushState({}, '', location.pathname + '?home'); };
+                </script>
+                """))
+        // A whole border held in one variable, used by shorthands; a later rule sets a width.
+        case "/border-variable":
+            return .html(page(style: base + """
+                 #box{border:var(--line);padding:8px} #thick{border:var(--line)} #thick{border-width:4px}
+                #bottom{border-bottom:var(--line)} #alias{border:var(--rule)}
+                #own{--line:2px solid currentcolor;border:var(--line);color:#0a7a2f} #scope{--edge:1px solid #dddddd}
+                #outside{border:var(--edge, 3px solid #c00000)}
+                #channels{--rgb:192 0 0;--made:1px solid rgb(var(--rgb));border:var(--made)}
+                #fallback{--kept:var(--edge, 1px solid #c00000);border:var(--kept)}
+                #parts{--w:2px;--c:#c00000;--pieces:var(--w) solid var(--c);border:var(--pieces)}
+                #nested{--rgb:192 0 0;--color:rgb(var(--rgb));--through:1px solid var(--color);border:var(--through)}
+                :root{--line:1px solid #dddddd;--rule:var(--line)}
+                """, body: """
+                <p id=text>Borders</p><div id=box>Box</div><div id=thick>Thick</div><div id=bottom>Bottom</div><div id=alias>Alias</div>
+                <div id=own>Own color</div><div id=scope>Scope</div><div id=outside>Outside</div>
+                <div id=channels>Channels</div><div id=fallback>Fallback</div><div id=parts>Parts</div><div id=nested>Nested</div>
+                """))
         case "/dark-dynamic":
             return .html(darkPage("<p id=text>Dynamic</p><style>.card{background:#1c1c1e;color:#f5f5f7;padding:8px}</style>"))
         case "/dark-frames":
@@ -403,10 +472,13 @@ struct DarkPagesTests {
         }
     }
 
-    private func makeHarness(style: UIUserInterfaceStyle, darkPages: any PageAppearanceStore = InMemoryPageAppearanceStore(defaultAppearance: .dark))
-        async throws -> Harness
-    {
-        let harness = try await Harness(darkPages: darkPages, pageScripts: HandlerPageScripts(), route: Self.route)
+    private func makeHarness(
+        style: UIUserInterfaceStyle, darkPages: any PageAppearanceStore = InMemoryPageAppearanceStore(defaultAppearance: .dark),
+        paneSize: CGSize = CGSize(width: 390, height: 780)
+    ) async throws -> Harness {
+        let harness = try await Harness(paneSize: paneSize, darkPages: darkPages, pageScripts: HandlerPageScripts(), route: Self.route)
+        // A pane larger than the harness's window (an iPad's) still lies wholly in it.
+        harness.window.frame.size = CGSize(width: max(1000, paneSize.width), height: max(1000, paneSize.height))
         harness.window.overrideUserInterfaceStyle = style
         harness.pool.interfaceStyle = style
         return harness
@@ -516,6 +588,9 @@ struct DarkPagesTests {
         try await settle(tab, harness: harness)
         #expect(try await luminance("backgroundColor", of: "html", in: tab, harness: harness) < 0.02)
         #expect(try await luminance("color", of: "#text", in: tab, harness: harness) > 0.6)
+        // Plain's own background on the root is the ground past the page's edges, not a card
+        // lifted off it.
+        #expect(try await style("backgroundColor", of: "html", in: tab, harness: harness) == "rgb(24, 24, 24)")
     }
 
     /// The owner's case: a page like apple.com, light by design with black heroes and dark cards.
@@ -739,6 +814,15 @@ struct DarkPagesTests {
         for id in ["#red", "#photo", "#big", "#private", "#on-dark"] {
             #expect(try await style("filter", of: id, in: tab, harness: harness) == "none", "\(id) keeps its colors")
         }
+        // A picture that shows something else now is judged again: a photo swapped into an
+        // inverted logo's place loses the inversion, a wordmark swapped into a photo's gets it.
+        _ = try await harness.evaluate("""
+            document.querySelector('#png').src = '/grey-photo.png'; document.querySelector('#photo').src = '/wordmark.png'; 1
+            """, in: tab)
+        #expect(try await waitFor("""
+            getComputedStyle(document.querySelector('#png')).filter === 'none'
+              && getComputedStyle(document.querySelector('#photo')).filter.includes('invert')
+            """, in: tab, harness: harness), "swapped pictures are judged again")
         // Off for the site: the pictures are as made again.
         await tab.setPageAppearance(.off)
         try await waitUntil("off") { tab.darkPages == .offForSite }
@@ -1287,6 +1371,197 @@ struct DarkPagesTests {
         _ = try await harness.evaluate("showArticle(); 1", in: tab)
         try await waitUntil("article lightened again") { tab.darkPages == .converted }
         #expect(try await luminance("backgroundColor", of: "body", in: tab, harness: harness) > 0.85)
+    }
+
+    /// The galleries stay as made and the illustrated articles are lightened at every pane size:
+    /// a phone, the Duo's inner screen and the largest iPad. An article's third illustration of
+    /// the same size, after its prose, doesn't make it a gallery; nor does a hidden one.
+    @Test(arguments: [[390.0, 780.0], [950.0, 668.0], [1032.0, 1376.0]])
+    func galleriesAndIllustratedArticlesAtEveryPaneSize(size: [Double]) async throws {
+        let harness = try await makeHarness(
+            style: .light, darkPages: InMemoryPageAppearanceStore(defaultAppearance: .light), paneSize: CGSize(width: size[0], height: size[1])
+        )
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        for path in ["/dark-large-gallery", "/dark-captioned-gallery"] {
+            try await harness.load(path, in: tab)
+            try await waitUntil("left alone \(path) at \(size)") { tab.darkPages == .native }
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(tab.darkPages == .native, "\(path) at \(size)")
+            #expect(try await style("backgroundColor", of: "body", in: tab, harness: harness) == "rgb(17, 17, 17)", "\(path) at \(size)")
+            await capture("light-\(Int(size[0]))\(path.replacingOccurrences(of: "/", with: "-"))", tab, harness: harness)
+        }
+        let width = (try await harness.evaluate("innerWidth", in: tab) as? NSNumber)?.intValue
+        #expect(width == Int(size[0]), "the page is laid out at the pane's width: \(String(describing: width))")
+        for path in ["/dark-illustrated", "/dark-article-third", "/dark-hidden-third"] {
+            try await harness.load(path, in: tab)
+            try await waitUntil("lightened \(path) at \(size)") { tab.darkPages == .converted }
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(tab.darkPages == .converted, "\(path) at \(size)")
+            #expect(try await luminance("backgroundColor", of: "body", in: tab, harness: harness) > 0.85, "\(path) at \(size)")
+            #expect(try await luminance("color", of: "#text", in: tab, harness: harness) < 0.05, "\(path) at \(size)")
+            await capture("light-\(Int(size[0]))\(path.replacingOccurrences(of: "/", with: "-"))", tab, harness: harness)
+        }
+    }
+
+    /// Off (as made) never offers Light on the galleries, at each size.
+    @Test(arguments: [[390.0, 780.0], [950.0, 668.0], [1032.0, 1376.0]])
+    func theDarkCheckLeavesGalleriesAtEveryPaneSize(size: [Double]) async throws {
+        let harness = try await makeHarness(style: .light, darkPages: InMemoryPageAppearanceStore(), paneSize: CGSize(width: size[0], height: size[1]))
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        for path in ["/dark-large-gallery", "/dark-captioned-gallery"] {
+            try await harness.load(path, in: tab)
+            try await waitUntil("not offered \(path) at \(size)") { tab.darkPages == .native }
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(tab.darkPages == .native, "\(path) at \(size)")
+        }
+    }
+
+    /// The opacity of the first color in a computed shadow.
+    private func shadowAlpha(_ selector: String, in tab: Tab, harness: Harness) async throws -> Double {
+        let value = try await harness.evaluate("""
+            (() => { const s = getComputedStyle(document.querySelector('\(selector)')).boxShadow;
+              const m = s.match(/(?:rgba?|color)\\(([^)]*)\\)/);
+              const n = m ? m[1].match(/[\\d.]+/g).map(Number) : [];
+              return n.length >= 4 ? n[3] : n.length === 3 ? 1 : -1; })()
+            """, in: tab)
+        return try #require(value as? Double ?? (value as? Int).map(Double.init))
+    }
+
+    /// Toward light a dark shadow keeps 30% of its opacity, also when its channels come from a
+    /// variable (`rgb(var(--rgb) / .8)`, either syntax, an alias, a shadow held in a variable);
+    /// a light glow keeps all of it.
+    @Test func shadowsThroughChannelVariablesAreSoftenedTowardLight() async throws {
+        let harness = try await makeHarness(style: .light, darkPages: InMemoryPageAppearanceStore(defaultAppearance: .light))
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/dark-shadow-channels", in: tab)
+        try await waitUntil("lightened") { tab.darkPages == .converted }
+        try await settle(tab, harness: harness)
+        await capture("light-shadow-channels", tab, harness: harness)
+        for id in ["#plain", "#space", "#comma", "#alias", "#held"] {
+            let alpha = try await shadowAlpha(id, in: tab, harness: harness)
+            let shadow = try await style("boxShadow", of: id, in: tab, harness: harness)
+            #expect(abs(alpha - 0.24) < 0.011, "\(id): \(alpha) (\(shadow))")
+        }
+        let glow = try await shadowAlpha("#glow", in: tab, harness: harness)
+        #expect(abs(glow - 0.8) < 0.011, "a light glow stays: \(glow)")
+        // As made again under Off: nothing of the mix stays.
+        await tab.setPageAppearance(.off)
+        try await waitUntil("off") { tab.darkPages == .offForSite }
+        let made = try await shadowAlpha("#space", in: tab, harness: harness)
+        #expect(abs(made - 0.8) < 0.011, "as made again: \(made)")
+    }
+
+    /// A converted page that had no background of its own follows a later view that brings one
+    /// (a new sheet, a class on the body) and one that drops it again: the area past its edges
+    /// takes the view's converted background, and Plain's own leaves the root while the site has
+    /// one. Both ways.
+    @Test(arguments: [UIUserInterfaceStyle.dark, .light])
+    func aConvertedPageWithNoBackgroundFollowsALaterViews(style appStyle: UIUserInterfaceStyle) async throws {
+        let toLight = appStyle == .light
+        let harness = try await makeHarness(style: appStyle, darkPages: InMemoryPageAppearanceStore(defaultAppearance: toLight ? .light : .dark))
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load(toLight ? "/dark-bare-spa" : "/bare-spa", in: tab)
+        try await waitUntil("converted") { tab.darkPages == .converted }
+        try await settle(tab, harness: harness)
+        let webView = try #require(harness.pool.existingWebView(for: tab))
+        func ground() -> [Int] {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0
+            webView.underPageBackgroundColor.getRed(&r, green: &g, blue: &b, alpha: nil)
+            return [r, g, b].map { Int(($0 * 255).rounded()) }
+        }
+        func background(_ selector: String) async throws -> [Int] {
+            try await style("backgroundColor", of: selector, in: tab, harness: harness).matches(of: /[\d.]+/).compactMap { Double($0.0) }.map { Int($0.rounded()) }
+        }
+        func near(_ a: [Int], _ b: [Int]) -> Bool { a.count >= 3 && b.count >= 3 && zip(a, b.prefix(3)).allSatisfy { abs($0 - $1) <= 2 } }
+        let plain = toLight ? [240, 240, 240] : [24, 24, 24]
+        #expect(near(ground(), plain), "no background of its own: Plain's ground, \(ground())")
+        // A new sheet gives the body a tinted background.
+        _ = try await harness.evaluate("showView('\(toLight ? "#102a43" : "#dbe8ff")'); 1", in: tab)
+        try await waitUntil("the ground follows the view") { !near(ground(), plain) }
+        let view = try await background("body")
+        #expect(near(ground(), view), "ground \(ground()), body \(view)")
+        #expect(toLight ? view[2] > 200 && view[2] > view[0] : view[2] < 90 && view[2] > view[0], "converted, tint kept: \(view)")
+        #expect(try await style("backgroundColor", of: "html", in: tab, harness: harness) == "rgba(0, 0, 0, 0)", "Plain's own background is off the root")
+        await capture("\(toLight ? "light" : "dark")-bare-spa-view", tab, harness: harness)
+        // The view leaves: Plain's ground again.
+        _ = try await harness.evaluate("leaveView(); 1", in: tab)
+        try await waitUntil("the ground goes back") { near(ground(), plain) }
+        let root = try await background("html")
+        #expect(near(root, plain), "Plain's own background is back on the root: \(root)")
+        // A class on the body.
+        _ = try await harness.evaluate("document.body.className = 'tinted'; 1", in: tab)
+        try await waitUntil("the ground follows the class") { !near(ground(), plain) }
+        let tinted = try await background("body")
+        #expect(near(ground(), tinted), "ground \(ground()), body \(tinted)")
+        #expect(tab.darkPages == .converted)
+    }
+
+    /// Toward dark, the site's own text on a surface it made mid-toned or dark stands where the
+    /// pair reads (3:1): a white label on a brand blue stays white (it was pushed dark), a black
+    /// one on a burnt orange stays black. A pair that doesn't read is fixed as before.
+    @Test func aBrandButtonKeepsItsLabelTowardDark() async throws {
+        let harness = try await makeHarness(style: .dark)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/light-buttons", in: tab)
+        try await waitUntil("darkened") { tab.darkPages == .converted }
+        try await settle(tab, harness: harness)
+        await capture("dark-light-buttons", tab, harness: harness)
+        for id in ["#brand", "#inline"] {
+            #expect(try await style("backgroundColor", of: id, in: tab, harness: harness) == "rgb(41, 115, 255)", "\(id)")
+            #expect(try await style("color", of: id, in: tab, harness: harness) == "rgb(255, 255, 255)", "\(id)")
+        }
+        #expect(try await style("backgroundColor", of: "#warm", in: tab, harness: harness) == "rgb(194, 65, 12)")
+        #expect(try await style("color", of: "#warm", in: tab, harness: harness) == "rgb(0, 0, 0)")
+        #expect(try await luminance("color", of: "#bad", in: tab, harness: harness) > 0.3, "a pair that doesn't read is fixed")
+        let rows = try await audit(tab, harness: harness)
+        for row in rows { #expect(row.ratio >= 4.5, "\(row.id): \(row.ratio) (\(row.color) on \(row.bg))") }
+        #expect(rows.contains { $0.id == "bad" } && rows.contains { $0.id == "faint" } && !rows.contains { $0.id == "brand" },
+                "a text fill of its own goes through the contrast pass")
+    }
+
+    /// A whole border held in one variable (`--line: 1px solid #ddd; border: var(--line)`) is
+    /// darkened through the variable's color alone: widths a later rule sets stay.
+    @Test func aBorderShorthandFromOneVariableIsConverted() async throws {
+        let harness = try await makeHarness(style: .dark)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/border-variable", in: tab)
+        try await waitUntil("darkened") { tab.darkPages == .converted }
+        try await settle(tab, harness: harness)
+        await capture("dark-border-variable", tab, harness: harness)
+        for (id, side) in [
+            ("#box", "borderTopColor"), ("#box", "borderLeftColor"), ("#thick", "borderRightColor"), ("#bottom", "borderBottomColor"),
+            ("#alias", "borderTopColor"),
+        ] {
+            let l = try await luminance(side, of: id, in: tab, harness: harness)
+            #expect(l < 0.2 && l > 0.01, "\(id) \(side): \(l)")
+        }
+        #expect(try await style("borderTopWidth", of: "#thick", in: tab, harness: harness) == "4px")
+        #expect(try await style("borderTopWidth", of: "#box", in: tab, harness: harness) == "1px")
+        // An override with no color of its own is a border in the text's color, not the grey of
+        // the value it replaces; where the variable isn't set, the shorthand's fallback colors it.
+        let ownBorder = try await style("borderTopColor", of: "#own", in: tab, harness: harness)
+        let ownText = try await style("color", of: "#own", in: tab, harness: harness)
+        #expect(ownBorder == ownText, "border \(ownBorder), text \(ownText)")
+        // A color function over channel variables, an alias with a fallback, a border in parts.
+        for id in ["#outside", "#channels", "#fallback", "#parts", "#nested"] {
+            let border = try await style("borderTopColor", of: id, in: tab, harness: harness)
+            let parts = border.matches(of: /[\d.]+/).compactMap { Double($0.0) }
+            #expect(parts.count >= 3 && parts[0] > 150 && parts[1] < 60 && parts[2] < 60, "\(id) keeps its red: \(border)")
+        }
+        #expect(try await style("borderTopWidth", of: "#parts", in: tab, harness: harness) == "2px")
+        #expect(try await style("borderTopWidth", of: "#outside", in: tab, harness: harness) == "3px")
     }
 
     @Test func aDarkSchemeWithNoColorsIsLightened() async throws {

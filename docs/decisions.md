@@ -876,6 +876,67 @@ Research and sources: docs/research/dark-mode.md.
   off, and a user script cannot ask the app synchronously. The pool builds the script with the
   list and swaps it in every controller when the list changes (rare), keeping the other scripts.
 
+## Page appearance: polish bucket B7 (2026-11-28)
+
+The review leftovers of "Page appearance works both ways" (below), and two of the engine's
+recorded limits. Tests: `WebEngineTests/DarkPagesTests`.
+
+- **Toward dark, a site's own pair on a surface it made stands when it reads (3:1).** A white
+  label on a brand blue (#2973FF, 4.2:1) missed the 4.5:1 target and was pushed dark, because
+  white can't get lighter. Now text on a surface the site made dark or mid-toned (one Plain did
+  not convert) keeps the site's color when the pair reaches 3:1, WCAG's floor for large text and
+  controls, as it already does toward light. Under 3:1 the text is fixed as before, so a pair
+  that doesn't read never stays; text with a `-webkit-text-fill-color` of its own always goes
+  through the contrast pass, both ways. Not the light rule whole (no floor): toward dark Plain has
+  always promised readable text on dark surfaces, and a floor keeps that.
+- **A shadow whose channels come from a variable is softened toward light** like any dark shadow:
+  `rgb(var(--rgb) / .8)` becomes `color-mix(in srgb, rgb(...) var(--plain-a-rgb, 100%),
+  transparent)`, the variable's twin holding 30% for dark channels and 100% for a light glow.
+  The channels' own twin can't carry an alpha, and the alpha's place depends on the syntax
+  (space or comma) the variable holds; mixing the whole color toward clear needs neither.
+- **The ground past a converted page's edges follows the page.** A page judged with no
+  background of its own carries Plain's on its root. When a later view brings one (a new sheet, a
+  class on the body) Plain's leaves the root, so the site's shows as the page's, and the area
+  past the edges takes its converted color; when the view goes, Plain's comes back. Looked at in
+  idle time after a change of the page's sheets or of the root's or body's class or style: one
+  or two style reads, no reload, both directions. It is driven by the engine's own watch, not
+  the shell's address-change call (that one is sent only for pages shown as made and lightened
+  ones). Found on the way: toward dark, Plain's own root background on such a page was lifted
+  like a dark card on a light section (#242424 against #181818 past the edges); it no longer is.
+- **A gallery goes on.** Two pictures over the check points are a gallery when a third of their
+  size follows within their own gap plus a quarter of a picture's height (room for a caption),
+  and shows. Before, any third picture of that size anywhere on the page counted, hidden ones
+  too, so an article with three illustrations of one size stayed dark under Light. A gallery
+  whose rows sit further apart than that is now lightened around its pictures (never the
+  pictures); galleries with three different pictures at the points are unchanged.
+- **A border held whole in one variable** (`--line: 1px solid #ddd; border: var(--line)`) is
+  converted: the variable gets one more twin with its color alone (`--plain-e-line`), and the
+  shorthand's color longhands use it. The shorthand is still never repeated (it would reset a
+  width a later rule sets). The color is the value's first part that is one (a plain color, a
+  color function over other variables, a color variable); an alias points at the other
+  variable's twin, a shorthand's own `var()` fallback gives the twin's fallback, and a value
+  with no color says `currentcolor`, so an override never inherits the twin of what it
+  replaces. A sheet that defines the variable after using it is rewritten once more (only
+  for a border's variable: nothing else would catch it, the element pass doesn't read borders).
+- **A picture whose `src` changes is judged again as a logo**, and an inversion made for the old
+  picture comes off in the same turn, before the next frame: a photo swapped into a logo's place
+  never shows inverted, and a logo that replaces a lazy loader's placeholder is inverted.
+- **Two values wait for `FixedChoices`** (bucket B1 owned the file): the 3:1 floor and the
+  gallery's quarter are `DarkPages.asMadeContrast` and `DarkPages.galleryGap` in
+  `DarkPagesEngine.swift`, marked TODO.
+- **Limits looked at and kept:** anonymous `@layer` twins, in-place CSSOM edits, one late large
+  sheet in one go, a grey CSS `fill` in a colored SVG logo, a theme class on a large subtree,
+  closed shadow roots, `about:srcdoc` and `about:blank` frames, non-CORS pictures. The reasons
+  are in docs/polish-backlog.md.
+- **The capture test's card** is asserted again. On the iPad Pro simulator the first app launch
+  of a test run never goes idle (every action waited the full 60 s, for more than four minutes),
+  so the card's 8 s were over before the test looked. The capture test now launches the app
+  once, ends it, and runs on the second launch, which idles at once (the card found 41 s into
+  the test, the whole test 250 s there).
+- **Engine test captures are blank on the test Macs** (`PLAIN_CAPTURE_DIR`: `takeSnapshot` in
+  the package's test host returns a white picture for every page, old tests included). The
+  looks were read from the UI tests' captures instead; the engine tests check computed colors.
+
 ## Page appearance works both ways: Light lightens dark-only sites (2026-11-28)
 
 Owner: "the 'dark mode' feature for turning light apps dark shouldn't be dark mode only, it should

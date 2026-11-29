@@ -58,10 +58,11 @@ public final class ThumbnailService {
         // back to a slow, large software render. A frozen page may never answer.
         callWithWebKitTimeout(fallback: nil) { done in
             webView.takeSnapshot(with: configuration) { image, _ in done(image) }
-        } completion: { [weak self, weak tab] (image: UIImage?) in
+        } completion: { [weak self, weak tab, weak webView] (image: UIImage?) in
             signposter.endInterval(Signposts.tabSnapshot, interval)
             let snapshotTime = ContinuousClock.now - started
-            guard let self, let image, self.generations[id] == generation else { return }
+            // A Screen Time limit that began meanwhile covers the page: the picture would show it.
+            guard let self, let image, self.generations[id] == generation, webView?.isBlockedByScreenTime != true else { return }
             self.cache.setObject(image, forKey: id as NSUUID, cost: Self.cost(of: image))
             tab?.thumbnailRevision += 1
             // A private tab's page never reaches the disk; its thumbnail lives in memory only.

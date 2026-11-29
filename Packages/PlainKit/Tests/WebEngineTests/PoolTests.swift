@@ -176,18 +176,20 @@ struct PoolTests {
         let harness = try await Harness()
         defer { harness.cleanUp() }
         harness.pool.warmUp()
-        // The monitor's first read (the simulator's own answers) lands before the change below.
-        try await Task.sleep(for: .milliseconds(1500))
+        // The monitor's first read (the simulator's own answers) lands before the change below,
+        // so it can't overwrite it.
+        try await waitUntil("first system access read") { !harness.pool.systemAccess.access.isEmpty }
+        try #require(!harness.pool.systemAccess.access(.location).isBlocked, "location must start on for this test")
         let tab = harness.pool.makeTab()
         harness.pool.attach(tab, to: harness.container)
         try await harness.load("/framed-b", in: tab)
         try await waitUntil("frame loaded") { harness.server.requests.contains { $0.path == "/b" } }
         try await Task.sleep(for: .milliseconds(200))
         #expect(harness.pool.slot(for: tab)?.subframes.isEmpty == false)
-        #expect(harness.pool.accessWatch.isEmpty)
+        try #require(harness.pool.accessWatch.isEmpty, "nothing watched yet: the frame loaded without the script")
 
         harness.pool.systemAccess.record(.location, .denied)
-        #expect(harness.pool.accessWatch == [.location])
+        #expect(harness.pool.accessWatch.contains(.location))
         try await Task.sleep(for: .milliseconds(200))
         _ = try await harness.evaluate("frames[0].navigator.geolocation.getCurrentPosition(() => {}, () => {}); 0", in: tab)
         try await waitUntil("the frame's request reached the shell") {

@@ -77,6 +77,7 @@ extension WebViewPool {
         // only when it is the link's own image, or, with no link reported, an image outside any
         // link.
         let pressed = await pressedImage(in: webView)
+        if webView.isBlockedByScreenTime { return nil }
         let slot = slot(for: tab)
         let framePress = slot?.lastSubframePress ?? 0
         if let pressed, pressed.time > framePress {
@@ -189,6 +190,8 @@ extension WebViewPool {
     // MARK: - Actions
 
     func perform(_ item: LinkMenuItem, on element: LinkElement, in tab: Tab) {
+        // A Screen Time limit began while the menu was open: nothing of the page leaves it.
+        if isBlockedByScreenTime(tab) { return }
         Signposts.signposter.emitEvent(Signposts.linkMenuAction, "\(item.rawValue, privacy: .public)")
         let link = element.linkURL
         switch item {

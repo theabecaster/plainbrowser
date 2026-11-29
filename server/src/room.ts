@@ -1,21 +1,28 @@
 // One Durable Object per site: the live sockets of that site's threads (site-chat.md, section 7).
 //
-// The server replays nothing on a socket (the app subscribes, then fetches the newest page), so
-// admission is: refuse if closed or full, check the thread in D1, check again, accept, send here.
+// The server replays nothing on a socket (the app subscribes, then fetches), so admission is:
+// refuse if closed or too busy, check the thread in D1 (within a deadline), check again,
+// accept, send here. Nothing awaits between the second check and the accept.
 //
-// The room is the authority for "closed". It keeps removed threads and site blocks in its own
-// SQLite storage, read synchronously. Moderation calls closeThread/closeSite BEFORE its D1 write;
-// they record the flag and close the sockets at once. Admission checks the flags before its D1
-// read and again after it, with no await between that check and the accept, so no socket is
-// admitted once a close has entered the room. Every operation is idempotent: an interrupted
-// moderation is simply repeated. reopenThread/unblockSite undo them (after the D1 write).
+// The room is the authority for "closed". It keeps removed threads and its site's block in its
+// own SQLite storage, read synchronously, each with the version of the moderation operation
+// that set it (moderation_actions.id in D1). An operation applies only if its version is newer
+// than the stored one, so a delayed or repeated older call never undoes a newer one.
+// Moderation calls the room BEFORE its D1 write (README, "Moderation").
 //
 // Presence: a new socket hears its own count at once; the others hear changes from one pass
 // per room, run by an alarm at most every PRESENCE_DELAY_MS, and only when their count changed.
-// So a burst of N connections costs O(N) frames. An alarm does not keep the room awake.
 import { DurableObject } from "cloudflare:workers";
 import { errorResponse } from "./http";
-import { FULL_RETRY_AFTER_S, PRESENCE_DELAY_MS, SITE_SOCKET_LIMIT, THREAD_SOCKET_LIMIT } from "./limits";
+import {
+  ADMISSION_DEADLINE_MS,
+  ADMISSION_READ_LIMIT,
+  FULL_RETRY_AFTER_S,
+  PRESENCE_DELAY_MS,
+  SITE_SOCKET_LIMIT,
+  THREAD_SOCKET_LIMIT,
+  TRANSPORT_LIMIT,
+} from "./limits";
 import { readThread, type ThreadAccess } from "./store";
 import type { LiveFrame } from "./types";
 
@@ -32,38 +39,49 @@ export function connectRequest(thread: string): Request {
 }
 
 export class SiteRoom extends DurableObject<Env> {
-  /** The contract's limits. Fields so tests can lower or break them. */
-  limits = { thread: THREAD_SOCKET_LIMIT, site: SITE_SOCKET_LIMIT };
+  /** The limits and the test seams are fields so tests can lower or break them. */
+  limits = { thread: THREAD_SOCKET_LIMIT, site: SITE_SOCKET_LIMIT, transports: TRANSPORT_LIMIT, reads: ADMISSION_READ_LIMIT };
+  deadlineMs = ADMISSION_DEADLINE_MS;
   load: (thread: string) => Promise<ThreadAccess> = (thread) => readThread(this.env.DB, thread);
   armAlarm: () => Promise<void> = async () => {
     // After an eviction the in-memory flag is gone, but the alarm is not: never push it later.
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + PRESENCE_DELAY_MS);
   };
 
+  /** Admission reads in flight. Only requests in flight hold it, and a room with a request in
+   *  flight does not hibernate, so it is 0 whenever the room is (re)built. */
+  private reading = 0;
   private presenceScheduled = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS removed (thread TEXT PRIMARY KEY);
-      CREATE TABLE IF NOT EXISTS blocked (site TEXT PRIMARY KEY);`);
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS removed (thread TEXT PRIMARY KEY, version INTEGER NOT NULL, removed INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS block (id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL, blocked INTEGER NOT NULL);`);
   }
 
   /** Opens a socket on one thread. */
   override async fetch(request: Request): Promise<Response> {
     const thread = new URL(request.url).searchParams.get("thread");
     if (request.headers.get("Upgrade") !== "websocket" || !thread) return errorResponse("bad_request");
-    const early = this.refusal(thread);
-    if (early) return early;
+    const closed = this.closedRefusal(thread);
+    if (closed) return closed;
+    if (this.reading >= this.limits.reads) return full();
+
+    this.reading += 1;
     let access: ThreadAccess;
     try {
-      access = await this.load(thread);
+      access = await deadline(this.load(thread), this.deadlineMs);
     } catch {
-      return errorResponse("internal");
+      return errorResponse("internal"); // D1 failed or was too slow; a late answer accepts nothing
+    } finally {
+      this.reading -= 1;
     }
     if (!access.ok) return errorResponse(access.code);
+
     // No await from here on: a close or a connection that entered during the read counts now.
-    const late = this.refusal(thread);
-    if (late) return late;
+    const closedNow = this.closedRefusal(thread);
+    if (closedNow) return closedNow;
+    if (this.isFull(thread)) return full();
     const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
     this.ctx.acceptWebSocket(server, [thread]);
     const here = this.count(thread);
@@ -73,33 +91,42 @@ export class SiteRoom extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  /** The write path's broadcast (phase 2). A `removed` state closes the thread instead. */
-  async publish(thread: string, frame: LiveFrame): Promise<void> {
-    if (frame.type === "state" && frame.state === "removed") return this.closeThread(thread);
+  /**
+   * The write path's broadcast (phase 2), in the order it is called; the write path keeps that
+   * order (README). A removal goes through closeThread, which carries its version: a `removed`
+   * state here is refused (false) and sends nothing.
+   */
+  async publish(thread: string, frame: LiveFrame): Promise<boolean> {
+    if (frame.type === "state" && frame.state === "removed") return false;
     for (const ws of this.ctx.getWebSockets(thread)) send(ws, frame);
+    return true;
   }
 
-  /** Moderation, before its D1 write: the thread is removed here from now on. */
-  async closeThread(thread: string): Promise<void> {
-    this.ctx.storage.sql.exec(`INSERT OR IGNORE INTO removed (thread) VALUES (?)`, thread);
-    for (const ws of this.ctx.getWebSockets(thread)) {
-      send(ws, { type: "state", state: "removed" });
-      close(ws, 1000, "removed");
+  /** Moderation removes a thread (before its D1 write). False when a newer operation won. */
+  async closeThread(thread: string, version: number): Promise<boolean> {
+    const applied = this.setRemoved(thread, version, true);
+    if (this.isRemoved(thread)) {
+      for (const ws of this.ctx.getWebSockets(thread)) {
+        send(ws, { type: "state", state: "removed" });
+        close(ws, 1000, "removed");
+      }
     }
+    return applied;
   }
 
-  async reopenThread(thread: string): Promise<void> {
-    this.ctx.storage.sql.exec(`DELETE FROM removed WHERE thread = ?`, thread);
+  async reopenThread(thread: string, version: number): Promise<boolean> {
+    return this.setRemoved(thread, version, false);
   }
 
-  /** Moderation, before its D1 write: `site` (this room's site or its host) is blocked. */
-  async closeSite(site: string): Promise<void> {
-    this.ctx.storage.sql.exec(`INSERT OR IGNORE INTO blocked (site) VALUES (?)`, site);
-    for (const ws of this.ctx.getWebSockets()) close(ws, 1000, "blocked");
+  /** Moderation blocks this room's site (before its D1 write). False when a newer one won. */
+  async closeSite(version: number): Promise<boolean> {
+    const applied = this.setBlocked(version, true);
+    if (this.isBlocked()) for (const ws of this.ctx.getWebSockets()) close(ws, 1000, "blocked");
+    return applied;
   }
 
-  async unblockSite(site: string): Promise<void> {
-    this.ctx.storage.sql.exec(`DELETE FROM blocked WHERE site = ?`, site);
+  async unblockSite(version: number): Promise<boolean> {
+    return this.setBlocked(version, false);
   }
 
   /** The count of open sockets on a thread ("3 here"). */
@@ -116,11 +143,11 @@ export class SiteRoom extends DurableObject<Env> {
   /** The peer closed: complete the handshake (required for hibernatable sockets). */
   override async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
     if (code >= 1000 && code < 5000 && ![1004, 1005, 1006, 1015].includes(code)) close(ws, code, reason);
-    else close(ws, 1011, "");
+    else close(ws);
     this.schedulePresence();
   }
 
-  override async webSocketError(ws: WebSocket): Promise<void> {
+  override async webSocketError(ws: WebSocket, _error: unknown): Promise<void> {
     close(ws, 1011, "error");
     this.schedulePresence();
   }
@@ -161,26 +188,77 @@ export class SiteRoom extends DurableObject<Env> {
     })();
   }
 
-  /** Closed, blocked or full, as an error response; null when the thread may take a socket. */
-  private refusal(thread: string): Response | null {
-    const sql = this.ctx.storage.sql;
-    if (sql.exec(`SELECT 1 FROM blocked LIMIT 1`).toArray().length > 0) return errorResponse("blocked_site");
-    if (sql.exec(`SELECT 1 FROM removed WHERE thread = ?`, thread).toArray().length > 0) return errorResponse("removed");
-    const all = this.ctx.getWebSockets().filter(isOpen).length;
-    if (this.count(thread) >= this.limits.thread || all >= this.limits.site) {
-      return errorResponse("rate_limited", { "Retry-After": String(FULL_RETRY_AFTER_S) });
-    }
+  private closedRefusal(thread: string): Response | null {
+    if (this.isBlocked()) return errorResponse("blocked_site");
+    if (this.isRemoved(thread)) return errorResponse("removed");
     return null;
   }
 
-  /** Open sockets only: a closing one no longer holds a place. */
+  /**
+   * One pass over the room's sockets: all attached transports (closing ones hold runtime
+   * resources), and open ones for the site; the thread's open count comes from its tag.
+   */
+  private isFull(thread: string): boolean {
+    const all = this.ctx.getWebSockets();
+    let open = 0;
+    for (const ws of all) if (isOpen(ws)) open += 1;
+    return all.length >= this.limits.transports || open >= this.limits.site || this.count(thread) >= this.limits.thread;
+  }
+
+  /** Open sockets only: a closing one no longer holds a place in `here` or the thread limit. */
   private count(thread: string): number {
     return this.ctx.getWebSockets(thread).filter(isOpen).length;
   }
+
+  private isRemoved(thread: string): boolean {
+    return this.ctx.storage.sql.exec(`SELECT 1 FROM removed WHERE thread = ? AND removed = 1`, thread).toArray().length > 0;
+  }
+
+  private isBlocked(): boolean {
+    return this.ctx.storage.sql.exec(`SELECT 1 FROM block WHERE blocked = 1`).toArray().length > 0;
+  }
+
+  private setRemoved(thread: string, version: number, removed: boolean): boolean {
+    const cursor = this.ctx.storage.sql.exec(
+      `INSERT INTO removed (thread, version, removed) VALUES (?1, ?2, ?3)
+       ON CONFLICT (thread) DO UPDATE SET version = excluded.version, removed = excluded.removed
+       WHERE excluded.version > removed.version`,
+      thread,
+      version,
+      removed ? 1 : 0,
+    );
+    cursor.toArray();
+    return cursor.rowsWritten > 0;
+  }
+
+  private setBlocked(version: number, blocked: boolean): boolean {
+    const cursor = this.ctx.storage.sql.exec(
+      `INSERT INTO block (id, version, blocked) VALUES (1, ?1, ?2)
+       ON CONFLICT (id) DO UPDATE SET version = excluded.version, blocked = excluded.blocked
+       WHERE excluded.version > block.version`,
+      version,
+      blocked ? 1 : 0,
+    );
+    cursor.toArray();
+    return cursor.rowsWritten > 0;
+  }
+}
+
+function full(): Response {
+  return errorResponse("rate_limited", { "Retry-After": String(FULL_RETRY_AFTER_S) });
 }
 
 function isOpen(ws: WebSocket): boolean {
   return ws.readyState === WebSocket.OPEN;
+}
+
+/** `work`, or a rejection once `ms` have passed. */
+function deadline<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("admission deadline")), ms);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
 /** A socket that closed meanwhile throws on send; it has nothing left to receive. */
@@ -192,9 +270,10 @@ function send(ws: WebSocket, frame: LiveFrame): void {
   }
 }
 
-function close(ws: WebSocket, code: number, reason: string): void {
+function close(ws: WebSocket, code?: number, reason?: string): void {
   try {
-    ws.close(code, reason);
+    if (code === undefined) ws.close();
+    else ws.close(code, reason);
   } catch {
     // already closed
   }

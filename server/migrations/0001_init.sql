@@ -134,10 +134,25 @@ CREATE TABLE push_tokens (
 );
 CREATE INDEX push_tokens_user ON push_tokens (user_id);
 
--- Sites with no chat: the owner opted out, or a blocked category. A host entry also covers its
--- path-based sites (`github.com` covers `github.com/owner/repo`).
+-- Sites with no chat: the owner opted out, or a blocked category. One exact site key; a block
+-- never spreads to other sites.
 CREATE TABLE blocked_sites (
   site       TEXT    PRIMARY KEY,
   reason     TEXT    NOT NULL CHECK (reason IN ('owner', 'category')),
   created_at INTEGER NOT NULL
 );
+
+-- Moderation, in order. The id is the operation's version: it only rises (AUTOINCREMENT never
+-- reuses one), so a site's room can ignore a delayed older operation. The moderation path
+-- (phase 2) inserts a row, calls the room with its id, writes D1, then sets done_at; on a
+-- restart it repeats every row without done_at, oldest first (README, "Moderation").
+CREATE TABLE moderation_actions (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  action     TEXT    NOT NULL CHECK (action IN ('remove_thread', 'reopen_thread', 'block_site', 'unblock_site')),
+  site       TEXT    NOT NULL,                  -- the room
+  thread_id  TEXT,                              -- for the thread actions
+  created_at INTEGER NOT NULL,
+  done_at    INTEGER,
+  CHECK ((action IN ('remove_thread', 'reopen_thread')) = (thread_id IS NOT NULL))
+);
+CREATE INDEX moderation_actions_open ON moderation_actions (id) WHERE done_at IS NULL;

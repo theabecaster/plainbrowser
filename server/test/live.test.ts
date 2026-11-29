@@ -2,7 +2,6 @@ import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "c
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { FULL_RETRY_AFTER_S } from "../src/limits";
-import { closeRoomsForBlock, reopenRoomsForUnblock, roomsForBlock } from "../src/moderation";
 import { connectRequest, type SiteRoom } from "../src/room";
 import type { ThreadAccess } from "../src/store";
 import type { LiveFrame, Message } from "../src/types";
@@ -73,26 +72,62 @@ async function untilHere(site: string, thread: string, count: number): Promise<v
   throw new Error(`here never reached ${count}`);
 }
 
+interface Gate {
+  /** Resolves once the read has reached the gate: with "before", once D1 has answered. */
+  reached(): Promise<void>;
+  release(): void;
+  /** How many admission reads the room has started since the gate was set. */
+  loads(): Promise<number>;
+}
+
+interface Gated {
+  gateReached?: boolean;
+  loads?: number;
+}
+
 /**
  * Holds the room's next admission read at a gate. `snapshot: "before"` reads D1 first and then
- * waits (the read saw the database as it was); `"after"` waits and then reads.
+ * waits (the read saw the database as it was); `"after"` waits and then reads. The room marks
+ * the moment on the instance; the test polls it (a promise resolved inside the room cannot be
+ * awaited outside it).
  */
-async function gateNextLoad(site: string, snapshot: "before" | "after"): Promise<() => void> {
+async function gateNextLoad(site: string, snapshot: "before" | "after"): Promise<Gate> {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
   await runInDurableObject(room(site), (instance: SiteRoom) => {
     const original = instance.load;
+    const marks = instance as unknown as Gated;
     let used = false;
+    marks.loads = 0;
+    marks.gateReached = false;
     instance.load = async (thread: string): Promise<ThreadAccess> => {
+      marks.loads = (marks.loads ?? 0) + 1;
       if (used) return original(thread);
       used = true;
-      if (snapshot === "after") await gate;
+      if (snapshot === "after") {
+        marks.gateReached = true;
+        await gate;
+      }
       const result = await original(thread);
-      if (snapshot === "before") await gate;
+      if (snapshot === "before") {
+        marks.gateReached = true;
+        await gate;
+      }
       return result;
     };
   });
-  return release;
+  const mark = <K extends keyof Gated>(key: K) => runInDurableObject(room(site), (instance: SiteRoom) => (instance as unknown as Gated)[key]);
+  return {
+    async reached() {
+      for (let i = 0; i < 400; i++) {
+        if (await mark("gateReached")) return;
+        await sleep(5);
+      }
+      throw new Error("the read never reached the gate");
+    },
+    release,
+    loads: async () => (await mark("loads")) ?? 0,
+  };
 }
 
 function message(seq: number, body = `message ${seq}`): Message {
@@ -103,11 +138,15 @@ function message(seq: number, body = `message ${seq}`): Message {
 /** Lets queued frames arrive, to check that nothing more does. */
 const settle = () => sleep(100);
 
-async function setLimits(site: string, thread: number, all: number): Promise<void> {
+async function setLimits(site: string, limits: Partial<SiteRoom["limits"]>): Promise<void> {
   await runInDurableObject(room(site), (instance: SiteRoom) => {
-    instance.limits = { thread, site: all };
+    instance.limits = { ...instance.limits, ...limits };
   });
 }
+
+/** Moderation versions only rise; each test takes fresh ones. */
+let version = 0;
+const next = () => (version += 1);
 
 async function expectRefused(response: Response, status: number, code: string): Promise<void> {
   expect(response.status).toBe(status);
@@ -123,7 +162,6 @@ async function expectFull(response: Response): Promise<void> {
 
 const removeInD1 = (id: string) => env.DB.prepare(`UPDATE threads SET state = 'removed' WHERE id = ?1`).bind(id).run();
 const reviveInD1 = (id: string) => env.DB.prepare(`UPDATE threads SET state = 'live' WHERE id = ?1`).bind(id).run();
-const unblockInD1 = (site: string) => env.DB.prepare(`DELETE FROM blocked_sites WHERE site = ?1`).bind(site).run();
 
 describe("GET /v1/t/{id}/live", () => {
   it("replays nothing: the first frame is here", async () => {
@@ -229,23 +267,26 @@ describe("GET /v1/t/{id}/live", () => {
     it("close enters during admission's D1 read, which saw the thread live: 410", async () => {
       const site = uniqueSite();
       const id = await addThread({ site });
-      const release = await gateNextLoad(site, "before"); // the read sees "live"
+      const gate = await gateNextLoad(site, "before");
       const pending = connect(id);
-      await sleep(50);
-      await room(site).closeThread(id); // moderation: room first...
+      await gate.reached(); // the read has answered "live"
+      await room(site).closeThread(id, next()); // moderation: room first...
       await removeInD1(id); // ...then D1
-      release();
+      gate.release();
       await expectRefused(await pending, 410, "removed");
       expect(await room(site).here(id)).toBe(0);
     });
 
-    it("close enters before admission: refused without a socket, whatever D1 says", async () => {
+    it("close enters before admission: refused before D1, whatever D1 says", async () => {
       const site = uniqueSite();
       const id = await addThread({ site });
-      await room(site).closeThread(id); // moderation was interrupted before its D1 write
+      const gate = await gateNextLoad(site, "before");
+      gate.release();
+      await room(site).closeThread(id, next()); // moderation stopped before its D1 write
       await expectRefused(await connect(id), 410, "removed");
+      expect(await gate.loads()).toBe(0);
       await evictDurableObject(room(site));
-      await expectRefused(await connect(id), 410, "removed"); // the flag is stored, not in memory
+      await expectRefused(await connect(id), 410, "removed"); // stored, not in memory
     });
 
     it("an admitted socket is closed by a later close, also after eviction", async () => {
@@ -257,98 +298,87 @@ describe("GET /v1/t/{id}/live", () => {
       await s.until(1);
       await o.until(1);
       await evictDurableObject(room(site));
-      await room(site).closeThread(id);
+      expect(await room(site).closeThread(id, next())).toBe(true);
       expect((await s.until(2))[1]).toEqual({ type: "state", state: "removed" });
       expect((await s.closed).code).toBe(1000);
       expect(o.ws.readyState).toBe(WebSocket.OPEN);
       o.ws.close(1000);
     });
 
-    it("closing twice is harmless, and reopen lets sockets in again once D1 agrees", async () => {
+    it("versions: a repeat is harmless, and a delayed older reopen cannot undo a newer removal", async () => {
       const site = uniqueSite();
       const id = await addThread({ site });
-      await room(site).closeThread(id);
-      await room(site).closeThread(id);
-      await removeInD1(id);
-      await reviveInD1(id);
-      await expectRefused(await connect(id), 410, "removed"); // the room still says removed
-      await room(site).reopenThread(id);
+      const reopenV = next();
+      const removeV = next();
+      expect(await room(site).closeThread(id, removeV)).toBe(true);
+      expect(await room(site).closeThread(id, removeV)).toBe(false); // repeated
+      expect(await room(site).reopenThread(id, reopenV)).toBe(false); // older, arrives late
+      await expectRefused(await connect(id), 410, "removed");
+      // A newer reopen applies once D1 agrees, and a stale close cannot undo it.
+      expect(await room(site).reopenThread(id, next())).toBe(true);
+      expect(await room(site).closeThread(id, removeV)).toBe(false);
       const s = await open(id);
       await s.until(1);
+      await settle();
+      expect(s.ws.readyState).toBe(WebSocket.OPEN);
       s.ws.close(1000);
     });
 
-    it("publishing a removed state closes the thread the same way", async () => {
+    it("publish refuses a removed state: removal carries a version, through closeThread", async () => {
       const site = uniqueSite();
       const id = await addThread({ site });
       const s = await open(id);
       await s.until(1);
-      await room(site).publish(id, { type: "state", state: "removed" });
-      expect((await s.until(2))[1]).toEqual({ type: "state", state: "removed" });
-      expect((await s.closed).code).toBe(1000);
-      await expectRefused(await connect(id), 410, "removed");
+      expect(await room(site).publish(id, { type: "state", state: "removed" })).toBe(false);
+      await settle();
+      expect(s.frames).toHaveLength(1);
+      expect(s.ws.readyState).toBe(WebSocket.OPEN);
+      s.ws.close(1000);
     });
 
     it("a block entering during admission's read: 403", async () => {
       const site = uniqueSite();
       const id = await addThread({ site });
-      const release = await gateNextLoad(site, "before");
+      const gate = await gateNextLoad(site, "before");
       const pending = connect(id);
-      await sleep(50);
-      await closeRoomsForBlock(env, site);
+      await gate.reached();
+      await room(site).closeSite(next());
       await blockSite(site);
-      release();
+      gate.release();
       await expectRefused(await pending, 403, "blocked_site");
     });
 
-    it("a block closes every socket in the room and holds across eviction; unblock reopens", async () => {
+    it("a block closes every socket in the room and holds across eviction; a newer unblock reopens", async () => {
       const site = uniqueSite();
       const a = await open(await addThread({ site }));
       const id = await addThread({ site });
       const b = await open(id);
       await a.until(1);
       await b.until(1);
+      const staleUnblock = next();
       await evictDurableObject(room(site));
-      await closeRoomsForBlock(env, site); // interrupted before the D1 write
+      expect(await room(site).closeSite(next())).toBe(true); // stopped before the D1 write
       expect((await a.closed).code).toBe(1000);
       expect((await b.closed).code).toBe(1000);
       await evictDurableObject(room(site));
+      expect(await room(site).unblockSite(staleUnblock)).toBe(false); // older, late: ignored
       await expectRefused(await connect(id), 403, "blocked_site");
-      await reopenRoomsForUnblock(env, site);
+      expect(await room(site).unblockSite(next())).toBe(true);
       const c = await open(id);
       await c.until(1);
       c.ws.close(1000);
     });
 
-    it("a host-wide block reaches the rooms of its path-based sites", async () => {
-      const host = uniqueSite();
-      const repo = `${host}/owner/repo`;
-      const onHost = await addThread({ site: host });
-      const onRepo = await addThread({ site: repo });
-      await addThread({ site: `${host}/other/gone`, state: "removed" });
-      await addThread({ site: `${host}x.example`, kind: "site" }); // not under the host
-      expect((await roomsForBlock(env.DB, host)).sort()).toEqual([host, repo].sort());
-      expect(await roomsForBlock(env.DB, repo)).toEqual([repo]);
-
-      const h = await open(onHost);
-      const r = await open(onRepo);
-      await h.until(1);
-      await r.until(1);
-      await closeRoomsForBlock(env, host);
-      await blockSite(host);
-      expect((await h.closed).code).toBe(1000);
-      expect((await r.closed).code).toBe(1000);
-      await expectRefused(await connect(onRepo), 403, "blocked_site");
-
-      // Unblocking the host leaves a separate block of the repo in place.
-      await room(repo).closeSite(repo);
-      await unblockInD1(host);
-      await reopenRoomsForUnblock(env, host);
-      await expectRefused(await connect(onRepo), 403, "blocked_site");
-      await room(repo).unblockSite(repo);
-      const again = await open(onRepo);
-      await again.until(1);
-      again.ws.close(1000);
+    it("a block stays in its own room: a subdomain site is untouched", async () => {
+      const site = uniqueSite();
+      const sub = `alice.${site}`;
+      const onSub = await addThread({ site: sub });
+      const s = await open(onSub);
+      await s.until(1);
+      await room(site).closeSite(next());
+      await settle();
+      expect(s.ws.readyState).toBe(WebSocket.OPEN);
+      s.ws.close(1000);
     });
 
     it("D1 alone still refuses: removed or blocked with no room flag", async () => {
@@ -362,12 +392,12 @@ describe("GET /v1/t/{id}/live", () => {
     });
   });
 
-  describe("limits and closing", () => {
+  describe("limits and budgets", () => {
     it("refuses past the thread and site limits, and recovers after a close and an eviction", async () => {
       const site = uniqueSite();
       const id = await addThread({ site });
       const other = await addThread({ site });
-      await setLimits(site, 2, 3);
+      await setLimits(site, { thread: 2, site: 3 });
       const a = await open(id);
       const b = await open(id);
       await expectFull(await connect(id));
@@ -380,7 +410,7 @@ describe("GET /v1/t/{id}/live", () => {
       await d.until(1);
 
       await evictDurableObject(room(site));
-      await setLimits(site, 2, 3); // the field resets; the counts come from the runtime
+      await setLimits(site, { thread: 2, site: 3 }); // the field resets; counts come from the runtime
       await expectFull(await connect(id));
       await expectFull(await connect(other));
       for (const s of [a, c, d]) s.ws.close(1000);
@@ -389,7 +419,7 @@ describe("GET /v1/t/{id}/live", () => {
     it("a peer that sends Close gets the handshake completed and can reconnect at a one-slot limit", async () => {
       const site = uniqueSite();
       const id = await addThread({ site });
-      await setLimits(site, 1, 1);
+      await setLimits(site, { thread: 1, site: 1 });
       const a = await open(id);
       await a.until(1);
       a.ws.close(4000, "leaving");
@@ -404,7 +434,7 @@ describe("GET /v1/t/{id}/live", () => {
     it("connections racing for the last slot: exactly one gets in", async () => {
       const site = uniqueSite();
       const id = await addThread({ site });
-      await setLimits(site, 1, 10);
+      await setLimits(site, { thread: 1 });
       const responses = await Promise.all(Array.from({ length: 5 }, () => connect(id)));
       expect(responses.filter((r) => r.status === 101)).toHaveLength(1);
       expect(responses.filter((r) => r.status === 429)).toHaveLength(4);
@@ -415,13 +445,66 @@ describe("GET /v1/t/{id}/live", () => {
         } else await r.arrayBuffer();
       }
     });
+
+    it("too many admission reads in flight: 429 before D1", async () => {
+      const site = uniqueSite();
+      const id = await addThread({ site });
+      await setLimits(site, { reads: 1 });
+      const gate = await gateNextLoad(site, "after");
+      const pending = connect(id);
+      await gate.reached();
+      await expectFull(await connect(id));
+      expect(await gate.loads()).toBe(1); // the refused one never read D1
+      gate.release();
+      const s = wrap(await pending);
+      await s.until(1);
+      const t = await open(id); // the budget is free again
+      await t.until(1);
+      s.ws.close(1000);
+      t.ws.close(1000);
+    });
+
+    it("an admission past its deadline is refused, and its late read accepts nothing", async () => {
+      const site = uniqueSite();
+      const id = await addThread({ site });
+      await runInDurableObject(room(site), (instance: SiteRoom) => {
+        instance.deadlineMs = 50;
+      });
+      const gate = await gateNextLoad(site, "before");
+      const pending = connect(id);
+      await gate.reached();
+      await expectRefused(await pending, 500, "internal");
+      gate.release(); // the read finishes late
+      await settle();
+      expect(await room(site).here(id)).toBe(0);
+      expect(await runInDurableObject(room(site), (_: SiteRoom, state) => state.getWebSockets().length)).toBe(0);
+    });
+
+    it("closing transports count against the transport budget, not against here", async () => {
+      const site = uniqueSite();
+      const closing = await addThread({ site });
+      const other = await addThread({ site });
+      // A client that never accepts its end cannot answer the room's Close: it stays CLOSING.
+      const silent = await connect(closing);
+      expect(silent.status).toBe(101);
+      await room(site).closeThread(closing, next());
+      const states = await runInDurableObject(room(site), (_: SiteRoom, state) => state.getWebSockets().map((ws) => ws.readyState));
+      expect(states).toEqual([WebSocket.CLOSING]);
+      expect(await room(site).here(closing)).toBe(0);
+      await setLimits(site, { transports: 1 });
+      await expectFull(await connect(other)); // no open socket, but one transport held
+      await setLimits(site, { transports: 2 });
+      const s = await open(other);
+      expect(await s.until(1)).toEqual([{ type: "here", count: 1 }]);
+      s.ws.close(1000);
+    });
   });
 
   describe("failures", () => {
     it("a failed D1 read answers 500 and leaves the slot free at a one-slot limit", async () => {
       const site = uniqueSite();
       const id = await addThread({ site });
-      await setLimits(site, 1, 1);
+      await setLimits(site, { thread: 1, site: 1, reads: 1 });
       let original!: SiteRoom["load"];
       await runInDurableObject(room(site), (instance: SiteRoom) => {
         original = instance.load;
@@ -439,22 +522,31 @@ describe("GET /v1/t/{id}/live", () => {
       s.ws.close(1000);
     });
 
-    it("a socket that fails (an oversized frame) frees its place and the others hear it", async () => {
+    it("webSocketError closes the socket, frees its place at a one-slot limit, and tells the rest", async () => {
+      // The local runtime cannot break a transport mid-stream (an eviction that closes sockets
+      // gives the client 1006 and runs no handler; oversized frames are delivered), so the
+      // runtime's call is made directly, on a socket that is still open.
       const site = uniqueSite();
       const id = await addThread({ site });
-      const a = await open(id);
-      const b = await open(id);
-      await a.until(1);
-      await b.until(1);
+      const watcher = await open(id);
+      await watcher.until(1);
+      await setLimits(site, { thread: 2 });
+      const failing = await open(id);
+      await failing.until(1);
+      await expectFull(await connect(id));
+      await runInDurableObject(room(site), async (instance: SiteRoom, state) => {
+        const ws = state.getWebSockets(id).find((w) => w.readyState === WebSocket.OPEN && (w.deserializeAttachment() as { here: number }).here === 2);
+        if (!ws) throw new Error("no socket");
+        await instance.webSocketError(ws, new Error("transport reset"));
+      });
+      expect((await failing.closed).code).toBe(1011);
+      const again = await open(id);
+      await again.until(1);
       await flush(site);
-      await a.until(2);
-      b.ws.send("x".repeat(2 * 1024 * 1024)); // past the runtime's message size limit
-      const event = await b.closed;
-      expect(event.code).not.toBe(1000);
-      await untilHere(site, id, 1);
-      await flush(site);
-      expect((await a.until(3))[2]).toEqual({ type: "here", count: 1 });
-      a.ws.close(1000);
+      await settle();
+      expect(watcher.frames.at(-1)).toEqual({ type: "here", count: 2 });
+      watcher.ws.close(1000);
+      again.ws.close(1000);
     });
 
     it("an application frame closes the socket (1008)", async () => {
@@ -490,7 +582,6 @@ describe("GET /v1/t/{id}/live", () => {
       const a = await open(id);
       const b = await open(id);
       await b.until(1);
-      // No alarm, no further activity: a still hears the new count.
       expect((await a.until(2))[1]).toEqual({ type: "here", count: 2 });
       b.ws.close(1000);
       expect((await a.until(3))[2]).toEqual({ type: "here", count: 1 });

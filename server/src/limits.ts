@@ -7,6 +7,12 @@ export const PAGE_HASH_LIMIT = 2000;
 /** Live connections per thread and per site (one room holds one site). */
 export const THREAD_SOCKET_LIMIT = 1000;
 export const SITE_SOCKET_LIMIT = 10_000;
+/** All transports a room keeps attached, closing ones included (the runtime's cap is 32,768). */
+export const TRANSPORT_LIMIT = 12_000;
+/** Admission reads a room has in flight at once; past that, 429 before touching D1. */
+export const ADMISSION_READ_LIMIT = 200;
+/** An admission whose D1 read takes longer is refused; its late result accepts nothing. */
+export const ADMISSION_DEADLINE_MS = 5000;
 /** Seconds in `Retry-After` when a room is full. */
 export const FULL_RETRY_AFTER_S = 30;
 /** How long `GET /v1/s/{site}` may be served from cache, server and app together. */

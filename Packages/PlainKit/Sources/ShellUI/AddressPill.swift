@@ -399,14 +399,14 @@ final class AddressPill: UIView {
     private var appearanceYields = false
 
     private func updateAppearanceYield() {
-        var yields = false
-        if PhoneBarVariant.active.packs, darkPagesIndicator != .hidden, let text = restingText, bounds.width > 0 {
-            let room = bounds.width - (Spacing.xxs + Metrics.tapTarget) + hostTrailing.constant
-            yields = Self.width(of: text, font: hostLabel.font) > room
-        }
-        guard yields != appearanceYields else { return }
-        appearanceYields = yields
+        guard appearanceShouldYield != appearanceYields else { return }
         updateDarkPagesVisibility(animated: false)
+    }
+
+    private var appearanceShouldYield: Bool {
+        guard PhoneBarVariant.active.packs, darkPagesIndicator != .hidden, let text = restingText, bounds.width > 0 else { return false }
+        let room = bounds.width - (Spacing.xxs + Metrics.tapTarget) + hostTrailing.constant
+        return Self.width(of: text, font: hostLabel.font) > room
     }
 
     private static func width(of text: NSAttributedString, font: UIFont?) -> CGFloat {
@@ -418,6 +418,7 @@ final class AddressPill: UIView {
     }
 
     private func updateDarkPagesVisibility(animated: Bool) {
+        appearanceYields = appearanceShouldYield
         let shows = showsDarkPages
         hostClearsIndicator?.isActive = shows
         // The host's room changed: the warning may need its short form, or may have room again.
@@ -497,6 +498,7 @@ final class AddressPill: UIView {
             ? Self.compactNotSecureText(for: url, font: hostLabel.font).map { isPrivateTint ? Self.privateMarked($0, onPage: true) : $0 }
             : nil
         hostLabel.attributedText = text
+        updateAppearanceYield()
         // The full text's truncation (`fitHostText` changes it for the short form).
         let truncation: NSLineBreakMode = isPrivateTint ? .byTruncatingMiddle : .byTruncatingHead
         if hostLabel.lineBreakMode != truncation { hostLabel.lineBreakMode = truncation }

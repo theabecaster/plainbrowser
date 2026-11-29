@@ -16,8 +16,19 @@ export function withBase(headers: Record<string, string>): Headers {
   return new Headers({ ...BASE_HEADERS, ...headers });
 }
 
-export function json(body: unknown, init: { status?: number; cache?: string; headers?: Record<string, string> } = {}): Response {
-  return new Response(JSON.stringify(body), {
+export interface JsonInit {
+  status?: number;
+  cache?: string;
+  headers?: Record<string, string>;
+}
+
+export function json(body: unknown, init: JsonInit = {}): Response {
+  return jsonText(JSON.stringify(body), init);
+}
+
+/** A response for JSON already serialised. */
+export function jsonText(text: string, init: JsonInit = {}): Response {
+  return new Response(text, {
     status: init.status ?? 200,
     headers: withBase({
       "Content-Type": "application/json; charset=utf-8",
@@ -28,13 +39,13 @@ export function json(body: unknown, init: { status?: number; cache?: string; hea
   });
 }
 
-// The contract names the codes, not their statuses. Phase 1 uses bad_request, not_found, removed,
-// blocked_site and internal; the write-path ones are provisional until phase 2 fixes them.
-const STATUS: Record<ErrorCode, number> = {
+// The contract's statuses (site-chat-api.md, Basics). 405 and 426 are bad_request with their own
+// status, passed by the caller.
+export const STATUS: Record<ErrorCode, number> = {
   bad_request: 400,
+  ineligible: 400,
   unauthorized: 401,
   blocked_site: 403,
-  ineligible: 403,
   not_found: 404,
   removed: 410,
   too_long: 413,

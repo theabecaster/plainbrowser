@@ -41,7 +41,7 @@ export type LiveFrame =
   | { type: "hidden"; seq: number; hidden: boolean }
   | { type: "here"; count: number }
   | { type: "state"; state: ThreadState }
-  | { type: "resync" };
+  | { type: "resync" }; // reserved by the contract; the server does not send it
 
 export type ErrorCode =
   | "not_found"

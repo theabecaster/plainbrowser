@@ -1,9 +1,10 @@
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { FULL_RETRY_AFTER_S, REPLAY_LIMIT } from "../src/limits";
+import { FULL_RETRY_AFTER_S } from "../src/limits";
+import { closeRoomsForBlock, reopenRoomsForUnblock, roomsForBlock } from "../src/moderation";
 import { connectRequest, type SiteRoom } from "../src/room";
-import type { Admission } from "../src/store";
+import type { ThreadAccess } from "../src/store";
 import type { LiveFrame, Message } from "../src/types";
 import { addDirectThread, addMessages, addThread, blockSite, get, threadId, uniqueSite } from "./fixtures";
 
@@ -41,12 +42,12 @@ function wrap(response: Response): Socket {
   return { ws, frames, until, closed };
 }
 
-function connect(thread: string, after = 0): Promise<Response> {
-  return get(`/v1/t/${thread}/live?after=${after}`, { headers: { Upgrade: "websocket" } });
+function connect(thread: string): Promise<Response> {
+  return get(`/v1/t/${thread}/live`, { headers: { Upgrade: "websocket" } });
 }
 
-async function open(thread: string, after = 0): Promise<Socket> {
-  return wrap(await connect(thread, after));
+async function open(thread: string): Promise<Socket> {
+  return wrap(await connect(thread));
 }
 
 function room(site: string) {
@@ -82,11 +83,11 @@ async function gateNextLoad(site: string, snapshot: "before" | "after"): Promise
   await runInDurableObject(room(site), (instance: SiteRoom) => {
     const original = instance.load;
     let used = false;
-    instance.load = async (thread: string, after: number): Promise<Admission> => {
-      if (used) return original(thread, after);
+    instance.load = async (thread: string): Promise<ThreadAccess> => {
+      if (used) return original(thread);
       used = true;
       if (snapshot === "after") await gate;
-      const result = await original(thread, after);
+      const result = await original(thread);
       if (snapshot === "before") await gate;
       return result;
     };
@@ -98,54 +99,48 @@ function message(seq: number, body = `message ${seq}`): Message {
   return { seq, author: null, body, createdAt: 1000 + seq, replyTo: null, deleted: false, hidden: false };
 }
 
-const seqsOf = (frames: LiveFrame[]) => frames.flatMap((f) => (f.type === "message" ? [f.message.seq] : []));
 
 /** Lets queued frames arrive, to check that nothing more does. */
 const settle = () => sleep(100);
 
-describe("GET /v1/t/{id}/live", () => {
-  it("sends the messages after `after`, then here", async () => {
-    const id = await addThread({ site: uniqueSite() });
-    await addMessages(id, [{ body: "one" }, { body: "two", replyTo: 1 }, { body: "three", deleted: true }]);
-    const s = await open(id, 1);
-    const frames = await s.until(3);
-    expect(frames[0]).toEqual({
-      type: "message",
-      message: { seq: 2, author: null, body: "two", createdAt: 1002, replyTo: 1, deleted: false, hidden: false },
-    });
-    expect(frames[1]).toMatchObject({ type: "message", message: { seq: 3, deleted: true, body: null } });
-    expect(frames[2]).toEqual({ type: "here", count: 1 });
-    s.ws.close(1000);
+async function setLimits(site: string, thread: number, all: number): Promise<void> {
+  await runInDurableObject(room(site), (instance: SiteRoom) => {
+    instance.limits = { thread, site: all };
   });
+}
 
-  it("with nothing new, only here", async () => {
+async function expectRefused(response: Response, status: number, code: string): Promise<void> {
+  expect(response.status).toBe(status);
+  expect(response.webSocket).toBeNull();
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(await response.json()).toEqual({ error: { code } });
+}
+
+async function expectFull(response: Response): Promise<void> {
+  expect(response.headers.get("Retry-After")).toBe(String(FULL_RETRY_AFTER_S));
+  await expectRefused(response, 429, "rate_limited");
+}
+
+const removeInD1 = (id: string) => env.DB.prepare(`UPDATE threads SET state = 'removed' WHERE id = ?1`).bind(id).run();
+const reviveInD1 = (id: string) => env.DB.prepare(`UPDATE threads SET state = 'live' WHERE id = ?1`).bind(id).run();
+const unblockInD1 = (site: string) => env.DB.prepare(`DELETE FROM blocked_sites WHERE site = ?1`).bind(site).run();
+
+describe("GET /v1/t/{id}/live", () => {
+  it("replays nothing: the first frame is here", async () => {
     const id = await addThread({ site: uniqueSite() });
     await addMessages(id, [{}, {}]);
-    const s = await open(id, 2);
+    const s = await open(id);
     expect(await s.until(1)).toEqual([{ type: "here", count: 1 }]);
     await settle();
     expect(s.frames).toHaveLength(1);
     s.ws.close(1000);
   });
 
-  it(`replays up to ${REPLAY_LIMIT} messages`, async () => {
+  it("ignores an old `after` parameter", async () => {
     const id = await addThread({ site: uniqueSite() });
-    await addMessages(id, Array.from({ length: REPLAY_LIMIT + 5 }, () => ({})));
-    const s = await open(id, 5);
-    const frames = await s.until(REPLAY_LIMIT + 1);
-    expect(seqsOf(frames)).toEqual(Array.from({ length: REPLAY_LIMIT }, (_, i) => i + 6));
-    expect(frames[REPLAY_LIMIT]).toEqual({ type: "here", count: 1 });
-    s.ws.close(1000);
-  });
-
-  it(`more than ${REPLAY_LIMIT} missing: one resync, then live frames`, async () => {
-    const site = uniqueSite();
-    const id = await addThread({ site });
-    await addMessages(id, Array.from({ length: REPLAY_LIMIT + 1 }, () => ({})));
-    const s = await open(id, 0);
-    expect(await s.until(2)).toEqual([{ type: "resync" }, { type: "here", count: 1 }]);
-    await room(site).publish(id, { type: "message", message: message(REPLAY_LIMIT + 2) });
-    expect((await s.until(3))[2]).toEqual({ type: "message", message: message(REPLAY_LIMIT + 2) });
+    const response = await get(`/v1/t/${id}/live?after=5`, { headers: { Upgrade: "websocket" } });
+    const s = wrap(response);
+    expect(await s.until(1)).toEqual([{ type: "here", count: 1 }]);
     s.ws.close(1000);
   });
 
@@ -163,8 +158,8 @@ describe("GET /v1/t/{id}/live", () => {
     await flush(site);
     expect((await a.until(2))[1]).toEqual({ type: "here", count: 2 });
     await settle();
-    expect(b.frames).toHaveLength(1); // its count did not change
-    expect(c.frames).toHaveLength(1); // another thread's count is its own
+    expect(b.frames).toHaveLength(1);
+    expect(c.frames).toHaveLength(1);
 
     b.ws.close(1000);
     await untilHere(site, id, 1);
@@ -187,7 +182,6 @@ describe("GET /v1/t/{id}/live", () => {
     expect((await first.until(2))[1]).toEqual({ type: "here", count: 16 });
     await settle();
     expect(first.frames).toHaveLength(2);
-    // Each later socket heard its own count on arrival and, once, the final count.
     for (const [i, s] of rest.entries()) {
       expect(s.frames[0]).toEqual({ type: "here", count: i + 2 });
       expect(s.frames.length).toBe(i + 2 === 16 ? 1 : 2);
@@ -205,22 +199,21 @@ describe("GET /v1/t/{id}/live", () => {
     s.ws.close(1000);
   });
 
-  it("publish sends the write path's frames to that thread's sockets only", async () => {
+  it("publish sends frames in order to that thread's sockets only", async () => {
     const site = uniqueSite();
     const id = await addThread({ site });
     const other = await addThread({ site });
-    await addMessages(id, [{}]);
-    const s = await open(id, 0);
-    const o = await open(other, 0);
-    await s.until(2);
+    const s = await open(id);
+    const o = await open(other);
+    await s.until(1);
     await o.until(1);
-
+    await room(site).publish(id, { type: "message", message: message(1) });
     await room(site).publish(id, { type: "message", message: message(2) });
     await room(site).publish(id, { type: "deleted", seq: 1 });
     await room(site).publish(id, { type: "hidden", seq: 2, hidden: true });
     await room(site).publish(id, { type: "state", state: "locked" });
-    const frames = await s.until(6);
-    expect(frames.slice(2)).toEqual([
+    expect((await s.until(6)).slice(1)).toEqual([
+      { type: "message", message: message(1) },
       { type: "message", message: message(2) },
       { type: "deleted", seq: 1 },
       { type: "hidden", seq: 2, hidden: true },
@@ -232,115 +225,30 @@ describe("GET /v1/t/{id}/live", () => {
     o.ws.close(1000);
   });
 
-  it("does not resend a message the replay already sent", async () => {
-    const site = uniqueSite();
-    const id = await addThread({ site });
-    await addMessages(id, [{}, {}]);
-    const s = await open(id, 0);
-    await s.until(3);
-    await room(site).publish(id, { type: "message", message: message(2) });
-    await room(site).publish(id, { type: "message", message: message(3) });
-    expect(seqsOf(await s.until(4))).toEqual([1, 2, 3]);
-    await settle();
-    expect(s.frames).toHaveLength(4);
-    s.ws.close(1000);
-  });
-
-  describe("the handoff from replay to live", () => {
-    // The review's interleaving: A's admission is held, message 2 is posted and published, then
-    // B connects. Nobody may see a live frame before their replay, or a message twice.
-    it.each(["before", "after"] as const)("A's read %s the post: both get 1, 2 once, in order", async (snapshot) => {
+  describe("moderation: the room decides what is closed", () => {
+    it("close enters during admission's D1 read, which saw the thread live: 410", async () => {
       const site = uniqueSite();
       const id = await addThread({ site });
-      await addMessages(id, [{}]);
-      const release = await gateNextLoad(site, snapshot);
-      const aResponse = connect(id, 0);
-      await sleep(50); // A is pending in the room
-
-      await addMessages(id, [{}]); // the write path commits message 2...
-      await room(site).publish(id, { type: "message", message: message(2) }); // ...then publishes it
-
-      const b = await open(id, 0);
-      const bFrames = await b.until(3);
-      expect(seqsOf(bFrames)).toEqual([1, 2]);
-      expect(bFrames[2]).toEqual({ type: "here", count: 1 });
-
-      release();
-      const a = wrap(await aResponse);
-      const aFrames = await a.until(3);
-      expect(seqsOf(aFrames)).toEqual([1, 2]);
-      expect(aFrames[2]).toEqual({ type: "here", count: 2 });
-      await settle();
-      expect(a.frames.filter((f) => f.type === "message")).toHaveLength(2);
-      expect(b.frames.filter((f) => f.type === "message")).toHaveLength(2);
-      a.ws.close(1000);
-      b.ws.close(1000);
-    });
-
-    it("frames other than messages published during the read arrive after the replay, in order", async () => {
-      const site = uniqueSite();
-      const id = await addThread({ site });
-      await addMessages(id, [{}]);
-      const release = await gateNextLoad(site, "before");
-      const aResponse = connect(id, 0);
+      const release = await gateNextLoad(site, "before"); // the read sees "live"
+      const pending = connect(id);
       await sleep(50);
-      await room(site).publish(id, { type: "hidden", seq: 1, hidden: true });
-      await room(site).publish(id, { type: "state", state: "locked" });
+      await room(site).closeThread(id); // moderation: room first...
+      await removeInD1(id); // ...then D1
       release();
-      const a = wrap(await aResponse);
-      expect(await a.until(4)).toEqual([
-        { type: "message", message: message(1) },
-        { type: "hidden", seq: 1, hidden: true },
-        { type: "state", state: "locked" },
-        { type: "here", count: 1 },
-      ]);
-      a.ws.close(1000);
-    });
-  });
-
-  describe("moderation and admission", () => {
-    it("a thread removed while a connection is being admitted: 410, no history", async () => {
-      const site = uniqueSite();
-      const id = await addThread({ site });
-      await addMessages(id, [{ body: "secret" }]);
-      const release = await gateNextLoad(site, "before");
-      const pending = connect(id, 0);
-      await sleep(50);
-      await env.DB.prepare(`UPDATE threads SET state = 'removed' WHERE id = ?1`).bind(id).run();
-      await room(site).closeThread(id);
-      release();
-      const response = await pending;
-      expect(response.status).toBe(410);
-      expect(response.webSocket).toBeNull();
-      expect(await response.json()).toEqual({ error: { code: "removed" } });
+      await expectRefused(await pending, 410, "removed");
       expect(await room(site).here(id)).toBe(0);
     });
 
-    it("a site blocked while a connection is being admitted: 403", async () => {
+    it("close enters before admission: refused without a socket, whatever D1 says", async () => {
       const site = uniqueSite();
       const id = await addThread({ site });
-      const release = await gateNextLoad(site, "before");
-      const pending = connect(id, 0);
-      await sleep(50);
-      await blockSite(site);
-      await room(site).closeSite();
-      release();
-      const response = await pending;
-      expect(response.status).toBe(403);
-      expect(await response.json()).toEqual({ error: { code: "blocked_site" } });
+      await room(site).closeThread(id); // moderation was interrupted before its D1 write
+      await expectRefused(await connect(id), 410, "removed");
+      await evictDurableObject(room(site));
+      await expectRefused(await connect(id), 410, "removed"); // the flag is stored, not in memory
     });
 
-    it("the room re-reads access: removed after the Worker's check is refused", async () => {
-      const site = uniqueSite();
-      const id = await addThread({ site });
-      await env.DB.prepare(`UPDATE threads SET state = 'removed' WHERE id = ?1`).bind(id).run();
-      const response = await room(site).fetch(connectRequest(id, 0));
-      expect(response.status).toBe(410);
-      await blockSite(site);
-      expect((await room(site).fetch(connectRequest(id, 0))).status).toBe(403);
-    });
-
-    it("closeThread sends removed and closes that thread's sockets only, also after eviction", async () => {
+    it("an admitted socket is closed by a later close, also after eviction", async () => {
       const site = uniqueSite();
       const id = await addThread({ site });
       const other = await addThread({ site });
@@ -356,7 +264,21 @@ describe("GET /v1/t/{id}/live", () => {
       o.ws.close(1000);
     });
 
-    it("publishing a removed state closes the sockets the same way", async () => {
+    it("closing twice is harmless, and reopen lets sockets in again once D1 agrees", async () => {
+      const site = uniqueSite();
+      const id = await addThread({ site });
+      await room(site).closeThread(id);
+      await room(site).closeThread(id);
+      await removeInD1(id);
+      await reviveInD1(id);
+      await expectRefused(await connect(id), 410, "removed"); // the room still says removed
+      await room(site).reopenThread(id);
+      const s = await open(id);
+      await s.until(1);
+      s.ws.close(1000);
+    });
+
+    it("publishing a removed state closes the thread the same way", async () => {
       const site = uniqueSite();
       const id = await addThread({ site });
       const s = await open(id);
@@ -364,36 +286,83 @@ describe("GET /v1/t/{id}/live", () => {
       await room(site).publish(id, { type: "state", state: "removed" });
       expect((await s.until(2))[1]).toEqual({ type: "state", state: "removed" });
       expect((await s.closed).code).toBe(1000);
+      await expectRefused(await connect(id), 410, "removed");
     });
 
-    it("closeSite closes every socket in the room, also after eviction", async () => {
+    it("a block entering during admission's read: 403", async () => {
+      const site = uniqueSite();
+      const id = await addThread({ site });
+      const release = await gateNextLoad(site, "before");
+      const pending = connect(id);
+      await sleep(50);
+      await closeRoomsForBlock(env, site);
+      await blockSite(site);
+      release();
+      await expectRefused(await pending, 403, "blocked_site");
+    });
+
+    it("a block closes every socket in the room and holds across eviction; unblock reopens", async () => {
       const site = uniqueSite();
       const a = await open(await addThread({ site }));
-      const b = await open(await addThread({ site }));
+      const id = await addThread({ site });
+      const b = await open(id);
       await a.until(1);
       await b.until(1);
       await evictDurableObject(room(site));
-      await blockSite(site);
-      await room(site).closeSite();
+      await closeRoomsForBlock(env, site); // interrupted before the D1 write
       expect((await a.closed).code).toBe(1000);
       expect((await b.closed).code).toBe(1000);
+      await evictDurableObject(room(site));
+      await expectRefused(await connect(id), 403, "blocked_site");
+      await reopenRoomsForUnblock(env, site);
+      const c = await open(id);
+      await c.until(1);
+      c.ws.close(1000);
+    });
+
+    it("a host-wide block reaches the rooms of its path-based sites", async () => {
+      const host = uniqueSite();
+      const repo = `${host}/owner/repo`;
+      const onHost = await addThread({ site: host });
+      const onRepo = await addThread({ site: repo });
+      await addThread({ site: `${host}/other/gone`, state: "removed" });
+      await addThread({ site: `${host}x.example`, kind: "site" }); // not under the host
+      expect((await roomsForBlock(env.DB, host)).sort()).toEqual([host, repo].sort());
+      expect(await roomsForBlock(env.DB, repo)).toEqual([repo]);
+
+      const h = await open(onHost);
+      const r = await open(onRepo);
+      await h.until(1);
+      await r.until(1);
+      await closeRoomsForBlock(env, host);
+      await blockSite(host);
+      expect((await h.closed).code).toBe(1000);
+      expect((await r.closed).code).toBe(1000);
+      await expectRefused(await connect(onRepo), 403, "blocked_site");
+
+      // Unblocking the host leaves a separate block of the repo in place.
+      await room(repo).closeSite(repo);
+      await unblockInD1(host);
+      await reopenRoomsForUnblock(env, host);
+      await expectRefused(await connect(onRepo), 403, "blocked_site");
+      await room(repo).unblockSite(repo);
+      const again = await open(onRepo);
+      await again.until(1);
+      again.ws.close(1000);
+    });
+
+    it("D1 alone still refuses: removed or blocked with no room flag", async () => {
+      const site = uniqueSite();
+      const id = await addThread({ site });
+      await removeInD1(id);
+      await expectRefused(await room(site).fetch(connectRequest(id)), 410, "removed");
+      await reviveInD1(id);
+      await blockSite(site);
+      await expectRefused(await room(site).fetch(connectRequest(id)), 403, "blocked_site");
     });
   });
 
-  describe("limits", () => {
-    async function setLimits(site: string, thread: number, all: number): Promise<void> {
-      await runInDurableObject(room(site), (instance: SiteRoom) => {
-        instance.limits = { thread, site: all };
-      });
-    }
-
-    async function expectFull(response: Response): Promise<void> {
-      expect(response.status).toBe(429);
-      expect(response.headers.get("Retry-After")).toBe(String(FULL_RETRY_AFTER_S));
-      expect(response.headers.get("Cache-Control")).toBe("no-store");
-      expect(await response.json()).toEqual({ error: { code: "rate_limited" } });
-    }
-
+  describe("limits and closing", () => {
     it("refuses past the thread and site limits, and recovers after a close and an eviction", async () => {
       const site = uniqueSite();
       const id = await addThread({ site });
@@ -401,12 +370,12 @@ describe("GET /v1/t/{id}/live", () => {
       await setLimits(site, 2, 3);
       const a = await open(id);
       const b = await open(id);
-      await expectFull(await connect(id)); // the thread is full
+      await expectFull(await connect(id));
       const c = await open(other);
-      await expectFull(await connect(other)); // the site is full
+      await expectFull(await connect(other));
 
       b.ws.close(1000);
-      await untilHere(site, id, 1);
+      await b.closed;
       const d = await open(id);
       await d.until(1);
 
@@ -417,38 +386,60 @@ describe("GET /v1/t/{id}/live", () => {
       for (const s of [a, c, d]) s.ws.close(1000);
     });
 
-    it("counts a connection still being admitted", async () => {
+    it("a peer that sends Close gets the handshake completed and can reconnect at a one-slot limit", async () => {
+      const site = uniqueSite();
+      const id = await addThread({ site });
+      await setLimits(site, 1, 1);
+      const a = await open(id);
+      await a.until(1);
+      a.ws.close(4000, "leaving");
+      const event = await a.closed; // only arrives once the room echoes the Close
+      expect(event.code).toBe(4000);
+      expect(event.reason).toBe("leaving");
+      const b = await open(id);
+      expect(await b.until(1)).toEqual([{ type: "here", count: 1 }]);
+      b.ws.close(1000);
+    });
+
+    it("connections racing for the last slot: exactly one gets in", async () => {
       const site = uniqueSite();
       const id = await addThread({ site });
       await setLimits(site, 1, 10);
-      const release = await gateNextLoad(site, "before");
-      const pending = connect(id);
-      await sleep(50);
-      await expectFull(await connect(id));
-      release();
-      const s = wrap(await pending);
-      await s.until(1);
-      s.ws.close(1000);
+      const responses = await Promise.all(Array.from({ length: 5 }, () => connect(id)));
+      expect(responses.filter((r) => r.status === 101)).toHaveLength(1);
+      expect(responses.filter((r) => r.status === 429)).toHaveLength(4);
+      for (const r of responses) {
+        if (r.webSocket) {
+          r.webSocket.accept();
+          r.webSocket.close(1000);
+        } else await r.arrayBuffer();
+      }
     });
   });
 
   describe("failures", () => {
-    it("a failed admission read answers 500 internal and accepts nothing", async () => {
+    it("a failed D1 read answers 500 and leaves the slot free at a one-slot limit", async () => {
       const site = uniqueSite();
       const id = await addThread({ site });
+      await setLimits(site, 1, 1);
+      let original!: SiteRoom["load"];
       await runInDurableObject(room(site), (instance: SiteRoom) => {
+        original = instance.load;
         instance.load = async () => {
           throw new Error("D1 is down");
         };
       });
-      const response = await connect(id);
-      expect(response.status).toBe(500);
-      expect(response.headers.get("Cache-Control")).toBe("no-store");
-      expect(await response.json()).toEqual({ error: { code: "internal" } });
-      expect(await room(site).here(id)).toBe(0);
+      await expectRefused(await connect(id), 500, "internal");
+      await expectRefused(await connect(id), 500, "internal");
+      await runInDurableObject(room(site), (instance: SiteRoom) => {
+        instance.load = original;
+      });
+      const s = await open(id);
+      await s.until(1);
+      s.ws.close(1000);
     });
 
-    it("a socket error: the count recovers and the others hear it", async () => {
+    it("a socket that fails (an oversized frame) frees its place and the others hear it", async () => {
       const site = uniqueSite();
       const id = await addThread({ site });
       const a = await open(id);
@@ -457,19 +448,13 @@ describe("GET /v1/t/{id}/live", () => {
       await b.until(1);
       await flush(site);
       await a.until(2);
-      await runInDurableObject(room(site), async (instance: SiteRoom, state) => {
-        const ws = state.getWebSockets(id)[0];
-        if (!ws) throw new Error("no socket");
-        ws.close(1011, "error");
-        await instance.webSocketError(ws, new Error("reset"));
-      });
-      const gone = await Promise.race([a.closed.then(() => a), b.closed.then(() => b)]);
-      const survivor = gone === a ? b : a;
+      b.ws.send("x".repeat(2 * 1024 * 1024)); // past the runtime's message size limit
+      const event = await b.closed;
+      expect(event.code).not.toBe(1000);
       await untilHere(site, id, 1);
       await flush(site);
-      for (let i = 0; i < 100 && JSON.stringify(survivor.frames.at(-1)) !== JSON.stringify({ type: "here", count: 1 }); i++) await sleep(10);
-      expect(survivor.frames.at(-1)).toEqual({ type: "here", count: 1 });
-      survivor.ws.close(1000);
+      expect((await a.until(3))[2]).toEqual({ type: "here", count: 1 });
+      a.ws.close(1000);
     });
 
     it("an application frame closes the socket (1008)", async () => {
@@ -490,40 +475,51 @@ describe("GET /v1/t/{id}/live", () => {
       s.ws.send(new Uint8Array([1, 2, 3]));
       expect((await s.closed).code).toBe(1008);
     });
+
+    it("when the presence alarm cannot be set, the pass runs at once instead", async () => {
+      const site = uniqueSite();
+      const id = await addThread({ site });
+      let tries = 0;
+      await runInDurableObject(room(site), async (instance: SiteRoom, state) => {
+        await state.storage.deleteAlarm();
+        instance.armAlarm = async () => {
+          tries += 1;
+          throw new Error("storage unavailable");
+        };
+      });
+      const a = await open(id);
+      const b = await open(id);
+      await b.until(1);
+      // No alarm, no further activity: a still hears the new count.
+      expect((await a.until(2))[1]).toEqual({ type: "here", count: 2 });
+      b.ws.close(1000);
+      expect((await a.until(3))[2]).toEqual({ type: "here", count: 1 });
+      expect(tries).toBeGreaterThanOrEqual(3);
+      expect(await runInDurableObject(room(site), (_: SiteRoom, state) => state.storage.getAlarm())).toBeNull();
+      a.ws.close(1000);
+    });
   });
 
   describe("after hibernation", () => {
-    it("counts, replays and publishes from the runtime's sockets, not memory", async () => {
+    it("counts and publishes from the runtime's sockets, not memory", async () => {
       const site = uniqueSite();
       const id = await addThread({ site });
-      await addMessages(id, [{}]);
-      const a = await open(id, 0);
-      await a.until(2);
-
+      const a = await open(id);
+      await a.until(1);
       await evictDurableObject(room(site));
-
-      // A new socket after the eviction sees the old one in the count...
-      const b = await open(id, 1);
+      const b = await open(id);
       expect(await b.until(1)).toEqual([{ type: "here", count: 2 }]);
       await flush(site);
-      expect((await a.until(3))[2]).toEqual({ type: "here", count: 2 });
-      expect(await room(site).here(id)).toBe(2);
-
+      expect((await a.until(2))[1]).toEqual({ type: "here", count: 2 });
       await evictDurableObject(room(site));
-
-      // ...the replay mark survives in the attachment (seq 1 is not resent to `a`)...
       await room(site).publish(id, { type: "message", message: message(1) });
-      await room(site).publish(id, { type: "message", message: message(2) });
-      expect(seqsOf(await a.until(4))).toEqual([1, 2]);
-      expect(seqsOf(await b.until(2))).toEqual([2]);
-
+      expect((await a.until(3))[2]).toEqual({ type: "message", message: message(1) });
+      expect((await b.until(2))[1]).toEqual({ type: "message", message: message(1) });
       await evictDurableObject(room(site));
-
-      // ...and a close after eviction still tells the rest.
       b.ws.close(1000);
       await untilHere(site, id, 1);
       await flush(site);
-      expect((await a.until(5))[4]).toEqual({ type: "here", count: 1 });
+      expect((await a.until(4))[3]).toEqual({ type: "here", count: 1 });
       a.ws.close(1000);
     });
   });
@@ -531,16 +527,9 @@ describe("GET /v1/t/{id}/live", () => {
   describe("refusals", () => {
     it("without an Upgrade header: 426", async () => {
       const id = await addThread({ site: uniqueSite() });
-      const response = await get(`/v1/t/${id}/live?after=0`);
+      const response = await get(`/v1/t/${id}/live`);
       expect(response.status).toBe(426);
       expect(response.headers.get("Upgrade")).toBe("websocket");
-      expect(await response.json()).toEqual({ error: { code: "bad_request" } });
-    });
-
-    it.each(["", "?after=", "?after=-1", "?after=x", "?after=1.5"])("a bad after (%s): 400", async (query) => {
-      const id = await addThread({ site: uniqueSite() });
-      const response = await get(`/v1/t/${id}/live${query}`, { headers: { Upgrade: "websocket" } });
-      expect(response.status).toBe(400);
       expect(await response.json()).toEqual({ error: { code: "bad_request" } });
     });
 
@@ -561,10 +550,7 @@ describe("GET /v1/t/{id}/live", () => {
         "blocked_site",
       ],
     ] as const)("a %s thread: %i", async (_, make, status, code) => {
-      const id = await make();
-      const response = await connect(id);
-      expect(response.status).toBe(status);
-      expect(await response.json()).toEqual({ error: { code } });
+      await expectRefused(await connect(await make()), status, code);
     });
   });
 });

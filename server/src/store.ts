@@ -1,6 +1,6 @@
 // D1 reads and the mapping from rows to wire objects. Parameterised SQL only.
 import { siteHost } from "./keys";
-import { PAGE_HASH_LIMIT, PAGE_LIMIT, REPLAY_LIMIT } from "./limits";
+import { PAGE_HASH_LIMIT, PAGE_LIMIT } from "./limits";
 import type { Message, Thread, ThreadKind, ThreadState, ThreadSummary } from "./types";
 
 interface ThreadRow {
@@ -163,26 +163,4 @@ export async function readHistory(db: D1Database, id: string, before: number | n
   const rows = page.results as unknown as MessageRow[];
   const hasMore = rows.length > limit;
   return { access: result, messages: rows.slice(0, limit).reverse().map(toMessage), hasMore };
-}
-
-export interface Admission {
-  access: ThreadAccess;
-  /** The messages after `after`, ascending; null when more than REPLAY_LIMIT are missing. */
-  replay: Message[] | null;
-}
-
-/**
- * What a socket needs before it joins, in one round trip: the thread's access now (it may have
- * been removed or blocked since the Worker looked) and its replay.
- */
-export async function readAdmission(db: D1Database, id: string, after: number): Promise<Admission> {
-  const [thread, page] = await db.batch([
-    db.prepare(THREAD_BY_ID).bind(id),
-    db.prepare(`${MESSAGE_SELECT} WHERE m.thread_id = ?1 AND m.seq > ?2 ORDER BY m.seq ASC LIMIT ?3`).bind(id, after, REPLAY_LIMIT + 1),
-  ]);
-  if (!thread || !page) throw new Error("D1 batch returned too few results");
-  const result = access((thread.results as unknown as ThreadRow[])[0]);
-  if (!result.ok) return { access: result, replay: [] };
-  const rows = page.results as unknown as MessageRow[];
-  return { access: result, replay: rows.length > REPLAY_LIMIT ? null : rows.map(toMessage) };
 }

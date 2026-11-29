@@ -20,6 +20,9 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
     /// The swipe in progress: the tab it would close and what is under its page.
     private var closing: Tab?
     private var underlay: OpenerUnderlay?
+    /// The page container the swipe moves, kept from its start: the focus may move to another
+    /// pane while it settles, and this one must still come back to rest.
+    private weak var movedPage: UIView?
 
     func install(on view: UIView, browser: BrowserViewController) {
         self.browser = browser
@@ -39,7 +42,8 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
 
     @objc private func panned(_ pan: UIScreenEdgePanGestureRecognizer) {
         guard let browser, let view = pan.view else { return }
-        let page = browser.webContainer
+        if pan.state == .began { movedPage = browser.webContainer }
+        guard let page = movedPage else { return }
         let width = max(page.bounds.width, 1)
         let travel = max(0, pan.translation(in: view).x)
         switch pan.state {
@@ -74,7 +78,10 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
             }, completion: { [weak self, weak browser, weak tab] in
                 defer { self?.end() }
                 guard let browser else { return }
-                guard let tab, tab === browser.currentTab else {
+                // Still the same tab, in the same pane, with nothing to go back to in its own
+                // history: otherwise (a page that navigated meanwhile) the page just comes back.
+                guard let tab, tab === browser.currentTab, browser.webContainer === page, !tab.canGoBack,
+                      !browser.isShowingReader else {
                     page.transform = .identity
                     if let underlay { browser.cancelOpenerUnderlay(underlay) }
                     return
@@ -90,6 +97,7 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
     private func end() {
         closing = nil
         underlay = nil
+        movedPage = nil
     }
 }
 #endif

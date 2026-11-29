@@ -342,3 +342,10 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
 - Device pass: the collapse motion when a half closes (the page widens, the closed pane's picture
   closes toward its edge) and the strip staying put through it, on the Duo's inner screen.
 
+- The page-top hold through a resize (`PageScrollMark.holdsTop`) ends when the page fits its new
+  width. A page at its top that a user zoom or wide content keeps from fitting is held until
+  the reader moves it, a move past the chrome, or `FixedChoices.pageTopHoldLimit` (1 s): a
+  page's own small scroll at its top in that second is undone. Codex review, round 2.
+- UI tests: WebKit keeps a moved page's text at its old place for accessibility when equal
+  panes trade places without a resize (iPad Swap Sides). Tests that compare pages' places
+  after a move without a resize read the web views' frames.

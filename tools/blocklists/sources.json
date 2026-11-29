@@ -21,6 +21,7 @@
     "homepage": "https://easylist.to/",
     "license": "CC-BY-3.0",
     "licenseURL": "https://creativecommons.org/licenses/by/3.0/",
-    "attribution": "The EasyList authors (https://easylist.to/)"
+    "attribution": "The EasyList authors (https://easylist.to/)",
+    "group": "cookieBanners"
   }
 ]

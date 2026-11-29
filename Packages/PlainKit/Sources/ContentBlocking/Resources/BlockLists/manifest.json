@@ -3,39 +3,47 @@
   "formatVersion" : 1,
   "lists" : [
     {
-      "bytes" : 4038317,
+      "bytes" : 4038430,
       "file" : "blocklist-01.json",
       "name" : "blocklist-01",
       "ruleCount" : 35000,
-      "sha256" : "d8572503cec7d8bffdcc39bd59d589c8e67e2249220f89c37c77c35a67fe6d6c"
+      "sha256" : "18f53195d1fa992c371e65e30eec9cbe2607580006d4d3b52774dd3c4eeddca7"
     },
     {
-      "bytes" : 3253233,
+      "bytes" : 1752961,
       "file" : "blocklist-02.json",
       "name" : "blocklist-02",
-      "ruleCount" : 15707,
-      "sha256" : "d1374a89c1043e00a07598166bc42fe1066eaa6b0d47f8f0870cc75bd54008b8"
+      "ruleCount" : 8469,
+      "sha256" : "01780d703678a0d09cbbfd538e80e38da701e019733de3935528f10e8d885937"
     },
     {
-      "bytes" : 3129923,
+      "bytes" : 3093537,
       "file" : "blocklist-03.json",
       "name" : "blocklist-03",
-      "ruleCount" : 27995,
-      "sha256" : "54ed90aa402fb4b2f946a9dffeef705463303faf257dc18ef0322b83ae5fcf09"
+      "ruleCount" : 27671,
+      "sha256" : "e16e32214d288a9b47bdb27804b4441e35ee11a76734c0a6f83405c2e7bccc79"
     },
     {
-      "bytes" : 3146750,
+      "bytes" : 3099747,
       "file" : "blocklist-04.json",
       "name" : "blocklist-04",
-      "ruleCount" : 27994,
-      "sha256" : "6298b7c79bae8834928f87e7092e71754a855e6929223e34dad570af7c5c1ea2"
+      "ruleCount" : 27659,
+      "sha256" : "bfff87e371ed869ccdff400feb4f03fd8f464cbd130546439e86bc9c33cfa292"
     },
     {
-      "bytes" : 3140301,
+      "bytes" : 3092362,
       "file" : "blocklist-05.json",
       "name" : "blocklist-05",
-      "ruleCount" : 27997,
-      "sha256" : "f3373028937caf85fc428142be3bd9c34093a5a071269f31dc2009f79de48d76"
+      "ruleCount" : 27666,
+      "sha256" : "62a149c44aca4d543eb3bc45ea0191e090a20d0aab688f95363cc6e25d5e92ec"
+    },
+    {
+      "bytes" : 2124948,
+      "file" : "blocklist-06.json",
+      "kind" : "cookieBanners",
+      "name" : "blocklist-06",
+      "ruleCount" : 11133,
+      "sha256" : "38c3b666263411e8b04729e78924ce18b97717411d576581e462ecdfa60afd05"
     }
   ],
   "maxRulesPerList" : 35000,
@@ -43,23 +51,23 @@
     {
       "license" : "GPL-3.0-or-later OR CC-BY-SA-3.0",
       "name" : "EasyList",
-      "ruleLines" : 78791,
+      "ruleLines" : 79429,
       "url" : "https://easylist.to/easylist/easylist.txt",
-      "version" : "202611261556"
+      "version" : "202611290020"
     },
     {
       "license" : "GPL-3.0-or-later OR CC-BY-SA-3.0",
       "name" : "EasyPrivacy",
-      "ruleLines" : 56866,
+      "ruleLines" : 56906,
       "url" : "https://easylist.to/easylist/easyprivacy.txt",
-      "version" : "202611261542"
+      "version" : "202611290033"
     },
     {
       "license" : "CC-BY-3.0",
       "name" : "EasyList Cookie List",
-      "ruleLines" : 25380,
+      "ruleLines" : 25383,
       "url" : "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt",
-      "version" : "2026-11-26 01:00 UTC"
+      "version" : "2026-11-28 21:35 UTC"
     }
   ]
 }

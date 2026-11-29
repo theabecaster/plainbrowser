@@ -29,12 +29,16 @@ import Testing
         }
     }
 
-    /// All `css-display-none` rules are in the cosmetic list, and it holds nothing else but
-    /// exceptions; the priority list holds network blocks only.
+    /// All the blocking lists' `css-display-none` rules are in the cosmetic list, and it holds
+    /// nothing else but exceptions; the priority list holds network blocks only. The cookie lists
+    /// (their own kind, after the blocking lists) hide too.
     @Test func cosmeticRulesAreInOneListAndThePriorityListIsNetworkOnly() async throws {
         let manifest = try await RuleListManifest.load(from: directory)
         var cosmeticLists: [String] = []
-        for list in manifest.lists {
+        let kinds = manifest.lists.map(\.kind)
+        #expect(kinds.contains(.cookieBanners))
+        #expect(kinds == kinds.filter { $0 == .blocking } + kinds.filter { $0 == .cookieBanners }, "cookie lists last")
+        for list in manifest.lists where list.kind == .blocking {
             let counts = try actions(in: list)
             if counts["css-display-none", default: 0] > 0 { cosmeticLists.append(list.name) }
             switch list.name {

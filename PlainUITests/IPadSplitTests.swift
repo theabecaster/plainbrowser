@@ -129,12 +129,14 @@ final class IPadSplitTests: XCTestCase {
         let a = app.webViews.staticTexts["Page A"]
         let b = app.webViews.staticTexts["Page B"]
         wait("pages A and B side by side", timeout: 10) { a.exists && b.exists && a.frame.maxX <= b.frame.minX }
-        // B's pane has the focus; A's is dim. Its link goes to B.
+        // B's pane has the focus (its tab has no page to go back to); A's is dim. Its link goes to B.
+        let back = app.buttons["back"]
+        XCTAssertFalse(back.exists && back.isEnabled, "the focused pane's tab has nowhere back")
         app.webViews.links["Go to B"].tap()
         let headings = app.webViews.staticTexts.matching(identifier: "Page B")
         wait("the dim pane's page followed its link", timeout: 10) { headings.count == 2 && !a.exists }
-        let pill = app.buttons["addressPill"]
-        wait("the tapped pane has the focus") { (pill.value as? String)?.hasSuffix("/b") == true }
+        // Both panes show /b now; the bar acts on the tapped one, which has A to go back to.
+        wait("the tapped pane has the focus") { back.exists && back.isEnabled }
     }
 
     /// Portrait: two 375 pt panes fit in a window at least 750 pt wide (the iPad Pro 13" and the

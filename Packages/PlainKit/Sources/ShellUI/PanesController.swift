@@ -105,18 +105,20 @@ final class PaneSlot: UIViewController {
                 : (dark ? FixedChoices.paneUnfocusedDimDark : FixedChoices.paneUnfocusedDim))
         }
         let ringAlpha: CGFloat = isSplit && isFocused && needsContrast ? 1 : 0
+        // The same look again (the browser refreshes the panes several times per change): a fade
+        // on its way there keeps running.
+        guard veil.alpha != dim || ring.alpha != ringAlpha else { return }
         let changes = { [veil, ring] in
             veil.alpha = dim
             ring.alpha = ringAlpha
         }
         guard animated, view.window != nil else {
-            // At once (a split opening or closing, a trait change): a fade still running from a
-            // change of focus ends here, or the pane left alone would go on fading.
+            // Another look at once (a split opening or closing, a trait change): a fade still
+            // running from a change of focus ends here, or the pane left alone would go on fading.
             veil.layer.removeAnimation(forKey: "opacity")
             ring.layer.removeAnimation(forKey: "opacity")
             return UIView.performWithoutAnimation(changes)
         }
-        guard veil.alpha != dim || ring.alpha != ringAlpha else { return }
         UIView.animate(
             withDuration: FixedChoices.paneFocusFade, delay: 0,
             options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction], animations: changes

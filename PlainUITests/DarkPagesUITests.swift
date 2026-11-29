@@ -112,6 +112,21 @@ final class DarkPagesUITests: XCTestCase {
     }
     private func control(_ app: XCUIApplication) -> XCUIElement { app.buttons["pill.pageAppearance"] }
 
+    /// The control, where it should show. The phone bar's narrow pill gives the glyph's room to a
+    /// host that would not fit beside it (the test server's "⚠ localhost:port" upright on most
+    /// phones; docs/state-rules.md, "A host too long for the pill"), and Site Settings keeps the
+    /// menu. These tests check the appearance rules, not the fit (PillReloadTests does): there the
+    /// phone turns on its side, where the pill has the room, and stays so for the test.
+    private func shown(_ app: XCUIApplication) -> XCUIElement {
+        let glyph = control(app)
+        if !glyph.waitForExistence(timeout: 3), XCUIDevice.shared.orientation == .portrait, app.onPhoneBar {
+            addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+            XCUIDevice.shared.orientation = .landscapeLeft
+            _ = glyph.waitForExistence(timeout: 5)
+        }
+        return glyph
+    }
+
     private func waitForValue(_ element: XCUIElement, _ value: String, timeout: TimeInterval = 8) -> Bool {
         let predicate = NSPredicate(format: "value == %@", value)
         return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout) == .completed
@@ -119,7 +134,7 @@ final class DarkPagesUITests: XCTestCase {
 
     /// Picks `appearance` ("dark", "light", "off") from the control's menu in the pill.
     private func pick(_ app: XCUIApplication, _ appearance: String) {
-        XCTAssertTrue(control(app).waitForExistence(timeout: 8))
+        XCTAssertTrue(shown(app).waitForExistence(timeout: 8))
         control(app).tap()
         let item = app.buttons["pageAppearance.\(appearance)"]
         XCTAssertTrue(item.waitForExistence(timeout: 3), "\(appearance) is in the menu")
@@ -170,15 +185,15 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertEqual(suggestion(app).label, "Use Dark")
         XCTAssertEqual(suggestionWords(app, "Page Appearance. Show every website dark").count, 1)
         suggestion(app).tap()
-        XCTAssertTrue(waitForValue(control(app), "Dark, all sites"), "the control shows the default it applies")
+        XCTAssertTrue(waitForValue(shown(app), "Dark, all sites"), "the control shows the default it applies")
 
         // A site that looks wrong: Off for it alone, the default stays.
         pick(app, "off")
-        XCTAssertTrue(waitForValue(control(app), "Off, this site"))
+        XCTAssertTrue(waitForValue(shown(app), "Off, this site"))
         go(app, to: server.address("/light-site-2"), heading: "Light Only")
-        XCTAssertTrue(waitForValue(control(app), "Off, this site"), "remembered for the site")
+        XCTAssertTrue(waitForValue(shown(app), "Off, this site"), "remembered for the site")
         go(app, to: otherSite("/light-site"), heading: "Light Only")
-        XCTAssertTrue(waitForValue(control(app), "Dark, all sites"), "the default applies to a new site")
+        XCTAssertTrue(waitForValue(shown(app), "Dark, all sites"), "the default applies to a new site")
         XCTAssertFalse(suggestion(app).waitForExistence(timeout: 4), "answered: never again")
         openSettings(app)
         XCTAssertTrue(pageAppearanceRow(app).waitForExistence(timeout: 3))
@@ -192,17 +207,17 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertFalse(control(app).exists)
         // Plain is light; the page can still be dark: the first pick is the default for every site.
         pickFromSiteSettings(app, "dark")
-        XCTAssertTrue(waitForValue(control(app), "Dark, all sites"))
+        XCTAssertTrue(waitForValue(shown(app), "Dark, all sites"))
         let toast = app.buttons["toastButton"]
         XCTAssertTrue(toast.waitForExistence(timeout: 3), "the toast says it is now the default, with This Site Only")
         go(app, to: otherSite("/light-site"), heading: "Light Only")
-        XCTAssertTrue(waitForValue(control(app), "Dark, all sites"), "the learned default reaches another site")
+        XCTAssertTrue(waitForValue(shown(app), "Dark, all sites"), "the learned default reaches another site")
 
         // This site its own Light; then the default changes in Settings: the exception stays.
         pick(app, "light")
-        XCTAssertTrue(waitForValue(control(app), "Light, this site"))
+        XCTAssertTrue(waitForValue(shown(app), "Light, this site"))
         choosePageDefault(app, "Off")
-        XCTAssertTrue(waitForValue(control(app), "Light, this site"), "a site's own choice survives a change of the default")
+        XCTAssertTrue(waitForValue(shown(app), "Light, this site"), "a site's own choice survives a change of the default")
         go(app, to: server.address("/light-site-2"), heading: "Light Only")
         XCTAssertFalse(control(app).waitForExistence(timeout: 3), "the default is Off now: the page as made")
     }
@@ -299,7 +314,7 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertTrue(card.maxY <= pill.minY + 1 || card.minY >= pill.maxY - 1, "beside the pill, never over it: \(card) vs \(pill)")
         shot("pt-light-suggestion")
         suggestion(app).tap()
-        XCTAssertTrue(waitForValue(control(app), "Light, all sites"), "the control shows the default it applies")
+        XCTAssertTrue(waitForValue(shown(app), "Light, all sites"), "the control shows the default it applies")
         Thread.sleep(forTimeInterval: 0.8)
         shot("pt-light-applied")
 
@@ -312,13 +327,13 @@ final class DarkPagesUITests: XCTestCase {
 
         // A site that looks wrong: Off for it alone, the default stays.
         pick(app, "off")
-        XCTAssertTrue(waitForValue(control(app), "Off, this site"))
+        XCTAssertTrue(waitForValue(shown(app), "Off, this site"))
         go(app, to: otherSite("/dark-only-site"), heading: "Dark Only")
-        XCTAssertTrue(waitForValue(control(app), "Light, all sites"), "the default applies to a new site")
+        XCTAssertTrue(waitForValue(shown(app), "Light, all sites"), "the default applies to a new site")
         XCTAssertFalse(suggestion(app).waitForExistence(timeout: 4), "answered: never again")
         // Dark for this site: Plain stays light, the site shows as it was made.
         pick(app, "dark")
-        XCTAssertTrue(waitForValue(control(app), "Dark, this site"))
+        XCTAssertTrue(waitForValue(shown(app), "Dark, this site"))
     }
 
     /// Light from Site Settings on a dark site, with nothing suggested first on a page that is
@@ -331,7 +346,7 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertFalse(control(app).exists)
         go(app, to: otherSite("/dark-only-site"), heading: "Dark Only")
         pickFromSiteSettings(app, "light")
-        XCTAssertTrue(waitForValue(control(app), "Light, all sites"), "the first pick is the default")
+        XCTAssertTrue(waitForValue(shown(app), "Light, all sites"), "the first pick is the default")
         control(app).tap()
         for (item, line) in [("dark", "Light sites turn dark"), ("light", "Dark sites turn light"), ("off", "As the site made it")] {
             let button = app.buttons["pageAppearance.\(item)"]
@@ -342,7 +357,7 @@ final class DarkPagesUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.6)
         shot("pt-light-menu")
         app.buttons["pageAppearance.light"].tap()
-        XCTAssertTrue(waitForValue(control(app), "Light, all sites"))
+        XCTAssertTrue(waitForValue(shown(app), "Light, all sites"))
     }
 
     /// Screenshots for review, before and after, in a light and a dark app: a dark-only site as
@@ -377,11 +392,11 @@ final class DarkPagesUITests: XCTestCase {
                 Thread.sleep(forTimeInterval: 1.0)
                 shot("pt-\(tag)-\(site)-1-off")
                 pickFromSiteSettings(app, "light")
-                XCTAssertTrue(waitForValue(control(app), "Light, this site"))
+                XCTAssertTrue(waitForValue(shown(app), "Light, this site"))
                 Thread.sleep(forTimeInterval: 1.0)
                 shot("pt-\(tag)-\(site)-2-light")
                 pick(app, "dark")
-                XCTAssertTrue(waitForValue(control(app), "Dark, this site"))
+                XCTAssertTrue(waitForValue(shown(app), "Dark, this site"))
                 Thread.sleep(forTimeInterval: 1.0)
                 shot("pt-\(tag)-\(site)-3-dark")
             }

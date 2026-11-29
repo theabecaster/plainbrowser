@@ -225,6 +225,12 @@ final class PillReloadTests: XCTestCase {
             expected.insert("pill.pageAppearance", at: 0)
         } else {
             XCTAssertTrue(between, "the glyph shows wherever the pill has the row: both glyphs show")
+            // It yields only for room: on its side the phone's pill has it, and the glyph is back.
+            addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+            XCUIDevice.shared.orientation = .landscapeLeft
+            XCTAssertTrue(appearance.waitForExistence(timeout: 5), "the glyph shows where the host fits beside it")
+            XCTAssertLessThan(appearance.frame.maxX, reload.frame.minX)
+            expected.insert("pill.pageAppearance", at: 0)
         }
 
         let group = app.descendants(matching: .any)["addressPillGroup"]

@@ -4384,8 +4384,8 @@ should always exist, just dim when not available."
   was somewhere forward, and both left on Start so no empty capsule showed; without capsules
   there is nothing empty to show. The long press lists the history whenever a button is enabled.
 - **Not changed:** Tabs and New Tab still leave the row on the start screen (principle 1: they
-  would do nothing there), beside More, which never moves. The phones' bar and the compact-height
-  row keep "Forward hides in place".
+  would do nothing there), beside More, which never moves. The phones' bar keeps Forward out of
+  the row until there is somewhere forward ("The phone bar is one row", below).
 - **Cost:** two glass effects fewer on the wide layouts; nothing per frame.
 
 ## Duo outer screen: the side bar's own ground, translucent in the theme's color (2026-11-29)

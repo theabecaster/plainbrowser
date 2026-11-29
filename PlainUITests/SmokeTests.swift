@@ -232,6 +232,15 @@ extension XCUIApplication {
         return plus.exists && plus.isHittable
     }
 
+    /// The phone bar (docs/state-rules.md, "The phone bar"), read on a page: Back on the pill's row
+    /// at the window's foot, upright or on its side. Not the Duo's vertical bar (Back in a column
+    /// beside the pill's row) or the top bar (the pill high in the window).
+    var onPhoneBar: Bool {
+        let back = buttons["back"].firstMatch, pill = buttons["addressPill"].firstMatch
+        guard back.exists, pill.exists else { return false }
+        return pill.frame.midY > windows.firstMatch.frame.midY && abs(back.frame.midY - pill.frame.midY) < 2
+    }
+
     /// New Tab of the kind on screen, from a page: the bar's "+", or on a phone the page sheet's
     /// New Tab chip.
     func tapNewTab(file: StaticString = #filePath, line: UInt = #line) {

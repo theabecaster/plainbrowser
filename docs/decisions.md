@@ -4357,6 +4357,7 @@ corner.
   the card's edge disappeared (captures, Duo inner and iPad). Clear content on the system's glass:
   changes the sheet from paper to glass, which the owner didn't ask for. No arrow: UIKit centers an
   arrowless popover on its source, covering the button, and nothing else in Plain floats unanchored.
+
 ## Wide top bar: bare glyphs, Back and Forward always there (2026-11-29)
 
 Owner, on the Duo's inner screen and iPad: "I'd like the buttons around the search bar to not
@@ -4460,3 +4461,35 @@ Backlog bucket B4. What changed and why, for whoever touches the panes next.
   the column. Three small controls lay out per frame; the content and the pages stay frozen.
 - **Expand and close sit as one group.** Their 44 pt targets overlap by 8 pt and close's symbol
   ends on the margin, which gives the picker about 15 pt more at Narrow.
+
+## The page sheet's popover grows out of its button (2026-11-29)
+
+Owner: "that same menu we fixed on the last TestFlight release needs to show with a nice animation
+that matches our style in the app, smooth and performant." The popover (a wide screen: the Duo's
+inner screen, iPad) came and went with the system's fade.
+
+- **Chosen:** the system popover, presented without its fade, with Plain's own motion on it
+  (`PagePopoverMotion`). The whole popover (paper, arrow and the system's shadow: one view) scales
+  from `Motion.popoverStartScale` (0.6) about the arrow's tip on `Motion.popoverOpen`, the tab
+  switch's spring (0.28 s, bounce 0.08: 90% in ~0.17 s, under a point of overshoot). The paper is
+  solid in 0.1 s; the content fades in over 0.14 s after 0.04 s and settles its last 6 pt away from
+  the button, so the card leads and the words follow. Closing reverses it faster
+  (`Motion.popoverClose`, 0.18 s, no bounce, to 0.8, paper and content gone in 0.12 s) under the
+  system's own dismissal, started from the layers' on-screen values, so a tap outside mid-open
+  leaves from where the popover is. Reduce Motion keeps the system's fade (a crossfade).
+- **How:** explicit Core Animation springs on transform and opacity only. The layers' own values
+  stay at identity and 1, so UIKit lays the popover out as always (content size, keyboard,
+  rotation) and nothing is laid out per frame; the animations are added in the tap's own commit
+  (`viewIsAppearing`) and run in the render server. The presentation is complete at once, so the
+  tap outside, the pass to the keyboard and accessibility work from the first frame.
+- **Rejected:** a custom presentation (`UIViewControllerTransitioningDelegate` with
+  `.custom`): Plain would have to place the popover, keep it clear of the keyboard and the
+  screen's edges, dismiss on a tap outside and tell VoiceOver, all of which the system popover
+  does. An animator on the `.popover` style: UIKit doesn't promise to ask for one there. Changing
+  the layer's anchor point to the tip: it moves the frame under UIKit's layout.
+- **Measured** (simulator, Duo inner screen, Debug, one binary with the system's fade behind a
+  temporary launch argument, launches in turn, 15 opens): More's tap to the sheet's first frame
+  handed to the commit (`pageSheet.firstFrame`) 26 ms on both paths (43 to 61 ms on a launch's
+  first open, both paths): no new delay. `pageSheet.show` ends at 232 ms with the system's fade
+  and at 424 ms here, which is Core Animation's settle of the spring (within 0.1% of rest); the
+  card is 90% of the way 0.17 s after its first frame.

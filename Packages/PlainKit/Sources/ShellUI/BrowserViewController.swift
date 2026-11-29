@@ -89,6 +89,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     var lastPageMarks: PageMarks?
     /// The page sheet while it is up, so a change under it (zoom) shows at once.
     weak var pageSheet: PageSheetController?
+    /// The open `pageSheet.show` interval: More's tap to the sheet at rest.
+    private var pageSheetShow: OSSignpostIntervalState?
     /// Show Tabs asked for before the saved tabs were in (a cold launch from Siri); it runs once
     /// they are (`+System`).
     var showTabsAwaitingSession = false
@@ -1649,6 +1651,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if isEditingAddress { endAddressEditing() }
         Signposts.signposter.emitEvent(Signposts.pageMenu)
         Signposts.signposter.emitEvent(Signposts.pageSheet)
+        endPageSheetShow()
+        pageSheetShow = Signposts.signposter.beginInterval(Signposts.pageSheetShow)
         // The address the items act on (`pageAddress`): under a saved copy over a failed load,
         // that is the page that failed, not the one the tab last showed.
         guard let url = pageAddress, LiveAddressBarData.isRecordable(url), currentRules().favorite else {
@@ -1671,8 +1675,14 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         return button.window == nil ? pill : button
     }
 
+    private func endPageSheetShow() {
+        guard let state = pageSheetShow else { return }
+        pageSheetShow = nil
+        Signposts.signposter.endInterval(Signposts.pageSheetShow, state)
+    }
+
     private func presentPageSheet(from source: (any UIPopoverPresentationControllerSourceItem)?) {
-        guard presentedViewController == nil else { return }
+        guard presentedViewController == nil else { return endPageSheetShow() }
         let controller = PageSheetController { [weak self] in
             self?.pageSheetModel(marks: self?.lastPageMarks) ?? PageSheetModel()
         }
@@ -1690,6 +1700,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             // Arrow and card as one paper surface (PaperPopoverBackground), not a glass arrow
             // and rim around a paper card.
             controller.popoverPresentationController?.popoverBackgroundViewClass = PaperPopoverBackground.self
+            // It grows out of the button (PagePopoverMotion) in place of the system's fade,
+            // which stays under Reduce Motion: a crossfade.
+            controller.growsFromSource = !Motion.prefersCrossfade
+            controller.onRest = { [weak self] in self?.endPageSheetShow() }
         } else {
             controller.modalPresentationStyle = .pageSheet
             if let sheet = controller.sheetPresentationController {
@@ -1704,7 +1718,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         controller.onDismissed = { [weak self] in self?.sheetDidClose() }
         pageSheet = controller
-        present(controller, animated: true)
+        if controller.growsFromSource {
+            present(controller, animated: false)
+        } else {
+            present(controller, animated: true) { [weak self] in self?.endPageSheetShow() }
+        }
     }
 
     /// The sheet's content: every item follows docs/state-rules.md §4 through ControlRules, built

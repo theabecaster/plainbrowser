@@ -178,7 +178,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     private func trackBump(_ translation: CGPoint) {
         guard let browser else { return }
         let travel = bumpVertical ? min(translation.y, 0) : translation.x
-        let limit: CGFloat = 24
+        let limit = CGFloat(FixedChoices.nothingThereBumpTravel)
         let banded = limit * (1 - 1 / (abs(travel) / limit * 0.5 + 1)) * (travel < 0 ? -1 : 1)
         browser.webContainer.transform = bumpVertical
             ? CGAffineTransform(translationX: 0, y: banded)
@@ -311,7 +311,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
                 browser.session.pool.attach(tab, to: swipe.preview)
                 swipe.attachedLive = true
             } else {
-                swipe.preview.addSubview(picture(for: id, size: swipe.preview.bounds.size))
+                swipe.preview.addSubview(browser.tabPicture(for: id, size: swipe.preview.bounds.size))
             }
             browser.pill.beginHostSlide(to: tab.url)
         } else if side > 0, (gestureRules ?? browser.currentRules()).offersNewTabCard {
@@ -331,21 +331,6 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         swipe.isNewTabCard = false
         swipe.preview.subviews.forEach { $0.removeFromSuperview() }
         browser.pill.endHostSlide()
-    }
-
-    /// A picture of a tab without a web view: the 2x snapshot or thumbnail the browser keeps for
-    /// neighbours, pinned to the top; the background where there is none.
-    private func picture(for id: TabID, size: CGSize) -> UIView {
-        let view = UIView(frame: CGRect(origin: .zero, size: size))
-        Paper.apply(to: view)
-        guard let browser else { return view }
-        if let image = browser.tabsUI.previews[id] ?? browser.session.pool.thumbnails.cachedThumbnail(for: id),
-           image.size.width > 0 {
-            let imageView = UIImageView(image: image)
-            imageView.frame = CGRect(x: 0, y: 0, width: size.width, height: size.width * image.size.height / image.size.width)
-            view.addSubview(imageView)
-        }
-        return view
     }
 
     /// `ended` false (the system cancelled the touch): the New Tab card never commits; only a

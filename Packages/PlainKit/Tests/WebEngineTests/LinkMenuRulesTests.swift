@@ -116,7 +116,7 @@ import Testing
     @Test func menuWordingIsTitleCase() {
         #expect(LinkMenuItem.allCases.map(\.title) == [
             "Open in New Tab", "Open in Private Tab", "Open in Background", "Open in Other Pane", "Open in New Window", "Copy Link", "Share",
-            "Download Linked File", "Save Image", "Copy Image",
+            "Download File", "Save Image", "Copy Image",
         ])
     }
 }

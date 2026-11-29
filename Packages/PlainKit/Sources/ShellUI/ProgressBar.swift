@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import DesignSystem
 import UIKit
 
@@ -17,11 +18,11 @@ final class ProgressBar: UIView {
     private var lastReport = Date.distantPast
 
     /// How often the creep checks, how long the engine may stay quiet first, and how far the
-    /// creep may take the bar: a third of the way, eased, so real progress always has room.
-    static let creepInterval: TimeInterval = 0.25
-    static let creepQuietTime: TimeInterval = 0.5
-    static let creepCeiling: Double = 0.35
-    static let creepStep: Double = 0.12
+    /// creep may take the bar (`FixedChoices.progressCreep`).
+    static let creepInterval: TimeInterval = FixedChoices.progressCreep.interval
+    static let creepQuietTime: TimeInterval = FixedChoices.progressCreep.quiet
+    static let creepCeiling: Double = FixedChoices.progressCreep.ceiling
+    static let creepStep: Double = FixedChoices.progressCreep.step
 
     override init(frame: CGRect) {
         super.init(frame: frame)

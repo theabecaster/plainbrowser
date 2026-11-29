@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 
 /// One item of the link context menu (docs/ui-reference.md, "Context menus on links").
@@ -16,7 +17,8 @@ nonisolated public enum LinkMenuItem: String, Sendable, Equatable, CaseIterable 
         case .openInNewWindow: "Open in New Window"
         case .copyLink: "Copy Link"
         case .share: "Share"
-        case .downloadLinkedFile: "Download Linked File"
+        // Short, so it never wraps in the menu beside a preview: the link is what was pressed.
+        case .downloadLinkedFile: "Download File"
         case .saveImage: "Save Image"
         case .copyImage: "Copy Image"
         }
@@ -88,7 +90,7 @@ nonisolated enum LinkMenuRules {
 
     /// The live preview's size, so the whole menu fits beside or under it on every screen. Left to
     /// itself UIKit made the preview nearly full height, and the menu's last item ("Download
-    /// Linked File") ran off the bottom edge of an iPhone. Safari keeps its preview smaller.
+    /// File") ran off the bottom edge of an iPhone. Safari keeps its preview smaller.
     ///
     /// - Parameters:
     ///   - window: the window's size; `safeTop` and `safeBottom` its safe-area insets.
@@ -117,15 +119,15 @@ nonisolated enum LinkMenuRules {
         return CGSize(width: width.rounded(), height: height)
     }
 
-    /// Around the preview and the menu, and between them.
-    static let previewMargin: CGFloat = 16
+    /// Around the preview and the menu, and between them (`FixedChoices.linkPreviewMargin`).
+    static let previewMargin = CGFloat(FixedChoices.linkPreviewMargin)
     /// UIKit's gap between two sections of a context menu, with room to spare.
     static let previewSectionGap: CGFloat = 12
     /// A menu item's height at the default text size, with room to spare (UIKit's is about 44).
     static let menuRowHeight: CGFloat = 48
-    static let previewMinimumHeight: CGFloat = 120
+    static let previewMinimumHeight = CGFloat(FixedChoices.linkPreviewMinimumHeight)
     /// Height over width: about a page's shape.
-    static let previewMaximumAspect: CGFloat = 1.3
+    static let previewMaximumAspect = CGFloat(FixedChoices.linkPreviewMaximumAspect)
 
     /// An image address the engine can fetch: http, https or data.
     static func fetchableImageURL(_ string: String?) -> URL? {

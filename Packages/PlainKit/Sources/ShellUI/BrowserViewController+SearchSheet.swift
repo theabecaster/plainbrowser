@@ -73,6 +73,15 @@ extension BrowserViewController {
             return velocity.y > 0 && velocity.y > abs(velocity.x)
         }
         pill.addGestureRecognizer(ui.fieldPan)
+        // The start screen's mark stays spinnable under the clear sheet: a drag on it spins it and
+        // the field stays open; a tap anywhere else around the card still closes it.
+        sheet.passesTouches = { [weak self] point, sheet in
+            guard let self, self.isEditingAddress else { return false }
+            let mark = self.tabsUI.start.mark
+            guard mark.isSpinnable, mark.window === sheet.window, !mark.isHidden, mark.alpha > 0.01,
+                  !self.tabsUI.start.isHidden, self.tabsUI.start.alpha > 0.01 else { return false }
+            return mark.convert(mark.bounds, to: sheet).contains(point)
+        }
     }
 
     @objc private func fieldPanned(_ pan: UIPanGestureRecognizer) {

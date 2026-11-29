@@ -413,8 +413,13 @@ public enum FixedChoices {
     /// recognizable in Files without becoming a paragraph.
     public static let exportFileNameLength = 100
     /// A PDF longer than this many pages says "Saving as PDF…" while it is made: the first page
-    /// waits for the page's process to lay out the whole document (about 0.4 s for 120 pages on
-    /// the simulator), and a short document is done before a message could be read.
+    /// waits for the page's process to lay out the whole document (about 0.3 s for 121 pages on
+    /// the simulator), and a short document is done before a message could be read. About 20
+    /// pages is where the whole export passes ~150 ms, the wait a person starts to notice.
+    ///
+    /// No delay before the cue: the page count is known about 10 ms in, before the long hold, and
+    /// a timer could not fire during the hold anyway (it is on the main thread). The cue is
+    /// committed to the screen before the hold instead, so it shows through it (`PageExport.pdf`).
     public static let exportProgressPages = 20
 
     // MARK: Cookie banners (docs/research/cookie-banners.md)
@@ -440,7 +445,6 @@ public enum FixedChoices {
     public static let cookieBannerLoopLimit = 3
     public static let cookieBannerLoopWindow = Duration.seconds(60)
 
-    // MARK: Address bar
     // MARK: Address bar
 
     /// Suggestions older than this are useless while typing; give up and show what we have.
@@ -931,6 +935,97 @@ public enum FixedChoices {
     /// A short toast (Reopen Tab after a close, a finished download) stays this long: time to
     /// read a few words and reach the button, gone before it is in the way. Same as the gallery's.
     public static let toastDuration = Duration.seconds(4)
+    /// A bar gesture with nothing to do (a sideways swipe with one tab, a swipe up with nothing to
+    /// switch to) moves the page at most this far, rubber-banded, then springs back with the
+    /// "nothing there" haptic: enough to read as an answer to the finger, never as a page moving.
+    public static let nothingThereBumpTravel: Double = 24
+    /// The edge swipe back to a link-opened tab's opener commits past this share of the page's
+    /// width, or at `openerSwipeFlickSpeed` points per second toward the edge: a third, like the
+    /// side pane's edge swipe (`sidePaneOpenFraction`), so the screen's two edges feel the same;
+    /// the flick speed is the gallery's.
+    public static let openerSwipeCommit = 1.0 / 3
+    public static let openerSwipeFlickSpeed = galleryFlickSpeed
+
+    // MARK: Chrome while reading (docs/state-rules.md, "Chrome while reading")
+
+    /// Page scroll that takes the bottom bar from expanded to the pill, 1:1 with the finger: about
+    /// the pill's height plus the gap, so the bar shrinks as fast as the page moves under it.
+    public static let chromeCollapseDistance: Double = 56
+    /// Further downward travel past the pill, in one drag or several, before the bar hides: about
+    /// five lines of body text more, so a reader who keeps going gets the whole screen and a short
+    /// scroll to look something up keeps the pill.
+    public static let chromeHideDistance: Double = 120
+    /// Upward travel in one drag that brings a hidden bar back: a deliberate move, not a nudge to
+    /// reread a line or a finger's jitter (Firefox uses 20 pt, Chrome 10 pt).
+    public static let chromeRevealDistance: Double = 24
+    /// An upward drag at least this fast (points per millisecond) brings it back sooner, after
+    /// `chromeRevealMinimumTravel` points: a flick up means "show me the bar".
+    public static let chromeRevealVelocity: Double = 0.3
+    public static let chromeRevealMinimumTravel: Double = 8
+    /// The collapsed pill's size against the expanded one: Safari's compact bar, small enough to
+    /// get out of the reading, large enough that its host still reads.
+    public static let compactPillScale: Double = 0.75
+    /// A release faster than this (points per millisecond) picks the snap's direction (pill or
+    /// expanded); slower, the bar settles toward the nearer rest. About a slow, deliberate flick.
+    public static let chromeSnapClearVelocity: Double = 0.2
+    /// The fastest the snap starts (progress per second): a hard flick still eases into place
+    /// instead of slamming into the end.
+    public static let chromeSnapMaxVelocity: Double = 8
+    /// How close the pill and button bar glass come before they merge: under the 6 pt gap, so at
+    /// rest they stay two shapes and only flow together while they pass each other in a collapse.
+    public static let chromeGlassMergeSpacing: Double = 4
+    /// Pull to refresh arms at this pull (docs/plan.md, motion table), with the selection haptic;
+    /// it disarms `hapticThresholdHysteresis` back. Far enough not to happen while scrolling up to
+    /// the top, short enough for one thumb movement.
+    public static let pullToRefreshThreshold: Double = 80
+    /// The paper glow under the floating controls' glass (`ChromeScrim`): softened over this many
+    /// points at the glass edge, drawn this far inside it. Two design review rounds: any wider glow
+    /// read as a cream halo joining the capsules over a colored page.
+    public static let chromeGlowFeather: Double = 2
+    public static let chromeGlowInset: Double = 1
+    /// The glow's opacity, light and dark: at 82% body text still ghosted under the host, worst in
+    /// the collapsed pill's smaller text (clarity audit 13); 92% leaves the glass its light and the
+    /// page a hint, no words. Denser in dark mode, where light text under the dark ground showed
+    /// through more than dark text on paper.
+    public static let chromeGlowOpacity: (light: Double, dark: Double) = (0.92, 0.95)
+    /// The progress bar moves on its own while the engine reports nothing, so a page waiting on
+    /// its server never looks stuck, as Safari's does: checked every `interval` seconds, after the
+    /// engine has been quiet `quiet` seconds, each step `step` of the way to `ceiling`. A third of
+    /// the bar at most, eased, so real progress always has room.
+    public static let progressCreep: (interval: Double, quiet: Double, ceiling: Double, step: Double) = (0.25, 0.5, 0.35, 0.12)
+    /// Between the bar's lane and an active fold (book pose), on top of the lane's own 12 pt
+    /// margin: shifted off the crease, the pill and toasts would otherwise keep a phone-width
+    /// lane's 12 pt there, and the crease's slope makes the pill's end read as running into it.
+    /// 24 pt in all, twice a lane's margin, so the pill clearly keeps to its own half.
+    public static let chromeCreaseClearance: Double = 12
+
+    // MARK: Search sheet, find bar and tips
+
+    /// The favorites strip fades its edge over this width where more favorites wait, so a cut tile
+    /// reads as "scrolls": about half a tile, enough to see the cut without losing the tile.
+    public static let favoritesEdgeFade: Double = 28
+    /// UIKit tells no one when the system find bar closes, so while it is open Plain checks this
+    /// often: under a quarter second reads as the bar coming back with the find bar's going, and
+    /// one check is a property read.
+    public static let findBarCloseCheck = Duration.milliseconds(250)
+    /// The find bar rides in with the keyboard and can take a moment to show: the chrome stays
+    /// hidden for it this long at most, then comes back if it never showed.
+    public static let findBarShowWait = Duration.seconds(2)
+    /// The tabs button's long-press tip shows once someone has opened the switcher by tapping Tabs
+    /// this many times: they use the button, so the shortcut on it is worth a sentence. Once is
+    /// too soon (a first look around); later, the habit is set. TipKit's event rule takes only a
+    /// literal, so `TabsMenuTip.rules` repeats this number.
+    public static let tabsTipOpens = 2
+    /// The tip shows this many times at most: it teaches one gesture, and every item in that menu
+    /// is also in More, so nobody is stuck without it.
+    public static let tabsTipDisplays = 1
+    /// The link preview beside or above the link menu: kept this far from the screen's edges and
+    /// the menu, never shorter than this (less is a sliver, and the menu needs the room more), and
+    /// never taller than this times its width (about a page's shape; Safari keeps its preview
+    /// smaller than UIKit's default, which pushed the menu's last item off an iPhone's screen).
+    public static let linkPreviewMargin: Double = 16
+    public static let linkPreviewMinimumHeight: Double = 120
+    public static let linkPreviewMaximumAspect: Double = 1.3
 
     // MARK: On-device AI (docs/research/browse-for-me.md)
 

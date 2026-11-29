@@ -373,7 +373,7 @@ BrowserCore's `SystemAccess.swift`).
      `WebViewPool.contextMenuConfiguration`. Items come from `LinkMenuRules`; the pressed image
      from a passive `pointerdown` listener in the engine's content world (WebKit's public element
      info has the link only). Open in New Tab / Background / Other Pane and Share go to the host
-     (`LinkMenuPresenter`, defaults for every requirement); Copy Link, Download Linked File, Save
+     (`LinkMenuPresenter`, defaults for every requirement); Copy Link, Download File, Save
      Image and Copy Image run in the engine. The preview is a delegate-less web view from the pool;
      tapping it loads the link in the tab.
    - *Page zoom:* `tab.zoomIn()/zoomOut()/resetZoom()`, `tab.zoomPercent`; steps in

@@ -119,6 +119,12 @@ import Testing
         #expect(!rules.allows(.back))
         #expect(!rules.allows(.find))
         #expect(!ControlRules(Self.page()).allows(.dismiss), "Escape stays the page's")
+        #expect(rules.allows(.showAllTabs), "⌘⇧\\ closes the field into the switcher")
+        var newTab = ChromeState()
+        newTab.hasTab = true
+        newTab.isEditing = true
+        #expect(ControlRules(newTab).allows(.showAllTabs), "a New Tab with its field up has its card")
+        #expect(!ControlRules(ChromeState()).allows(.showAllTabs), "no tab at all: no switcher")
     }
 
     @Test func closeAllTabsNeedsTwoItCanClose() {

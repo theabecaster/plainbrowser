@@ -291,6 +291,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         data.observeSettings { [weak self] in self?.settingsDidChange() }
         observeAppearance()
+        observeStartLook()
 
         tabsUI.swipe.browser = self
         tabsUI.swipe.install(on: [pill, buttonBar])

@@ -75,7 +75,23 @@ public final class EmptyTabView: UIView {
     /// Room kept free above the keyboard (or the bottom edge) for the controls that sit there: the
     /// search field and the favorites strip.
     public var bottomReserve: CGFloat = 0 {
-        didSet { reserve.constant = -bottomReserve }
+        didSet { applyReserve() }
+    }
+
+    /// A resting copy (`init(resting:)`): drawn off screen for a card, so it lays out at rest (the
+    /// keyboard down, the field closed) whatever the keyboard does, inside `restingInsets`.
+    public let isRestingCopy: Bool
+
+    /// A resting copy's stand-in for the safe area the live start screen has in the window: the
+    /// copy is never in it.
+    public var restingInsets: UIEdgeInsets = .zero {
+        didSet {
+            guard restingInsets != oldValue, isRestingCopy, restingEdges.count == 3 else { return }
+            restingEdges[0].constant = restingInsets.top
+            restingEdges[1].constant = restingInsets.left
+            restingEdges[2].constant = -restingInsets.right
+            applyReserve()
+        }
     }
 
     public let mark = MarkView()
@@ -88,6 +104,8 @@ public final class EmptyTabView: UIView {
     private let stack = UIStackView()
     private let region = UILayoutGuide()
     private var reserve: NSLayoutConstraint!
+    /// A resting copy's region edges: top, leading, trailing (`restingInsets`).
+    private var restingEdges: [NSLayoutConstraint] = []
     private var keyboardUp = false
     private let glow = CAGradientLayer()
     private var accessory: UIView?
@@ -96,9 +114,20 @@ public final class EmptyTabView: UIView {
     /// same way).
     public static let markSize: CGFloat = 132
 
-    override public init(frame: CGRect) {
+    override public convenience init(frame: CGRect) {
+        self.init(frame: frame, resting: false)
+    }
+
+    /// A resting copy of the start screen, for drawing an empty tab's card off screen: it follows
+    /// no keyboard and no safe area, only `restingInsets` and `bottomReserve`.
+    public convenience init(resting: Bool) {
+        self.init(frame: .zero, resting: resting)
+    }
+
+    private init(frame: CGRect, resting: Bool) {
+        isRestingCopy = resting
         super.init(frame: frame)
-        accessibilityIdentifier = "emptyTab"
+        accessibilityIdentifier = resting ? nil : "emptyTab"
         // Opaque: an empty tab's blank web view is under it. Paper warming toward Lagoon at the
         // bottom, a quiet dawn behind the mark.
         Paper.apply(to: self)
@@ -164,13 +193,27 @@ public final class EmptyTabView: UIView {
         addSubview(stack)
         addLayoutGuide(region)
 
-        reserve = region.bottomAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor)
         let centered = stack.centerYAnchor.constraint(equalTo: region.centerYAnchor)
         centered.priority = .defaultHigh
-        NSLayoutConstraint.activate([
-            region.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor),
-            region.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor),
-            region.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor),
+        let edges: [NSLayoutConstraint]
+        if resting {
+            // The keyboard's guide rests on the safe area's bottom while the keyboard is down.
+            reserve = region.bottomAnchor.constraint(equalTo: bottomAnchor)
+            restingEdges = [
+                region.topAnchor.constraint(equalTo: topAnchor),
+                region.leadingAnchor.constraint(equalTo: leadingAnchor),
+                region.trailingAnchor.constraint(equalTo: trailingAnchor),
+            ]
+            edges = restingEdges
+        } else {
+            reserve = region.bottomAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor)
+            edges = [
+                region.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor),
+                region.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor),
+                region.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor),
+            ]
+        }
+        NSLayoutConstraint.activate(edges + [
             reserve,
             centered,
             stack.topAnchor.constraint(greaterThanOrEqualTo: region.topAnchor, constant: Spacing.l),
@@ -180,9 +223,12 @@ public final class EmptyTabView: UIView {
             mark.widthAnchor.constraint(equalToConstant: Self.markSize),
             mark.heightAnchor.constraint(equalToConstant: (Self.markSize / MarkView.aspect).rounded()),
         ])
-        // The button only while the keyboard is down: with it up, the field is the action.
-        NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillShow), name: UIResponder.keyboardWillShowNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillHide), name: UIResponder.keyboardWillHideNotification, object: nil)
+        // The button only while the keyboard is down: with it up, the field is the action. A
+        // resting copy always shows it.
+        if !resting {
+            NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillShow), name: UIResponder.keyboardWillShowNotification, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillHide), name: UIResponder.keyboardWillHideNotification, object: nil)
+        }
         applyButton()
     }
 
@@ -274,6 +320,10 @@ public final class EmptyTabView: UIView {
             glow.frame = bounds
             CATransaction.commit()
         }
+    }
+
+    private func applyReserve() {
+        reserve.constant = -bottomReserve - (isRestingCopy ? restingInsets.bottom : 0)
     }
 
     private func applyGlow() {

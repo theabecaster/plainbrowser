@@ -340,9 +340,9 @@ extension BrowserViewController {
         // An empty tab's picture is its start screen, still on screen now: its card and its
         // neighbour preview both (the web view under it is blank).
         if session.tabs.isEmpty(outgoing.id) {
-            // Not under the open field: that tab comes back to its resting start screen, which its
-            // mode's picture already shows.
-            if !isEditingAddress, let picture = startScreenPicture() { session.pool.thumbnails.store(picture, for: outgoing) }
+            // At rest it is its mode's picture, the card of every empty tab of that look; under the
+            // open field the resting one stays (`+StartPicture`).
+            startScreenPicture()
             tabsUI.previews[outgoing.id] = nil
             tabsUI.fullPreviews.remove(outgoing.id)
             return

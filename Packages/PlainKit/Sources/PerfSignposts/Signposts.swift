@@ -438,6 +438,10 @@ public enum Signposts {
     public static let tabDiscard: StaticString = "tab.discard"
     /// Interval of a tab thumbnail snapshot, until WebKit returns the image.
     public static let tabSnapshot: StaticString = "tab.snapshot"
+    /// Interval: drawing an empty tab's card, its mode's resting start screen, off screen (the
+    /// first card of a look: a mode, appearance, text size, profile name or shortcuts). The
+    /// message is the mode ("regular", "private").
+    public static let startPictureDraw: StaticString = "startPicture.draw"
     /// Interval: fetching a site's icon, from the page's answer to the icon stored (or none
     /// found). Off the main thread but for the page's answer. The message is "stored" or "none".
     public static let faviconFetch: StaticString = "favicon.fetch"

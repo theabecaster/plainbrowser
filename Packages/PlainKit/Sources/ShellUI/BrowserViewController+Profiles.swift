@@ -57,10 +57,15 @@ extension BrowserViewController {
     /// The start screen's sentence: an empty private tab says what it keeps (the screen is dark
     /// and titled "Private"); with two or more profiles a regular one names the window's profile.
     var startScreenMessage: String {
+        startScreenMessage(private: currentTab?.isPrivate == true, profile: session.tabs.activeProfile)
+    }
+
+    /// The sentence of a start screen in `profile` (an empty tab's card names its own).
+    func startScreenMessage(private isPrivate: Bool, profile: ProfileID) -> String {
         // Under the "Private" title (EmptyTabView.setPrivate), so it needn't say private twice.
-        if currentTab?.isPrivate == true { return String(localized: "Plain keeps no history of private tabs.") }
+        if isPrivate { return String(localized: "Plain keeps no history of private tabs.") }
         let tabs = session.tabs
-        guard tabs.profiles.count > 1, let name = tabs.store.profile(tabs.activeProfile)?.name else {
+        guard tabs.profiles.count > 1, let name = tabs.store.profile(profile)?.name else {
             return String(localized: "Start with a search or an address.")
         }
         return String(localized: "Start with a search or an address in \(name).")

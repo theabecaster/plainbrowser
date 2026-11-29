@@ -56,10 +56,17 @@ final class TabsUIState {
     /// stray "+" or swipe costs nothing (docs/research/new-tab.md). Cleared by any load and by any
     /// other end of editing (the switcher among them: there the new tab stays, a card).
     var newTabReturn: NewTabReturn?
-    /// The resting start screen as last drawn in each mode and appearance (`startPictureKey`), for
-    /// an empty tab that has no picture of its own yet (restored at launch): every empty tab of a
-    /// mode shows the same one.
+    /// The resting start screen of each look an empty tab has (`startPictureKey`): every empty tab
+    /// of a mode and profile shows the same card (`+StartPicture`).
     var startPictures: [String: UIImage] = [:]
+    /// Bumped when the live start screen redraws a look's picture, so its cards take that one.
+    var startPictureGeneration = 0
+    /// The start screen laid out at rest off screen, for drawing a card no live screen showed.
+    var restingStart: EmptyTabView?
+    /// Start pictures are waiting for an idle moment to be drawn again.
+    var isStartPrewarmScheduled = false
+    /// The page on screen takes a fresh thumbnail at that moment (its appearance changed).
+    var refreshesPageThumbnail = false
     /// The recently closed batch the gallery's last close made: nil when it made none (a private
     /// tab, an empty tab), so its Reopen offer never brings back an older close.
     var galleryCloseBatch: UUID?
@@ -113,17 +120,16 @@ extension BrowserViewController: GalleryHost {
         let firstFrameInterval = Signposts.signposter.beginInterval(Signposts.galleryShowFirstFrame)
         // An empty tab is a tab (principle 7): its card is its start screen, drawn now as it shows,
         // the way a page's thumbnail is taken, and the screen zooms into it by the page's own path
-        // (the container's snapshot), so the card it lands on is what moved. With the field open (a wide top bar, a hardware keyboard) the start screen is about to
-        // settle under the leaving keyboard: the mode's resting picture stands in, so the card
-        // matches the screen the tab comes back to.
-        let startPicture = currentTab.flatMap { tab -> (Tab, UIImage)? in
-            guard session.tabs.isEmpty(tab.id) else { return nil }
-            let resting = isEditingAddress ? modeStartPicture(for: tab.id) : nil
-            let picture = resting ?? startScreenPicture()
-            return picture.map { (tab, $0) }
-        }
-        if let (tab, picture) = startPicture { session.pool.thumbnails.store(picture, for: tab) }
-        if isEditingAddress { endAddressEditing() }
+        // (the container's snapshot), so the card it lands on is what moved. With the field open
+        // (the search sheet, a wide top bar, a hardware keyboard) the start screen under it is the
+        // editing one: the mode's resting picture is the card and what zooms into it, so the card
+        // matches the screen the tab comes back to (`+StartPicture`).
+        let wasEditing = isEditingAddress
+        let isStart = currentTab.map { session.tabs.isEmpty($0.id) } ?? false
+        if isStart, !wasEditing { startScreenPicture() }
+        // The field closes at once into the switcher: the sheet and its frost leave with no
+        // motion of their own, and the page (or its resting start screen) zooms as from rest.
+        if wasEditing { closeFieldForSwitcher() }
         tabsUI.toast.hide(animated: false)
         let gallery = tabsUI.spareGallery ?? makeGallery(tabs)
         tabsUI.spareGallery = nil
@@ -144,7 +150,9 @@ extension BrowserViewController: GalleryHost {
         // Over the side pane with the whole width the page is out of sight: the gallery fades in.
         guard let tab = currentTab, !(duo.layout?.sidePaneTakesOver ?? false), tab.isPrivate == tabs.isShowingPrivateTabs,
               tab.isPrivate || tab.profileID == tabs.shownProfile,
-              let snapshot = webContainer.snapshotView(afterScreenUpdates: false)
+              let snapshot = isStart && wasEditing
+                  ? cardPicture(for: tab.id, top: session.pool.obscuredTop(for: tab))
+                  : webContainer.snapshotView(afterScreenUpdates: false)
         else {
             // Nothing zooms: the gallery fades in.
             Signposts.signposter.endInterval(Signposts.galleryShowFirstFrame, firstFrameInterval, "none")
@@ -156,7 +164,7 @@ extension BrowserViewController: GalleryHost {
             return nil
         }
         // A fresh card for the page being left.
-        if startPicture == nil { session.pool.captureThumbnail(of: tab) }
+        if !isStart { session.pool.captureThumbnail(of: tab) }
         let generation = tabsUI.galleryGeneration
         let transition = TabGalleryTransition(
             tabID: tab.id, gallery: gallery, container: view, snapshot: snapshot,
@@ -209,12 +217,8 @@ extension BrowserViewController: GalleryHost {
 
     private func prewarmGallery() {
         tabsUI.isPrewarmScheduled = false
-        // The resting start screen of the mode, drawn at idle once: the stand-in for a New Tab
-        // opened into the switcher with its field still up.
-        if !isEditingAddress, let tab = currentTab, session.tabs.isEmpty(tab.id),
-           modeStartPicture(for: tab.id) == nil {
-            _ = startScreenPicture()
-        }
+        // The empty tabs' cards first, so the gallery built next decodes them with the rest.
+        prewarmStartPictures()
         guard tabsUI.spareGallery == nil, !isShowingGallery, presentedViewController == nil, wantsSpareGallery else { return }
         let gallery = makeGallery(galleryTabs())
         gallery.pageTopInset = currentTab.map { session.pool.obscuredTop(for: $0) } ?? 0
@@ -390,63 +394,17 @@ extension BrowserViewController: GalleryHost {
         applyToolbarItems()
     }
 
-    /// The start screen as it shows now, drawn as a page's thumbnail is (`ThumbnailService`): at
-    /// the thumbnails' density (`FixedChoices.thumbnailWidth` at
-    /// `EngineChoices.thumbnailPixelsPerPoint`), leaving out the strip a floating bar covers
-    /// (the tab's `obscuredTop`). An empty tab's card, so it moves and lands exactly as a page's.
-    /// Nil when the start screen is not on screen.
-    func startScreenPicture(afterScreenUpdates: Bool = false) -> UIImage? {
-        let start = tabsUI.start
-        let size = start.bounds.size
-        guard !start.isHidden, start.window != nil, size.width > 0, size.height > 0 else { return nil }
-        let top = min(max(0, currentTab.map { session.pool.obscuredTop(for: $0) } ?? 0), size.height / 2)
-        let format = UIGraphicsImageRendererFormat.preferred()
-        format.opaque = true
-        format.scale = min(format.scale, CGFloat(FixedChoices.thumbnailWidth) * EngineChoices.thumbnailPixelsPerPoint / size.width)
-        let picture = UIGraphicsImageRenderer(size: CGSize(width: size.width, height: size.height - top), format: format).image { _ in
-            start.drawHierarchy(in: CGRect(x: 0, y: -top, width: size.width, height: size.height), afterScreenUpdates: afterScreenUpdates)
-        }
-        // The mode's picture is the resting start screen: not one under the open field.
-        if !isEditingAddress, !start.isReceded {
-            tabsUI.startPictures[startPictureKey(private: start.isPrivate, profile: session.tabs.activeProfile)] = picture
-        }
-        return picture
-    }
-
-    /// What a start screen picture depends on: the mode (private is always Night), the
-    /// appearance, the size it was drawn at and the profile (its sentence names it).
-    private func startPictureKey(private isPrivate: Bool, profile: ProfileID) -> String {
-        let size = tabsUI.start.bounds.size
-        let look = isPrivate ? "private" : "regular-\(view.traitCollection.userInterfaceStyle.rawValue)-\(profile)"
-        return "\(look)-\(Int(size.width))x\(Int(size.height))"
-    }
-
-    /// An empty tab's mode's resting start screen, as last drawn (its own profile's).
-    private func modeStartPicture(for id: TabID) -> UIImage? {
-        session.tabs.entry(id).flatMap { tabsUI.startPictures[startPictureKey(private: $0.isPrivate, profile: $0.profileID)] }
-    }
-
-    /// An empty tab's picture: its own (drawn when it last left the screen), else the start screen
-    /// of its mode as last drawn. Nil before any start screen was drawn.
-    func startPicture(for id: TabID) -> UIImage? {
-        session.pool.thumbnails.cachedThumbnail(for: id) ?? modeStartPicture(for: id)
-    }
-
     /// The page as its card shows it, sized like the page and pinned to its top: the transition's
     /// stand-in until the live page is uncovered.
     /// The thumbnail leaves out the strip a floating bar covers (`top`): it sits that far down,
-    /// where the live page shows the same content. An empty tab with no picture yet (restored at
-    /// launch) draws its start screen now: it is on screen under the gallery already.
+    /// where the live page shows the same content. An empty tab's is its card's own picture, the
+    /// resting start screen (`startPicture(for:)`), the same one its card showed.
     private func cardPicture(for id: TabID, top: CGFloat) -> UIView {
-        if session.tabs.isEmpty(id), session.pool.thumbnails.cachedThumbnail(for: id) == nil, let tab = currentTab, tab.id == id,
-           let picture = modeStartPicture(for: id) ?? startScreenPicture(afterScreenUpdates: true) {
-            session.pool.thumbnails.store(picture, for: tab)
-        }
         let size = webContainer.bounds.size
         let view = UIView(frame: CGRect(origin: .zero, size: size))
         view.backgroundColor = Palette.surface
         view.clipsToBounds = true
-        let thumbnail = session.pool.thumbnails.cachedThumbnail(for: id)
+        let thumbnail = session.tabs.isEmpty(id) ? startPicture(for: id) : session.pool.thumbnails.cachedThumbnail(for: id)
         if let image = thumbnail ?? tabsUI.previews[id], image.size.width > 0 {
             let imageView = UIImageView(image: image)
             // A neighbour's full-screen picture includes the strip; a thumbnail does not.
@@ -668,39 +626,42 @@ extension BrowserViewController: GalleryHost {
         let shortcuts = rules.startShortcuts
         guard shortcuts != tabsUI.startShortcuts else { return }
         tabsUI.startShortcuts = shortcuts
-        tabsUI.start.setShortcuts(shortcuts.map { shortcut in
-            switch shortcut {
-            case .privateTab:
-                EmptyTabView.Shortcut(id: "start.privateTab", title: String(localized: "Private Tab"), symbol: "hand.raised") {
-                    [weak self] in self?.openNewTab(private: true)
-                }
-            case .regularTab:
-                // An empty private tab: this turns it into a regular one, so it says where it
-                // goes (UX audit item 26), with the switcher's word for the other side.
-                EmptyTabView.Shortcut(
-                    id: "start.regularTab", title: String(localized: "Leave Private"),
-                    accessibilityLabel: String(localized: "Leave Private Browsing"), symbol: "hand.raised.slash"
-                ) {
-                    [weak self] in self?.leavePrivate()
-                }
-            case .reopenClosedTab:
-                // Captions as in the page menu's row ("Reopen Tab", "Archive"); the full names
-                // stay for VoiceOver.
-                EmptyTabView.Shortcut(
-                    id: "start.reopenClosedTab", title: String(localized: "Reopen Tab"),
-                    accessibilityLabel: String(localized: "Reopen Closed Tab"), symbol: "arrow.uturn.backward"
-                ) {
-                    [weak self] in self?.reopenLastClosed(source: "start")
-                }
-            case .archivedTabs:
-                EmptyTabView.Shortcut(
-                    id: "start.archivedTabs", title: String(localized: "Archive"),
-                    accessibilityLabel: String(localized: "Archived Tabs"), symbol: "archivebox"
-                ) {
-                    [weak self] in self?.showArchive()
-                }
+        tabsUI.start.setShortcuts(shortcuts.map(startShortcutItem))
+    }
+
+    /// One shortcut under the mark, as the start screen shows it (and its resting copy draws it).
+    func startShortcutItem(_ shortcut: StartShortcut) -> EmptyTabView.Shortcut {
+        switch shortcut {
+        case .privateTab:
+            EmptyTabView.Shortcut(id: "start.privateTab", title: String(localized: "Private Tab"), symbol: "hand.raised") {
+                [weak self] in self?.openNewTab(private: true)
             }
-        })
+        case .regularTab:
+            // An empty private tab: this turns it into a regular one, so it says where it
+            // goes (UX audit item 26), with the switcher's word for the other side.
+            EmptyTabView.Shortcut(
+                id: "start.regularTab", title: String(localized: "Leave Private"),
+                accessibilityLabel: String(localized: "Leave Private Browsing"), symbol: "hand.raised.slash"
+            ) {
+                [weak self] in self?.leavePrivate()
+            }
+        case .reopenClosedTab:
+            // Captions as in the page menu's row ("Reopen Tab", "Archive"); the full names
+            // stay for VoiceOver.
+            EmptyTabView.Shortcut(
+                id: "start.reopenClosedTab", title: String(localized: "Reopen Tab"),
+                accessibilityLabel: String(localized: "Reopen Closed Tab"), symbol: "arrow.uturn.backward"
+            ) {
+                [weak self] in self?.reopenLastClosed(source: "start")
+            }
+        case .archivedTabs:
+            EmptyTabView.Shortcut(
+                id: "start.archivedTabs", title: String(localized: "Archive"),
+                accessibilityLabel: String(localized: "Archived Tabs"), symbol: "archivebox"
+            ) {
+                [weak self] in self?.showArchive()
+            }
+        }
     }
 
     /// The gallery goes over the page area: a drawer open over the bar (portrait) closes and goes
@@ -738,6 +699,8 @@ extension BrowserViewController: GalleryHost {
         // The rules first: the sidebar's New Tab reads them.
         updateButtons()
         scheduleGalleryPrewarm()
+        // A tab closed (Reopen Tab), a profile renamed: the empty tabs' cards follow at idle.
+        scheduleStartLookRefresh()
         updatePageTabCount()
         tabsUI.gallery?.reloadTabs(animated: false)
         duo.sidebar?.reloadTabs()

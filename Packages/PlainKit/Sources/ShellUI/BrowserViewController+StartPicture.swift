@@ -1,0 +1,216 @@
+#if canImport(UIKit)
+import BrowserCore
+import DesignSystem
+import PerfSignposts
+import TabGalleryUI
+import UIKit
+import WebEngine
+
+// MARK: - An empty tab's card: its mode's resting start screen
+
+/// Every empty tab of a mode (and profile) shows the same card: the start screen at rest, with the
+/// keyboard down and the field closed (docs/decisions.md, "An empty tab is a tab" and "Empty-tab
+/// cards are drawn at rest"). The live start screen draws it when it shows at rest; otherwise a
+/// resting copy (`EmptyTabView(resting:)`), never in the window, draws it off screen. Pictures are
+/// keyed by everything they show (`startPictureKey`), so a change of appearance, text size,
+/// profile name or shortcuts is a new key: the cards' revision moves and the next ask draws anew.
+extension BrowserViewController {
+    /// The live start screen as it shows now, drawn as a page's thumbnail is (`ThumbnailService`):
+    /// at the thumbnails' density (`FixedChoices.thumbnailWidth` at
+    /// `EngineChoices.thumbnailPixelsPerPoint`), leaving out the strip a floating bar covers (the
+    /// tab's `obscuredTop`). At rest it becomes its mode's card picture, so the zoom lands on
+    /// exactly what moved. Nil when the start screen is not on screen at rest (under the open
+    /// field, or stepped back for its rows, the resting picture stays).
+    @discardableResult
+    func startScreenPicture() -> UIImage? {
+        let start = tabsUI.start
+        let size = start.bounds.size
+        guard !start.isHidden, start.window != nil, size.width > 0, size.height > 0,
+              !isEditingAddress, !start.isReceded, !start.isSearchFieldActive else { return nil }
+        let top = startPictureTop
+        let picture = startPictureRenderer(size: size, top: top).image { _ in
+            start.drawHierarchy(in: CGRect(x: 0, y: -top, width: size.width, height: size.height), afterScreenUpdates: false)
+        }
+        tabsUI.startPictures[startPictureKey(private: start.isPrivate, profile: session.tabs.activeProfile)] = picture
+        // Cards already showing this look take this exact picture (a spun mark included).
+        tabsUI.startPictureGeneration += 1
+        return picture
+    }
+
+    /// An empty tab's card picture: its mode's resting start screen, drawn now if this look has
+    /// none yet. Nil only before the start screen was ever laid out (the card's paper and mark).
+    func startPicture(for id: TabID) -> UIImage? {
+        guard let entry = session.tabs.entry(id) else { return nil }
+        return restingStartPicture(private: entry.isPrivate, profile: entry.profileID)
+    }
+
+    /// The card revision of an empty tab: it moves with the look (`startPictureKey`) and with a
+    /// fresh live picture, so its card reloads then and only then.
+    func startPictureRevision(for id: TabID) -> Int {
+        guard let entry = session.tabs.entry(id) else { return 0 }
+        var hasher = Hasher()
+        hasher.combine(startPictureKey(private: entry.isPrivate, profile: entry.profileID))
+        hasher.combine(tabsUI.startPictureGeneration)
+        return hasher.finalize()
+    }
+
+    /// The resting start screen of a mode in `profile`, as cached or drawn now off screen.
+    func restingStartPicture(private isPrivate: Bool, profile: ProfileID) -> UIImage? {
+        let key = startPictureKey(private: isPrivate, profile: profile)
+        if let picture = tabsUI.startPictures[key] { return picture }
+        let signposter = Signposts.signposter
+        let interval = signposter.beginInterval(Signposts.startPictureDraw, id: signposter.makeSignpostID(), "\(isPrivate ? "private" : "regular", privacy: .public)")
+        defer { signposter.endInterval(Signposts.startPictureDraw, interval) }
+        guard let picture = drawRestingStartScreen(private: isPrivate, profile: profile) else { return nil }
+        tabsUI.startPictures[key] = picture
+        return picture
+    }
+
+    /// Draws every card picture the open tabs need, and drops the ones no tab needs any more (an
+    /// old appearance or text size). At idle, so the switcher's open and a card's tap never
+    /// draw; the cards of a gallery kept ready reload what changed.
+    func prewarmStartPictures() {
+        let tabs = session.tabs
+        var looks: [(Bool, ProfileID)] = []
+        for entry in tabs.entries(private: false) + tabs.entries(private: true) where tabs.isEmpty(entry.id) {
+            if !looks.contains(where: { $0.0 == entry.isPrivate && $0.1 == entry.profileID }) {
+                looks.append((entry.isPrivate, entry.profileID))
+            }
+        }
+        // The look on screen too: a New Tab opened into the switcher with its field still up.
+        if let tab = currentTab, !looks.contains(where: { $0.0 == tab.isPrivate && $0.1 == tab.profileID }) {
+            looks.append((tab.isPrivate, tab.profileID))
+        }
+        let keys = Set(looks.map { startPictureKey(private: $0.0, profile: $0.1) })
+        tabsUI.startPictures = tabsUI.startPictures.filter { keys.contains($0.key) }
+        let missing = looks.filter { tabsUI.startPictures[startPictureKey(private: $0.0, profile: $0.1)] == nil }
+        guard !missing.isEmpty else { return }
+        for (isPrivate, profile) in missing { _ = restingStartPicture(private: isPrivate, profile: profile) }
+        // A gallery kept ready decodes the new pictures now rather than on its open.
+        if let spare = tabsUI.spareGallery { spare.reloadTabs(animated: false) }
+        tabsUI.gallery?.reloadTabs(animated: false)
+    }
+
+    /// After a change the cards show (appearance, text size, contrast, bold text): the start
+    /// pictures are drawn again at idle, and the page on screen takes a fresh thumbnail, as it
+    /// would on leaving the screen. The other pages' thumbnails wait for their next visit.
+    func observeStartLook() {
+        let traits: [UITrait] = [
+            UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self,
+            UITraitAccessibilityContrast.self, UITraitLegibilityWeight.self,
+        ]
+        registerForTraitChanges(traits) { (controller: BrowserViewController, _) in
+            controller.scheduleStartLookRefresh(page: true)
+        }
+    }
+
+    /// Something a start picture shows may have changed (the tabs, a profile's name, the
+    /// shortcuts): drawn again at idle when its look did. `page`: the page on screen's thumbnail
+    /// too (an appearance change repaints it).
+    func scheduleStartLookRefresh(page: Bool = false) {
+        tabsUI.refreshesPageThumbnail = tabsUI.refreshesPageThumbnail || page
+        guard tabsUI.isLaunchDone, !tabsUI.isStartPrewarmScheduled else { return }
+        tabsUI.isStartPrewarmScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.startPictureIdleDelay) { [weak self] in
+            RunLoop.main.perform(inModes: [.default]) { [weak self] in
+                MainActor.assumeIsolated { self?.refreshStartLook() }
+            }
+        }
+    }
+
+    private func refreshStartLook() {
+        tabsUI.isStartPrewarmScheduled = false
+        // Never under a transition or a finger: the next idle moment.
+        if tabsUI.galleryTransition != nil || tabsUI.swipe.isActive {
+            scheduleStartLookRefresh()
+            return
+        }
+        prewarmStartPictures()
+        if tabsUI.refreshesPageThumbnail {
+            tabsUI.refreshesPageThumbnail = false
+            if !isShowingGallery, let tab = currentTab, !session.tabs.isEmpty(tab.id) { session.pool.captureThumbnail(of: tab) }
+        }
+    }
+
+    // MARK: Drawing
+
+    /// What a start picture shows: the mode (private is always Night), the appearance, text size,
+    /// contrast and bold text, the size and safe area it is drawn in, the strip left out at the
+    /// top, its sentence (the profile's name) and its shortcuts.
+    func startPictureKey(private isPrivate: Bool, profile: ProfileID) -> String {
+        let start = tabsUI.start
+        let traits = view.traitCollection
+        let size = start.bounds.size, insets = start.safeAreaInsets
+        let style = isPrivate ? "night" : "\(traits.userInterfaceStyle.rawValue)"
+        let shortcuts = startShortcuts(private: isPrivate, profile: profile).map { "\($0)" }.joined(separator: ",")
+        return [
+            style, traits.preferredContentSizeCategory.rawValue, "\(traits.accessibilityContrast.rawValue)",
+            "\(traits.legibilityWeight.rawValue)", "\(UIAccessibility.isReduceTransparencyEnabled)",
+            "\(Int(size.width))x\(Int(size.height))",
+            "\(Int(insets.top)) \(Int(insets.left)) \(Int(insets.bottom)) \(Int(insets.right)) \(Int(startPictureTop))",
+            startScreenMessage(private: isPrivate, profile: profile), shortcuts,
+        ].joined(separator: "|")
+    }
+
+    /// The shortcuts a start screen in that mode and profile shows (`ControlRules.startShortcuts`
+    /// for an empty tab of it).
+    private func startShortcuts(private isPrivate: Bool, profile: ProfileID) -> [StartShortcut] {
+        let tabs = session.tabs
+        var state = ChromeState()
+        state.hasTab = true
+        state.isPrivate = isPrivate
+        state.hasClosed = tabs.store.lastClosedBatch(in: profile) != nil
+        state.hasArchived = tabs.hasArchivedTabs(in: profile)
+        return ControlRules(state).startShortcuts
+    }
+
+    /// The strip at the top a start picture leaves out, as a page's thumbnail does.
+    private var startPictureTop: CGFloat {
+        let height = tabsUI.start.bounds.height
+        return min(max(0, currentTab.map { session.pool.obscuredTop(for: $0) } ?? 0), height / 2)
+    }
+
+    private func startPictureRenderer(size: CGSize, top: CGFloat) -> UIGraphicsImageRenderer {
+        let format = UIGraphicsImageRendererFormat.preferred()
+        format.opaque = true
+        format.scale = min(format.scale, CGFloat(FixedChoices.thumbnailWidth) * EngineChoices.thumbnailPixelsPerPoint / size.width)
+        return UIGraphicsImageRenderer(size: CGSize(width: size.width, height: size.height - top), format: format)
+    }
+
+    /// The resting copy laid out as the live start screen would be at rest in that mode, drawn
+    /// with Core Animation's own renderer (no window, no screen update to wait for).
+    private func drawRestingStartScreen(private isPrivate: Bool, profile: ProfileID) -> UIImage? {
+        let live = tabsUI.start
+        let size = live.bounds.size
+        guard live.superview != nil, size.width > 0, size.height > 0 else { return nil }
+        let copy = tabsUI.restingStart ?? {
+            let copy = EmptyTabView(resting: true)
+            tabsUI.restingStart = copy
+            return copy
+        }()
+        // The window's traits, which a view outside it does not get.
+        let traits = view.traitCollection
+        copy.traitOverrides.preferredContentSizeCategory = traits.preferredContentSizeCategory
+        copy.traitOverrides.accessibilityContrast = traits.accessibilityContrast
+        copy.traitOverrides.legibilityWeight = traits.legibilityWeight
+        copy.traitOverrides.displayScale = traits.displayScale
+        copy.traitOverrides.layoutDirection = traits.layoutDirection
+        copy.setPrivate(isPrivate)
+        // Private is always Night (`setPrivate`); regular follows the window.
+        if !isPrivate { copy.overrideUserInterfaceStyle = traits.userInterfaceStyle }
+        copy.frame = CGRect(origin: .zero, size: size)
+        copy.restingInsets = live.safeAreaInsets
+        copy.bottomReserve = live.bottomReserve
+        copy.buttonTitle = live.buttonTitle
+        copy.message = startScreenMessage(private: isPrivate, profile: profile)
+        copy.setShortcuts(startShortcuts(private: isPrivate, profile: profile).map(startShortcutItem))
+        copy.setNeedsLayout()
+        copy.layoutIfNeeded()
+        let top = startPictureTop
+        return startPictureRenderer(size: size, top: top).image { context in
+            context.cgContext.translateBy(x: 0, y: -top)
+            copy.layer.render(in: context.cgContext)
+        }
+    }
+}
+#endif

@@ -106,6 +106,15 @@ extension BrowserViewController {
         driveSearchSheet(to: 1, animated: animated && ui.rest != nil)
     }
 
+    /// The switcher opens over the open field (⌘⇧\, or Tabs beside a wide top bar's field): the
+    /// field ends at once, with no shrink of its own, so the page (or the resting start screen)
+    /// zooms into its card as from rest while the keyboard leaves. Ends editing as any other way
+    /// out but the user's own close: a New Tab stays, a card.
+    func closeFieldForSwitcher() {
+        applyEditingLayout(false, animated: false)
+        pill.textField.resignFirstResponder()
+    }
+
     /// Shrinks the sheet back into the pill, then gives the pill back to the resting layout.
     func closeSearchSheet(animated: Bool) {
         let ui = sheetUI

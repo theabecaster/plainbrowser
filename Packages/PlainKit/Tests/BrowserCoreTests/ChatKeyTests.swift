@@ -38,6 +38,16 @@ import Testing
         ("https://alice.medium.com/post", "alice.medium.com"),
         ("https://alice.wordpress.com/2026/post", "alice.wordpress.com"),
         ("https://alice.tumblr.com/post/1", "alice.tumblr.com"),
+        // Hacker News is its own site, not Y Combinator's.
+        ("https://news.ycombinator.com/item?id=42", "news.ycombinator.com"),
+        // Same-site labels are stripped only above the site's own host (review 1, finding 7).
+        ("https://m.github.io/story", "m.github.io"),
+        ("https://mobile.wordpress.com/story", "mobile.wordpress.com"),
+        ("https://www.co.uk/story", "www.co.uk"),
+        ("https://www.alice.substack.com/p/post", "alice.substack.com"),
+        ("https://m.alice.github.io/story", "alice.github.io"),
+        // A repository named `amp` keeps its name (finding 9).
+        ("https://github.com/alice/amp/issues/1", "github.com/alice/amp"),
         // Path-based sites, lowercased.
         ("https://github.com/Apple/Swift/issues/5", "github.com/apple/swift"),
         ("https://github.com/apple/swift", "github.com/apple/swift"),
@@ -91,7 +101,9 @@ import Testing
         ("https://example.com/a?utm_source=x&fbclid=y&gclid=z&ref=home", "/a"),
         ("https://example.com/a?page=2&sort=new", "/a"),
         // Hash routes are pages.
-        ("https://example.com/app#/settings-tour/step", "/app#/settings-tour/step"),
+        ("https://example.com/app#/photos/summer-trip", "/app#/photos/summer-trip"),
+        // A route's query is state: the key keeps the route's path.
+        ("https://example.com/app#/photos?view=grid", "/app#/photos"),
         ("https://example.com/#!/post/1", "/#!/post/1"),
         ("https://example.com/app#/", "/app"),
         // AMP copies map back to the article.
@@ -105,8 +117,8 @@ import Testing
         ("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s&si=track", "/watch?v=dQw4w9WgXcQ"),
         ("https://m.youtube.com/watch?feature=share&v=dQw4w9WgXcQ", "/watch?v=dQw4w9WgXcQ"),
         ("https://youtu.be/dQw4w9WgXcQ?si=track", "/watch?v=dQw4w9WgXcQ"),
-        ("https://news.ycombinator.com/item?id=42", "//news.ycombinator.com/item?id=42"),
-        ("https://news.ycombinator.com/item?id=42&p=2", "//news.ycombinator.com/item?id=42"),
+        ("https://news.ycombinator.com/item?id=42", "/item?id=42"),
+        ("https://news.ycombinator.com/item?id=42&p=2", "/item?id=42"),
         ("https://play.google.com/store/apps/details?id=com.example.app&hl=en", "//play.google.com/store/apps/details?id=com.example.app"),
         // A query on a page of a site without identity parameters is dropped.
         ("https://example.com/item?id=42", "/item"),
@@ -133,6 +145,12 @@ import Testing
         ("https://example.com/%FF", "/%FF"),
         // Case in a path is kept: servers treat it as different.
         ("https://example.com/Wiki/Swift", "/Wiki/Swift"),
+        ("https://en.wikipedia.org/wiki/United_States_Declaration_of_Independence", "//en.wikipedia.org/wiki/United_States_Declaration_of_Independence"),
+        // Finding 9: AMP endings are a page form, never a repository's name.
+        ("https://github.com/alice/amp/issues/1", "/issues/1"),
+        ("https://github.com/alice/repo/amp", "/amp"),
+        // Finding 8: a subdomain's page key.
+        ("https://docs.example.com/a", "//docs.example.com/a"),
     ])
     func pathKey(address: String, pathKey: String) async throws {
         let keys = try #require(await ChatKey.keys(for: url(address)))
@@ -159,7 +177,7 @@ import Testing
     @Test(arguments: [
         "https://example.com", "https://example.com/", "https://www.example.com/?utm_source=x", "https://example.com/#top",
         "https://github.com/apple/swift", "https://github.com/apple/swift/", "https://alice.substack.com/",
-        "https://example.com/amp",
+        "https://example.com/amp", "https://github.com/alice/amp", "https://news.ycombinator.com/",
     ])
     func frontPageIsTheSiteThread(address: String) async throws {
         let keys = try #require(await ChatKey.keys(for: url(address)))
@@ -182,6 +200,19 @@ import Testing
         #expect(keys.pathKey == "//news.example.com/a")
     }
 
+    /// Finding 10: a subdomain's front page is still a front page.
+    @Test func canonicalFrontOfASubdomainIsIgnored() async throws {
+        let keys = try #require(await ChatKey.keys(for: url("https://docs.example.com/article"), canonical: url("https://docs.example.com/")))
+        #expect(keys.pathKey == "//docs.example.com/article")
+    }
+
+    /// Finding 7: a stripped label never makes a parent site the same site.
+    @Test func canonicalOnTheParentOfATenantIsIgnored() async throws {
+        let keys = try #require(await ChatKey.keys(for: url("https://m.github.io/story"), canonical: url("https://github.io/other")))
+        #expect(keys.site == "m.github.io")
+        #expect(keys.pathKey == "/story")
+    }
+
     @Test(arguments: [
         // Another site: a syndicated copy does not take the original's thread.
         ("https://example.com/story", "https://other.com/story"),
@@ -191,6 +222,7 @@ import Testing
         ("https://example.com/story", "ftp://example.com/story"),
         ("https://example.com/story", "https://example.com/login"),
         ("https://example.com/story", "https://example.com/story?token=abc"),
+        ("https://example.com/story", "https://docs.google.com/story"),
     ])
     func canonicalIgnored(address: String, canonical: String) async throws {
         let keys = try #require(await ChatKey.keys(for: url(address), canonical: url(canonical)))
@@ -240,27 +272,43 @@ import Testing
         ("https://.example.com/a", .invalidHost),
         // An AMP copy of an address that may not have a thread.
         ("https://www.google.com/amp/s/localhost/a", .localNetwork),
+        // Finding 6: the original address is checked before it is rewritten.
+        ("https://user:pw@youtu.be:8443/abc", .credentials),
+        ("https://youtu.be:8443/abc", .port),
+        ("https://user:pw@www.google.com/amp/s/example.com/story", .credentials),
+        // A host too long to read.
+        ("https://" + String(repeating: "a", count: 300) + ".com/a", .invalidHost),
     ])
     func noThread(address: String, reason: ChatNoThreadReason) async {
         let address = url(address)
-        #expect(ChatKey.eligibility(of: address) == .none(reason))
+        #expect(await ChatKey.eligibility(of: address) == .none(reason))
         #expect(await ChatKey.keys(for: address) == nil)
     }
 
     @Test func hostlessAddressesHaveNoThread() async {
         for address in ["https://", "https:///a", "http:a"] {
             guard let address = URL(string: address) else { continue }
-            #expect(!ChatKey.eligibility(of: address).allowsSiteThread)
+            #expect(await !ChatKey.eligibility(of: address).allowsSiteThread)
             #expect(await ChatKey.keys(for: address) == nil)
         }
     }
 
+    /// The main thread's gate reads only the facts and the scheme.
+    @Test func quickRefusal() {
+        #expect(ChatKey.quickRefusal(for: url("https://example.com/a")) == nil)
+        #expect(ChatKey.quickRefusal(for: url("http://localhost/a")) == nil)
+        #expect(ChatKey.quickRefusal(for: url("about:blank")) == .notWeb)
+        #expect(ChatKey.quickRefusal(for: url("file:///a")) == .notWeb)
+        #expect(ChatKey.quickRefusal(for: url("https://example.com/a"), facts: ChatPageFacts(isPrivate: true)) == .privateTab)
+        #expect(ChatKey.quickRefusal(for: url("about:blank"), facts: ChatPageFacts(siteOptedOut: true)) == .siteOptedOut)
+    }
+
     @Test func callerFactsRuleChatOut() async {
         let page = url("https://example.com/story")
-        #expect(ChatKey.eligibility(of: page, facts: ChatPageFacts(isPrivate: true)) == .none(.privateTab))
-        #expect(ChatKey.eligibility(of: page, facts: ChatPageFacts(siteOptedOut: true)) == .none(.siteOptedOut))
+        #expect(await ChatKey.eligibility(of: page, facts: ChatPageFacts(isPrivate: true)) == .none(.privateTab))
+        #expect(await ChatKey.eligibility(of: page, facts: ChatPageFacts(siteOptedOut: true)) == .none(.siteOptedOut))
         // A private tab wins over everything else, so its reason is the one reported.
-        #expect(ChatKey.eligibility(of: url("http://localhost/"), facts: ChatPageFacts(isPrivate: true)) == .none(.privateTab))
+        #expect(await ChatKey.eligibility(of: url("http://localhost/"), facts: ChatPageFacts(isPrivate: true)) == .none(.privateTab))
         #expect(await ChatKey.keys(for: page, facts: ChatPageFacts(isPrivate: true)) == nil)
         #expect(await ChatKey.keys(for: page, facts: ChatPageFacts(siteOptedOut: true)) == nil)
     }
@@ -291,7 +339,58 @@ import Testing
         ("https://example.com/a?SIG=abc", .secretParameter),
         ("https://example.com/a?auth=1", .secretParameter),
         ("https://example.com/a?reset=1", .secretParameter),
-        ("https://docs.google.com/document/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit", .secretSegment),
+        ("https://example.com/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit", .secretSegment),
+        // Share links by route, however ordinary they look.
+        ("https://docs.google.com/document/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit", .shareLink),
+        ("https://drive.google.com/file/d/abc/view", .shareLink),
+        ("https://www.dropbox.com/s/abc/notes.pdf", .shareLink),
+        ("https://www.dropbox.com/scl/fi/abc/notes.pdf", .shareLink),
+        ("https://us02web.zoom.us/j/12345678901", .shareLink),
+        ("https://meet.google.com/abc-defg-hij", .shareLink),
+        ("https://www.figma.com/design/abc/Plain", .shareLink),
+        ("https://www.notion.so/My-Page-abc", .shareLink),
+        ("https://www.icloud.com/iclouddrive/abc", .shareLink),
+        ("https://contoso.sharepoint.com/sites/team/doc", .shareLink),
+        ("https://1drv.ms/w/s!abc", .shareLink),
+        ("https://www.google.com/amp/s/docs.google.com/document/d/abc", .shareLink),
+        // Finding 1: hash routes are checked like paths and queries.
+        ("https://example.com/app#/doc?token=abc", .secretParameter),
+        ("https://example.com/app#/search?q=medical", .searchResults),
+        ("https://example.com/app#/login?next=x", .privatePath),
+        ("https://example.com/app#!reset?code=abc", .privatePath),
+        ("https://example.com/callback#access_token=abc&state=x", .privatePath),
+        ("https://example.com/page#access_token=abc&state=x", .secretParameter),
+        // Finding 3: alphabetic and hyphenated tokens.
+        ("https://example.com/s/QmZpRtWxYbNcVjKhLfDsGaHu", .secretSegment),
+        ("https://example.com/s/a3f9c0e1-b2d4f6a8-c0e2b4d6", .secretSegment),
+        ("https://example.com/s/Qm_ZpRtWxYb-NcVjKhLfDsG", .secretSegment),
+        ("https://example.com/s/qmzprtwxybncvjkhlfdsgahu", .secretSegment),
+        ("https://example.com/s/a3f9c0e1b2d4f6a8", .secretSegment),
+        // Finding 4: name forms and values.
+        ("https://example.com/document?accesstoken=abc", .secretParameter),
+        ("https://example.com/a?APIKey=abc", .secretParameter),
+        ("https://example.com/a?authorization=abc", .secretParameter),
+        ("https://example.com/a?jwt=abc", .secretParameter),
+        ("https://example.com/a?csrftoken=abc", .secretParameter),
+        ("https://example.com/a?client_secret=abc", .secretParameter),
+        ("https://example.com/a?pwd=abc", .secretParameter),
+        ("https://example.com/a?invite=abc", .secretParameter),
+        ("https://example.com/a?ref=QmZpRtWxYbNcVjKhLfDsGaHu", .secretParameter),
+        ("https://example.com/a?u=f47ac10b-58cc-4372-a567-0e02b2c3d479", .secretParameter),
+        // Finding 5: compound routes, matrix parameters, escaped separators.
+        ("https://example.com/reset-password/abcdef", .privatePath),
+        ("https://example.com/forgot-password", .privatePath),
+        ("https://example.com/signIn", .privatePath),
+        ("https://example.com/admin;session=abc/report", .privatePath),
+        ("https://example.com/report;session=abc", .secretParameter),
+        ("https://example.com/account%2Forders/123", .privatePath),
+        ("https://example.com/a%5Cadmin/x", .privatePath),
+        // Finding 6: a short link's own query is checked before it is dropped.
+        ("https://youtu.be/abc?token=secret", .secretParameter),
+        // Finding 8: a real path starting with `//` would collide with a subdomain's key.
+        ("https://example.com//docs.example.com/a", .ambiguousPath),
+        // A run of letters and digits as long as a token reads as one (a known false positive).
+        ("https://example.com/verylongarticletitle2026", .secretSegment),
         ("https://example.com/share/f47ac10b-58cc-4372-a567-0e02b2c3d479", .secretSegment),
         ("https://example.com/s/a3f9c0e1b2d4f6a8c0e2b4d6", .secretSegment),
         ("https://example.com/i/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0", .secretSegment),
@@ -299,7 +398,7 @@ import Testing
     ])
     func siteOnly(address: String, reason: ChatSiteOnlyReason) async throws {
         let address = url(address)
-        #expect(ChatKey.eligibility(of: address) == .siteOnly(reason))
+        #expect(await ChatKey.eligibility(of: address) == .siteOnly(reason))
         let keys = try #require(await ChatKey.keys(for: address))
         #expect(keys.pathKey == nil)
         #expect(keys.eligibility == .siteOnly(reason))
@@ -311,22 +410,25 @@ import Testing
         "https://example.com/2026/11/29/how-to-bake-bread-at-home-in-2026",
         "https://medium.com/@alice/my-long-post-title-here-3f9a8b7c6d5e",
         "https://example.com/photos/IMG_20261129_123456.jpg",
-        "https://example.com/verylongarticletitle2026",
+        "https://example.com/researching-search-engines-in-2026",
+        "https://example.com/a?fbclid=IwAR2xQmZpRtWxYbNcVjKhLfDsGaHu&utm_campaign=QmZpRtWxYbNcVjKhLfDsGaHu",
+        "https://www.figma.com/community/file/123",
+        "https://en.wikipedia.org/wiki/United_States_Declaration_of_Independence",
+        "https://example.com/2026/11/29/the-strengths-of-plain-browsers",
         "https://example.com/products/12345678901234567890",
         "https://www.amazon.com/dp/B0CHX1W1XY",
         "https://example.com/a?keyword=shoes",
         "https://example.com/a?postcode=12345",
         "https://example.com/blog/accounting-basics",
-        "https://example.com/researching-search-engines",
         "https://x.com/alice/status/1234567890123456789?s=20",
     ])
-    func pagesThatKeepTheirThread(address: String) {
-        #expect(ChatKey.eligibility(of: url(address)) == .siteAndPage)
+    func pagesThatKeepTheirThread(address: String) async {
+        #expect(await ChatKey.eligibility(of: url(address)) == .siteAndPage)
     }
 
     @Test func passwordFieldIsSiteOnly() async throws {
         let facts = ChatPageFacts(hasPasswordField: true)
-        #expect(ChatKey.eligibility(of: url("https://example.com/story"), facts: facts) == .siteOnly(.passwordField))
+        #expect(await ChatKey.eligibility(of: url("https://example.com/story"), facts: facts) == .siteOnly(.passwordField))
         let keys = try #require(await ChatKey.keys(for: url("https://example.com/story"), facts: facts))
         #expect(keys.site == "example.com")
         #expect(keys.pathKey == nil)
@@ -336,9 +438,10 @@ import Testing
 
     @Test func pageKeyLongerThanTheLimitIsSiteOnly() async throws {
         let limit = FixedChoices.chatMaxPathKeyBytes
-        let fits = try #require(await ChatKey.keys(for: url("https://example.com/" + String(repeating: "a", count: limit - 1))))
+        // Short segments, so no run reads as a token: `/x/x/.../x`.
+        let fits = try #require(await ChatKey.keys(for: url("https://example.com/" + String(repeating: "x/", count: limit / 2 - 1) + "x")))
         #expect(fits.pathKey?.utf8.count == limit)
-        let long = try #require(await ChatKey.keys(for: url("https://example.com/" + String(repeating: "a", count: limit))))
+        let long = try #require(await ChatKey.keys(for: url("https://example.com/" + String(repeating: "x/", count: limit / 2) + "x")))
         #expect(long.pathKey == nil)
         #expect(long.eligibility == .siteOnly(.tooLong))
         // Escapes count as their bytes: 700 Chinese characters are 6,300 bytes of key.
@@ -346,10 +449,28 @@ import Testing
         #expect(wide.eligibility == .siteOnly(.tooLong))
     }
 
-    @Test func veryLongAddressesStayFast() async throws {
-        let address = url("https://example.com/a?" + (0..<20_000).map { "p\($0)=\($0)" }.joined(separator: "&"))
+    /// Past `chatMaxAddressBytes` only the host is read: the site's thread, keyed by the domain.
+    @Test func overlongAddressIsSiteOnly() async throws {
+        let address = url("https://github.com/apple/swift/a?" + (0..<20_000).map { "p\($0)=\($0)" }.joined(separator: "&"))
         let keys = try #require(await ChatKey.keys(for: address))
-        #expect(keys.pathKey == "/a")
+        #expect(keys.site == "github.com")
+        #expect(keys.pathKey == nil)
+        #expect(keys.eligibility == .siteOnly(.tooLong))
+    }
+
+    /// Finding 2: a site-only page never puts an unsafe segment in its site key.
+    @Test(arguments: [
+        ("https://github.com/login/a3f9c0e1b2d4f6a8c0e2b4d6", "github.com"),
+        ("https://github.com/alice/a3f9c0e1b2d4f6a8c0e2b4d6/x", "github.com"),
+        ("https://github.com/settings/tokens", "github.com"),
+        ("https://www.reddit.com/r/QmZpRtWxYbNcVjKhLfDsGaHu/x", "reddit.com"),
+        ("https://youtube.com/@a3f9c0e1b2d4f6a8c0e2b4d6/x", "youtube.com"),
+        ("https://github.com/apple/swift/settings", "github.com/apple/swift"),
+    ])
+    func siteKeyHoldsNoSecret(address: String, site: String) async throws {
+        let keys = try #require(await ChatKey.keys(for: url(address)))
+        #expect(keys.site == site)
+        #expect(keys.pathKey == nil)
     }
 
     @Test func siteKeysMatchTheContract() async throws {

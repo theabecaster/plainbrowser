@@ -1223,37 +1223,51 @@ public enum FixedChoices {
     public static let paneFocusFade = 0.15
 
     // MARK: Chat (docs/research/site-chat.md, section 6; docs/research/site-chat-api.md, "Keys")
+    //
+    // These rules decide which addresses become public. When in doubt they give the site's thread
+    // only: a false "site only" costs a page thread, a published secret link cannot be taken back.
 
     /// A page key longer than this (UTF-8 bytes) gets no page thread, only the site's: the
     /// server's limit, and a key that long is a generated address, not a page people share.
     public static let chatMaxPathKeyBytes = 2_048
-    /// Host prefixes that serve the same pages as the bare host: the mobile and AMP copies of a
-    /// site are the same article, so they share its thread. Stripped repeatedly
-    /// (`www.m.example.com`), never down to a single label.
-    public static let chatSameSiteHostPrefixes = ["www.", "m.", "mobile.", "amp."]
+    /// An address longer than this (UTF-8 bytes) is not read past its host: site thread only. Four
+    /// page keys' worth is past every address people share, and it bounds the work a hostile
+    /// address can cost (a few tens of microseconds).
+    public static let chatMaxAddressBytes = 8_192
+    /// Leading labels above a site's own host that serve the same pages: the mobile and AMP
+    /// copies of an article share its thread. Only labels above the registrable domain or the
+    /// hosted tenant are stripped, so `m.github.io` and `mobile.wordpress.com` stay sites of their own.
+    public static let chatSameSiteHostLabels: Set<String> = ["www", "m", "mobile", "amp"]
     /// Hosts that show exactly the pages of another host under the same paths: one thread for a
     /// post however it was reached. Old and new Reddit are skins over the same threads; Twitter's
-    /// addresses redirect to X's.
+    /// addresses redirect to X's. Each target is a site's own host.
     public static let chatHostAliases: [String: String] = [
         "old.reddit.com": "reddit.com", "new.reddit.com": "reddit.com", "twitter.com": "x.com",
     ]
-    /// Hosted platforms the Public Suffix List does not list, where each subdomain is someone's
-    /// own publication (`alice.substack.com`). Without this every Substack would share one site
-    /// thread with every other.
-    public static let chatSubdomainSites: Set<String> = ["substack.com", "medium.com", "wordpress.com", "tumblr.com"]
+    /// Hosts the Public Suffix List does not split where each subdomain is its own site
+    /// (`alice.substack.com`), plus Hacker News, which is a community of its own and not Y
+    /// Combinator's site. `www.` directly above one of them is the platform itself.
+    public static let chatSubdomainSites: Set<String> = [
+        "substack.com", "medium.com", "wordpress.com", "tumblr.com", "news.ycombinator.com",
+    ]
     /// Platforms where the site is a path: a repository, a channel, a subreddit, a writer. The
     /// pattern is the path's leading segments: `*` any name, `@*` a name starting with `@`, other
     /// text that literal segment. A page further down (`/issues/5`) is a page of that site. Names
-    /// are case-insensitive on all four, so they are lowercased.
+    /// are case-insensitive on all four, so they are lowercased. A name only becomes part of a
+    /// site key when it passes every safety rule below and is not one of the platform's reserved
+    /// first segments; otherwise the site is the domain alone.
     public static let chatPathSites: [String: [String]] = [
         "github.com": ["*", "*"], "youtube.com": ["@*"], "reddit.com": ["r", "*"], "medium.com": ["@*"],
     ]
-    /// GitHub's own sections that look like `owner/repo` but are not a repository: they stay pages
-    /// of github.com instead of becoming sites of their own.
-    public static let chatGitHubSections: Set<String> = [
-        "about", "apps", "collections", "customer-stories", "enterprise", "explore", "features",
-        "marketplace", "new", "notifications", "orgs", "pricing", "pulls", "issues", "search",
-        "security", "settings", "sponsors", "topics", "trending",
+    /// First path segments of a path-based platform that are the platform's own pages, not an
+    /// owner: GitHub's sections and its sign-in and account routes.
+    public static let chatPathSiteReserved: [String: Set<String>] = [
+        "github.com": [
+            "about", "account", "apps", "codespaces", "collections", "contact", "copilot", "customer-stories",
+            "dashboard", "enterprise", "explore", "features", "join", "login", "logout", "marketplace", "new",
+            "notifications", "organizations", "orgs", "password_reset", "pricing", "pulls", "issues", "search",
+            "security", "session", "sessions", "settings", "signup", "sponsors", "topics", "trending", "users",
+        ],
     ]
     /// The query parameters that name the page itself on sites that identify pages by query, per
     /// host and its subdomains. Every other parameter is dropped from the page key, which drops
@@ -1263,40 +1277,108 @@ public enum FixedChoices {
     public static let chatIdentityParameters: [String: [String]] = [
         "youtube.com": ["v"], "news.ycombinator.com": ["id"], "play.google.com": ["id"],
     ]
+    /// Short-link hosts whose first path segment is a page id, and the address it stands for:
+    /// one thread for a video however it was shared.
+    public static let chatShortLinks: [String: String] = ["youtu.be": "https://www.youtube.com/watch?v="]
+    /// AMP caches that serve a copy of another site's article under a path prefix, by host (a key
+    /// starting with `.` matches every host ending with it). After the prefix, `s/` means https.
+    /// The article's own thread is the right one; the cache is only how it was reached.
+    public static let chatAMPCaches: [String: String] = [
+        "google.com": "/amp/", "www.google.com": "/amp/", ".cdn.ampproject.org": "/c/",
+    ]
+    /// Path endings of a site's own AMP copy of an article (`/story/amp`), dropped from the page
+    /// key. Never applied inside a path-based site's names, where `amp` can be a repository.
+    public static let chatAMPPathSuffixes = ["/amp"]
     /// Host endings that never name a public website: the machine itself, the local network,
     /// private DNS zones, the tailnet and the names reserved for testing (RFC 6761, RFC 8375).
     /// A thread there would publish the name of someone's own machine.
     public static let chatLocalHostSuffixes = ["localhost", "local", "lan", "internal", "home.arpa", "ts.net", "test", "invalid"]
-    /// Path segments (lowercased, extension dropped) of pages that belong to one person: signing
-    /// in, accounts, mail, carts, payment and admin. Their address can carry a secret and their
-    /// content is nobody else's, so they get the site's thread only.
-    public static let chatPrivatePathSegments: Set<String> = [
-        "login", "logon", "signin", "sign-in", "sign_in", "signup", "sign-up", "register", "logout", "signout",
-        "account", "accounts", "myaccount", "my-account", "settings", "preferences", "inbox", "messages",
-        "message", "mail", "checkout", "cart", "basket", "billing", "payment", "payments", "orders", "admin",
-        "wp-admin", "wp-login", "dashboard", "auth", "oauth", "oauth2", "sso", "password", "reset", "verify",
-        "unsubscribe", "invite",
+    /// Hosts (with their subdomains) and path prefixes whose pages are capability links: whoever
+    /// has the address can open the document, file or meeting. Always the site's thread only,
+    /// however ordinary the address looks. Small: the share links people most often paste.
+    public static let chatShareLinkRoutes: [String: [String]] = [
+        // Google Docs, Sheets, Slides, Forms and Drive files: every page is a document.
+        "docs.google.com": ["/"], "drive.google.com": ["/"],
+        // Dropbox shared files and folders, and its transfer links.
+        "dropbox.com": ["/s/", "/scl/", "/sh/", "/t/", "/l/"],
+        // OneDrive and SharePoint shares; 1drv.ms is OneDrive's short link.
+        "onedrive.live.com": ["/"], "1drv.ms": ["/"], "sharepoint.com": ["/"],
+        // iCloud: Drive, Photos and the iWork apps share by link.
+        "icloud.com": ["/"],
+        // Notion pages are private unless shared, and a shared page is a link.
+        "notion.so": ["/"], "notion.site": ["/"],
+        // Figma files, boards and prototypes (community pages stay public).
+        "figma.com": ["/file/", "/design/", "/board/", "/proto/", "/slides/", "/deck/"],
+        // Meetings: the link is the way in, often with its passcode.
+        "zoom.us": ["/j/", "/s/", "/w/", "/my/", "/rec/"], "meet.google.com": ["/"],
+        "teams.microsoft.com": ["/"], "teams.live.com": ["/"],
+        // Box and WeTransfer downloads.
+        "box.com": ["/s/"], "wetransfer.com": ["/downloads/"], "we.tl": ["/"],
     ]
+    /// Path segments (lowercased, extension dropped, also when written as one word like
+    /// `signIn`) of pages that belong to one person: signing in, accounts, mail, carts, payment
+    /// and admin. Their address can carry a secret and their content is nobody else's.
+    public static let chatPrivatePathSegments: Set<String> = [
+        "login", "logon", "signin", "signup", "register", "logout", "signout", "account", "accounts",
+        "myaccount", "settings", "preferences", "inbox", "messages", "message", "mail", "checkout", "cart",
+        "basket", "billing", "payment", "payments", "orders", "admin", "administrator", "wpadmin", "wplogin",
+        "dashboard", "auth", "oauth", "oauth2", "sso", "password", "passwordreset", "resetpassword",
+        "forgotpassword", "reset", "verify", "unsubscribe", "invite", "invitation", "2fa", "mfa", "twofactor",
+        "magiclink", "callback",
+    ]
+    /// Words that make a short compound segment private too (`reset-password`, `account-settings`,
+    /// `sign-in`): a segment of at most `chatShortRouteWords` words with one of these in it. A
+    /// longer segment is an article's slug and keeps its page.
+    public static let chatPrivatePathWords: Set<String> = [
+        "login", "logon", "signin", "signup", "logout", "signout", "account", "accounts", "settings", "inbox",
+        "checkout", "cart", "billing", "payment", "admin", "dashboard", "auth", "oauth", "sso", "password",
+        "reset", "verify", "unsubscribe", "invite", "2fa", "mfa",
+    ]
+    /// The most words a path segment can have and still read as a route (`forgot-password`)
+    /// rather than an article's slug (`how-to-reset-a-router-in-2026`).
+    public static let chatShortRouteWords = 3
     /// Search results get the site's thread only: a results page is what one person typed, not a
     /// page others land on, and its address carries the query. Path segments that mean results.
     public static let chatSearchPathSegments: Set<String> = ["search", "results"]
     /// The query parameters that carry a typed search. `s` (WordPress) is left out: X's share
     /// links carry `?s=` on every post.
-    public static let chatSearchParameters: Set<String> = ["q", "query", "search", "search_query"]
-    /// Words in a query parameter's name (split at `_`, `-`, `.` and case changes; `id` may follow,
-    /// as in `sessionid`) that mean the address holds a secret: a sign-in code, a signed link, a
-    /// password reset. Such a page gets the site's thread only, or the thread would publish it.
+    public static let chatSearchParameters: Set<String> = ["q", "query", "search", "searchquery"]
+    /// Query and matrix parameter names that mean the address holds a secret: a sign-in code, a
+    /// signed link, a key, a password reset, an invitation. Matched against the whole name with
+    /// separators removed (`access_token` as `accesstoken`, `APIKey` as `apikey`) and against
+    /// each word of it (`X-Amz-Signature`, `apiKey`, `sessionid` as `session` + `id`).
     public static let chatSecretParameterWords: Set<String> = [
-        "token", "code", "state", "sig", "signature", "key", "auth", "session", "sid", "reset", "secret",
-        "password", "otp",
+        "token", "accesstoken", "idtoken", "refreshtoken", "code", "state", "sig", "signature", "key", "apikey",
+        "auth", "authorization", "authkey", "session", "sessionid", "sid", "reset", "secret", "password",
+        "passwd", "pwd", "pass", "passcode", "otp", "jwt", "bearer", "credential", "credentials", "nonce", "hmac",
+        "invite", "invitecode", "ticket", "magic",
     ]
-    /// A run of letters and digits in a path segment (between `-`, `.` and `~`) at least this
-    /// long that mixes classes like random text is a secret, as in a private share link
-    /// (`/d/1BxiMVs0XRA5nFMd...`). Twenty is past every readable word and short id (YouTube 11,
-    /// Amazon 10, a Medium post's hex 12) and below every common token (UUIDs aside, 22 and up).
-    public static let chatSecretRunLength = 20
-    /// The share of neighbouring characters in such a run that switch between letter and digit
-    /// or between cases. Random base-62 text switches about 0.6 of the time, random hex about
-    /// 0.45; a word with a year in it about 0.05.
-    public static let chatSecretRunMixing = 0.25
+    /// Endings of a parameter name written as one word that mean a secret (`csrftoken`,
+    /// `clientsecret`, `userpassword`).
+    public static let chatSecretParameterEndings = ["token", "secret", "signature", "password", "apikey", "sessionid", "jwt"]
+    /// Parameters that carry an ad click or campaign id: an opaque value there is tracking, not
+    /// access to anything, and the page key drops them anyway. Every other opaque value is
+    /// treated as a secret. `utm_` covers every campaign parameter.
+    public static let chatTrackingParameters: Set<String> = [
+        "fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "yclid", "twclid", "ttclid", "igshid", "si",
+        "mc_eid", "_ga", "_gl", "ref_src", "ref_url",
+    ]
+    /// A path segment or parameter value at least this long, made only of a token's characters
+    /// (letters, digits, `-`, `_`, `.`, `~`, `+`, `=`, `/`), is a secret unless it reads as a
+    /// slug: words, short numbers and at most one short id. Sixteen is past YouTube (11) and
+    /// Amazon (10) ids; a shorter capability gets through, which is the rules' known gap.
+    public static let chatSecretTokenLength = 16
+    /// The longest run of digits that still reads as a public id in a slug: post and status ids
+    /// (X's are 19 digits) are numbers, not keys.
+    public static let chatSlugNumberMaxDigits = 20
+    /// The longest id (letters and digits mixed) a slug may end with after its words, as
+    /// Medium's `my-post-title-3f9a8b7c6d5e` does.
+    public static let chatSlugTrailingIDLength = 12
+    /// A word in a slug has no run of more consonants than this (`y` counts as a vowel): English
+    /// stops at five (`strengths`), and random letters pass six within twenty letters about half
+    /// the time; mixed case and digits catch most of the rest.
+    public static let chatWordMaxConsonantRun = 5
+    /// A word in a slug of four letters or more has at least this share of vowels: `strengths`
+    /// has 0.11; random letters average 0.23, so this only stops vowel-free runs.
+    public static let chatWordMinVowelShare = 0.1
 }

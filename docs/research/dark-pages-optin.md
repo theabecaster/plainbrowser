@@ -491,3 +491,11 @@ appearance: polish bucket B7".
   Captures read on the three: the light-only site's white header label stays white on its blue
   under Dark.
 - Codex code review: five rounds (3, 2, 1, 1 blocking, all fixed, then clean).
+- Whole-app A/B against dev, Release, iPhone Duo simulator, two tests, three rounds each way.
+  Base first (load 215 falling to 5): link paint dev 51, 53, 54 ms, this change 53, 54, 55 ms;
+  memory dev 55.5, 56.1, 68.6 MB, this change 55.7, 55.6, 61.2 MB. Change first, after the rebase
+  (load 11 to 54): link paint this change 57, 66, 51 ms, dev 61, 56, 55 ms; memory this change
+  68.7, 68.5, 68.5 MB, dev 68.5, 68.8, 68.4 MB. The side that runs second in a round reads a
+  little slower either way; no regression (docs/perf-log.md, `sim-ab`).
+- Not run: the device perf gate (the lead's, on the Duo) and `scripts/matrix.sh --quick` whole;
+  the change is in the page engine, and the rows above are the screens it was asked for.

@@ -153,6 +153,7 @@ extension BrowserViewController {
         if !tabsUI.start.isHidden { applyStartShortcuts() }
         applyToolbarItems()
         updateBarShapeIfNeeded()
+        updateRowAccessibilityOrder()
         let indicator = onPage ? rules.pageAppearanceIndicator : .hidden
         let menu = indicator == .hidden ? nil : currentTab.flatMap { pageAppearanceMenu(for: $0, source: "indicator") }
         pill.setPageAppearance(indicator, isOwn: rules.state.pageAppearanceIsOwn, menu: menu, animated: true)

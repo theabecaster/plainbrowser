@@ -560,6 +560,19 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// Duo's bars, upright and on its side: Back (and Forward while there is somewhere forward),
     /// the pill, then Tabs and More (owner, 2026-11-29; docs/research/phone-bar.md). The start
     /// screen keeps its own one-row shape, the buttons beside the pill.
+    /// VoiceOver reads the phone bar in its order on screen: Back, Forward, the address, Tabs,
+    /// More. By frames alone the pill, a little taller than the capsules, came first. Called with
+    /// every layout of the row and every rules change, so the start screen's shape (the bar
+    /// beside the pill) and the other layouts go back to the default order.
+    func updateRowAccessibilityOrder() {
+        let row = chromeGlass.contentView
+        let phoneRow = usesSingleRow && buttonBar.isSplit && !buttonBar.isBesidePill
+            && buttonBar.superview === row && pill.superview === row
+        guard phoneRowOrdered != phoneRow else { return }
+        phoneRowOrdered = phoneRow
+        row.accessibilityElements = phoneRow ? buttonBar.accessibilityOrder(around: pill) : nil
+    }
+
     var usesSingleRow: Bool {
         !usesVerticalBar && !chromeOnTop && buttonBar.superview != nil
     }
@@ -614,14 +627,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Only the phone bar's pill is narrow enough to need its fitting rules.
         pill.fitsNarrowRow = usesSingleRow
         buttonBar.keepsDimmedGlyphReadable = usesSingleRow
-        // VoiceOver reads the phone bar in its order on screen: Back, Forward, the address, Tabs,
-        // More. By frames alone the pill, a little taller than the capsules, came first.
-        let row = chromeGlass.contentView
-        let phoneRow = singleRow && hasBar && buttonBar.superview === row && pill.superview === row
-        if phoneRowOrdered != phoneRow {
-            phoneRowOrdered = phoneRow
-            row.accessibilityElements = phoneRow ? buttonBar.accessibilityOrder(around: pill) : nil
-        }
+        updateRowAccessibilityOrder()
         buttonBar.setBesidePill(beside)
         if singleRow, !open, !pillWideWhileCollapsed {
             NSLayoutConstraint.activate(pillInSingleRow)

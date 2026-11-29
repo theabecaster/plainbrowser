@@ -47,6 +47,32 @@ final class EngineUIState {
     #endif
 }
 
+/// Whether a tab's page is covered by a parent's Screen Time limit (WebKit's blocking view). The
+/// web view pool answers in the app; tests stub it.
+@MainActor
+protocol ScreenTimeStatus {
+    func isBlockedByScreenTime(_ id: TabID) -> Bool
+}
+
+/// Features that read a page's content and show it outside its web view: Reader and Summarize
+/// Page. A page Screen Time covers stays covered: they read nothing from it.
+enum PageContentGate {
+    @MainActor
+    static func mayRead(_ id: TabID, status: some ScreenTimeStatus) -> Bool {
+        !status.isBlockedByScreenTime(id)
+    }
+}
+
+/// The pool's answer, by tab id.
+struct PoolScreenTimeStatus: ScreenTimeStatus {
+    let tabs: EngineTabs
+    let pool: WebViewPool
+
+    func isBlockedByScreenTime(_ id: TabID) -> Bool {
+        tabs.existingTab(id).map(pool.isBlockedByScreenTime) ?? false
+    }
+}
+
 /// What the edge swipe back to the opener shows under the leaving page (`beginOpenerUnderlay`).
 final class OpenerUnderlay {
     let view: UIView
@@ -773,13 +799,21 @@ extension BrowserViewController {
     /// Extracts the page's article, then shows it in the reader view over the page.
     func openReader() {
         guard let tab = currentTab, let page = session.pool.webView(for: tab) else { return }
+        // A page Screen Time covers has no article to show.
+        guard pageContentIsReadable(tab) else { return Haptic.nothingThere.play() }
         engineUI.readerTask?.cancel()
         engineUI.readerTask = Task { [weak self, session] in
             let article = try? await session.reader.article(in: page)
             guard let self, !Task.isCancelled, self.currentTab === tab else { return }
-            guard let article else { return Haptic.nothingThere.play() }
+            // The limit may have come while the article was read.
+            guard let article, self.pageContentIsReadable(tab) else { return Haptic.nothingThere.play() }
             await self.presentReader(article, over: tab)
         }
+    }
+
+    /// Whether Reader and Summarize Page may read `tab`'s page: not while Screen Time covers it.
+    func pageContentIsReadable(_ tab: Tab) -> Bool {
+        PageContentGate.mayRead(tab.id, status: PoolScreenTimeStatus(tabs: session.tabs, pool: session.pool))
     }
 
     /// A saved page failed to load for want of the network (`ControlRules.opensSavedCopy`): its

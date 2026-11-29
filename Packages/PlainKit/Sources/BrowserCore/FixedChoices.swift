@@ -999,6 +999,18 @@ public enum FixedChoices {
     /// 24 pt in all, twice a lane's margin, so the pill clearly keeps to its own half.
     public static let chromeCreaseClearance: Double = 12
 
+    // MARK: Frames
+
+    /// The longest image address (UTF-16 units) an iframe sends with a press, so its link menu
+    /// offers Save Image and Copy Image: any web address, and a small inline picture (64 KB). A
+    /// larger `data:` picture would copy its bytes to the app on every finger down in the frame,
+    /// so its menu has no image items.
+    public static let subframeImageSourceLimit = 65_536
+    /// The iframes Plain remembers per document, to run a script in the ones already loaded when
+    /// a system switch changes: the most recent 32; past it the oldest go first (an ad-heavy page
+    /// makes and drops dozens of frames, and a real page's own frames are a handful).
+    public static let subframesKept = 32
+
     // MARK: Search sheet, find bar and tips
 
     /// The favorites strip fades its edge over this width where more favorites wait, so a cut tile

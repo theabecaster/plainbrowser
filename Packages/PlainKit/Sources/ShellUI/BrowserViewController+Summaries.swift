@@ -92,13 +92,16 @@ extension BrowserViewController {
 
     func summarizePage() {
         guard let tab = currentTab, let page = session.pool.webView(for: tab), let url = pageAddress else { return }
+        // A page Screen Time covers has no text to give.
+        guard pageContentIsReadable(tab) else { return Haptic.nothingThere.play() }
         let title = tab.title.isEmpty ? BrowseForMe.siteName(url) : tab.title
         guard let screen = presentSummary(
             SummaryProgress(subject: .page(title: title, url: url), stage: .writing), isPrivate: tab.isPrivate
         ) else { return }
         // Weak: a page closed meanwhile has no text to give.
-        let input = SummaryRun.Input.page(title: title, url: url) { [weak page] in
-            guard let page else { return nil }
+        let input = SummaryRun.Input.page(title: title, url: url) { [weak self, weak page, weak tab] in
+            // Read again on each run (Try Again too): a limit that came meanwhile covers it.
+            guard let page, let tab, self?.pageContentIsReadable(tab) == true else { return nil }
             return try await ReaderExtractor.text(in: page, limit: FixedChoices.summaryMaxPageText)
         }
         summaryUI.input = input

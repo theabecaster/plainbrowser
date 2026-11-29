@@ -1699,10 +1699,8 @@ extension WebViewPool {
         /// costs one extra idempotent run.
         private(set) var subframes: [WKFrameInfo] = []
 
-        /// The most frames kept per document: past it, the oldest go first (an ad-heavy page
-        /// makes and drops dozens of frames).
-        // TODO(B1): move to `FixedChoices` with this reason.
-        static let subframeLimit = 32
+        /// The most frames kept per document (`FixedChoices.subframesKept`).
+        static let subframeLimit = FixedChoices.subframesKept
 
         func noteSubframe(_ frame: WKFrameInfo) {
             subframes.append(frame)

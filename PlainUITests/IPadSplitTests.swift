@@ -149,28 +149,33 @@ final class IPadSplitTests: XCTestCase {
         let b = app.webViews.staticTexts["Page B"]
         let strip = app.otherElements["tabStrip"].descendants(matching: .any).matching(identifier: "stripTab")
         let window = app.windows.firstMatch
+        let probe = app.descendants(matching: .any)["duo.paneProbe"]
         func drop(_ label: String, atX x: CGFloat) {
             let tab = strip.matching(NSPredicate(format: "label == %@", label)).firstMatch
             XCTAssertTrue(tab.waitForExistence(timeout: 3), "\(label) is in the strip")
             let target = window.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.6))
             tab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                .press(forDuration: 0.8, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.6)
+                .press(forDuration: 1.0, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 1.0)
+        }
+        /// `left` and `right` side by side, in that order; on a miss, the screen and the probe's
+        /// account of the drop say where it stopped.
+        func expectSideBySide(_ left: XCUIElement, _ right: XCUIElement, _ what: String, line: UInt = #line) {
+            let sideBySide = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                left.exists && right.exists && left.frame.maxX <= right.frame.minX
+            }, object: nil)
+            guard XCTWaiter().wait(for: [sideBySide], timeout: 10) != .completed else { return }
+            attachEveryScreen("split-drop-missed")
+            XCTFail("\(what): A \(a.exists ? "\(a.frame)" : "gone") B \(b.exists ? "\(b.frame)" : "gone") probe \((probe.value as? String) ?? "none")",
+                    line: line)
         }
         // B shows; A's tab dropped on the pages opens A in a second pane beside it.
         drop("Plain Test A", atX: 0.7)
-        wait("B and A side by side, A in the new pane", timeout: 10) { a.exists && b.exists && b.frame.maxX <= a.frame.minX }
+        expectSideBySide(b, a, "B and A side by side, A in the new pane")
         attachEveryScreen("split-by-drop")
         XCTAssertEqual(strip.count, 2, "the drop moved no tab in the strip")
         // Dropped on the first pane, A takes it: the two pages trade places.
         drop("Plain Test A", atX: 0.25)
-        let probe = app.descendants(matching: .any)["duo.paneProbe"]
-        let traded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            a.exists && b.exists && a.frame.maxX <= b.frame.minX
-        }, object: nil)
-        if XCTWaiter().wait(for: [traded], timeout: 10) != .completed {
-            attachEveryScreen("split-drop-not-traded")
-            XCTFail("A and B did not trade panes: A \(a.frame) B \(b.frame) probe \((probe.value as? String) ?? "none")")
-        }
+        expectSideBySide(a, b, "A and B traded panes")
         // A touch on the page still reaches it after the drag: the target takes no touches.
         b.tap()
         let pill = app.buttons["addressPill"]

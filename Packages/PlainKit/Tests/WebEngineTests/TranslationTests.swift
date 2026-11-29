@@ -218,6 +218,28 @@ struct TranslationTests {
         #expect(try await text("title", in: harness, tab: tab) == "Bienvenue sur notre site")
     }
 
+    /// A page a parent's Screen Time limit covers is never translated: nothing is asked of the
+    /// translator and the tab stays on its original. Once the cover is gone, it translates.
+    @Test func aPageScreenTimeBlocksIsNotTranslated() async throws {
+        let translator = FakeTranslator()
+        let (harness, tab) = try await makeHarness(translator)
+        defer { harness.cleanUp() }
+        try await harness.load("/fr", in: tab)
+        try await waitUntil("language") { tab.translationTarget != nil }
+        let slot = try #require(harness.pool.slot(for: tab))
+        slot.translation.screenTimeForTests = true
+        tab.translate()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(tab.translation == .original)
+        #expect(tab.followsTranslation == nil, "a refused translation is not followed to the next page")
+        #expect(translator.requests.isEmpty)
+        #expect(try await text("title", in: harness, tab: tab) == "Bienvenue sur notre site")
+
+        slot.translation.screenTimeForTests = false
+        tab.translate()
+        try await waitUntil("translated") { tab.translation == .translated }
+    }
+
     @Test func aDeclinedDownloadLeavesThePage() async throws {
         let translator = FakeTranslator()
         translator.prepareAnswer = false
@@ -452,8 +474,11 @@ struct TranslationTests {
         let (harness, tab) = try await makeHarness(translator)
         defer { harness.cleanUp() }
         let pages = FakeReaderPages()
+        // The pane's reader slot, as ReaderPresenter holds one.
+        let slot = WebViewPool.AuxiliarySlot()
+        defer { harness.pool.releaseAuxiliaryWebView(in: slot) }
         func openReader() async throws -> WKWebView {
-            let reader = harness.pool.makeAuxiliaryWebView { $0.setURLSchemeHandler(pages, forURLScheme: "plain-reader") }
+            let reader = harness.pool.auxiliaryWebView(in: slot) { $0.setURLSchemeHandler(pages, forURLScheme: "plain-reader") }
             reader.frame = harness.container.bounds
             harness.container.addSubview(reader)
             harness.pool.setReader(reader, for: tab)

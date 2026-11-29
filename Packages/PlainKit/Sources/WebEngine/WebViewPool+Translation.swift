@@ -20,6 +20,9 @@ struct SlotTranslation {
     weak var reader: WKWebView?
     /// The reader document the translator was started in, so each reader page starts it once.
     var readerDocument: URL?
+    /// Tests only: stands in for Screen Time's answer (`WebViewPool.isBlockedByScreenTime`),
+    /// which only a parent's real limit can give.
+    var screenTimeForTests: Bool?
 }
 
 // MARK: - Translate Page (PageTranslation)
@@ -67,9 +70,12 @@ extension WebViewPool {
     /// Translate Page: makes the language pair ready (the system may ask to download it), then
     /// injects the translator and starts it, in the page and in the reader over it. The page
     /// reports when the first text is translated.
+    /// A page a parent's Screen Time limit covers is never translated: its text would leave the
+    /// page for the translator, as Reader's and summaries' would (they offer nothing either).
     func translate(_ tab: Tab) {
         guard let translator, let slot = slot(for: tab), let source = tab.pageLanguage,
-              let target = tab.translationTarget, tab.translation == .original
+              let target = tab.translationTarget, tab.translation == .original,
+              !(slot.translation.screenTimeForTests ?? isBlockedByScreenTime(tab))
         else { return }
         let page = slot.translation.page
         slot.translation.attempt += 1

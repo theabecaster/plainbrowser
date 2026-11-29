@@ -85,6 +85,8 @@ extension BrowserViewController {
             show.state = .on
             return [show]
         case .translate:
+            // A page Screen Time covers offers nothing to translate (the engine refuses too).
+            guard !session.pool.isBlockedByScreenTime(tab) else { return [] }
             let translate = UIAction(
                 title: "Translate Page", subtitle: Self.languagePair(tab), image: UIImage(systemName: "translate")
             ) { [weak tab] _ in
@@ -135,7 +137,7 @@ extension BrowserViewController {
         let page = tab.url
         showToastWhenFree { [weak self, weak tab] in
             guard let self, let tab, tab === self.currentTab, tab.url == page, tab.translationTarget != nil,
-                  tab.translation == .original, !defaults.bool(forKey: key)
+                  tab.translation == .original, !defaults.bool(forKey: key), !self.session.pool.isBlockedByScreenTime(tab)
             else { return }
             defaults.set(true, forKey: key)
             self.tabsUI.toast.show(String(localized: "This page is in \(language)"), button: "Translate") { [weak tab] in

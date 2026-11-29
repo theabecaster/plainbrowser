@@ -5,7 +5,8 @@ import { errorResponse, forHead, json, methodNotAllowed } from "./http";
 import { intParam, isThreadId, parseSite } from "./keys";
 import { noticePage, threadPage } from "./page";
 import { connectRequest } from "./room";
-import { PAGE_LIMIT, SITE_CACHE_S } from "./limits";
+import { PAGE_LIMIT } from "./limits";
+import { cachedSite } from "./sitecache";
 import { readHistory, readSite, readThread } from "./store";
 
 export { SiteRoom } from "./room";
@@ -32,7 +33,7 @@ async function route(request: Request, env: Env, cache: Cache): Promise<Response
     case "history":
       return history(found.segment, url, env);
     case "live":
-      return live(found.segment, url, request, env);
+      return live(found.segment, request, env);
     case "page":
       return page(found.segment, env);
   }
@@ -62,40 +63,17 @@ async function site(segment: string, url: URL, env: Env, cache: Cache): Promise<
   const key = parseSite(raw);
   if (!key) return errorResponse("bad_request");
 
-  // Served from this data center's cache for up to SITE_CACHE_S. The app may cache the answer
-  // too, so a hit's max-age is what is left of those seconds: a new thread or a block shows
-  // within SITE_CACHE_S in all. Only successful answers are cached.
-  const cacheKey = new Request(`${url.origin}/v1/s/${encodeURIComponent(key)}`);
-  const hit = await cache.match(cacheKey).catch(() => undefined);
-  if (hit) return fromCache(hit);
-
-  const room = await readSite(env.DB, key);
-  const response = json(
-    {
+  const cacheKey = `${url.origin}/v1/s/${encodeURIComponent(key)}`;
+  return cachedSite(cacheKey, cache, Date, async () => {
+    const room = await readSite(env.DB, key);
+    return {
       site: key,
       state: room.blocked ? "blocked" : "open",
       siteThread: room.siteThread,
       threads: room.threads,
       pageHashes: room.pageHashes,
-    },
-    { cache: `public, max-age=${SITE_CACHE_S}`, headers: { [CACHED_AT]: String(Date.now()) } },
-  );
-  await cache.put(cacheKey, response.clone()).catch(() => {});
-  response.headers.delete(CACHED_AT);
-  return response;
-}
-
-/** When the cached copy was made. Kept in the cache only, never sent. */
-const CACHED_AT = "X-Plain-Cached-At";
-
-function fromCache(hit: Response): Response {
-  const madeAt = Number(hit.headers.get(CACHED_AT));
-  const age = Number.isFinite(madeAt) ? Math.floor((Date.now() - madeAt) / 1000) : SITE_CACHE_S;
-  const left = Math.min(SITE_CACHE_S, Math.max(0, SITE_CACHE_S - age));
-  const response = new Response(hit.body, hit);
-  response.headers.delete(CACHED_AT);
-  response.headers.set("Cache-Control", `public, max-age=${left}`);
-  return response;
+    };
+  });
 }
 
 /** GET /v1/t/{id}?before=&limit=: the thread and one page of history. */
@@ -111,18 +89,16 @@ async function history(id: string, url: URL, env: Env): Promise<Response> {
   return json({ thread: result.access.thread, messages: result.messages, hasMore: result.hasMore, here: 0 });
 }
 
-/** GET /v1/t/{id}/live?after=: the thread's socket, held by its site's room. */
-async function live(id: string, url: URL, request: Request, env: Env): Promise<Response> {
+/** GET /v1/t/{id}/live: the thread's socket, held by its site's room. */
+async function live(id: string, request: Request, env: Env): Promise<Response> {
   if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
     return errorResponse("bad_request", { Upgrade: "websocket" }, 426);
   }
   if (!isThreadId(id)) return errorResponse("not_found");
-  const after = intParam(url.searchParams.get("after"), 0, Number.MAX_SAFE_INTEGER, null);
-  if (after === undefined || after === null) return errorResponse("bad_request");
   const access = await readThread(env.DB, id);
   if (!access.ok) return errorResponse(access.code);
   const room = env.ROOMS.get(env.ROOMS.idFromName(access.thread.site));
-  return room.fetch(connectRequest(id, after));
+  return room.fetch(connectRequest(id));
 }
 
 /** GET /t/{id}: the share link's page. */

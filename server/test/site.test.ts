@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { EXPIRES } from "../src/sitecache";
 import { addDirectThread, addThread, blockSite, get, getJson, uniqueSite, urlHash } from "./fixtures";
 
 describe("GET /v1/s/{site}", () => {
@@ -8,7 +9,7 @@ describe("GET /v1/s/{site}", () => {
     const { status, body, response } = await getJson(`/v1/s/${site}`);
     expect(status).toBe(200);
     expect(body).toEqual({ site, state: "open", siteThread: null, threads: [], pageHashes: [] });
-    expect(response.headers.get("Cache-Control")).toBe("public, max-age=60");
+    expect(response.headers.get("Cache-Control")).toMatch(/^public, max-age=(59|60)$/);
     expect(response.headers.get("Content-Type")).toBe("application/json; charset=utf-8");
   });
 
@@ -143,41 +144,35 @@ describe("GET /v1/s/{site}: pageHashes cap and opaque page keys", () => {
   });
 });
 
-describe("GET /v1/s/{site}: the server's cache", () => {
+describe("GET /v1/s/{site}: the server's cache, end to end", () => {
   it("a repeat within the minute is served from cache, without D1", async () => {
     const site = uniqueSite();
     const first = await get(`/v1/s/${site}`);
     expect(((await first.json()) as { threads: unknown[] }).threads).toEqual([]);
     await addThread({ site, listed: true });
     const again = await get(`/v1/s/${site}`);
-    expect(((await again.json()) as { threads: unknown[] }).threads).toEqual([]); // the new thread is not read yet
-    expect(again.headers.get("Cache-Control")).toMatch(/^public, max-age=(59|60)$/);
-    expect(again.headers.get("X-Plain-Cached-At")).toBeNull();
-    expect(first.headers.get("X-Plain-Cached-At")).toBeNull();
+    expect(((await again.json()) as { threads: unknown[] }).threads).toEqual([]); // not read yet
+    expect(first.headers.get("Cache-Control")).toMatch(/^public, max-age=(59|60)$/);
+    expect(again.headers.get("Cache-Control")).toMatch(/^public, max-age=(5\d|60)$/);
+    expect(again.headers.get(EXPIRES)).toBeNull();
+    expect(first.headers.get(EXPIRES)).toBeNull();
   });
 
-  it("a cached answer's max-age is what is left of the minute, so the app never adds a second one", async () => {
+  it("an expired copy is replaced by fresh state from D1", async () => {
     const site = uniqueSite();
-    const cache = caches.default;
-    for (const [madeSecondsAgo, maxAge] of [
-      [45, 15],
-      [60, 0],
-      [90, 0],
-    ] as const) {
-      await cache.put(
-        new Request(`https://chat.test/v1/s/${site}`),
-        new Response(JSON.stringify({ site, state: "open", siteThread: null, threads: [], pageHashes: [] }), {
-          headers: {
-            "Content-Type": "application/json; charset=utf-8",
-            "Cache-Control": "public, max-age=60",
-            "X-Plain-Cached-At": String(Date.now() - madeSecondsAgo * 1000),
-          },
-        }),
-      );
-      const response = await get(`/v1/s/${site}`);
-      expect(response.headers.get("Cache-Control")).toBe(`public, max-age=${maxAge}`);
-      await response.arrayBuffer();
-    }
+    const id = await addThread({ site, listed: true });
+    await blockSite(site);
+    await caches.default.put(
+      new Request(`https://chat.test/v1/s/${site}`),
+      new Response(JSON.stringify({ site, state: "open", siteThread: null, threads: [{ id }], pageHashes: [] }), {
+        headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=60", [EXPIRES]: String(Date.now() - 1) },
+      }),
+    );
+    const response = await get(`/v1/s/${site}`);
+    expect(await response.json()).toEqual({ site, state: "blocked", siteThread: null, threads: [], pageHashes: [] });
+    const refilled = await caches.default.match(new Request(`https://chat.test/v1/s/${site}`));
+    expect(Number(refilled?.headers.get(EXPIRES))).toBeGreaterThan(Date.now());
+    await refilled?.arrayBuffer();
   });
 
   it("errors are not cached", async () => {
@@ -191,7 +186,6 @@ describe("GET /v1/s/{site}: the server's cache", () => {
     const site = `${uniqueSite()}/owner/repo`;
     await get(`/v1/s/${encodeURIComponent(site)}`).then((r) => r.arrayBuffer());
     await addThread({ site, listed: true });
-    // %2f and %2F name the same site: one cache entry.
     const response = await get(`/v1/s/${encodeURIComponent(site).replaceAll("%2F", "%2f")}`);
     expect(((await response.json()) as { threads: unknown[] }).threads).toEqual([]);
   });

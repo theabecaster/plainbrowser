@@ -80,6 +80,7 @@ enum PagePopoverMotion {
     static func fadeIn(_ layer: CALayer) {
         let appear = fade(from: 0, to: 1, duration: Motion.crossfadeDuration)
         appear.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.opacity = 1
         layer.add(appear, forKey: key + ".fallback")
     }
 
@@ -96,6 +97,9 @@ enum PagePopoverMotion {
     static func open(card: CALayer, content: CALayer, tip: CGPoint, rest: @escaping () -> Void) {
         CATransaction.begin()
         CATransaction.setCompletionBlock(rest)
+        // At rest in the model, whatever a close left there (`close` sets both to 0).
+        card.opacity = 1
+        content.opacity = 1
         let grow = spring(Motion.popoverOpen, keyPath: "transform", until: Motion.popoverOpenRest)
         grow.fromValue = transform(scale: Motion.popoverStartScale, about: tip)
         grow.toValue = CATransform3DIdentity
@@ -129,9 +133,19 @@ enum PagePopoverMotion {
         let leave = fade(from: card.presentation()?.opacity ?? 1, to: 0, duration: Motion.popoverLeaveFade)
         hold(leave)
         card.add(leave, forKey: key + ".opacity")
-        // A close mid-open: the content finishes its fade and settle from where it is, without
+        // Gone in the model too: UIKit takes the held animations off a frame before it removes the
+        // popover, which showed it once at full size under the system's last bit of fade (1/20
+        // speed strips, iPad Pro). The container and the sheet's view leave with this
+        // presentation; the next one starts from new ones.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        card.opacity = 0
+        content.opacity = 0
+        CATransaction.commit()
+        // A close mid-open: the content finishes its fade in and settle from where it is, without
         // a jump.
         let appear = fade(from: content.presentation()?.opacity ?? 1, to: 1, duration: Motion.popoverLeaveFade)
+        hold(appear)
         content.add(appear, forKey: key + ".opacity")
         let settle = spring(Motion.popoverClose, keyPath: "transform")
         settle.fromValue = content.presentation()?.transform ?? CATransform3DIdentity

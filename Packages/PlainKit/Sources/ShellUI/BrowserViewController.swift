@@ -89,6 +89,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     var lastPageMarks: PageMarks?
     /// The page sheet while it is up, so a change under it (zoom) shows at once.
     weak var pageSheet: PageSheetController?
+    /// The view the page sheet's popover hangs from, for what it hands on (Share).
+    weak var pageSheetAnchor: UIView?
     /// The open `pageSheet.show` interval: More's tap to the sheet at rest.
     private var pageSheetShow: OSSignpostIntervalState?
     /// Show Tabs asked for before the saved tabs were in (a cold launch from Siri); it runs once
@@ -1710,11 +1712,13 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             controller?.dismiss(animated: true)
             self?.beginEditingPageAddress()
         }
+        let anchor = source ?? moreSource
+        pageSheetAnchor = anchor as? UIView
         // A wide screen (the Duo's inner screen): a popover under More, as Safari's page menu
         // there. Otherwise a bottom sheet over the dimmed page, sized to its content.
         if traitCollection.horizontalSizeClass == .regular {
             controller.modalPresentationStyle = .popover
-            controller.popoverPresentationController?.sourceItem = source ?? moreSource
+            controller.popoverPresentationController?.sourceItem = anchor
             controller.popoverPresentationController?.permittedArrowDirections = [.up, .down]
             // Arrow and card as one paper surface (PaperPopoverBackground), not a glass arrow
             // and rim around a paper card.
@@ -1856,7 +1860,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         tiles += translateMenuItems(for: tab, item: rules.translate).compactMap { $0 as? UIAction }
         let share = UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
             guard let self else { return }
-            self.share(from: self.moreSource)
+            // From the button the sheet hung from: a bar item that isn't on screen has no view
+            // to point from, and UIKit raises on presenting from it.
+            let anchor = self.pageSheetAnchor.flatMap { $0.window == nil ? nil : $0 }
+            self.share(from: anchor ?? self.moreSource)
         }
         share.accessibilityIdentifier = "menu.share"
         model.tiles = Array(tiles.prefix(3)) + [share]

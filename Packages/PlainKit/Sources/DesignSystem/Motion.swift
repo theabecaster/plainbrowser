@@ -117,28 +117,28 @@ public enum Motion {
     /// a line crossed while the finger is down.
     public static let sidePaneArm = Animation.spring(duration: 0.2, bounce: 0)
     /// The page sheet's popover growing out of its button on a wide screen, about the arrow's tip
-    /// (`PagePopoverMotion`): the tab switch's spring, a small surface answering a tap. 90% of
-    /// the way in ~0.17 s, at rest by ~0.28 s; damping 0.92 gives the card well under a point of
-    /// overshoot, a soft landing and no wobble.
-    public static let popoverOpen = Spring(duration: 0.28, bounce: 0.08)
-    /// Where the growth ends: by 0.32 s the card is within 0.03% of its size (0.1 pt on a
-    /// 400 pt card). Core Animation's own settle runs to ~0.42 s on a spring that no longer moves
-    /// on screen, which only held the sheet's "at rest" back.
-    public static let popoverOpenRest: TimeInterval = 0.32
+    /// (`PagePopoverMotion`): the search sheet's spring, a small surface answering a tap. No
+    /// bounce (a tap, not a flick); 90% of the way in ~0.17 s.
+    public static let popoverOpen = Spring(duration: 0.28, bounce: 0)
+    /// Where the growth ends: by 0.36 s the card is within 0.05% of its size (0.2 pt on a 400 pt
+    /// card). Core Animation's own settle runs to ~0.5 s on a spring that no longer moves on
+    /// screen, which only held the sheet's "at rest" back.
+    public static let popoverOpenRest: TimeInterval = 0.36
     /// The popover going back into its button: faster than it came, no bounce. Leaving never
     /// keeps the user waiting.
     public static let popoverClose = Spring(duration: 0.18, bounce: 0)
-    /// Where the popover's growth starts and its shrinking ends, as a share of its size: far
-    /// enough from 1 that it reads as coming out of the button, not so small that the first
-    /// frames are a speck (a menu's start, not a zoom's).
-    public static let popoverStartScale: CGFloat = 0.6
+    /// Where the popover's growth starts and its shrinking ends, as a share of its size: enough
+    /// that it reads as coming out of the button, no more (a menu's entrance, not a zoom's; 0.6
+    /// read as staged in the frame strips' design review).
+    public static let popoverStartScale: CGFloat = 0.8
     public static let popoverEndScale: CGFloat = 0.8
     /// The card is solid within the first frames of its growth, so what grows is paper, not a
-    /// ghost; the content follows 40 ms later and is in by the time the card is 90% there, moving
-    /// its last 6 pt away from the button.
+    /// ghost, and the content comes with it, a touch slower, in by the time the card is 70% of the
+    /// way, moving its last 6 pt away from the button. A 40 ms delay for the content showed two
+    /// frames of blank paper (frame strips).
     public static let popoverCardFade: TimeInterval = 0.1
-    public static let popoverContentDelay: TimeInterval = 0.04
-    public static let popoverContentFade: TimeInterval = 0.14
+    public static let popoverContentDelay: TimeInterval = 0
+    public static let popoverContentFade: TimeInterval = 0.12
     public static let popoverContentSettle: CGFloat = 6
     /// The popover's paper and content fading as it shrinks back.
     public static let popoverLeaveFade: TimeInterval = 0.12

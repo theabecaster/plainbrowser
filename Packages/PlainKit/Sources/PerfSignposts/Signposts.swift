@@ -77,9 +77,8 @@ public enum Signposts {
     /// Event: the page sheet opened (More, or a long press on the pill).
     public static let pageSheet: StaticString = "pageSheet.open"
     /// Interval from the page sheet being asked for (the tap on More) to it at rest: the popover's
-    /// growth done on a wide screen, the system's presentation done otherwise. The growth's end is
-    /// Core Animation's settle (the spring within 0.1% of rest, ~0.4 s after the first frame); to
-    /// the eye it rests by ~0.3 s.
+    /// growth done on a wide screen (`Motion.popoverOpenRest` after the first frame), the system's
+    /// presentation done otherwise.
     public static let pageSheetShow: StaticString = "pageSheet.show"
     /// Event: the page sheet's first frame is handed to the commit (its view is about to appear
     /// and, in a popover, its growth is added). From `pageSheet.show`'s start: the main thread's

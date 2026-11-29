@@ -4470,13 +4470,17 @@ inner screen, iPad) came and went with the system's fade.
 
 - **Chosen:** the system popover, presented without its fade, with Plain's own motion on it
   (`PagePopoverMotion`). The whole presentation (paper, arrow and the system's shadow) scales
-  from `Motion.popoverStartScale` (0.6) about the arrow's tip on `Motion.popoverOpen`, the tab
-  switch's spring (0.28 s, bounce 0.08: 90% in ~0.17 s, under a point of overshoot). The paper is
-  solid in 0.1 s; the content fades in over 0.14 s after 0.04 s and settles its last 6 pt away from
-  the button, so the card leads and the words follow. Closing reverses it faster
-  (`Motion.popoverClose`, 0.18 s, no bounce, to 0.8, paper and content gone in 0.12 s) under the
-  system's own dismissal, started from the layers' on-screen values, so a tap outside mid-open
-  leaves from where the popover is. Reduce Motion keeps the system's fade (a crossfade).
+  from `Motion.popoverStartScale` (0.8) about the arrow's tip on `Motion.popoverOpen`, the search
+  sheet's spring (0.28 s, no bounce: a tap, not a flick; 90% in ~0.17 s), ended at 0.36 s
+  (`popoverOpenRest`, 0.2 pt from rest; Core Animation's own settle ran ~0.1 s longer on a card
+  that no longer moved). The paper is solid in 0.1 s; the content fades in with it over 0.12 s
+  and settles its last 6 pt away from the button. Closing reverses it faster
+  (`Motion.popoverClose`, 0.18 s, no bounce, to 0.8, gone in 0.12 s) under the system's own
+  dismissal, started from the layers' on-screen values, so a close mid-open leaves from where
+  the popover is. Reduce Motion keeps the system's fade (a crossfade).
+- **Tuned from the frame strips** (Codex design review): the first build started at 0.6 with a
+  0.08 bounce and the content 40 ms behind the card; it read as staged, and the strips showed two
+  frames of blank paper before the content.
 - **What moves:** the presentation's container view (API), which holds only this popover, its
   shadow and an invisible dimming view, about the tip of Plain's own `PaperPopoverBackground`.
   The first build scaled one of UIKit's own popover views found by walking its private

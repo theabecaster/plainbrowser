@@ -96,6 +96,15 @@ final class IPadSplitTests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
 
+        // A touch on the dim pane focuses it (the veil takes no touches), and the dim moves over.
+        a.tap()
+        let pill = app.buttons["addressPill"]
+        wait("the touched pane has the focus", file: file, line: line) { (pill.value as? String)?.hasSuffix("/a") == true }
+        Thread.sleep(forTimeInterval: 0.4)
+        attachEveryScreen("split-focus-first-\(Int(window.width))x\(Int(window.height))")
+        b.tap()
+        wait("focus back on the second pane", file: file, line: line) { (pill.value as? String)?.hasSuffix("/b") == true }
+
         pageMenu(app, pick: "menu.closePane", file: file, line: line)
         XCTAssertTrue(b.waitForNonExistence(timeout: 5), "the closed pane's page left the screen", file: file, line: line)
         wait("the other page stays", timeout: 3, file: file, line: line) { a.exists && a.frame.minX < half / 2 }

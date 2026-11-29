@@ -3,13 +3,20 @@ import DesignSystem
 import UIKit
 
 /// One page pane: a clip view holding the container the pool attaches a tab's web view to, and
-/// the focus ring a split draws around the focused pane.
+/// the veil a split lays over the pane that is not focused.
 final class PaneSlot: UIViewController {
     /// Clips the page and the bar swipe's neighbour to the pane.
     let clip = UIView()
     /// Where the pool puts the tab's web view (`WebViewPool.attach(_:to:)`).
     let container = UIView()
-    /// The focused pane's ring in a split (docs/research/design-audit.md: one focused pane).
+    /// A split's cue for which pane the bar acts on: the pane that is not focused dims a little
+    /// (owner, 2026-11-29: "just dim a little bit, too much will defeat the purpose of the
+    /// feature"; Ghostty's unfocused split). A dark veil over the page, inside the clip, never
+    /// alpha on the web view: the page keeps drawing as it is and nothing is composited through it.
+    /// It takes no touches (a tap on the dim pane focuses it) and is not an accessibility element.
+    private let veil = UIView()
+    /// A hairline in the accent around the focused pane, only under Increase Contrast or Reduce
+    /// Transparency, where a faint dim alone may not be seen (the blue box it replaces elsewhere).
     private let ring = UIView()
     /// A touch went down in the pane: it becomes the focused one. `onControl`: it landed on
     /// something that handles it itself (a button, the spinnable mark).
@@ -17,6 +24,7 @@ final class PaneSlot: UIViewController {
 
     /// Splits draw panes as rounded cards with a gutter; a single pane fills its area.
     private var isSplit = false
+    private var isFocused = false
     private var clipInsets: [NSLayoutConstraint] = []
     private var ringTop: NSLayoutConstraint!
 
@@ -32,11 +40,17 @@ final class PaneSlot: UIViewController {
         clip.clipsToBounds = true
         clip.layer.cornerCurve = .continuous
         container.clipsToBounds = true
-        for subview in [clip, container, ring] {
+        for subview in [clip, container, veil, ring] {
             subview.translatesAutoresizingMaskIntoConstraints = false
         }
         view.addSubview(clip)
         clip.addSubview(container)
+        // Over the page, inside the clip: it takes the card's rounded corners with it.
+        clip.addSubview(veil)
+        veil.isUserInteractionEnabled = false
+        veil.isAccessibilityElement = false
+        veil.backgroundColor = .black
+        veil.alpha = 0
         view.addSubview(ring)
         ring.isUserInteractionEnabled = false
         ring.layer.cornerCurve = .continuous
@@ -57,13 +71,51 @@ final class PaneSlot: UIViewController {
             ring.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
             ring.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
             ring.bottomAnchor.constraint(equalTo: clip.bottomAnchor),
+            veil.topAnchor.constraint(equalTo: clip.topAnchor),
+            veil.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            veil.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
+            veil.bottomAnchor.constraint(equalTo: clip.bottomAnchor),
         ])
         resolveRingColor()
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (slot: PaneSlot, _) in slot.resolveRingColor() }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (slot: PaneSlot, _) in
+            slot.resolveRingColor()
+            slot.applyFocusLook(animated: false)
+        }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(reduceTransparencyChanged), name: UIAccessibility.reduceTransparencyStatusDidChangeNotification,
+            object: nil
+        )
     }
 
-    /// The ring starts under a top bar (the Duo's inner screen): the bar is both panes', so the
-    /// ring marks only the page it acts on.
+    @objc private func reduceTransparencyChanged() {
+        applyFocusLook(animated: false)
+    }
+
+    /// The focus cue for the pane's state now: the veil over the pane that is not focused, at the
+    /// strength for the appearance; the hairline on the focused one where the system asks for
+    /// more contrast. A change of focus eases over `PaneMetrics.focusFade`; no haptic.
+    private func applyFocusLook(animated: Bool) {
+        let needsContrast = traitCollection.accessibilityContrast == .high || UIAccessibility.isReduceTransparencyEnabled
+        let dark = traitCollection.userInterfaceStyle == .dark
+        var dim: CGFloat = 0
+        if isSplit, !isFocused {
+            dim = needsContrast ? PaneMetrics.unfocusedDimHighContrast : (dark ? PaneMetrics.unfocusedDimDark : PaneMetrics.unfocusedDim)
+        }
+        let ringAlpha: CGFloat = isSplit && isFocused && needsContrast ? 1 : 0
+        guard veil.alpha != dim || ring.alpha != ringAlpha else { return }
+        let changes = { [veil, ring] in
+            veil.alpha = dim
+            ring.alpha = ringAlpha
+        }
+        guard animated, view.window != nil else { return changes() }
+        UIView.animate(
+            withDuration: PaneMetrics.focusFade, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction],
+            animations: changes
+        )
+    }
+
+    /// The hairline starts under a top bar (the Duo's inner screen): the bar is both panes', so
+    /// it marks only the page it acts on.
     func setRingTopInset(_ inset: CGFloat) {
         loadViewIfNeeded()
         if ringTop.constant != inset { ringTop.constant = inset }
@@ -73,33 +125,47 @@ final class PaneSlot: UIViewController {
         ring.layer.borderColor = Palette.accentOnGlass.resolvedColor(with: traitCollection).cgColor
     }
 
-    /// Split look (gutter, rounded corners, ring on the focused pane) or the plain full pane.
+    /// Split look (gutter, rounded corners, the other pane dimmed) or the plain full pane.
     /// `edges` says which sides face the other pane, so only those get the gutter.
     func setSplit(_ split: Bool, focused: Bool, gutterOnLeading: Bool, gutterOnTrailing: Bool) {
         loadViewIfNeeded()
+        // Only a change of focus within a split eases; a split opening or closing is set at once.
+        let focusMoved = isSplit && split && isFocused != focused
         isSplit = split
+        isFocused = focused
         let half = split ? PaneMetrics.gutter / 2 : 0
         clipInsets[1].constant = gutterOnLeading ? half : 0
         clipInsets[2].constant = gutterOnTrailing ? half : 0
         // A split pane's corners are concentric with the display's: the outer bottom corners,
-        // which meet the screen's own round corners, take the display's radius, so the focus
-        // ring follows the glass edge of the screen instead of being cut by it (owner, 2026-11-28;
-        // docs/ui-reference.md, "Corners"); the rest, away from any display corner, stay at
-        // `Radius.large`. UIKit resolves each corner on layout, per device.
+        // which meet the screen's own round corners, take the display's radius, so the card (and
+        // the hairline under Increase Contrast) follows the glass edge of the screen instead of
+        // being cut by it (owner, 2026-11-28; docs/ui-reference.md, "Corners"); the rest, away
+        // from any display corner, stay at `Radius.large`. UIKit resolves each corner on layout,
+        // per device.
         let corners: UICornerConfiguration = split
             ? .corners(radius: .containerConcentric(minimum: Radius.large)) : .corners(radius: .fixed(0))
         clip.cornerConfiguration = corners
         ring.cornerConfiguration = corners
-        ring.alpha = split && focused ? 1 : 0
+        applyFocusLook(animated: focusMoved)
     }
 }
 
 /// The split's look. Fixed visual values; the split rules themselves live in `FixedChoices`.
 enum PaneMetrics {
-    /// Between two panes, so the focus ring and the rounded corners read as two pages.
+    /// Between two panes, so the rounded corners read as two pages.
     static let gutter: CGFloat = 6
-    /// The focused pane's ring.
-    static let ringWidth: CGFloat = 2
+    /// The veil over the pane that is not focused: black at this alpha, so a white page keeps
+    /// about 90% of its brightness. Enough to tell the panes apart at a glance, little enough
+    /// that the other page stays as readable as it was (the split is for reading two pages).
+    static let unfocusedDim: CGFloat = 0.10
+    /// In dark mode the same veil over a dark page moves it less, so it is a step stronger.
+    static let unfocusedDimDark: CGFloat = 0.22
+    /// Under Increase Contrast or Reduce Transparency: a clearer step, with the hairline.
+    static let unfocusedDimHighContrast: CGFloat = 0.20
+    /// A change of focus eases the veil in and out.
+    static let focusFade: TimeInterval = 0.15
+    /// The focused pane's hairline under Increase Contrast or Reduce Transparency.
+    static let ringWidth: CGFloat = 1
 }
 
 /// A view that reports each touch that lands in it (or in its subviews) before the touch is

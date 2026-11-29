@@ -104,6 +104,9 @@ final class DuoTests: XCTestCase {
         // One top bar spans both panes (docs/decisions.md, "Duo inner screen: Safari's top bar"):
         // the address is the focused pane's, and the bar stays where it is when focus moves.
         XCTAssertLessThan(pill.frame.minX, headingB.frame.minX, "the bar spans the panes, not only the focused one")
+        // The focus cue as drawn (the other pane dims a little), kept for review.
+        Thread.sleep(forTimeInterval: 0.4)
+        attachEveryScreen("split-focus-second")
 
         // A touch on the first pane focuses it: the address shows its page; the bar still spans
         // both panes (its back and forward buttons may change its width, not its place).
@@ -111,6 +114,9 @@ final class DuoTests: XCTestCase {
         waitForPill(app, showing: "/a")
         XCTAssertLessThan(pill.frame.minX, headingB.frame.minX, "the bar still spans both panes")
         XCTAssertGreaterThan(pill.frame.maxX, headingA.frame.maxX, "the bar still spans both panes")
+        // The dim moved to the other pane; a touch on the dim pane reached its page (it focused).
+        Thread.sleep(forTimeInterval: 0.4)
+        attachEveryScreen("split-focus-first")
 
         // Close Pane closes the focused one; its tab stays open, the other page fills the window.
         pageMenu(app, pick: "menu.closePane")
@@ -300,5 +306,21 @@ final class DuoTests: XCTestCase {
         XCTAssertFalse(app.buttons["tabStrip.newTab"].exists, "one New Tab button on screen")
         app.buttons["newTab"].firstMatch.tap()
         XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3))
+    }
+}
+
+extension XCTestCase {
+    /// Attaches every screen that is on, named `name` (with the screen's size where there are two:
+    /// on the Duo `XCUIApplication.screenshot()` is the outer screen, dark while the phone is open).
+    @MainActor
+    func attachEveryScreen(_ name: String) {
+        for screen in XCUIScreen.screens {
+            let image = screen.screenshot()
+            let size = image.image.size
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = XCUIScreen.screens.count > 1 ? "\(name)-\(Int(size.width))x\(Int(size.height))" : name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
     }
 }

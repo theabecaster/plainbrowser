@@ -123,24 +123,39 @@ These need the owner's decision before code lands (section 12).
 
 Pure rules in `BrowserCore`, tested on macOS.
 
-**Site key.** Registrable domain from the bundled Public Suffix List (private section included),
-lowercased, punycode. Plus Plain's own list of hosted platforms the list misses (`substack.com`,
-`medium.com`, `wordpress.com`, `tumblr.com`) and path-based sites (`github.com/<owner>/<repo>`,
-`youtube.com/@channel`, `reddit.com/r/<sub>`).
+**Site key.** The registrable domain from the bundled Public Suffix List (private section
+included), lowercased, punycode, plus Plain's own short list of hosted platforms the list misses
+(`substack.com`, `medium.com`, `wordpress.com`, `tumblr.com`, and `news.ycombinator.com`). Never a
+path: `github.com` is one site and a repository is a page of it. The site key is sent when the
+user opens chat, before any confirmation, so it must never carry anything private: a host whose
+suffix is not an explicit rule of the list (`payroll.corp`), a tunnel or preview host
+(`*.ngrok-free.app`), or a tenant label that reads as a random token gets no chat at all.
 
-**Page key.** http and https equal; default port dropped; `www.`, `m.`, `mobile.` stripped; AMP
-mapped back; trailing slash stripped; fragment dropped unless it is a hash route (`#/`, `#!`);
-query dropped except a per-site allowlist of identity parameters (YouTube `v`, Hacker News `id`).
-`rel=canonical` is used only when it points to the same site and not to the homepage from a
-deeper page. The key is `sha256(site + "\n" + pageKey)`.
+**Page key.** http and https equal; default port dropped; `www.`, `m.`, `mobile.`, `amp.` stripped
+above the site boundary; AMP caches unwrapped; trailing slash stripped; fragment dropped unless it
+is a hash route (`#/`, `#!`); tracking parameters dropped; identity parameters kept, sorted: a
+per-site table (YouTube `v`) and a short list of common names (`id`, `p`, `t`, `title`, ...). A
+script-like page (`index.php`, `viewtopic.php`) with other parameters is site only, since its
+identity cannot be told. `rel=canonical`, read from the page, is preferred when it points to the
+same site and not to the homepage from a deeper page. The key is
+`sha256(site + "\n" + pageKey)`.
+
+**What the rules are, and are not.** They are a filter for the obvious, not permission to
+publish. Permission is the user's: before a page thread starts, the sheet shows the exact address
+that becomes public. The rules lean to "site thread only", but not so far that ordinary articles
+and documentation pages lose their threads; both directions are tested against real addresses.
 
 **No thread at all.** Not http(s); IP literals, `localhost`, `.local`, `.lan`, `.internal`,
-`.home.arpa`, `*.ts.net`, single-label hosts, private address ranges; non-default ports; sites
-that opted out; adult-category sites; private tabs.
+`.home.arpa`, `*.ts.net`, single-label hosts, unknown suffixes, tunnel and preview hosts, opaque
+tenant labels; non-default ports; credentials in the address; sites that opted out; private tabs.
+Adult-category sites are blocked by the server's list.
 
-**Site thread only, no page thread.** Login, account, inbox, checkout and admin paths; search
-results; pages with a password field; URLs with token-like parameters or a high-entropy path
-segment (share links to private documents). Otherwise the thread would publish a secret link.
+**Site thread only, no page thread.** A first path segment that is an account, sign-in, share or
+personal route (`/account`, `/login`, `/inbox`, `/checkout`, `/admin`, `/share`, `/feed`); search
+results; pages with a password field; secret-named parameters; opaque token-like segments or
+values (random letters and digits, hex, UUIDs), judged so that long ordinary words
+(`encodeURIComponent`) still pass; known share-link routes (Docs, Drive, Dropbox); a path that
+begins with `//`; an address over 8 KB.
 
 **Edge cases.** Key on the final URL after redirects. Single-page apps: recompute on history
 changes. A removed page keeps its thread, with a note. Keys longer than 2 KB are refused.

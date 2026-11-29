@@ -20,9 +20,10 @@ Plan and reasons: `docs/research/site-chat.md`.
 
 ## Keys (built by the app, checked by the server)
 
-- `site`: the site key, lowercase ASCII (punycode), e.g. `nytimes.com`, `alice.github.io`,
-  `github.com/owner/repo`. Server check: `^[a-z0-9.-]{1,253}(/[A-Za-z0-9._~@-]{1,100}){0,2}$`,
-  no leading or trailing dot. In a URL path the site is percent-encoded as one segment.
+- `site`: the site key, lowercase ASCII (punycode): the registrable domain, e.g. `nytimes.com`,
+  `alice.github.io`, `alice.substack.com`. Never a path: `github.com` is one site and a
+  repository is a page of it. Server check: `^[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63}){1,10}$`, at most
+  253 characters.
 - `pathKey`: the page key, a path with an optional kept query, e.g. `/2026/11/29/story`,
   `/watch?v=abc`. A page on a subdomain of the site keeps its host: `//docs.example.com/intro`.
   The site thread's `pathKey` is the empty string. At most 2048 bytes. The server stores it as
@@ -65,7 +66,8 @@ What a tap on Chat sends. It names the site only.
                                          // newest activity
 ```
 
-- `Cache-Control: public, max-age=60`. A site with nothing answers 200 with nulls and empty lists.
+- `Cache-Control: public, max-age=<n>` with `n` at most 60, counted from before the server's
+  read. A site with nothing answers 200 with nulls and empty lists.
 - `state: "blocked"` (the owner opted out, or a blocked category): everything else is empty.
 - The app hashes its own page key and looks it up in `pageHashes`. The server never gets the page.
 

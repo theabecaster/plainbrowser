@@ -171,6 +171,7 @@ extension BrowserViewController {
         let isPlaced = buttonBar.button(.forward).isUserInteractionEnabled
         let applied = ControlRules.forwardHeld(rule, isPlaced: isPlaced, fingerOnBar: barTouches.isDown)
         forwardWaitsForLift = applied != rule
+        if forwardWaitsForLift { BarLog.record("held") }
         // In step at once: before the first layout, under an animation already running (a
         // rotation, the bar's own reshaping) and while the bar is away (editing, collapsed).
         let moves = applied.isVisible != isPlaced && view.window != nil && UIView.inheritedAnimationDuration == 0
@@ -182,6 +183,7 @@ extension BrowserViewController {
         // Only this change moves: anything else pending lays out first, unanimated.
         view.layoutIfNeeded()
         if applied.isVisible { buttonBar.prepareArrival(of: .forward) }
+        BarLog.record(applied.isVisible ? "in" : "out")
         Signposts.signposter.emitEvent(Signposts.barForward, "\(applied.isVisible ? "in" : "out", privacy: .public)")
         Motion.animate(Motion.reflow) {
             self.buttonBar.setVisibility(applied, for: .forward, animatesAlpha: false)

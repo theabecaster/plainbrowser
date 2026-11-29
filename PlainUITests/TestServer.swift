@@ -265,6 +265,14 @@ final class TestServer: @unchecked Sendable {
                 + "<p><a id=\"plain\" href=\"/long\">Read the long page</a></p>" + paragraphs.joined()))
         case "/b":
             return ("200 OK", html("Plain Test B", "<h1>Page B</h1>"))
+        case "/history-later":
+            // History that changes on its own, 2.5 s after a tap (StateRulesTests: Forward waits
+            // for a finger on the bar): a pushed entry ends the forward list, a back makes one.
+            let later = { (js: String) in "onclick=\"setTimeout(function(){\(js)},2500)\"" }
+            return ("200 OK", html("Plain History Later", "<h1>History Later</h1>"
+                + "<p><a href=\"/b\">Go to B</a></p>"
+                + "<p><button \(later("history.pushState(null,'','/history-later#later')"))>Push later</button></p>"
+                + "<p><button \(later("history.back()"))>Back later</button></p>"))
         case "/c":
             return ("200 OK", html("Plain Test C", "<h1>Page C</h1><p>A third page, for tab switching.</p>"))
         case "/launch":

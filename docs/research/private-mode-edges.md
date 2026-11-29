@@ -80,8 +80,8 @@ experience."
 
 7. **The switcher's Private | Tabs is the one visible mode control, on every screen.** The strip's
    trailing switch and the sidebar's (and rail's) Private and Tabs rows go, with their hairline
-   and their long-press menus. iPad: not a supported device on origin/dev; the strip and the
-   sidebar are the same code at any regular width, so an iPad build inherits this.
+   and their long-press menus. iPad (supported since build 2611281558) uses the inner screen's layout, so the same
+   holds there: checked on iPad Pro 13" (portrait, landscape) and iPad mini.
 8. **The mode stays obvious without it:** Night chrome (top bar glass, strip, sidebar column,
    status-bar strip), the hand and "Private" in the pill, the private start screen with "Private"
    and Leave Private, and the switcher opening on the private list.
@@ -136,8 +136,9 @@ tabs menu and the switcher stay).
 
 Layouts: **P** iPhone portrait (17, 13 mini), **PL** iPhone landscape, **O** Duo outer screen,
 **I** Duo inner screen (strip above, sidebar left or right, rail, a split, the side pane open, book
-pose = "Partially Open"). iPad: not supported on origin/dev (`TARGETED_DEVICE_FAMILY` 1), so no
-iPad rows. Multiple windows: Duo inner only (`Windows.canOpenNew`).
+pose = "Partially Open"). **iPad** (Pro 13" portrait and landscape, mini): the inner screen's layout, so every **I** row
+applies there and the wide tests run on it. Multiple windows: Duo inner and iPad
+(`Windows.canOpenNew`).
 
 "Before" is origin/dev (`bb937b22`). "Test" names the UI test that checks the row (UI tests in
 `PlainUITests`), or "capture" where only a screenshot can show it, or "code" where a code path is
@@ -262,3 +263,26 @@ where the rows were; no "Private" header (agreed).
 | The Duo outer screen's vertical bar stays light beside a private page | No, not here | The system's vertical bar and its panel are the inner-top lane's design; unchanged by this lane. Noted for that lane. |
 | "Private Not Secure — localhost" is a lot of words in the pill | No, not here | The pill's lead word order is decided (docs/decisions.md, `PillLead`); private comes first so the mode always wins. |
 | A selected strip tab truncates its title early | No, not here | The strip tab's width rules predate this lane (`FixedChoices.tabStripItemWidth`). |
+
+## Results (2026-11-28, rebased on origin/dev fc519cd6)
+
+- Before the fix (origin/dev): the owner's steps failed on every screen. New Private Tab, closed
+  untouched, landed on the regular page (iPhone 17, Duo outer, Duo inner).
+- After: `PrivateModeTests`, `PrivateWideTests`, `NewTabTests`, `SearchSheetTests`,
+  `StateRulesTests` and `SmokeTests` pass on iPhone 17. `PrivateModeTests`, `NewTabTests` and
+  `StateRulesTests` pass on the Duo outer screen. `PrivateWideTests`, `PrivateModeTests`,
+  `DuoTests`, `NewTabTests` and `SearchSheetTests` pass on the Duo inner screen, in landscape,
+  book pose and portrait. The new tests pass on iPhone 13 mini, and `PrivateWideTests` and
+  `PrivateModeTests` on iPad Pro 13" (portrait, landscape) and iPad mini. The package tests pass
+  (BrowserCore, `SideTabsViewTests`, `LinkMenuRulesTests`, `CompletenessTests`).
+  `scripts/matrix.sh --quick` passes on all 7 rows.
+- Already failing on origin/dev, not this lane's: on the Duo inner screen, five
+  `StateRulesTests` fail on plain origin/dev at the same lines. Those tests are
+  `testEmptyStartScreenHasNoSwitcher`, `testEmptyTabsDoNotPileUp`,
+  `testFailedPillAndFindReplacesTheBar`, `testOneTabCardSwipedAwayGoesToSearch` and
+  `testOneTabSwipeUpShowsItsCardAlone`. They test phone gestures (the bar's swipe up, the find
+  bar) on a screen whose bar is on top.
+- On the inner screen and iPad, the simulator's typed keys (⌘., ⇧⌘N, ⇧⌘\, Escape) are
+  unreliable right after a sheet closes. There the tests use Cancel and the tabs menu. The keys'
+  paths (`dismissSearchSheet(.escape)`, `tabsButtonTapped`) are the same code, and the tests
+  cover them on the phone and the outer screen.

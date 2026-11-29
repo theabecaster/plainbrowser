@@ -3985,8 +3985,8 @@ tests: docs/research/private-mode-edges.md, revision 2.
 
 - **The tab switcher's Private | Tabs is the one visible mode control, on every screen.** The
   strip's trailing switch, the sidebar's and rail's Private and Tabs rows, their hairline and their
-  long-press menus go (`GalleryModeSwitch` keeps only the switcher's style). iPad is not a
-  supported device yet; the strip and sidebar are the same at any regular width.
+  long-press menus go (`GalleryModeSwitch` keeps only the switcher's style). iPad uses the
+  inner screen's layout, so the same holds there.
 - **The mode stays obvious without it:** Night chrome (band, strip, sidebar column, status-bar
   strip), the hand and "Private" in the pill, the private start screen with Leave Private, the
   sidebar's New Tab row reading New Private Tab.

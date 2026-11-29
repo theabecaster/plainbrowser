@@ -4351,8 +4351,7 @@ registrable domain, which needs the Public Suffix List: without it `alice.github
   nothing until read; no `Bundle.module`, no file I/O, no `Package.swift` change.
 - **Why not the alternatives:** a resource in BrowserCore would give it a resource bundle, which
   the widget extension then carries too (it links BrowserCore through PlainShared), and adds a
-  file read and decode; a Swift array or set literal of 10k strings is slow to compile and is
-  built eagerly; a dependency (swift-psl, already a build-time tool for the block lists) adds a
+  file read and decode; a Swift array or set literal of 10k strings is slow to compile; a dependency (swift-psl, already a build-time tool for the block lists) adds a
   package to the app for one lookup; host-only keys (`NavigationRules.siteKey`) merge every
   GitHub Pages, Blogspot or Vercel site into one.
 - **Refresh:** `tools/psl/generate.sh` downloads the current list into a temporary folder and

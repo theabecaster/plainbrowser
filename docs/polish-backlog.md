@@ -33,29 +33,6 @@ Owns in WebEngine `WebViewPool.swift`, `UserScripts`, `LinkMenu`, `TabWebViewHan
 `AccessRequestWatch`, `PageFind`; in ShellUI `ReaderPresenter`, `BrowserViewController+EngineHost`,
 `PageStateView`; `PlainUITests/TestServer.swift`, `PlainUITests/SystemAccessTests.swift`, WebEngineTests.
 
-- [B2] **Visits on pushState and reloads.** History records a visit only when loading ends, so a
-  `pushState` never records. Report a visit from the URL observer on a same-document change with a
-  new back-forward item; a reload adds none. Verify: a new WebEngineTests case.
-- [B2] **Iframe images in the link menu.** The pressed-image lookup reads the main frame only, so
-  an image inside an iframe gets no Save Image / Copy Image. Post the image source from subframes
-  and use it in `LinkMenu`. Verify: a link-menu UI test on an iframe fixture (new test file, not
-  PageFeatureTests).
-- [B2] **Synthetic presses.** The press listeners accept untrusted `pointerdown` events, so a page
-  can hide its own image items. Require `event.isTrusted` unless a test launch argument says
-  otherwise. Verify: link-menu UI tests with the flag; a script-source unit test.
-- [B2] **Reader web view ownership.** Two `ReaderPresenter`s now hold an auxiliary web view (the
-  page and the side pane), which was the trigger. Give the pool one auxiliary slot per pane that
-  holds and releases the view. Keep `ReaderPresenter`'s API so `SidePane.swift` (B4) needs no edit.
-  Verify: a pool slot-release unit test; EngineTests reader open and back.
-- [B2] **Find's first result can start with a heading number** ("…3 Papermaking"). Trim leading
-  list and heading numbers from the context (`PageFind`). Verify: a new PageFind unit test.
-- [B2] **Frames already loaded** when a feature goes off are watched from their next load only.
-  Record each slot's subframes and run the watch source in each. Verify: a new SystemAccessTests
-  case (iframe loaded, feature off, iframe asks).
-- [B2] **Screen Time per-website limits.** `STWebpageController` per web view slot would apply
-  parents' website limits and cover a blocked page as Safari does. Large: it sits over every web
-  view, so it needs the device perf gate. Do it last in the bucket. Verify: perf gate; a Screen
-  Time limit on the Duo.
 - [B2] **Privacy in the content-rules seam** (from B5). `UserContentRules.apply` carries no tab,
   so the shell finds a private web view by scanning its private tabs (`SessionContentRules`); a
   link preview's web view is in no tab and gets the regular choice. Add `isPrivate` to the seam
@@ -85,8 +62,6 @@ Owns ShellUI `PanesController`, `BrowserViewController+Panes`, `BrowserViewContr
 
 - [B4] **Split divider** runs up behind the top bar. Stop it under the bar. Verify: duo-inner split
   capture.
-- [B4] **Split focus ring** reads as a strong box. Try 1 pt at about half the accent. Verify:
-  duo-inner split captures, light and dark; design review.
 - [B4] **Integration coverage.** Unit tests cover the inset values only. Add UI checks for the
   hidden edge effects and the split's other pane insets (a debug probe). Verify: a new DuoTests case.
 - [B4] **History and Find search fields differ** in height and fill inside the pane. Make them one

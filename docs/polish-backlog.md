@@ -235,6 +235,12 @@ bucket B7"). Left: one of them, and one found on the way.
 - **Start pictures go stale** after a change of appearance, Dynamic Type, profile name or
   shortcuts (Reopen Closed Tab appearing), until the tab next leaves the screen, as page
   thumbnails do. The mode's fallback picture is keyed by mode, appearance, size and profile.
+- **Failing on origin/dev too (b4f2ada7, simulator, 2026-11-29):**
+  `SplitEntryTests/testSidebarShowsTheSplitAsOneRow` and
+  `testMenuOfAParkedEntrySeparatesWithoutTouchingThePage` time out on the Duo's inner screen and
+  the iPad Pro 13"; `StateRulesTests/testPrivateCardCloseOffersNoReopen` stalls on "App animations
+  complete" on the iPad Pro now and then (failed on dev, passed on this lane, in one back-to-back
+  run). Not caused by the empty-tab lane.
 - **After a relaunch an empty tab's card** shows the mode's start screen once one was drawn this
   session, else the paper and mark; its first open draws the live start screen for the card's
   stand-in, so the first card-to-page grow from that fallback swaps pictures at its start.

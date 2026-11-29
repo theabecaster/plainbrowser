@@ -4004,3 +4004,22 @@ tests: docs/research/private-mode-edges.md, revision 2.
   runs on a change of mode too). One private page beside regular tabs has no list, as one tab
   never has. A list that comes or goes with a change of mode crossfades in place; only a tab
   opened or closed within a mode springs it in or out.
+
+## Screen Time website limits: WebKit's own controller (2026-11-28)
+
+The backlog planned an `STWebpageController` per web view slot. Research (docs/research/notes.md,
+WebKit) found that since iOS 26 every `WKWebView` runs Screen Time's webpage controller itself and
+covers a page a parent's limit blocks with the system's view, the default
+(`showsSystemScreenTimeBlockingView`). Plain targets iOS 27.2, so it adds no controller of its own.
+
+- **No second controller:** a second one would record each visit twice and stack two covers, and
+  it costs a view controller per web view. Zero cost per slot; public API only.
+- **The base configuration states the default** (`showsSystemScreenTimeBlockingView = true`), so no
+  later change turns the cover off by accident.
+- **The cover is only a view:** snapshots and scripts still reach the page beneath. So a blocked
+  page gets no thumbnail (its old one is removed) and no swipe snapshot, Find lists nothing, and
+  the link menu offers nothing. `WebViewPool.isBlockedByScreenTime(_:)` lets the shell's other
+  readers of the page (Reader, summaries, Translate, the side pane) do the same.
+- **Open:** whether WebKit's controller records a private tab's usage is not checked. It has no
+  public switch for that (`suppressUsageRecording` belongs to `STWebpageController`). Checking it,
+  and the cover itself, needs a Screen Time limit on the Duo (polish-backlog, Device pass).

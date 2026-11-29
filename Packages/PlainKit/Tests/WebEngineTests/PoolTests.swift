@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import Foundation
 import Testing
 import UIKit
@@ -132,6 +133,102 @@ struct PoolTests {
         let answer = try await harness.evaluate("confirm('hidden?')", in: hidden) as? Bool
         #expect(answer == false)
         #expect(!harness.host.alerts.contains("hidden?"))
+    }
+
+    /// A `pushState` page is a visit once per new back-forward item; `replaceState`, an anchor on
+    /// the page and a reload add none, and a title set after the push renames that visit.
+    @Test func sameDocumentNavigationsAreVisits() async throws {
+        let harness = try await Harness()
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        var visits: [URL] = []
+        var renames: [(URL, String)] = []
+        tab.onVisit = { url, _ in visits.append(url) }
+        tab.onVisitTitleChange = { url, title in renames.append((url, title)) }
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/a", in: tab)
+        #expect(visits == [harness.server.url("/a")])
+
+        _ = try await harness.evaluate("history.pushState({}, '', '/a?two'); document.title = 'Two'; 0", in: tab)
+        let two = harness.server.url("/a?two")
+        try await waitUntil("pushState visit") { visits.count == 2 }
+        #expect(visits.last == two)
+        try await waitUntil("pushed title") { renames.contains { $0.0 == two && $0.1 == "Two" } }
+
+        _ = try await harness.evaluate("history.replaceState({}, '', '/a?three'); 0", in: tab)
+        try await waitUntil("replaced address") { tab.url == harness.server.url("/a?three") }
+        _ = try await harness.evaluate("location.hash = 'here'; 0", in: tab)
+        try await waitUntil("anchor") { tab.url?.fragment() == "here" }
+        let webView = try #require(harness.pool.existingWebView(for: tab))
+        webView.reload()
+        try await waitUntil("reload starts") { webView.isLoading }
+        try await waitUntil("reload ends") { !webView.isLoading }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(visits.count == 2, "replaceState, an anchor and a reload are no new visits: \(visits)")
+    }
+
+    /// An iframe loaded before location went off for Plain is watched at once, not only from its
+    /// next load: its request reaches the shell.
+    @Test func framesAlreadyLoadedAreWatchedWhenAFeatureGoesOff() async throws {
+        let harness = try await Harness()
+        defer { harness.cleanUp() }
+        harness.pool.warmUp()
+        // The monitor's first read (the simulator's own answers) lands before the change below.
+        try await Task.sleep(for: .milliseconds(1500))
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/framed-b", in: tab)
+        try await waitUntil("frame loaded") { harness.server.requests.contains { $0.path == "/b" } }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(harness.pool.slot(for: tab)?.subframes.isEmpty == false)
+        #expect(harness.pool.accessWatch.isEmpty)
+
+        harness.pool.systemAccess.record(.location, .denied)
+        #expect(harness.pool.accessWatch == [.location])
+        try await Task.sleep(for: .milliseconds(200))
+        _ = try await harness.evaluate("frames[0].navigator.geolocation.getCurrentPosition(() => {}, () => {}); 0", in: tab)
+        try await waitUntil("the frame's request reached the shell") {
+            harness.host.deniedRequests.contains { $0.features == [.location] }
+        }
+
+        // A new document starts with no frames of the old one.
+        try await harness.load("/a", in: tab)
+        #expect(harness.pool.slot(for: tab)?.subframes.isEmpty == true)
+    }
+
+    /// Each pane's auxiliary slot holds one web view of the pool's until it is released; a new
+    /// view in a slot replaces the one it held, and the panes never share one.
+    @Test func auxiliarySlotsHoldAndReleaseTheirWebView() async throws {
+        let harness = try await Harness()
+        defer { harness.cleanUp() }
+        let pool = harness.pool
+        let page = WebViewPool.AuxiliarySlot()
+        let sidePane = WebViewPool.AuxiliarySlot()
+        var configured = 0
+        let first = pool.auxiliaryWebView(in: page) { _ in configured += 1 }
+        #expect(pool.auxiliaryWebViewCount == 1)
+        do {
+            let replacement = pool.auxiliaryWebView(in: page) { _ in configured += 1 }
+            #expect(replacement !== first)
+            #expect(pool.auxiliaryWebViewCount == 1, "a slot holds one view")
+            let side = pool.auxiliaryWebView(in: sidePane, isPrivate: true) { _ in configured += 1 }
+            #expect(side !== replacement)
+            #expect(pool.auxiliaryWebViewCount == 2)
+            pool.releaseAuxiliaryWebView(in: page)
+            #expect(pool.auxiliaryWebViewCount == 1)
+        }
+        pool.releaseAuxiliaryWebView(in: page)
+        pool.releaseAuxiliaryWebView(in: sidePane)
+        #expect(pool.auxiliaryWebViewCount == 0)
+        #expect(configured == 3)
+        #expect(pool.existingWebView(for: pool.makeTab()) == nil, "an auxiliary view is never a tab's")
+    }
+
+    @Test func fragmentOnlyChangeIsNotAnotherPage() {
+        let a = URL(string: "https://example.com/p?q=1")!
+        #expect(WebViewPool.Slot.differOnlyInFragment(a, URL(string: "https://example.com/p?q=1#top")!))
+        #expect(!WebViewPool.Slot.differOnlyInFragment(a, URL(string: "https://example.com/p?q=2")!))
+        #expect(!WebViewPool.Slot.differOnlyInFragment(a, URL(string: "https://example.com/other")!))
     }
 }
 #endif

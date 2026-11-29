@@ -181,6 +181,8 @@ public final class WebViewPool {
     private var privateSessionGeneration = 0
     /// False while the app is in the background or inactive. Tests never leave the active state.
     private(set) var isAppActive = true
+    /// Presses a page dispatched itself count (tests only, `UserScripts.trustCheck`).
+    let allowsSyntheticPresses: Bool
 
     /// - Parameters:
     ///   - dataStore: one store for every tab, so cookies and logins are shared. A private-tabs
@@ -203,6 +205,9 @@ public final class WebViewPool {
     ///     `dataStore`): its own, so profiles never share cookies or logins.
     ///   - iconDatabases: each profile's database, where its site icons are stored; nil keeps
     ///     icons in memory only.
+    ///   - allowsSyntheticPresses: whether presses a page dispatched itself count for the link
+    ///     menu (`UserScripts.trustCheck`). Nil reads the launch argument (off outside UI tests);
+    ///     the package tests pass true to press with `dispatchEvent`.
     public init(
         dataStore: @autoclosure @escaping () -> WKWebsiteDataStore = AppWebsiteData.store,
         profileStore: @escaping (ProfileID) -> WKWebsiteDataStore = { AppWebsiteData.store(forProfile: $0) },
@@ -217,8 +222,10 @@ public final class WebViewPool {
         passkeysEnabled: Bool = FixedChoices.passkeysEnabled,
         darkPages: any PageAppearanceStore = InMemoryPageAppearanceStore(),
         translator: (any PageTranslator)? = nil,
-        iconDatabases: FaviconService.Databases? = nil
+        iconDatabases: FaviconService.Databases? = nil,
+        allowsSyntheticPresses: Bool? = nil
     ) {
+        self.allowsSyntheticPresses = allowsSyntheticPresses ?? UserScripts.allowsSyntheticPresses
         favicons = FaviconService(databases: iconDatabases)
         self.translator = translator
         self.passkeysEnabled = passkeysEnabled
@@ -277,6 +284,11 @@ public final class WebViewPool {
         configuration.mediaTypesRequiringUserActionForPlayback = .audio
         // Pinch zoom works on every page, as in Safari.
         configuration.ignoresViewportScaleLimits = true
+        // Screen Time's website limits: since iOS 26 every WKWebView runs Screen Time's webpage
+        // controller itself (usage, and a parent's limit covers the page with the system's
+        // blocking view, as in Safari). A second `STWebpageController` of Plain's per web view
+        // would count each visit twice and stack two covers. The default, stated: the cover stays.
+        configuration.showsSystemScreenTimeBlockingView = true
 
         let preferences = configuration.preferences
         // As in Safari: element fullscreen (the Fullscreen API) only off the iPhone. On an iPhone,
@@ -316,8 +328,7 @@ public final class WebViewPool {
     /// sites where it is off.
     private func installScripts(in controller: WKUserContentController, isPrivate: Bool) {
         controller.addUserScript(UserScripts.preconnect)
-        controller.addUserScript(UserScripts.pressedElement)
-        controller.addUserScript(UserScripts.subframePress)
+        UserScripts.pressScripts(allowsSynthetic: allowsSyntheticPresses).forEach(controller.addUserScript)
         // Its message handler is added by the tab's `Slot`, which receives the reports, like dark pages'.
         controller.addUserScript(UserScripts.media)
         if let signInScripts {
@@ -531,12 +542,44 @@ public final class WebViewPool {
         return (makeWebView(configuration: configuration, controller: controller), controller)
     }
 
-    /// A web view that is not a tab, for a page the app makes itself (the reader view). It shares
-    /// the tabs' data store and identity, gets no content rules, page scripts or tab handler, and
-    /// `configure` runs on its configuration first (custom schemes, JavaScript off). The caller
-    /// shows it while its page is up and releases it after; it never becomes a tab.
-    public func makeAuxiliaryWebView(
-        isPrivate: Bool = false, profile: ProfileID = Profile.defaultID, configure: (WKWebViewConfiguration) -> Void
+    /// Where a pane keeps the web view of a page the app makes itself (the reader view): one per
+    /// pane, so the main page and the side pane each have their own. The pool owns the view
+    /// (`auxiliaryWebView(in:…)`) until the pane releases it (`releaseAuxiliaryWebView(in:)`).
+    nonisolated public struct AuxiliarySlot: Hashable, Sendable {
+        let id = UUID()
+        public init() {}
+    }
+
+    /// The web views auxiliary slots hold now.
+    private var auxiliaryViews: [AuxiliarySlot: WKWebView] = [:]
+
+    /// How many auxiliary web views the pool holds (tests).
+    var auxiliaryWebViewCount: Int { auxiliaryViews.count }
+
+    /// A new web view in `slot`, for a page the app makes itself (the reader view). It shares the
+    /// tabs' data store and identity, gets no content rules, page scripts or tab handler, and
+    /// `configure` runs on its configuration first (custom schemes, JavaScript off). A view the
+    /// slot still held is released first. It never becomes a tab; the pane shows it while its
+    /// page is up and releases the slot after.
+    public func auxiliaryWebView(
+        in slot: AuxiliarySlot, isPrivate: Bool = false, profile: ProfileID = Profile.defaultID,
+        configure: (WKWebViewConfiguration) -> Void
+    ) -> WKWebView {
+        releaseAuxiliaryWebView(in: slot)
+        let webView = makeAuxiliaryWebView(isPrivate: isPrivate, profile: profile, configure: configure)
+        auxiliaryViews[slot] = webView
+        return webView
+    }
+
+    /// The pool lets go of `slot`'s web view and stops its load. Taking it off screen is the
+    /// pane's (it may fade out first). Nothing when the slot is empty.
+    public func releaseAuxiliaryWebView(in slot: AuxiliarySlot) {
+        guard let webView = auxiliaryViews.removeValue(forKey: slot) else { return }
+        webView.stopLoading()
+    }
+
+    private func makeAuxiliaryWebView(
+        isPrivate: Bool, profile: ProfileID, configure: (WKWebViewConfiguration) -> Void
     ) -> WKWebView {
         let configuration = baseConfiguration.copy() as! WKWebViewConfiguration
         useStore(of: isPrivate, profile: profile, in: configuration)
@@ -615,7 +658,7 @@ public final class WebViewPool {
     /// newer tabs push it down.
     public func detach(_ tab: Tab) {
         guard let slot = slots[tab.id], slot.container != nil else { return }
-        thumbnails.capture(slot.webView, for: tab)
+        captureThumbnail(of: slot, for: tab)
         WebViewPool.contentModeLogger.notice("web view detach")
         cancelSwitch(slot)
         slot.webView.removeFromSuperview()
@@ -696,7 +739,9 @@ public final class WebViewPool {
         of tab: Tab, width: CGFloat, timeout: Duration = EngineChoices.webKitReplyTimeout,
         completion: @escaping (UIImage?) -> Void
     ) {
-        guard let slot = slots[tab.id], slot.container != nil, slot.webView.url != nil, width > 0 else {
+        // Not a page Screen Time covers: the snapshot would draw it without the cover.
+        guard let slot = slots[tab.id], slot.container != nil, slot.webView.url != nil, width > 0,
+              !slot.webView.isBlockedByScreenTime else {
             return completion(nil)
         }
         let webView = slot.webView
@@ -718,7 +763,24 @@ public final class WebViewPool {
     /// Stores a thumbnail of an attached tab now, for example before the gallery opens over it.
     public func captureThumbnail(of tab: Tab) {
         guard let slot = slots[tab.id], slot.container != nil else { return }
-        thumbnails.capture(slot.webView, for: tab)
+        captureThumbnail(of: slot, for: tab)
+    }
+
+    /// A snapshot draws the page under Screen Time's cover, so a page a parent's limit blocks
+    /// gets no thumbnail, and loses the one it had: the gallery shows no card image for it.
+    private func captureThumbnail(of slot: Slot, for tab: Tab) {
+        if slot.webView.isBlockedByScreenTime {
+            thumbnails.remove(tab.id)
+        } else {
+            thumbnails.capture(slot.webView, for: tab)
+        }
+    }
+
+    /// A parent's Screen Time limit covers the tab's page now (WebKit's blocking view). Features
+    /// that read or show the page's content outside the web view (Reader, summaries, Find, the
+    /// side pane) offer nothing for it.
+    public func isBlockedByScreenTime(_ tab: Tab) -> Bool {
+        slots[tab.id]?.webView.isBlockedByScreenTime ?? false
     }
 
     /// The tab's last thumbnail, decoded off the main thread and prepared for display.
@@ -1363,8 +1425,13 @@ public final class WebViewPool {
                 slot.setWatchesAccess(!watched.isEmpty)
                 // A user script runs from the next document on: the pages already open are
                 // watched from now (the script leaves what it already wrapped alone).
-                if !watched.isEmpty { slot.webView.evaluateJavaScript(AccessRequestWatch.source, in: nil, in: .page) { _ in } }
-                // (Frames already loaded inside those pages are watched from their next load.)
+                // Their iframes too, each in its own document (a frame gone since fails quietly).
+                if !watched.isEmpty {
+                    slot.webView.evaluateJavaScript(AccessRequestWatch.source, in: nil, in: .page) { _ in }
+                    for frame in slot.subframes {
+                        slot.webView.evaluateJavaScript(AccessRequestWatch.source, in: frame, in: .page) { _ in }
+                    }
+                }
             }
         }
         host?.pool(self, systemAccessDidChange: changed)
@@ -1620,9 +1687,40 @@ extension WebViewPool {
             }
         }
 
+        /// The iframes of the current document, as their navigations went by (WebKit has no public
+        /// list of a page's frames), so a script can run in the frames already loaded
+        /// (`systemAccessDidChange`). Emptied when a new main-frame document commits; the most
+        /// recent `subframeLimit` only. A frame that navigated again may be here twice, which
+        /// costs one extra idempotent run.
+        private(set) var subframes: [WKFrameInfo] = []
+
+        /// The most frames kept per document: past it, the oldest go first (an ad-heavy page
+        /// makes and drops dozens of frames).
+        // TODO(B1): move to `FixedChoices` with this reason.
+        static let subframeLimit = 32
+
+        func noteSubframe(_ frame: WKFrameInfo) {
+            subframes.append(frame)
+            if subframes.count > Self.subframeLimit { subframes.removeFirst(subframes.count - Self.subframeLimit) }
+        }
+
+        func forgetSubframes() {
+            subframes.removeAll()
+        }
+
         /// When a finger last went down inside an iframe, in milliseconds since 1970 (the page's
         /// `Date.now()`). A main-frame press older than this is not the one a menu is for.
         var lastSubframePress: Double = 0
+        /// The image under that press, if it was on one: its address and enclosing link, as the
+        /// iframe reported them (`UserScripts.subframePressSource`).
+        var lastSubframeImage: (source: String, link: String?)?
+
+        func receiveSubframePress(at time: Double, imageSource: String?, link: String?) {
+            lastSubframePress = time
+            lastSubframeImage = imageSource.flatMap {
+                $0.utf16.count <= UserScripts.subframeImageSourceLimit ? ($0, link) : nil
+            }
+        }
 
         /// Bumped whenever media state is reset (new document, crash, teardown), so a WebKit
         /// playback answer requested before it is dropped instead of overwriting the reset.
@@ -1683,10 +1781,15 @@ extension WebViewPool {
                 webView.observe(\.url, options: .new) { [weak self] webView, _ in
                     MainActor.assumeIsolated {
                         guard let self, let tab = self.tab, let url = webView.url else { return }
-                        let sameDocument = tab.url != nil && tab.url != url && !webView.isLoading
+                        let previous = tab.url
+                        let sameDocument = previous != nil && previous != url && !webView.isLoading
                         tab.set(\.url, url)
                         if sameDocument { tab.pool?.darkPagesAddressChanged(in: self) }
                         self.handler.updateSecurity(of: webView)
+                        // `pushState` never ends a load: its new back-forward item is a visit
+                        // here (`replaceState` keeps the item, so it adds none). A jump to an
+                        // anchor on the same page is not a new page.
+                        if sameDocument, let previous, !Self.differOnlyInFragment(previous, url) { self.reportVisit() }
                     }
                 },
                 webView.observe(\.title, options: .new) { [weak self] webView, _ in
@@ -1741,6 +1844,15 @@ extension WebViewPool {
             else { return }
             visitedItem = item
             tab.onVisit?(url, webView.title)
+        }
+
+        /// The same address up to the `#`: an anchor on the page, not another page.
+        nonisolated static func differOnlyInFragment(_ a: URL, _ b: URL) -> Bool {
+            var left = URLComponents(url: a, resolvingAgainstBaseURL: false)
+            var right = URLComponents(url: b, resolvingAgainstBaseURL: false)
+            left?.fragment = nil
+            right?.fragment = nil
+            return left != nil && left == right
         }
 
         func markCurrentItemVisited() {
@@ -1819,7 +1931,9 @@ extension WebViewPool {
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             if message.name == UserScripts.subframePressHandlerName {
-                if let time = message.body as? Double { slot?.lastSubframePress = time }
+                if let press = message.body as? [String: Any], let time = press["at"] as? Double {
+                    slot?.receiveSubframePress(at: time, imageSource: press["src"] as? String, link: press["href"] as? String)
+                }
                 if message.body as? String == "typed" { slot?.contentMode.subframeTyped = true }
                 return
             }

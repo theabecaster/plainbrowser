@@ -10,10 +10,14 @@ import WebKit
 /// page in the same container, so Back or Hide Reader returns to the page exactly as it was.
 ///
 /// Only reader pages load in it. A tapped link closes the reader and opens in the tab
-/// (`onOpenLink`); anything else is cancelled. The web view is released when the reader closes.
+/// (`onOpenLink`); anything else is cancelled. Each presenter (one per pane) has its own slot in
+/// the pool, which owns the web view; the slot is released when the reader closes.
 final class ReaderPresenter: NSObject, WKNavigationDelegate {
     private(set) var webView: WKWebView?
     private var handler: ReaderSchemeHandler?
+    /// This pane's place for the reader web view in the pool.
+    private let slot = WebViewPool.AuxiliarySlot()
+    private weak var pool: WebViewPool?
     /// A link in the article was tapped: open it in the tab.
     var onOpenLink: (URL) -> Void = { _ in }
     /// The reader page is on screen.
@@ -22,6 +26,10 @@ final class ReaderPresenter: NSObject, WKNavigationDelegate {
 
     var isShowing: Bool { webView != nil }
 
+    isolated deinit {
+        pool?.releaseAuxiliaryWebView(in: slot)
+    }
+
     /// Makes the reader web view (once per opening) and puts it, still clear, over the page.
     func prepare(
         pool: WebViewPool, isPrivate: Bool, profile: ProfileID, in container: UIView, scrollDelegate: any UIScrollViewDelegate
@@ -29,9 +37,10 @@ final class ReaderPresenter: NSObject, WKNavigationDelegate {
         guard webView == nil else { return }
         var schemeHandler: ReaderSchemeHandler?
         // The article (and its images) loads with the tab's own store: private, or its profile's.
-        let webView = pool.makeAuxiliaryWebView(isPrivate: isPrivate, profile: profile) { configuration in
+        let webView = pool.auxiliaryWebView(in: slot, isPrivate: isPrivate, profile: profile) { configuration in
             schemeHandler = ReaderSchemeHandler.install(in: configuration)
         }
+        self.pool = pool
         handler = schemeHandler
         webView.navigationDelegate = self
         webView.isFindInteractionEnabled = true
@@ -63,10 +72,10 @@ final class ReaderPresenter: NSObject, WKNavigationDelegate {
         handler = nil
         webView.navigationDelegate = nil
         webView.scrollView.delegate = nil
-        let remove = {
-            webView.stopLoading()
-            webView.removeFromSuperview()
-        }
+        // The pool lets go of it now (and stops its load); it leaves the screen after the fade.
+        pool?.releaseAuxiliaryWebView(in: slot)
+        pool = nil
+        let remove = { webView.removeFromSuperview() }
         guard animated, webView.alpha > 0 else { return remove() }
         Motion.animate(Motion.urlFocus, changes: { webView.alpha = 0 }, completion: remove)
     }

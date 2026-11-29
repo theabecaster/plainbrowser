@@ -42,7 +42,9 @@ public enum PageFind {
     public static func find(
         _ query: String, in webView: WKWebView, limit: Int = FixedChoices.findResultLimit
     ) async -> PageFindResult {
-        await withCheckedContinuation { continuation in
+        // A page Screen Time covers lists none of its text.
+        if webView.isBlockedByScreenTime { return .none }
+        return await withCheckedContinuation { continuation in
             webView.callAsyncJavaScript(
                 findSource, arguments: [
                     "query": query, "limit": limit, "context": FixedChoices.findResultContext,
@@ -124,6 +126,16 @@ public enum PageFind {
           return value;
         };
         const clip = (value) => value.replace(/\\s+/g, ' ');
+        // A block's own number or bullet ("3 Papermaking", "2.1. Pulp", "• Rags") is not words
+        // around the match: dropped when the context reaches back to the start of the block. A
+        // bare number goes only in a heading or list item; in a paragraph it is a word ("2024 was").
+        const marker = /^\\s*(?:\\d+(?:\\.\\d+)*[.)]|[\\u2022\\u00b7\\u25aa\\u25e6\\u2023])\\s+/u;
+        const bareNumber = /^\\s*\\d+(?:\\.\\d+)*\\s+/u;
+        const numbered = new Set(['H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'DT']);
+        const lead = (value, block) => {
+          const trimmed = value.replace(marker, '');
+          return trimmed === value && numbered.has(block.tagName) ? value.replace(bareNumber, '') : trimmed;
+        };
         const matches = [];
         let more = false;
         // One block's text nodes, joined: matches may cross inline tags, never blocks.
@@ -151,7 +163,7 @@ public enum PageFind {
             range.setEnd(endNode, endOffset);
             state.ranges.push(range);
             matches.push({
-              before: clip(text.slice(Math.max(0, at - context), at)).trimStart(),
+              before: (at <= context ? lead(clip(text.slice(0, at)), group.block) : clip(text.slice(at - context, at))).trimStart(),
               match: text.slice(at, at + length),
               after: clip(text.slice(at + length, at + length + context * 2)).trimEnd(),
             });

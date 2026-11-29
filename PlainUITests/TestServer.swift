@@ -19,9 +19,13 @@ import Network
 ///   that matches any site) was blocked.
 /// - `/article`: a readerable article (Reader), with a link to `/b`.
 /// - `/location`: asks for the location (a permission prompt).
-/// - `/motion`: a button that asks for motion sensors (a permission prompt after a tap).
+/// - `/framed-location`: an iframe (`/location-frame`) whose Find Me button asks for the location.
+/// - `/motion`:a button that asks for motion sensors (a permission prompt after a tap).
 /// - `/camera`: asks for the camera and microphone as it loads (a video call's first page).
 /// - `/photo`: a picture (`/sunset.svg`) to long-press for Save Image.
+/// - `/framed-photo`: the same linked picture inside an iframe (`/photo-frame`).
+/// - `/photo-decoy`: a linked picture whose page dispatches a press of its own after each real
+///   one, to hide the image items if dispatched presses counted.
 /// - `/login`: a sign-in form with the `autocomplete` hints AutoFill reads.
 /// - `/passkey`: "Sign In with a Passkey", which asks for a passkey; the heading says how it ended.
 /// - `/french`: a page in French (`lang="fr"`) whose sentences the app's test translator knows.
@@ -499,6 +503,29 @@ final class TestServer: @unchecked Sendable {
                 <h1>Photo</h1>
                 <a href="/a"><img src="/sunset.svg" alt="Sunset" style="width:100%;height:260px;border-radius:8px"></a>
                 """))
+        case "/framed-photo":
+            return ("200 OK", html("Plain Framed Photo", """
+                <h1>Framed Photo</h1>
+                <iframe src="/photo-frame" title="Photo frame" style="width:100%;height:300px;border:0"></iframe>
+                """))
+        case "/photo-frame":
+            return ("200 OK", html("Plain Photo Frame", """
+                <a href="/a"><img src="/sunset.svg" alt="Framed sunset" style="width:100%;height:260px"></a>
+                """))
+        case "/photo-decoy":
+            // After each real press, the page dispatches a press of its own on the heading, which
+            // would move the pressed element off the image if dispatched presses counted.
+            return ("200 OK", html("Plain Photo Decoy", """
+                <h1 id="title">Photo Decoy</h1>
+                <a href="/a"><img src="/sunset.svg" alt="Decoy sunset" style="width:100%;height:260px;border-radius:8px"></a>
+                <script>
+                addEventListener('pointerdown', (event) => {
+                  if (!event.isTrusted) return;
+                  setTimeout(() => document.getElementById('title')
+                    .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), 50);
+                }, true);
+                </script>
+                """))
         case "/sunset.svg":
             return ("200 OK", """
                 <svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><rect width="300" height="200" fill="#ff9a3c"/>\
@@ -512,6 +539,20 @@ final class TestServer: @unchecked Sendable {
                   () => { document.getElementById('state').textContent = 'Location allowed'; },
                   () => { document.getElementById('state').textContent = 'Location denied'; });
                 </script>
+                """))
+        case "/framed-location":
+            return ("200 OK", html("Plain Framed Location", """
+                <h1>Framed Location</h1>
+                <iframe src="/location-frame" title="Location frame" style="width:100%;height:200px;border:0"></iframe>
+                """))
+        case "/location-frame":
+            return ("200 OK", html("Plain Location Frame", """
+                <p id="state">Frame ready</p>
+                <p><button style="font-size:22px;padding:12px 20px" onclick="
+                  navigator.geolocation.getCurrentPosition(
+                    () => { document.getElementById('state').textContent = 'Frame allowed'; },
+                    () => { document.getElementById('state').textContent = 'Frame denied'; });
+                ">Find Me</button></p>
                 """))
         case "/login":
             return ("200 OK", html("Plain Login", """

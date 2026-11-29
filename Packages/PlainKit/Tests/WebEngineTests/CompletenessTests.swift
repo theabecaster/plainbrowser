@@ -88,6 +88,72 @@ struct CompletenessTests {
         #expect(await harness.pool.linkMenu(for: nil, in: tab) == nil)
     }
 
+    @Test func imageInAnIframeAddsImageItems() async throws {
+        let harness = try await Harness(route: M4Pages.route)
+        defer { harness.cleanUp() }
+        let tab = try await harness.loadedTab("/framed-linked")
+        try await waitUntil("frame loaded") { harness.server.requests.contains { $0.path == "/linked" } }
+        try await Task.sleep(for: .milliseconds(200))
+        let slot = try #require(harness.pool.slot(for: tab))
+
+        // The linked image inside the iframe: its link's menu gets the image items.
+        _ = try await harness.evaluate(M4Pages.pressInFrame("#pic"), in: tab)
+        try await waitUntil("iframe press reported") { slot.lastSubframeImage != nil }
+        let linked = try #require(await harness.pool.linkMenu(for: harness.server.url("/b"), in: tab))
+        #expect(linked.element.imageURL == harness.server.url("/image.png"))
+        #expect(linked.sections.last == M4Pages.imageItems)
+        // Another link's menu is not for that image.
+        #expect(try #require(await harness.pool.linkMenu(for: harness.server.url("/a"), in: tab)).element.imageURL == nil)
+
+        // The unlinked image in the frame: image items alone.
+        try await Task.sleep(for: .milliseconds(150))
+        let before = slot.lastSubframePress
+        _ = try await harness.evaluate(M4Pages.pressInFrame("#lone"), in: tab)
+        try await waitUntil("second iframe press") { slot.lastSubframePress > before }
+        #expect(try #require(await harness.pool.linkMenu(for: nil, in: tab)).sections == [M4Pages.imageItems])
+
+        // A press on the main document after it is the menu's: the frame's image no longer counts.
+        try await Task.sleep(for: .milliseconds(5))
+        _ = try await harness.evaluate(M4Pages.press("#plain"), in: tab)
+        #expect(await harness.pool.linkMenu(for: nil, in: tab) == nil)
+    }
+
+    @Test func pressesAPageDispatchesDoNotCount() async throws {
+        let harness = try await Harness(syntheticPresses: false, route: M4Pages.route)
+        defer { harness.cleanUp() }
+        let tab = try await harness.loadedTab("/framed-linked")
+        try await waitUntil("frame loaded") { harness.server.requests.contains { $0.path == "/linked" } }
+        try await Task.sleep(for: .milliseconds(200))
+        let webView = try #require(harness.pool.existingWebView(for: tab))
+        // A real press on the main document's image, as the engine's listener records one.
+        _ = try await webView.callAsyncJavaScript("""
+            globalThis.__plainPressed = document.querySelector('#pic');
+            globalThis.__plainPressedAt = Date.now();
+            """, arguments: [:], in: nil, contentWorld: UserScripts.world)
+        // The page then fakes presses elsewhere, here and in its iframe, to hide the image items.
+        _ = try await harness.evaluate(M4Pages.press("#plain"), in: tab)
+        _ = try await harness.evaluate(M4Pages.pressInFrame("#pic"), in: tab)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(harness.pool.slot(for: tab)?.lastSubframePress == 0, "a dispatched press in a frame is not reported")
+        let menu = try #require(await harness.pool.linkMenu(for: harness.server.url("/b"), in: tab))
+        #expect(menu.element.imageURL == harness.server.url("/image.png"))
+    }
+
+    @Test func pressScriptsCheckThatThePressIsReal() {
+        for source in [UserScripts.pressedElementSource(allowsSynthetic: false), UserScripts.subframePressSource(allowsSynthetic: false)] {
+            #expect(source.contains("if (!event.isTrusted) return;"))
+        }
+        for source in [UserScripts.pressedElementSource(allowsSynthetic: true), UserScripts.subframePressSource(allowsSynthetic: true)] {
+            #expect(!source.contains("isTrusted"))
+        }
+        #expect(UserScripts.pressScripts(allowsSynthetic: false).allSatisfy { $0.source.contains("event.isTrusted") })
+        // Outside a UI test that asks for it, presses must be real.
+        #expect(!UserScripts.allowsSyntheticPresses)
+        #expect(WebViewPool.isRecentPress(1_000, now: 2_500))
+        #expect(!WebViewPool.isRecentPress(1_000, now: 3_500))
+        #expect(!WebViewPool.isRecentPress(0, now: 1_000))
+    }
+
     @Test func playersOutsideTheDocumentCountAfterARefresh() async throws {
         let harness = try await Harness(route: M4Pages.route)
         defer { harness.cleanUp() }
@@ -346,6 +412,11 @@ enum M4Pages {
                 <a id=other href='/a'>A</a>
                 <img id=lone src='/image.png' width=40 height=40>
                 """))
+        case "/framed-linked":
+            return .html(Pages.page(title: "Framed Linked", body: """
+                <p id=plain>Main text</p>
+                <iframe src='/linked' width=300 height=200></iframe>
+                """))
         case "/framed":
             return .html(Pages.page(title: "Framed", body: """
                 <img id=lone src='/image.png' width=40 height=40>
@@ -374,6 +445,14 @@ enum M4Pages {
     /// A finger landing on `selector`, as far as the page can tell.
     static func press(_ selector: String) -> String {
         "document.querySelector('\(selector)').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); 0"
+    }
+
+    /// The same, on an element of the page's first (same-origin) iframe.
+    static func pressInFrame(_ selector: String) -> String {
+        """
+        document.querySelector('iframe').contentDocument.querySelector('\(selector)')
+          .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); 0
+        """
     }
 
     static let png: Data = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).pngData { context in

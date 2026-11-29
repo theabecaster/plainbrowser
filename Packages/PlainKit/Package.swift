@@ -84,6 +84,10 @@ let package = Package(
             swiftSettings: mainActorByDefault
         ),
 
+        // Site chat (docs/research/site-chat.md): the read client, the live connection and a
+        // scripted stand-in. Engine layer, Foundation only, so its tests run on macOS.
+        .target(name: "Chat", dependencies: ["BrowserCore", "PerfSignposts"]),
+
         // The system's copies of the favorites (Spotlight, the App Group file, widget timelines)
         // and the activities the system hands back. Engine layer: it reads Storage, never the UI.
         .target(name: "SystemSync", dependencies: ["Storage", "PlainShared", "BrowserCore"]),
@@ -124,6 +128,9 @@ let package = Package(
         .target(name: "WidgetUI", dependencies: ["PlainShared", "DesignSystem"]),
 
         .testTarget(name: "BrowserCoreTests", dependencies: ["BrowserCore"]),
+        // The chat client's decoding, errors, cache and live connection, with a fake network,
+        // socket and clock (macOS).
+        .testTarget(name: "ChatTests", dependencies: ["Chat", "BrowserCore"]),
         // Links, the shared favorites file, the Spotlight sync with a fake index (macOS), and the
         // widget's timeline and rendered faces (iOS simulator, xcodebuild).
         .testTarget(name: "SystemIntegrationTests", dependencies: ["PlainShared", "SystemSync", "Storage", "WidgetUI"]),

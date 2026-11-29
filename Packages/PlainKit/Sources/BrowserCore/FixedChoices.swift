@@ -1221,4 +1221,36 @@ public enum FixedChoices {
     /// A change of focus eases the veil from one pane to the other over this long (s). Short: it
     /// answers the tap, and the page tapped is already the one being read.
     public static let paneFocusFade = 0.15
+
+    // MARK: Chat network (docs/research/site-chat.md, docs/research/site-chat-api.md)
+
+    /// The chat server's API base (contract: `https://<CHAT_HOST>/v1`). The host is not chosen
+    /// yet, so this is a name under `.invalid`, which by RFC 2606 never resolves: a build made
+    /// before the host is set fails closed, with no request leaving the phone.
+    public static let chatBaseURL = URL(string: "https://chat.invalid/v1")!
+    /// A chat read (the site's room, a page of messages, the live connection's handshake) gives up
+    /// after this long and the sheet says so, with Try Again. Long enough for a cold connection on
+    /// a slow cellular link plus the server waking a sleeping room; URLSession's own 60 s is far
+    /// longer than anyone waits looking at an empty sheet.
+    public static let chatRequestTimeout = Duration.seconds(10)
+    /// A site's room is fresh for this long, so reopening the sheet shows it at once with no
+    /// request. The server's own `Cache-Control: max-age=60` (contract), so the app never shows
+    /// a room older than any cache in front of the server would.
+    public static let chatRoomFreshness = Duration.seconds(60)
+    /// Rooms kept in memory: the sites of the last few chats opened. A room is a few kilobytes,
+    /// and the cache empties on a memory warning.
+    public static let chatRoomCacheSize = 16
+    /// Messages per page of a thread: the server's default and maximum (contract), a sheet or
+    /// two of reading before "older" is needed.
+    public static let chatPageSize = 50
+    /// An open thread's live connection sends a protocol ping this often (contract), which keeps
+    /// mobile networks and proxies from dropping an idle socket and finds a dead one.
+    public static let chatPingInterval = Duration.seconds(30)
+    /// After a dropped live connection the app waits these steps before each try, then the last
+    /// one for every try after (contract: 1, 2, 5, 15, then every 30 s). Quick for a blip, gentle
+    /// on the server and the battery when the network is gone for a while.
+    public static let chatReconnectBackoff: [Duration] = [.seconds(1), .seconds(2), .seconds(5), .seconds(15), .seconds(30)]
+    /// Private tabs never reach the chat server: no row, no request, no cache (plan, section 5).
+    /// The client refuses them as well, in case a caller forgets.
+    public static let chatInPrivateTabs = false
 }

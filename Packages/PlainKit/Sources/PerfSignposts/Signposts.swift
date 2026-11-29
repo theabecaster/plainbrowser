@@ -249,6 +249,18 @@ public enum Signposts {
     /// Event: a source opened from a summary (message: "new tab" or "background").
     public static let summaryOpenSource: StaticString = "summary.openSource"
 
+    // MARK: Site chat (the Chat target emits these)
+
+    /// Interval: a site's room asked for, until it is decoded (message: "network", "cached", or
+    /// the error). Never names the site.
+    public static let chatLoad: StaticString = "chat.load"
+    /// Interval: a page of a thread's messages asked for, until it is decoded (message: "network"
+    /// or the error).
+    public static let chatThread: StaticString = "chat.thread"
+    /// Event: an open thread's live connection "connected", is waiting to "reconnect" (message:
+    /// the try and the wait), or "closed" (message: why).
+    public static let chatLive: StaticString = "chat.live"
+
     // MARK: Content blocking
 
     /// Interval: loading the allow-list and every bundled rule list (lookups, compiles on a miss).

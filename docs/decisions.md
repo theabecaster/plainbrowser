@@ -4360,6 +4360,30 @@ corner.
   the card's edge disappeared (captures, Duo inner and iPad). Clear content on the system's glass:
   changes the sheet from paper to glass, which the owner didn't ask for. No arrow: UIKit centers an
   arrowless popover on its source, covering the button, and nothing else in Plain floats unanchored.
+## The lifted tab (2026-11-29)
+
+Owner (Duo inner and iPad): a tab dragged in the strip "has some weird black backgrounds as I
+drag"; later, "give the dragged tab a look like it's being pinched ... elegant and make sense to
+the user". Reproduced on both: UIKit lifted the whole cell, the 44 pt touch target, as an opaque
+square rectangle (black in dark mode) with the 30 pt plate inside it; the long-press menu lifted
+the same rectangle, white below the plate in the sidebar.
+
+- **Chosen:** `TabDragPreview`, the collection views' own preview hooks
+  (`dragPreviewParametersForItemAt`, `dropPreviewParametersForItemAt`, and the context menu's
+  highlight and dismissal previews) in one file beside the strip and the sidebar. The visible
+  path is the plate (`Radius.large`, the plates' corner; the strip's 30 pt band, the sidebar's
+  mark at the width the sidebar shows), so the system's lift and its shadow follow the tab's
+  shape. The fill is the list's ground, resolved for the cell's traits: Paper or Deep Lagoon, Night
+  in the private strip, the private column's own ground in the sidebar. A tab not on screen is a
+  veil on glass at rest; lifted on a solid fill it reads as an object held above the page, not a
+  see-through plate. The held feel comes from the system: the lift's scale and shadow, the gap
+  the list opens where the tab will land (`insertAtDestinationIndexPath`), a tick per place and
+  the drop haptic, and a settle into the same shape.
+- **Rejected:** a tilt or squeeze toward the finger. The lifted view belongs to UIKit inside a
+  collection view; a hand-made transform would fight its lift and drop animations (a jump at
+  hand-over) and need its own Reduce Motion path. A clear fill: the inactive plate's veil then
+  showed the page through it mid-drag. A custom `previewProvider` image: a second picture of the
+  tab to keep in step with the cell, for no gain over the cell itself.
 
 ## Wide top bar: bare glyphs, Back and Forward always there (2026-11-29)
 

@@ -4372,3 +4372,19 @@ Site chat (`docs/research/site-chat.md`) needs a server. Phase 1 builds its read
 - **Perf cost:** none on the device. The app contacts the server only when chat opens. On the
   server, `GET /v1/s/{site}` and `GET /v1/t/{id}` are one D1 round trip each (a batch), counts come
   from counters on the thread row, and the site answer is cached for 60 s.
+
+## Chat server: site cache and presence (2026-11-29)
+
+- **Site cache: the Cache API, not Workers Caching.** Both honour `Cache-Control`, but Workers
+  Caching answers before the Worker runs, so a hit cannot shorten its `max-age` by the copy's
+  age, and it cannot be exercised in the local tests. With the Cache API the Worker serves a hit
+  with what is left of the 60 s, so the server's and the app's caches together never hide a new
+  thread or a block for longer than the contract's minute, and a test proves a repeat skips D1.
+  Cost: the cache is per data center, and it does nothing on `workers.dev`, so it needs the
+  custom domain.
+- **Presence: one alarm-driven pass per room, at most once a second.** Sending `here` to every
+  socket on every connect costs O(N^2) frames in a burst of N. A timer would keep the room awake
+  and billed; an alarm does not. Each pass is one alarm invocation (billed as a request) plus a
+  few milliseconds, and each `setAlarm` is one row written; an idle room schedules nothing. The
+  new socket still hears its own count at once; the others hear changes up to a second later,
+  and only when their count changed.

@@ -1,7 +1,7 @@
 // One Durable Object per site: the live sockets of that site's threads (site-chat.md, section 7).
 //
 // The server replays nothing on a socket (the app subscribes, then fetches), so admission is:
-// refuse if closed or too busy, check the thread in D1 (within a deadline), check again,
+// refuse if closed, full or too busy, check the thread in D1 (within a deadline), check again,
 // accept, send here. Nothing awaits between the second check and the accept.
 //
 // The room is the authority for "closed". It keeps removed threads and its site's block in its
@@ -48,15 +48,14 @@ export class SiteRoom extends DurableObject<Env> {
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + PRESENCE_DELAY_MS);
   };
 
-  /** Admission reads in flight. Only requests in flight hold it, and a room with a request in
-   *  flight does not hibernate, so it is 0 whenever the room is (re)built. */
+  /** Admission D1 reads not yet settled. A permit is held until its read settles, even after
+   *  the admission gave up at its deadline, so slow reads cannot pile up past the budget. */
   private reading = 0;
   private presenceScheduled = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS removed (thread TEXT PRIMARY KEY, version INTEGER NOT NULL, removed INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS block (id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL, blocked INTEGER NOT NULL);`);
+    migrate(ctx.storage);
   }
 
   /** Opens a socket on one thread. */
@@ -65,16 +64,14 @@ export class SiteRoom extends DurableObject<Env> {
     if (request.headers.get("Upgrade") !== "websocket" || !thread) return errorResponse("bad_request");
     const closed = this.closedRefusal(thread);
     if (closed) return closed;
-    if (this.reading >= this.limits.reads) return full();
+    // A full room, or too many reads unsettled, answers without touching D1.
+    if (this.reading >= this.limits.reads || this.isFull(thread)) return full();
 
-    this.reading += 1;
     let access: ThreadAccess;
     try {
-      access = await deadline(this.load(thread), this.deadlineMs);
+      access = await deadline(this.permitted(() => this.load(thread)), this.deadlineMs);
     } catch {
       return errorResponse("internal"); // D1 failed or was too slow; a late answer accepts nothing
-    } finally {
-      this.reading -= 1;
     }
     if (!access.ok) return errorResponse(access.code);
 
@@ -188,6 +185,17 @@ export class SiteRoom extends DurableObject<Env> {
     })();
   }
 
+  /** Runs `read` holding one read permit, released exactly once when the read settles. */
+  private permitted<T>(read: () => Promise<T>): Promise<T> {
+    this.reading += 1;
+    const settled = Promise.resolve().then(read);
+    void settled.then(
+      () => (this.reading -= 1),
+      () => (this.reading -= 1),
+    );
+    return settled;
+  }
+
   private closedRefusal(thread: string): Response | null {
     if (this.isBlocked()) return errorResponse("blocked_site");
     if (this.isRemoved(thread)) return errorResponse("removed");
@@ -242,6 +250,27 @@ export class SiteRoom extends DurableObject<Env> {
     cursor.toArray();
     return cursor.rowsWritten > 0;
   }
+}
+
+/** The room's storage schema. Bump ROOM_SCHEMA and add a step to change it later. */
+export const ROOM_SCHEMA = 1;
+
+function migrate(storage: DurableObjectStorage): void {
+  const sql = storage.sql;
+  storage.transactionSync(() => {
+    sql.exec(`CREATE TABLE IF NOT EXISTS room_schema (version INTEGER NOT NULL)`);
+    const row = sql.exec<{ version: number }>(`SELECT version FROM room_schema`).toArray()[0];
+    const version = row?.version ?? 0;
+    if (version < 1) {
+      sql.exec(`CREATE TABLE removed (thread TEXT PRIMARY KEY, version INTEGER NOT NULL, removed INTEGER NOT NULL)`);
+      sql.exec(`CREATE TABLE block (id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL, blocked INTEGER NOT NULL)`);
+    }
+    // Later: if (version < 2) { ... }
+    if (version < ROOM_SCHEMA) {
+      sql.exec(`DELETE FROM room_schema`);
+      sql.exec(`INSERT INTO room_schema (version) VALUES (?)`, ROOM_SCHEMA);
+    }
+  });
 }
 
 function full(): Response {

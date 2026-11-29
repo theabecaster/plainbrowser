@@ -2,7 +2,7 @@ import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "c
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { FULL_RETRY_AFTER_S } from "../src/limits";
-import { connectRequest, type SiteRoom } from "../src/room";
+import { connectRequest, ROOM_SCHEMA, type SiteRoom } from "../src/room";
 import type { ThreadAccess } from "../src/store";
 import type { LiveFrame, Message } from "../src/types";
 import { addDirectThread, addMessages, addThread, blockSite, get, threadId, uniqueSite } from "./fixtures";
@@ -462,6 +462,73 @@ describe("GET /v1/t/{id}/live", () => {
       await t.until(1);
       s.ws.close(1000);
       t.ws.close(1000);
+    });
+
+    it("a read permit is held until the D1 read settles, not until the deadline", async () => {
+      const site = uniqueSite();
+      const id = await addThread({ site });
+      interface Held {
+        settle?: ((ok: boolean) => void)[];
+      }
+      await setLimits(site, { reads: 2 });
+      await runInDurableObject(room(site), (instance: SiteRoom) => {
+        const original = instance.load;
+        const held = instance as unknown as Held;
+        held.settle = [];
+        instance.deadlineMs = 50;
+        instance.load = (thread: string) => {
+          if ((held.settle?.length ?? 0) >= 2) return original(thread);
+          return new Promise<ThreadAccess>((resolve, reject) => {
+            held.settle?.push((ok) => (ok ? original(thread).then(resolve, reject) : reject(new Error("D1 failed late"))));
+          });
+        };
+      });
+      const settleRead = (index: number, ok: boolean) =>
+        runInDurableObject(room(site), (instance: SiteRoom) => (instance as unknown as Held).settle?.[index]?.(ok));
+
+      await expectRefused(await connect(id), 500, "internal"); // timed out; its read is still out
+      await expectRefused(await connect(id), 500, "internal"); // the same
+      await expectFull(await connect(id)); // both permits held: refused before D1
+      await settleRead(0, true); // one read settles (late, successfully)
+      await settle();
+      const s = await open(id); // a permit is free again
+      await s.until(1);
+      await settleRead(1, false); // the other fails late: its permit is released once too
+      await settle();
+      const t = await open(id);
+      await t.until(1);
+      expect(await room(site).here(id)).toBe(2); // the late reads accepted nothing
+      s.ws.close(1000);
+      t.ws.close(1000);
+    });
+
+    it("a full room answers 429 without reading D1", async () => {
+      const site = uniqueSite();
+      const id = await addThread({ site });
+      await setLimits(site, { thread: 1 });
+      const s = await open(id);
+      await s.until(1);
+      const gate = await gateNextLoad(site, "before");
+      gate.release();
+      await expectFull(await connect(id));
+      await expectFull(await connect(id));
+      expect(await gate.loads()).toBe(0);
+      s.ws.close(1000);
+    });
+
+    it("room storage carries its schema version", async () => {
+      const site = uniqueSite();
+      const tables = await runInDurableObject(room(site), (_: SiteRoom, state) => ({
+        version: state.storage.sql.exec<{ version: number }>(`SELECT version FROM room_schema`).toArray(),
+        names: state.storage.sql
+          .exec<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('removed', 'block', 'room_schema') ORDER BY name`)
+          .toArray()
+          .map((r) => r.name),
+      }));
+      expect(tables.version).toEqual([{ version: ROOM_SCHEMA }]);
+      expect(tables.names).toEqual(["block", "removed", "room_schema"]);
+      await evictDurableObject(room(site)); // a rebuilt room migrates nothing twice
+      expect(await room(site).here("aaaaaaaaaa")).toBe(0);
     });
 
     it("an admission past its deadline is refused, and its late read accepts nothing", async () => {

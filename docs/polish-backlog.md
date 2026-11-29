@@ -208,34 +208,17 @@ No open items: the seven were done on 2026-11-28 (the local network prompt's dev
   tests also fail on the Duo inner screen on dev (`testSettingsOffersAppIconWhereTheIconCanChange`,
   `testNoIconPickerWhereTheIconCannotChange`).
 
-### Page appearance, both ways (2026-11-28) — bucket B7 (unassigned)
+### Page appearance, both ways (2026-11-28) — bucket B7
 
-- **Shadows through RGB-channel variables keep their opacity toward light.** `--rgb: 0 0 0;
-  box-shadow: 0 2px 8px rgb(var(--rgb) / .8)` is not softened (the channels' twin can't carry
-  an alpha); plain colors and color variables are. Fix at the enclosing color expression.
-- **Dark direction: white text on a mid-tone button is "fixed" to dark.** A site's white label on
-  #2973FF (4.2:1) fails the 4.5 target and is pushed dark (TestServer `/light-site`'s header).
-  Toward light the site's own pair on a surface it made stands (`asMade`); the same rule would
-  fix this, left out here to keep Dark as it was.
-- **A converted single-page app that had no background of its own** keeps the default ground
-  past its edges when a later view adds one.
+Seven of the eight items were fixed on 2026-11-28 (docs/decisions.md, "Page appearance: polish
+bucket B7"). One is left:
+
 - **The suggestion card's saturated glass and the pill's halo over dark pages** (design review):
-  chrome, not this lane's.
-- **The gallery check counts hidden pictures of the same size** (code review 8). Two pictures
-  over the check points are a gallery when a third of their size follows; the scan of
-  `document.images` doesn't skip one that is `visibility:hidden` or faded out, so an article that
-  opens on two illustrations and hides a third of the same size stays dark under Light. Fails
-  safe (the page as made). Check `checkVisibility` before counting.
-- **The gallery and article fixtures run at one pane size** (code review 5): 390 x 780 in the
-  engine tests, in viewport units. The device rows cover the screens through the UI tests' pages
-  only; a wide and an iPad pane for `/dark-large-gallery`, `/dark-captioned-gallery` and
-  `/dark-illustrated` would pin the rule there.
-- **An article with three or more pictures of one size, two of them filling the first screen**
-  reads as a gallery and stays dark under Light. Rare, and safe; prose against pictures was
-  tried and dropped (captions and footers are paragraphs too).
-- **Capture test on the iPad Pro simulator:** a run's first launch there takes a minute to go
-  idle, and the suggestion card can be gone before the capture test looks, so that shot is
-  taken only when the card is up. The suggestion's own tests pass there.
+  chrome, looked at by B7 and left. The card's glass is `Palette.cardGlassTint` (Deep Lagoon's
+  navy at 0.84, which `InkContrastTests` pins at 4.5:1 for the card's words over any page); a
+  less saturated card needs another dark tint for glass, which is the palette's call for every
+  glass control, not a change inside the card. The halo is the pill's `ChromeScrim` (shell).
+  Judge both on the Duo over a dark page before changing either.
 
 ### Switcher motion follow-ups (2026-11-28) — bucket B8 (unassigned)
 
@@ -307,10 +290,15 @@ No open items: the seven were done on 2026-11-28 (the local network prompt's dev
   the last step.
 - [WAIT top band] **Bar glide at the side pane divider's rest.** The top bar's capsules fade for a
   few frames; keep their opacity steady.
-- [WAIT appearance] **Dark pages engine limits.** Anonymous `@layer` twins, in-place CSSOM edits,
-  one late large sheet, border shorthands from one variable, grey-`fill` SVG outlines, theme class
-  on a large subtree, closed shadow roots, `about:srcdoc`/`about:blank` frames, non-CORS pictures,
-  a logo whose `src` changes after judging.
+- [WAIT appearance] **Dark pages engine limits** (looked at by B7, 2026-11-28; two fixed: a
+  border shorthand from one variable, a logo whose `src` changes). Left, each for a reason:
+  anonymous `@layer` twins (CSS can't add rules to an existing anonymous layer); in-place CSSOM
+  edits (no event, and reading every rule to notice costs more than it saves); one late large
+  sheet rewritten in one go (slicing it leaves new content unconverted for longer, the worse
+  trade); a grey `fill` from CSS in a colored SVG logo (kept dark, a grey wordmark in the logo
+  would vanish); a theme class on a large subtree (taking fixes off one by one restyles on every
+  body class change, which pages do while scrolling); closed shadow roots, `about:srcdoc` and
+  `about:blank` frames, non-CORS pictures (out of a user script's reach).
 
 ## Device pass (owner)
 

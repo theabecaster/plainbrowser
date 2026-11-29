@@ -37,6 +37,18 @@ import BrowserCore
 /// the engine's content world, so pages never see a changed `<style>` and their scripts read the
 /// colors they wrote.
 extension DarkPages {
+    // TODO(B1): move these two to `FixedChoices` (`darkPagesAsMadeContrast`,
+    // `lightPagesGalleryGap`); bucket B1 owned that file while this was written.
+    /// Toward dark, the site's own text on a surface it made dark or mid-toned stands when the
+    /// pair reads at least this well (WCAG's 3:1 for large text and controls): white on a brand
+    /// blue at 4.2:1 is the site's design, and "fixing" it to 4.5 can only flip it dark. Under
+    /// it the text is fixed as before.
+    static let asMadeContrast = 3.0
+    /// A gallery goes on: two pictures over the check points are one when a third of their size
+    /// follows within their own gap plus this share of a picture's height (room for a caption).
+    /// A third one further off (after an article's prose) is another illustration.
+    static let galleryGap = 0.25
+
     /// The engine's values, from `FixedChoices` (each has its reason there).
     static var engineConstants: String {
         """
@@ -66,6 +78,7 @@ extension DarkPages {
         const SHADOW = \(FixedChoices.lightPagesShadowAlpha);
         const MEDIA_ONE = \(FixedChoices.lightPagesContentShare), MEDIA_POINTS = \(FixedChoices.lightPagesPicturePoints);
         const MEDIA_READ = \(FixedChoices.lightPagesContentRead);
+        const AS_MADE = \(asMadeContrast), GALLERY_GAP = \(galleryGap);
         """
     }
 
@@ -341,7 +354,15 @@ extension DarkPages {
               const mapped = mapColor(role, v.slice(i, end + 1));
               if (mapped !== null && ctx) ctx.found = true;
               out += mapped === null ? word + '(' + scan(inner, role, ctx) + ')' : mapped;
-            } else out += word + '(' + scan(inner, role, ctx) + ')';
+            } else {
+              const fn = word + '(' + scan(inner, role, ctx) + ')';
+              // A softened shadow whose channels come from a variable (rgb(var(--rgb) / .8)):
+              // the channels' twin can't carry an alpha, so the whole color is mixed toward
+              // clear by the variable's share (`--plain-a-x`: SHADOW for dark channels).
+              const channels = role === 'h' && (lower === 'rgb' || lower === 'rgba') ? /^\s*var\(\s*(--[\w-]+)/.exec(inner) : null;
+              out += channels && kinds.get(channels[1]) === 2
+                ? 'color-mix(in srgb, ' + fn + ' var(' + roleVar('a', channels[1]) + ', 100%), transparent)' : fn;
+            }
             i = end + 1;
             continue;
           }
@@ -379,6 +400,25 @@ extension DarkPages {
       const o = mapRGBA(role, c);
       if (o === c) return v;
       return [o[0], o[1], o[2]].map((x) => Math.round(x * 255)).join(m[2].includes(',') ? ', ' : ' ');
+    };
+    // How much of its opacity a shadow drawn from these channels keeps toward light: a dark one
+    // is softened like any dark shadow (`mapRGBA`, role h), a light glow stays.
+    const shadowShare = (v) => {
+      const alias = /^\s*var\(\s*(--[\w-]+)\s*\)\s*$/.exec(v);
+      if (alias) return 'var(' + roleVar('a', alias[1]) + ', 100%)';
+      const m = TRIPLE.exec(v);
+      if (!m) return '100%';
+      return toLab([channel(m[1], 255), channel(m[3], 255), channel(m[5], 255), 1])[0] < LB_T ? SHADOW * 100 + '%' : '100%';
+    };
+    // A variable that holds colors among other things (`1px solid #ddd`) gets its first color
+    // alone as one more twin (`--plain-e-x`), for a border shorthand set from that variable; an
+    // alias of one points at the other's. Not a gradient: no border is set from one.
+    const borderColor = (v, ctx) => {
+      const alias = /^\s*var\(\s*(--[\w-]+)\s*\)\s*$/.exec(v);
+      if (alias) return 'var(' + roleVar('e', alias[1]) + ')';
+      if (v.includes('gradient(')) return null;
+      const color = firstColor(v);
+      return color ? scan(color, 'd', ctx) : null;
     };
     // What a custom property's value is: 1 a color (or holds colors), 2 RGB channels, 0 neither,
     // -1 an alias of a variable not known yet.
@@ -526,6 +566,11 @@ extension DarkPages {
             if (ctx.base && value.includes('url(')) value = absolute(value, ctx.base);
             out += roleVar(role, p) + ':' + value + (force || important ? ' !important' : '') + ';';
           }
+          if (toLight && kind === 2) out += roleVar('a', p) + ':' + shadowShare(v) + (force || important ? ' !important' : '') + ';';
+          if (kind === 3) {
+            const color = borderColor(v, ctx);
+            if (color) out += roleVar('e', p) + ':' + color + (force || important ? ' !important' : '') + ';';
+          }
           emit = true;
           changed = true;
           continue;
@@ -561,11 +606,22 @@ extension DarkPages {
             for (const longhand of longhands) if (longhand !== 'background-image') write(longhand, color, important, role);
             continue;
           }
-          // One variable holding a gradient: a background gets it as its picture. (A variable
-          // holding a whole border is left: repeating the shorthand would reset widths a later
-          // rule sets.)
+          // One variable holding a gradient: a background gets it as its picture. One holding a
+          // whole border (`--line: 1px solid #ddd`): the shorthand is never repeated (it would
+          // reset widths a later rule sets), so the color longhands take the variable's color
+          // alone, from its own twin (`--plain-e-x`).
           const only = /^var\(\s*(--[\w-]+)\s*(?:,[^]*)?\)$/.exec(v.trim());
-          if (p === 'background' && only && kinds.get(only[1]) === 3) write('background-image', v, important, role);
+          // Not known yet (defined later, in this sheet or another): the sheet comes round again
+          // when it is (`twinFor`, `syncSheets`). The element pass doesn't read borders, so
+          // nothing else would catch this one.
+          if (only && !kinds.has(only[1]) && ctx.unknown) { ctx.unknown.add(only[1]); (ctx.borders || (ctx.borders = [])).push(only[1]); }
+          if (!only || kinds.get(only[1]) !== 3) continue;
+          if (p === 'background') write('background-image', v, important, role);
+          else if (role === 'd') {
+            const bang = force || important ? ' !important' : '';
+            for (const longhand of longhands) out += longhand + ':var(' + roleVar('e', only[1]) + ')' + bang + ';';
+            changed = true;
+          }
         }
       }
       return { out, emit, changed };
@@ -726,7 +782,9 @@ extension DarkPages {
       try { twin.sheet.replaceSync(text); } catch (e) { twin.sheet.replaceSync(''); }
       twin.signature = signature(s, rules);
       twin.unknown = ctx.unknown;
-      twin.version = kindsVersion;
+      // A border's variable that the sheet itself defined further down: the sheet comes round
+      // again (`syncSheets`), as it does for a variable a later sheet defines.
+      twin.version = ctx.borders && ctx.borders.some((name) => kinds.has(name)) ? -1 : kindsVersion;
       stats.rules += ctx.count;
       stats.emitted += twin.sheet.cssRules.length;
       return twin;
@@ -965,7 +1023,8 @@ extension DarkPages {
           wasLight = !!original && !close(original, own) && close(mapRGBA('b', original), own);
         }
         if (mapped !== own && !covered('background')) decls.push('background-color:' + css(mapped) + ' !important');
-        else if (!toLight && !wasLight && own[3] > 0.9 && up.darkened && contrast(own, up.bg) < LIFT_BELOW) {
+        else if (!toLight && !wasLight && own[3] > 0.9 && up.darkened && !(noBackground && el === document.documentElement)
+                 && contrast(own, up.bg) < LIFT_BELOW) {
           // A dark card on a light section: once the section is dark too, the card would melt
           // into it. It is lifted a little, as raised surfaces are in dark designs.
           const lab = toLab(own);
@@ -1041,7 +1100,11 @@ extension DarkPages {
       // text, a light card) stays as made, and so does the text on it: the site's own pair
       // stands, as it does over a picture. Dark sites put white text on every colored button;
       // turned dark with the rest it would only pass by luck.
-      if (toLight && text && !onPicture && !darkened && owner) {
+      // Toward dark the same holds where the site's pair reads (AS_MADE, 3:1): a white label on
+      // a brand blue at 4.2:1 stays white, where the contrast pass below could only push it
+      // dark. A pair under that is fixed as before.
+      // A text fill of its own is what paints the text: that pair goes through the contrast pass.
+      if (text && !onPicture && !darkened && owner && !(fill && fill !== cs.color)) {
         let made = parseColor(cs.color);
         if (inline && /(^|;)color:/.test(inline)) made = parseColor(el.style.color);
         else {
@@ -1049,10 +1112,12 @@ extension DarkPages {
           const original = authored && parseColor(authored.trim());
           if (original && made && !close(original, made) && close(mapRGBA('f', original), made)) made = original;
         }
-        if (made && !close(made, color)) { setColor(made); color = made; }
-        onPicture = true;
-        pictureText.add(el);
-        stats.asMade++;
+        if (toLight || (made && contrast(over(made, bg), bg) >= AS_MADE)) {
+          if (made && !close(made, color)) { setColor(made); color = made; }
+          onPicture = true;
+          pictureText.add(el);
+          stats.asMade++;
+        }
       }
       // Text keeps at least the contrast target with what is behind it. Over a picture the
       // site's own choice stands: Plain can't see the picture's colors.
@@ -1467,7 +1532,7 @@ extension DarkPages {
     let observer = null;
     const OBSERVED = {
       childList: true, subtree: true, characterData: true, attributes: true,
-      attributeFilter: ['style', 'class', 'bgcolor', 'color', 'fill', 'stroke', 'media', 'disabled', 'rel'],
+      attributeFilter: ['style', 'class', 'bgcolor', 'color', 'fill', 'stroke', 'media', 'disabled', 'rel', 'src', 'srcset'],
     };
     let addedRoots = [];
     const changedElements = new Set();
@@ -1495,7 +1560,7 @@ extension DarkPages {
         lastSheetCheck = start;
         const dirty = sheetsDirty;
         sheetsDirty = false;
-        if (dirty || sheetsChanged()) timed(() => syncSheets(2 * SLICE_MS), 'rewriteMs');
+        if (dirty || sheetsChanged()) { timed(() => syncSheets(2 * SLICE_MS), 'rewriteMs'); groundDirty = true; }
       }
       for (let el of changedElements) {
         if (!el.isConnected) continue;
@@ -1526,6 +1591,9 @@ extension DarkPages {
       // The elements wait for idle time: by then WebKit has restyled the page for its next frame
       // (new twins included), so reading styles costs the engine nothing extra.
       if (queue.length || walk) pump();
+      // After the slice that looks at the changed elements again (idle work runs in order), so
+      // the root and the body are read with their fixes brought up to date.
+      if (groundDirty) { groundDirty = false; groundLater(); }
     };
     const watch = () => {
       if (observer) return;
@@ -1546,6 +1614,17 @@ extension DarkPages {
             if (r.target.parentNode && r.target.parentNode.localName === 'style') sheetsDirty = true;
           } else {
             const t = r.target;
+            if (t === document.body || t === document.documentElement) groundDirty = true;
+            if (r.attributeName === 'src' || r.attributeName === 'srcset') {
+              // A picture that shows something else now is judged again as a logo: an inversion
+              // made for the old one comes off at once (before the next frame), so a photo
+              // swapped in never shows inverted.
+              if (t.localName === 'img' && seen.has(t)) {
+                if (t.hasAttribute(ATTR)) t.removeAttribute(ATTR);
+                changedElements.add(t);
+              }
+              continue;
+            }
             if (t.localName === 'link' || t.localName === 'style') sheetsDirty = true;
             // A new class is styled by the twins already; the element needs another look only
             // when it carries a fix that may now be stale, or when another origin's sheet could
@@ -1684,13 +1763,20 @@ extension DarkPages {
       if (pictures >= MEDIA_POINTS) {
         if (different.size >= 3 || document.documentElement.scrollHeight <= h * 1.5) return true;
         if (different.size === 2) {
-          // A third picture of the first one's size: a row of a gallery, not two illustrations.
-          const first = different.values().next().value.getBoundingClientRect();
+          // A third picture of their size that goes on from them (within their own gap and room
+          // for a caption) and shows: a row of a gallery. A hidden one, or one further down (an
+          // article's next illustration, after its prose), is not.
+          const [a, b] = [...different].map((el) => el.getBoundingClientRect());
+          const gap = (p, q) => Math.max(0, Math.max(p.left, q.left) - Math.min(p.right, q.right), Math.max(p.top, q.top) - Math.min(p.bottom, q.bottom));
+          const same = (p, q) => Math.abs(p.left - q.left) < 1 && Math.abs(p.top - q.top) < 1;
+          const reach = gap(a, b) + a.height * GALLERY_GAP;
           const images = document.images;
-          let alike = 0;
           for (let i = 0; i < images.length && i < MEDIA_READ; i++) {
             const r = images[i].getBoundingClientRect();
-            if (Math.abs(r.width - first.width) <= first.width * 0.1 && Math.abs(r.height - first.height) <= first.height * 0.1 && ++alike >= 3) return true;
+            if (Math.abs(r.width - a.width) > a.width * 0.1 || Math.abs(r.height - a.height) > a.height * 0.1) continue;
+            if (same(r, a) || same(r, b) || Math.min(gap(r, a), gap(r, b)) > reach) continue;
+            if (images[i].checkVisibility && !images[i].checkVisibility(SHOWN)) continue;
+            return true;
           }
         }
       }
@@ -1884,6 +1970,41 @@ extension DarkPages {
     // light colors, so a light design would be showing), 'native' when it is light, asks never
     // to be lightened (`only dark`), or is dark for what it shows (`byContent`).
     let noBackground = false;
+    // The page's own root background as it is now, for a page already converted: a later view
+    // (a single-page app's) may bring one where there was none, or drop it. Where Plain's own
+    // background is on the root (`noBackground`), the site's shows as a twin's (its value rides
+    // in --plain-o-bg) or as a color that isn't Plain's; else the body's, which then shows as
+    // the page's once Plain's is off the root (`render`).
+    const followGround = () => {
+      let color = null;
+      if (noBackground) {
+        const cs = getComputedStyle(document.documentElement);
+        const c = parseColor(cs.backgroundColor);
+        const o = cs.getPropertyValue('--plain-o-bg').trim();
+        const original = o && parseColor(o);
+        if (original ? original[3] >= 0.5 : c && c[3] >= 0.5 && !close(c, PAGE_BG)) color = original || c;
+        else if (document.body) color = ownBackground(document.body);
+      } else color = rootColor();
+      if (color && color[3] < 0.5) color = null;
+      noBackground = !color;
+      ground = color ? over(mapRGBA('b', color), PAGE_BG) : PAGE_BG;
+    };
+    // Looked at in idle time (styles are settled by then, so the read costs nothing extra), once
+    // per burst, when the page's sheets or its root's or body's class or style change.
+    let groundQueued = false, groundDirty = false;
+    const groundLater = () => {
+      if (groundQueued || TOP || !enabled || verdict !== 'convert') return;
+      groundQueued = true;
+      idle(() => {
+        groundQueued = false;
+        if (!enabled || verdict !== 'convert' || !document.body) return;
+        timed(() => {
+          const was = noBackground, before = css(ground);
+          followGround();
+          if (was !== noBackground || before !== css(ground)) render();
+        });
+      });
+    };
     let rootScheme = null; // the root's own computed color-scheme, once it had to be read
     const declaresDark = () => /\b(dark|only)\b/.test(metaScheme()) || hasDarkRules();
     // The page's own background on `el`. A twin that set it carries the site's value in
@@ -2171,15 +2292,8 @@ extension DarkPages {
               if (off || !toLight) return;
               if (verdict === 'native') { settled = false; refresh(); return; }
               if (verdict !== 'convert') return;
-              if (byContent()) verdict = 'native';
-              else {
-                // The new view may have a background of its own: the area past the edges
-                // follows. Not on a page judged without one: its root now carries Plain's.
-                if (!noBackground) {
-                  const color = rootColor();
-                  ground = color && color[3] >= 0.5 ? over(mapRGBA('b', color), PAGE_BG) : PAGE_BG;
-                }
-              }
+              // The new view may have a background of its own: the area past the edges follows.
+              if (byContent()) verdict = 'native'; else followGround();
               render();
             }), CHECK_DELAY);
           }

@@ -352,14 +352,15 @@ final class DarkPagesUITests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launch()
         chooseAppearance(app, "Light")
+        // A run's first launch on a slow simulator (the iPad Pro's) takes up to a minute to go
+        // idle, and the card leaves on its own after 8 s: the first page is one that suggests
+        // nothing (a light page in light colors), so the wait is spent before the card's page.
+        go(app, to: otherSite("/light-site"), heading: "Light Only")
         go(app, to: server.address("/dark-only-site"), heading: "Dark Only")
-        // The card leaves on its own: a run's first launch on a slow simulator (the iPad Pro's,
-        // a minute before the app is idle) can outlast it. Its tests are the ones above.
-        if suggestion(app).waitForExistence(timeout: suggestionWait) {
-            Thread.sleep(forTimeInterval: 0.6)
-            shot("pt-app-light-0-suggestion")
-            app.buttons["darkPagesSuggestion.noThanks"].tap()
-        }
+        XCTAssertTrue(suggestion(app).waitForExistence(timeout: suggestionWait), "the card shows for the capture")
+        Thread.sleep(forTimeInterval: 0.6)
+        shot("pt-app-light-0-suggestion")
+        app.buttons["darkPagesSuggestion.noThanks"].tap()
         // A default of Off chosen by hand, so each pick below is for its site only.
         for choice in ["Dark", "Off"] { choosePageDefault(app, choice) }
         for (appearance, tag) in [("Light", "app-light"), ("Dark", "app-dark")] {

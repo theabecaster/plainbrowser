@@ -52,6 +52,29 @@ final class SystemAccessTests: XCTestCase {
         XCTAssertFalse(toast.waitForExistence(timeout: 2), "no nag on the next page")
     }
 
+    /// An iframe already loaded when location goes off for Plain (Settings, while Plain was away;
+    /// here `-PlainSystemAccessOnReturn`) is watched at once: its request says why in the toast,
+    /// without a reload.
+    func testFrameLoadedBeforeLocationWentOffSaysSo() throws {
+        let app = try launch(["-PlainSystemAccessOnReturn", "location=denied"])
+        go(app, to: "/framed-location", heading: "Framed Location")
+        XCTAssertTrue(app.webViews.staticTexts["Frame ready"].waitForExistence(timeout: 5))
+        XCUIDevice.shared.press(.home)
+        let left = app.wait(for: .runningBackgroundSuspended, timeout: 8) || app.state == .runningBackground
+        // The iPhone Duo simulator's Home leaves Plain in the foreground: nothing to check there.
+        guard left else { throw XCTSkip("Home didn't send Plain to the background on this simulator") }
+        app.activate()
+        XCTAssertTrue(app.webViews.staticTexts["Frame ready"].waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        app.webViews.buttons["Find Me"].tap()
+        XCTAssertTrue(app.staticTexts["Location is off for Plain"].waitForExistence(timeout: 4))
+        shot("l2-frame-location-off")
+        // The simulator really has location undecided, so the request may still raise the
+        // system's question: answer it, or it stays up into the next test's launch.
+        let dontAllow = app.alerts.buttons["Don't Allow"]
+        if dontAllow.waitForExistence(timeout: 3) { dontAllow.tap() }
+    }
+
     /// Camera and microphone both off: one line names both.
     func testCameraAndMicrophoneOff() throws {
         let app = try launch(["-PlainSystemAccess", "camera=denied,microphone=denied"])
@@ -129,6 +152,9 @@ final class SystemAccessTests: XCTestCase {
     /// WebKit's link menu: then the test skips, and the line itself is covered by
     /// `SystemAccessTests.photos` in BrowserCoreTests.
     func testSaveImageWithPhotosOff() throws {
+        // The link's live preview keeps the app from idling for about a minute, and XCUITest waits
+        // for idle before the press ends and again before the tap: more than the default two.
+        executionTimeAllowance = 240
         let app = try launch(["-PlainSystemAccess", "photos=denied"])
         go(app, to: "/photo", heading: "Photo")
         Thread.sleep(forTimeInterval: 1)

@@ -31,7 +31,11 @@ public final class SystemAccessMonitor {
     private var observer: (any NSObjectProtocol)?
     private let pathMonitor = NWPathMonitor()
     private var cellularData: CTCellularData?
-    private let overrides: [SystemFeature: SystemAccess]
+    private var overrides: [SystemFeature: SystemAccess]
+    /// Debug's `-PlainSystemAccessOnReturn`: overrides that apply from the first return to the
+    /// app on, as a switch turned off in Settings while Plain was away.
+    private var overridesOnReturn: [SystemFeature: SystemAccess] = [:]
+    private var backgroundObserver: (any NSObjectProtocol)?
 
     struct NetworkSnapshot: Sendable, Equatable {
         var cellularDenied = false
@@ -42,6 +46,7 @@ public final class SystemAccessMonitor {
     public init() {
         #if DEBUG
         overrides = Self.debugOverrides(ProcessInfo.processInfo.arguments)
+        overridesOnReturn = Self.debugOverrides(ProcessInfo.processInfo.arguments, flag: "-PlainSystemAccessOnReturn")
         #else
         overrides = [:]
         #endif
@@ -49,6 +54,7 @@ public final class SystemAccessMonitor {
 
     isolated deinit {
         if let observer { NotificationCenter.default.removeObserver(observer) }
+        if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
         pathMonitor.cancel()
         cellularData?.cellularDataRestrictionDidUpdateNotifier = nil
     }
@@ -98,6 +104,17 @@ public final class SystemAccessMonitor {
             Task { @MainActor in self?.refresh() }
         }
         cellularData = cellular
+        if !overridesOnReturn.isEmpty {
+            backgroundObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.overrides.merge(self.overridesOnReturn) { _, later in later }
+                    self.overridesOnReturn = [:]
+                }
+            }
+        }
         refresh()
     }
 
@@ -177,9 +194,12 @@ public final class SystemAccessMonitor {
     #if DEBUG
     /// `-PlainSystemAccess camera=denied,location=servicesOff,cellular=denied`: what iOS reports,
     /// for UI tests and captures of states a simulator can't reach (no camera, no cellular).
-    /// Debug builds only; it changes nothing outside the run.
-    nonisolated static func debugOverrides(_ arguments: [String]) -> [SystemFeature: SystemAccess] {
-        guard let index = arguments.firstIndex(of: "-PlainSystemAccess"), arguments.indices.contains(index + 1) else {
+    /// Debug builds only; it changes nothing outside the run. `-PlainSystemAccessOnReturn` takes
+    /// the same list and applies it once Plain comes back from the background.
+    nonisolated static func debugOverrides(
+        _ arguments: [String], flag: String = "-PlainSystemAccess"
+    ) -> [SystemFeature: SystemAccess] {
+        guard let index = arguments.firstIndex(of: flag), arguments.indices.contains(index + 1) else {
             return [:]
         }
         var result: [SystemFeature: SystemAccess] = [:]

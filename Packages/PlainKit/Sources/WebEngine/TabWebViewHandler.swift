@@ -47,6 +47,8 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             return
         }
         let isMainFrame = targetFrame.isMainFrame
+        // The page's iframes, so a script can reach the ones already loaded (`Slot.subframes`).
+        if !isMainFrame { pool.slot(for: tab)?.noteSubframe(targetFrame) }
         switch NavigationRules.schemeKind(of: url) {
         case .external:
             decisionHandler(.cancel, preferences)
@@ -147,6 +149,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             // The old document's frames, and their media, are gone; the new one reports its own
             // dark pages state.
             slot.clearMediaReports()
+            slot.forgetSubframes()
             slot.receiveDarkPagesState(.inactive)
             pool.translationPageDidCommit(slot)
             pool.applyRememberedZoom(to: webView, in: tab)

@@ -66,19 +66,26 @@ extension WebViewPool {
     /// any, comes from the page (one round trip, capped at `EngineChoices.pressedElementTimeout`).
     /// Nil when there is nothing to offer.
     func linkMenu(for linkURL: URL?, in tab: Tab) async -> LinkMenu? {
-        guard let webView = existingWebView(for: tab) else { return nil }
+        // A page Screen Time covers has no links to offer (its links would preview the page).
+        guard let webView = existingWebView(for: tab), !webView.isBlockedByScreenTime else { return nil }
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.linkMenu, id: signposter.makeSignpostID())
         defer { signposter.endInterval(Signposts.linkMenu, interval) }
         var element = LinkElement(linkURL: linkURL, imageURL: nil)
-        if let pressed = await pressedImage(in: webView) {
-            // The last finger down may have been somewhere else; keep the image only when it is
-            // the link's own image, or, with no link reported, an image outside any link, and
-            // only when no iframe was pressed since (that press would be the menu's).
-            let pressedInFrameSince = (slot(for: tab)?.lastSubframePress ?? 0) >= pressed.time
-            if pressed.link == linkURL, !pressedInFrameSince {
-                element.imageURL = pressed.image
-            }
+        // The menu is for the last finger down: in the main document, or in an iframe (which
+        // reports its presses, `UserScripts.subframePressSource`). Either way the image counts
+        // only when it is the link's own image, or, with no link reported, an image outside any
+        // link.
+        let pressed = await pressedImage(in: webView)
+        if webView.isBlockedByScreenTime { return nil }
+        let slot = slot(for: tab)
+        let framePress = slot?.lastSubframePress ?? 0
+        if let pressed, pressed.time > framePress {
+            if let image = pressed.image, pressed.link == linkURL { element.imageURL = image }
+        } else if let frame = slot?.lastSubframeImage, Self.isRecentPress(framePress),
+                  let image = LinkMenuRules.fetchableImageURL(frame.source),
+                  frame.link.flatMap(URL.init(string:)) == linkURL {
+            element.imageURL = image
         }
         let sections = LinkMenuRules.sections(
             for: element, canOpenInOtherPane: host?.canOpenInOtherPane(from: tab) ?? false,
@@ -112,8 +119,15 @@ extension WebViewPool {
         }
     }
 
-    /// The pressed image, its enclosing link and the press time (ms since 1970, the page's clock).
-    private func pressedImage(in webView: WKWebView) async -> (image: URL, link: URL?, time: Double)? {
+    /// An iframe's press from the last two seconds, as the main document's query counts its own
+    /// (`UserScripts.pressedImageQuery`): an older one is not this menu's.
+    static func isRecentPress(_ time: Double, now: Double = Date().timeIntervalSince1970 * 1_000) -> Bool {
+        time > 0 && now - time <= 2_000
+    }
+
+    /// The main document's last press (ms since 1970, the page's clock), with the pressed image and
+    /// its enclosing link when it was on one. Nil without a press in the last two seconds.
+    private func pressedImage(in webView: WKWebView) async -> (image: URL?, link: URL?, time: Double)? {
         let reply: PressedImageReply? = await withWebKitTimeout(
             fallback: nil, timeout: EngineChoices.pressedElementTimeout
         ) { done in
@@ -126,8 +140,8 @@ extension WebViewPool {
                 })
             }
         }
-        guard let reply, let image = LinkMenuRules.fetchableImageURL(reply.src) else { return nil }
-        return (image, reply.href.flatMap(URL.init(string:)), reply.time)
+        guard let reply else { return nil }
+        return (LinkMenuRules.fetchableImageURL(reply.src), reply.href.flatMap(URL.init(string:)), reply.time)
     }
 
     /// Photos crashes an app that saves without this key, so Save Image hides until it is there.
@@ -176,6 +190,8 @@ extension WebViewPool {
     // MARK: - Actions
 
     func perform(_ item: LinkMenuItem, on element: LinkElement, in tab: Tab) {
+        // A Screen Time limit began while the menu was open: nothing of the page leaves it.
+        if isBlockedByScreenTime(tab) { return }
         Signposts.signposter.emitEvent(Signposts.linkMenuAction, "\(item.rawValue, privacy: .public)")
         let link = element.linkURL
         switch item {

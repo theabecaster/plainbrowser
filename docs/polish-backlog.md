@@ -72,36 +72,6 @@ and in ShellUI `ChromeModel`, `ChromeScrim`, `ProgressBar`, `TabsMenuTip`, `TabS
   a targeted preview of the button's own glass shape so `ChromeScrim` is not lifted (`ButtonBar`).
   Verify: a capture of the "+" long press over body text; the look on the Duo.
 
-### B2: Engine
-
-Owns in WebEngine `WebViewPool.swift`, `UserScripts`, `LinkMenu`, `TabWebViewHandler`,
-`AccessRequestWatch`, `PageFind`; in ShellUI `ReaderPresenter`, `BrowserViewController+EngineHost`,
-`PageStateView`; `PlainUITests/TestServer.swift`, `PlainUITests/SystemAccessTests.swift`, WebEngineTests.
-
-- [B2] **Visits on pushState and reloads.** History records a visit only when loading ends, so a
-  `pushState` never records. Report a visit from the URL observer on a same-document change with a
-  new back-forward item; a reload adds none. Verify: a new WebEngineTests case.
-- [B2] **Iframe images in the link menu.** The pressed-image lookup reads the main frame only, so
-  an image inside an iframe gets no Save Image / Copy Image. Post the image source from subframes
-  and use it in `LinkMenu`. Verify: a link-menu UI test on an iframe fixture (new test file, not
-  PageFeatureTests).
-- [B2] **Synthetic presses.** The press listeners accept untrusted `pointerdown` events, so a page
-  can hide its own image items. Require `event.isTrusted` unless a test launch argument says
-  otherwise. Verify: link-menu UI tests with the flag; a script-source unit test.
-- [B2] **Reader web view ownership.** Two `ReaderPresenter`s now hold an auxiliary web view (the
-  page and the side pane), which was the trigger. Give the pool one auxiliary slot per pane that
-  holds and releases the view. Keep `ReaderPresenter`'s API so `SidePane.swift` (B4) needs no edit.
-  Verify: a pool slot-release unit test; EngineTests reader open and back.
-- [B2] **Find's first result can start with a heading number** ("…3 Papermaking"). Trim leading
-  list and heading numbers from the context (`PageFind`). Verify: a new PageFind unit test.
-- [B2] **Frames already loaded** when a feature goes off are watched from their next load only.
-  Record each slot's subframes and run the watch source in each. Verify: a new SystemAccessTests
-  case (iframe loaded, feature off, iframe asks).
-- [B2] **Screen Time per-website limits.** `STWebpageController` per web view slot would apply
-  parents' website limits and cover a blocked page as Safari does. Large: it sits over every web
-  view, so it needs the device perf gate. Do it last in the bucket. Verify: perf gate; a Screen
-  Time limit on the Duo.
-
 ### B3: Translate and reader
 
 Owns `Reader/*` (including `reader.css`), WebEngine `PageTranslation`, `WebViewPool+Translation`,
@@ -375,7 +345,12 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
   during motion (no flash); the collapse and reveal over a fixed header; the expanded sidebar's
   shadow edge, light and dark; private tint in dark mode; dark supporting text at 76 % paper at
   night; a blank frame when a tab moves between panes.
-- **Page features:** long-press menus and the live preview on real links and images; the find bar
+- **Screen Time:** a website limit (Settings > Screen Time > App Limits, a site) covers the page
+  with the system's view once reached (WebKit's own controller, docs/decisions.md "Screen Time
+  website limits"); the tab's card has no thumbnail then; Plain shows once in Screen Time's
+  website usage, not twice; whether a private tab's visits show there.
+- **Page features:** long-press menus and the live preview on real links and images, and on
+  images inside iframes (Save Image, Copy Image); the find bar
   above the keyboard with the bottom pill; PiP and fullscreen with a real video; `<input
   type=file>` and `capture` pickers; location and camera prompts; Translate's download sheet,
   `.lowLatency` quality and timings; HTTPS-first on a `.local` or intranet name; WebKit removing a

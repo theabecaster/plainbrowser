@@ -33,30 +33,75 @@ enum UserScripts {
         source: preconnectSource, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world
     )
 
+    /// The launch argument that lets presses a page dispatched itself count, for the UI tests
+    /// that show a page can't hide its image items only because presses must be real. Never set
+    /// outside a test.
+    // TODO(B1): move to `FixedChoices` or `TestIsolation` if test arguments get a shared home.
+    static let syntheticPressesArgument = "-PlainSyntheticPresses"
+
+    /// Whether presses a page made itself count (`syntheticPressesArgument`). Off in every real launch.
+    static let allowsSyntheticPresses = ProcessInfo.processInfo.arguments.contains(syntheticPressesArgument)
+
+    /// The first line of each press listener: a press a page dispatched itself (`isTrusted`
+    /// false) is not a finger, so it can't move the pressed element (and hide a real press's image
+    /// items) or report an iframe press.
+    static func trustCheck(allowsSynthetic: Bool) -> String {
+        allowsSynthetic ? "" : "if (!event.isTrusted) return;"
+    }
+
     /// Remembers the element under the last finger down, so the link context menu can tell that a
     /// long press landed on an image (WebKit's public menu callback gives the link URL only). One
     /// passive listener storing a reference; nothing crosses to the app until a menu asks.
-    static let pressedElementSource = """
+    static func pressedElementSource(allowsSynthetic: Bool) -> String {
+        """
         (() => {
           addEventListener('pointerdown', (event) => {
+            \(trustCheck(allowsSynthetic: allowsSynthetic))
             globalThis.__plainPressed = event.target;
             globalThis.__plainPressedAt = Date.now();
           }, { passive: true, capture: true });
         })();
         """
+    }
 
-    static let pressedElement = WKUserScript(
-        source: pressedElementSource, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world
-    )
+    /// The two press scripts (`pressedElementSource`, `subframePressSource`), made once per kind.
+    static func pressScripts(allowsSynthetic: Bool) -> [WKUserScript] {
+        allowsSynthetic ? syntheticPressScripts : trustedPressScripts
+    }
+
+    private static let trustedPressScripts = makePressScripts(allowsSynthetic: false)
+    private static let syntheticPressScripts = makePressScripts(allowsSynthetic: true)
+
+    private static func makePressScripts(allowsSynthetic: Bool) -> [WKUserScript] {
+        [
+            WKUserScript(
+                source: pressedElementSource(allowsSynthetic: allowsSynthetic), injectionTime: .atDocumentStart,
+                forMainFrameOnly: true, in: world
+            ),
+            WKUserScript(
+                source: subframePressSource(allowsSynthetic: allowsSynthetic), injectionTime: .atDocumentStart,
+                forMainFrameOnly: false, in: world
+            ),
+        ]
+    }
 
     /// The name of the message handler `subframePressSource` posts to.
     static let subframePressHandlerName = "plainPress"
 
+    /// The longest image address (UTF-16 units) an iframe sends with a press: any web address,
+    /// and a small inline picture. A larger `data:` picture would copy its bytes to the app on
+    /// every finger down in the frame, so its menu has no image items.
+    // TODO(B1): move to `FixedChoices` with this reason.
+    static let subframeImageSourceLimit = 65_536
+
     /// A press inside an iframe never reaches the main document, so the main document's last press
-    /// could be an older one. Each iframe reports the time of its presses (one small message per
-    /// finger down in an iframe), and the menu ignores a main-frame press older than that. Every
-    /// frame, the main one included, also says once that someone typed in it.
-    static let subframePressSource = """
+    /// could be an older one. Each iframe reports its presses (one small message per finger down in
+    /// an iframe): the time, and the pressed image's address and enclosing link when the finger is
+    /// on one, so the link menu offers Save Image and Copy Image there too. The menu ignores a
+    /// main-frame press older than that. Every frame, the main one included, also says once that
+    /// someone typed in it.
+    static func subframePressSource(allowsSynthetic: Bool) -> String {
+        """
         (() => {
           // The first time someone types in this document or frame (a field, an editable area, a
           // shadow root, any origin), once: a fold never reloads typed text away
@@ -70,31 +115,40 @@ enum UserScripts {
           addEventListener('pageshow', (e) => { if (e.persisted && typed) tell(); });
           if (window === window.top) return;
           let last = 0;
-          addEventListener('pointerdown', () => {
-            // At most one message per 100 ms, so a page firing synthetic events can't flood the app.
+          addEventListener('pointerdown', (event) => {
+            \(trustCheck(allowsSynthetic: allowsSynthetic))
+            // At most one message per 100 ms, so a page can't flood the app.
             const now = Date.now();
             if (now - last < 100) return;
             last = now;
-            try { webkit.messageHandlers.\(subframePressHandlerName).postMessage(now); } catch (e) {}
+            const target = event.target;
+            const image = target && target.closest ? target.closest('img') : null;
+            const press = { at: now };
+            const src = image ? (image.currentSrc || image.src) : '';
+            // A huge inline (`data:`) picture is not sent with every press.
+            if (src && src.length <= \(subframeImageSourceLimit)) {
+              const link = image.closest('a[href]');
+              press.src = src;
+              press.href = link ? link.href : null;
+            }
+            try { webkit.messageHandlers.\(subframePressHandlerName).postMessage(press); } catch (e) {}
           }, { passive: true, capture: true });
         })();
         """
+    }
 
-    static let subframePress = WKUserScript(
-        source: subframePressSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world
-    )
-
-    /// Asked when a link menu opens: the pressed image's address and its enclosing link, if any.
+    /// Asked when a link menu opens: when the last press here was, and the pressed image's
+    /// address and its enclosing link when the press was on one.
     static let pressedImageQuery = """
         // A press in an iframe never reaches this document, so an old press here is not this
         // menu's: only one from the last two seconds (a long press takes about half of one).
         if (!globalThis.__plainPressedAt || Date.now() - globalThis.__plainPressedAt > 2000) return null;
+        const at = globalThis.__plainPressedAt;
         const target = globalThis.__plainPressed;
         const image = target && target.closest ? target.closest('img') : null;
-        if (!image || !image.isConnected) return null;
+        if (!image || !image.isConnected) return { src: null, href: null, at };
         const link = image.closest('a[href]');
-        return { src: image.currentSrc || image.src, href: link ? link.href : null,
-                 at: globalThis.__plainPressedAt };
+        return { src: image.currentSrc || image.src, href: link ? link.href : null, at };
         """
 
     /// The name of the message handler `mediaSource` posts to.

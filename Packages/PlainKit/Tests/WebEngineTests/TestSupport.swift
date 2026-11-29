@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import Foundation
 import Testing
 import UIKit
@@ -126,6 +127,12 @@ final class FakeHost: EngineHost {
         return true
     }
 
+    /// Requests for features iOS has off for Plain, as the shell is told of them.
+    var deniedRequests: [(features: [SystemFeature], site: String)] = []
+    func tab(_ tab: Tab, wasDenied features: [SystemFeature], forSite site: String) {
+        deniedRequests.append((features, site))
+    }
+
     func downloadDidStart(_ download: Download) {
         startedDownloads.append(download)
     }
@@ -192,6 +199,7 @@ final class Harness {
         darkPages: any PageAppearanceStore = InMemoryPageAppearanceStore(),
         pageScripts: (any PageScripts)? = nil,
         translator: (any PageTranslator)? = nil,
+        syntheticPresses: Bool = true,
         route: @escaping @Sendable (TestServer.Request) -> TestServer.Response = Pages.route
     ) async throws {
         server = try await TestServer(route: route)
@@ -207,7 +215,8 @@ final class Harness {
             pageZooms: pageZooms,
             passkeysEnabled: passkeysEnabled,
             darkPages: darkPages,
-            translator: translator
+            translator: translator,
+            allowsSyntheticPresses: syntheticPresses
         )
         pool.host = host
         host.pool = pool
@@ -258,6 +267,7 @@ enum Pages {
         switch path {
         case "/a": return .html(page(title: "A", body: "<a id=next href='/b'>B</a>"))
         case "/b": return .html(page(title: "B", body: "<p>B</p>"))
+        case "/framed-b": return .html(page(title: "Framed B", body: "<iframe src='/b'></iframe>"))
         case "/tall":
             return .html(page(title: "Tall", body: "<div style='height:5000px;background:linear-gradient(red,blue)'>tall</div>"))
         case "/opener":

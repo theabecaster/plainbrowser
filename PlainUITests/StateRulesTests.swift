@@ -568,7 +568,9 @@ final class StateRulesTests: XCTestCase {
         XCTAssertFalse(app.buttons["start.privateTab"].exists, "already private")
     }
 
-    /// With only private tabs open and an empty regular tab, the private tabs are one tap away.
+    /// With only private tabs open and an empty regular tab, the switcher stays regular: it opens
+    /// on the empty regular list, never the private one (opening it never changes the mode, owner
+    /// 2026-11-29), and the private tabs are one tap away on its Private side.
     func testPrivateTabsReachableFromTheStartScreen() throws {
         let app = try launch()
         closeSearch(app)
@@ -580,8 +582,15 @@ final class StateRulesTests: XCTestCase {
         app.buttons["tabs"].tap()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitForExistence(timeout: 3))
-        XCTAssertTrue(waitForTabCount(gallery, 1), "opens on the private list, which has the tab")
-        XCTAssertTrue(app.buttons["galleryPrivate"].isSelected, "the Private side is the one shown")
+        XCTAssertTrue(waitForTabCount(gallery, 0), "opens on the regular list, empty")
+        XCTAssertTrue(app.buttons["galleryRegular"].isSelected, "the Tabs side is the one shown")
+        XCTAssertFalse(app.buttons["galleryPrivate"].isSelected)
+        XCTAssertEqual(app.buttons["emptyNewTab"].label, "New Tab", "the regular empty state")
+        XCTAssertEqual(app.buttons["galleryPrivate"].value as? String, "1 tab", "the private page waits")
+        // One tap away.
+        app.buttons["galleryPrivate"].tap()
+        XCTAssertTrue(waitForTabCount(gallery, 1), "the private list has the tab")
+        XCTAssertTrue(app.buttons["galleryPrivate"].isSelected)
     }
 
     /// While a page loads, the page menu offers Stop in Reload's place; stopped before it

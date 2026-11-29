@@ -88,9 +88,12 @@ extension BrowserViewController: GalleryHost {
         let profile = session.tabs.pageEntries(private: false).isEmpty && session.tabs.pageEntries(private: true).isEmpty
             ? session.tabs.profileWithLatestTab ?? session.tabs.activeProfile
             : session.tabs.activeProfile
+        // The mode on screen, read before an empty tab is dropped: opening the switcher never
+        // changes it. A split's empty pane has the other pane's mode; nil with nothing on screen.
+        let screenMode: Bool? = currentTab != nil || session.tabs.panes.count > 1 ? showsPrivateMode : nil
         guard currentRules().galleryHasCards,
               let showsPrivate = GalleryRules.listToOpen(
-                  screenTabIsPrivate: currentTab?.isPrivate,
+                  screenTabIsPrivate: screenMode,
                   regularCount: session.tabs.pageEntries(private: false, profile: profile).count,
                   privateCount: session.tabs.pageEntries(private: true).count
               )
@@ -308,6 +311,7 @@ extension BrowserViewController: GalleryHost {
         gallery.view.alpha = 1
         tabsUI.gallery = nil
         tabsUI.galleryBackToPrivateStart = false
+        if currentTab == nil { setPrivateChrome(showsPrivateMode) }
         tabsUI.spareGallery = gallery
         applyToolbarItems()
         // Usually the bar is on its way back already. A zoom into the switcher turned back to the
@@ -333,6 +337,9 @@ extension BrowserViewController: GalleryHost {
     func dismissGalleryFading() {
         guard let gallery = tabsUI.gallery else { return }
         dropGalleryTransition()
+        // With nothing on screen the chrome comes back in the mode it lands in (the private way
+        // back may have gone with the last private card).
+        if currentTab == nil { setPrivateChrome(showsPrivateMode) }
         setChromeHiddenForGallery(false, animated: true)
         Motion.animate(Motion.quick, changes: { gallery.view.alpha = 0 }) { [weak self] in
             self?.removeGallery()

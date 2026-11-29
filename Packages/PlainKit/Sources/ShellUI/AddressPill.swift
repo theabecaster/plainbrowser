@@ -330,14 +330,22 @@ final class AddressPill: UIView {
             }
             return ceil(measured.size().width)
         }
-        var wanted = Self.privateMarked(plain, onPage: true)
-        var cut = 0
-        while width(wanted) > hostRoom, cut < plain.length - 4 {
-            cut += 1
-            let rest = NSMutableAttributedString(attributedString: plain.attributedSubstring(from: NSRange(location: cut, length: plain.length - cut)))
-            rest.insert(NSAttributedString(string: "…", attributes: rest.attributes(at: 0, effectiveRange: nil)), at: 0)
-            wanted = Self.privateMarked(rest, onPage: true)
+        // With the word, the host cut at its head; when that leaves fewer than ten of its
+        // characters, the word gives its room to the host (the mark and the Night glass still say
+        // private; design review, round 3).
+        func fitted(word: Bool) -> (NSAttributedString, Int) {
+            var wanted = Self.privateMarked(plain, onPage: word)
+            var cut = 0
+            while width(wanted) > hostRoom, cut < plain.length - 4 {
+                cut += 1
+                let rest = NSMutableAttributedString(attributedString: plain.attributedSubstring(from: NSRange(location: cut, length: plain.length - cut)))
+                rest.insert(NSAttributedString(string: "…", attributes: rest.attributes(at: 0, effectiveRange: nil)), at: 0)
+                wanted = Self.privateMarked(rest, onPage: word)
+            }
+            return (wanted, plain.length - cut)
         }
+        var (wanted, shown) = fitted(word: true)
+        if shown < min(10, plain.length) { (wanted, shown) = fitted(word: false) }
         if hostLabel.attributedText != wanted { hostLabel.attributedText = wanted }
     }
 

@@ -20,9 +20,10 @@ public enum TabDrag {
         let item = UIDragItem(itemProvider: provider)
         item.localObject = id
         // The page area arms its drop target for this drag (a split by drop, `PaneDropTarget`),
-        // and lets go when the drag is over: UIKit keeps the item for the session and releases it
-        // at its end, wherever the drag ended (dropped, cancelled, in another app), and the mark
-        // goes with it.
+        // and lets go when the drag is over: the list says so as its session ends
+        // (`sessionDidEnd`). The mark is the fallback: UIKit keeps the item for the session and
+        // releases it a moment after its end, wherever the drag ended (dropped, cancelled, in
+        // another app), and the mark goes with it. A second end for the same drag does nothing.
         let drag = UUID()
         NotificationCenter.default.post(name: didBegin, object: nil, userInfo: [tabKey: id, dragKey: drag])
         objc_setAssociatedObject(item, &endMarkKey, EndMark(drag: drag), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -51,6 +52,15 @@ public enum TabDrag {
         }
     }
 
+    /// A list's drag session ended (`dragSessionDidEnd`): its drags are over now, not when UIKit
+    /// lets go of their items a moment later.
+    @MainActor static func sessionDidEnd(_ session: any UIDragSession) {
+        for item in session.items {
+            guard let mark = objc_getAssociatedObject(item, &endMarkKey) as? EndMark else { continue }
+            NotificationCenter.default.post(name: didEnd, object: nil, userInfo: [dragKey: mark.drag])
+        }
+    }
+
     /// The dragged tab of a drag that began in this app, nil for another app's drag.
     public static func localTab(_ session: any UIDropSession) -> UUID? {
         session.localDragSession?.items.first?.localObject as? UUID
@@ -72,6 +82,20 @@ public enum TabDrag {
                 open(urls)
             }
         }
+    }
+}
+
+extension TabStripViewController {
+    /// The drag is over: the page area's drop target lets go now (`TabDrag.didEnd`).
+    public func collectionView(_ collectionView: UICollectionView, dragSessionDidEnd session: any UIDragSession) {
+        TabDrag.sessionDidEnd(session)
+    }
+}
+
+extension SideTabsViewController {
+    /// The drag is over: the page area's drop target lets go now (`TabDrag.didEnd`).
+    public func collectionView(_ collectionView: UICollectionView, dragSessionDidEnd session: any UIDragSession) {
+        TabDrag.sessionDidEnd(session)
     }
 }
 #endif

@@ -4355,8 +4355,8 @@ Site chat (`docs/research/site-chat.md`) needs a server. Phase 1 builds its read
   `here` counts come from `getWebSockets`, and each socket's catch-up mark rides in its
   attachment, so eviction changes nothing.
 - **Why not the alternatives:** a VM or container (a server to patch and keep up, for one
-  person); Firebase or Supabase realtime (a third party would see every
-  read and hold the data); server-sent events (bills the whole connection); polling (costlier and less live).
+  person); Firebase or Supabase realtime (a third party would see every read and hold the data);
+  server-sent events (bills the whole connection); polling (costlier and less live).
   Lock-in is the cost: Durable Objects have no portable equivalent, so the live layer would be
   rewritten on a move (plan, section 11).
 - **No web framework:** four routes do not need one; a small `match()` in `src/index.ts` keeps the

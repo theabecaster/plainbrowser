@@ -24,6 +24,14 @@ enum TabDragPreview {
         return parameters
     }
 
+    /// The cell's own bounds and traits, from the layout when the cell is off screen (a drop
+    /// after the list scrolled), so the preview never falls back to UIKit's whole rectangle.
+    static func cell(_ collectionView: UICollectionView, _ indexPath: IndexPath) -> (CGRect, UITraitCollection)? {
+        if let cell = collectionView.cellForItem(at: indexPath) { return (cell.bounds, cell.traitCollection) }
+        guard let attributes = collectionView.layoutAttributesForItem(at: indexPath) else { return nil }
+        return (CGRect(origin: .zero, size: attributes.size), collectionView.traitCollection)
+    }
+
     /// The same shape for the menu a long press opens before the drag: the tab lifts once, in
     /// its own shape, whether it then shows its menu or moves.
     static func targeted(_ cell: UICollectionViewCell?, _ parameters: UIPreviewParameters) -> UITargetedPreview? {
@@ -61,11 +69,10 @@ extension TabStripViewController {
     /// The strip's plate: 30 pt high in the middle of the 44 pt cell (`TabStripCell`). The strip
     /// is drawn dark while private (`setPrivate`); its ground is then Night.
     private func liftedTab(at indexPath: IndexPath) -> UIDragPreviewParameters? {
-        guard let cell = collectionView.cellForItem(at: indexPath) else { return nil }
-        let bounds = cell.bounds
+        guard let (bounds, traits) = TabDragPreview.cell(collectionView, indexPath) else { return nil }
         let plate = bounds.insetBy(dx: 0, dy: max(0, (bounds.height - Self.tabHeight) / 2))
         let ground = view.overrideUserInterfaceStyle == .dark ? Palette.night : Palette.background
-        return TabDragPreview.parameters(plate: plate, ground: ground, traits: cell.traitCollection)
+        return TabDragPreview.parameters(plate: plate, ground: ground, traits: traits)
     }
 }
 
@@ -100,10 +107,10 @@ extension SideTabsViewController {
     /// (`SideTabMetrics.markFrame`), so a rail lifts the tile's square and Expanded the whole row.
     /// The column is drawn dark while private (`setPrivate`); its ground is then its own.
     private func liftedTab(at indexPath: IndexPath) -> UIDragPreviewParameters? {
-        guard let cell = collectionView.cellForItem(at: indexPath) else { return nil }
-        let plate = SideTabMetrics.markFrame(rowHeight: cell.bounds.height, visibleWidth: visibleWidth)
+        guard let (bounds, traits) = TabDragPreview.cell(collectionView, indexPath) else { return nil }
+        let plate = SideTabMetrics.markFrame(rowHeight: bounds.height, visibleWidth: visibleWidth)
         let ground = view.overrideUserInterfaceStyle == .dark ? Palette.privateBackground : Palette.background
-        return TabDragPreview.parameters(plate: plate, ground: ground, traits: cell.traitCollection)
+        return TabDragPreview.parameters(plate: plate, ground: ground, traits: traits)
     }
 }
 #endif

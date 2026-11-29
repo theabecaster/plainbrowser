@@ -1675,6 +1675,16 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         return button.window == nil ? pill : button
     }
 
+    #if DEBUG
+    /// `-PlainAnimationSpeed <share>`: Debug builds only, for the page sheet's frame strips.
+    static let debugAnimationSpeed: Float? = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-PlainAnimationSpeed"), index + 1 < arguments.count,
+              let speed = Float(arguments[index + 1]), speed > 0 else { return nil }
+        return speed
+    }()
+    #endif
+
     private func endPageSheetShow() {
         guard let state = pageSheetShow else { return }
         pageSheetShow = nil
@@ -1718,6 +1728,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         controller.onDismissed = { [weak self] in self?.sheetDidClose() }
         pageSheet = controller
+        #if DEBUG
+        // Frame strips of the motion (PageSheetMotionCaptureTests): the window's animations run
+        // at this share of their speed, so screenshots can sample every frame's worth.
+        if let speed = Self.debugAnimationSpeed, view.window?.layer.speed != speed { view.window?.layer.speed = speed }
+        #endif
         if controller.growsFromSource {
             present(controller, animated: false)
         } else {

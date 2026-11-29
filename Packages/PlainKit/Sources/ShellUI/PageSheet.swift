@@ -73,35 +73,28 @@ final class PageSheetController: UIViewController {
         Signposts.signposter.emitEvent(Signposts.pageSheetFirstFrame)
         guard growsFromSource, !hasGrown else { return }
         hasGrown = true
-        guard let parts = popoverParts() else { return onRest() }
-        PagePopoverMotion.open(card: parts.card.layer, content: view.layer, tip: parts.tip, rest: onRest)
+        grow()
+    }
+
+    /// The popover's arrival: it grows out of its button, or, when the system's popover views are
+    /// not the shape the motion expects, fades in as the system's would (it was presented without
+    /// the system's fade).
+    func grow() {
+        let container = presentationController?.containerView
+        if let parts = PagePopoverMotion.parts(of: view, in: container) {
+            PagePopoverMotion.open(card: parts.card.layer, content: view.layer, tip: parts.tip, rest: onRest)
+        } else {
+            PagePopoverMotion.fadeIn(PagePopoverMotion.fallbackView(of: view, in: container).layer)
+            onRest()
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        guard animated, growsFromSource, isBeingDismissed, !Motion.prefersCrossfade, let parts = popoverParts() else { return }
+        guard animated, growsFromSource, isBeingDismissed, !Motion.prefersCrossfade,
+              let parts = PagePopoverMotion.parts(of: view, in: presentationController?.containerView) else { return }
         Signposts.signposter.emitEvent(Signposts.pageSheetClose)
         PagePopoverMotion.close(card: parts.card.layer, surface: parts.surface.layer, content: view.layer, tip: parts.tip)
-    }
-
-    /// The popover's pieces while this sheet is in one: `card`, the system's view that holds the
-    /// paper background and this view (the whole popover, shadow included); `surface`, the
-    /// paper; and the arrow's tip measured from the card's center, the point the motion scales
-    /// about. Nil as a bottom sheet, or before the popover has a size.
-    private func popoverParts() -> (card: UIView, surface: PaperPopoverBackground, tip: CGPoint)? {
-        var ancestor = view.superview
-        while let card = ancestor, !(card is UIWindow) {
-            let nearby = card.subviews + card.subviews.flatMap(\.subviews)
-            if let surface = nearby.lazy.compactMap({ $0 as? PaperPopoverBackground }).first {
-                if surface.bounds.isEmpty { card.layoutIfNeeded() }
-                guard !surface.bounds.isEmpty else { return nil }
-                surface.layoutIfNeeded()
-                let tip = card.convert(surface.arrowTip, from: surface)
-                return (card, surface, CGPoint(x: tip.x - card.bounds.midX, y: tip.y - card.bounds.midY))
-            }
-            ancestor = card.superview
-        }
-        return nil
     }
 
     override func viewDidDisappear(_ animated: Bool) {

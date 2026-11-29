@@ -121,6 +121,10 @@ public enum Motion {
     /// the way in ~0.17 s, at rest by ~0.28 s; damping 0.92 gives the card well under a point of
     /// overshoot, a soft landing and no wobble.
     public static let popoverOpen = Spring(duration: 0.28, bounce: 0.08)
+    /// Where the growth ends: by 0.32 s the card is within 0.03% of its size (0.1 pt on a
+    /// 400 pt card). Core Animation's own settle runs to ~0.42 s on a spring that no longer moves
+    /// on screen, which only held the sheet's "at rest" back.
+    public static let popoverOpenRest: TimeInterval = 0.32
     /// The popover going back into its button: faster than it came, no bounce. Leaving never
     /// keeps the user waiting.
     public static let popoverClose = Spring(duration: 0.18, bounce: 0)

@@ -17,9 +17,62 @@ import UIKit
 /// is laid out per frame, and the motion runs in the render server from the tap's own commit.
 /// A close reads where the layers are on screen and leaves from there, so a tap mid-open closes
 /// from where the popover is.
+///
+/// Finding what to animate means walking UIKit's own popover views, which are not API and may
+/// change. The walk only trusts what it can check (`parts`); when it finds no card, the popover
+/// fades in as the system's does (`fadeIn`) and closes under the system's fade alone.
 @MainActor
 enum PagePopoverMotion {
-    private static let key = "pagePopover"
+    static let key = "pagePopover"
+
+    /// What the motion moves: `card`, the system's view holding the paper background and the
+    /// sheet's view (the whole popover, shadow included); `surface`, the paper; `tip`, the
+    /// arrow's tip measured from the card's center, the point it scales about.
+    struct Parts {
+        let card: UIView
+        let surface: PaperPopoverBackground
+        let tip: CGPoint
+    }
+
+    /// The popover around `content`, below `container` (the presentation's container view), or
+    /// nil when the views are not the shape the motion expects: no `PaperPopoverBackground`
+    /// beside `content`, the container itself as the card (it holds the dimming view too), or no
+    /// size yet. Nil as a bottom sheet.
+    static func parts(of content: UIView, in container: UIView?) -> Parts? {
+        var ancestor = content.superview
+        while let card = ancestor, card !== container, !(card is UIWindow) {
+            let nearby = card.subviews + card.subviews.flatMap(\.subviews)
+            if let surface = nearby.lazy.compactMap({ $0 as? PaperPopoverBackground }).first {
+                if surface.bounds.isEmpty || card.bounds.isEmpty { card.layoutIfNeeded() }
+                guard !surface.bounds.isEmpty, !card.bounds.isEmpty else { return nil }
+                surface.layoutIfNeeded()
+                let tip = card.convert(surface.arrowTip, from: surface)
+                return Parts(card: card, surface: surface, tip: CGPoint(x: tip.x - card.bounds.midX, y: tip.y - card.bounds.midY))
+            }
+            ancestor = card.superview
+        }
+        return nil
+    }
+
+    /// What fades in when `parts` finds nothing: the topmost view under `container` that holds
+    /// `content` (the system's popover, as its own fade moves it), else `content` itself.
+    static func fallbackView(of content: UIView, in container: UIView?) -> UIView {
+        guard let container else { return content }
+        var view = content
+        while let parent = view.superview, parent !== container {
+            if parent is UIWindow { return content }
+            view = parent
+        }
+        return view.superview === container ? view : content
+    }
+
+    /// The system's appearance in place of the growth: a fade of `layer`, the Reduce Motion
+    /// crossfade's length.
+    static func fadeIn(_ layer: CALayer) {
+        let appear = fade(from: 0, to: 1, duration: Motion.crossfadeDuration)
+        appear.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.add(appear, forKey: key + ".fallback")
+    }
 
     /// Scale `scale` about `tip`, a point given from the layer's anchor (its `position`).
     static func transform(scale: CGFloat, about tip: CGPoint) -> CATransform3D {
@@ -34,7 +87,7 @@ enum PagePopoverMotion {
     static func open(card: CALayer, content: CALayer, tip: CGPoint, rest: @escaping () -> Void) {
         CATransaction.begin()
         CATransaction.setCompletionBlock(rest)
-        let grow = spring(Motion.popoverOpen, keyPath: "transform")
+        let grow = spring(Motion.popoverOpen, keyPath: "transform", until: Motion.popoverOpenRest)
         grow.fromValue = transform(scale: Motion.popoverStartScale, about: tip)
         grow.toValue = CATransform3DIdentity
         card.add(grow, forKey: key + ".transform")
@@ -45,7 +98,7 @@ enum PagePopoverMotion {
         appear.beginTime = content.convertTime(CACurrentMediaTime(), from: nil) + Motion.popoverContentDelay
         appear.fillMode = .backwards
         content.add(appear, forKey: key + ".opacity")
-        let settle = spring(Motion.popoverOpen, keyPath: "transform")
+        let settle = spring(Motion.popoverOpen, keyPath: "transform", until: Motion.popoverOpenRest)
         let length = max(1, hypot(tip.x, tip.y))
         settle.fromValue = CATransform3DMakeTranslation(
             tip.x / length * Motion.popoverContentSettle, tip.y / length * Motion.popoverContentSettle, 0
@@ -75,10 +128,11 @@ enum PagePopoverMotion {
         content.add(settle, forKey: key + ".transform")
     }
 
-    private static func spring(_ spring: Spring, keyPath: String) -> CASpringAnimation {
+    /// A spring run to `until` at most (else Core Animation's settle, within 0.1% of rest).
+    private static func spring(_ spring: Spring, keyPath: String, until: TimeInterval = .infinity) -> CASpringAnimation {
         let animation = CASpringAnimation(perceptualDuration: spring.duration, bounce: spring.bounce)
         animation.keyPath = keyPath
-        animation.duration = animation.settlingDuration
+        animation.duration = min(animation.settlingDuration, until)
         return animation
     }
 

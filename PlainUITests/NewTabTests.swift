@@ -7,7 +7,7 @@ import XCTest
 final class NewTabTests: XCTestCase {
     private var server: TestServer!
 
-    private func launch() throws -> XCUIApplication {
+    private func launch(_ extra: [String] = []) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
             server = try TestServer()
@@ -15,7 +15,7 @@ final class NewTabTests: XCTestCase {
             addTeardownBlock { [server] in server?.stop() }
         }
         let app = XCUIApplication.isolated()
-        app.launchArguments += ["-PlainInMemoryStore"]
+        app.launchArguments += ["-PlainInMemoryStore"] + extra
         app.launch()
         XCTAssertTrue(app.waitForFirstScreen())
         return app
@@ -133,5 +133,50 @@ final class NewTabTests: XCTestCase {
         expectNewTabField(app)
         go(app, to: "/b", heading: "Page B")
         expectTabCount(app, 2)
+    }
+
+    /// New Tab over an empty tab of the same kind reuses it: the field opens on it, and no second
+    /// empty tab is made (state rules, principle 7).
+    func testNewTabOverAnEmptyTabReusesIt() throws {
+        let app = try launch()
+        go(app, to: "/a", heading: "Page A")
+        app.buttons["newTab"].firstMatch.tap()
+        expectNewTabField(app)
+        // ⌘T again, on the empty tab with its field up: the same tab.
+        app.typeKey("t", modifierFlags: .command)
+        expectNewTabField(app)
+        go(app, to: "/b", heading: "Page B")
+        expectTabCount(app, 2)
+    }
+
+    /// The start screen's mark still spins with the search field up: the clear sheet passes a drag
+    /// on the mark through to it and stays open; a tap away from the card still closes it.
+    func testTheMarkSpinsUnderTheOpenField() throws {
+        // With favorites only, the empty field shows their strip and no rows, so the mark stays
+        // up under the open field (rows or the first-run sentence would make it recede).
+        let app = try launch(["-PlainSeedFavorites"])
+        let field = app.textFields["searchField"]
+        if !(field.exists && field.hasKeyboardFocus) { app.buttons["addressPill"].firstMatch.tap() }
+        let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)
+        XCTAssertEqual(XCTWaiter().wait(for: [focused], timeout: 3), .completed)
+        let mark = app.images["startMark"]
+        XCTAssertTrue(mark.waitForExistence(timeout: 3), "the mark shows under the empty field")
+        XCTAssertTrue(mark.isHittable, "the sheet leaves the mark its touches")
+        // A drag down the ring's side: it spins, and the field keeps the keyboard.
+        let from = mark.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.2))
+        let to = mark.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.9))
+        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
+        Thread.sleep(forTimeInterval: 0.6)
+        XCTAssertTrue(field.exists && field.hasKeyboardFocus, "spinning the mark keeps the search open")
+        mark.tap()
+        Thread.sleep(forTimeInterval: 0.6)
+        XCTAssertTrue(field.exists && field.hasKeyboardFocus, "a tap on the mark keeps the search open")
+        // Away from the mark and the card, a tap still closes the field (the bottom sheet: the
+        // top bar's dropdown has no fixed clear spot to tap).
+        guard app.buttons["search.close"].exists else { return }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.12)).tap()
+        let closed = NSPredicate { _, _ in !(field.exists && field.hasKeyboardFocus) }
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: closed, object: nil)], timeout: 3), .completed,
+                       "a tap beside the mark closes the field")
     }
 }

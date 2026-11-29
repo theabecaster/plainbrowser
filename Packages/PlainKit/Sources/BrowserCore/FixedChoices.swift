@@ -1221,4 +1221,82 @@ public enum FixedChoices {
     /// A change of focus eases the veil from one pane to the other over this long (s). Short: it
     /// answers the tap, and the page tapped is already the one being read.
     public static let paneFocusFade = 0.15
+
+    // MARK: Chat (docs/research/site-chat.md, section 6; docs/research/site-chat-api.md, "Keys")
+
+    /// A page key longer than this (UTF-8 bytes) gets no page thread, only the site's: the
+    /// server's limit, and a key that long is a generated address, not a page people share.
+    public static let chatMaxPathKeyBytes = 2_048
+    /// Host prefixes that serve the same pages as the bare host: the mobile and AMP copies of a
+    /// site are the same article, so they share its thread. Stripped repeatedly
+    /// (`www.m.example.com`), never down to a single label.
+    public static let chatSameSiteHostPrefixes = ["www.", "m.", "mobile.", "amp."]
+    /// Hosts that show exactly the pages of another host under the same paths: one thread for a
+    /// post however it was reached. Old and new Reddit are skins over the same threads; Twitter's
+    /// addresses redirect to X's.
+    public static let chatHostAliases: [String: String] = [
+        "old.reddit.com": "reddit.com", "new.reddit.com": "reddit.com", "twitter.com": "x.com",
+    ]
+    /// Hosted platforms the Public Suffix List does not list, where each subdomain is someone's
+    /// own publication (`alice.substack.com`). Without this every Substack would share one site
+    /// thread with every other.
+    public static let chatSubdomainSites: Set<String> = ["substack.com", "medium.com", "wordpress.com", "tumblr.com"]
+    /// Platforms where the site is a path: a repository, a channel, a subreddit, a writer. The
+    /// pattern is the path's leading segments: `*` any name, `@*` a name starting with `@`, other
+    /// text that literal segment. A page further down (`/issues/5`) is a page of that site. Names
+    /// are case-insensitive on all four, so they are lowercased.
+    public static let chatPathSites: [String: [String]] = [
+        "github.com": ["*", "*"], "youtube.com": ["@*"], "reddit.com": ["r", "*"], "medium.com": ["@*"],
+    ]
+    /// GitHub's own sections that look like `owner/repo` but are not a repository: they stay pages
+    /// of github.com instead of becoming sites of their own.
+    public static let chatGitHubSections: Set<String> = [
+        "about", "apps", "collections", "customer-stories", "enterprise", "explore", "features",
+        "marketplace", "new", "notifications", "orgs", "pricing", "pulls", "issues", "search",
+        "security", "settings", "sponsors", "topics", "trending",
+    ]
+    /// The query parameters that name the page itself on sites that identify pages by query, per
+    /// host and its subdomains. Every other parameter is dropped from the page key, which drops
+    /// tracking, sorting and session parameters with it. Small on purpose: an entry only where
+    /// the path alone is the same for every page (YouTube's `/watch`, Hacker News' `/item`,
+    /// Google Play's `/store/apps/details`).
+    public static let chatIdentityParameters: [String: [String]] = [
+        "youtube.com": ["v"], "news.ycombinator.com": ["id"], "play.google.com": ["id"],
+    ]
+    /// Host endings that never name a public website: the machine itself, the local network,
+    /// private DNS zones, the tailnet and the names reserved for testing (RFC 6761, RFC 8375).
+    /// A thread there would publish the name of someone's own machine.
+    public static let chatLocalHostSuffixes = ["localhost", "local", "lan", "internal", "home.arpa", "ts.net", "test", "invalid"]
+    /// Path segments (lowercased, extension dropped) of pages that belong to one person: signing
+    /// in, accounts, mail, carts, payment and admin. Their address can carry a secret and their
+    /// content is nobody else's, so they get the site's thread only.
+    public static let chatPrivatePathSegments: Set<String> = [
+        "login", "logon", "signin", "sign-in", "sign_in", "signup", "sign-up", "register", "logout", "signout",
+        "account", "accounts", "myaccount", "my-account", "settings", "preferences", "inbox", "messages",
+        "message", "mail", "checkout", "cart", "basket", "billing", "payment", "payments", "orders", "admin",
+        "wp-admin", "wp-login", "dashboard", "auth", "oauth", "oauth2", "sso", "password", "reset", "verify",
+        "unsubscribe", "invite",
+    ]
+    /// Search results get the site's thread only: a results page is what one person typed, not a
+    /// page others land on, and its address carries the query. Path segments that mean results.
+    public static let chatSearchPathSegments: Set<String> = ["search", "results"]
+    /// The query parameters that carry a typed search. `s` (WordPress) is left out: X's share
+    /// links carry `?s=` on every post.
+    public static let chatSearchParameters: Set<String> = ["q", "query", "search", "search_query"]
+    /// Words in a query parameter's name (split at `_`, `-`, `.` and case changes; `id` may follow,
+    /// as in `sessionid`) that mean the address holds a secret: a sign-in code, a signed link, a
+    /// password reset. Such a page gets the site's thread only, or the thread would publish it.
+    public static let chatSecretParameterWords: Set<String> = [
+        "token", "code", "state", "sig", "signature", "key", "auth", "session", "sid", "reset", "secret",
+        "password", "otp",
+    ]
+    /// A run of letters and digits in a path segment (between `-`, `.` and `~`) at least this
+    /// long that mixes classes like random text is a secret, as in a private share link
+    /// (`/d/1BxiMVs0XRA5nFMd...`). Twenty is past every readable word and short id (YouTube 11,
+    /// Amazon 10, a Medium post's hex 12) and below every common token (UUIDs aside, 22 and up).
+    public static let chatSecretRunLength = 20
+    /// The share of neighbouring characters in such a run that switch between letter and digit
+    /// or between cases. Random base-62 text switches about 0.6 of the time, random hex about
+    /// 0.45; a word with a year in it about 0.05.
+    public static let chatSecretRunMixing = 0.25
 }

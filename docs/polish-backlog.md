@@ -159,9 +159,9 @@ bucket B7"). Left: one of them, and one found on the way.
   b1f6a37b, same results with the motion): `FeatureSheetTests` `testAddedFavorite…` ("Remove
   from Favorites" is not a button in the page sheet: Favorite is a captioned chip there),
   `testHistoryShows…` and `testSheetDoneSits…` (History opens in the side pane on a regular
-  width; the tests wait for `historySheet`); `PageFeatureTests` `testPrintAndSaveAsPDF` (iPad: no
-  "Print" cell in the iPad share sheet; Duo inner: see the next item) and, on the Duo inner
-  screen only, `testTranslatePageAndShowOriginal` (next item) and `testPageMenuFitsTheScreen`
+  width; the tests wait for `historySheet`); on the Duo inner screen only, `PageFeatureTests`
+  `testPrintAndSaveAsPDF` and `testTranslatePageAndShowOriginal` (next item) and
+  `testPageMenuFitsTheScreen`
   (menu.history ends 4 pt below the 669 pt window: the popover scrolls by 4 pt there).
 - **Taps from the app's frame miss on the Duo's inner screen.** XCUITest reports the app's
   frame there in the screen's portrait axes (669 × 951) while the window and its elements are
@@ -177,8 +177,9 @@ bucket B7"). Left: one of them, and one found on the way.
   device.
 - **Share from the page sheet on iPad crashed** ("UIPopoverPresentationController should have a
   non-nil sourceView or barButtonItem"): Share pointed from the More toolbar item, which is not
-  on screen under the wide top bar. It now points from the view the sheet hung from. On `dev` the
-  same test failed on the missing "Print" cell instead; why `dev` didn't raise is not known.
+  on screen under the wide top bar. It now points from the view the sheet hung from, and
+  `testPrintAndSaveAsPDF` passes on iPad (on `dev` it failed: no share sheet cells; why `dev`
+  didn't raise is not known).
 
 ## Wait (active lanes)
 

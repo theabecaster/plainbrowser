@@ -4500,9 +4500,14 @@ inner screen, iPad) came and went with the system's fade.
   screen's edges, dismiss on a tap outside and tell VoiceOver, all of which the system popover
   does. An animator on the `.popover` style: UIKit doesn't promise to ask for one there. Changing
   the layer's anchor point to the tip: it moves the frame under UIKit's layout.
-- **Measured** (simulator, Duo inner screen, Debug, one binary with the system's fade behind a
-  temporary launch argument, launches in turn, 15 opens): More's tap to the sheet's first frame
-  handed to the commit (`pageSheet.firstFrame`) 26 ms on both paths (43 to 61 ms on a launch's
-  first open, both paths): no new delay. `pageSheet.show` ends at 232 ms with the system's fade
-  and at 424 ms here, which is Core Animation's settle of the spring (within 0.1% of rest); the
-  card is 90% of the way 0.17 s after its first frame.
+- **Measured** (simulator, iPad Pro 13", Debug, one binary, 7 opens each; the system's fade is
+  the Reduce Motion path): More's tap to the sheet's first frame handed to the commit
+  (`pageSheet.firstFrame`) 24 to 25 ms on both paths: no new delay. `pageSheet.show` ends at
+  232 ms with the system's fade and at 389 ms here (the growth's 0.36 s); the card is 90% of the
+  way 0.17 s after its first frame. The menu takes taps from its first frame: it is presented
+  without a transition, and the layers' own values are at rest, so hit testing sees the
+  finished layout (a tap in the first ~0.15 s lands where the menu rests, not where it is drawn).
+- **Not a cause of slow UI tests:** an earlier capture run waited ~120 s per XCUITest step. On
+  one host, `dev` and this branch ran the same capture test with the same idle waits (~1.4 s per
+  step, 41 s and 48 s in all), and every animation here is removed or the popover is gone when it
+  ends; the slow run was the host.

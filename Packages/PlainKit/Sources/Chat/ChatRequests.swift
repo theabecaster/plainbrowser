@@ -70,10 +70,13 @@ extension ChatError {
         case "too_long": self = .tooLong
         case "held": self = .held
         case "bad_request": self = .badRequest
+        case "internal": self = .unavailable
         default:
             switch status {
-            case 400, 422: self = .badRequest
-            case 401, 403: self = .unauthorized
+            // The contract's statuses (site-chat-api.md, "Basics"), for a body without a known code.
+            case 400, 405, 422, 426: self = .badRequest
+            case 401: self = .unauthorized
+            case 403: self = .blockedSite
             case 404: self = .notFound
             case 410: self = .removed
             case 413: self = .tooLong

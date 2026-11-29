@@ -61,7 +61,7 @@ import Testing
     @Test(arguments: [
         ("not_found", ChatError.notFound), ("ineligible", .ineligible), ("blocked_site", .blockedSite),
         ("removed", .removed), ("unauthorized", .unauthorized), ("rate_limited", .rateLimited(retryAfter: .seconds(12))),
-        ("too_long", .tooLong), ("held", .held), ("bad_request", .badRequest),
+        ("too_long", .tooLong), ("held", .held), ("bad_request", .badRequest), ("internal", .unavailable),
     ])
     func everyContractCode(code: String, error: ChatError) {
         // The code wins over the status: a 400 that says rate_limited is rate_limited.
@@ -70,8 +70,8 @@ import Testing
     }
 
     @Test(arguments: [
-        (400, ChatError.badRequest), (401, .unauthorized), (403, .unauthorized), (404, .notFound), (410, .removed),
-        (413, .tooLong), (422, .badRequest), (429, .rateLimited(retryAfter: nil)), (500, .unavailable),
+        (400, ChatError.badRequest), (401, .unauthorized), (403, .blockedSite), (404, .notFound), (405, .badRequest),
+        (410, .removed), (413, .tooLong), (422, .badRequest), (426, .badRequest), (429, .rateLimited(retryAfter: nil)), (500, .unavailable),
         (502, .unavailable), (503, .unavailable), (418, .badResponse), (304, .badResponse),
     ])
     func statusWithoutACode(status: Int, error: ChatError) {

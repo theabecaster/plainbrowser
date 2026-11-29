@@ -126,7 +126,8 @@ public struct ChatSiteRoom: Sendable, Equatable {
     public var siteThread: ChatThreadSummary?
     /// Listed page threads, newest activity first.
     public var threads: [ChatThreadSummary]
-    /// Every live page thread on the site, listed or not: lowercase hex `urlHash` to thread id.
+    /// Every page thread on the site that is not removed (live or locked), listed or not, up to
+    /// the server's 2,000 most active: lowercase hex `urlHash` to thread id.
     public var pageHashes: [String: String]
 
     public init(
@@ -179,6 +180,9 @@ public enum ChatLiveEvent: Sendable, Equatable {
     case here(count: Int)
     /// The thread was locked, reopened or removed. After `.removed` the connection ends.
     case state(ChatThread.State)
+    /// The app was too far behind for the server to replay what it missed: load the thread again
+    /// (`GET /v1/t/{id}`). Live events go on arriving after it.
+    case resync
 }
 
 /// Why a chat request failed. The app shows its own words for each case, never server text.
@@ -199,7 +203,7 @@ public enum ChatError: Error, Sendable, Equatable {
     case offline
     /// The server took longer than the client waits.
     case timedOut
-    /// The server can't be reached or failed (no such host, refused, 5xx).
+    /// The server can't be reached or failed (no such host, refused, 5xx and its `internal`).
     case unavailable
     /// The server answered something the client can't read.
     case badResponse

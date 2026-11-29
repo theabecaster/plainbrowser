@@ -232,6 +232,21 @@ final class LiveRecorder: Sendable {
         #expect(connector.connectCount == 1)
     }
 
+    @Test func resyncPassesThroughAndLiveFramesFollow() async throws {
+        // Too far behind: the server sends resync instead of the replay, then live frames.
+        let socket = FakeSocket(frames: [#"{"type":"resync"}"#, ChatJSON.messageFrame(seq: 250)])
+        let connector = FakeConnector([.open(socket)])
+        let recorder = LiveRecorder()
+        let task = recorder.consume(live(connector, sleeper: FakeSleeper()).events(thread: "abcDEF0123", after: 3))
+        await eventually { recorder.events.count == 2 && socket.isWaiting }
+        #expect(recorder.events.first == .resync)
+        #expect(recorder.messageSeqs == [250])
+        #expect(!socket.isClosed)
+        #expect(connector.connectCount == 1)
+        task.cancel()
+        await task.value
+    }
+
     @Test func lockedThreadStaysConnected() async throws {
         let socket = FakeSocket(frames: [#"{"type":"state","state":"locked"}"#])
         let recorder = LiveRecorder()

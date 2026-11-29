@@ -217,6 +217,7 @@ import Testing
         #expect(event(#"{"type":"state","state":"locked"}"#) == .state(.locked))
         #expect(event(#"{"type":"state","state":"removed"}"#) == .state(.removed))
         #expect(event(#"{"type":"state","state":"live"}"#) == .state(.live))
+        #expect(event(#"{"type":"resync"}"#) == .resync)
     }
 
     @Test func unknownThreadStateInAFrameIsLocked() {

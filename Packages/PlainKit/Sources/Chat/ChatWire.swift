@@ -71,6 +71,8 @@ enum ChatWire {
         case "state":
             guard let state = frame.state else { return nil }
             return .state(threadState(state))
+        case "resync":
+            return .resync
         default:
             return nil
         }

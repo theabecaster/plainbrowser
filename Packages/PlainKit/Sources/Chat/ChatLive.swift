@@ -44,8 +44,9 @@ public struct ChatTaskSleeper: ChatSleeping {
 
 /// An open thread's live connection (`GET /v1/t/{id}/live?after=<seq>`, contract "Read").
 ///
-/// `events(thread:after:)` returns an `AsyncThrowingStream` of `ChatLiveEvent`: first every
-/// message after `after` (the server's catch-up), then live frames. A stream that throws, rather
+/// `events(thread:after:)` returns an `AsyncThrowingStream` of `ChatLiveEvent`: first the
+/// messages after `after` (the server's catch-up, at most 100; past that one `.resync`, and the
+/// screen loads the thread again), then live frames. A stream that throws, rather
 /// than one that just ends, because the screen must tell "the thread is gone" (`notFound`,
 /// `removed`, `ineligible`: it shows a note) from "you stopped watching" (nothing to show).
 /// Dropped connections are not errors; they reconnect by themselves:

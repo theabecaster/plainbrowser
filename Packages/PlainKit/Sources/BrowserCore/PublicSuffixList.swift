@@ -43,22 +43,23 @@ struct PublicSuffixList: Sendable {
     /// `host` is lowercase ASCII (punycode) without a trailing dot; nil when it has an empty label.
     func publicSuffix(of host: String) -> Substring? { match(host)?.suffix }
 
-    /// The public suffix and whether a rule of the list named it. `isListed` is false when only
-    /// the implicit `*` matched: the top-level domain is not in the list (`payroll.corp`), which
-    /// for chat means an internal name, not a public site.
-    func match(_ host: String) -> (suffix: Substring, isListed: Bool)? {
+    /// The public suffix, whether a rule of the list named it, and whether a wildcard rule
+    /// (`*.run.app`) did, so the suffix's first label is the host's own, not the list's.
+    /// `isListed` is false when only the implicit `*` matched: the top-level domain is not in the
+    /// list (`payroll.corp`), which for chat means an internal name, not a public site.
+    func match(_ host: String) -> (suffix: Substring, isListed: Bool, isWildcard: Bool)? {
         let starts = Self.labelStarts(of: host)
         guard !starts.isEmpty else { return nil }
         for (index, start) in starts.enumerated() where exceptions.contains(host[start...]) {
             // An exception names a registrable domain: its suffix is the rule minus its first label.
-            return (index + 1 < starts.count ? host[starts[index + 1]...] : host[start...], true)
+            return (index + 1 < starts.count ? host[starts[index + 1]...] : host[start...], true, false)
         }
         for (index, start) in starts.enumerated() {
             let suffix = host[start...]
-            if rules.contains(suffix) { return (suffix, true) }
-            if index + 1 < starts.count, wildcards.contains(host[starts[index + 1]...]) { return (suffix, true) }
+            if rules.contains(suffix) { return (suffix, true, false) }
+            if index + 1 < starts.count, wildcards.contains(host[starts[index + 1]...]) { return (suffix, true, true) }
         }
-        return (host[starts[starts.count - 1]...], false)
+        return (host[starts[starts.count - 1]...], false, false)
     }
 
     /// The public suffix plus one label (`example.co.uk` for `www.example.co.uk`); nil when the

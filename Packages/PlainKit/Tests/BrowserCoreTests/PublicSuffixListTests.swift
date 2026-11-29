@@ -77,6 +77,18 @@ import Testing
         #expect(try #require(list.match("alice.github.io")).isListed)
     }
 
+    /// A wildcard rule's label is the host's own: `*.run.app` swallows `abc` into `abc.run.app`.
+    @Test func wildcardMatchesAreFlagged() throws {
+        let list = PublicSuffixList.shared
+        let wild = try #require(list.match("app.a3f9c0e1b2d4f6a8.run.app"))
+        #expect(wild.suffix == "a3f9c0e1b2d4f6a8.run.app")
+        #expect(wild.isWildcard)
+        #expect(try #require(list.match("b.test.ck")).isWildcard)
+        #expect(try #require(list.match("www.ck")).isWildcard == false)
+        #expect(try #require(list.match("alice.github.io")).isWildcard == false)
+        #expect(try #require(list.match("github.io")).isWildcard == false)
+    }
+
     @Test(arguments: ["", ".", ".com", ".example.com", "example..com", "example.com.", "..", "a."])
     func nastyHostsHaveNoDomain(host: String) {
         #expect(PublicSuffixList.shared.registrableDomain(of: host) == nil)

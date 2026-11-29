@@ -1,4 +1,5 @@
 @testable import BrowserCore
+import CryptoKit
 import Foundation
 import Testing
 
@@ -70,10 +71,14 @@ import Testing
         #expect(PublicSuffixList.shared.registrableDomain(of: host) == nil)
     }
 
-    /// The bundled list is the whole list: both sections, all three kinds of rule.
-    @Test func bundledListIsComplete() {
-        #expect(PublicSuffixList.shared.count > 9_000)
-        #expect(PublicSuffixList.version.hasPrefix("20"))
+    /// The bundled list is exactly the generated one: its rule count and the SHA-256 of its text
+    /// are pinned here. tools/psl/generate.sh prints both; a refresh updates them on purpose.
+    @Test func bundledListIsThePinnedOne() {
+        #expect(PublicSuffixList.version == "2026-11-28_07-14-22_UTC")
+        #expect(PublicSuffixList.shared.count == 10_509)
+        #expect(PublicSuffixList.source.split(separator: "\n").count == 10_509)
+        let digest = SHA256.hash(data: Data(PublicSuffixList.source.utf8)).map { String(format: "%02x", $0) }.joined()
+        #expect(digest == "f31721061797b10222f800bacd1b65b287ecbd8b9a364f5fa979b2e1926d5873")
         #expect(PublicSuffixList.source.split(separator: "\n").allSatisfy { line in
             line.utf8.allSatisfy { $0 < 0x80 } && line == line.lowercased()
         })

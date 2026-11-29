@@ -1232,7 +1232,8 @@ public enum FixedChoices {
     public static let chatMaxPathKeyBytes = 2_048
     /// An address longer than this (UTF-8 bytes) is not read past its host: site thread only. Four
     /// page keys' worth is past every address people share, and it bounds the work a hostile
-    /// address can cost (a few tens of microseconds).
+    /// address can cost: about 1.6 ms off the main thread at the cap (928 parameters, M-series
+    /// Mac, release), 2 µs past it.
     public static let chatMaxAddressBytes = 8_192
     /// Leading labels above a site's own host that serve the same pages: the mobile and AMP
     /// copies of an article share its thread. Only labels above the registrable domain or the

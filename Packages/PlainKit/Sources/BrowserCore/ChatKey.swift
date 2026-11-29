@@ -476,8 +476,8 @@ struct SafetyView {
 
     private mutating func addParameters(_ encoded: String) {
         for item in encoded.split(whereSeparator: { $0 == "&" || $0 == ";" }) {
-            let decoded = item.replacingOccurrences(of: "+", with: " ")
-            addParameter(Substring(decoded.removingPercentEncoding ?? decoded))
+            let decoded = item.contains("+") ? item.replacingOccurrences(of: "+", with: " ") : String(item)
+            addParameter(Substring(decoded.contains("%") ? decoded.removingPercentEncoding ?? decoded : decoded))
         }
     }
 
@@ -587,13 +587,17 @@ struct SafetyView {
 
     /// Lowercased, letters and digits only: `access_token` and `AccessToken` both `accesstoken`.
     static func compact(_ text: String) -> String {
-        String(text.lowercased().unicodeScalars.filter { $0.isASCII && (CharacterSet.alphanumerics.contains($0)) }.map(Character.init))
+        let bytes = text.utf8.compactMap { byte -> UInt8? in
+            ASCII.isDigit(byte) || ASCII.isLower(byte) ? byte : ASCII.isLetter(byte) ? byte + 32 : nil
+        }
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     /// Words of a name, lowercased, split at anything but letters and digits and at case changes,
     /// acronyms kept whole: `APIKey` is `api`, `key`; `signIn` is `sign`, `in`; `X-Amz-Signature`
     /// is `x`, `amz`, `signature`.
     static func words(of text: String) -> [String] {
+        if text.utf8.allSatisfy({ $0 < 0x80 }) { return asciiWords(of: Array(text.utf8)) }
         var words: [String] = []
         var word: [Character] = []
         let characters = Array(text)
@@ -613,6 +617,33 @@ struct SafetyView {
             word.append(character)
         }
         if !word.isEmpty { words.append(String(word).lowercased()) }
+        return words
+    }
+
+    /// `words(of:)` over ASCII bytes, the common case, without building characters.
+    private static func asciiWords(of bytes: [UInt8]) -> [String] {
+        var words: [String] = []
+        var start = 0
+        func isUpper(_ byte: UInt8) -> Bool { ASCII.isLetter(byte) && !ASCII.isLower(byte) }
+        func close(_ end: Int) {
+            if end > start { words.append(String(decoding: bytes[start..<end].map { isUpper($0) ? $0 + 32 : $0 }, as: UTF8.self)) }
+        }
+        for index in bytes.indices {
+            let byte = bytes[index]
+            guard ASCII.isLetter(byte) || ASCII.isDigit(byte) else {
+                close(index)
+                start = index + 1
+                continue
+            }
+            guard index > start, isUpper(byte) else { continue }
+            let previous = bytes[index - 1]
+            let next = index + 1 < bytes.count ? bytes[index + 1] : nil
+            if ASCII.isLower(previous) || ASCII.isDigit(previous) || (isUpper(previous) && next.map(ASCII.isLower) == true) {
+                close(index)
+                start = index
+            }
+        }
+        close(bytes.count)
         return words
     }
 
@@ -663,7 +694,9 @@ enum PercentEncoding {
         var pending: [UInt8] = []
         func flush() {
             guard !pending.isEmpty else { return }
-            let text = String(validating: pending, as: UTF8.self).map { Array($0.precomposedStringWithCanonicalMapping.utf8) }
+            // ASCII is already in NFC; only text with other characters needs the (slower) mapping.
+            let text = pending.allSatisfy({ $0 < 0x80 }) ? pending
+                : String(validating: pending, as: UTF8.self).map { Array($0.precomposedStringWithCanonicalMapping.utf8) }
             for byte in text ?? pending { append(byte) }
             pending.removeAll(keepingCapacity: true)
         }

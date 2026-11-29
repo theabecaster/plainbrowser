@@ -4363,10 +4363,24 @@ registrable domain, which needs the Public Suffix List: without it `alice.github
   parameters (YouTube `v`, Hacker News `id`, Google Play `id`), and the private-path, search,
   secret-parameter and random-segment rules that keep a page to the site thread.
 - **A page on a subdomain keeps its host** in its page key, as a network-path reference
-  (`//news.ycombinator.com/item?id=1`), so the same path on two subdomains of one site is two
-  pages. The site's own host (after `www.`, `m.`, `mobile.`, `amp.`) writes the path alone.
-- **Perf cost:** about 150 KB in the binary. Nothing at launch or on page load: the list is built
-  on its first lookup, which runs only in `ChatKey.keys` (`@concurrent`, so never on the main
-  thread). Measured on an M-series Mac, release build: built in about 3 ms, 550 KB of heap kept
-  (about 1.4 MB of footprint growth at the build), under 1 µs a lookup.
-  `ChatKey.eligibility` (what the page sheet asks to show the Chat row) does not use the list.
+  (`//docs.example.com/intro`), so the same path on two subdomains of one site is two pages. A
+  real path that starts with `//` is site only, so the form never collides. Same-site labels
+  (`www.`, `m.`, `mobile.`, `amp.`) are stripped only above the registrable domain or hosted
+  tenant: `m.github.io` stays its own site.
+- **When in doubt, the site's thread only (review 1, 2026-11-29).** The original address is
+  checked before any AMP or short-link rewrite (scheme, credentials, port, host, a 8 KB cap),
+  then every safety rule runs on a separate decoded view of the path, matrix parameters, query,
+  hash route and a parameter fragment, and again on the rewritten destination. Share-link routes
+  (Google Docs and Drive, Dropbox, OneDrive, iCloud, Notion, Figma files, meetings) are always
+  site only. A long run in a token's alphabet is a secret unless it reads as a slug. A path-based
+  site's names go into a site key only when each passes every rule. Residual risk: a short or
+  word-like secret can pass, so the UI shows the address that will become public before a page
+  thread starts.
+- **Perf cost:** about 150 KB in the binary. Nothing at launch or on page load. The main thread
+  only asks `ChatKey.quickRefusal` (the caller's facts and the scheme, about 30 ns). The full
+  answer (`eligibility`, `keys`) is `@concurrent`, reads the address once and builds the list on
+  first use. Measured on an M-series Mac, release build: the list in about 3 ms with 550 KB of
+  heap kept (about 1.4 MB of footprint growth), under 1 µs a lookup; a typical address in about
+  15 µs, a 2 KB query in 0.35 ms, the 8 KB cap in 1.6 ms, an overlong address in 2 µs. The
+  numbers print from `ChatKeyBenchmarks` (debug, with ceilings); the device numbers come from the
+  perf gate once chat is in the shell.

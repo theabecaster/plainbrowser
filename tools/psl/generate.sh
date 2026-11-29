@@ -9,9 +9,11 @@
 # keeps every rule of both sections (ICANN and private) in the list's order, one per line,
 # lowercased and with each Unicode label in punycode (the form URL hosts take), and writes them
 # as one string literal to Packages/PlainKit/Sources/BrowserCore/PublicSuffixRules.swift with the
-# list's version, commit and licence. Then run the BrowserCore tests: `swift test --filter
-# PublicSuffix` from Packages/PlainKit. Refresh before a release when the list has moved on; an
-# older list only misses suffixes registered since.
+# list's version, commit and licence. It prints the new rule count and SHA-256: put them, and the
+# version, in PublicSuffixListTests.bundledListIsThePinnedOne, keep its explicit wildcard,
+# exception, private-section and IDN fixtures, and run `swift test --filter "PublicSuffix|ChatKey"`
+# from Packages/PlainKit. Refresh before a release when the list has moved on; an older list only
+# misses suffixes registered since.
 set -euo pipefail
 root=${0:A:h:h:h}
 out=$root/Packages/PlainKit/Sources/BrowserCore/PublicSuffixRules.swift
@@ -73,6 +75,8 @@ extension PublicSuffixList {{
 """)
     f.write("\n".join(rules))
     f.write('\n"""#\n}\n')
+import hashlib
+print(f"version {version.group(1)}, {len(rules)} rules, sha256 {hashlib.sha256(chr(10).join(rules).encode()).hexdigest()}")
 PY
 mv "$out.tmp" "$out"
 print "wrote $out"

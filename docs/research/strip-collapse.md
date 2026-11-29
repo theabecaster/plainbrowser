@@ -165,3 +165,25 @@ selected tab's ring under the line) now softens over the last third (`stripAlpha
 hidden only once all of it is under. Logged, not this change: the address text's crossfade into
 the host leaves a near-empty capsule for a frame or two, and the band's blur of large headings
 (docs/polish-backlog.md).
+
+## Measured (simulator, 2026-11-28)
+
+Interleaved A/B on one test Mac (A: dev without the change, B: the change; runs A B A B, five
+iterations each, `StripCollapseTests/testCollapsePerf`: a slow drag that collapses the bar and
+strip from the page's top, a drag on, a move up mid-page, flicks back to the top), Debug builds:
+
+| Screen | `toolbar.scrollStep` A | B | Scroll drag + deceleration A | B |
+|---|---|---|---|---|
+| Duo inner (Device Hub, landscape) | 0.008 ms | 0.038 ms | 1185 ms | 1184 ms |
+| iPad Pro 13" landscape | 0.012 ms | 0.080 ms | 1669 ms | 1668 ms |
+
+- B's `scroll.step` spans the whole callback (band and strip included); A's started after it, so
+  the two are not the same span. Either is far under a 120 Hz frame (8.3 ms).
+- `XCTHitchMetric` records nothing in the simulator; the device gate's `testPageScrollHitches`
+  is the hitch check.
+- Recordings at 60 fps: every frame of the slow collapse is a new frame (Duo: 30 of 30; dev
+  before it: 29 of 29), no repeats while the strip tucks.
+- UI tests: `StripCollapseTests` (collapse and back at the top, band tap mid-page) pass on the
+  Duo's inner screen and iPad Pro 13"; `DuoTests` pass. `TabReorderTests` fails the same way on dev
+  without the change ("the strip lists five tabs": it predates the private mode lane's
+  one-mode strip).

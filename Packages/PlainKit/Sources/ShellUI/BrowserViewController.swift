@@ -1280,6 +1280,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         guard snap.isRunning || crossfadeTarget != nil || collapse.progress != target else {
             // Already there (the finger left the bar at an end): it rests now.
             snapEnded(at: target)
+            // Under Reduce Motion the top band's strip follows the bar's rest, which just changed
+            // without a snap: it goes or comes now, inside a crossfade.
+            if chromeOnTop, Motion.prefersCrossfade { applyCollapse(collapse.progress) }
             return
         }
         let signposter = Signposts.signposter

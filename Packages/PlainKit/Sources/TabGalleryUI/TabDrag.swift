@@ -23,27 +23,30 @@ public enum TabDrag {
         // and lets go when the drag is over: UIKit keeps the item for the session and releases it
         // at its end, wherever the drag ended (dropped, cancelled, in another app), and the mark
         // goes with it.
-        NotificationCenter.default.post(name: didBegin, object: nil, userInfo: [tabKey: id])
-        objc_setAssociatedObject(item, &endMarkKey, EndMark(id: id), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        let drag = UUID()
+        NotificationCenter.default.post(name: didBegin, object: nil, userInfo: [tabKey: id, dragKey: drag])
+        objc_setAssociatedObject(item, &endMarkKey, EndMark(drag: drag), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return item
     }
 
     /// A tab's drag began in a strip or a sidebar (`item(id:tab:newWindow:)`); `tabKey` holds its id.
     public static let didBegin = Notification.Name("plain.tabDrag.didBegin")
-    /// That drag is over (posted on the main queue; `tabKey` holds the tab's id).
+    /// That drag is over (posted on the main queue). `dragKey` holds the same token as its
+    /// `didBegin`, so a late end never ends a newer drag.
     public static let didEnd = Notification.Name("plain.tabDrag.didEnd")
     public static let tabKey = "tab"
+    public static let dragKey = "drag"
 
     private nonisolated(unsafe) static var endMarkKey: UInt8 = 0
 
     /// Lives as long as its drag item; says so when the item goes.
     private final class EndMark: Sendable {
-        let id: UUID
-        init(id: UUID) { self.id = id }
+        let drag: UUID
+        init(drag: UUID) { self.drag = drag }
         deinit {
-            let id = id
+            let drag = drag
             DispatchQueue.main.async {
-                NotificationCenter.default.post(name: TabDrag.didEnd, object: nil, userInfo: [TabDrag.tabKey: id])
+                NotificationCenter.default.post(name: TabDrag.didEnd, object: nil, userInfo: [TabDrag.dragKey: drag])
             }
         }
     }

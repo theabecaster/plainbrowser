@@ -1231,6 +1231,8 @@ public enum FixedChoices {
     /// The accent's share in the wash over the pane a dragged tab would land in: a tint that says
     /// "here" over any page without hiding it (the wash's 2 pt accent edge carries the shape).
     public static let paneDropTint = 0.12
+    /// The wash's edge in the accent (pt): the weight of the system's own drop and focus outlines.
+    public static let paneDropEdge = 2.0
 
     // MARK: B4: the side pane's measures
 

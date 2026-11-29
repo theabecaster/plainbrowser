@@ -522,18 +522,20 @@ extension BrowserViewController {
     @objc func tabDragDidBegin(_ note: Notification) {
         // Only the window the tab is in: in another window the drag is a link (the strip and the
         // sidebar open it in a new tab), and the pages keep WebKit's own drops.
-        guard let id = note.userInfo?[TabDrag.tabKey] as? TabID, isTabInThisWindow(id) else { return }
-        panes.dropTarget.arm()
+        guard let id = note.userInfo?[TabDrag.tabKey] as? TabID, let drag = note.userInfo?[TabDrag.dragKey] as? UUID,
+              isTabInThisWindow(id) else { return }
+        panes.dropTarget.arm(for: drag)
     }
 
-    /// The drag is over, wherever it ended: the pages take drops and touches themselves again.
+    /// The drag is over, wherever it ended: the pages take drops themselves again.
     @objc func tabDragDidEnd(_ note: Notification) {
-        panes.dropTarget.disarm()
+        guard let drag = note.userInfo?[TabDrag.dragKey] as? UUID else { return }
+        panes.dropTarget.disarm(for: drag)
     }
 
+    /// One dictionary read (the store's tab-to-window map): it runs on every move of a drag.
     private func isTabInThisWindow(_ id: TabID) -> Bool {
-        guard let entry = session.tabs.entry(id) else { return false }
-        return session.tabs.entries(private: entry.isPrivate, profile: entry.profileID).contains { $0.id == id }
+        session.tabs.store.windowID(of: id) == session.tabs.windowID
     }
 
     /// Where a dragged tab would land at `point` (in the panes' view): the pane under the finger

@@ -289,8 +289,8 @@ final class TouchReportingView: UIView {
 ///
 /// The pages' web views take drops of their own, so the target is a view over them that takes
 /// part in hit testing only while a tab's drag is under way: armed when one begins
-/// (`TabDrag.didBegin`), disarmed when the drag ends wherever it ends (`TabDrag.didEnd`), when its
-/// session ends here, or by the next touch. Touches and the pointer always pass through it.
+/// (`TabDrag.didBegin`), disarmed when the drag ends wherever it ends (`TabDrag.didEnd`) or its
+/// session ends here. Touches and the pointer always pass through it.
 final class PaneDropTarget: UIView, UIDropInteractionDelegate {
     /// Whether the dragged tab may land on the pages now, and the frame (in this view) of the
     /// pane it would take at `point`; nil where it can't.
@@ -309,7 +309,7 @@ final class PaneDropTarget: UIView, UIDropInteractionDelegate {
         highlight.alpha = 0
         highlight.backgroundColor = Palette.accent.withAlphaComponent(CGFloat(FixedChoices.paneDropTint))
         highlight.layer.borderColor = Palette.accent.cgColor
-        highlight.layer.borderWidth = 2
+        highlight.layer.borderWidth = CGFloat(FixedChoices.paneDropEdge)
         highlight.layer.cornerCurve = .continuous
         highlight.cornerConfiguration = .corners(radius: .containerConcentric(minimum: Radius.large))
         addSubview(highlight)
@@ -319,11 +319,24 @@ final class PaneDropTarget: UIView, UIDropInteractionDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// A tab's drag began: the target takes part in the drag's hit testing.
-    func arm() { isArmed = true }
+    /// The drag the target is armed for (`TabDrag`'s token for it).
+    private var armedDrag: UUID?
 
-    /// The drag is over: the pages take every drop and touch again.
-    func disarm() {
+    /// Drag `drag` of a tab began: the target takes part in the drag's hit testing.
+    func arm(for drag: UUID) {
+        armedDrag = drag
+        isArmed = true
+    }
+
+    /// Drag `drag` is over: the pages take every drop again. An older drag's late end leaves a
+    /// newer one armed.
+    func disarm(for drag: UUID) {
+        guard drag == armedDrag else { return }
+        disarm()
+    }
+
+    private func disarm() {
+        armedDrag = nil
         isArmed = false
         show(nil)
     }
@@ -332,9 +345,8 @@ final class PaneDropTarget: UIView, UIDropInteractionDelegate {
         guard isArmed, !isHidden, bounds.contains(point) else { return nil }
         switch event?.type {
         case .touches?, .presses?, .hover?, .scroll?, .transform?:
-            // A new touch or the pointer: the drag is over (its own finger went down before it
-            // began), and the page takes this.
-            if event?.type == .touches { DispatchQueue.main.async { [weak self] in self?.disarm() } }
+            // Touches and the pointer are the page's, armed or not (a second finger may scroll
+            // the page under a held tab).
             return nil
         default:
             return self

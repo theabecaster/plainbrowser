@@ -137,7 +137,7 @@ velocity. "Int." = interruptible from what is on screen.
    the second one, the render pipeline's minimum for any UIKit animation. `gallery.openTabFirstFrame`
    is 50 ms: that turn takes ~22 ms, 16 of them in `show(tab)` (attaching the tab's web view, a
    layout pass, its insets) before the zoom starts. Temporary intervals measured the split (removed).
-   Unchanged by this pass; the card's extra frame is in docs/polish-backlog.md.
+   Fixed later on (section 7): both now 33 ms, a card 33-50 ms.
 3. **The swipe up trailed the finger by ~35 ms** (`interactiveSpring(0.12)`: 2ζ/ω behind a moving
    finger, four 120 Hz frames), where the card drag is 1:1.
 4. **The two bars overlapped for ~100 ms** on every button- or tap-driven zoom: the zoom set both
@@ -222,7 +222,44 @@ tap settle ~150-190 ms sooner than today (the device's 680 ms open was the old s
 inner screen's longer travel); the first frames move about twice as far; the flick through the
 cards stops where it lands instead of gliding. The device perf gate decides.
 
-## 7. Reviews
+## 7. On the final stacking-order fix: timing A/B and the dead time (2026-11-28, later)
+
+The stacking-order lane's final version (cards held above the moving page, a helper that stops
+SwiftUI-driven springs) landed on dev; this lane was rebased onto it. Simulator, Release, one host.
+
+**Timing A/B** (the old timing values patched back in, everything else equal):
+
+| Duo outer, median | Old timing (0.42 / 0.06) | This lane (0.3 / 0.1) |
+|---|---|---|
+| `gallery.show` | 483 ms | 333 ms |
+| `gallery.openTab` | 498 ms | 349 ms |
+| medium flick, at rest (frames) | 2.1 s | 0.2-0.7 s |
+
+**Dead time grew on dev.** Tap to the page's first moved frame read 50-66 ms (Tabs) and 66-84 ms
+(a card), against 33 / 50 ms before. Temporary intervals (removed) split it: the tap's turn 13-17
+ms (Tabs) and 15-25 ms (a card, `show(tab)` 7-17 ms of it); the held-card hold 0-1 ms; the
+transition's set-up 1-2 ms; the first display tick ~23 ms after the set-up; then the page held
+still for two more frames (16-33 ms): the zoom ran through UIKit's SwiftUI-animation bridge, which
+steps the values from the main thread a frame or two behind the commit. A Core Animation spring
+with the same values starts at the commit.
+
+**Interleaved A/B** (A, B, A, B on one host; A = the SwiftUI-bridge zoom, B = the Core Animation
+zoom for a button or a tap; medians of each run):
+
+| | A Duo | B Duo | A iPhone 17 | B iPhone 17 |
+|---|---|---|---|---|
+| Tabs → first moved frame | 50-66 ms | 33 ms | 66 ms | 33 ms |
+| card tap → first moved frame | 83-84 ms | 50 ms | 66-75 ms | 33 ms |
+| first tick → first move | 16-17 ms | 0 | 33 ms | 0 |
+| `gallery.show` | 333 ms | 300 ms | 350 ms | 317 ms |
+| `gallery.openTab` | 339 ms | 304 ms | 335-340 ms | 303 ms |
+
+Frames of B, 6 and 12 tabs on the Duo outer screen and iPhone 17: the page moves from the first
+frame after the tap; the next card slides in from the right edge over the shrinking page and stays
+on top through the landing (open), slides off as the page grows (close); no card changes order,
+the bars never share a frame. Tabs, Haptics and StateRules UI tests pass on both devices.
+
+## 8. Reviews
 
 Codex, three rounds each. Code: no blocking findings in any round; polish fixed (first-frame ends
 tagged "none" when nothing moved, no paused display link, one animation per opacity, a reversed

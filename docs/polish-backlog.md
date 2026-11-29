@@ -561,10 +561,6 @@ inner screen, whose design the iPad inherits, so it belongs to the lane that own
   instead, so a long host can land a few points to the side when the swipe commits. Short hosts
   (the common case) land exactly (code review 3, pill reload lane). Lay the incoming label out
   with the resting label's constraints.
-- **Card tap: one frame of dead time to win.** `gallery.openTabFirstFrame` reads 50 ms on the
-  simulator against the Tabs button's 33: the tap's turn takes ~22 ms, 16 of them in `show(tab)`
-  (attaching the web view, a layout pass, insets) before the zoom starts. Starting the zoom first
-  needs the page's top inset without the attach (motion audit, docs/research/motion-audit.md).
 - **First-frame watch tests:** a focused test of `TabGalleryTransition`'s display-link watch (first
   move, a finger-driven run, cancel before moving, Reduce Motion), which today only the perf tests
   exercise (code review, motion lane).

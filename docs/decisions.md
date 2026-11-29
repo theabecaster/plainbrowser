@@ -3982,3 +3982,27 @@ thread, against a keystroke budget of 8.3 ms end to end). Measurements: docs/res
   the Tabs button (two 60 Hz frames: the tap's 13 ms of work and the render pipeline, the floor) and
   50 ms for a card (its turn takes ~22 ms, 16 of them attaching the tab's web view in `show`): one
   frame to win there next (docs/polish-backlog.md).
+
+## The switcher's zoom moves on the first frame after the tap (2026-11-28)
+
+- **Chosen:** a zoom started by a button or a tap (Tabs, a card, Done) runs as a Core Animation
+  spring, `UIView.animate(springDuration: 0.3, bounce: 0.1)` (`Motion.galleryZoomSpring`, the
+  same curve as `galleryZoom`). It starts in the render server at the tap's commit, so the first
+  frame after the tap already shows the page moving. A swipe up's release keeps the SwiftUI
+  spring, which takes the finger's velocity from the tracking spring.
+- **Why:** with the held-card stacking fix and the other lanes of that day, the tap to the page's
+  first moved frame grew to 50-66 ms (Tabs) and 66-84 ms (a card) on the simulator. Signposts
+  split it: the tap's own turn was unchanged (13-17 ms; the hold itself 0-1 ms), the first display
+  tick came ~23 ms after, and then the page held still for two more frames: UIKit's SwiftUI-
+  animation bridge steps the values from the main thread, a frame or two behind the commit.
+  Interleaved A/B on one host, same build otherwise: 33 ms (Tabs, Duo outer and iPhone 17) and
+  33-50 ms (a card), was 50-66 and 66-84; `gallery.show` 333 → 300 ms (Duo), 350 → 317 (iPhone
+  17); `gallery.openTab` ~339 → ~304 ms (docs/research/motion-audit.md, section 7).
+- **The run's end stops both kinds of spring:** `stopSpringsWhereShown()` reads where the view
+  shows, removes the layer's animations (the Core Animation spring) and sets those values with the
+  zero-length animation that replaces a SwiftUI-driven spring.
+- **Held cards keep the gallery's traits:** the clip they ride in over the page is always dark
+  with the gallery's text cap, so moving a card in re-resolves nothing (`applyColors`) and, in
+  light mode, it no longer lost its dark hairline while held.
+- **Rejected:** holding the later cards a turn late on the way in (they lie under the full-size
+  page, so a late hold is invisible): measured no gain, the hold costs under a millisecond.

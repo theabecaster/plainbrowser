@@ -202,6 +202,8 @@ bucket B7"). Left: one of them, and one found on the way.
   60 s three times ("App animations complete notification not received") after the long press
   on a link, so it takes about 215 s on an iPhone 17 simulator (allowance raised to 240 s in the
   phone bar lane's runs). The same on origin/dev b1f6a37b (213 s, three misses), so not the bar.
+  2026-11-29 (private stay lane): it also runs past a 180 s allowance on the Duo's inner screen,
+  on origin/dev 151ae4d5 too, so not the switcher's list either.
 - **VoiceOver's order of the phone bar and the top bar is not checked.** The UI test's tree lists
   the pill before Back (the pill sits a little higher), and an explicit `accessibilityElements`
   on the chrome glass and its content view did not change that tree. VoiceOver sorts by place,

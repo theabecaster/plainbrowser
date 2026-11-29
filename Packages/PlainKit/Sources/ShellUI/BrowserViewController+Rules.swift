@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
 import DesignSystem
+import PerfSignposts
 import UIKit
 import WebEngine
 
@@ -126,12 +127,23 @@ extension BrowserViewController {
             .newTab: rules.newTab,
             .more: rules.more,
         ]
+        let phoneBar = usesSingleRow
+        var forwardInBar = ControlVisibility.hidden
         for (kind, rule) in visibility {
             let applied = onPage || kind == .tabs ? rule : (rule.isVisible ? .dimmed : .hidden)
-            buttonBar.setVisibility(applied, for: kind)
+            if kind == .forward, phoneBar {
+                // The phone bar places Forward itself, after the others (`placeForward`).
+                forwardInBar = applied
+            } else {
+                buttonBar.setVisibility(applied, for: kind)
+            }
             guard let item = barItems[kind] else { continue }
             if item.isHidden == applied.isVisible { item.isHidden = !applied.isVisible }
             if item.isEnabled != applied.isEnabled { item.isEnabled = applied.isEnabled }
+        }
+        if phoneBar {
+            placeForward(forwardInBar)
+            updateSingleRowPillInsets()
         }
         applyTabsFace()
         updateGestureMenus()
@@ -148,6 +160,45 @@ extension BrowserViewController {
         if darkPagesUI.suggestion?.isShowing == true || darkPagesUI.pending != nil,
            isShowingGallery || isShowingReader || isFindOpen || isEditingAddress {
             hideDarkPagesSuggestion()
+        }
+    }
+
+    /// Forward in the phone bar: it joins Back's capsule only while there is somewhere forward, and
+    /// the pill gives it 44 pt. Back, Tabs and More never move. The change is one spring, Forward
+    /// fading in as the capsule grows toward the pill, and it waits while a finger is on the bar
+    /// (`ControlRules.forwardHeld`), so nothing changes width under a touch.
+    private func placeForward(_ rule: ControlVisibility) {
+        let isPlaced = buttonBar.button(.forward).isUserInteractionEnabled
+        let applied = ControlRules.forwardHeld(rule, isPlaced: isPlaced, fingerOnBar: barTouches.isDown)
+        forwardWaitsForLift = applied != rule
+        if forwardWaitsForLift { BarLog.record("held") }
+        // In step at once: before the first layout, under an animation already running (a
+        // rotation, the bar's own reshaping) and while the bar is away (editing, collapsed).
+        let moves = applied.isVisible != isPlaced && view.window != nil && UIView.inheritedAnimationDuration == 0
+            && !isEditingAddress && !sheetUI.isLaidOutOpen && collapseProgress == 0
+        guard moves else {
+            buttonBar.setVisibility(applied, for: .forward)
+            return
+        }
+        // Only this change moves: anything else pending lays out first, unanimated.
+        view.layoutIfNeeded()
+        if applied.isVisible { buttonBar.prepareArrival(of: .forward) }
+        BarLog.record(applied.isVisible ? "in" : "out")
+        Signposts.signposter.emitEvent(Signposts.barForward, "\(applied.isVisible ? "in" : "out", privacy: .public)")
+        Motion.animate(Motion.reflow) {
+            self.buttonBar.setVisibility(applied, for: .forward, animatesAlpha: false)
+            self.updateSingleRowPillInsets()
+            self.view.layoutIfNeeded()
+        }
+    }
+
+    /// The last finger left the phone bar: a Forward that waited takes its place. After the
+    /// touch's own action (a tap on the pill lands where the pill was).
+    func barTouchesLifted() {
+        guard forwardWaitsForLift else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.forwardWaitsForLift, !self.barTouches.isDown else { return }
+            self.updateButtons()
         }
     }
 

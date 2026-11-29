@@ -99,6 +99,11 @@ public enum Palette {
     /// private glass over any page.
     public static let horizon = UIColor(rgb: 0xFFC08E)
 
+    /// A bar glyph that cannot act right now, on the private (Night) glass: half of the white a
+    /// live glyph has. Plainly dimmer than a live one, and still a chevron you can read (about
+    /// 5:1 on Night): a dimmed Back alone in its capsule must not look like empty glass.
+    public static let privateGlyphDimmed = UIColor(white: 1, alpha: 0.5)
+
     /// The glass tint of the chrome while a private tab is on screen: Night in both appearances,
     /// drawn with the dark style (light text and glyphs), as Safari darkens its bar. White text on
     /// it is 10:1 or more over a white page.

@@ -224,6 +224,50 @@ extension XCUIApplication {
 
 @MainActor
 extension XCUIApplication {
+    /// The bar holds a "+" (the Duo's vertical bar and top bar). The phone bar has none: there
+    /// New Tab is the page sheet's chip, the tabs menu's first item, the pill, the swipe past the
+    /// last tab and Command-T (docs/state-rules.md, section 3).
+    var barHasNewTab: Bool {
+        let plus = buttons["newTab"].firstMatch
+        return plus.exists && plus.isHittable
+    }
+
+    /// The phone bar (docs/state-rules.md, "The phone bar"), read on a page: Back on the pill's row
+    /// at the window's foot, upright or on its side. Not the Duo's vertical bar (Back in a column
+    /// beside the pill's row) or the top bar (the pill high in the window).
+    var onPhoneBar: Bool {
+        let back = buttons["back"].firstMatch, pill = buttons["addressPill"].firstMatch
+        guard back.exists, pill.exists else { return false }
+        return pill.frame.midY > windows.firstMatch.frame.midY && abs(back.frame.midY - pill.frame.midY) < 2
+    }
+
+    /// New Tab of the kind on screen, from a page: the bar's "+", or on a phone the page sheet's
+    /// New Tab chip.
+    func tapNewTab(file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(buttons["more"].firstMatch.waitForExistence(timeout: 3), file: file, line: line)
+        if barHasNewTab { return buttons["newTab"].firstMatch.tap() }
+        buttons["more"].firstMatch.tap()
+        let chip = buttons["more.newTab"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 3), "the page sheet has New Tab where the bar has no +", file: file, line: line)
+        chip.tap()
+    }
+
+    /// A tab of the other kind, from a page (`toPrivate`: from a regular page): the long press on
+    /// the bar's "+", or on a phone the tabs menu (New Private Tab; New Tab from a private page).
+    func tapNewTabOfOtherKind(toPrivate: Bool, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(buttons["more"].firstMatch.waitForExistence(timeout: 3), file: file, line: line)
+        let item: XCUIElement
+        if barHasNewTab {
+            buttons["newTab"].firstMatch.press(forDuration: 1)
+            item = buttons[toPrivate ? "newTabMenu.private" : "newTabMenu.regular"]
+        } else {
+            buttons["tabs"].firstMatch.press(forDuration: 1)
+            item = buttons[toPrivate ? "menu.newPrivateTab" : "menu.newTab"]
+        }
+        XCTAssertTrue(item.waitForExistence(timeout: 3), "the other kind of tab is offered", file: file, line: line)
+        item.tap()
+    }
+
     /// `-PlainHapticLog` (an isolated run only): the app records every haptic that passed its
     /// gates on a hidden element, `plainHapticLog`, valued `"<count> <kind>,<kind>,…"` (the last 8).
     static let hapticLogArgument = "-PlainHapticLog"

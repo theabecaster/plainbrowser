@@ -7,13 +7,13 @@ import XCTest
 final class StateRulesTests: XCTestCase {
     private var server: TestServer!
 
-    private func launch() throws -> XCUIApplication {
+    private func launch(_ arguments: [String] = []) throws -> XCUIApplication {
         continueAfterFailure = false
         server = try TestServer()
         try server.start()
         addTeardownBlock { [server] in server?.stop() }
         let app = XCUIApplication.isolated()
-        app.launchArguments += ["-PlainInMemoryStore"]
+        app.launchArguments += ["-PlainInMemoryStore"] + arguments
         app.launch()
         XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 5))
         return app
@@ -225,6 +225,164 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(app.buttons["more.newPrivateTab"].waitForExistence(timeout: 3))
     }
 
+    /// Forward's place waits while a finger is on the phone bar (`ControlRules.forwardHeld`,
+    /// `BarTouchTracker`): history that changes under a held swipe on the pill moves nothing until
+    /// the lift, then Forward leaves or joins in one spring. A test cannot look at the bar while
+    /// its finger is down, so the bar log (`-PlainBarLog`) says what happened.
+    func testForwardWaitsForAFingerOnThePhoneBar() throws {
+        let app = try launch(["-PlainBarLog"])
+        go(app, to: "/history-later")
+        waitForPage(app, "History Later")
+        app.webViews.links["Go to B"].tap()
+        waitForPage(app, "Page B")
+        let back = app.buttons["back"].firstMatch, forward = app.buttons["forward"].firstMatch
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: back)
+        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 5), .completed)
+        back.tap()
+        waitForPage(app, "History Later")
+        XCTAssertTrue(forward.waitForExistence(timeout: 3), "Forward joins Back")
+        try XCTSkipUnless(app.onPhoneBar, "the Duo's bars keep Forward in place")
+
+        // The row on screen, left to right. VoiceOver's own order is not readable here: the test
+        // tree lists the pill before Back, and VoiceOver sorts by place (to check on a device).
+        let row = ["back", "forward", "addressPill", "tabs", "more"]
+        let frames = row.map { app.buttons[$0].firstMatch.frame }
+        for (left, right) in zip(frames, frames.dropFirst()) {
+            XCTAssertLessThanOrEqual(left.maxX, right.minX + 1, "the row in order: \(row)")
+            XCTAssertEqual(left.midY, right.midY, accuracy: 2, "one row")
+        }
+        let tree = app.buttons.matching(NSPredicate(format: "identifier IN %@", row)).allElementsBoundByIndex.map(\.identifier)
+        XCTContext.runActivity(named: "test tree order: \(tree)") { _ in }
+
+        let log = app.descendants(matching: .any).matching(identifier: "plainBarLog").firstMatch
+        XCTAssertTrue(log.waitForExistence(timeout: 2), "the bar log is on")
+        // Forward used up while the finger is down: it stays (dimmed) until the lift, then leaves.
+        // A history change that beat the finger down (a slow simulator) proves nothing: set up
+        // again and retry.
+        var events: [String] = []
+        for _ in 0..<3 {
+            events = holdOnBar(app, log: log, after: "Push later")
+            if events.first == "down" { break }
+            XCTAssertTrue(forward.waitForNonExistence(timeout: 3))
+            app.webViews.links["Go to B"].tap()
+            waitForPage(app, "Page B")
+            back.tap()
+            waitForPage(app, "History Later")
+            XCTAssertTrue(forward.waitForExistence(timeout: 3))
+        }
+        XCTAssertEqual(events, ["down", "held", "out"], "Forward waited for the lift, then left")
+        XCTAssertTrue(forward.waitForNonExistence(timeout: 3))
+        // Somewhere forward again while the finger is down: Forward joins only after the lift.
+        for _ in 0..<3 {
+            events = holdOnBar(app, log: log, after: "Back later")
+            if events.first == "down" { break }
+            XCTAssertTrue(forward.waitForExistence(timeout: 3))
+            app.webViews.buttons["Push later"].tap()
+            XCTAssertTrue(forward.waitForNonExistence(timeout: 8))
+        }
+        XCTAssertEqual(events, ["down", "held", "in"], "Forward waited for the lift, then joined")
+        XCTAssertTrue(forward.waitForExistence(timeout: 3))
+    }
+
+    /// Taps the page's `button` (history changes 4 s later), then holds a short swipe on the pill
+    /// (toward a previous tab there is none of: it springs back) for 8 s. The bar log's events
+    /// since the tap: `down` first when the finger came before the change.
+    private func holdOnBar(_ app: XCUIApplication, log: XCUIElement, after button: String) -> [String] {
+        let (before, _) = barLog(log)
+        app.webViews.buttons[button].tap()
+        let start = app.buttons["addressPill"].coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 30, dy: 0)),
+                    withVelocity: .slow, thenHoldForDuration: 8)
+        Thread.sleep(forTimeInterval: 1.5)
+        let (after, recent) = barLog(log)
+        return Array(recent.suffix(max(0, min(after - before, recent.count))))
+    }
+
+    private func barLog(_ log: XCUIElement) -> (count: Int, recent: [String]) {
+        let parts = (log.value as? String ?? "0").split(separator: " ", maxSplits: 1)
+        let count = parts.first.flatMap { Int($0) } ?? 0
+        let recent = parts.count > 1 ? parts[1].split(separator: ",").map(String.init) : []
+        return (count, recent)
+    }
+
+    /// The phone bar (every iPhone but the Duo; owner, 2026-11-29): one row, Back, the pill, then
+    /// Tabs and More, with no "+" and no empty Forward slot. Forward joins Back's capsule while
+    /// there is somewhere forward, and only the pill's leading end moves for it: Back, Tabs and
+    /// More keep their frames. New Tab is the page sheet's first tab chip and the tabs menu's
+    /// first item.
+    func testPhoneBarIsOneRowAndForwardJoinsBack() throws {
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        let more = app.buttons["more"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 3))
+        let window = app.windows.firstMatch.frame
+        let back = app.buttons["back"].firstMatch, tabs = app.buttons["tabs"].firstMatch
+        let pill = app.buttons["addressPill"], forward = app.buttons["forward"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 3))
+        // The Duo keeps its own bars: the top bar (the pill high on a wide window), or the
+        // system's vertical bar (Back in a column beside the pill's row, far above it).
+        let inColumn = (back.frame.maxX <= pill.frame.minX + 1 || back.frame.minX >= pill.frame.maxX - 1)
+            && abs(back.frame.midY - pill.frame.midY) > 60
+        try XCTSkipIf(window.width >= 640 || pill.frame.midY < window.height / 2 || inColumn,
+                      "the Duo's vertical bar and top bar keep their own buttons")
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertFalse(app.buttons["newTab"].exists, "no + in the phone bar")
+        XCTAssertFalse(forward.exists, "no Forward, and no slot for it, with nowhere forward")
+        let rest = (back: back.frame, pill: pill.frame, tabs: tabs.frame, more: more.frame)
+        for frame in [rest.back, rest.tabs, rest.more] {
+            XCTAssertEqual(frame.midY, rest.pill.midY, accuracy: 2, "one row")
+            XCTAssertGreaterThanOrEqual(frame.width, 44, "a 44 pt target")
+            XCTAssertGreaterThanOrEqual(frame.height, 44, "a 44 pt target")
+        }
+        XCTAssertLessThan(rest.back.maxX, rest.pill.minX + 1, "Back, then the pill")
+        XCTAssertLessThan(rest.pill.maxX, rest.tabs.minX + 1, "the pill, then Tabs")
+        XCTAssertLessThan(rest.tabs.maxX, rest.more.minX + 1, "Tabs, then More")
+        XCTAssertFalse(back.isEnabled, "Back stays, dimmed")
+
+        // Somewhere forward: the link's page, then Back.
+        app.webViews.links["Go to B"].tap()
+        waitForPage(app, "Page B")
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: back)
+        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 5), .completed)
+        back.tap()
+        waitForPage(app, "Page A")
+        XCTAssertTrue(forward.waitForExistence(timeout: 3), "Forward joins Back")
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertEqual(back.frame, rest.back, "Back never moves")
+        XCTAssertEqual(tabs.frame, rest.tabs, "Tabs never moves")
+        XCTAssertEqual(more.frame, rest.more, "More never moves")
+        XCTAssertEqual(forward.frame.minX, rest.back.maxX, accuracy: 1, "Forward sits beside Back")
+        XCTAssertGreaterThanOrEqual(forward.frame.width, 44)
+        XCTAssertEqual(pill.frame.minX, rest.pill.minX + forward.frame.width, accuracy: 1, "the pill gives Forward its slot")
+        XCTAssertEqual(pill.frame.maxX, rest.pill.maxX, accuracy: 1, "the pill's trailing end stays")
+
+        // Forward used up: it leaves, and the pill takes its room back.
+        forward.tap()
+        waitForPage(app, "Page B")
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: forward)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 3), .completed, "Forward leaves with nowhere forward")
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertEqual(pill.frame, rest.pill, "the pill is back where it rested")
+        XCTAssertEqual(back.frame, rest.back)
+
+        // New Tab's places without the "+": the page sheet's chip, first among the tab chips.
+        more.tap()
+        let chip = app.buttons["more.newTab"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 3), "the page sheet has New Tab")
+        XCTAssertEqual(chip.label, "New Tab")
+        XCTAssertLessThan(chip.frame.minX, app.buttons["more.newPrivateTab"].frame.minX, "New Tab comes first")
+        chip.tap()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 3), "the chip opens a new tab with its field")
+        go(app, to: "/c")
+        waitForPage(app, "Page C")
+        // And the tabs menu's first item.
+        tabs.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["menu.newTab"].waitForExistence(timeout: 3), "the tabs menu has New Tab")
+        XCTAssertLessThan(app.buttons["menu.newTab"].frame.minY, app.buttons["menu.newPrivateTab"].frame.minY, "first in the menu")
+    }
+
     /// One page tab: the slot is Tabs, and a tap opens the switcher the swipe up opens, with the
     /// page's card alone (no New Tab card); the bar's + adds the second tab.
     func testOneTabTabsButtonOpensTheSwitcher() throws {
@@ -234,8 +392,8 @@ final class StateRulesTests: XCTestCase {
         let tabs = app.buttons["tabs"]
         XCTAssertTrue(tabs.waitForExistence(timeout: 2))
         XCTAssertEqual(tabs.label, "Tabs")
-        // Forward hides in place until there is somewhere forward; the Duo's vertical bar and
-        // the wide top bar show it dimmed.
+        // Forward stays out of the phone bar until there is somewhere forward; the Duo's vertical
+        // bar and the wide top bar show it dimmed.
         let forward = app.buttons["forward"]
         XCTAssertFalse(forward.exists && forward.isEnabled, "Forward does nothing yet")
         if barIsOnTop(app) {

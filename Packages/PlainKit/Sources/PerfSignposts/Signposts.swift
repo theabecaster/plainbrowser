@@ -309,8 +309,12 @@ public enum Signposts {
     /// rest under the new tab's focused search field (`keyboardDidShow`; `OpenIntervals`). The perf
     /// gate's `newTabMs`.
     public static let newTabReady: StaticString = "tab.newReady"
-    /// Event: the bar's New Tab button, tapped ("tap") or its long-press menu's other kind ("menu").
+    /// Event: the bar's New Tab button, tapped ("tap") or its long-press menu's other kind ("menu");
+    /// the page sheet's New Tab chip where the bar has none ("sheet").
     public static let barNewTab: StaticString = "bar.newTab"
+    /// Event: Forward joined Back's capsule in the phone bar ("in") or left it ("out"), in one
+    /// spring with the pill's end.
+    public static let barForward: StaticString = "bar.forward"
     /// The part of `tab.newReady` before the keyboard starts rising (`keyboardWillShow`), as
     /// `urlBar.keyboardStart` for the pill. Reported beside `newTabMs`.
     public static let newTabKeyboardStart: StaticString = "tab.newKeyboardStart"

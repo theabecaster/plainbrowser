@@ -162,6 +162,19 @@ extension BrowserViewController {
         return items
     }
 
+    /// New Tab, first among the page sheet's tab chips, where the bar has no "+" (the phone bar,
+    /// `ControlRules.moreNewTab`): a tab of the kind on screen, as the bar's "+" opens on the Duo.
+    func newTabItemForMore(_ rules: ControlRules) -> [UIAction] {
+        guard rules.moreNewTab else { return [] }
+        let newTab = UIAction(title: "New Tab", image: UIImage(systemName: "plus")) { [weak self] _ in
+            guard let self else { return }
+            Signposts.signposter.emitEvent(Signposts.barNewTab, "sheet")
+            self.openNewTab(private: self.showsPrivateMode)
+        }
+        newTab.accessibilityIdentifier = "more.newTab"
+        return [newTab]
+    }
+
     private func reopenClosedTabAction(identifier: String = "menu.reopenClosedTab") -> UIAction {
         let action = UIAction(title: "Reopen Closed Tab", image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in
             self?.reopenLastClosed(source: "menu")

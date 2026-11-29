@@ -569,13 +569,17 @@ final class PerfTests: XCTestCase {
         return frame
     }
 
-    /// The bar's New Tab button (a regular tab from a regular page), by identifier, so it works in
-    /// every layout. `tab.newReady` starts in `openNewTab` as it did from the tabs menu, so the
-    /// numbers compare with the rows before the button.
+    /// New Tab (a regular tab from a regular page): the bar's "+" where the bar has one (the
+    /// Duo), else the tabs menu's first item, the phone bar's one-gesture New Tab (the phone bar
+    /// has no "+"; owner, 2026-11-29). `tab.newReady` starts in `openNewTab` either way, so the
+    /// numbers compare across layouts and with the rows before the button.
     private func openNewTab(_ app: XCUIApplication) {
-        let newTab = app.buttons["newTab"].firstMatch
-        XCTAssertTrue(newTab.waitForExistence(timeout: 3))
-        newTab.tap()
+        XCTAssertTrue(app.buttons["more"].firstMatch.waitForExistence(timeout: 3))
+        if app.barHasNewTab { return app.buttons["newTab"].firstMatch.tap() }
+        app.buttons["tabs"].firstMatch.press(forDuration: 1)
+        let item = app.buttons["menu.newTab"]
+        XCTAssertTrue(item.waitForExistence(timeout: 3))
+        item.tap()
     }
 
     /// Settings > Appearance > Dark, then Done (the isolated store keeps it for this launch).

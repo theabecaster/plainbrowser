@@ -120,8 +120,17 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     private var barSpansRow: NSLayoutConstraint!
     /// The pill's leading edge on the bottom row (off while the top bar holds it, `+TopBar`).
     private var pillOnRowLeading: NSLayoutConstraint!
-    /// The pill between the split bar's capsules in the single bottom row (compact height).
+    /// The pill between the capsules of the phone bar's one row (`usesSingleRow`).
     private var pillInSingleRow: [NSLayoutConstraint] = []
+    /// Once the phone bar has collapsed to the small pill, the pill takes the whole row, so the
+    /// reading pill shows the host whole: one width change as the collapse settles, about the
+    /// row's centre. On the way back it narrows first, at the start of the rise, while the
+    /// capsules are still out of sight (docs/research/phone-bar.md, round 2).
+    private var pillWideWhileCollapsed = false
+    /// Fingers on the phone bar: Forward's place waits for them to lift (`updateButtons`).
+    let barTouches = BarTouchTracker()
+    /// Forward's place changed under a finger and was kept; the lift applies it.
+    var forwardWaitsForLift = false
     /// Set while `applyEditingLayout` runs, which lays out the bar's shape in its own animation.
     private var isApplyingEditingLayout = false
     private(set) var geometry = ChromeGeometry(viewHeight: 0, safeBottom: 0, hasButtonBar: true)
@@ -203,6 +212,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             subview.translatesAutoresizingMaskIntoConstraints = false
             chromeGlass.contentView.addSubview(subview)
         }
+        barTouches.tracked = [pill, buttonBar]
+        barTouches.onLift = { [weak self] in self?.barTouchesLifted() }
+        chromeGlass.contentView.addGestureRecognizer(barTouches)
         installPanes()
         installSidePane()
         prepareLaunch()
@@ -441,8 +453,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         pillBesideBar = pill.trailingAnchor.constraint(equalTo: buttonBar.leadingAnchor, constant: -ChromeGeometry.gap)
         barSpansRow = buttonBar.leadingAnchor.constraint(equalTo: row.leadingAnchor)
         pillOnRowLeading = pill.leadingAnchor.constraint(equalTo: row.leadingAnchor)
-        // A fixed place, room for both of Back and Forward, so the pill never moves when Forward
-        // comes and goes (state rules, principle 5).
+        // Between the capsules; the constants follow the buttons that show
+        // (`updateSingleRowPillInsets`).
         pillInSingleRow = [
             pill.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: ButtonBar.splitLeadingWidth + ChromeGeometry.gap),
             pill.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -(ButtonBar.splitTrailingWidth + ChromeGeometry.gap)),
@@ -541,12 +553,26 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if changed { updateButtons() }
     }
 
-    /// Compact height (an iPhone on its side): one bottom row, Back and Forward, the pill, then
-    /// Tabs, Share and More, as Safari keeps one row there; the two rows took about 40% of the
-    /// height (ux-audit item 12). The start screen keeps its own one-row shape, More beside the
-    /// pill.
+    /// The phone bar (`ControlRules.usesPhoneBar`): one bottom row on every iPhone without the
+    /// Duo's bars, upright and on its side: Back (and Forward while there is somewhere forward),
+    /// the pill, then Tabs and More (owner, 2026-11-29; docs/research/phone-bar.md). The start
+    /// screen keeps its own one-row shape, the buttons beside the pill.
     var usesSingleRow: Bool {
-        !usesVerticalBar && !chromeOnTop && traitCollection.verticalSizeClass == .compact && buttonBar.superview != nil
+        !usesVerticalBar && !chromeOnTop && buttonBar.superview != nil
+    }
+
+    /// The phone bar's capsules hold only the buttons that show, so the pill's place in the row
+    /// follows them: one 44 pt slot each, and the gap.
+    func updateSingleRowPillInsets() {
+        guard pillInSingleRow.count == 2 else { return }
+        let slot = CGFloat(FixedChoices.topBarHeight)
+        func shown(_ kinds: [PageButton]) -> CGFloat {
+            CGFloat(max(1, kinds.count { buttonBar.button($0).isUserInteractionEnabled }))
+        }
+        let leading = slot * shown([.back, .forward]) + ChromeGeometry.gap
+        let trailing = slot * shown(ButtonBar.trailingKinds) + ChromeGeometry.gap
+        if pillInSingleRow[0].constant != leading { pillInSingleRow[0].constant = leading }
+        if pillInSingleRow[1].constant != -trailing { pillInSingleRow[1].constant = -trailing }
     }
 
     func updatePillRestConstraint() {
@@ -578,11 +604,15 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         // The start screen's bar: a round glass button at the row's end, the pill beside it.
         // Under a top bar: two groups of bare glyphs at the row's ends.
-        // Compact height: two capsules at the bottom row's ends, the pill between them.
-        buttonBar.setSplit((onTop || singleRow) && hasBar, packsLeading: !singleRow)
+        // The phone bar: two capsules at the bottom row's ends, the pill between them.
+        buttonBar.setSplit((onTop || singleRow) && hasBar)
         buttonBar.setBare(onTop && hasBar)
+        updateSingleRowPillInsets()
+        // Only the phone bar's pill is narrow enough to need its fitting rules.
+        pill.fitsNarrowRow = usesSingleRow
+        buttonBar.keepsDimmedGlyphReadable = usesSingleRow
         buttonBar.setBesidePill(beside)
-        if singleRow, !open {
+        if singleRow, !open, !pillWideWhileCollapsed {
             NSLayoutConstraint.activate(pillInSingleRow)
         } else if !pillOnTop {
             pillOnRowLeading.isActive = true
@@ -1256,7 +1286,28 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             return
         }
         let pillMove = geometry.pillTransform(progress: progress)
-        pill.transform = CGAffineTransform(translationX: 0, y: pillMove.translationY)
+        // The phone bar: the collapsed pill comes to the row's centre, as the buttons beside it
+        // drop away.
+        var centring: CGFloat = 0
+        if usesSingleRow {
+            centring = (chromeRow.layoutFrame.midX - pill.center.x) * min(max(progress, 0), 1)
+            // Never over a capsule in sight: wide only at the small pill's rest and past it; the
+            // capsules show again only below `ChromeGeometry.barGoneProgress`.
+            let wide = progress >= ChromeRest.pill.progress
+            if wide != pillWideWhileCollapsed {
+                pillWideWhileCollapsed = wide
+                // One width change per motion, after this layout pass: a short spring.
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.updatePillRestConstraint()
+                    Motion.animate(Motion.quick) {
+                        self.view.layoutIfNeeded()
+                        self.applyCollapse(self.collapse.progress)
+                    }
+                }
+            }
+        }
+        pill.transform = CGAffineTransform(translationX: centring, y: pillMove.translationY)
             .scaledBy(x: pillMove.scale, y: pillMove.scale)
         pill.alpha = ChromeGeometry.pillAlpha(progress: progress)
         pill.isCompact = progress > 0
@@ -1793,7 +1844,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         for case let inline as UIMenu in otherWindowsMenu() {
             for case let windows as UIMenu in inline.children { tail.append(.menu(windows)) }
         }
-        if !tabItems.isEmpty { tail.append(tabItems.count > 1 ? .chips(tabItems) : .action(tabItems[0])) }
+        let tabPlaces = newTabItemForMore(rules) + tabItems
+        if !tabPlaces.isEmpty { tail.append(tabPlaces.count > 1 ? .chips(tabPlaces) : .action(tabPlaces[0])) }
         tail.append(.chips([history, readingList, favorites, settings]))
 
         guard rules.shareAndCopy, let tab = currentTab, let url = pageAddress else {

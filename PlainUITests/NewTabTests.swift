@@ -68,13 +68,18 @@ final class NewTabTests: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [counted], timeout: 4), .completed, "expected \(value)", file: file, line: line)
     }
 
+    /// New Tab from a page: the bar's "+" on the Duo, the page sheet's chip on a phone, whose bar
+    /// has none (owner, 2026-11-29).
     func testBarPlusOpensANewTabWithTheField() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
-        let plus = app.buttons["newTab"].firstMatch
-        XCTAssertTrue(plus.waitForExistence(timeout: 2), "the bar has New Tab on a page")
-        XCTAssertEqual(plus.label, "New Tab")
-        plus.tap()
+        XCTAssertTrue(app.buttons["more"].firstMatch.waitForExistence(timeout: 2))
+        if app.barHasNewTab {
+            XCTAssertEqual(app.buttons["newTab"].firstMatch.label, "New Tab")
+        } else {
+            XCTAssertFalse(app.buttons["newTab"].exists, "the phone bar has no +")
+        }
+        app.tapNewTab()
         expectNewTabField(app)
         go(app, to: "/b", heading: "Page B")
         expectTabCount(app, 2)
@@ -83,7 +88,7 @@ final class NewTabTests: XCTestCase {
     func testClosingAnUntouchedNewTabGoesBackToThePage() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
-        app.buttons["newTab"].firstMatch.tap()
+        app.tapNewTab()
         expectNewTabField(app)
         // A stray "+": closing the field with nothing typed brings Page A back, and no empty tab
         // is left behind.
@@ -91,7 +96,7 @@ final class NewTabTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page A"].firstMatch.waitForExistence(timeout: 3), "Page A came back")
         let pill = app.buttons["addressPill"]
         XCTAssertEqual(pill.value as? String, "http://" + server.address("/a"))
-        XCTAssertTrue(app.buttons["newTab"].firstMatch.exists, "New Tab is back with the page")
+        if !app.buttons["tabs"].firstMatch.exists { XCTFail("the bar is back with the page") }
         expectTabCount(app, 1)
     }
 
@@ -108,17 +113,13 @@ final class NewTabTests: XCTestCase {
     func testBarPlusLongPressOpensTheOtherKind() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
-        let plus = app.buttons["newTab"].firstMatch
-        XCTAssertTrue(plus.waitForExistence(timeout: 2))
-        plus.press(forDuration: 1)
-        let toPrivate = app.buttons["newTabMenu.private"]
-        XCTAssertTrue(toPrivate.waitForExistence(timeout: 3), "the long press offers New Private Tab")
-        toPrivate.tap()
+        // The long press on "+" (the Duo), or the tabs menu (a phone), offers New Private Tab.
+        app.tapNewTabOfOtherKind(toPrivate: true)
         expectNewTabField(app)
         go(app, to: "/b", heading: "Page B")
-        // On a private page the tap stays private and the long press offers a regular tab.
-        app.buttons["newTab"].firstMatch.press(forDuration: 1)
-        XCTAssertTrue(app.buttons["newTabMenu.regular"].waitForExistence(timeout: 3), "the long press offers New Tab from a private page")
+        // On a private page the tap stays private and the same place offers a regular tab.
+        app.tapNewTabOfOtherKind(toPrivate: false)
+        expectNewTabField(app)
     }
 
     func testSwipePastTheLastTabOpensANewTab() throws {
@@ -140,7 +141,7 @@ final class NewTabTests: XCTestCase {
     func testNewTabOverAnEmptyTabReusesIt() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
-        app.buttons["newTab"].firstMatch.tap()
+        app.tapNewTab()
         expectNewTabField(app)
         // ⌘T again, on the empty tab with its field up: the same tab.
         app.typeKey("t", modifierFlags: .command)

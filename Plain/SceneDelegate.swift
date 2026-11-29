@@ -711,6 +711,8 @@ enum TestIsolationMarker {
         markers.add(marker)
         // `-PlainHapticLog`: the haptics the UI tests read (HapticsTests).
         HapticSetup.installLog(in: window)
+        // `-PlainBarLog`: how the phone bar placed Forward, for StateRulesTests.
+        BarLog.install(in: window)
     }
 
     /// The database is attached: every marker, now and later, says so.

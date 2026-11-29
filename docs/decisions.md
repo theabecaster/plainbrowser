@@ -3036,6 +3036,9 @@ interactions are in docs/research/haptics.md; the rules are in docs/ui-reference
 
 ## New Tab in the bar, in Share's slot (2026-11-27)
 
+- **Partly reversed 2026-11-29 (owner's choice; below, "The phone bar is one row"):** the "+" stays
+  in the Duo's vertical bar and top bar. The phone bar no longer has it.
+
 Owner: "a quick way to open a new tab instead of having to open the tab switcher. But I don't want
 to overload the interface." Research, options and the Codex review: docs/research/new-tab.md.
 
@@ -4381,8 +4384,8 @@ should always exist, just dim when not available."
   was somewhere forward, and both left on Start so no empty capsule showed; without capsules
   there is nothing empty to show. The long press lists the history whenever a button is enabled.
 - **Not changed:** Tabs and New Tab still leave the row on the start screen (principle 1: they
-  would do nothing there), beside More, which never moves. The phones' bar and the compact-height
-  row keep "Forward hides in place".
+  would do nothing there), beside More, which never moves. The phones' bar keeps Forward out of
+  the row until there is somewhere forward ("The phone bar is one row", below).
 - **Cost:** two glass effects fewer on the wide layouts; nothing per frame.
 
 ## Duo outer screen: the side bar's own ground, translucent in the theme's color (2026-11-29)
@@ -4511,3 +4514,50 @@ inner screen, iPad) came and went with the system's fade.
   one host, `dev` and this branch ran the same capture test with the same idle waits (~1.4 s per
   step, 41 s and 48 s in all), and every animation here is removed or the popover is gone when it
   ends; the slow run was the host.
+## The phone bar is one row (2026-11-29)
+
+Owner: "on regular non-Duo iPhones the bottom bar is kind of crowded. Research and design a nicer
+one, more fitting to our 'Plain' app name, while not taking away any features the user already
+has." Three options were prototyped, captured on four phones and reviewed three times
+(docs/research/phone-bar.md). The owner picked option A on 2026-11-29.
+
+- **Chosen:** one row, `[‹] [ pill ] [⧉ ⋯]`, on every iPhone without the Duo's bars, upright and
+  on its side. Forward joins Back's capsule only while there is somewhere forward. The bar goes
+  from two rows and seven glyphs to one row and four; the page gets 54 pt back (136 pt of chrome
+  at rest on an iPhone 17 becomes 82 pt). The Duo's outer screen (vertical bar), its inner screen
+  and iPad (top bar) are unchanged.
+- **This partly reverses "New Tab in the bar, in Share's slot" (2026-11-27).** That decision put
+  a "+" in every bar because New Tab took a trip to the switcher. On a phone the "+" now costs
+  more than it gives: with it the pill on a 375 pt phone would be 155 pt (111 with Forward). New
+  Tab stays one step from every page without it: a tap on the pill and a new query (it opens in a
+  new tab, and Back returns), the page sheet's first tab chip (two taps), the first item of the
+  long press on Tabs (one hold; the one-time tip there now reads "Touch and Hold for New Tab and
+  More"), the card past the last tab, and ⌘T. The Duo's bars, which have the room, keep the "+".
+  Principle 8 holds: still at most one New Tab button on screen (`ControlRules.newTab`,
+  `moreNewTab`).
+- **Forward is an explicit exception to hide-in-place** (state rules, principle 5); the wide top
+  bar instead keeps it in its row, dimmed (same day, above). Kept narrow: only the pill's leading end moves; Back, Tabs and More are
+  anchored; one spring (`Motion.reflow`) with Forward fading in where it lands, laid out once; at
+  once under Reduce Motion. While a finger is on the bar the change waits
+  (`ControlRules.forwardHeld`, `BarTouchTracker`): a Forward that should leave stays, dimmed, and
+  one that should arrive waits for the lift, so a touch never ends on something that moved.
+  Rejected: a fixed second slot (the empty slot is what made the bar read crowded, and costs the
+  pill 44 pt on every page); Forward only in the page sheet (two taps for a navigation button).
+- **The narrow pill keeps the site in sight**, by measured width, never by device: the Page
+  Appearance glyph gives the host its room (Site Settings and the page sheet keep the control);
+  a private page cuts the host at its head and keeps "Private" until fewer than ten host
+  characters would be left (`FixedChoices.privatePillKeepsHostCharacters`), then keeps the mark
+  alone. The collapsed pill takes the whole row once the collapse rests (and narrows before the
+  capsules show again), so the reading pill is as wide as before and never lies over a capsule. These
+  rules apply only between the phone bar's capsules (`AddressPill.fitsNarrowRow`); the Duo's
+  pills are as they were.
+- **A dimmed Back on the phone bar's private glass is half white** (`Palette.privateGlyphDimmed`), set through
+  the button's color transformer: UIKit dimmed a disabled button's color a second time, and a
+  lone dimmed Back on Night read as an empty capsule.
+- **VoiceOver** sorts the row by place: Back, Forward when it shows, the address, Tabs, More (to
+  confirm with VoiceOver on a device; docs/polish-backlog.md). The address keeps its New Tab action.
+- **Rejected:** B, one row without Tabs (Safari 26's shape, which Apple took back in iOS 27: the
+  switcher out of sight is used far less); C, two rows with three buttons (tidier, not lighter:
+  the same height); `[‹] [pill] [⧉ + ⋯]` (brings the crowding back on small phones).
+- **Cost accepted:** New Tab is two taps or a hold instead of one tap, and on 375 pt phones a long
+  host loses its start.

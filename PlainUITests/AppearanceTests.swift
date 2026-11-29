@@ -74,11 +74,22 @@ final class AppearanceTests: XCTestCase {
         app.buttons["Done"].tap()
     }
 
-    /// Picks `appearance` ("dark", "light", "off") for this site from the control in the pill.
+    /// Picks `appearance` ("dark", "light", "off") for this site from the control in the pill, or
+    /// from Site Settings where the phone bar's narrow pill gave the glyph's room to the host
+    /// (docs/state-rules.md, "A host too long for the pill").
     private func pickPageAppearance(_ app: XCUIApplication, _ appearance: String) {
         let control = app.buttons["pill.pageAppearance"]
-        XCTAssertTrue(control.waitForExistence(timeout: 5))
-        control.tap()
+        if control.waitForExistence(timeout: 5) {
+            control.tap()
+        } else {
+            XCTAssertTrue(app.onPhoneBar, "the pill shows the control wherever it has the room")
+            app.buttons["more"].tap()
+            let site = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Site Settings'")).firstMatch
+            if site.waitForExistence(timeout: 2) { site.tap() }
+            let menu = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Page Appearance'")).firstMatch
+            XCTAssertTrue(menu.waitForExistence(timeout: 3), "Site Settings offers Page Appearance")
+            menu.tap()
+        }
         let item = app.buttons["pageAppearance.\(appearance)"]
         XCTAssertTrue(item.waitForExistence(timeout: 3))
         item.tap()

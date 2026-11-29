@@ -33,10 +33,8 @@ final class MotionAuditCaptureTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.typeText(server.address("/tab1") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Tab 1"].waitForExistence(timeout: 10))
-        let plus = app.buttons["newTab"].firstMatch
         for n in 2...count {
-            XCTAssertTrue(plus.waitForExistence(timeout: 3))
-            plus.tap()
+            app.tapNewTab()
             XCTAssertTrue(field.waitForExistence(timeout: 3))
             field.typeText(server.address("/tab\(n)") + "\n")
             XCTAssertTrue(app.webViews.staticTexts["Tab \(n)"].waitForExistence(timeout: 10))

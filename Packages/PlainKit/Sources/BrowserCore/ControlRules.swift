@@ -11,7 +11,8 @@ public enum ControlVisibility: Sendable, Equatable {
     case shown
     /// Shown but disabled: it applies, but cannot act right now.
     case dimmed
-    /// Not on screen. In the glass bar its slot is kept, so nothing moves under the thumb.
+    /// Not on screen. Under the top bar's and the phone bar's capsules it gives up its slot (the
+    /// capsule holds what shows); the anchored buttons (Back, Tabs, More) never move for it.
     case hidden
 
     public var isVisible: Bool { self != .hidden }
@@ -204,6 +205,11 @@ public struct ControlRules: Sendable, Equatable {
     /// shape (§1, principle 5). The Duo's vertical bar packs its own items.
     public var barBesidePill: Bool { isStart && !state.isEditing && !state.usesVerticalBar }
 
+    /// The phone's own bottom bar holds the buttons (every iPhone but the Duo, in portrait and on
+    /// its side): one row, Back, the pill, then Tabs and More (owner, 2026-11-29;
+    /// docs/research/phone-bar.md, option A). The Duo's vertical bar and the top bar are not it.
+    public var usesPhoneBar: Bool { !state.usesVerticalBar && !state.usesTopBar }
+
     /// The bar may leave the screen while the user reads (state rules, "Chrome while reading"):
     /// only on a loaded page. Not while it loads (the pill carries the progress and the page may
     /// not have painted), not on a failed, crashed or resend page (its button is the next step),
@@ -225,9 +231,11 @@ public struct ControlRules: Sendable, Equatable {
         return state.canGoBack ? .shown : .dimmed
     }
 
-    /// Hidden in place until there is somewhere forward; dim in the vertical bar and in the wide
-    /// top bar, which always shows it (as `back`). In the reader it does nothing, so a Forward
-    /// already showing dims.
+    /// Hidden until there is somewhere forward; dim in the vertical bar and in the wide top bar,
+    /// which always shows it (as `back`). In the reader it does nothing, so a Forward already
+    /// showing dims. In the phone bar a hidden Forward gives its slot to the pill: it joins Back's
+    /// capsule only while it can act, Back never moves, and the change waits while a finger is on
+    /// the bar (`forwardHeld`).
     public var forward: ControlVisibility {
         guard !isStart else { return state.usesTopBar ? .dimmed : .hidden }
         let base: ControlVisibility
@@ -239,10 +247,20 @@ public struct ControlRules: Sendable, Equatable {
         return base.dimmingInsteadOfHiding(state.usesVerticalBar || state.usesTopBar)
     }
 
-    /// New Tab in the bar (docs/research/new-tab.md): from any page, regular or private, loaded or
-    /// not. Hidden on Start: the tab on screen is already a new tab, and New Tab there would only
-    /// reuse it (principle 8). Share, which had this slot, is the page sheet's last tile.
-    public var newTab: ControlVisibility { isStart ? .hidden : .shown }
+    /// What the phone bar's Forward shows while a finger rests on the bar: its place (in the bar or
+    /// out of it) is kept until the finger lifts, so nothing changes width under a touch. A Forward
+    /// that stays but can no longer act dims; one that would arrive waits, hidden.
+    public static func forwardHeld(_ rule: ControlVisibility, isPlaced: Bool, fingerOnBar: Bool) -> ControlVisibility {
+        guard fingerOnBar, rule.isVisible != isPlaced else { return rule }
+        return isPlaced ? .dimmed : .hidden
+    }
+
+    /// New Tab in the Duo's bars (docs/research/new-tab.md): from any page, regular or private,
+    /// loaded or not. Hidden on Start: the tab on screen is already a new tab, and New Tab there
+    /// would only reuse it (principle 8). Never in the phone bar (owner, 2026-11-29): there New
+    /// Tab is the pill (a new query opens in a new tab), the tabs menu's first item, the page
+    /// sheet's chip (`moreNewTab`), the swipe past the last tab and Command-T.
+    public var newTab: ControlVisibility { isStart || usesPhoneBar ? .hidden : .shown }
 
     /// History, Settings and Edit Favorites apply everywhere.
     public var more: ControlVisibility { .shown }
@@ -478,6 +496,10 @@ public struct ControlRules: Sendable, Equatable {
     /// Not on an empty private tab, nor on an empty pane in a private window: there it reads
     /// Leave Private.
     public var moreNewTabOpensPrivate: Bool { !(!state.hasPage && state.isPrivate) }
+
+    /// New Tab among the page sheet's tab chips, first: where the bar has no "+" (the phone bar),
+    /// on a page. Not on Start (already a new tab), not where the bar holds "+" (principle 8).
+    public var moreNewTab: Bool { usesPhoneBar && !isStart }
 
     public var moreReopenClosedTab: Bool { state.hasClosed }
     public var moreArchivedTabs: Bool { state.hasArchived }

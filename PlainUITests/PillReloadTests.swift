@@ -210,18 +210,34 @@ final class PillReloadTests: XCTestCase {
         XCTAssertTrue(dark.waitForExistence(timeout: 3))
         dark.tap()
         let appearance = app.buttons["pill.pageAppearance"]
-        XCTAssertTrue(appearance.waitForExistence(timeout: 5))
         let reload = app.buttons["pill.reload"]
-        XCTAssertTrue(reload.waitForExistence(timeout: 3), "both glyphs show")
         let address = app.buttons["addressPill"]
+        XCTAssertTrue(reload.waitForExistence(timeout: 5), "Reload shows")
         XCTAssertTrue(address.exists)
-        XCTAssertLessThan(appearance.frame.maxX, reload.frame.minX)
+        // The phone bar's pill sits between the buttons: there the glyph gives its room to a host
+        // that would not fit beside it (the test server's "127.0.0.1:port" on a small phone), and
+        // Site Settings keeps the control (docs/state-rules.md, "The phone bar").
+        let between = app.buttons["back"].firstMatch.exists
+            && abs(app.buttons["back"].firstMatch.frame.midY - address.frame.midY) < 2
+        var expected = ["addressPill", "pill.reload"]
+        if appearance.waitForExistence(timeout: 5) {
+            XCTAssertLessThan(appearance.frame.maxX, reload.frame.minX)
+            expected.insert("pill.pageAppearance", at: 0)
+        } else {
+            XCTAssertTrue(between, "the glyph shows wherever the pill has the row: both glyphs show")
+            // It yields only for room: on its side the phone's pill has it, and the glyph is back.
+            addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+            XCUIDevice.shared.orientation = .landscapeLeft
+            XCTAssertTrue(appearance.waitForExistence(timeout: 5), "the glyph shows where the host fits beside it")
+            XCTAssertLessThan(appearance.frame.maxX, reload.frame.minX)
+            expected.insert("pill.pageAppearance", at: 0)
+        }
 
         let group = app.descendants(matching: .any)["addressPillGroup"]
         XCTAssertTrue(group.waitForExistence(timeout: 3), app.debugDescription)
         let order = group.children(matching: .any).allElementsBoundByIndex.map(\.identifier)
             .filter { ["pill.pageAppearance", "addressPill", "pill.reload"].contains($0) }
-        XCTAssertEqual(order, ["pill.pageAppearance", "addressPill", "pill.reload"], "VoiceOver's order: \(order)")
+        XCTAssertEqual(order, expected, "VoiceOver's order: \(order)")
     }
 
     func testPrivateTabsKeepIt() throws {

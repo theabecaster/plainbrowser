@@ -319,9 +319,7 @@ final class PrivateModeTests: XCTestCase {
         var entries: [(String, () -> Void)] = [
             ("tabs menu", { self.tabsMenu(app, pick: "New Private Tab") }),
             ("+ long press", {
-                app.buttons["newTab"].firstMatch.press(forDuration: 1)
-                XCTAssertTrue(app.buttons["newTabMenu.private"].waitForExistence(timeout: 3))
-                app.buttons["newTabMenu.private"].tap()
+                app.tapNewTabOfOtherKind(toPrivate: true)
             }),
             ("More", {
                 app.buttons["more"].firstMatch.tap()
@@ -349,9 +347,7 @@ final class PrivateModeTests: XCTestCase {
             app.buttons["start.privateTab"].tap()
             go(app, to: "/b")
             waitForPage(app, "Page B")
-            app.buttons["newTab"].firstMatch.press(forDuration: 1)
-            XCTAssertTrue(app.buttons["newTabMenu.regular"].waitForExistence(timeout: 3))
-            app.buttons["newTabMenu.regular"].tap()
+            app.tapNewTabOfOtherKind(toPrivate: false)
         }
     }
 
@@ -363,9 +359,7 @@ final class PrivateModeTests: XCTestCase {
         tabsMenu(app, pick: "New Private Tab")
         go(app, to: "/b")
         waitForPage(app, "Page B")
-        app.buttons["newTab"].firstMatch.press(forDuration: 1)
-        XCTAssertTrue(app.buttons["newTabMenu.regular"].waitForExistence(timeout: 3))
-        app.buttons["newTabMenu.regular"].tap()
+        app.tapNewTabOfOtherKind(toPrivate: false)
         close(app, .grabber)
         XCTAssertEqual(app.buttons["addressPill"].label, "Address", "still regular")
         XCTAssertFalse(app.webViews.staticTexts["Page B"].exists, "not back on the private page")
@@ -381,7 +375,7 @@ final class PrivateModeTests: XCTestCase {
         app.buttons["start.privateTab"].tap()
         go(app, to: "/b")
         waitForPage(app, "Page B")
-        app.buttons["newTab"].firstMatch.tap()
+        app.tapNewTab()
         XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3))
         close(app, .grabber)
         waitForPage(app, "Page B")

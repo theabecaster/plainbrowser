@@ -179,10 +179,12 @@ struct DuoLayoutTests {
         let book = inner(panes: 2, focused: 0, fold: Self.bookFold, active: true)
         #expect(book.paneFrames[0].maxX == Self.bookFold.minX)
         #expect(book.paneFrames[1].minX == Self.bookFold.maxX)
-        // Partly folded, the bar keeps to the focused pane, off the fold.
-        #expect(book.chromeLane == 0...Self.bookFold.minX)
+        // Partly folded, the bar keeps to the focused pane, off the fold, with the crease's extra
+        // room on the side that faces it.
+        let clearance = CGFloat(FixedChoices.chromeCreaseClearance)
+        #expect(book.chromeLane == 0...(Self.bookFold.minX - clearance))
         let other = inner(panes: 2, focused: 1, fold: Self.bookFold, active: true)
-        #expect(other.chromeLane == Self.bookFold.maxX...Self.innerLandscape.maxX)
+        #expect(other.chromeLane == (Self.bookFold.maxX + clearance)...Self.innerLandscape.maxX)
     }
 
     @Test func splitFallsBackToHalvesWhenTheCreaseLeavesAPaneTooNarrow() {
@@ -281,6 +283,30 @@ struct DuoLayoutTests {
         #expect(DuoLayout(input).chromeLane == 460...Self.innerLandscape.maxX)
         input.chromeBand = 600...669
         #expect(DuoLayout(input).chromeLane == Self.innerLandscape.minX...Self.innerLandscape.maxX)
+    }
+
+    /// Shifted off the crease, the pill's end facing it keeps a wider margin than a phone-width
+    /// lane's: the lane ends `chromeCreaseClearance` short of the fold on that side only, and its
+    /// outer end stays at the screen's edge.
+    @Test func bookPoseGivesTheCreaseSideAWiderMargin() {
+        let clearance = CGFloat(FixedChoices.chromeCreaseClearance)
+        #expect(clearance > 0)
+        let book = inner(fold: Self.bookFold, active: true)
+        let lane = book.chromeLane
+        if lane.upperBound <= Self.bookFold.minX {
+            #expect(lane.upperBound == Self.bookFold.minX - clearance)
+            #expect(lane.lowerBound == Self.innerLandscape.minX)
+        } else {
+            #expect(lane.lowerBound == Self.bookFold.maxX + clearance)
+            #expect(lane.upperBound == Self.innerLandscape.maxX)
+        }
+        // A lane the fold doesn't cut keeps its ends.
+        #expect(DuoLayout.lane(0...300, clearing: Self.bookFold) == 0...300)
+        #expect(DuoLayout.lane(0...951, clearing: Self.bookFold) == 0...(Self.bookFold.minX - clearance))
+        #expect(DuoLayout.lane(500...951, clearing: Self.bookFold) == 500...951)
+        #expect(DuoLayout.lane(400...951, clearing: Self.bookFold) == (Self.bookFold.maxX + clearance)...951)
+        // Flat, nothing changes.
+        #expect(inner().chromeLane == Self.innerLandscape.minX...Self.innerLandscape.maxX)
     }
 
     @Test func laneAvoidanceKeepsTheLargerSide() {

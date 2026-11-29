@@ -187,3 +187,70 @@ strip from the page's top, a drag on, a move up mid-page, flicks back to the top
   Duo's inner screen and iPad Pro 13"; `DuoTests` pass. `TabReorderTests` fails the same way on dev
   without the change ("the strip lists five tabs": it predates the private mode lane's
   one-mode strip).
+
+## Implementation map (for the implementer)
+
+Status 2026-11-28: built on branch `agent/agent-a18b565717cb8dda4` (commits 492e74cd..2931fd11),
+Codex code review clean at round 4, design review round 1 folded in. Left to do: the
+`matrix.sh --quick` run, a design review round 2 on fresh strips (the last-third softening is not
+in the round 1 strips), and the device check (glass under the clip). To rebuild from this doc
+instead, change exactly these:
+
+**Progress mapping** (`TopChrome.swift`, pure, `swift test`):
+- `p` = the field's collapse progress, clamped 0...1 (`ChromeCollapse.progress`, or the bar's
+  rest under Reduce Motion). `r` = `TopChromeGeometry.stripReveal(offset:)`, the lowest over the
+  shown panes (`currentStripReveal`).
+- `StripTuck.update(collapse: p, reveal: r) -> s`: `r >= 1` unlatches; `p >= 1` arriving (last
+  `p < 1`, or last `r >= 1`) latches. `s = latched ? max(p, 1 - r) : min(1, p * lead)`; `lead`
+  resets to 1 when `p == 0`. `release(current: s, collapse: p)`: unlatch, `lead = max(1, s / p)`.
+- Band: `bandTranslation(reading: p, strip: s)` (unchanged formula).
+- Strip: `stripTranslation(reading:strip:)` = the band's translation (glued, bottom `gap` above
+  the band's). `stripClipTop = rowBandBottom`. `stripVisibleTop`, `stripVisibleFraction`
+  (1 for a geometry with no strip). `stripAlpha(visible:) = clamp(visible / 0.35)`.
+- Removed: `stripProgress(collapse:reveal:)`.
+
+**UIKit** (ShellUI):
+- `BrowserViewController+TopBar.swift`: `TopBarLayout` gains `tuck`, `stripProgress`,
+  `stripWell`, `stripWellTop`, `stripWellBottom`; new `StripWell` (clipsToBounds, empty area
+  passes touches). `applyTopBand(_:reading:reveal:editing:)` computes `s`, sets the band, the
+  strip's transform, alpha, `well.isHidden` (visible == 0), touches (visible > 0.5) and
+  `accessibilityElementsHidden`; under Reduce Motion `s` is 0 or 1 and a change crossfades the
+  well and the band. `revealWholeBar(_:)` and `releaseStripTuck()`. Band callbacks: tap, pointer,
+  drag. `applyTopBarPlacement` sets the well's constants. `animateTabListPresence`: the entering
+  strip's frame in well coordinates (offset by `-stripClipTop`); the leaving strip's picture in a
+  `StripWell` copy over the old well (`outer` removed on completion).
+- `BrowserViewController+SideTabs.swift`: `applyStripLayout` inserts the well where the strip was,
+  the strip inside it, constraints to the root, resting frame set at once; teardown removes the
+  well and resets the tuck. `stripWellBottom(_:)`. `pageAreaTopView` returns the well.
+- `BrowserViewController+Tab.swift` `show(_:)`: a strip on screen (`stripProgress < 1`) is
+  released, so a tab picked from the strip never slips under the band.
+- `BrowserViewController.swift`: `chromeRestProgress`; the Reduce Motion crossfade also
+  crossfades the well; the "already there" settle reapplies under Reduce Motion; `scroll.step`
+  spans the whole `scrollViewDidScroll` on the page on screen.
+- `TopBand.swift`: `onPointer` (UIHoverGestureRecognizer, `.began`, collapsed only),
+  `onDragArrived` (UIDropInteraction: `canHandle` while collapsed, `.cancel` proposal).
+- `ChromeModel.swift`: `ChromeRevealReason.pointer`, `.drag`.
+- `TabStripViewController.swift`: `touchOutset` public.
+
+**Tests:**
+- Unit (`Packages/PlainKit/Tests/ShellUITests/StripTuckTests.swift`, `@MainActor`, arguments as
+  nonisolated strings): follows the field unlatched; latch mid-page and release at the top;
+  release at 1 stays released; release part way never jumps; collapsed bar whose page leaves its
+  top latches; strip glued to the band on 3 screens; all under the line when tucked, never drawn
+  above it; alpha; page numbers (Duo 117/73, clip 73; iPad 112/54, clip 74).
+  `DuoLayoutTests` clock tests now read `stripVisibleTop`.
+- UI (`PlainUITests/StripCollapseTests.swift`, `-PlainTabLayout above -PlainOpen /a,/b,/long`):
+  `testStripCollapsesWithTheFieldAndComesBackAtThePageTop`, `testBandTapBringsTheStripBack` (the
+  bar state read from the pill's height: under 40 collapsed, over 42 expanded),
+  `testCaptureStripCollapse` (`PLAIN_CAPTURE=1`), `testCollapsePerf` (`PLAIN_PERF=1`: hitch, scroll
+  frame stats, `toolbar.scrollStep`, `toolbar.snap`). Run on the Duo unfolded by Device Hub
+  (`plain-remote.zsh fold`) and an iPad Pro 13" (`TEST_RUNNER_PLAIN_MATRIX_ORIENTATION=landscape`).
+  `TabReorderTests` fails on dev with or without this ("the strip lists five tabs").
+
+**Capture plan:** record the inner display (`simctl io enumerate`, the 2007 px port) or the iPad's
+main display while `testCaptureStripCollapse` runs; cut 60 fps frames of the top 480 px with
+ffmpeg (test Macs: macdesk has ffmpeg), keep the frames that change: the slow drag (about 6 s into
+the test's step log offset), the flick, the move up mid-page, the flicks back to the top. Stills
+come from the test's attachments (Duo PNGs are stored rotated: `magick -auto-orient`). A/B: build
+dev without the change by reversing the branch's `Packages/PlainKit/Sources` diff, run
+`testCollapsePerf` A B A B on one host, read `xcresulttool get test-results metrics`.

@@ -143,6 +143,8 @@ private actor FakeIconFetcher: SiteIconFetching {
         // Another change asks no site twice.
         try await database.addFavorite(url: URL(string: "https://d.example")!, title: "D")
         try await eventually { file.read().count == 4 }
+        // The fetch runs after the list is written, in the background.
+        try await eventually { await fetcher.asked.count >= 3 }
         #expect(await fetcher.asked.sorted() == ["b.example", "c.example", "d.example"])
 
         // An icon no favorite names any more goes.

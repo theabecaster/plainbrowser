@@ -537,29 +537,76 @@ struct StripTuck: Equatable {
     private var lastCollapse: CGFloat = 0
     /// The page's share last fed: a collapsed bar whose page leaves its top latches too.
     private var lastReveal: CGFloat = 1
+    /// The reader asked for the strip (`release`): it stays out mid-page until reading resumes
+    /// (the field collapses again) or the page's top is back.
+    private var isAsked = false
+    /// While latched: the strip's progress from the page alone (the field may hold it further
+    /// under). `1 - reveal` when reading latched it; when the page left its top without the
+    /// field it starts from where the strip was and goes on with the page from there: all under
+    /// once the page has left by the strip's height, all out at the page's top.
+    private var page: CGFloat = 0
+    /// The strip's progress last returned.
+    private var lastStrip: CGFloat = 0
+    /// Latched with the page already all the way off its top and the field still springing back
+    /// out (a drag reversed and let go mid-page): the strip's and the field's progress then. The
+    /// strip finishes going under as the field comes out, in the same spring. `settleField` 0:
+    /// nothing to finish.
+    private var settleStrip: CGFloat = 0
+    private var settleField: CGFloat = 0
 
     /// Feeds the field's collapse (`collapse`, 0 to 1) and how much of the strip the page's scroll
     /// position allows (`reveal`, 1 at the page's top); returns the strip's progress.
-    mutating func update(collapse: CGFloat, reveal: CGFloat) -> CGFloat {
+    /// `pageAlone`: no finger is on the page and the field rests expanded or is on its way there,
+    /// so from here the page moves without the field.
+    mutating func update(collapse: CGFloat, reveal: CGFloat, pageAlone: Bool = false) -> CGFloat {
         let p = min(max(collapse, 0), 1)
-        defer {
-            lastCollapse = p
-            lastReveal = reveal
-        }
+        let r = min(max(reveal, 0), 1)
         if p <= 0 { lead = 1 }
-        if reveal >= 1 {
+        if r >= 1 {
             isLatched = false
+            isAsked = false
+            page = 0
+            settleField = 0
         } else if p >= 1, lastCollapse < 1 || lastReveal >= 1 {
             isLatched = true
+            isAsked = false
             lead = 1
+            page = 1 - r
+            settleField = 0
+        } else {
+            if pageAlone, !isLatched, !isAsked {
+                // The finger is off a page that is not at its top, and the field is out or
+                // springing back out: a short nudge let go, a coast after it, a page that came
+                // back scrolled (Back, a reload) or scrolled itself. Nobody asked for the strip
+                // there, so from where it is it follows the page: under as the page leaves, out
+                // with the page's top.
+                isLatched = true
+                page = lastStrip
+                if r <= 0 {
+                    settleStrip = lastStrip
+                    settleField = p
+                }
+            }
+            if isLatched {
+                if r <= 0 {
+                    // All the way off its top: under, at once or with the field's way out.
+                    page = settleField > 0 ? 1 - (1 - settleStrip) * min(1, p / settleField) : 1
+                    if p <= 0 { settleField = 0 }
+                } else {
+                    settleField = 0
+                    if r < lastReveal, lastReveal > 0 {
+                        page = 1 - (1 - page) * r / lastReveal
+                    } else if r > lastReveal, lastReveal < 1 {
+                        page *= (1 - r) / (1 - lastReveal)
+                    }
+                }
+            }
         }
-        return progress(collapse: p, reveal: reveal)
-    }
-
-    /// The strip's progress for `collapse` and `reveal`, without changing the latch.
-    func progress(collapse: CGFloat, reveal: CGFloat) -> CGFloat {
-        let p = min(max(collapse, 0), 1)
-        return isLatched ? max(p, 1 - min(max(reveal, 0), 1)) : min(1, p * lead)
+        let strip = isLatched ? max(p, min(max(page, 0), 1)) : min(1, p * lead)
+        lastCollapse = p
+        lastReveal = r
+        lastStrip = strip
+        return strip
     }
 
     /// The reader asked for the tabs, with the field at `collapse` and the strip at `current`:
@@ -568,6 +615,8 @@ struct StripTuck: Equatable {
         let p = min(max(collapse, 0), 1)
         let s = min(max(current, 0), 1)
         isLatched = false
+        isAsked = true
+        settleField = 0
         lead = p > 0 ? max(1, s / p) : 1
     }
 

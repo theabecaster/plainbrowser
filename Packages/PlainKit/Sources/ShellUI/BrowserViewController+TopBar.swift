@@ -454,7 +454,7 @@ extension BrowserViewController {
         // Under Reduce Motion nothing slides with the finger: the band's strip part and the strip
         // follow the bar's resting state, which changes inside the bar's crossfade.
         let driver = Motion.prefersCrossfade && !editing ? min(chromeRestProgress, ChromeRest.pill.progress) : reading
-        var strip = editing ? 0 : top.tuck.update(collapse: driver, reveal: reveal)
+        var strip = editing ? 0 : top.tuck.update(collapse: driver, reveal: reveal, pageAlone: isPageAloneUnderExpandedBar)
         if Motion.prefersCrossfade, !editing {
             // Nothing slides: a latched strip following the page's top is out or tucked, and
             // the change crossfades (the bar's own changes already run inside its crossfade).

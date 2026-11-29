@@ -8,6 +8,8 @@ import XCTest
 @MainActor
 final class StripCollapseTests: XCTestCase {
     private var server: TestServer!
+    /// Where the page's heading sits with the page at its top (read at launch).
+    private var headingAtTop: CGFloat = 0
 
     private func launch(_ extra: [String] = []) throws -> XCUIApplication {
         continueAfterFailure = false
@@ -25,7 +27,29 @@ final class StripCollapseTests: XCTestCase {
         let strip = app.otherElements["tabStrip"]
         try XCTSkipUnless(strip.waitForExistence(timeout: 5), "no tab strip here (no top bar, or Tab Layout is not Above)")
         pause(1.5)
+        headingAtTop = app.webViews.staticTexts["Long Read"].frame.minY
         return app
+    }
+
+    /// Scrolls back to the page's top and stops there: flicks while it is far, then a slow drag
+    /// for the rest. Never a pull at the top (that would reload the page, and a reloaded page can
+    /// come back scrolled).
+    private func backToTop(_ app: XCUIApplication) {
+        let heading = app.webViews.staticTexts["Long Read"]
+        let page = app.webViews.firstMatch
+        for _ in 0..<12 {
+            let short = heading.exists ? headingAtTop - heading.frame.minY : .greatestFiniteMagnitude
+            if short < 1 { break }
+            if short > 250 {
+                page.swipeDown(velocity: .fast)
+            } else {
+                // A little over (the drag's slop takes about 10 pt): the page stops at its top.
+                let start = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: short + 14)),
+                            withVelocity: .slow, thenHoldForDuration: 0.3)
+            }
+            pause(0.8)
+        }
     }
 
     private func drag(_ app: XCUIApplication, from: CGFloat, to: CGFloat, velocity: XCUIGestureVelocity = .slow, hold: TimeInterval = 0.3) {
@@ -73,7 +97,7 @@ final class StripCollapseTests: XCTestCase {
         pause(1.5)
         waitForBar(app, collapsed: false, "a move up brings the bar back")
         XCTAssertEqual(visibleStripTabs(app), 0, "mid-page the strip stays under the band")
-        for _ in 0..<5 { app.webViews.firstMatch.swipeDown(velocity: .fast) }
+        backToTop(app)
         pause(2)
         XCTAssertGreaterThan(visibleStripTabs(app), 0, "the page's top brings the strip back")
     }
@@ -116,7 +140,7 @@ final class StripCollapseTests: XCTestCase {
         drag(app, from: 0.7, to: 0.4)
         pause(2)
         shot("6-read-again")
-        for _ in 0..<5 { app.webViews.firstMatch.swipeDown(velocity: .fast) }
+        backToTop(app)
         pause(2.5)
         shot("7-top")
         if let line = topOfReadablePage(app) { print("strip-collapse: first paragraph at \(line)") }

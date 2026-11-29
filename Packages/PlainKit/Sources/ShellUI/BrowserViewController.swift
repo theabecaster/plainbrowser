@@ -1029,6 +1029,13 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// Where the bar rests, or where the snap running now takes it (`ChromeRest.progress`).
     var chromeRestProgress: CGFloat { collapse.rest.progress }
 
+    /// No finger is on the page on screen and the bar rests expanded or is on its way there: a
+    /// page that leaves its top now does so without the bar (a restored position, the page's
+    /// own scroll, a coast after a release that brings the bar back).
+    var isPageAloneUnderExpandedBar: Bool {
+        collapse.rest == .expanded && pageScrollView?.isTracking != true
+    }
+
     /// The bar is collapsed, or on its way there.
     var isChromeCollapsed: Bool {
         (snap.isRunning ? snap.target : collapse.progress) > 0

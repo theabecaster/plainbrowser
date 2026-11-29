@@ -61,7 +61,14 @@ nothing of it is drawn while reading.**
    page's top out of view, the strip is *latched* tucked: a move up brings the row back alone,
    and the strip comes out from under the band only as the page's top comes back into view,
    1:1 with the page (the existing `stripReveal` follow). The latch is the only place the page's
-   offset matters: `s = latched ? max(p, 1 - reveal) : p`.
+   offset matters: `s = latched ? max(p, 1 - reveal) : p`. A page that is off its top with
+   no finger on it and the field out, or springing back out, latches too: a short nudge let go
+   (the field snaps back, the strip stays where the finger left it), a coast after it, a page
+   that comes back scrolled (Back, a reload) or scrolls itself. Nobody asked for the strip
+   there, so from where it is it follows the page: under as the page leaves, out with the
+   page's top. Nudge after nudge ends with the row alone, never with the strip out mid-page
+   (Codex code review). Under the finger from the top this never applies (the field follows the
+   finger in the same frame), nor while the field snaps to collapsed (it arrives with the field).
 4. **Explicit asks bring the tabs back anywhere.** A tap on the slim band, the pointer moving
    onto it (iPad) and a drag (a tab or a link) arriving at it release the latch: the bar and the
    strip come back together with the bar's spring. The strip starts from where it is and arrives
@@ -91,6 +98,7 @@ nothing of it is drawn while reading.**
 | Another tab shown while the strip shows | expanded | stays out |
 | Another tab shown while it is tucked | expanded | out if that page is at its top, else tucked |
 | New page loads in the tab | expanded (`expandForNewPage`) | out once the page is at its top |
+| A page comes back scrolled (Back, a reload) or scrolls itself | expanded | tucked, unless the reader asked for it; out with the page's top |
 | Find, keyboard from a page form | expanded | stays as it is (latched or not) |
 
 ### Edge cases
@@ -166,6 +174,21 @@ hidden only once all of it is under. Logged, not this change: the address text's
 the host leaves a near-empty capsule for a frame or two, and the band's blur of large headings
 (docs/polish-backlog.md).
 
+## Design review (Codex, round 2, strips of the final code)
+
+Fresh 60 fps strips on the Duo's inner screen and iPad Pro 13" (slow collapse, a flick while
+reading, a move up mid-page, the flicks back to the top). Verdict: approved, no must-fix. The
+last-third softening is right (the tabs keep their shape through most of the tuck, no hairline or
+ring left, no pop when the strip hides or comes back), the collapse reads as one motion, and the
+strip comes out from under the row at the page's top. Polish, logged in round 1 already: the
+address text's handoff and the heading's blur through the band.
+
+Found in the same captures, fixed: after a pull to refresh the page came back scrolled with the
+bar out and the strip stayed out over it (dev hid it there, by the page's offset). `StripTuck`
+now latches whenever the page is off its top untouched with the field out or on its way there
+(design point 3; Codex code reviews 5 to 7: a coast during the snap back, short nudges that add
+up and a drag reversed mid-page count too).
+
 ## Measured (simulator, 2026-11-28)
 
 Interleaved A/B on one test Mac (A: dev without the change, B: the change; runs A B A B, five
@@ -184,25 +207,32 @@ strip from the page's top, a drag on, a move up mid-page, flicks back to the top
 - Recordings at 60 fps: every frame of the slow collapse is a new frame (Duo: 30 of 30; dev
   before it: 29 of 29), no repeats while the strip tucks.
 - UI tests: `StripCollapseTests` (collapse and back at the top, band tap mid-page) pass on the
-  Duo's inner screen and iPad Pro 13"; `DuoTests` pass. `TabReorderTests` fails the same way on dev
-  without the change ("the strip lists five tabs": it predates the private mode lane's
-  one-mode strip).
+  Duo's inner screen and iPad Pro 13"; `DuoTests` pass. `TabReorderTests` failed the same way on
+  dev without the change ("the strip lists five tabs"): the test was stale. It opened three
+  regular and two private tabs and waited for five in one strip, but the strip lists one mode's
+  tabs since "Private as a clear mode on wide screens" (docs/state-rules.md), so it showed two.
+  The test now drags among the regular tabs, then among the private ones, and checks each list.
 
 ## Implementation map (for the implementer)
 
 Status 2026-11-28: built on branch `agent/agent-a18b565717cb8dda4` (commits 492e74cd..2931fd11),
-Codex code review clean at round 4, design review round 1 folded in. Left to do: the
-`matrix.sh --quick` run, a design review round 2 on fresh strips (the last-third softening is not
-in the round 1 strips), and the device check (glass under the clip). To rebuild from this doc
-instead, change exactly these:
+Codex code review clean at round 4, design reviews 1 and 2 folded in, `matrix.sh --quick` run.
+Left to do: the device check (glass under the clip). To rebuild from this doc instead, change
+exactly these:
 
 **Progress mapping** (`TopChrome.swift`, pure, `swift test`):
 - `p` = the field's collapse progress, clamped 0...1 (`ChromeCollapse.progress`, or the bar's
   rest under Reduce Motion). `r` = `TopChromeGeometry.stripReveal(offset:)`, the lowest over the
   shown panes (`currentStripReveal`).
-- `StripTuck.update(collapse: p, reveal: r) -> s`: `r >= 1` unlatches; `p >= 1` arriving (last
-  `p < 1`, or last `r >= 1`) latches. `s = latched ? max(p, 1 - r) : min(1, p * lead)`; `lead`
-  resets to 1 when `p == 0`. `release(current: s, collapse: p)`: unlatch, `lead = max(1, s / p)`.
+- `StripTuck.update(collapse: p, reveal: r, pageAlone:) -> s`: `r >= 1` unlatches; `p >= 1`
+  arriving (last `p < 1`, or last `r >= 1`) latches with the page's part `q = 1 - r`; so does
+  `pageAlone` (no finger on the page and the bar's rest or snap target is expanded:
+  `isPageAloneUnderExpandedBar`) with `r < 1` and no release since (`isAsked`), with `q` = the
+  strip's last progress. While latched `q` goes on with the page from where it is: `r` falling,
+  `q = 1 - (1 - q) * r / last r`; rising, `q = q * (1 - r) / (1 - last r)` (both are `1 - r` on
+  the reading latch's line); at `r == 0` it is 1, reached with the field's way out when the
+  latch closed there mid-snap (`settleStrip`, `settleField`). `s = latched ? max(p, q) : min(1, p * lead)`; `lead` resets to 1
+  when `p == 0`. `release(current: s, collapse: p)`: unlatch, asked, `lead = max(1, s / p)`.
 - Band: `bandTranslation(reading: p, strip: s)` (unchanged formula).
 - Strip: `stripTranslation(reading:strip:)` = the band's translation (glued, bottom `gap` above
   the band's). `stripClipTop = rowBandBottom`. `stripVisibleTop`, `stripVisibleFraction`
@@ -245,7 +275,6 @@ instead, change exactly these:
   `testCaptureStripCollapse` (`PLAIN_CAPTURE=1`), `testCollapsePerf` (`PLAIN_PERF=1`: hitch, scroll
   frame stats, `toolbar.scrollStep`, `toolbar.snap`). Run on the Duo unfolded by Device Hub
   (`plain-remote.zsh fold`) and an iPad Pro 13" (`TEST_RUNNER_PLAIN_MATRIX_ORIENTATION=landscape`).
-  `TabReorderTests` fails on dev with or without this ("the strip lists five tabs").
 
 **Capture plan:** record the inner display (`simctl io enumerate`, the 2007 px port) or the iPad's
 main display while `testCaptureStripCollapse` runs; cut 60 fps frames of the top 480 px with

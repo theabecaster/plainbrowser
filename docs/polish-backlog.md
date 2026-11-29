@@ -704,6 +704,10 @@ inner screen, whose design the iPad inherits, so it belongs to the lane that own
   the band is not scriptable there; both run the band tap's path (`revealWholeBar`).
 - **A strip shown part way (the page's top part in view) and a tab switch** releases it to the
   field's progress, which can move it the rest of the way out in one frame.
+- **A pull to refresh can bring the page back scrolled.** In the Duo capture the reloaded page
+  came back a few paragraphs down (WebKit restores the place), with the bar out. The strip now
+  tucks there; whether a pull to refresh from the top should land at the top is the reload's
+  question, not the strip's.
 - **The address's text handoff (design review).** Through the collapse the pill's text fades out
   by 40% and the host fades in over the same span, leaving the capsule nearly empty for a frame or
   two; overlap the two curves so the host stays legible. Top band lane's motion, not the strip's.

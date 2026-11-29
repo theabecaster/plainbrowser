@@ -1,4 +1,5 @@
 #if os(iOS)
+import BrowserCore
 import DesignSystem
 import SwiftUI
 
@@ -65,29 +66,34 @@ public struct HistoryView: View {
         VStack(spacing: 8) {
             if !isEmptyHistory { paneSearchRow }
             list(searchRow: false)
+                .contentMargins(.horizontal, Self.paneMargin, for: .scrollContent)
         }
         .background { PaperBackground().ignoresSafeArea() }
     }
+
+    /// From the pane's edges to the search row and the cards: the side pane's one margin. Clear…
+    /// sat 12 pt from the edge while the cards under it ended further in.
+    static let paneMargin = CGFloat(FixedChoices.sidePaneMargin)
 
     /// No history at all (not a search that found nothing): no search field and no Clear.
     private var isEmptyHistory: Bool { model.isLoaded && !model.hasHistory }
 
     private var paneSearchRow: some View {
         HStack(spacing: 8) {
-            HStack(spacing: 6) {
+            HStack(spacing: CGFloat(FixedChoices.sidePaneFieldSymbolGap)) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Search History", text: $model.query)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.search)
             }
-            .padding(.horizontal, 10)
-            .frame(minHeight: 36)
+            .padding(.horizontal, CGFloat(FixedChoices.sidePaneFieldPadding))
+            .frame(minHeight: CGFloat(FixedChoices.sidePaneFieldHeight))
             .background(Style.card, in: Capsule())
             clearMenu
                 .font(.subheadline)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, Self.paneMargin)
     }
 
     /// Clear the last hour, today or everything, each confirmed.

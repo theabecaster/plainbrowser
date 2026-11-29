@@ -7,7 +7,7 @@ import UIKit
 /// moves the tab, as before. Out of the list it carries the page's link, so another app takes it as
 /// a link, another of Plain's windows opens it in a new tab, and the screen's edge opens it in a new
 /// window. A private tab's page never leaves the app: its drag carries only the move.
-enum TabDrag {
+public enum TabDrag {
     static func item(id: UUID, tab: TabGalleryItem?, newWindow: NSUserActivity?) -> UIDragItem {
         let provider = NSItemProvider()
         let carriesLink = tab.map { !$0.isPrivate && $0.url != nil } ?? false
@@ -19,7 +19,41 @@ enum TabDrag {
         }
         let item = UIDragItem(itemProvider: provider)
         item.localObject = id
+        // The page area arms its drop target for this drag (a split by drop, `PaneDropTarget`),
+        // and lets go when the drag is over: UIKit keeps the item for the session and releases it
+        // at its end, wherever the drag ended (dropped, cancelled, in another app), and the mark
+        // goes with it.
+        let drag = UUID()
+        NotificationCenter.default.post(name: didBegin, object: nil, userInfo: [tabKey: id, dragKey: drag])
+        objc_setAssociatedObject(item, &endMarkKey, EndMark(drag: drag), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return item
+    }
+
+    /// A tab's drag began in a strip or a sidebar (`item(id:tab:newWindow:)`); `tabKey` holds its id.
+    public static let didBegin = Notification.Name("plain.tabDrag.didBegin")
+    /// That drag is over (posted on the main queue). `dragKey` holds the same token as its
+    /// `didBegin`, so a late end never ends a newer drag.
+    public static let didEnd = Notification.Name("plain.tabDrag.didEnd")
+    public static let tabKey = "tab"
+    public static let dragKey = "drag"
+
+    private nonisolated(unsafe) static var endMarkKey: UInt8 = 0
+
+    /// Lives as long as its drag item; says so when the item goes.
+    private final class EndMark: Sendable {
+        let drag: UUID
+        init(drag: UUID) { self.drag = drag }
+        deinit {
+            let drag = drag
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: TabDrag.didEnd, object: nil, userInfo: [TabDrag.dragKey: drag])
+            }
+        }
+    }
+
+    /// The dragged tab of a drag that began in this app, nil for another app's drag.
+    public static func localTab(_ session: any UIDropSession) -> UUID? {
+        session.localDragSession?.items.first?.localObject as? UUID
     }
 
     /// A drop this list takes as links: from another app, or a tab of another of Plain's windows.

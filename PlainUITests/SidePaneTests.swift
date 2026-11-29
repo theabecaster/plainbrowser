@@ -102,6 +102,58 @@ final class SidePaneTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["sidePane.findField"].waitForExistence(timeout: 3), "Find on Page opens the pane's Find")
     }
 
+    /// History's and Find's search fields are one field in the pane: the same height, the same
+    /// leading edge, and History's Clear… ends on the margin its field starts on.
+    func testHistoryAndFindFieldsMatchAndClearKeepsTheMargin() throws {
+        let app = try launch()
+        go(app, to: "/a", heading: "Page A")
+        more(app, pick: "menu.history")
+        let pane = app.otherElements["sidePane"]
+        XCTAssertTrue(pane.waitForExistence(timeout: 3))
+        let historyField = pane.textFields["Search History"]
+        XCTAssertTrue(historyField.waitForExistence(timeout: 5), "History has its search field")
+        let clear = pane.buttons["Clear…"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 0.6)
+        let trailing = pane.frame.maxX - clear.frame.maxX
+        XCTAssertEqual(trailing, 16, accuracy: 1.5, "Clear… ends on the pane's margin")
+        attachEveryScreen("pane-history")
+        let historyFrame = historyField.frame
+
+        app.segmentedControls["sidePane.picker"].buttons.element(boundBy: 1).tap()
+        let findField = app.descendants(matching: .any)["sidePane.findField"]
+        XCTAssertTrue(findField.waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 0.4)
+        // Both text fields sit after a magnifying glass inside a 36 pt capsule 16 pt from the edge.
+        XCTAssertEqual(findField.frame.minX, historyFrame.minX, accuracy: 2, "the two fields' text starts at the same place")
+        XCTAssertEqual(findField.frame.midY, historyFrame.midY, accuracy: 2, "the two fields sit at the same height")
+        attachEveryScreen("pane-find")
+    }
+
+    /// Book pose (the Duo partly open, the fold between the page and the pane): the pane's paper
+    /// runs from the page's edge across the fold, and its controls keep off the fold. Skips while
+    /// the screen is flat (`scripts/duo-fold.sh <sim> "Partially Open"`).
+    func testBookPosePanePaperRunsToThePage() throws {
+        let app = try launch()
+        go(app, to: "/a", heading: "Page A")
+        more(app, pick: "menu.history")
+        let pane = app.otherElements["sidePane"]
+        XCTAssertTrue(pane.waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 0.8)
+        let page = app.webViews.firstMatch
+        let picker = app.segmentedControls["sidePane.picker"]
+        XCTAssertLessThanOrEqual(pane.frame.minX, page.frame.maxX + 1, "no blank column between the page and the pane's paper")
+        let inset = picker.frame.minX - pane.frame.minX
+        // The job that set the fold says so (`TEST_RUNNER_PLAIN_BOOK_POSE=1`): then a missing
+        // inset fails. Without it the test skips on a flat screen.
+        if ProcessInfo.processInfo.environment["PLAIN_BOOK_POSE"] != "1" {
+            try XCTSkipUnless(inset > 30, "needs the Duo partly open (the pane's controls start \(Int(inset)) pt in)")
+        }
+        XCTAssertGreaterThan(inset, 30, "the pane's controls start after the fold")
+        XCTAssertGreaterThanOrEqual(app.buttons["sidePane.close"].frame.maxX, pane.frame.maxX - 8, "close stays at the trailing edge")
+        attachEveryScreen("pane-book-pose")
+    }
+
     func testReaderShowsThePagesArticleBesideIt() throws {
         let app = try launch()
         go(app, to: "/article", heading: "The Quiet Page")

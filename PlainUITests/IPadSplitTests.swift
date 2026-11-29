@@ -22,7 +22,7 @@ final class IPadSplitTests: XCTestCase {
         XCUIDevice.shared.orientation = orientation
         addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication.isolated()
-        app.launchArguments += ["-PlainInMemoryStore"]
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainPaneProbe"]
         app.launch()
         XCTAssertTrue(app.waitForFirstScreen())
         return app
@@ -137,6 +137,59 @@ final class IPadSplitTests: XCTestCase {
         wait("the dim pane's page followed its link", timeout: 10) { headings.count == 2 && !a.exists }
         // Both panes show /b now; the bar acts on the tapped one, which has A to go back to.
         wait("the tapped pane has the focus") { back.exists && back.isEnabled }
+    }
+
+    /// A tab dragged out of the strip and dropped on the pages opens in the other pane: the split
+    /// opens with it in the second pane; dropped on a pane of a showing split, that pane takes it
+    /// (the two trade places when it was in the other one).
+    func testDroppingATabOnThePagesOpensItInTheOtherPane() throws {
+        let app = try launch(.landscapeLeft)
+        openTwoTabs(app)
+        let a = app.webViews.staticTexts["Page A"]
+        let b = app.webViews.staticTexts["Page B"]
+        let strip = app.otherElements["tabStrip"].descendants(matching: .any).matching(identifier: "stripTab")
+        let window = app.windows.firstMatch
+        let probe = app.descendants(matching: .any)["duo.paneProbe"]
+        func drop(_ label: String, atX x: CGFloat) {
+            let tab = strip.matching(NSPredicate(format: "label == %@", label)).firstMatch
+            XCTAssertTrue(tab.waitForExistence(timeout: 3), "\(label) is in the strip")
+            let target = window.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.6))
+            tab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 1.0, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 1.0)
+        }
+        /// `left` and `right` side by side, in that order; on a miss, the screen and the probe's
+        /// account of the drop say where it stopped.
+        func expectSideBySide(_ left: XCUIElement, _ right: XCUIElement, _ what: String, line: UInt = #line) {
+            let sideBySide = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                left.exists && right.exists && left.frame.maxX <= right.frame.minX
+            }, object: nil)
+            guard XCTWaiter().wait(for: [sideBySide], timeout: 10) != .completed else { return }
+            attachEveryScreen("split-drop-missed")
+            XCTFail("\(what): A \(a.exists ? "\(a.frame)" : "gone") B \(b.exists ? "\(b.frame)" : "gone") probe \((probe.value as? String) ?? "none")",
+                    line: line)
+        }
+        // B shows; A's tab dropped on the pages opens A in a second pane beside it.
+        drop("Plain Test A", atX: 0.7)
+        expectSideBySide(b, a, "B and A side by side, A in the new pane")
+        attachEveryScreen("split-by-drop")
+        XCTAssertEqual(strip.count, 2, "the drop moved no tab in the strip")
+        // Dropped on the first pane, A takes it: the two pages trade places.
+        drop("Plain Test A", atX: 0.25)
+        // Read from the panes themselves: after two web views trade parents the simulator's
+        // accessibility frames for their pages stay where they were (the screenshot shows the trade).
+        let traded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let panes = ((probe.value as? String) ?? "").split(separator: ";")
+            return panes.count >= 2 && panes[0].hasSuffix("page=a") && panes[1].hasSuffix("page=b")
+        }, object: nil)
+        if XCTWaiter().wait(for: [traded], timeout: 10) != .completed {
+            attachEveryScreen("split-drop-missed")
+            XCTFail("A and B did not trade panes: probe \((probe.value as? String) ?? "none")")
+        }
+        attachEveryScreen("split-traded-by-drop")
+        // A touch on the page still reaches it after the drag: the target takes no touches.
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.6)).tap()
+        let pill = app.buttons["addressPill"]
+        wait("the touched pane has the focus") { (pill.value as? String)?.hasSuffix("/b") == true }
     }
 
     /// Portrait: two 375 pt panes fit in a window at least 750 pt wide (the iPad Pro 13" and the

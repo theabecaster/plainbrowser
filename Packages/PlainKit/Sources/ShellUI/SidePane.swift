@@ -63,6 +63,11 @@ final class SidePaneController: UIViewController {
     /// The expand button reads Show Page (a plain button: a selected system button draws a plate).
     private var showsTakeOver = false
     private var expandHidden: NSLayoutConstraint!
+    /// The header's and the content's leading edges: in from the column's edge by the fold's
+    /// width where the pane's paper runs across the fold to the page (`setLeadingInset`).
+    private var headerLeading: NSLayoutConstraint!
+    private var contentLeading: NSLayoutConstraint!
+    private var leadingInset: CGFloat = 0
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -112,6 +117,8 @@ final class SidePaneController: UIViewController {
         }
         headerTop = header.topAnchor.constraint(equalTo: view.topAnchor)
         let pixel = 1 / max(traitCollection.displayScale, 1)
+        headerLeading = header.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: SidePaneMetrics.margin)
+        contentLeading = content.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: pixel)
         NSLayoutConstraint.activate([
             separator.topAnchor.constraint(equalTo: view.topAnchor),
             separator.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -119,14 +126,17 @@ final class SidePaneController: UIViewController {
             separator.widthAnchor.constraint(equalToConstant: pixel),
 
             headerTop,
-            header.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Spacing.m),
+            headerLeading,
             // Never narrower than the pane at its minimum: a divider dragged past it clips the header
             // instead of breaking its constraints.
-            header.widthAnchor.constraint(greaterThanOrEqualToConstant: CGFloat(FixedChoices.sidePaneMinimumWidth) - Spacing.m - Spacing.s),
+            header.widthAnchor.constraint(greaterThanOrEqualToConstant: SidePaneMetrics.minimumHeaderWidth),
             header.heightAnchor.constraint(equalToConstant: Metrics.tapTarget),
             picker.leadingAnchor.constraint(equalTo: header.leadingAnchor),
             picker.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            expandButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor),
+            // The two 44 pt targets overlap by `buttonOverlap`, so their symbols sit as one group
+            // at the trailing edge and the picker gets the room (at Narrow the picker was packed
+            // tight beside a wide gap).
+            expandButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: SidePaneMetrics.buttonOverlap),
             expandButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             expandButton.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
             expandButton.heightAnchor.constraint(equalToConstant: Metrics.tapTarget),
@@ -135,7 +145,7 @@ final class SidePaneController: UIViewController {
             closeButton.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
             closeButton.heightAnchor.constraint(equalToConstant: Metrics.tapTarget),
 
-            content.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: pixel),
+            contentLeading,
             content.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         contentTrailing = content.trailingAnchor.constraint(equalTo: view.trailingAnchor)
@@ -144,12 +154,12 @@ final class SidePaneController: UIViewController {
         contentUnderHeader.isActive = true
         contentTop = content.topAnchor.constraint(equalTo: view.topAnchor)
         contentWidth = content.widthAnchor.constraint(equalToConstant: 0)
-        headerTrailing = header.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -Spacing.s)
+        headerTrailing = header.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -SidePaneMetrics.headerTrailing)
             .withPriority(.required - 1)
         headerTrailing.isActive = true
         headerWidth = header.widthAnchor.constraint(equalToConstant: 0)
-        expandShown = picker.trailingAnchor.constraint(equalTo: expandButton.leadingAnchor, constant: -Spacing.xs)
-        expandHidden = picker.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -Spacing.s)
+        expandShown = picker.trailingAnchor.constraint(equalTo: expandButton.leadingAnchor, constant: SidePaneMetrics.pickerIntoButton)
+        expandHidden = picker.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: SidePaneMetrics.pickerIntoButton)
         expandHidden.isActive = true
     }
 
@@ -173,8 +183,27 @@ final class SidePaneController: UIViewController {
     /// at the start, and the column uncovers it as it moves).
     func setFrozenContentWidth(_ width: CGFloat) {
         guard isViewLoaded, contentWidth.isActive, contentWidth.constant != width else { return }
-        headerWidth.constant += width - contentWidth.constant
         contentWidth.constant = width
+    }
+
+    /// While the divider moves, `width` of the pane is in view: the header takes it, so expand and
+    /// close stay at the pane's trailing edge and the picker grows and shrinks with the column
+    /// (it kept its old size while the pane widened, and the buttons slid off the edge while it
+    /// narrowed). Only the header's three controls lay out per frame; the content stays frozen.
+    func setVisibleWidthWhileMoving(_ width: CGFloat) {
+        guard isViewLoaded, headerWidth.isActive else { return }
+        let header = max(SidePaneMetrics.minimumHeaderWidth, width - headerLeading.constant - SidePaneMetrics.headerTrailing)
+        if headerWidth.constant != header { headerWidth.constant = header }
+    }
+
+    /// The pane's paper starts `inset` before its controls: partly folded, it runs from the
+    /// page's edge across the fold, and the header and the content keep to their side of it.
+    func setLeadingInset(_ inset: CGFloat) {
+        loadViewIfNeeded()
+        guard leadingInset != inset else { return }
+        headerLeading.constant += inset - leadingInset
+        contentLeading.constant += inset - leadingInset
+        leadingInset = inset
     }
 
     /// The content takes the column again: under the header, to its trailing edge.
@@ -325,6 +354,19 @@ final class SidePaneController: UIViewController {
     }
 }
 
+/// The side pane's measures as points (`FixedChoices`, "B4: the side pane's measures").
+enum SidePaneMetrics {
+    static let margin = CGFloat(FixedChoices.sidePaneMargin)
+    static let headerTrailing = CGFloat(FixedChoices.sidePaneHeaderTrailing)
+    static let buttonOverlap = CGFloat(FixedChoices.sidePaneHeaderButtonOverlap)
+    static let pickerIntoButton = CGFloat(FixedChoices.sidePanePickerOverlap)
+    /// The header at the pane's minimum width.
+    static let minimumHeaderWidth = CGFloat(FixedChoices.sidePaneMinimumWidth) - margin - headerTrailing
+    static let fieldHeight = CGFloat(FixedChoices.sidePaneFieldHeight)
+    static let fieldPadding = CGFloat(FixedChoices.sidePaneFieldPadding)
+    static let fieldSymbolGap = CGFloat(FixedChoices.sidePaneFieldSymbolGap)
+}
+
 /// One section of the side pane.
 @MainActor
 protocol SidePaneContent: AnyObject {
@@ -449,9 +491,12 @@ final class SidePaneReader: UIViewController, SidePaneContent, UIScrollViewDeleg
 /// and marks it. The field searches as you type (`FixedChoices.findDebounce`), and again when the
 /// page changes. Marks come off when the pane closes or the section changes.
 final class SidePaneFind: UIViewController, SidePaneContent, UITableViewDataSource, UITableViewDelegate,
-    UISearchTextFieldDelegate {
+    UITextFieldDelegate {
     private weak var browser: BrowserViewController?
-    private let field = UISearchTextField()
+    /// The field as History's is in the pane: a card-colored capsule, 36 pt high, a magnifying
+    /// glass and the text (the system's search field differed from it in height, shape and fill).
+    private let fieldCapsule = UIView()
+    private let field = UITextField()
     private let count = UILabel()
     private let table = UITableView(frame: .zero, style: .plain)
     private var result = PageFindResult.none
@@ -480,6 +525,33 @@ final class SidePaneFind: UIViewController, SidePaneContent, UITableViewDataSour
         field.autocapitalizationType = .none
         field.delegate = self
         field.addAction(UIAction { [weak self] _ in self?.queryChanged() }, for: .editingChanged)
+        field.font = .preferredFont(forTextStyle: .body)
+        field.adjustsFontForContentSizeCategory = true
+        field.clearButtonMode = .whileEditing
+        field.accessibilityTraits.insert(.searchField)
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        fieldCapsule.backgroundColor = Palette.paperCard
+        fieldCapsule.cornerConfiguration = .capsule()
+        fieldCapsule.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(capsuleTapped)))
+        let glass = UIImageView(image: UIImage(systemName: "magnifyingglass"))
+        glass.tintColor = .secondaryLabel
+        glass.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body)
+        glass.adjustsImageSizeForAccessibilityContentSizeCategory = true
+        glass.setContentHuggingPriority(.required, for: .horizontal)
+        glass.setContentCompressionResistancePriority(.required, for: .horizontal)
+        for subview in [glass, field] as [UIView] {
+            subview.translatesAutoresizingMaskIntoConstraints = false
+            fieldCapsule.addSubview(subview)
+        }
+        NSLayoutConstraint.activate([
+            fieldCapsule.heightAnchor.constraint(greaterThanOrEqualToConstant: SidePaneMetrics.fieldHeight),
+            glass.leadingAnchor.constraint(equalTo: fieldCapsule.leadingAnchor, constant: SidePaneMetrics.fieldPadding),
+            glass.centerYAnchor.constraint(equalTo: fieldCapsule.centerYAnchor),
+            field.leadingAnchor.constraint(equalTo: glass.trailingAnchor, constant: SidePaneMetrics.fieldSymbolGap),
+            field.trailingAnchor.constraint(equalTo: fieldCapsule.trailingAnchor, constant: -SidePaneMetrics.fieldPadding),
+            field.topAnchor.constraint(equalTo: fieldCapsule.topAnchor),
+            field.bottomAnchor.constraint(equalTo: fieldCapsule.bottomAnchor),
+        ])
         count.font = .preferredFont(forTextStyle: .footnote)
         count.adjustsFontForContentSizeCategory = true
         count.textColor = .secondaryLabel
@@ -490,17 +562,17 @@ final class SidePaneFind: UIViewController, SidePaneContent, UITableViewDataSour
         table.keyboardDismissMode = .onDrag
         table.register(UITableViewCell.self, forCellReuseIdentifier: "match")
         table.accessibilityIdentifier = "sidePane.findResults"
-        for subview in [field, count, table] as [UIView] {
+        for subview in [fieldCapsule, count, table] as [UIView] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
         NSLayoutConstraint.activate([
-            field.topAnchor.constraint(equalTo: view.topAnchor),
-            field.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Spacing.m),
-            field.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -Spacing.m),
-            count.topAnchor.constraint(equalTo: field.bottomAnchor, constant: Spacing.s),
-            count.leadingAnchor.constraint(equalTo: field.leadingAnchor, constant: Spacing.xs),
-            count.trailingAnchor.constraint(equalTo: field.trailingAnchor),
+            fieldCapsule.topAnchor.constraint(equalTo: view.topAnchor),
+            fieldCapsule.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: SidePaneMetrics.margin),
+            fieldCapsule.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -SidePaneMetrics.margin),
+            count.topAnchor.constraint(equalTo: fieldCapsule.bottomAnchor, constant: Spacing.s),
+            count.leadingAnchor.constraint(equalTo: fieldCapsule.leadingAnchor, constant: Spacing.xs),
+            count.trailingAnchor.constraint(equalTo: fieldCapsule.trailingAnchor),
             table.topAnchor.constraint(equalTo: count.bottomAnchor, constant: Spacing.xs),
             table.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             table.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -520,6 +592,11 @@ final class SidePaneFind: UIViewController, SidePaneContent, UITableViewDataSour
     }
 
     func focus() {
+        field.becomeFirstResponder()
+    }
+
+    /// A tap anywhere on the capsule (its symbol, its padding) starts typing.
+    @objc private func capsuleTapped() {
         field.becomeFirstResponder()
     }
 

@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
 import DesignSystem
+import TabGalleryUI
 import UIKit
 
 /// One page pane: a clip view holding the container the pool attaches a tab's web view to, and
@@ -19,6 +20,14 @@ final class PaneSlot: UIViewController {
     /// A hairline in the accent around the focused pane, only under Increase Contrast or Reduce
     /// Transparency, where a faint dim alone may not be seen (the blue box it replaces elsewhere).
     private let ring = UIView()
+    /// The gutter's part behind the top bar, in the page's own background: the paper gutter starts
+    /// under the bar, and behind the bar's glass the two pages read as one surface (the gutter ran
+    /// up behind the bar as a paper line). A plain view the gutter's half wide, placed on layout.
+    private let gutterCap = UIView()
+    /// The pane's dim over the cap, so the dim pane's cap is not a bright line beside it.
+    private let capVeil = UIView()
+    /// The top bar's bottom, from the pane's top: the cap's height (0: no bar over the panes).
+    private var capHeight: CGFloat = 0
     /// A touch went down in the pane: it becomes the focused one. `onControl`: it landed on
     /// something that handles it itself (a button, the spinnable mark).
     var onTouch: (@MainActor @Sendable (_ onControl: Bool) -> Void)?
@@ -28,6 +37,8 @@ final class PaneSlot: UIViewController {
     private var isFocused = false
     private var clipInsets: [NSLayoutConstraint] = []
     private var ringTop: NSLayoutConstraint!
+    private var gutterOnLeading = false
+    private var gutterOnTrailing = false
 
     override func loadView() {
         let root = TouchReportingView()
@@ -44,6 +55,13 @@ final class PaneSlot: UIViewController {
         for subview in [clip, container, veil, ring] {
             subview.translatesAutoresizingMaskIntoConstraints = false
         }
+        gutterCap.isUserInteractionEnabled = false
+        gutterCap.isHidden = true
+        capVeil.backgroundColor = .black
+        capVeil.alpha = 0
+        capVeil.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        gutterCap.addSubview(capVeil)
+        view.addSubview(gutterCap)
         view.addSubview(clip)
         clip.addSubview(container)
         // Over the page, inside the clip: it takes the card's rounded corners with it.
@@ -109,19 +127,22 @@ final class PaneSlot: UIViewController {
         // fold just after a tap) ends now, so a lone page is never left dim for its last frames.
         if !isSplit {
             veil.layer.removeAnimation(forKey: "opacity")
+            capVeil.layer.removeAnimation(forKey: "opacity")
             ring.layer.removeAnimation(forKey: "opacity")
         }
         // The same look again (the browser refreshes the panes several times per change): a fade
         // on its way there keeps running.
         guard veil.alpha != dim || ring.alpha != ringAlpha else { return }
-        let changes = { [veil, ring] in
+        let changes = { [veil, ring, capVeil] in
             veil.alpha = dim
+            capVeil.alpha = dim
             ring.alpha = ringAlpha
         }
         guard animated, view.window != nil else {
             // Another look at once (a split opening or closing, a trait change): a fade still
             // running from a change of focus ends here, or the pane left alone would go on fading.
             veil.layer.removeAnimation(forKey: "opacity")
+            capVeil.layer.removeAnimation(forKey: "opacity")
             ring.layer.removeAnimation(forKey: "opacity")
             return UIView.performWithoutAnimation(changes)
         }
@@ -138,8 +159,77 @@ final class PaneSlot: UIViewController {
         if ringTop.constant != inset { ringTop.constant = inset }
     }
 
+    /// The top bar's bottom edge, from the pane's top (0 without a bar over the panes): the
+    /// gutter starts there, and above it the cap stands in for it.
+    func setGutterTop(_ top: CGFloat) {
+        loadViewIfNeeded()
+        guard capHeight != top else { return }
+        // The corners depend only on whether there is a cap: a moving bar changes the frames alone.
+        let cornersChange = (capHeight > 0) != (top > 0)
+        capHeight = top
+        if cornersChange { applyCorners() }
+        updateGutterCap()
+    }
+
+    /// The page's own background (what WebKit shows past the page's edges), for the gutter's part
+    /// behind the top bar. nil: paper, as the gutter below.
+    func setPageBackground(_ color: UIColor?) {
+        loadViewIfNeeded()
+        gutterCap.backgroundColor = color
+        updateGutterCap()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updateGutterCap()
+    }
+
+    /// The cap fills the gutter's half on this pane's side from the top edge to the bar's bottom.
+    /// Hidden outside a split, without a bar, or without a page color.
+    private func updateGutterCap() {
+        let half = PaneMetrics.gutter / 2
+        let height = capHeight
+        let shows = isSplit && height > 0 && gutterCap.backgroundColor != nil && (gutterOnLeading || gutterOnTrailing)
+        if gutterCap.isHidden == shows { gutterCap.isHidden = !shows }
+        guard shows else { return }
+        let onLeft = gutterOnLeading != (view.effectiveUserInterfaceLayoutDirection == .rightToLeft)
+        let frame = CGRect(x: onLeft ? 0 : view.bounds.width - half, y: 0, width: half, height: height)
+        if gutterCap.frame != frame {
+            gutterCap.frame = frame
+            capVeil.frame = gutterCap.bounds
+        }
+    }
+
     private func resolveRingColor() {
         ring.layer.borderColor = Palette.accentOnGlass.resolvedColor(with: traitCollection).cgColor
+    }
+
+    /// A split pane's corners are concentric with the display's: the outer bottom corners,
+    /// which meet the screen's own round corners, take the display's radius, so the card (and
+    /// the hairline under Increase Contrast) follows the glass edge of the screen instead of
+    /// being cut by it (owner, 2026-11-28;
+    /// docs/ui-reference.md, "Corners"); the rest, away from any display corner, stay at
+    /// `Radius.large`. UIKit resolves each corner on layout, per device. Under a top bar the
+    /// page's top corner beside the gutter stays square: the gutter starts under the bar, so
+    /// behind the bar the two pages meet (`gutterCap`).
+    private func applyCorners() {
+        guard isSplit else {
+            clip.cornerConfiguration = .corners(radius: .fixed(0))
+            ring.cornerConfiguration = .corners(radius: .fixed(0))
+            return
+        }
+        let round = UICornerRadius.containerConcentric(minimum: Radius.large)
+        ring.cornerConfiguration = .corners(radius: round)
+        guard capHeight > 0, gutterOnLeading || gutterOnTrailing else {
+            clip.cornerConfiguration = .corners(radius: round)
+            return
+        }
+        let gutterOnLeft = gutterOnLeading != (view.effectiveUserInterfaceLayoutDirection == .rightToLeft)
+        let both = gutterOnLeading && gutterOnTrailing
+        clip.cornerConfiguration = .corners(
+            topLeftRadius: gutterOnLeft || both ? .fixed(0) : round, topRightRadius: !gutterOnLeft || both ? .fixed(0) : round,
+            bottomLeftRadius: round, bottomRightRadius: round
+        )
     }
 
     /// Split look (gutter, rounded corners, the other pane dimmed) or the plain full pane.
@@ -150,20 +240,14 @@ final class PaneSlot: UIViewController {
         let focusMoved = isSplit && split && isFocused != focused
         isSplit = split
         isFocused = focused
+        self.gutterOnLeading = split && gutterOnLeading
+        self.gutterOnTrailing = split && gutterOnTrailing
         let half = split ? PaneMetrics.gutter / 2 : 0
         clipInsets[1].constant = gutterOnLeading ? half : 0
         clipInsets[2].constant = gutterOnTrailing ? half : 0
-        // A split pane's corners are concentric with the display's: the outer bottom corners,
-        // which meet the screen's own round corners, take the display's radius, so the card (and
-        // the hairline under Increase Contrast) follows the glass edge of the screen instead of
-        // being cut by it (owner, 2026-11-28; docs/ui-reference.md, "Corners"); the rest, away
-        // from any display corner, stay at `Radius.large`. UIKit resolves each corner on layout,
-        // per device.
-        let corners: UICornerConfiguration = split
-            ? .corners(radius: .containerConcentric(minimum: Radius.large)) : .corners(radius: .fixed(0))
-        clip.cornerConfiguration = corners
-        ring.cornerConfiguration = corners
+        applyCorners()
         applyFocusLook(animated: focusMoved)
+        updateGutterCap()
     }
 }
 
@@ -199,6 +283,143 @@ final class TouchReportingView: UIView {
             current = candidate.superview
         }
         return false
+    }
+}
+
+/// The page area's drop target for a tab dragged out of the strip or the sidebar: dropped on the
+/// pages, the tab opens in the other pane (a split opens, or the pane under the finger takes it).
+///
+/// The pages' web views take drops of their own, so the target is a view over them that takes
+/// part in hit testing only while a tab's drag is under way: armed when one begins
+/// (`TabDrag.didBegin`), disarmed when the drag ends wherever it ends (`TabDrag.didEnd`) or its
+/// session ends here. Touches and the pointer always pass through it.
+final class PaneDropTarget: UIView, UIDropInteractionDelegate {
+    /// Whether the dragged tab may land on the pages now, and the frame (in this view) of the
+    /// pane it would take at `point`; nil where it can't.
+    var destination: (@MainActor (_ tab: UUID, _ point: CGPoint) -> (pane: Int, frame: CGRect)?)?
+    /// The tab was dropped on `pane`.
+    var onDrop: (@MainActor (_ tab: UUID, _ pane: Int) -> Void)?
+    private let highlight = UIView()
+    private var isArmed = false
+    private var shownPane: Int?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isAccessibilityElement = false
+        highlight.isUserInteractionEnabled = false
+        highlight.alpha = 0
+        highlight.backgroundColor = Palette.accent.withAlphaComponent(CGFloat(FixedChoices.paneDropTint))
+        highlight.layer.borderColor = Palette.accent.cgColor
+        highlight.layer.borderWidth = CGFloat(FixedChoices.paneDropEdge)
+        highlight.layer.cornerCurve = .continuous
+        highlight.cornerConfiguration = .corners(radius: .containerConcentric(minimum: Radius.large))
+        addSubview(highlight)
+        addInteraction(UIDropInteraction(delegate: self))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// The drag the target is armed for (`TabDrag`'s token for it).
+    private var armedDrag: UUID?
+    #if DEBUG
+    /// What happened to the last drags, for the pane probe (`-PlainPaneProbe`): a UI test that
+    /// fails on a drop says where the drop stopped.
+    private(set) var trace: [String] = []
+    private func note(_ what: String) {
+        if trace.last != what { trace.append(what) }
+        if trace.count > 24 { trace.removeFirst(trace.count - 24) }
+    }
+    #else
+    private func note(_ what: String) {}
+    #endif
+
+    /// Drag `drag` of a tab began: the target takes part in the drag's hit testing.
+    func arm(for drag: UUID) {
+        armedDrag = drag
+        isArmed = true
+        note("arm")
+    }
+
+    /// Drag `drag` is over: the pages take every drop again. An older drag's late end leaves a
+    /// newer one armed.
+    func disarm(for drag: UUID) {
+        guard drag == armedDrag else { return }
+        disarm()
+    }
+
+    private func disarm() {
+        if isArmed { note("disarm") }
+        armedDrag = nil
+        isArmed = false
+        show(nil)
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard isArmed, !isHidden, bounds.contains(point) else { return nil }
+        switch event?.type {
+        case .touches?, .presses?, .hover?, .scroll?, .transform?:
+            // Touches and the pointer are the page's, armed or not (a second finger may scroll
+            // the page under a held tab).
+            return nil
+        default:
+            return self
+        }
+    }
+
+    private func show(_ target: (pane: Int, frame: CGRect)?) {
+        if let target {
+            let frame = target.frame.insetBy(dx: PaneMetrics.gutter / 2, dy: 0)
+            guard shownPane != target.pane || highlight.frame != frame else { return }
+            if shownPane == nil { highlight.frame = frame }
+            shownPane = target.pane
+            Motion.animate(Motion.quick) { [highlight] in
+                highlight.frame = frame
+                highlight.alpha = 1
+            }
+        } else if shownPane != nil {
+            shownPane = nil
+            Motion.animate(Motion.quick) { [highlight] in highlight.alpha = 0 }
+        }
+    }
+
+    private func target(_ session: any UIDropSession) -> (tab: UUID, pane: Int, frame: CGRect)? {
+        guard let tab = TabDrag.localTab(session), let place = destination?(tab, session.location(in: self)) else { return nil }
+        return (tab, place.pane, place.frame)
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, canHandle session: any UIDropSession) -> Bool {
+        note("canHandle:\(TabDrag.localTab(session) != nil)")
+        return TabDrag.localTab(session) != nil
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: any UIDropSession) -> UIDropProposal {
+        guard let target = target(session) else {
+            note("update:none")
+            show(nil)
+            return UIDropProposal(operation: .cancel)
+        }
+        note("update:\(target.pane)")
+        if let shownPane, shownPane != target.pane { Haptic.selection.play(in: self, at: session.location(in: self)) }
+        show((target.pane, target.frame))
+        return UIDropProposal(operation: .move)
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidExit session: any UIDropSession) {
+        show(nil)
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnd session: any UIDropSession) {
+        disarm()
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
+        let target = target(session)
+        note("drop:\(target.map { String($0.pane) } ?? "none")")
+        disarm()
+        guard let target else { return }
+        onDrop?(target.tab, target.pane)
     }
 }
 
@@ -247,6 +468,8 @@ final class PanesController {
     private var primaryWidth: CGFloat?
     /// The panes' area, laid out by the browser.
     let view = UIView()
+    /// Over the pages: where a dragged tab lands to open in the other pane.
+    let dropTarget = PaneDropTarget()
 
     func install(in parent: UIViewController) {
         view.backgroundColor = .clear
@@ -258,6 +481,9 @@ final class PanesController {
             view.addSubview(host.view)
             host.didMove(toParent: parent)
         }
+        dropTarget.frame = view.bounds
+        dropTarget.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(dropTarget)
     }
 
     /// Shows `slotsToShow` (one or two slot indices), a split's primary `primaryWidth` wide, side

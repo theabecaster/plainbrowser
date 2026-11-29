@@ -410,15 +410,48 @@ extension DarkPages {
       if (!m) return '100%';
       return toLab([channel(m[1], 255), channel(m[3], 255), channel(m[5], 255), 1])[0] < LB_T ? SHADOW * 100 + '%' : '100%';
     };
-    // A variable that holds colors among other things (`1px solid #ddd`) gets its first color
-    // alone as one more twin (`--plain-e-x`), for a border shorthand set from that variable; an
-    // alias of one points at the other's. Not a gradient: no border is set from one.
+    // A variable that holds a border (`1px solid #ddd`) gets the border's color alone as one
+    // more twin (`--plain-e-x`), for a border shorthand set from that variable. The color is the
+    // value's first part that is one: a plain color, a color function (its variables twinned as
+    // anywhere), a color variable. An alias (`var(--line)`, with or without a fallback) points at
+    // the other's twin. A part that is a variable of no known kind may be the color: it is used
+    // as it stands, and where it is a width instead the declaration is invalid there, which
+    // computes to the text's color, as a border with no color does. A value with no color at all
+    // (`1px solid`, `1px solid currentcolor`, an override further down the page) says
+    // `currentcolor`, so it never inherits the twin of the value it replaces. Not a gradient: no
+    // border is set from one.
     const borderColor = (v, ctx) => {
-      const alias = /^\s*var\(\s*(--[\w-]+)\s*\)\s*$/.exec(v);
-      if (alias) return 'var(' + roleVar('e', alias[1]) + ')';
+      v = v.trim();
+      if (v.startsWith('var(') && closing(v, 3) === v.length - 1) {
+        const inner = v.slice(4, -1);
+        const comma = inner.indexOf(',');
+        const name = (comma < 0 ? inner : inner.slice(0, comma)).trim();
+        if (kinds.get(name) === 1) return scan(v, 'd', ctx);
+        if (kinds.get(name) === 3 || !kinds.has(name)) {
+          if (!kinds.has(name) && ctx && ctx.unknown) ctx.unknown.add(name);
+          return 'var(' + roleVar('e', name) + (comma < 0 ? '' : ', ' + (borderColor(inner.slice(comma + 1), ctx) || 'currentcolor')) + ')';
+        }
+      }
       if (v.includes('gradient(')) return null;
-      const color = firstColor(v);
-      return color ? scan(color, 'd', ctx) : null;
+      let maybe = null;
+      for (let i = 0; i < v.length;) {
+        while (i < v.length && /\s/.test(v[i])) i++;
+        let j = i, depth = 0;
+        for (; j < v.length && (depth || !/\s/.test(v[j])); j++) { if (v[j] === '(') depth++; else if (v[j] === ')') depth--; }
+        const part = v.slice(i, j);
+        i = j;
+        if (!part) continue;
+        const fn = /^([a-zA-Z-]+)\(/.exec(part);
+        if (!fn) { if (parseColor(part)) return scan(part, 'd', ctx); continue; }
+        const name = fn[1].toLowerCase();
+        if (COLOR_FUNCTION.test(name) || name === 'light-dark') return scan(part, 'd', ctx);
+        if (name !== 'var') continue;
+        const kind = kinds.get((/--[\w-]+/.exec(part) || [''])[0]);
+        // One part of several: a color, plain or made of other variables (`rgb(var(--rgb))`).
+        if (kind === 1 || kind === 3) return scan(part, 'd', ctx);
+        if (!kind) maybe = part;
+      }
+      return maybe ? scan(maybe, 'd', ctx) : 'currentcolor';
     };
     // What a custom property's value is: 1 a color (or holds colors), 2 RGB channels, 0 neither,
     // -1 an alias of a variable not known yet.
@@ -610,7 +643,7 @@ extension DarkPages {
           // whole border (`--line: 1px solid #ddd`): the shorthand is never repeated (it would
           // reset widths a later rule sets), so the color longhands take the variable's color
           // alone, from its own twin (`--plain-e-x`).
-          const only = /^var\(\s*(--[\w-]+)\s*(?:,[^]*)?\)$/.exec(v.trim());
+          const only = /^var\(\s*(--[\w-]+)\s*(?:,([^]*))?\)$/.exec(v.trim());
           // Not known yet (defined later, in this sheet or another): the sheet comes round again
           // when it is (`twinFor`, `syncSheets`). The element pass doesn't read borders, so
           // nothing else would catch this one.
@@ -619,7 +652,9 @@ extension DarkPages {
           if (p === 'background') write('background-image', v, important, role);
           else if (role === 'd') {
             const bang = force || important ? ' !important' : '';
-            for (const longhand of longhands) out += longhand + ':var(' + roleVar('e', only[1]) + ')' + bang + ';';
+            // Where the variable isn't set, the shorthand's own fallback gives the color.
+            const fallback = only[2] === undefined ? '' : ', ' + (borderColor(only[2], ctx) || 'currentcolor');
+            for (const longhand of longhands) out += longhand + ':var(' + roleVar('e', only[1]) + fallback + ')' + bang + ';';
             changed = true;
           }
         }

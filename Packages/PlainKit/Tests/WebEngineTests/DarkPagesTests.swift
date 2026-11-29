@@ -323,9 +323,17 @@ struct DarkPagesTests {
             return .html(page(style: base + """
                  #box{border:var(--line);padding:8px} #thick{border:var(--line)} #thick{border-width:4px}
                 #bottom{border-bottom:var(--line)} #alias{border:var(--rule)}
+                #own{--line:2px solid currentcolor;border:var(--line);color:#0a7a2f} #scope{--edge:1px solid #dddddd}
+                #outside{border:var(--edge, 3px solid #c00000)}
+                #channels{--rgb:192 0 0;--made:1px solid rgb(var(--rgb));border:var(--made)}
+                #fallback{--kept:var(--edge, 1px solid #c00000);border:var(--kept)}
+                #parts{--w:2px;--c:#c00000;--pieces:var(--w) solid var(--c);border:var(--pieces)}
+                #nested{--rgb:192 0 0;--color:rgb(var(--rgb));--through:1px solid var(--color);border:var(--through)}
                 :root{--line:1px solid #dddddd;--rule:var(--line)}
                 """, body: """
                 <p id=text>Borders</p><div id=box>Box</div><div id=thick>Thick</div><div id=bottom>Bottom</div><div id=alias>Alias</div>
+                <div id=own>Own color</div><div id=scope>Scope</div><div id=outside>Outside</div>
+                <div id=channels>Channels</div><div id=fallback>Fallback</div><div id=parts>Parts</div><div id=nested>Nested</div>
                 """))
         case "/dark-dynamic":
             return .html(darkPage("<p id=text>Dynamic</p><style>.card{background:#1c1c1e;color:#f5f5f7;padding:8px}</style>"))
@@ -1541,6 +1549,19 @@ struct DarkPagesTests {
         }
         #expect(try await style("borderTopWidth", of: "#thick", in: tab, harness: harness) == "4px")
         #expect(try await style("borderTopWidth", of: "#box", in: tab, harness: harness) == "1px")
+        // An override with no color of its own is a border in the text's color, not the grey of
+        // the value it replaces; where the variable isn't set, the shorthand's fallback colors it.
+        let ownBorder = try await style("borderTopColor", of: "#own", in: tab, harness: harness)
+        let ownText = try await style("color", of: "#own", in: tab, harness: harness)
+        #expect(ownBorder == ownText, "border \(ownBorder), text \(ownText)")
+        // A color function over channel variables, an alias with a fallback, a border in parts.
+        for id in ["#outside", "#channels", "#fallback", "#parts", "#nested"] {
+            let border = try await style("borderTopColor", of: id, in: tab, harness: harness)
+            let parts = border.matches(of: /[\d.]+/).compactMap { Double($0.0) }
+            #expect(parts.count >= 3 && parts[0] > 150 && parts[1] < 60 && parts[2] < 60, "\(id) keeps its red: \(border)")
+        }
+        #expect(try await style("borderTopWidth", of: "#parts", in: tab, harness: harness) == "2px")
+        #expect(try await style("borderTopWidth", of: "#outside", in: tab, harness: harness) == "3px")
     }
 
     @Test func aDarkSchemeWithNoColorsIsLightened() async throws {

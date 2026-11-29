@@ -109,6 +109,9 @@ Owns ShellUI `PanesController`, `BrowserViewController+Panes`, `BrowserViewContr
   and grow the picker with the settle. Verify: SidePaneDividerTests; a recording. (Fable.)
 - [B4] **Portrait header spacing.** At Narrow in inner portrait the picker is packed tight with a
   wide gap before expand and close. Verify: iPad portrait capture at Narrow.
+- [B4] **The split's dim has no pixel assertion.** DuoTests and IPadSplitTests check focus and
+  attach screenshots; none fails if the veil stops showing or stays on a lone pane. Sample each
+  pane's brightness from the screenshot (or a debug probe). Verify: a new IPadSplitTests case.
 
 ### B5: Blocking, privacy, permissions and widgets
 

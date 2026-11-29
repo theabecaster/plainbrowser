@@ -1194,6 +1194,9 @@ public enum FixedChoices {
     /// Under Increase Contrast or Reduce Transparency the veil is a clearer step (80%), and the
     /// focused pane also keeps a hairline in the accent (`PaneSlot`).
     public static let paneUnfocusedDimHighContrast = 0.20
+    /// The focused pane's accent hairline under Increase Contrast or Reduce Transparency (pt): the
+    /// thinnest line that reads on every display, since there it backs the dim up, not replaces it.
+    public static let paneFocusHairline = 1.0
     /// A change of focus eases the veil from one pane to the other over this long (s). Short: it
     /// answers the tap, and the page tapped is already the one being read.
     public static let paneFocusFade = 0.15

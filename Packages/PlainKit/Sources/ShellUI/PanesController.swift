@@ -55,7 +55,7 @@ final class PaneSlot: UIViewController {
         view.addSubview(ring)
         ring.isUserInteractionEnabled = false
         ring.layer.cornerCurve = .continuous
-        ring.layer.borderWidth = PaneMetrics.ringWidth
+        ring.layer.borderWidth = CGFloat(FixedChoices.paneFocusHairline)
         ring.alpha = 0
         clipInsets = [
             clip.topAnchor.constraint(equalTo: view.topAnchor),
@@ -105,6 +105,12 @@ final class PaneSlot: UIViewController {
                 : (dark ? FixedChoices.paneUnfocusedDimDark : FixedChoices.paneUnfocusedDim))
         }
         let ringAlpha: CGFloat = isSplit && isFocused && needsContrast ? 1 : 0
+        // Outside a split nothing fades: a fade to clear still running when the split closed (a
+        // fold just after a tap) ends now, so a lone page is never left dim for its last frames.
+        if !isSplit {
+            veil.layer.removeAnimation(forKey: "opacity")
+            ring.layer.removeAnimation(forKey: "opacity")
+        }
         // The same look again (the browser refreshes the panes several times per change): a fade
         // on its way there keeps running.
         guard veil.alpha != dim || ring.alpha != ringAlpha else { return }
@@ -165,8 +171,6 @@ final class PaneSlot: UIViewController {
 enum PaneMetrics {
     /// Between two panes, so the rounded corners read as two pages.
     static let gutter: CGFloat = 6
-    /// The focused pane's hairline under Increase Contrast or Reduce Transparency.
-    static let ringWidth: CGFloat = 1
 }
 
 /// A view that reports each touch that lands in it (or in its subviews) before the touch is

@@ -912,7 +912,12 @@ recorded limits. Tests: `WebEngineTests/DarkPagesTests`.
 - **A border held whole in one variable** (`--line: 1px solid #ddd; border: var(--line)`) is
   converted: the variable gets one more twin with its color alone (`--plain-e-line`), and the
   shorthand's color longhands use it. The shorthand is still never repeated (it would reset a
-  width a later rule sets).
+  width a later rule sets). The color is the value's first part that is one (a plain color, a
+  color function over other variables, a color variable); an alias points at the other
+  variable's twin, a shorthand's own `var()` fallback gives the twin's fallback, and a value
+  with no color says `currentcolor`, so an override never inherits the twin of what it
+  replaces. A sheet that defines the variable after using it is rewritten once more (only
+  for a border's variable: nothing else would catch it, the element pass doesn't read borders).
 - **A picture whose `src` changes is judged again as a logo**, and an inversion made for the old
   picture comes off in the same turn, before the next frame: a photo swapped into a logo's place
   never shows inverted, and a logo that replaces a lazy loader's placeholder is inverted.
@@ -923,8 +928,14 @@ recorded limits. Tests: `WebEngineTests/DarkPagesTests`.
   sheet in one go, a grey CSS `fill` in a colored SVG logo, a theme class on a large subtree,
   closed shadow roots, `about:srcdoc` and `about:blank` frames, non-CORS pictures. The reasons
   are in docs/polish-backlog.md.
-- **The capture test's card** is asserted again: the test opens a page that suggests nothing
-  first, so a slow simulator's first minute is spent before the card's page.
+- **The capture test's card** is asserted again. On the iPad Pro simulator the first app launch
+  of a test run never goes idle (every action waited the full 60 s, for more than four minutes),
+  so the card's 8 s were over before the test looked. The capture test now launches the app
+  once, ends it, and runs on the second launch, which idles at once (the card found 41 s into
+  the test, the whole test 250 s there).
+- **Engine test captures are blank on the test Macs** (`PLAIN_CAPTURE_DIR`: `takeSnapshot` in
+  the package's test host returns a white picture for every page, old tests included). The
+  looks were read from the UI tests' captures instead; the engine tests check computed colors.
 
 ## Page appearance works both ways: Light lightens dark-only sites (2026-11-28)
 

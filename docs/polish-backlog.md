@@ -211,7 +211,7 @@ No open items: the seven were done on 2026-11-28 (the local network prompt's dev
 ### Page appearance, both ways (2026-11-28) — bucket B7
 
 Seven of the eight items were fixed on 2026-11-28 (docs/decisions.md, "Page appearance: polish
-bucket B7"). One is left:
+bucket B7"). Left: one of them, and one found on the way.
 
 - **The suggestion card's saturated glass and the pill's halo over dark pages** (design review):
   chrome, looked at by B7 and left. In a light Plain over a dark page the card reads gold: its
@@ -221,6 +221,11 @@ bucket B7"). One is left:
   every glass control, not a change inside the card. The halo is the pill's `ChromeScrim`
   (shell). Capture: `DarkPagesUITests/testCapturePageThemes`, `pt-app-light-0-suggestion`.
   Judge both on the Duo over a dark page before changing either.
+- **Engine test captures come out blank** (found by B7). `DarkPagesTests.capture`
+  (`TEST_RUNNER_PLAIN_CAPTURE_DIR`) writes a white picture for every page on the test Macs, the
+  older tests' pages too: `takeSnapshot` in the package's test host draws nothing. Not checked
+  on dev. The fixtures that exist only in the engine tests (galleries, shadows, borders) have
+  no picture to read until it is fixed (`drawHierarchy` after a frame, or a hosted test app).
 
 ### Switcher motion follow-ups (2026-11-28) — bucket B8 (unassigned)
 

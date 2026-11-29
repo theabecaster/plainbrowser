@@ -149,6 +149,39 @@ bucket B7"). Left: one of them, and one found on the way.
   on dev. The fixtures that exist only in the engine tests (galleries, shadows, borders) have
   no picture to read until it is fixed (`drawHierarchy` after a frame, or a hosted test app).
 
+## New
+
+### Strip collapse (2026-11-28)
+
+- **Check on the device.** Liquid Glass under a clipping parent (`StripWell`) and the reading
+  state with the strip hidden: the simulator draws glass fades cleanly, so the "bar under it"
+  the owner saw can only be confirmed gone on the Duo and an iPad.
+- **Pointer and drag reveals have no UI test.** XCUITest has no iPad hover, and a drag held over
+  the band is not scriptable there; both run the band tap's path (`revealWholeBar`).
+- **A strip shown part way (the page's top part in view) and a tab switch** releases it to the
+  field's progress, which can move it the rest of the way out in one frame.
+- **A pull to refresh can bring the page back scrolled.** In the Duo capture the reloaded page
+  came back a few paragraphs down (WebKit restores the place), with the bar out. The strip now
+  tucks there; whether a pull to refresh from the top should land at the top is the reload's
+  question, not the strip's.
+- **An animation that sometimes never ends on iPad simulators.** `FocusCaptureTests` on the iPad
+  mini (and once on the iPad Pro) can wait 60 s per step ("App animations complete notification
+  not received") from the moment the search sheet is open over a page, then run out of time. It
+  happens with and without the strip's change (1 of 7 runs before the page-alone latch, 1 of 6
+  after "no strip, no page-alone check", and on another lane's dev build), more often on an idle
+  host than a loaded one, so it is a race in the sheet or the keyboard, not the strip. Asking
+  the page's scroll view for its state on every band update with no strip made it frequent
+  (9 of 16), which is why the band no longer asks without a strip. Find what keeps animating.
+- **The address's text handoff (design review).** Through the collapse the pill's text fades out
+  by 40% and the host fades in over the same span, leaving the capsule nearly empty for a frame or
+  two; overlap the two curves so the host stays legible. Top band lane's motion, not the strip's.
+- **The band's blur of big headings (design review).** Large dark headings ghost through the
+  resting band on the Duo; check on hardware, and if muddy raise the band's material, not a
+  surface.
+- **The page's own top under a collapsed bar in the simulator.** In the recordings the bar
+  collapses a few frames before the page's content moves, leaving the page's top inset as white
+  under the slim band for those frames (before this change too). Check on the device.
+
 ## Wait (active lanes)
 
 - [WAIT private] **Bar over a dense grid.** In the inner-landscape grid, titles and close buttons

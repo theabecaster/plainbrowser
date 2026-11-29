@@ -1,0 +1,187 @@
+import PerfSignposts
+import XCTest
+
+/// The tab strip under a top bar (the Duo's inner screen, iPad-size windows; Tab Layout Above, two
+/// or more tabs) collapses with the address field while reading and comes back with it
+/// (docs/research/strip-collapse.md). Skips where there is no top bar with a strip (phones, the
+/// Duo's outer screen, a compact iPad window).
+@MainActor
+final class StripCollapseTests: XCTestCase {
+    private var server: TestServer!
+    /// Where the page's heading sits with the page at its top (read at launch).
+    private var headingAtTop: CGFloat = 0
+
+    private func launch(_ extra: [String] = []) throws -> XCUIApplication {
+        continueAfterFailure = false
+        server = try TestServer()
+        try server.start()
+        addTeardownBlock { [server] in server?.stop() }
+        let app = XCUIApplication.isolated()
+        let pages = ["/a", "/b", "/long"].map { "http://" + server.address($0) }.joined(separator: ",")
+        app.launchArguments += ["-PlainIntroSeen", "YES", "-PlainTabLayout", "above", "-PlainOpen", pages] + extra
+        if let corner = ProcessInfo.processInfo.environment["PLAIN_STATUS_CORNER"] {
+            app.launchArguments += ["-PlainStatusCorner", corner]
+        }
+        app.launch()
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 20), "the long page did not load")
+        let strip = app.otherElements["tabStrip"]
+        try XCTSkipUnless(strip.waitForExistence(timeout: 5), "no tab strip here (no top bar, or Tab Layout is not Above)")
+        pause(1.5)
+        headingAtTop = app.webViews.staticTexts["Long Read"].frame.minY
+        return app
+    }
+
+    /// Scrolls back to the page's top and stops there: flicks while it is far, then a slow drag
+    /// for the rest. Never a pull at the top (that would reload the page, and a reloaded page can
+    /// come back scrolled).
+    private func backToTop(_ app: XCUIApplication) {
+        let heading = app.webViews.staticTexts["Long Read"]
+        let page = app.webViews.firstMatch
+        for _ in 0..<12 {
+            let short = heading.exists ? headingAtTop - heading.frame.minY : .greatestFiniteMagnitude
+            if short < 1 { break }
+            if short > 250 {
+                page.swipeDown(velocity: .fast)
+            } else {
+                // A little over (the drag's slop takes about 10 pt): the page stops at its top.
+                let start = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: short + 14)),
+                            withVelocity: .slow, thenHoldForDuration: 0.3)
+            }
+            pause(0.8)
+        }
+    }
+
+    private func drag(_ app: XCUIApplication, from: CGFloat, to: CGFloat, velocity: XCUIGestureVelocity = .slow, hold: TimeInterval = 0.3) {
+        let page = app.webViews.firstMatch
+        let start = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from))
+        let end = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: velocity, thenHoldForDuration: hold)
+    }
+
+    /// The strip's tab buttons that are on screen and hittable.
+    private func visibleStripTabs(_ app: XCUIApplication) -> Int {
+        app.otherElements["tabStrip"].descendants(matching: .any).matching(identifier: "stripTab")
+            .allElementsBoundByIndex.filter { $0.exists && $0.isHittable }.count
+    }
+
+    /// The first paragraph whose top is on screen below the chrome: where the page shows from.
+    private func topOfReadablePage(_ app: XCUIApplication) -> CGFloat? {
+        app.webViews.firstMatch.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Paragraph'"))
+            .allElementsBoundByIndex.prefix(40).map(\.frame.minY).filter { $0 > 0 }.min()
+    }
+
+    /// Waits until the bar is collapsed (`true`: the pill shrunk to the slim band's host size) or
+    /// expanded (the pill at its 44 pt row height).
+    private func waitForBar(_ app: XCUIApplication, collapsed: Bool, _ message: String,
+                            file: StaticString = #filePath, line: UInt = #line) {
+        let pill = app.buttons["addressPill"].firstMatch
+        let state = NSPredicate { _, _ in
+            guard pill.exists else { return collapsed }
+            return collapsed ? pill.frame.height < 40 : pill.frame.height > 42
+        }
+        let result = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: state, object: nil)], timeout: 4)
+        XCTAssertEqual(result, .completed, message, file: file, line: line)
+    }
+
+    /// Reading collapses the strip with the field; a move up mid-page brings the row back without
+    /// it (it would cover a header); the page's top brings it back.
+    func testStripCollapsesWithTheFieldAndComesBackAtThePageTop() throws {
+        let app = try launch()
+        XCTAssertGreaterThan(visibleStripTabs(app), 0, "the strip shows at the page's top")
+        drag(app, from: 0.7, to: 0.35)
+        pause(1.5)
+        waitForBar(app, collapsed: true, "reading: the field collapsed into the band")
+        XCTAssertEqual(visibleStripTabs(app), 0, "reading: the strip collapsed with it")
+        drag(app, from: 0.4, to: 0.6)
+        pause(1.5)
+        waitForBar(app, collapsed: false, "a move up brings the bar back")
+        XCTAssertEqual(visibleStripTabs(app), 0, "mid-page the strip stays under the band")
+        backToTop(app)
+        pause(2)
+        XCTAssertGreaterThan(visibleStripTabs(app), 0, "the page's top brings the strip back")
+    }
+
+    /// A tap on the collapsed band brings the bar and the strip back, mid-page too.
+    func testBandTapBringsTheStripBack() throws {
+        let app = try launch()
+        drag(app, from: 0.7, to: 0.35)
+        pause(1.5)
+        let band = app.buttons["topBand"]
+        waitForBar(app, collapsed: true, "reading")
+        XCTAssertTrue(band.waitForExistence(timeout: 3))
+        band.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).tap()
+        pause(1.5)
+        waitForBar(app, collapsed: false, "the band's tap brings the bar back")
+        XCTAssertGreaterThan(visibleStripTabs(app), 0, "and the strip with it, mid-page")
+    }
+
+    /// Stills and a recording's frames (`simctl io recordVideo` alongside): at rest, a slow
+    /// scroll, a flick, a move up mid-page, a flick back to the top. `PLAIN_CAPTURE=1` only.
+    func testCaptureStripCollapse() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = try launch()
+        shot("1-rest")
+        // Slow: 1:1 with the finger, held at the end.
+        drag(app, from: 0.75, to: 0.55, hold: 1.0)
+        pause(2)
+        shot("2-slow")
+        drag(app, from: 0.7, to: 0.4)
+        pause(2)
+        shot("3-read")
+        // A flick down the page.
+        app.webViews.firstMatch.swipeUp(velocity: .fast)
+        pause(2.5)
+        shot("4-flick")
+        // A move up mid-page.
+        drag(app, from: 0.4, to: 0.6)
+        pause(2)
+        shot("5-up")
+        drag(app, from: 0.7, to: 0.4)
+        pause(2)
+        shot("6-read-again")
+        backToTop(app)
+        pause(2.5)
+        shot("7-top")
+        if let line = topOfReadablePage(app) { print("strip-collapse: first paragraph at \(line)") }
+    }
+
+    /// The collapse's cost (`PLAIN_PERF=1` only, for an A/B on one host): a slow drag that
+    /// collapses the field and the strip, a move up mid-page that brings the bar back, and flicks
+    /// back to the top, with the hitch ratio, the scroll's frame stats and the `toolbar.scrollStep`
+    /// and `toolbar.snap` signposts.
+    func testCollapsePerf() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_PERF"] == "1", "perf runs on request only")
+        let app = try launch()
+        let page = app.webViews.firstMatch
+        let signposts = [Signposts.scrollStep, Signposts.toolbarSnap].map {
+            XCTOSSignpostMetric(subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name($0))
+        }
+        let metrics: [any XCTMetric] = [XCTHitchMetric(application: app), XCTOSSignpostMetric.scrollingAndDecelerationMetric] + signposts
+        let options = XCTMeasureOptions()
+        options.iterationCount = 5
+        measure(metrics: metrics, options: options) {
+            drag(app, from: 0.75, to: 0.4)
+            drag(app, from: 0.7, to: 0.35)
+            drag(app, from: 0.4, to: 0.6)
+            for _ in 0..<4 { page.swipeDown(velocity: .fast) }
+            pause(1)
+        }
+    }
+
+    private func pause(_ seconds: TimeInterval) {
+        Thread.sleep(forTimeInterval: seconds)
+    }
+
+    private func shot(_ name: String) {
+        let screens = XCUIScreen.screens
+        for screen in screens {
+            let image = screen.screenshot()
+            let size = image.image.size
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = screens.count > 1 ? "\(name)-\(Int(size.width))x\(Int(size.height))" : name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+}

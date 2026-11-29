@@ -41,7 +41,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     /// The tabs' touch height: their cells are a full 44 pt target, reaching 5 pt past the
     /// strip's 34 pt glass above and below (`StripView`).
     static var touchHeight: CGFloat { Metrics.tapTarget }
-    static var touchOutset: CGFloat { max(0, (touchHeight - CGFloat(FixedChoices.tabStripHeight)) / 2) }
+    public static var touchOutset: CGFloat { max(0, (touchHeight - CGFloat(FixedChoices.tabStripHeight)) / 2) }
     /// The gap between two tabs' plates: clear glass, so each plate reads as one tab.
     static let tabGap: CGFloat = Spacing.xs + Spacing.xxs
     /// The same at both ends: nothing follows the last tab since the mode switch left the strip.

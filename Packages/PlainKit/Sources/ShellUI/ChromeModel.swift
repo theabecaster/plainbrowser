@@ -448,6 +448,10 @@ enum ChromeRevealReason: String {
     case edgeTap = "edge tap"
     /// A tap on the collapsed top band (the Duo's inner screen).
     case bandTap = "band tap"
+    /// The pointer moved onto the collapsed top band (iPad with a trackpad or mouse).
+    case pointer
+    /// A drag (a tab, a link) arrived at the collapsed top band: the strip comes out to take it.
+    case drag
     case statusBar = "status bar"
     case keyboard
     case find

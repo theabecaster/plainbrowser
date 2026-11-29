@@ -49,6 +49,34 @@ final class TopBarLayout {
     /// The strip's share the page's scroll position allows, last applied
     /// (`TopChromeGeometry.stripReveal`).
     var stripReveal: CGFloat = 1
+    /// The strip's progress toward tucked, from the field's (`StripTuck`), and the last applied.
+    var tuck = StripTuck()
+    var stripProgress: CGFloat = 0
+    /// The clip the strip tucks under: from the row band's bottom (`stripClipTop`) down, the
+    /// strip's parent (`StripWell`). Its top and bottom from the root view's top.
+    var stripWell: StripWell?
+    var stripWellTop: NSLayoutConstraint?
+    var stripWellBottom: NSLayoutConstraint?
+}
+
+/// The strip's parent under a top bar: a plain rectangle that clips at the row band's bottom
+/// (`TopChromeGeometry.stripClipTop`), so a strip that rises with the band goes under the band's
+/// line instead of fading (docs/research/strip-collapse.md). Its empty area takes no touches.
+final class StripWell: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        clipsToBounds = true
+        backgroundColor = .clear
+        accessibilityIdentifier = "stripWell"
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        return hit === self ? nil : hit
+    }
 }
 
 // MARK: - The top bar (wide screens)
@@ -174,7 +202,10 @@ extension BrowserViewController {
             duo.top.bandHeight,
             hostOnPill,
         ] + hostInPill)
-        band.onTap = { [weak self] in self?.revealChrome(.bandTap) }
+        // Each brings the whole bar back, the strip with it (a latched strip comes out too).
+        band.onTap = { [weak self] in self?.revealWholeBar(.bandTap) }
+        band.onPointer = { [weak self] in self?.revealWholeBar(.pointer) }
+        band.onDragArrived = { [weak self] in self?.revealWholeBar(.drag) }
     }
 
     // MARK: The status zone
@@ -234,6 +265,8 @@ extension BrowserViewController {
         Self.set(top.pillTop, geometry.rowTop)
         Self.set(top.barTop, geometry.rowTop)
         Self.set(top.stripTop, geometry.stripTop)
+        Self.set(top.stripWellTop, geometry.stripClipTop)
+        Self.set(top.stripWellBottom, Self.stripWellBottom(geometry))
         let clearance = geometry.rowClearance
         for constraint in top.leadingClearance { Self.set(constraint, clearance.leading) }
         for constraint in top.trailingClearance { Self.set(constraint, -clearance.trailing) }
@@ -397,7 +430,7 @@ extension BrowserViewController {
             // The slim band shows the host alone: Reload fades out with the pill.
             pill.setCollapse(reading)
         }
-        applyTopBand(geometry, reading: editing ? 0 : reading, reveal: editing ? 1 : currentStripReveal(geometry))
+        applyTopBand(geometry, reading: editing ? 0 : reading, reveal: editing ? 1 : currentStripReveal(geometry), editing: editing)
         pill.alpha = editing ? 1 : TopChromeGeometry.pillAlpha(progress: reading)
         // Collapsed, the band is the address for VoiceOver (`TopBand`).
         let isGone = !editing && reading >= 0.5
@@ -408,26 +441,65 @@ extension BrowserViewController {
     }
 
     /// The band and the strip for the bar's collapse (`reading`, 0 to 1) and the strip's share
-    /// the pages' scroll positions allow (`reveal`): the strip (and the band under it) shows only
-    /// while the page's top is in view, since mid-page a fixed header rests at the slim band's
-    /// bottom, which the strip would cover (`TopChromeGeometry.stripReveal`). Transform and alpha
-    /// only; touches nothing the search sheet owns (the pill, the buttons).
-    private func applyTopBand(_ geometry: TopChromeGeometry, reading: CGFloat, reveal: CGFloat) {
-        duo.top.stripReveal = reveal
-        let stripProgress = TopChromeGeometry.stripProgress(collapse: reading, reveal: reveal)
+    /// the pages' scroll positions allow (`reveal`). The strip follows the field's own progress
+    /// (`StripTuck`): it rides up on the band's bottom edge and goes under the row band's line
+    /// (`StripWell`'s clip), and is hidden once all of it is under, so nothing of its glass is
+    /// drawn while reading. Mid-page, once latched, it comes out only with the page's top
+    /// (docs/research/strip-collapse.md). Transform only; touches nothing the search sheet owns
+    /// (the pill, the buttons). `editing`: the search sheet holds the bar; the strip shows and
+    /// the latch is left as it is.
+    private func applyTopBand(_ geometry: TopChromeGeometry, reading: CGFloat, reveal: CGFloat, editing: Bool = false) {
+        let top = duo.top
+        top.stripReveal = reveal
+        // Under Reduce Motion nothing slides with the finger: the band's strip part and the strip
+        // follow the bar's resting state, which changes inside the bar's crossfade.
+        let driver = Motion.prefersCrossfade && !editing ? min(chromeRestProgress, ChromeRest.pill.progress) : reading
+        // Without a strip there is nothing to tuck: the page's scroll view is not asked.
+        let pageAlone = duo.strip != nil && isPageAloneUnderExpandedBar
+        var strip = editing ? 0 : top.tuck.update(collapse: driver, reveal: reveal, pageAlone: pageAlone)
+        if Motion.prefersCrossfade, !editing {
+            // Nothing slides: a latched strip following the page's top is out or tucked, and
+            // the change crossfades (the bar's own changes already run inside its crossfade).
+            strip = strip >= 0.5 ? 1 : 0
+            if strip != top.stripProgress, let well = top.stripWell {
+                Motion.crossfade(well, changes: {})
+                Motion.crossfade(top.band, changes: {})
+            }
+        }
+        top.stripProgress = strip
         // The host takes over from the pill where the pill is: its center (on the status row in
         // the status zone, moving to the host's row under a full-width status bar) and its size.
         let pillCenter = geometry.rowTop + TopChromeGeometry.rowHeight / 2 + geometry.pillTransform(progress: reading).translationY
-        duo.top.band.apply(
-            progress: reading, translation: geometry.bandTranslation(reading: reading, strip: stripProgress),
+        top.band.apply(
+            progress: reading, translation: geometry.bandTranslation(reading: driver, strip: strip),
             pillSize: pill.bounds.size, pillCenterOffset: pillCenter - geometry.hostCenterY
         )
-        guard let strip = duo.strip?.view else { return }
-        let stripAlpha = ChromeGeometry.barAlpha(progress: stripProgress)
-        strip.transform = CGAffineTransform(translationX: 0, y: geometry.stripTranslation(progress: stripProgress))
-        strip.alpha = stripAlpha
-        // A hidden strip takes no taps meant for the page under it.
-        strip.isUserInteractionEnabled = stripAlpha > 0.5
+        guard let stripView = duo.strip?.view else { return }
+        stripView.transform = CGAffineTransform(translationX: 0, y: geometry.stripTranslation(reading: driver, strip: strip))
+        let visible = geometry.stripVisibleFraction(reading: driver, strip: strip)
+        // All of it under the line: hidden, so its glass, plates and fade draw nothing.
+        if let well = top.stripWell, well.isHidden != (visible <= 0) { well.isHidden = visible <= 0 }
+        // The clip hides it; the last third under the line also softens, so the tabs' rings and
+        // edges never linger as a hairline along the band (the plates and rings follow a fade;
+        // the glass is clipped anyway). The tab list's entrance animates this from 0 in its spring.
+        stripView.alpha = TopChromeGeometry.stripAlpha(visible: visible)
+        // A strip mostly under the line takes no taps meant for the page, and VoiceOver skips it.
+        let usable = visible > 0.5
+        if stripView.isUserInteractionEnabled != usable { stripView.isUserInteractionEnabled = usable }
+        if stripView.accessibilityElementsHidden == usable { stripView.accessibilityElementsHidden = !usable }
+    }
+
+    /// The bar and the strip back together: the reader asked for the chrome.
+    func revealWholeBar(_ reason: ChromeRevealReason) {
+        releaseStripTuck()
+        revealChrome(reason)
+    }
+
+    /// The reader asked for the tabs (a tap on the slim band, the pointer on it, a drag arriving
+    /// at it): a latched strip comes back with the bar, from where it is, arriving out with the
+    /// bar's spring, never jumping (`StripTuck.release`).
+    func releaseStripTuck() {
+        duo.top.tuck.release(current: duo.top.stripProgress, collapse: collapseProgress)
     }
 
     /// How much of the strip the pages' scroll positions allow (`TopChromeGeometry.stripReveal`):
@@ -573,20 +645,34 @@ extension BrowserViewController {
         let sidebarBefore = duo.sidebar?.view
         let onRightBefore = duo.layout?.sidebarOnRight ?? false
         // The list about to leave, as a picture where it is on screen now (mid-entrance too).
-        var leaving: [(view: UIView, source: UIView, away: CGAffineTransform)] = []
+        // `outer` is what goes when it is done: the picture, or the clip holding it.
+        var leaving: [(view: UIView, outer: UIView, source: UIView, away: CGAffineTransform)] = []
         for (list, away) in [
             (stripBefore, Self.stripAway),
             (sidebarBefore, Self.sidebarAway(width: sidebarBefore?.bounds.width ?? 0, onRight: onRightBefore)),
         ] {
-            guard let list, !list.isHidden, let picture = list.snapshotView(afterScreenUpdates: false) else { continue }
+            guard let list, !list.isHidden, let parent = list.superview, !parent.isHidden,
+                  let picture = list.snapshotView(afterScreenUpdates: false) else { continue }
             let shown = list.layer.presentation() ?? list.layer
             picture.bounds = list.bounds
             picture.center = list.center
             picture.transform = shown.affineTransform()
             picture.alpha = CGFloat(shown.opacity)
             picture.isUserInteractionEnabled = false
-            view.insertSubview(picture, aboveSubview: list)
-            leaving.append((picture, list, fadeInPlace ? .identity : away))
+            var outer: UIView = picture
+            if parent === view {
+                view.insertSubview(picture, aboveSubview: list)
+            } else {
+                // The strip's clip goes with the strip: the picture leaves inside a copy of it,
+                // just over it, so it still goes under the row band's line and nothing it hid
+                // shows.
+                let clip = StripWell(frame: parent.frame)
+                clip.isUserInteractionEnabled = false
+                clip.addSubview(picture)
+                view.insertSubview(clip, aboveSubview: parent)
+                outer = clip
+            }
+            leaving.append((picture, outer, list, fadeInPlace ? .identity : away))
         }
         view.setNeedsLayout()
         // The new layout's constants, and the list coming in, built where it will rest.
@@ -595,7 +681,10 @@ extension BrowserViewController {
             self.updateDuoLayout()
             guard let layout = self.duo.layout else { return }
             if let strip = self.duo.strip?.view, strip !== stripBefore {
-                strip.frame = self.stripRestFrame(layout)
+                // The rest frame is the root view's; the strip lives in its clip, which starts at
+                // the clip line across the root view's width (not laid out yet: the spring does it).
+                let clipTop = self.makeTopGeometry(stripHeight: layout.stripHeight).stripClipTop
+                strip.frame = self.stripRestFrame(layout).offsetBy(dx: 0, dy: -clipTop)
                 strip.layoutIfNeeded()
                 strip.alpha = 0
                 strip.transform = fadeInPlace ? .identity : Self.stripAway
@@ -617,10 +706,10 @@ extension BrowserViewController {
         // A list that stayed (its layout is not the one that changed) needs no picture.
         leaving = leaving.filter { item in
             if item.source.superview == nil { return true }
-            item.view.removeFromSuperview()
+            item.outer.removeFromSuperview()
             return false
         }
-        let pictures = leaving.map(\.view)
+        let pictures = leaving.map(\.outer)
         duo.leavingTabLists = pictures
         Signposts.signposter.emitEvent(Signposts.tabListPresence, "\(shows() ? "shown" : "hidden")")
         // A change of mode: the page takes its frame now; only the lists fade.

@@ -334,6 +334,11 @@ extension BrowserViewController {
         // One window, one mode: a tab of the other kind ends a split first.
         endSplitOfOtherMode(before: tab)
         let focusBefore = session.tabs.focusedPane
+        // A strip on screen stays there for the new tab, wherever its page is (a tab picked from
+        // the strip must not slip under the band); a tucked one stays tucked.
+        if chromeOnTop, duo.top.stripProgress < ChromeRest.pill.progress {
+            duo.top.tuck.release(current: duo.top.stripProgress, collapse: collapseProgress)
+        }
         // The store decides the pane first: the outgoing tab stays attached if it is still shown.
         session.tabs.select(tab)
         if let current = self.currentTab {

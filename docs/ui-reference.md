@@ -152,8 +152,9 @@ and the two-finger scrub closes the search field or the overview.
   host in a small glass capsule where the address was ("apple.com"), clear of the status items; a
   tap on it brings the bar back. The page's top boundary is the band's bottom in every state: a
   site's fixed header rests under it and nothing in the page moves when the bar collapses or
-  comes back; the strip shows while the page's top is in view, so it never covers a header
-  mid-page. Private, the band, the host capsule, the strip and the sidebar are Night, drawn dark. The page's first line starts under the expanded band and slides under the glass. To
+  comes back; the strip collapses with the field, riding up on the band's edge and tucking under
+  the row's band line (never a fade), and mid-page the bar comes back without it unless the band
+  is tapped, so it never covers a header the reader did not ask to cover. Private, the band, the host capsule, the strip and the sidebar are Night, drawn dark. The page's first line starts under the expanded band and slides under the glass. To
   type an address, the pill stays in the bar and the search sheet grows down from it, with Cancel
   beside the field. Chrome at rest: about 11% of the landscape inner screen with one tab, 17.5% with
   the strip at a page's top; 11% while reading.

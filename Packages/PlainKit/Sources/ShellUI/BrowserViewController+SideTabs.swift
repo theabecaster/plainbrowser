@@ -86,6 +86,12 @@ extension BrowserViewController {
                 duo.strip = nil
                 duo.top.stripTop = nil
                 duo.top.stripEnds = []
+                duo.top.stripWell?.removeFromSuperview()
+                duo.top.stripWell = nil
+                duo.top.stripWellTop = nil
+                duo.top.stripWellBottom = nil
+                duo.top.tuck.reset()
+                duo.top.stripProgress = 0
             }
             return
         }
@@ -96,10 +102,30 @@ extension BrowserViewController {
         let strip = TabStripViewController(dataSource: source)
         addChild(strip)
         strip.view.translatesAutoresizingMaskIntoConstraints = false
-        // Over the pages and the sidebar, under the chrome and the search sheet.
-        view.insertSubview(strip.view, aboveSubview: (duo.isSidebarOverChrome ? nil : duo.sidebar?.view) ?? duo.top.band)
-        // Under the row, from the root view's top (`applyTopBarPlacement` keeps it there).
+        // Over the pages and the sidebar, under the chrome and the search sheet, inside the clip
+        // it tucks under while reading (`StripWell`): from the row band's bottom down.
         let geometry = makeTopGeometry(stripHeight: layout.stripHeight)
+        let well = StripWell()
+        well.translatesAutoresizingMaskIntoConstraints = false
+        view.insertSubview(well, aboveSubview: (duo.isSidebarOverChrome ? nil : duo.sidebar?.view) ?? duo.top.band)
+        well.addSubview(strip.view)
+        let wellTop = well.topAnchor.constraint(equalTo: view.topAnchor, constant: geometry.stripClipTop)
+        let wellBottom = well.bottomAnchor.constraint(equalTo: view.topAnchor, constant: Self.stripWellBottom(geometry))
+        NSLayoutConstraint.activate([
+            wellTop, wellBottom,
+            well.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            well.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+        // At its resting frame now, so a spring laying out the page around it never grows it
+        // from nothing (`animateTabListPresence`).
+        well.frame = CGRect(
+            x: 0, y: geometry.stripClipTop, width: view.bounds.width,
+            height: Self.stripWellBottom(geometry) - geometry.stripClipTop
+        )
+        duo.top.stripWell = well
+        duo.top.stripWellTop = wellTop
+        duo.top.stripWellBottom = wellBottom
+        // Under the row, from the root view's top (`applyTopBarPlacement` keeps it there).
         let top = strip.view.topAnchor.constraint(equalTo: view.topAnchor, constant: geometry.stripTop)
         // Across its whole lane, under the status items too (`TopChromeGeometry.stripTop` starts
         // it below them): the screen's margin at each end, never stopping at the status corner
@@ -121,6 +147,12 @@ extension BrowserViewController {
         placeStrip(layout)
         // It comes in at the bar's state: hidden while the bar is collapsed.
         if let geometry = duo.topGeometry { applyTopBarCollapse(collapseProgress, geometry: geometry) }
+    }
+
+    /// The clip's bottom: under the expanded strip and its tabs' touch outset, so it never cuts a
+    /// resting strip or its touches; only its top cuts.
+    static func stripWellBottom(_ geometry: TopChromeGeometry) -> CGFloat {
+        geometry.stripTop + geometry.stripHeight + TabStripViewController.touchOutset + TopChromeGeometry.gap
     }
 
     /// The strip's ends, from the root view's edges: from its lane's leading margin, as wide as
@@ -154,7 +186,7 @@ extension BrowserViewController {
     /// The topmost of the page area's views (panes, strip, sidebar): the gallery goes above it.
     var pageAreaTopView: UIView {
         // A sidebar raised over the chrome is no part of the page area's stack.
-        [panes.view, duo.top.band as UIView, duo.isSidebarOverChrome ? nil : duo.sidebar?.view, duo.strip?.view]
+        [panes.view, duo.top.band as UIView, duo.isSidebarOverChrome ? nil : duo.sidebar?.view, duo.top.stripWell]
             .compactMap { $0 }.last ?? panes.view
     }
 

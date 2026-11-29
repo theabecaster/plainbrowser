@@ -4273,3 +4273,37 @@ spring, its held cards and the tap's turn are untouched; A/B below.
   Frames (6 and 12 tabs, both screens): no order swap, no pop, the bars never readable together.
   On the Duo simulator the camera sits in the vertical bar's lane, which the cards' clip already
   leaves out, so the cascade's top is unchanged there.
+## The tab strip collapses with the address field (2026-11-28)
+
+Owner: "the tab bar in the Duo inner screen and iPad is great now, however the bar under it can
+shrink a bit along with the text field like it does now, giving us a bit more screen for the
+page." Research and the full design: docs/research/strip-collapse.md.
+
+- **One driver.** The strip's progress toward gone is the field's collapse progress
+  (`ChromeCollapse.progress`), not the page's offset. Before, the strip followed the page's own
+  offset over 44 pt and faded out by 26 pt while the field took 56 pt of the finger: three
+  timelines, the strip blinking out ahead of the field, and half-faded strips after a snap back.
+  Now field, band and strip finish together (`StripTuck`).
+- **Tucked under the row's band, not faded.** The strip takes the band's own translation, so it
+  rides on the band's bottom edge (its bottom 4 pt above the band's at every frame), and a plain
+  rectangular clip at the row band's bottom (`StripWell`, `TopChromeGeometry.stripClipTop`) cuts
+  it. Once all of it is under, it is `isHidden`. Why not alpha: Liquid Glass does not follow a
+  superview's fade reliably on the device (the reason the phone's pill sinks off screen), and a
+  strip at alpha 0 with its glass still drawn is an empty glass bar under the slim band, the
+  "bar under it" the owner wants gone. Why not squash: text scaled in one axis looks broken.
+- **The mid-page rule stays, as a latch.** The page's obscured top is the slim band in every state
+  ("The page's top inset never follows the bar"), so a strip shown mid-page would cover a fixed
+  header. Once the field has fully collapsed with the page's top out of view, the strip is
+  latched under the band; the page's top coming back into view releases it, 1:1. A tap on the
+  slim band, the pointer on it and a drag arriving at it release it too (explicit asks); the
+  strip then follows the field from where it is, so it never jumps. Showing another tab keeps
+  the strip as it is on screen.
+- **Not taken:** a slimmer strip of favicons while reading (more chrome, not less, and no
+  browser does it: Safari, Firefox and Chrome hide their tab rows with the toolbar); moving the
+  page's top inset with the strip, as Safari does (WebKit relayouts fixed elements on every inset
+  change, and the page would jump); keeping the strip on screen whenever the bar is expanded
+  (covers headers mid-page). The sidebar (Left, Right) does not change: it sits beside the page,
+  and narrowing it would relayout the pages.
+- **Cost:** per frame, the strip's transform (as before) and the band's; no constraint or layout
+  pass. While reading the strip's glass is not rendered at all (it sat at alpha 0 before).
+  `scroll.step` now spans the whole scroll callback, the band and strip update included.

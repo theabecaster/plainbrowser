@@ -4,10 +4,12 @@ import DesignSystem
 import PerfSignposts
 import UIKit
 
-/// The one suggestion to turn Dark Pages on (docs/research/dark-pages-optin.md, "The
+/// The one suggestion to choose a page appearance (docs/research/dark-pages-optin.md, "The
 /// suggestion"): a small glass card by the address bar, above the pill at the bottom and under it
 /// in the top bar. It asks a question with two answers, so it has a title, one sentence and two
 /// worded buttons, like a TipKit tip, rather than the one-line toast. It never blocks the page.
+/// It suggests Dark on a light page in dark colors and Light on a dark page in light colors
+/// (`theme`), in the same words.
 ///
 /// The shell decides when it shows (`DarkPagesSuggestion`) and hides it the moment its page is no
 /// longer the one on screen; the card only lays itself out, times itself out and reports.
@@ -41,14 +43,13 @@ final class DarkPagesSuggestionView: UIView {
         icon.setContentCompressionResistancePriority(.required, for: .horizontal)
         icon.isAccessibilityElement = false
 
-        title.text = String(localized: "Dark Pages")
+        title.text = String(localized: "Page Appearance")
         title.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(
             for: .systemFont(ofSize: UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: .init(preferredContentSizeCategory: .large)).pointSize, weight: .semibold)
         )
         title.adjustsFontForContentSizeCategory = true
         title.textColor = Palette.textPrimary
         title.numberOfLines = 0
-        message.text = String(localized: "Show every website dark, even ones made only in light?")
         message.font = .preferredFont(forTextStyle: .subheadline)
         message.adjustsFontForContentSizeCategory = true
         // The ink, not the secondary grey: on glass the grey read as disabled. The title's weight
@@ -57,7 +58,7 @@ final class DarkPagesSuggestionView: UIView {
         message.numberOfLines = 0
 
         configure(noThanks, title: String(localized: "No Thanks"), color: Palette.textPrimary, weight: .regular, id: "darkPagesSuggestion.noThanks")
-        configure(turnOn, title: String(localized: "Turn On"), color: Palette.accentTextOnGlass, weight: .semibold, id: "darkPagesSuggestion.turnOn")
+        configure(turnOn, title: "", color: Palette.accentTextOnGlass, weight: .semibold, id: "darkPagesSuggestion.turnOn")
         noThanks.addAction(UIAction { [weak self] _ in self?.finish(.noThanks) }, for: .primaryActionTriggered)
         turnOn.addAction(UIAction { [weak self] _ in self?.finish(.turnOn) }, for: .primaryActionTriggered)
 
@@ -86,13 +87,27 @@ final class DarkPagesSuggestionView: UIView {
             column.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -Spacing.s),
         ])
 
-        // VoiceOver reads the card as one sentence, then its two buttons.
-        let words11y = UIAccessibilityElement(accessibilityContainer: self)
-        words11y.accessibilityLabel = String(localized: "Dark Pages. Show every website dark, even ones made only in light?")
-        wordsElement = words11y
+        wordsElement = UIAccessibilityElement(accessibilityContainer: self)
         accessibilityIdentifier = "darkPagesSuggestion"
         alpha = 0
         isHidden = true
+        applyTheme()
+    }
+
+    /// What it suggests: Dark or Light (never Off). Set before `show()`.
+    var theme = PageAppearance.dark {
+        didSet { if theme != oldValue { applyTheme() } }
+    }
+
+    private func applyTheme() {
+        let light = theme == .light
+        let question = light
+            ? String(localized: "Show every website light, even ones made only in dark?")
+            : String(localized: "Show every website dark, even ones made only in light?")
+        message.text = question
+        turnOn.configuration?.title = light ? String(localized: "Use Light") : String(localized: "Use Dark")
+        // VoiceOver reads the card as one sentence, then its two buttons.
+        wordsElement?.accessibilityLabel = String(localized: "Page Appearance. \(question)")
     }
 
     @available(*, unavailable)

@@ -3,7 +3,8 @@ import Foundation
 // Page appearance and its one suggestion, as plain values (docs/decisions.md, "Page appearance";
 // docs/research/dark-pages-optin.md). How websites look, separate from Plain's own Appearance
 // (System, Light, Dark), which only ever colors Plain. The engine darkens; these say what each
-// site gets and whether to ask.
+// site gets and whether to ask. Dark and Light are the same thing in two directions: every page
+// shown that way, the site's own design where it has one, Plain's conversion where it doesn't.
 
 /// How a website is shown.
 public enum PageAppearance: String, Sendable, Equatable, Codable, CaseIterable {
@@ -12,8 +13,7 @@ public enum PageAppearance: String, Sendable, Equatable, Codable, CaseIterable {
     case off
     /// Dark: the site's own dark design where it has one, Plain's darkening where it doesn't.
     case dark
-    /// Light: the site's own light design. A site made only in dark stays as it is: there is no
-    /// faithful way to lighten a dark design (docs/decisions.md).
+    /// Light: the site's own light design where it has one, Plain's lightening where it doesn't.
     case light
 }
 
@@ -37,14 +37,6 @@ public struct PageAppearanceChoices: Sendable, Equatable, Codable {
 
     /// Whether `site` has a choice of its own (the control says "This Site").
     public func hasOwnChoice(_ site: String) -> Bool { sites[site] != nil }
-
-    /// Whether Plain may darken `site`'s pages (it still darkens only a page without a dark design).
-    public func darkens(_ site: String) -> Bool { appearance(for: site) == .dark }
-
-    /// The sites with each choice of their own, for the engine's script.
-    public func sites(choosing appearance: PageAppearance) -> Set<String> {
-        Set(sites.filter { $0.value == appearance }.keys)
-    }
 
     /// What a pick from the control did.
     public enum Outcome: Sendable, Equatable {
@@ -86,9 +78,11 @@ public struct PageAppearanceChoices: Sendable, Equatable, Codable {
     }
 }
 
-/// The one suggestion to turn Dark Pages on: shown on a light page in dark colors until the user
-/// answers it. Kept in user defaults (it is not a setting), and kept through Clear History and
-/// Data: it records an answer, not browsing.
+/// The one suggestion to choose a page appearance: shown on a page that could use it (a light
+/// page in dark colors suggests Dark, a dark page in light colors suggests Light) until the user
+/// answers it. One answer covers both: it is about Page Appearance, not one direction. Kept in
+/// user defaults (it is not a setting), and kept through Clear History and Data: it records an
+/// answer, not browsing.
 public enum DarkPagesSuggestion: Sendable, Equatable, Codable {
     case neverAsked
     /// Shown and not answered (it left by itself, or something replaced it), last on `site` in
@@ -96,11 +90,11 @@ public enum DarkPagesSuggestion: Sendable, Equatable, Codable {
     case ignored(site: String, session: Int)
     /// No Thanks.
     case declined
-    /// Turn On, a default chosen in Settings, or a page appearance picked by hand.
+    /// Use Dark or Use Light, a default chosen in Settings, or a page appearance picked by hand.
     case accepted
 
-    /// Whether it may show on a page of `site` now. The page itself (dark colors, light, no
-    /// design of its own, a regular tab, nothing else up) is the shell's and the engine's to check;
+    /// Whether it may show on a page of `site` now. The page itself (made only the other way from
+    /// the colors it shows in, a regular tab, nothing else up) is the shell's and the engine's to check;
     /// this is only the answer so far. After being ignored, it waits for another site in a later
     /// session ("next time"): help shouldn't repeat within a session (NN/g).
     public func mayShow(onSite site: String, session: Int) -> Bool {
@@ -123,7 +117,7 @@ public enum DarkPagesSuggestion: Sendable, Equatable, Codable {
 
     /// Everything the shell knows when the suggestion's moment comes.
     public struct Moment: Sendable, Equatable {
-        /// The page on screen: only `.available` asks (light colors are always `.none`).
+        /// The page on screen: only `.available` asks.
         public var page: DarkPagesPage
         public var isPrivate: Bool
         /// The saved settings were read, so Turn On saves over what the user really has.
@@ -148,9 +142,8 @@ public enum DarkPagesSuggestion: Sendable, Equatable, Codable {
         }
     }
 
-    /// Whether the suggestion shows now on a page of `site`. Never in light colors (the page is
-    /// never `.available` there), never in a private tab (the answer is app-wide and remembered),
-    /// never over something else.
+    /// Whether the suggestion shows now on a page of `site`. Never in a private tab (the answer
+    /// is app-wide and remembered), never over something else.
     public func shouldShow(onSite site: String, session: Int, at moment: Moment) -> Bool {
         moment.page == .available && !moment.hasDefault && !moment.isPrivate && moment.settingsLoaded && moment.isBarShowing
             && !moment.isBusy && mayShow(onSite: site, session: session)

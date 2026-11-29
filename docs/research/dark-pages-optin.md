@@ -447,6 +447,25 @@ paths). Captures read on the iPhone 17, 13 mini and Duo outer, all three states 
 themes. Codex: compile pass clean; code review 5 blocking, fixed; design review 2 blocking (the
 Appearance footers, fixed; the status bar strip, kept and recorded in decisions.md).
 
+Both ways (2026-11-28, later): the owner asked for Light to lighten dark-only sites, so Page
+Appearance is a theme switcher, not a dark mode. The engine reports which way a page could be
+converted (`Tab.pageTheme`) instead of `lightless`; `.available` in light colors offers Light with
+the same card. The states in this document read "darkened" for both directions (`.converted` in
+code). Decision: docs/decisions.md, "Page appearance works both ways"; facts and numbers:
+docs/research/notes.md, "Page appearance, both ways".
+
+Verification of that change, rebased on dev (2026-11-28): `swift test` all suites;
+WebEngineTests/DarkPagesTests all 38 on the iPhone 17 simulator (fixtures: light-only, dark-only,
+both schemes, `only dark`, a dark scheme with no colors, photo galleries small, large and
+captioned, a photo viewer, a video page, a map on a canvas, a code editor, a hidden and a
+faded-out player, heroes, an article that opens on two illustrations, a single-page app, inline
+buttons, frames, added content); DarkPagesUITests on the iPhone SE, 17, 18 Pro Max, the Duo's
+outer screen and the iPad mini 9/9 (the inner-screen test skips), on the Duo's inner screen
+(unfolded through Device Hub) and the iPad Pro 13-inch in both orientations 10/10. Captures read
+on each in both of Plain's themes. Codex: eight code rounds (4, 2, 1, 2, 2, 1, 1 blocking, all
+fixed, then clean), one design round (no blocking; the status-bar strip, the card's order and
+shadow, the footer fixed).
+
 Inner screen (2026-11-28): the card did not show on the Duo's inner screen. Logged there, the
 moment's checks never ran: the light check judged `/light-site` native, because its full-width
 picture covered 3 of the 5 points at 951 pt and pictures counted as not light. Pictures now leave

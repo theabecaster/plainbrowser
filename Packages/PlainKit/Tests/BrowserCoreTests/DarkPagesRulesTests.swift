@@ -9,7 +9,6 @@ import Testing
     @Test func startsUnchosenAndShowsSitesAsMade() {
         #expect(FixedChoices.defaultPageAppearance == nil)
         #expect(PageAppearanceChoices().appearance(for: "example.com") == .off)
-        #expect(!PageAppearanceChoices().darkens("example.com"))
         #expect(BrowserSettings.defaults.pageAppearance == nil)
     }
 
@@ -56,12 +55,22 @@ import Testing
         #expect(choices.appearance(for: "b.example") == .off)
     }
 
-    @Test func onlyDarkDarkens() {
-        let choices = PageAppearanceChoices(defaultAppearance: .dark, sites: ["l.example": .light, "o.example": .off])
-        #expect(choices.darkens("x.example"))
-        #expect(!choices.darkens("l.example"))
-        #expect(!choices.darkens("o.example"))
-        #expect(choices.sites(choosing: .light) == ["l.example"])
+    @Test func aSitesOwnChoiceWinsOverTheDefaultEitherWay() {
+        let dark = PageAppearanceChoices(defaultAppearance: .dark, sites: ["l.example": .light, "o.example": .off])
+        #expect(dark.appearance(for: "x.example") == .dark)
+        #expect(dark.appearance(for: "l.example") == .light)
+        #expect(dark.appearance(for: "o.example") == .off)
+        let light = PageAppearanceChoices(defaultAppearance: .light, sites: ["d.example": .dark])
+        #expect(light.appearance(for: "x.example") == .light, "Light is a default like Dark")
+        #expect(light.appearance(for: "d.example") == .dark)
+    }
+
+    @Test func theFirstPickOfLightBecomesTheDefaultLikeDark() {
+        var choices = PageAppearanceChoices()
+        #expect(choices.choose(.light, for: "a.example") == .becameDefault(previous: nil))
+        #expect(choices.appearance(for: "new.example") == .light)
+        #expect(choices.choose(.dark, for: "b.example") == .thisSite)
+        #expect(choices.appearance(for: "b.example") == .dark)
     }
 
     // MARK: The suggestion
@@ -94,10 +103,10 @@ import Testing
         let ready = DarkPagesSuggestion.Moment(page: .available, isPrivate: false, settingsLoaded: true, isBarShowing: true, isBusy: false)
         #expect(DarkPagesSuggestion.neverAsked.shouldShow(onSite: "a.example", session: 0, at: ready))
         var moment = ready
-        for page in [DarkPagesPage.none, .darkened, .off] {
+        for page in [DarkPagesPage.none, .converted, .off] {
             moment.page = page
             #expect(!DarkPagesSuggestion.neverAsked.shouldShow(onSite: "a.example", session: 0, at: moment),
-                    "\(page): light colors, a dark design, applied, or turned off here")
+                    "\(page): the site's own design, applied, or turned off here")
         }
         moment = ready
         moment.isPrivate = true

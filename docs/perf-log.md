@@ -7,6 +7,8 @@ median of each test's iterations. SHA ends in `-dirty` when the tree had uncommi
   comparable to the device budgets, and XCUITest automation inflates launch times there
   (main → focused field is ~0.2–0.4 s outside the test harness, ~2 s inside it).
 - `device` rows come from the phone and are held to `perf/budgets.json`.
+- `sim-ab` rows are a pair from an interleaved A/B on one simulator (base, then the change),
+  with only the tests that were run; the gate does not read them.
 
 Columns: launch = cold launch until responsive (ms), field = `main` to search field focused (ms),
 hitch = page scroll hitch ratio (ms/s), gallery = tabs button to gallery settled (`gallery.show`, ms),
@@ -69,3 +71,5 @@ since, and it passes alone). Gallery tab reads ~1.5 s against ~0.6 s for the gal
 | 2026-11-27 23:27 | bed7c69 | sim | 639.4 | 316 | n/a | 483 | 294.6 | 386.6 | 484.2 | 3.8 | 55 | 518.1 | 465.7 | 58.5 | n/a | pass (perf pass 2, same test Mac, load 4–63) |
 | 2026-11-28 13:57 | 9452820 | sim | 934.1 | 458.8 | n/a | 483 | 278.8 | 658.1 | 468 | 6 | 50 | 503.1 | 486.5 | 66.6 | n/a | FAIL (bounded suggestion query, macdesk at load ~220 from other lanes; launch, field, last tab and suggest past 20% of the previous sim row; the same-host interleaved A/B shows no regression, docs/research/perf-pass-3.md section 7) |
 | 2026-11-28 00:02 | 688f437 | sim-ipad | 737.7 | 875.5 | n/a | 599.8 | 335.1 | 509.1 | 568.9 | 13.8 | 54 | 665.2 | 532.7 | — | n/a | FAIL (first iPad Pro 13-inch simulator row, test Mac at load 30+; the memory test recorded nothing; launch-to-field RSD 75%) |
+| 2026-11-28 20:10 | fc519cd | sim-ab | — | — | n/a | — | — | — | — | — | 55 | — | — | 68.1 | n/a | A/B base (dev) for page appearance both ways: two tests only, interleaved A B A B A B with the row below on one test Mac, median of three rounds' medians (link paint 326, 52, 55; memory 68.1, 68.2, 62.7); load 119 falling to 5 |
+| 2026-11-28 20:10 | 4739180 | sim-ab | — | — | n/a | — | — | — | — | — | 54 | — | — | 67.9 | n/a | pass (page appearance both ways, A/B against the row above: link paint 57, 50, 54; memory 67.9, 68.1, 67.6; no regression, docs/research/notes.md "Page appearance, both ways") |

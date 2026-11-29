@@ -4,6 +4,10 @@ Research for Settings > Appearance (System, Light, Dark) and dark pages (Plain d
 that have no dark design, like Safari's new Adaptive Dark Mode). Done 2026-11-26 against iOS 27.2.
 [V] means the source was read; [S] secondhand; [M] measured in this repo.
 
+> 2026-11-28: the same engine now also lightens dark-only pages under Page Appearance › Light
+> (docs/research/notes.md, "Page appearance, both ways"; docs/decisions.md, "Page appearance works
+> both ways"). This document describes the dark direction; the light one is its mirror.
+
 ## Decision
 
 - **Appearance** is a Settings row with System (default), Light and Dark. It sets every window's

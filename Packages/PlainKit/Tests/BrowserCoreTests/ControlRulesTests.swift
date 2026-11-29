@@ -322,10 +322,7 @@ import Testing
         state.pageAppearance = .dark
         #expect(ControlRules(state).pageAppearanceIndicator == .shown(.dark))
         state.pageAppearance = .light
-        #expect(ControlRules(state).pageAppearanceIndicator == .shown(.light))
-        state.isLightless = true
-        #expect(ControlRules(state).pageAppearanceIndicator == .hidden, "a dark-only site has no light to show")
-        state.isLightless = false
+        #expect(ControlRules(state).pageAppearanceIndicator == .shown(.light), "on any site: a dark-only one is lightened")
         state.pageAppearance = .off
         #expect(ControlRules(state).pageAppearanceIndicator == .hidden)
         state.pageAppearanceIsOwn = true

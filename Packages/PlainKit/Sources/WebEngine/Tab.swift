@@ -100,15 +100,16 @@ public final class Tab: Identifiable {
     public internal(set) var isFullscreen = false
     /// The page is using the camera or microphone.
     public internal(set) var isCapturingMedia = false
-    /// What dark pages does on the page now: nothing (light colors, or not a web page), the
-    /// site's own dark design, Plain's darkening, off for this site by the user's choice, or
-    /// available (the page could use it, the switch is off).
+    /// What page appearance does on the page now: nothing (not a web page, or not judged yet),
+    /// the site's own design, Plain's conversion, off for this site by the user's choice, or
+    /// available (the page could be converted, nothing is chosen).
     public internal(set) var darkPages = DarkPagesState.inactive
+    /// The way `darkPages` speaks of: toward dark while the page shows in dark colors, toward
+    /// light in light. `.available` there suggests Dark, here Light.
+    public internal(set) var pageTheme = PageAppearance.dark
     /// The token of the document `darkPages` was reported by, so a delayed action (the
     /// suggestion) can tell it is still the same page. Nil until the page reports.
     public internal(set) var darkPagesDocument: String?
-    /// The site has no light design (made only in dark): Light can't apply to it.
-    public internal(set) var isLightless = false
     /// The page's language once recognized (`PageTranslation`); nil until then, or when it can't
     /// be told.
     public internal(set) var pageLanguage: Locale.Language?

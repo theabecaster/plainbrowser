@@ -143,3 +143,69 @@ These are the key facts from seven research reports, kept for builders. The plan
 - **MetricKit in iOS 27:** the Swift `MetricManager` replaces `MXMetricManager`. `ScrollHitchTimeMetric` is removed; use `HitchTimeMetric`.
 - **Concurrency settings:** `SWIFT_DEFAULT_ACTOR_ISOLATION=MainActor` for UI modules only. In packages, use tools 6.2 and `.defaultIsolation(MainActor.self)`.
 - **Icon Composer CLI:** `/Applications/Xcode.app/Contents/Applications/Icon Composer.app/Contents/Executables/ictool <x.icon> --export-image --output-file o.png --platform iOS --rendition Default|Dark|TintedDark --width 1024 --height 1024 --scale 1`.
+
+## Page appearance, both ways (checked 2026-11-28)
+
+How others convert a page's colors, for making Page Appearance › Light lighten dark-only sites.
+The decision is in docs/decisions.md, "Page appearance works both ways".
+
+- **No browser engine lightens.** Safari's Adaptive Dark Mode (webkit.org/blog/18541) inverts
+  luminosity keeping hue, aims text at 4.5:1, leaves pages that are dark or declare dark support,
+  leaves bitmaps (but simple black-and-white logos, by histogram) and canvas, and runs only while
+  the system is dark; opt-out `color-scheme: only light`. Chromium's Auto Dark flips CIELAB L
+  (`min(110 - L, 100)`), classifies pictures, skips icons, same opt-out
+  (developer.chrome.com/blog/auto-dark-theme; `dark_mode_color_filter.cc`). Neither has a
+  light direction, and WKWebView exposes neither.
+- **Dark Reader's Light scheme does not lighten a dark site.** Filter mode: dark is
+  `invert(100%) hue-rotate(180deg)` on `html` with `img, video, embed, object, svg image`, inline
+  background pictures and fullscreen frames inverted back (`css-filter.ts`,
+  `inversion-fixes.config`); light applies brightness, contrast and sepia only, no inversion.
+  Dynamic mode, light: one function maps lightness linearly between the two poles (text
+  #181a1b, background #dcdad7), so a dark background stays the dark pole (`modify-colors.ts`).
+  Its help says filter mode turns off sub-pixel text and lags on large pages.
+- **Dark Reader's dark-page detector** (`detector.ts`), the nearest prior art for a dark check:
+  the `color-scheme` meta, a `dark` class or `data-theme`, a computed `color-scheme: dark`, then a
+  grid of `elementFromPoint` samples skipping `<img>` (any opaque background with lightness over
+  0.6 means not dark), then the blended html and body background under 0.5. Plain's dark check is
+  the same shape: root background, then five points with pictures out of the vote.
+- **Firefox** only overrides the preference (`layout.css.prefers-color-scheme.content-override`)
+  or replaces every color with a global palette (`browser.display.document_color_use`, forced
+  colors); neither converts a design. Reader views (Safari, Firefox: light, dark, sepia themes)
+  re-typeset the article and are not a page theme.
+- **`color-scheme`** (CSS Color Adjustment 1): `light`, `dark` list what an element supports;
+  `only` forbids the browser's override; on the root it sets the canvas and default text colors,
+  form controls and scroll bars; `<meta name=color-scheme>` sets it for the page. So `dark` alone
+  with no background of the site's is a dark page (dark canvas), and setting the root to `light`
+  turns that canvas white without touching anything the site painted itself.
+- **A root filter.** A filter makes a stacking context and, off the root, a containing block for
+  fixed descendants (Filter Effects 1; WebKit fixed that in 295958@main, bug 265377). Plain's own
+  measurements of the root filter for darkening (docs/research/dark-mode.md §8) are why it was
+  dropped: every picture, video, canvas and emoji must be found and inverted back, and colors
+  wash out. Unverified by this check: a WebKit bug for its memory cost on long pages.
+- **WKWebView, verified in Plain's tests (iOS 27.2 simulator):**
+  - `:root { color-scheme: light !important }` in an adopted style sheet of the engine's content
+    world wins over the page's `<meta name=color-scheme content=dark>`: the canvas turns white and
+    default text black (`DarkPagesTests.aDarkSchemeWithNoColorsIsLightened`).
+  - A web view's `traitOverrides.userInterfaceStyle` change fires the page's
+    `matchMedia('(prefers-color-scheme: dark)')` change event without a reload; the engine starts
+    over the other way from it (`switchingASiteBetweenDarkLightAndOffConvertsEachWay`).
+
+- **Cost, measured** (`DarkPagesTests.largePageCost`, iPhone 17 simulator on a test Mac under
+  load 40–70, medians of 7 loads, two measured rounds; script time is the engine's own):
+  - `/big` (6,308 elements, 4,000 rules) darkened: 44–47 ms of script, first dark frame at
+    DOMContentLoaded + 33–34 ms, every element checked at + 80–98 ms.
+  - `/big-dark`, its mirror, lightened: 48–49 ms of script, first light frame at + 34–36 ms,
+    every element checked at + 100–103 ms. The same passes, the same cost within noise.
+  - Shown as made (Off): the light check on `/big` 6 ms, the dark check on `/big-dark` 2–3 ms
+    (it needs no scan of the rules), 1 ms where the page is already on the app's side. All of it
+    after load, sliced.
+  - Whole-app A/B against dev, Release, iPhone Duo simulator, interleaved A B A B A B on one test
+    Mac (load fell from 600 to 5 across the run, so compare neighbours): link tap to first paint
+    (`testLinkTapToFirstPaint`, medians of 5) dev 82, 59, 58 ms, this change 53, 52, 52 ms;
+    memory with ten tabs (`testMemoryWithTenTabs`, absolute footprint) dev 69.0, 68.7, 67.9 MB,
+    this change 67.3, 69.4, 56.2 MB. No regression in either; the differences are the machine's.
+    Again after the rebase on dev (fc519cd6), same method, load 119 falling to 5: link paint dev
+    326 (the loaded first round), 52, 55 ms, this change 57, 50, 54 ms; memory dev 68.1, 68.2,
+    62.7 MB, this change 67.9, 68.1, 67.6 MB. The footprint lands on either of two levels about
+    5 MB apart on both sides (dev's third round here, this change's third round before); no
+    regression.

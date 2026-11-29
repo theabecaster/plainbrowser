@@ -239,6 +239,35 @@ Owns `FeatureUI/Intro/*`, `TabGalleryUI/MarkView.swift`, a new DesignSystem mark
 - [B6] **Side pane in portrait: the pill's short "Not Secure"** is not captured. Add an http page
   with the side pane in portrait (`-PlainSidePane`) to IPadCaptureTests.
 
+### Page appearance, both ways (2026-11-28) — bucket B7 (unassigned)
+
+- **Shadows through RGB-channel variables keep their opacity toward light.** `--rgb: 0 0 0;
+  box-shadow: 0 2px 8px rgb(var(--rgb) / .8)` is not softened (the channels' twin can't carry
+  an alpha); plain colors and color variables are. Fix at the enclosing color expression.
+- **Dark direction: white text on a mid-tone button is "fixed" to dark.** A site's white label on
+  #2973FF (4.2:1) fails the 4.5 target and is pushed dark (TestServer `/light-site`'s header).
+  Toward light the site's own pair on a surface it made stands (`asMade`); the same rule would
+  fix this, left out here to keep Dark as it was.
+- **A converted single-page app that had no background of its own** keeps the default ground
+  past its edges when a later view adds one.
+- **The suggestion card's saturated glass and the pill's halo over dark pages** (design review):
+  chrome, not this lane's.
+- **The gallery check counts hidden pictures of the same size** (code review 8). Two pictures
+  over the check points are a gallery when a third of their size follows; the scan of
+  `document.images` doesn't skip one that is `visibility:hidden` or faded out, so an article that
+  opens on two illustrations and hides a third of the same size stays dark under Light. Fails
+  safe (the page as made). Check `checkVisibility` before counting.
+- **The gallery and article fixtures run at one pane size** (code review 5): 390 x 780 in the
+  engine tests, in viewport units. The device rows cover the screens through the UI tests' pages
+  only; a wide and an iPad pane for `/dark-large-gallery`, `/dark-captioned-gallery` and
+  `/dark-illustrated` would pin the rule there.
+- **An article with three or more pictures of one size, two of them filling the first screen**
+  reads as a gallery and stays dark under Light. Rare, and safe; prose against pictures was
+  tried and dropped (captions and footers are paragraphs too).
+- **Capture test on the iPad Pro simulator:** a run's first launch there takes a minute to go
+  idle, and the suggestion card can be gone before the capture test looks, so that shot is
+  taken only when the card is up. The suggestion's own tests pass there.
+
 ## Wait (active lanes)
 
 - [WAIT gallery] **Decided gallery values outside FixedChoices.** `TabGalleryChoices` (Reopen toast

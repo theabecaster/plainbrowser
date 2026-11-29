@@ -3,26 +3,27 @@ import BrowserCore
 import UIKit
 import WebKit
 
-/// What dark pages is doing on a tab's page (`Tab.darkPages`), for the current document only. The
-/// shell maps it to the indicator in the pill and the Site Settings item (docs/state-rules.md,
-/// sections 3 and 4) and offers the suggestion on `.available`.
+/// What page appearance is doing on a tab's page (`Tab.darkPages`), for the current document
+/// only, toward `Tab.pageTheme` (dark in dark colors, light in light). The shell offers the
+/// suggestion on `.available` (docs/state-rules.md).
 public enum DarkPagesState: String, Sendable, Equatable {
-    /// Nothing to do: the app is light, the page is not a web page, or the page is still deciding.
+    /// Nothing to do: the page is not a web page, or it is still deciding.
     case inactive
-    /// The site has its own dark design (or asked to stay light), so it is left alone.
+    /// The page already shows that way by the site's own design (or asked to be left alone, or is
+    /// dark for what it shows: a player, a map), so it is left alone.
     case native
-    /// Plain darkens the page.
-    case darkened
-    /// The page could use it, and the user turned dark pages off for this site.
+    /// Plain converts the page: darkens a light one, or lightens a dark one.
+    case converted
+    /// The page could be converted, and the user chose Off for this site.
     case offForSite = "off"
-    /// The page could use it, but the switch is off and the site has no choice of its own.
+    /// The page could be converted, and nothing is chosen (Off by default).
     case available
 
     /// The state rules' view of it.
     public var page: DarkPagesPage {
         switch self {
         case .inactive, .native: .none
-        case .darkened: .darkened
+        case .converted: .converted
         case .offForSite: .off
         case .available: .available
         }
@@ -74,10 +75,12 @@ final class LayeredPageAppearanceStore: PageAppearanceStore {
     }
 }
 
-/// Dark pages: while the app is dark, a page without a dark design of its own is darkened, as
-/// Safari does, where the user turned it on: the switch (Settings > Appearance > Dark Pages, off
-/// by default) or a site's own choice. The research and the choice of technique are in
-/// docs/research/dark-mode.md; the opt-in in docs/research/dark-pages-optin.md.
+/// Page appearance's engine: where the user chose Dark (the default, or a site's own choice), a
+/// page without a dark design of its own is darkened, as Safari does; where they chose Light, a
+/// page made only in dark is lightened the same way, mirrored. Off shows every page as made. The
+/// research and the choice of technique are in docs/research/dark-mode.md and
+/// docs/research/notes.md ("Page appearance, both ways"); the opt-in in
+/// docs/research/dark-pages-optin.md. The text below describes Dark; Light is its mirror.
 ///
 /// One user script per page, main frame only, at document start, in the engine's content world
 /// (the page can't see or undo it); same-origin frames get it on request (`frameScript`) and
@@ -102,9 +105,12 @@ enum DarkPages {
     /// The message handler the script reports its state to (`DarkPagesState` raw values).
     static let handlerName = "plainDarkPages"
 
-    /// The area past a darkened page's edges: white as dark pages turns it
-    /// (`FixedChoices.darkPagesBackgroundLightness`, about #181818), so overscroll matches the page.
-    static let overscrollColor = UIColor(white: 24 / 255, alpha: 1)
+    /// The area past a converted page's edges when the page doesn't say its own: white as Dark turns it
+    /// (`FixedChoices.darkPagesBackgroundLightness`, about #181818) and black as Light turns it
+    /// (`FixedChoices.lightPagesBackgroundLightness`, about #F0F0F0), so overscroll matches the page.
+    static func overscrollColor(toward theme: PageAppearance) -> UIColor {
+        theme == .light ? UIColor(white: 240 / 255, alpha: 1) : UIColor(white: 24 / 255, alpha: 1)
+    }
 
     /// The script for one kind of tab, with the default and the sites' own page appearances.
     static func userScript(choices: PageAppearanceChoices) -> WKUserScript {
@@ -121,32 +127,32 @@ enum DarkPages {
         script.source.hasPrefix(marker)
     }
 
-    /// Tells the page's script whether dark pages applies to it now, and whether its site is off
-    /// by the user's hand, then waits two animation frames so the change is on screen, and answers
-    /// with the document's token (nil without an engine). For `callAsyncJavaScript`.
-    static func setChoiceBody(applies: Bool, siteOff: Bool) -> String {
+    /// Tells the page's script its site's page appearance now, and whether it is the site's own
+    /// choice, then waits two animation frames so the change is on screen, and answers with the
+    /// document's token (nil without an engine). For `callAsyncJavaScript`.
+    static func setChoiceBody(_ appearance: PageAppearance, isOwn: Bool) -> String {
         """
         const engine = globalThis.__plainDarkPages;
         if (!engine) return null;
-        engine.setChoice(\(applies), \(siteOff));
+        engine.setChoice('\(appearance.rawValue)', \(isOwn));
         await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
         return engine.doc;
         """
     }
 
     /// The same without waiting, for pages off screen.
-    static func setChoiceSource(applies: Bool, siteOff: Bool) -> String {
-        "globalThis.__plainDarkPages && globalThis.__plainDarkPages.setChoice(\(applies), \(siteOff));"
+    static func setChoiceSource(_ appearance: PageAppearance, isOwn: Bool) -> String {
+        "globalThis.__plainDarkPages && globalThis.__plainDarkPages.setChoice('\(appearance.rawValue)', \(isOwn));"
     }
 
-    /// Asks a page dark pages doesn't apply to to check itself again (its address changed without
-    /// a new document: a single-page app).
+    /// Asks a page shown as made to check itself again (its address changed without a new
+    /// document: a single-page app).
     static let recheckSource = "globalThis.__plainDarkPages && globalThis.__plainDarkPages.recheck();"
 
     static func source(choices: PageAppearanceChoices) -> String {
-        // Dark darkens; Off and Light never do (Light pages are shown in light colors anyway).
-        let on = choices.sites(choosing: .dark).sorted().map(jsString).joined(separator: ",")
-        let off = choices.sites(choosing: .off).union(choices.sites(choosing: .light)).sorted().map(jsString).joined(separator: ",")
+        // The default and each site's own choice, by name (`PageAppearance` raw values).
+        let sites = choices.sites.sorted { $0.key < $1.key }
+            .map { "[\(jsString($0.key)),'\($0.value.rawValue)']" }.joined(separator: ",")
         // In a frame (put there by `frameScript`'s request) the engine runs only when the top
         // page's engine is reachable: a frame of the same origin, in the same world. It follows
         // the top page's choice (TOP). Only HTML documents: an image or a PDF shows in WebKit's
@@ -161,21 +167,20 @@ enum DarkPages {
                 try { TOP = window.top.__plainDarkPages || null; } catch (e) {}
                 if (!TOP) return;
               }
-              const ENABLED = \(choices.defaultAppearance == .dark);
-              const ON_SITES = new Set([\(on)]);
-              const OFF_SITES = new Set([\(off)]);
+              const DEFAULT = '\((choices.defaultAppearance ?? .off).rawValue)';
+              const SITES = new Map([\(sites)]);
               \(engineConstants)
               \(engineBody)
             })();
             """
     }
 
-    /// Same-origin frames (an article's embedded page, a comment thread, a widget) are darkened
+    /// Same-origin frames (an article's embedded page, a comment thread, a widget) are converted
     /// with the page. Every frame gets this one-line check at document start, not the engine: a
     /// frame of another origin can't reach the top page and stops at once, so ad and video frames
     /// cost nothing. A frame that can asks the app for the engine (`frameRequest`), and holds its
-    /// background dark meanwhile while the top page is dark or still being judged. The top page
-    /// asks again for frames that were there before it turned dark.
+    /// background in the page's converted color meanwhile while the top page is converted or still
+    /// being judged. The top page asks again for frames that were there before it was converted.
     static let frameScript = WKUserScript(
         source: """
             // Plain dark frames
@@ -193,7 +198,7 @@ enum DarkPages {
               globalThis.__plainDarkFrame = ask;
               if (!top.framesWanted) return;
               const guard = new CSSStyleSheet();
-              guard.replaceSync('html, body { background-color: rgb(24, 24, 24) !important; }');
+              guard.replaceSync('html, body { background-color: ' + top.guardColor + ' !important; }');
               document.adoptedStyleSheets = [...document.adoptedStyleSheets, guard];
               globalThis.__plainDarkFrameGuard = guard;
               ask();

@@ -37,6 +37,7 @@ final class BarTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate {
     override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if self.touches.isEmpty { BarLog.record("down") }
         self.touches.formUnion(touches)
     }
 

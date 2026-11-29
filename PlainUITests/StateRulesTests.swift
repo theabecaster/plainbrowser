@@ -253,19 +253,36 @@ final class StateRulesTests: XCTestCase {
         let log = app.descendants(matching: .any).matching(identifier: "plainBarLog").firstMatch
         XCTAssertTrue(log.waitForExistence(timeout: 2), "the bar log is on")
         // Forward used up while the finger is down: it stays (dimmed) until the lift, then leaves.
-        var events = holdOnBar(app, log: log, after: "Push later")
-        XCTAssertEqual(events, ["held", "out"], "Forward waited for the lift, then left")
+        // A history change that beat the finger down (a slow simulator) proves nothing: set up
+        // again and retry.
+        var events: [String] = []
+        for _ in 0..<3 {
+            events = holdOnBar(app, log: log, after: "Push later")
+            if events.first == "down" { break }
+            XCTAssertTrue(forward.waitForNonExistence(timeout: 3))
+            app.webViews.links["Go to B"].tap()
+            waitForPage(app, "Page B")
+            back.tap()
+            waitForPage(app, "History Later")
+            XCTAssertTrue(forward.waitForExistence(timeout: 3))
+        }
+        XCTAssertEqual(events, ["down", "held", "out"], "Forward waited for the lift, then left")
         XCTAssertTrue(forward.waitForNonExistence(timeout: 3))
         // Somewhere forward again while the finger is down: Forward joins only after the lift.
-        events = holdOnBar(app, log: log, after: "Back later")
-        XCTAssertEqual(events, ["held", "in"], "Forward waited for the lift, then joined")
+        for _ in 0..<3 {
+            events = holdOnBar(app, log: log, after: "Back later")
+            if events.first == "down" { break }
+            XCTAssertTrue(forward.waitForExistence(timeout: 3))
+            app.webViews.buttons["Push later"].tap()
+            XCTAssertTrue(forward.waitForNonExistence(timeout: 8))
+        }
+        XCTAssertEqual(events, ["down", "held", "in"], "Forward waited for the lift, then joined")
         XCTAssertTrue(forward.waitForExistence(timeout: 3))
     }
 
     /// Taps the page's `button` (history changes 4 s later), then holds a short swipe on the pill
-    /// (toward a previous tab there is none of: it springs back) for 8 s, so the change falls
-    /// inside the hold even on a slow simulator. The bar log's
-    /// events since the tap.
+    /// (toward a previous tab there is none of: it springs back) for 8 s. The bar log's events
+    /// since the tap: `down` first when the finger came before the change.
     private func holdOnBar(_ app: XCUIApplication, log: XCUIElement, after button: String) -> [String] {
         let (before, _) = barLog(log)
         app.webViews.buttons[button].tap()

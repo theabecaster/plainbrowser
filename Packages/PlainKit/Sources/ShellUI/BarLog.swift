@@ -9,7 +9,8 @@ public enum BarLog {
     /// The launch argument that turns the log on, in an isolated test run only.
     static let argument = "-PlainBarLog"
     /// The hidden element each window carries: value `"<count> <event>,<event>,…"`, the last 8,
-    /// oldest first. Events: `held` (a change waited for the lift), `in`, `out`.
+    /// oldest first. Events: `down` (the first finger on the bar), `held` (a change waited for the
+    /// lift), `in`, `out`.
     static let identifier = "plainBarLog"
 
     private static let views = NSHashTable<UIView>.weakObjects()

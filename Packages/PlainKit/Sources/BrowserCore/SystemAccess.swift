@@ -68,11 +68,12 @@ public nonisolated enum SitePermissionValue: Sendable, Equatable {
     case notAllowedOnPhone
 
     /// The row's value, as Settings rows show theirs. Not Allowed names its scope: the answer is
-    /// this site's, where Off in Settings is all of Plain's.
+    /// this site's, where Off in Settings is all of Plain's. "Not Allowed on This Site" wrapped to two
+    /// lines in the menu on the SE and the Duo's outer screen (2026-11-28 captures).
     public var label: String {
         switch self {
         case .allowed: "Allowed"
-        case .notAllowed: "Not Allowed on This Site"
+        case .notAllowed: "Not Allowed Here"
         case .offInSettings: "Off in Settings"
         case .notAllowedOnPhone: "Restricted"
         }

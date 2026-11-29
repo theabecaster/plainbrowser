@@ -83,7 +83,7 @@ turned off (Plain then reopens on its last tab), and keeps it running for locati
 | Denied for Plain | WebKit denies before asking Plain; the page fails, **Plain says nothing** | One toast, once per site: "Camera is off for Plain" (or "Camera and mic are off for Plain") with **Settings** |
 | Restricted (Screen Time, profile) | Silent failure | "Camera is restricted", no button |
 | Later revoked | iOS ends Plain; it reopens on the last tab | Unchanged; the next request explains as above |
-| A site the user said Don't Allow | Remembered forever; **no way to change it** in Plain | Site Settings lists it: "Not Allowed on This Site"; a tap allows it |
+| A site the user said Don't Allow | Remembered forever; **no way to change it** in Plain | Site Settings lists it: "Not Allowed Here"; a tap allows it |
 | Site allowed, camera off for Plain | Nothing showed | Site Settings: "Camera — Off in Settings"; a tap opens Settings |
 
 ### Location for websites (Core Location, while in use)
@@ -96,7 +96,7 @@ turned off (Plain then reopens on its last tab), and keeps it running for locati
 | Restricted | Silent | "Location is restricted", no button |
 | Approximate only | Pages get approximate positions | Unchanged (nothing is blocked; nothing to say) |
 | Later revoked | WebKit stops the page's updates; silent | The next request explains |
-| Site Settings | No row | "Location — Allowed / Not Allowed on This Site / Off in Settings" |
+| Site Settings | No row | "Location — Allowed / Not Allowed Here / Off in Settings" |
 
 ### Adding images to Photos (Save Image)
 

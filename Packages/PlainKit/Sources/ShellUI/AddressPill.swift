@@ -148,6 +148,9 @@ final class AddressPill: UIView {
     /// What the resting pill says, and its short form for a pill too narrow for it.
     private var restingText: NSAttributedString?
     private var compactText: NSAttributedString?
+    /// A private page's text without the private mark, for a prototype phone bar's narrow pill
+    /// (`PhoneBarVariant`, Debug only): see `fitPrivateHost`.
+    private var privateUnmarked: NSAttributedString?
     /// The reader is open over the page, or the page is translated (`setMode`).
     private var isReader = false
     private var isTranslated = false
@@ -296,6 +299,9 @@ final class AddressPill: UIView {
     /// "Not Secure — host": cut at the head it read "…ure — localhost". There the warning
     /// becomes its symbol and the host stays whole.
     private func fitHostText() {
+        if PhoneBarVariant.active.packs, !notSecure, let plain = privateUnmarked, bounds.width > 0 {
+            return fitPrivateHost(plain)
+        }
         guard notSecure, let full = restingText, let compact = compactText, bounds.width > 0 else { return }
         var wanted = full
         // The top bar's narrow pill, or beside a glyph: the warning gives way before the host.
@@ -309,6 +315,29 @@ final class AddressPill: UIView {
         // The short form's symbol is the warning: a long host loses its middle, never the symbol.
         let mode: NSLineBreakMode = wanted == compact || isPrivateTint ? .byTruncatingMiddle : .byTruncatingHead
         if hostLabel.lineBreakMode != mode { hostLabel.lineBreakMode = mode }
+    }
+
+    /// A prototype phone bar's narrow pill (`PhoneBarVariant`): a private page keeps its mark and
+    /// the word Private whole and cuts the host at its head ("…per.apple.com"), so the end of
+    /// the address, the part that names the site, stays (design review, round 1).
+    private func fitPrivateHost(_ plain: NSAttributedString) {
+        let font = hostLabel.font as Any
+        func width(_ text: NSAttributedString) -> CGFloat {
+            let measured = NSMutableAttributedString(attributedString: text)
+            measured.enumerateAttribute(.font, in: NSRange(location: 0, length: measured.length)) { value, range, _ in
+                if value == nil { measured.addAttribute(.font, value: font, range: range) }
+            }
+            return ceil(measured.size().width)
+        }
+        var wanted = Self.privateMarked(plain, onPage: true)
+        var cut = 0
+        while width(wanted) > hostRoom, cut < plain.length - 4 {
+            cut += 1
+            let rest = NSMutableAttributedString(attributedString: plain.attributedSubstring(from: NSRange(location: cut, length: plain.length - cut)))
+            rest.insert(NSAttributedString(string: "…", attributes: rest.attributes(at: 0, effectiveRange: nil)), at: 0)
+            wanted = Self.privateMarked(rest, onPage: true)
+        }
+        if hostLabel.attributedText != wanted { hostLabel.attributedText = wanted }
     }
 
     /// The top bar's pill, which a side pane or a sidebar can make narrow: there a warning that
@@ -436,6 +465,9 @@ final class AddressPill: UIView {
             isPrivate: isPrivateTint
         )
         restingText = text
+        privateUnmarked = isPrivateTint && url != nil
+            ? Self.hostText(for: url, query: url.flatMap(searchQuery), lead: lead, placeholder: "Search or enter address")
+            : nil
         compactText = lead == .notSecure
             ? Self.compactNotSecureText(for: url, font: hostLabel.font).map { isPrivateTint ? Self.privateMarked($0, onPage: true) : $0 }
             : nil

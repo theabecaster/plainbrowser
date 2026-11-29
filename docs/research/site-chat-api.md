@@ -48,7 +48,9 @@ Message       { seq: int, author: Author?, body: string?, createdAt: int, replyT
 - A `body` is 1 to 500 Unicode scalar values after trimming (Swift: `unicodeScalars.count`;
   JavaScript: `[...body].length`), so both sides count alike.
 - `hidden` means reports put it behind a tap; `body` is still sent.
-- `seq` starts at 1 and rises by one per thread. `replyTo` names a top-level message's `seq`.
+- `seq` starts at 1 and rises by one per thread, with no holes: a deleted or removed message
+  keeps its row. A page of messages is therefore a run of adjacent `seq` values; anything else is
+  a bad response. `replyTo` names a top-level message's `seq`, lower than the reply's own.
 - `displayUrl` is null for a page whose address must not be published.
 
 ## Read
@@ -71,6 +73,8 @@ What a tap on Chat sends. It names the site only.
 - `state: "blocked"` (the owner opted out, or a blocked category): everything else is empty.
   A block names one exact site key; it never spreads to other sites.
 - The app hashes its own page key and looks it up in `pageHashes`. The server never gets the page.
+- The app checks `site` against the grammar above before it sends anything, and checks that the
+  answer names the same site and that every thread in it belongs to that site.
 
 ### `GET /v1/t/{id}?before=<seq>&limit=<n>`
 
@@ -85,7 +89,9 @@ What a tap on Chat sends. It names the site only.
 
 ### `GET /v1/t/{id}/live` (WebSocket)
 
-Opened only while the thread is on screen. The server replays nothing. The rule is subscribe,
+Opened only while the thread is on screen. The app shows the thread from `GET /v1/t/{id}` first
+and opens the socket beside it, so a refused or failed socket still leaves the thread readable.
+The server replays nothing. The rule is subscribe,
 then fetch: every time the socket connects, the app loads the newest page with `GET /v1/t/{id}`
 and merges by `seq`; live frames that arrive meanwhile apply on top (a frame for a `seq` the app
 already has replaces it). On a reconnect the app first drops every older page it had loaded and

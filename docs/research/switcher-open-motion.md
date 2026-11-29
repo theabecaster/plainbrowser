@@ -130,3 +130,13 @@ times on one simulator in one job, on one test Mac):
 
 `gallery.openTab` iterations fall at about 487 or about 501 ms in both builds (whether the settle
 lands one 120 Hz tick earlier or later), so its medians move with that split, not with the fix.
+
+## Follow-ups (2026-11-28, later)
+
+The backlog pass on this motion (docs/decisions.md, "The switcher's backlog pass"): a run turned
+around tells the shell at the turn (`onReverse`), so the page's bar turns with the page; a run at
+rest heading to the switcher leaves the gallery bar's delayed fade to finish; what the tab count
+decides in the grid (a lone card centered, the sparse grid) waits for a run's end, since the run
+measured the cards where they were. `TabGalleryViewTests` now covers the first-frame watch (a
+tapped run, a finger's first move, a run dropped before moving, Reduce Motion). Interleaved A/B
+against dev: every gallery signpost within a millisecond.

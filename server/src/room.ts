@@ -1,18 +1,44 @@
 // One Durable Object per site: the live sockets of that site's threads (site-chat.md, section 7).
 //
-// Hibernation-safe: the only state that matters lives in the runtime (the accepted sockets, their
-// tags and attachments), so an evicted and woken room behaves the same. Counts come from
-// getWebSockets, never from a field. The one in-memory map below only orders work that is in
-// flight, and an idle room (the only kind that is evicted) has none.
+// Admission. A socket joins in one ordered handoff: the room notes the connection as pending,
+// reads the thread's access and its replay from D1 in one round trip, then, with no await
+// between, checks that nothing revoked it meanwhile, accepts the socket, sends the replay and the
+// live frames that arrived during the read (minus duplicates), and only then lets broadcasts
+// reach it. A pending connection is never in the runtime's socket list, so `publish` cannot send
+// to it early; it queues frames for it instead. Pending connections live only while their
+// request is in flight, when the room cannot hibernate, so they need no attachment; every
+// accepted socket is ready, and its attachment carries what must survive hibernation.
+//
+// Moderation is ordered with admission the same way: `closeThread` and `closeSite` revoke
+// pending connections and close accepted ones synchronously, and anything admitted after them
+// reads the new state from D1 (the moderation path commits before it calls the room).
+//
+// Presence. A new socket hears its own count at once. Everyone else hears changes from one
+// coalesced pass (an alarm at most every PRESENCE_DELAY_MS), and only when their count changed,
+// so a burst of N connections costs O(N) frames, not O(N^2). An alarm does not keep the room
+// awake; each pass is billed as one request plus its few milliseconds, and one setAlarm is one
+// row written. An idle room schedules nothing.
 import { DurableObject } from "cloudflare:workers";
-import { readAfter, CATCH_UP_CHUNK } from "./store";
+import { errorResponse } from "./http";
+import { FULL_RETRY_AFTER_S, PRESENCE_DELAY_MS, SITE_SOCKET_LIMIT, THREAD_SOCKET_LIMIT } from "./limits";
+import { readAdmission, type Admission } from "./store";
 import type { LiveFrame } from "./types";
 
-/** What each socket carries across hibernation. Its tag is the thread id as well. */
+/** What each accepted socket carries across hibernation. Its tag is the thread id. */
 interface Attachment {
   thread: string;
-  /** The highest seq the catch-up sent: live message frames at or under it are not sent again. */
+  /** The highest seq the replay sent: live message frames at or under it are not sent again. */
   through: number;
+  /** The last `here` count the socket was sent. */
+  here: number;
+}
+
+interface Pending {
+  thread: string;
+  /** Frames published while the admission read was in flight, in order. */
+  frames: LiveFrame[];
+  /** Set by moderation while pending: the connection is refused with this code. */
+  revoked: "removed" | "blocked_site" | null;
 }
 
 /** The Worker's request to the room. Not reachable from outside: only the Worker holds the stub. */
@@ -24,100 +50,151 @@ export function connectRequest(thread: string, after: number): Request {
 }
 
 export class SiteRoom extends DurableObject<Env> {
-  /** Per thread, the tail of the work queued for its sockets: catch-ups and broadcasts in order. */
-  private readonly queues = new Map<string, Promise<void>>();
+  /** The contract's limits. A field so tests can lower them. */
+  limits = { thread: THREAD_SOCKET_LIMIT, site: SITE_SOCKET_LIMIT };
+  /** The admission read. A field so tests can delay or fail it. */
+  load: (thread: string, after: number) => Promise<Admission> = (thread, after) => readAdmission(this.env.DB, thread, after);
 
-  /** Opens a socket on one thread: catch-up first, then a `here` frame. */
+  private readonly pending = new Set<Pending>();
+  private presenceScheduled = false;
+
+  /** Opens a socket on one thread. */
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const thread = url.searchParams.get("thread");
     const after = Number(url.searchParams.get("after"));
     if (request.headers.get("Upgrade") !== "websocket" || !thread || !Number.isSafeInteger(after) || after < 0) {
-      return new Response(null, { status: 400 });
+      return errorResponse("bad_request");
     }
-    const pair = new WebSocketPair();
-    const [client, server] = [pair[0], pair[1]];
-    this.ctx.acceptWebSocket(server, [thread]);
-    server.serializeAttachment({ thread, through: after } satisfies Attachment);
+    if (this.isFull(thread)) return errorResponse("rate_limited", { "Retry-After": String(FULL_RETRY_AFTER_S) });
+
+    const entry: Pending = { thread, frames: [], revoked: null };
+    this.pending.add(entry);
+    let admission: Admission;
     try {
-      await this.inOrder(thread, () => this.catchUp(server, thread, after));
+      admission = await this.load(thread, after);
     } catch {
-      // D1 failed: the app's reconnect schedule tries again.
-      close(server, 1011, "unavailable");
+      return errorResponse("internal");
+    } finally {
+      this.pending.delete(entry);
     }
+
+    // The handoff: no await from here to the end, so no publish or close can interleave.
+    if (entry.revoked) return errorResponse(entry.revoked);
+    if (!admission.access.ok) return errorResponse(admission.access.code);
+    const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
+    this.ctx.acceptWebSocket(server, [thread]);
+    let through = after;
+    if (admission.replay === null) {
+      send(server, { type: "resync" });
+    } else {
+      for (const message of admission.replay) {
+        send(server, { type: "message", message });
+        through = message.seq;
+      }
+    }
+    for (const frame of entry.frames) {
+      if (frame.type === "message") {
+        if (frame.message.seq <= through) continue;
+        through = frame.message.seq;
+      }
+      send(server, frame);
+    }
+    const here = this.count(thread);
+    server.serializeAttachment({ thread, through, here } satisfies Attachment);
+    send(server, { type: "here", count: here });
+    this.schedulePresence();
     return new Response(null, { status: 101, webSocket: client });
   }
 
   /**
-   * The write path's entry point (phase 2): sends a frame to every socket on the thread. A
-   * `removed` state also closes them.
+   * The write path's entry point (phase 2): a frame for every socket on the thread, now or, for
+   * a connection being admitted, at its handoff. A `removed` state closes the thread's sockets.
    */
   async publish(thread: string, frame: LiveFrame): Promise<void> {
-    await this.inOrder(thread, () => {
-      const text = JSON.stringify(frame);
-      for (const ws of this.ctx.getWebSockets(thread)) {
-        if (frame.type === "message" && frame.message.seq <= attachment(ws).through) continue;
-        send(ws, text);
-        if (frame.type === "state" && frame.state === "removed") close(ws, 1000, "removed");
-      }
-    });
+    if (frame.type === "state" && frame.state === "removed") return this.closeThread(thread);
+    for (const ws of this.ctx.getWebSockets(thread)) {
+      if (frame.type === "message" && frame.message.seq <= attachment(ws).through) continue;
+      send(ws, frame);
+    }
+    for (const entry of this.pending) if (entry.thread === thread) entry.frames.push(frame);
+  }
+
+  /** Moderation removed a thread: its sockets get the `removed` state and close. */
+  async closeThread(thread: string): Promise<void> {
+    for (const entry of this.pending) if (entry.thread === thread) entry.revoked = "removed";
+    for (const ws of this.ctx.getWebSockets(thread)) {
+      send(ws, { type: "state", state: "removed" });
+      close(ws, 1000, "removed");
+    }
+  }
+
+  /** The site was blocked: every socket in the room closes. */
+  async closeSite(): Promise<void> {
+    for (const entry of this.pending) entry.revoked = "blocked_site";
+    for (const ws of this.ctx.getWebSockets()) close(ws, 1000, "blocked");
   }
 
   /** The count of open sockets on a thread ("3 here"). */
   async here(thread: string): Promise<number> {
-    return this.openSockets(thread).length;
+    return this.count(thread);
   }
 
-  // The app sends only protocol pings, which the runtime answers without waking the room.
-  override async webSocketMessage(): Promise<void> {}
-
-  override async webSocketClose(ws: WebSocket): Promise<void> {
-    this.left(ws);
+  /** The app sends only protocol pings, which the runtime answers without waking the room. */
+  override async webSocketMessage(ws: WebSocket): Promise<void> {
+    close(ws, 1008, "no frames");
+    this.schedulePresence();
   }
 
-  override async webSocketError(ws: WebSocket): Promise<void> {
-    this.left(ws);
+  override async webSocketClose(_ws: WebSocket, _code: number, _reason: string, _wasClean: boolean): Promise<void> {
+    this.schedulePresence();
   }
 
-  private async catchUp(ws: WebSocket, thread: string, after: number): Promise<void> {
-    let through = after;
-    for (;;) {
-      const messages = await readAfter(this.env.DB, thread, through);
-      for (const message of messages) send(ws, JSON.stringify({ type: "message", message } satisfies LiveFrame));
-      through = messages.at(-1)?.seq ?? through;
-      if (messages.length < CATCH_UP_CHUNK) break;
+  override async webSocketError(_ws: WebSocket, _error: unknown): Promise<void> {
+    this.schedulePresence();
+  }
+
+  /** The presence pass: each open socket hears its thread's count if it changed. */
+  override async alarm(): Promise<void> {
+    this.presenceScheduled = false;
+    const counts = new Map<string, number>();
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws.readyState !== WebSocket.OPEN) continue;
+      const a = attachment(ws);
+      let count = counts.get(a.thread);
+      if (count === undefined) {
+        count = this.count(a.thread);
+        counts.set(a.thread, count);
+      }
+      if (count === a.here) continue;
+      send(ws, { type: "here", count });
+      ws.serializeAttachment({ ...a, here: count } satisfies Attachment);
     }
-    if (ws.readyState !== WebSocket.OPEN) return;
-    ws.serializeAttachment({ thread, through } satisfies Attachment);
-    this.sendHere(thread);
   }
 
-  /** A socket went away: the others on its thread hear the new count. */
-  private left(ws: WebSocket): void {
-    const thread = attachment(ws).thread;
-    this.sendHere(thread, ws);
-  }
-
-  private sendHere(thread: string, leaving?: WebSocket): void {
-    const sockets = this.openSockets(thread, leaving);
-    const text = JSON.stringify({ type: "here", count: sockets.length } satisfies LiveFrame);
-    for (const ws of sockets) send(ws, text);
-  }
-
-  private openSockets(thread: string, leaving?: WebSocket): WebSocket[] {
-    return this.ctx.getWebSockets(thread).filter((ws) => ws !== leaving && ws.readyState === WebSocket.OPEN);
-  }
-
-  /** Runs `work` after everything already queued for the thread, so frames keep their order. */
-  private inOrder(thread: string, work: () => Promise<void> | void): Promise<void> {
-    const previous = this.queues.get(thread) ?? Promise.resolve();
-    const next = previous.then(work, work);
-    const tail = next.catch(() => {});
-    this.queues.set(thread, tail);
-    void tail.then(() => {
-      if (this.queues.get(thread) === tail) this.queues.delete(thread);
+  private schedulePresence(): void {
+    if (this.presenceScheduled) return;
+    this.presenceScheduled = true;
+    void (async () => {
+      // After an eviction the flag is gone, but the alarm is not: never push it later.
+      if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + PRESENCE_DELAY_MS);
+    })().catch(() => {
+      this.presenceScheduled = false;
     });
-    return next;
+  }
+
+  /** Over a limit, counting connections being admitted. */
+  private isFull(thread: string): boolean {
+    let pendingHere = 0;
+    for (const entry of this.pending) if (entry.thread === thread) pendingHere += 1;
+    return (
+      this.ctx.getWebSockets(thread).length + pendingHere >= this.limits.thread ||
+      this.ctx.getWebSockets().length + this.pending.size >= this.limits.site
+    );
+  }
+
+  private count(thread: string): number {
+    return this.ctx.getWebSockets(thread).filter((ws) => ws.readyState === WebSocket.OPEN).length;
   }
 }
 
@@ -126,9 +203,9 @@ function attachment(ws: WebSocket): Attachment {
 }
 
 /** A socket that closed meanwhile throws on send; it has nothing left to receive. */
-function send(ws: WebSocket, text: string): void {
+function send(ws: WebSocket, frame: LiveFrame): void {
   try {
-    ws.send(text);
+    ws.send(JSON.stringify(frame));
   } catch {
     // closed
   }

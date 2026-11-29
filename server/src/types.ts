@@ -40,7 +40,8 @@ export type LiveFrame =
   | { type: "deleted"; seq: number }
   | { type: "hidden"; seq: number; hidden: boolean }
   | { type: "here"; count: number }
-  | { type: "state"; state: ThreadState };
+  | { type: "state"; state: ThreadState }
+  | { type: "resync" };
 
 export type ErrorCode =
   | "not_found"

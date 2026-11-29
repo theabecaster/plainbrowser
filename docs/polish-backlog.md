@@ -163,6 +163,12 @@ bucket B7"). Left: one of them, and one found on the way.
   `testPrintAndSaveAsPDF` and `testTranslatePageAndShowOriginal` (next item) and
   `testPageMenuFitsTheScreen`
   (menu.history ends 4 pt below the 669 pt window: the popover scrolls by 4 pt there).
+- **iPhone 17 tests that fail on `dev` too** (origin/dev c3d4a513, test Mac): `EngineTests`
+  `testBlockingTurnsOffAndOnForTheSite` and `testDesktopSiteIsRememberedAcrossReloads` ("Reload"
+  matches two buttons: the pill's and the page sheet's), `MediaTests`
+  `testNativePlayerRotatesToLandscapeAndBack` (the page never says "Left native player, scroll
+  kept"). On GitHub's runners 9 more Smoke tests timed out at 120 s and passed on a test Mac;
+  the runners' third shard stopped at once ("tests the shards don't know: PlainTests").
 - **Taps from the app's frame miss on the Duo's inner screen.** XCUITest reports the app's
   frame there in the screen's portrait axes (669 × 951) while the window and its elements are
   in the interface's landscape ones (951 × 669), so `app.coordinate(withNormalizedOffset:)`

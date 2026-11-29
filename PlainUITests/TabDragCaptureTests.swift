@@ -48,17 +48,26 @@ final class TabDragCaptureTests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.8)
         }
 
-        // Within the list: the second tab across to the last one's place, held there, let go.
+        // Where a finger holds a tab: its middle in the strip; in the sidebar its tile, which
+        // shows in the rail too (the row is as wide as Expanded and the rail clips it).
+        func grip(_ tab: XCUIElement) -> XCUICoordinate {
+            layout == "left"
+                ? tab.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 36, dy: tab.frame.height / 2))
+                : tab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        }
+
+        // Within the list, held there, let go. The sidebar's menu opens below the row, where a
+        // drag down would land on its items, so the sidebar moves the last tab up to the top.
         phase("reorder") {
             let list = ordered()
-            let from = list[1].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            let to = list[3].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let from = grip(layout == "left" ? list[3] : list[1])
+            let to = grip(layout == "left" ? list[0] : list[3])
             from.press(forDuration: 1.2, thenDragTo: to, withVelocity: 120, thenHoldForDuration: 2.5)
         }
         // Out of the list, over the page (the owner's report), held, then back home.
         phase("overpage") {
             let list = ordered()
-            let from = list[2].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let from = grip(list[2])
             let window = app.windows.firstMatch
             let page = window.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.45))
             from.press(forDuration: 1.2, thenDragTo: page, withVelocity: 150, thenHoldForDuration: 2.5)

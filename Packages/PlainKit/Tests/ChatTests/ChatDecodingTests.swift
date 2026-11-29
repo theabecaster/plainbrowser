@@ -38,7 +38,6 @@ import Testing
     }
 
     @Test func missingOptionalsAndListsReadAsEmpty() throws {
-        // Only the state: no site (the requested one is kept), no thread, no lists.
         let room = try room(#"{"state":"open"}"#, site: "alice.github.io")
         #expect(room == ChatSiteRoom(site: "alice.github.io", state: .open))
     }
@@ -49,7 +48,6 @@ import Testing
     }
 
     @Test func blockedRoomIsAlwaysEmpty() throws {
-        // Even when a server sends threads with it.
         let json = #"{"site":"example.com","state":"blocked","siteThread":\#(ChatJSON.summary(kind: "site")),"threads":[\#(ChatJSON.summary())],"pageHashes":[{"h":"\#(ChatJSON.hashA)","id":"abcDEF0123"}]}"#
         #expect(try room(json) == ChatSiteRoom(site: "example.com", state: .blocked))
     }
@@ -62,10 +60,10 @@ import Testing
     @Test func badThreadsAreDroppedAndTheRestKept() throws {
         let threads = [
             ChatJSON.summary(id: "goodThrd01"),
-            ChatJSON.summary(id: "dmThread01", kind: "dm"),                   // unknown kind
-            ChatJSON.summary(id: "../../x/y1"),                               // not an id
-            ChatJSON.summary(id: "short"),                                    // not an id
-            #"{"id":"noCount001","kind":"page","site":"example.com","lastMessageAt":1}"#, // missing counts
+            ChatJSON.summary(id: "dmThread01", kind: "dm"),
+            ChatJSON.summary(id: "../../x/y1"),
+            ChatJSON.summary(id: "short"),
+            #"{"id":"noCount001","kind":"page","site":"example.com","lastMessageAt":1}"#,
             #"{"id":"badType001","kind":"page","site":"example.com","lastMessageAt":"soon","messageCount":1,"posterCount":1}"#,
             "42", "null", #""text""#,
             ChatJSON.summary(id: "goodThrd02"),
@@ -79,8 +77,8 @@ import Testing
     @Test func pageHashesAreCheckedAndLowercased() throws {
         let entries = [
             #"{"h":"\#(ChatJSON.hashA.uppercased())","id":"firstThrd1"}"#,
-            #"{"h":"\#(ChatJSON.hashA)","id":"secndThrd1"}"#,                  // repeat: first wins
-            #"{"h":"\#(String(repeating: "g", count: 64))","id":"notHexThr1"}"#, // not hex
+            #"{"h":"\#(ChatJSON.hashA)","id":"secndThrd1"}"#,
+            #"{"h":"\#(String(repeating: "g", count: 64))","id":"notHexThr1"}"#,
             #"{"h":"abc","id":"shortHash1"}"#,
             #"{"h":"\#(String(repeating: "d", count: 64))","id":"bad/id/123"}"#,
             #"{"h":"\#(String(repeating: "e", count: 64))"}"#,
@@ -88,6 +86,21 @@ import Testing
         ]
         let json = #"{"state":"open","pageHashes":[\#(entries.joined(separator: ","))]}"#
         #expect(try room(json).pageHashes == [ChatJSON.hashA: "firstThrd1"])
+    }
+
+    /// Review finding 9: the contract's caps hold, so a room's memory is bounded.
+    @Test func roomsPastTheContractsCapsAreRefused() throws {
+        let threads = (0..<51).map { ChatJSON.summary(id: String(format: "thread%04d", $0)) }
+        #expect(throws: ChatError.badResponse) {
+            try room(#"{"state":"open","threads":[\#(threads.joined(separator: ","))]}"#)
+        }
+        #expect(try room(#"{"state":"open","threads":[\#(threads.dropLast().joined(separator: ","))]}"#).threads.count == 50)
+
+        let hashes = (0..<2_001).map { #"{"h":"\#(String(format: "%064x", $0))","id":"thread0001"}"# }
+        #expect(throws: ChatError.badResponse) {
+            try room(#"{"state":"open","pageHashes":[\#(hashes.joined(separator: ","))]}"#)
+        }
+        #expect(try room(#"{"state":"open","pageHashes":[\#(hashes.dropLast().joined(separator: ","))]}"#).pageHashes.count == 2_000)
     }
 
     @Test(arguments: [
@@ -111,8 +124,8 @@ import Testing
 }
 
 @Suite struct ChatThreadDecodingTests {
-    private func page(_ json: String) throws -> ChatThreadPage {
-        try ChatWire.threadPage(from: Data(json.utf8))
+    private func page(_ json: String, before: Int? = nil, limit: Int = 50) throws -> ChatThreadPage {
+        try ChatWire.threadPage(from: Data(json.utf8), before: before, limit: limit)
     }
 
     @Test func fullPageReadsEveryField() throws {
@@ -141,12 +154,9 @@ import Testing
         #expect(try page(ChatJSON.page(thread: ChatJSON.thread(state: raw))).thread.state == state)
     }
 
-    @Test func messagesAreSortedAndEachSeqKeptOnce() throws {
-        let json = ChatJSON.page(messages: [3, 1, 2, 3, 1].map { ChatJSON.message(seq: $0, body: "m\($0)") })
-        #expect(try page(json).messages.map(\.seq) == [1, 2, 3])
-    }
-
-    @Test func deletedMessagesHaveNoBodyAndGoneAccountsNoAuthor() throws {
+    /// Review finding 10: a deleted message keeps neither its text nor who wrote it, whatever
+    /// the server sent.
+    @Test func deletedMessagesKeepNeitherBodyNorAuthor() throws {
         let messages = [
             #"{"seq":1,"author":null,"body":"from a gone account","createdAt":1,"deleted":false,"hidden":false}"#,
             #"{"seq":2,"author":{"id":"u1","handle":"maya"},"body":"leaked text","createdAt":1,"deleted":true,"hidden":false}"#,
@@ -154,23 +164,57 @@ import Testing
             #"{"seq":4,"body":null,"createdAt":1,"deleted":true,"hidden":false}"#,
         ]
         let page = try page(ChatJSON.page(messages: messages))
-        #expect(page.messages.map(\.author) == [nil, ChatAuthor(id: "u1", handle: "maya"), nil, nil])
+        #expect(page.messages.map(\.author) == [nil, nil, nil, nil])
         #expect(page.messages.map(\.body) == ["from a gone account", nil, "author unreadable", nil])
         #expect(page.messages.map(\.isDeleted) == [false, true, false, true])
     }
 
-    @Test func badMessagesAreDroppedAndTheRestKept() throws {
-        let messages = [
-            ChatJSON.message(seq: 1),
-            #"{"seq":0,"body":"x","createdAt":1,"deleted":false,"hidden":false}"#,   // seq starts at 1
-            #"{"seq":-3,"body":"x","createdAt":1,"deleted":false,"hidden":false}"#,
-            #"{"seq":"2","body":"x","createdAt":1,"deleted":false,"hidden":false}"#,
-            #"{"seq":2,"body":"x","createdAt":1,"hidden":false}"#,                   // no deleted
-            #"{"seq":2.5,"body":"x","createdAt":1,"deleted":false,"hidden":false}"#,
-            "true", "{}",
-            ChatJSON.message(seq: 9),
-        ]
-        #expect(try page(ChatJSON.page(messages: messages)).messages.map(\.seq) == [1, 9])
+    /// Review finding 6: a page with a hole, a repeat or an order the contract doesn't allow is
+    /// refused, never repaired.
+    @Test(arguments: [
+        [3, 1, 2], [1, 2, 2], [1, 3, 2], [2, 1],
+    ])
+    func outOfOrderOrRepeatedSeqsAreRefused(seqs: [Int]) {
+        let json = ChatJSON.page(messages: seqs.map { ChatJSON.message(seq: $0) })
+        #expect(throws: ChatError.badResponse) { try page(json) }
+    }
+
+    @Test(arguments: [
+        #"{"seq":0,"body":"x","createdAt":1,"deleted":false,"hidden":false}"#,
+        #"{"seq":-3,"body":"x","createdAt":1,"deleted":false,"hidden":false}"#,
+        #"{"seq":9007199254740992,"body":"x","createdAt":1,"deleted":false,"hidden":false}"#,
+        #"{"seq":"2","body":"x","createdAt":1,"deleted":false,"hidden":false}"#,
+        #"{"seq":2,"body":"x","createdAt":1,"hidden":false}"#,
+        #"{"seq":2.5,"body":"x","createdAt":1,"deleted":false,"hidden":false}"#,
+        #"{"seq":2,"body":null,"createdAt":1,"deleted":false,"hidden":false}"#,
+        #"{"seq":2,"body":"","createdAt":1,"deleted":false,"hidden":false}"#,
+        "true", "{}",
+    ])
+    func oneUnreadableMessageRefusesThePage(bad: String) {
+        let json = ChatJSON.page(messages: [ChatJSON.message(seq: 1), bad, ChatJSON.message(seq: 9)])
+        #expect(throws: ChatError.badResponse) { try page(json) }
+    }
+
+    @Test func gapsBetweenMessagesAreFine() throws {
+        // Seqs only rise; a page need not be contiguous (the server may page across removals).
+        #expect(try page(ChatJSON.page(messages: [1, 4, 9].map { ChatJSON.message(seq: $0) })).messages.map(\.seq) == [1, 4, 9])
+    }
+
+    @Test func pageIsCheckedAgainstWhatWasAsked() throws {
+        let three = ChatJSON.page(messages: [5, 6, 7].map { ChatJSON.message(seq: $0) })
+        #expect(throws: ChatError.badResponse) { try page(three, limit: 2) }
+        #expect(throws: ChatError.badResponse) { try page(three, before: 7) }
+        #expect(try page(three, before: 8, limit: 3).messages.count == 3)
+        let fiftyOne = ChatJSON.page(messages: (1...51).map { ChatJSON.message(seq: $0) })
+        #expect(throws: ChatError.badResponse) { try page(fiftyOne, limit: 500) }
+    }
+
+    /// Review finding 9: the contract's 500-scalar body.
+    @Test func bodiesPastFiveHundredScalarsAreRefused() throws {
+        let longest = String(repeating: "😀", count: 500)
+        #expect(try page(ChatJSON.page(messages: [ChatJSON.message(seq: 1, body: longest)])).messages.first?.body == longest)
+        let tooLong = String(repeating: "a", count: 501)
+        #expect(throws: ChatError.badResponse) { try page(ChatJSON.page(messages: [ChatJSON.message(seq: 1, body: tooLong)])) }
     }
 
     @Test func nonsenseRepliesAreTopLevel() throws {
@@ -189,11 +233,11 @@ import Testing
 
     @Test(arguments: [
         "", "{}", "[]",
-        #"{"messages":[],"hasMore":false}"#,                                                  // no thread
-        #"{"thread":\#(ChatJSON.thread()),"hasMore":false}"#,                                 // no messages
-        #"{"thread":\#(ChatJSON.thread()),"messages":[]}"#,                                   // no hasMore
-        #"{"thread":\#(ChatJSON.thread(kind: "dm")),"messages":[],"hasMore":false}"#,         // unknown kind
-        #"{"thread":\#(ChatJSON.thread(id: "nope")),"messages":[],"hasMore":false}"#,         // not an id
+        #"{"messages":[],"hasMore":false}"#,
+        #"{"thread":\#(ChatJSON.thread()),"hasMore":false}"#,
+        #"{"thread":\#(ChatJSON.thread()),"messages":[]}"#,
+        #"{"thread":\#(ChatJSON.thread(kind: "dm")),"messages":[],"hasMore":false}"#,
+        #"{"thread":\#(ChatJSON.thread(id: "nope")),"messages":[],"hasMore":false}"#,
         #"{"thread":{"id":"abcDEF0123"},"messages":[],"hasMore":false}"#,
     ])
     func unreadablePagesAreBadResponses(json: String) {
@@ -202,57 +246,65 @@ import Testing
 }
 
 @Suite struct ChatFrameDecodingTests {
-    private func event(_ json: String) -> ChatLiveEvent? {
-        ChatWire.liveEvent(from: json)
+    private func frame(_ json: String) -> ChatWire.Frame {
+        ChatWire.frame(from: json)
     }
 
     @Test func everyFrameType() {
-        #expect(event(ChatJSON.messageFrame(seq: 7, body: "hi")) == .message(ChatMessage(
+        #expect(frame(ChatJSON.messageFrame(seq: 7, body: "hi")) == .event(.message(ChatMessage(
             seq: 7, author: ChatAuthor(id: "u1", handle: "maya"), body: "hi", createdAt: Date(timeIntervalSince1970: 1_700_000_000)
-        )))
-        #expect(event(#"{"type":"deleted","seq":3}"#) == .deleted(seq: 3))
-        #expect(event(#"{"type":"hidden","seq":3,"hidden":true}"#) == .hidden(seq: 3, isHidden: true))
-        #expect(event(#"{"type":"hidden","seq":3,"hidden":false}"#) == .hidden(seq: 3, isHidden: false))
-        #expect(event(#"{"type":"here","count":4}"#) == .here(count: 4))
-        #expect(event(#"{"type":"state","state":"locked"}"#) == .state(.locked))
-        #expect(event(#"{"type":"state","state":"removed"}"#) == .state(.removed))
-        #expect(event(#"{"type":"state","state":"live"}"#) == .state(.live))
-        #expect(event(#"{"type":"resync"}"#) == .resync)
+        ))))
+        #expect(frame(#"{"type":"deleted","seq":3}"#) == .event(.deleted(seq: 3)))
+        #expect(frame(#"{"type":"hidden","seq":3,"hidden":true}"#) == .event(.hidden(seq: 3, isHidden: true)))
+        #expect(frame(#"{"type":"hidden","seq":3,"hidden":false}"#) == .event(.hidden(seq: 3, isHidden: false)))
+        #expect(frame(#"{"type":"here","count":4}"#) == .event(.here(count: 4)))
+        #expect(frame(#"{"type":"state","state":"locked"}"#) == .event(.state(.locked)))
+        #expect(frame(#"{"type":"state","state":"removed"}"#) == .event(.state(.removed)))
+        #expect(frame(#"{"type":"state","state":"live"}"#) == .event(.state(.live)))
+        #expect(frame(#"{"type":"resync"}"#) == .event(.resync))
     }
 
     @Test func unknownThreadStateInAFrameIsLocked() {
-        #expect(event(#"{"type":"state","state":"frozen"}"#) == .state(.locked))
+        #expect(frame(#"{"type":"state","state":"frozen"}"#) == .event(.state(.locked)))
     }
 
     @Test func extraFieldsAreIgnored() {
-        #expect(event(#"{"type":"deleted","seq":3,"by":"mod","v":2}"#) == .deleted(seq: 3))
-        // A field of another type's shape, mistyped, doesn't spoil the frame.
-        #expect(event(#"{"type":"here","count":2,"seq":"x","message":5}"#) == .here(count: 2))
+        #expect(frame(#"{"type":"deleted","seq":3,"by":"mod","v":2}"#) == .event(.deleted(seq: 3)))
+        #expect(frame(#"{"type":"here","count":2,"seq":"x","message":5}"#) == .event(.here(count: 2)))
     }
 
+    @Test(arguments: [#"{"type":"typing","who":"maya"}"#, #"{"type":"MESSAGE","message":{}}"#, #"{"type":"presence"}"#])
+    func unknownTypesAreSkipped(json: String) {
+        #expect(frame(json) == .unknown)
+    }
+
+    /// Review finding 6: a known frame that can't be read may hide a message or a moderation
+    /// change, so it is not skipped like an unknown one.
     @Test(arguments: [
-        #"{"type":"typing","who":"maya"}"#,            // unknown type
-        #"{"type":"MESSAGE","message":{}}"#,
-        #"{"seq":3}"#,                                 // no type
-        #"{"type":7}"#,
-        #"{"type":"message"}"#,                        // no message
-        #"{"type":"message","message":{"seq":1}}"#,    // unreadable message
-        #"{"type":"message","message":null}"#,
-        #"{"type":"deleted"}"#,
-        #"{"type":"deleted","seq":0}"#,
-        #"{"type":"deleted","seq":"3"}"#,
-        #"{"type":"hidden","seq":3}"#,
-        #"{"type":"here"}"#,
-        #"{"type":"state"}"#,
-        #"{"type":"state","state":1}"#,
+        #"{"seq":3}"#, #"{"type":7}"#,
+        #"{"type":"message"}"#, #"{"type":"message","message":{"seq":1}}"#, #"{"type":"message","message":null}"#,
+        #"{"type":"message","message":\#(ChatJSON.message(seq: 1, body: String(repeating: "a", count: 501)))}"#,
+        #"{"type":"message","message":{"seq":9007199254740992,"body":"x","createdAt":1,"deleted":false,"hidden":false}}"#,
+        #"{"type":"deleted"}"#, #"{"type":"deleted","seq":0}"#, #"{"type":"deleted","seq":"3"}"#,
+        #"{"type":"hidden","seq":3}"#, #"{"type":"here"}"#, #"{"type":"state"}"#, #"{"type":"state","state":1}"#,
         "", "null", "[]", "not json", #"{"type":"message","#, "\u{0}",
     ])
-    func framesToSkip(json: String) {
-        #expect(event(json) == nil)
+    func malformedFramesAreReported(json: String) {
+        #expect(frame(json) == .malformed)
+    }
+
+    @Test func deletedMessageFrameKeepsNoAuthor() {
+        let json = #"{"type":"message","message":{"seq":4,"author":{"id":"u1","handle":"maya"},"body":"x","createdAt":1,"deleted":true,"hidden":false}}"#
+        guard case .event(.message(let message)) = frame(json) else {
+            Issue.record("not a message")
+            return
+        }
+        #expect(message.author == nil)
+        #expect(message.body == nil)
     }
 
     @Test func negativeHereCountsAreZero() {
-        #expect(event(#"{"type":"here","count":-1}"#) == .here(count: 0))
+        #expect(frame(#"{"type":"here","count":-1}"#) == .event(.here(count: 0)))
     }
 
     @Test func errorBodies() {

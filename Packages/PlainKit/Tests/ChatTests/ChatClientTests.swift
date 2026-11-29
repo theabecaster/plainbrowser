@@ -43,11 +43,11 @@ import Testing
             == "https://chat.test/v1/t/abcDEF0123?limit=50")
         #expect(ChatEndpoint.thread("abcDEF0123", before: 120, limit: 20, base: testBase)?.absoluteString
             == "https://chat.test/v1/t/abcDEF0123?before=120&limit=20")
-        #expect(ChatEndpoint.live("abcDEF0123", after: 7, base: testBase)?.absoluteString
-            == "wss://chat.test/v1/t/abcDEF0123/live?after=7")
-        #expect(ChatEndpoint.live("abcDEF0123", after: 0, base: URL(string: "http://localhost:8787/v1")!)?.absoluteString
-            == "ws://localhost:8787/v1/t/abcDEF0123/live?after=0")
-        #expect(ChatEndpoint.live("abcDEF0123", after: 0, base: URL(string: "ftp://chat.test/v1")!) == nil)
+        // No query: the server replays nothing, so no cursor is sent.
+        #expect(ChatEndpoint.live("abcDEF0123", base: testBase)?.absoluteString == "wss://chat.test/v1/t/abcDEF0123/live")
+        #expect(ChatEndpoint.live("abcDEF0123", base: URL(string: "http://localhost:8787/v1")!)?.absoluteString
+            == "ws://localhost:8787/v1/t/abcDEF0123/live")
+        #expect(ChatEndpoint.live("abcDEF0123", base: URL(string: "ftp://chat.test/v1")!) == nil)
     }
 
     @Test func configuredHostNeverResolves() {
@@ -72,7 +72,7 @@ import Testing
     @Test(arguments: [
         (400, ChatError.badRequest), (401, .unauthorized), (403, .blockedSite), (404, .notFound), (405, .badRequest),
         (410, .removed), (413, .tooLong), (422, .badRequest), (426, .badRequest), (429, .rateLimited(retryAfter: nil)), (500, .unavailable),
-        (502, .unavailable), (503, .unavailable), (418, .badResponse), (304, .badResponse),
+        (502, .unavailable), (503, .unavailable), (418, .badResponse), (304, .badResponse), (202, .held), (204, .badResponse),
     ])
     func statusWithoutACode(status: Int, error: ChatError) {
         #expect(ChatError(status: status, body: Data("<html>oops</html>".utf8), retryAfter: nil) == error)
@@ -151,7 +151,7 @@ import Testing
     }
 
     @Test func pageSizeIsHeldToTheContract() async throws {
-        let http = FakeHTTP(handler: FakeHTTP.answer(ChatJSON.page()))
+        let http = FakeHTTP(handler: FakeHTTP.answer(ChatJSON.page(messages: [])))
         let client = ChatClient(http: http, baseURL: testBase)
         _ = try await client.thread(id: "abcDEF0123")
         _ = try await client.thread(id: "abcDEF0123", limit: 500)
@@ -320,8 +320,9 @@ import Testing
 
         let connector = FakeConnector()
         let live = ChatLive(connector: connector, baseURL: testBase, sleeper: FakeSleeper())
+        let subscription = live.subscribe(thread: "abcDEF0123", isPrivate: true)
         await #expect(throws: ChatError.ineligible) {
-            for try await _ in live.events(thread: "abcDEF0123", after: 0, isPrivate: true) {}
+            for try await _ in subscription.events {}
         }
         #expect(http.requestCount == 0)
         #expect(connector.connectCount == 0)
@@ -341,8 +342,9 @@ import Testing
         )
         await #expect(throws: ChatError.offline) { try await service.siteRoom(site: "example.com") }
         await #expect(throws: ChatError.offline) { try await service.thread(id: "abcDEF0123") }
+        let subscription = service.subscribe(thread: "abcDEF0123")
         await #expect(throws: ChatError.offline) {
-            for try await _ in service.liveEvents(thread: "abcDEF0123", after: 0) {}
+            for try await _ in subscription.events {}
         }
         #expect(http.requestCount == 0)
         #expect(connector.connectCount == 0)
@@ -354,9 +356,19 @@ import Testing
         let isolated = ChatServices.make(arguments: [], isolatedRun: true)
         #expect(isolated is LiveChatService)
         await #expect(throws: ChatError.offline) { try await isolated.siteRoom(site: "example.com") }
-
-        #expect(ChatServices.make(arguments: [ChatServices.scriptedArgument], isolatedRun: true) is ScriptedChat)
         #expect(ChatServices.make(arguments: [], isolatedRun: false) is LiveChatService)
+    }
+
+    /// Review finding 12: the scripted stand-in exists in Debug only; Release ignores the argument
+    /// and still sends nothing in an isolated run.
+    @Test func scriptedArgumentPicksTheStandInInDebugOnly() async {
+        let scripted = ChatServices.make(arguments: [ChatServices.scriptedArgument], isolatedRun: true)
+        #if DEBUG
+        #expect(scripted is ScriptedChat)
+        #else
+        #expect(scripted is LiveChatService)
+        await #expect(throws: ChatError.offline) { try await scripted.siteRoom(site: "example.com") }
+        #endif
     }
 
     @Test func liveServiceGoesThroughTheClient() async throws {
@@ -371,6 +383,100 @@ import Testing
         #expect(http.requestCount == 1)
         await service.dropCache()
         _ = try await service.siteRoom(site: "example.com")
+        #expect(http.requestCount == 2)
+    }
+}
+
+/// Review findings 2, 9 and 13.
+@Suite(.timeLimit(.minutes(1))) struct ChatClientBoundsTests {
+    @Test func everyReadIsBoundedInBytes() async throws {
+        #expect(FixedChoices.chatMaxResponseBytes == 1_048_576)
+        let http = FakeHTTP(handler: FakeHTTP.answer(ChatJSON.emptyRoom))
+        let client = ChatClient(http: http, baseURL: testBase)
+        _ = try await client.siteRoom(site: "example.com")
+        let pageHTTP = FakeHTTP(handler: FakeHTTP.answer(ChatJSON.page()))
+        _ = try await ChatClient(http: pageHTTP, baseURL: testBase).thread(id: "abcDEF0123")
+        #expect(http.limits.withLock(\.self) == [1_048_576])
+        #expect(pageHTTP.limits.withLock(\.self) == [1_048_576])
+
+        let small = FakeHTTP(handler: FakeHTTP.answer(ChatJSON.emptyRoom))
+        await #expect(throws: ChatError.badResponse) {
+            try await ChatClient(http: small, baseURL: testBase, maxBytes: 10).siteRoom(site: "example.com")
+        }
+    }
+
+    @Test func bodyReadingStopsAtTheLimit() async throws {
+        let bytes = AsyncStream<UInt8> { continuation in
+            for byte in Array(repeating: UInt8(ascii: "a"), count: 11) { continuation.yield(byte) }
+            continuation.finish()
+        }
+        await #expect(throws: ChatError.badResponse) { try await ChatBody.collect(bytes, limit: 10) }
+        let exact = AsyncStream<UInt8> { continuation in
+            for byte in Array(repeating: UInt8(ascii: "a"), count: 10) { continuation.yield(byte) }
+            continuation.finish()
+        }
+        #expect(try await ChatBody.collect(exact, limit: 10).count == 10)
+
+        // A body that never ends is cut off at the limit, not read to the end.
+        let read = Mutex(0)
+        let endless = AsyncStream<UInt8> {
+            read.withLock { $0 += 1 }
+            return UInt8(ascii: "a")
+        }
+        await #expect(throws: ChatError.badResponse) { try await ChatBody.collect(endless, limit: 100) }
+        #expect(read.withLock(\.self) == 101)
+    }
+
+    @Test func heldAnswersAreNotSuccess() async {
+        // A real 202 (a write's "held"): the read endpoints accept 200 only.
+        let held = FakeHTTP(handler: FakeHTTP.answer(ChatJSON.page(), status: 202))
+        await #expect(throws: ChatError.held) { try await ChatClient(http: held, baseURL: testBase).thread(id: "abcDEF0123") }
+        let noContent = FakeHTTP(handler: FakeHTTP.answer("", status: 204))
+        await #expect(throws: ChatError.badResponse) {
+            try await ChatClient(http: noContent, baseURL: testBase).siteRoom(site: "example.com")
+        }
+    }
+
+    @Test func clearingDuringARequestKeepsItsAnswerOutOfTheCache() async throws {
+        let gate = Gate()
+        let http = FakeHTTP { request in
+            await gate.wait()
+            return try await FakeHTTP.answer(ChatJSON.emptyRoom)(request)
+        }
+        let client = ChatClient(http: http, baseURL: testBase)
+        let first = Task { try await client.siteRoom(site: "example.com") }
+        await eventually { http.requestCount == 1 }
+        await client.dropCache()
+        gate.open()
+        _ = try await first.value
+        // The answer reached its caller, but Clear History left the cache empty.
+        _ = try await client.siteRoom(site: "example.com")
+        #expect(http.requestCount == 2)
+    }
+
+    @Test func anOlderAnswerNeverReplacesANewerOne() async throws {
+        let firstGate = Gate()
+        let calls = Mutex(0)
+        let http = FakeHTTP { request in
+            let call = calls.withLock { calls in
+                calls += 1
+                return calls
+            }
+            if call == 1 {
+                await firstGate.wait()
+                return try await FakeHTTP.answer(#"{"site":"example.com","state":"blocked"}"#)(request)
+            }
+            return try await FakeHTTP.answer(ChatJSON.emptyRoom)(request)
+        }
+        let client = ChatClient(http: http, baseURL: testBase)
+        let older = Task { try await client.siteRoom(site: "example.com") }
+        await eventually { http.requestCount == 1 }
+        let newer = try await client.siteRoom(site: "example.com")      // started second, done first
+        #expect(newer.state == .open)
+        firstGate.open()
+        #expect(try await older.value.state == .blocked)                // its caller still gets it
+        // The cache holds the newer answer, without asking again.
+        #expect(try await client.siteRoom(site: "example.com").state == .open)
         #expect(http.requestCount == 2)
     }
 }

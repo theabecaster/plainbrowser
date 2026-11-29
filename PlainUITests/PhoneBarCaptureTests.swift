@@ -18,8 +18,6 @@ final class PhoneBarCaptureTests: XCTestCase {
 
     private func capture(_ variant: String) throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
-        XCUIDevice.shared.appearance = .light
-        defer { XCUIDevice.shared.appearance = .light }
         let server = try TestServer()
         try server.start()
         defer { server.stop() }
@@ -87,19 +85,7 @@ final class PhoneBarCaptureTests: XCTestCase {
         closeSheet(app)
         pause(1)
 
-        // Dark, resting and collapsed.
-        XCUIDevice.shared.appearance = .dark
-        pause(2)
-        shot(variant, "7-dark")
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -150)), withVelocity: 120, thenHoldForDuration: 0.3)
-        pause(1.5)
-        shot(variant, "8-dark-collapsed")
-        XCUIDevice.shared.appearance = .light
-        pause(1)
-        pill.tap()
-        pause(1)
-
-        // Somewhere forward: a local page, its link, then Back.
+        // Somewhere forward: a local page, its link, then Back; Back again closes that tab, back to the article.
         go(app, "http://" + server.address("/a"))
         let link = app.webViews.links["Go to B"]
         if link.waitForExistence(timeout: 10) {
@@ -109,7 +95,35 @@ final class PhoneBarCaptureTests: XCTestCase {
             app.buttons["back"].firstMatch.tap()
             pause(2)
             shot(variant, "5-forward")
+            app.buttons["back"].firstMatch.tap()
+            pause(2.5)
         }
+
+        // Dark: Plain's own Appearance and Page Appearance both Dark (the system's appearance
+        // can't be switched from a test on these simulators), so the pill also carries the moon:
+        // its narrowest case.
+        more.tap()
+        let settings = app.buttons["menu.settings"]
+        if settings.waitForExistence(timeout: 3) {
+            settings.tap()
+            let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Appearance'")).firstMatch
+            if row.waitForExistence(timeout: 3) {
+                let enabled = NSPredicate(format: "isEnabled == true")
+                _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: enabled, object: row)], timeout: 3)
+                row.tap()
+                if app.buttons["Dark"].waitForExistence(timeout: 2) { app.buttons["Dark"].tap() }
+                pause(0.6)
+                app.buttons["settings.pageAppearance"].tap()
+                if app.buttons["Dark"].waitForExistence(timeout: 2) { app.buttons["Dark"].tap() }
+                pause(0.6)
+            }
+            app.buttons["Done"].tap()
+        }
+        pause(2.5)
+        shot(variant, "7-dark")
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -150)), withVelocity: 120, thenHoldForDuration: 0.3)
+        pause(1.5)
+        shot(variant, "8-dark-collapsed")
         app.terminate()
 
         // The start screen (an empty tab, the field closed): the bar beside the pill.

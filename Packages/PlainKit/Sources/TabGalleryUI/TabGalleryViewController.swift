@@ -272,10 +272,11 @@ public final class TabGalleryViewController: UIViewController {
             // With a second profile the switcher's room stays reserved, private list or not, so
             // the cards never jump when it hides.
             topChrome: dataSource.profileCount > 1 ? GalleryProfileButton.reserve : 0,
-            centeredRow: order.count == 1 ? 1 : 0,
+            // A zoom measured the cards where they are: what the tab count decides (a lone card
+            // centered, the sparse grid) waits for its end (`setTransitionLock`).
+            centeredRow: isTransitionLocked ? metrics.centeredRow : (order.count == 1 ? 1 : 0),
             pageTopInset: pageTopInset,
             occludedTop: occludedTop(within: clip),
-            // A zoom measured the cards as they are: a new size waits for its end.
             tabCount: isTransitionLocked ? metrics.tabCount : order.count
         )
         if next != metrics { apply(next) }
@@ -513,14 +514,15 @@ public final class TabGalleryViewController: UIViewController {
         // A lone card sits centered (the New Tab button is under it, in the bar): in the grid,
         // going to or from it moves every card at once, so the change crossfades instead of
         // sliding from slot to slot.
-        let centeredRow = order.count == 1 ? 1 : 0
         var next = metrics
-        next.centeredRow = centeredRow
-        next.tabCount = order.count
-        // Into or out of the sparse grid (a wide screen with a few tabs) the cards change size.
-        // A zoom under way measured them as they are: the new size waits for its end
-        // (`setTransitionLock`).
-        if isTransitionLocked, next.cardSize != metrics.cardSize { next.tabCount = metrics.tabCount }
+        // What the tab count decides in the grid: a lone card centered, a few tabs on a wide
+        // screen larger and centered. A zoom under way measured the cards where they are, so
+        // these wait for its end (`setTransitionLock` reads the tabs again).
+        if !isTransitionLocked {
+            next.centeredRow = order.count == 1 ? 1 : 0
+            next.tabCount = order.count
+        }
+        let centeredRow = next.centeredRow
         // The sparse grid coming, going or changing its rows moves every card as well: one
         // crossfade, with the new sizes inside it.
         let regrids = animated && metrics.style == .grid && (
@@ -1002,8 +1004,11 @@ public final class TabGalleryViewController: UIViewController {
     func setTransitionLock(_ locked: Bool) {
         isTransitionLocked = locked
         if scrollView.isScrollEnabled == locked { scrollView.isScrollEnabled = !locked }
-        // A tab count that changed mid-run kept the cards' size: the next layout takes it.
-        if !locked, metrics.tabCount != order.count { view.setNeedsLayout() }
+        // A tab count that changed mid-run left the grid as the run measured it: now it takes
+        // its new shape, in the one crossfade such a change always gets.
+        if !locked, metrics.tabCount != order.count || metrics.centeredRow != (order.count == 1 ? 1 : 0) {
+            reloadTabs(animated: true)
+        }
     }
 
     /// Moves the cards later than `id`'s (on top of it in the cascade) into `clip`, a view over

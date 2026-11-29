@@ -10,10 +10,7 @@ judged on the owner's Duo.
 
 Active lanes (their files are off limits to the buckets): private mode entry and exit and the
 strip/sidebar Private | Tabs switch (`TabStripViewController`, `SideTabsViewController`,
-`EmptyTabView`, `GalleryChrome`); Page Appearance (`DarkPages*`, `PageAppearance*`); the tab
-switcher's open and close motion and gallery timing (`TabGalleryViewController`,
-`TabGalleryTransition`, `TabCardView`, `BrowserViewController+Gallery`, `Motion.swift`, the
-gallery's `FixedChoices`); the tab strip collapse in the top band (`TopChrome`, `TopBand`,
+`EmptyTabView`, `GalleryChrome`); Page Appearance (`DarkPages*`, `PageAppearance*`); the tab strip collapse in the top band (`TopChrome`, `TopBand`,
 `BrowserViewController+TopBar`).
 
 New items go at the end of the matching bucket, or under "New" if no bucket owns their files.
@@ -162,49 +159,8 @@ No open items: the seven were done on 2026-11-28 (the local network prompt's dev
   idle, and the suggestion card can be gone before the capture test looks, so that shot is
   taken only when the card is up. The suggestion's own tests pass there.
 
-### Switcher motion follow-ups (2026-11-28) — bucket B8 (unassigned)
-
-- **First-frame watch tests:** a focused test of `TabGalleryTransition`'s display-link watch (first
-  move, a finger-driven run, cancel before moving, Reduce Motion), which today only the perf tests
-  exercise (code review, motion lane).
-- **The Duo outer screen's vertical bar fades in after the page lands** on a card's open (its glass
-  reaches full contrast ~100 ms after the page rests; design review, motion lane).
-- **Gallery bar on a quick reversal:** a card's zoom turned back to the switcher right away can
-  rest before the gallery bar's delayed fade-in (`Motion.galleryChromeArrive`) ends; the run's end
-  then sets it to full at once, a small pop (code review round 3, motion lane).
-- **A tapped zoom turned back to the page:** the page's bar comes back only after the page has
-  landed, then waits `galleryChromeArrive`'s 0.12 s, so the page sits a moment without its
-  controls. The shell could start the handoff when the transition reverses (code review, motion
-  lane).
-- **The zoom's first step can be large on a loaded simulator:** the Core Animation spring keeps the
-  wall clock, so a first frame rendered late shows a bigger first step (Duo outer, 6 tabs: 0 → 17
-  ms larger than 17 → 33). Check on the device; if it shows there, a `beginTime` at the first frame
-  would trade it for the frame of dead time the spring removed (design review, motion lane).
-
 ## Wait (active lanes)
 
-- [WAIT gallery] **Decided gallery values outside FixedChoices.** `TabGalleryChoices` (Reopen toast
-  4 s, 64 MB preview cache, 180 pt minimum card) and `TabGalleryMetrics.gridAspect` (0.55–1.1).
-- [WAIT gallery] **Drop the gallery snapshot at the visual settle.** `gallery.show` ends within
-  0.5 pt of the card, but the snapshot and transition run to the spring's tail.
-- [WAIT gallery] **Context menu on a partly hidden card** lifts its preview over the next card.
-  Scroll the card into view before the menu lifts.
-- [WAIT gallery] **Duo outer: the camera bubble overlaps the cascade card** right of the focus.
-  Feed `reservedRegions(kind: .occlusion)` into the gallery's top inset.
-- [WAIT gallery] **Grid pages give no hint of the next page** on the inner screen. Page dots in
-  the gallery bar, or a narrow peek.
-- [WAIT gallery] **Signposts: reorder lift and cancel, VoiceOver page scrolls.**
-- [WAIT gallery] **A new tab's zoom** grows the card picture, then the start screen appears. Grow
-  the mark instead.
-- [WAIT gallery] **Unused motion values.** Drop `Motion.throwClose` and `throwCloseTiming`.
-- [WAIT gallery] **A new tab's card after an appearance change** keeps a stale paper until
-  configured again. Re-run the placeholder on the window scene's style change (`TabCardView`).
-- [WAIT gallery] **A sparse gallery on a 13-inch screen.** Center a bounded grid with larger cards.
-- [WAIT gallery] **Another profile's archive from the switcher.** Count each profile's archive and
-  present the shown one's (`BrowserViewController+Gallery`).
-- [WAIT gallery] **Appearance crossfade** (0.3 s, `AppAppearance`): move to `Motion`.
-- [WAIT gallery] **Polish lane's overshoot.** The held page's 12 pt top overshoot
-  (`TabGalleryTransition`) to `Motion`.
 - [WAIT private] **Bar over a dense grid.** In the inner-landscape grid, titles and close buttons
   show through the gallery's bar; give it a paper ground like the shell's (`GalleryChrome`).
 - [WAIT private] **Hosting the empty-tab default-browser card** on the start screen
@@ -309,3 +265,13 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
   Shortcuts editor (once by hand); Spotlight App Shortcut tiles after a day of use; widget captures
   need a throwaway install (the extension reads the real App Group).
 - **Icons:** site icons after a relaunch without network.
+- **Switcher (2026-11-28, gallery lane):** the zoom's first step under load (on a loaded
+  simulator the first frame after the tap can show a larger step than the next, since the Core
+  Animation spring keeps the wall clock; if the Duo shows it, a `beginTime` at the first frame
+  trades it for one frame of dead time); the vertical bar's buttons on a card's open (they fade in
+  on the system's own `setToolbarItems(animated:)`, started at the tap and done ~80 ms after the
+  page rests; the only other choice is no fade at all, so judge it on the device); a long press on
+  a covered cascade card (the stack brings it to the middle as the menu lifts; the Duo simulator
+  synthesizes no long press); the cascade under the outer screen's camera (the cards start under
+  any sensor region the system reports below the safe area: check the card right of the focus);
+  a new tab's card after Settings > Appearance changes while the switcher is up.

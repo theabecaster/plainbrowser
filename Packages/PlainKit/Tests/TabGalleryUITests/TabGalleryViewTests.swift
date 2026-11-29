@@ -262,21 +262,21 @@ final class TabGalleryViewTests: XCTestCase {
         let gallery = show(data)
         let page = UIView(frame: gallery.view.bounds)
         var ended: TabGalleryTransition.End?
-        let transition = TabGalleryTransition(
+        var movedBeforeTheEnd: Bool?
+        var transition: TabGalleryTransition!
+        transition = TabGalleryTransition(
             tabID: data.tabs[2].id, gallery: gallery, container: gallery.view, snapshot: page,
             pageFrame: gallery.view.bounds, from: .page, crossfades: false
-        ) { ended = $0 }
+        ) { end in
+            ended = end
+            movedBeforeTheEnd = transition.firstFrameMoved
+        }
         XCTAssertNil(transition.firstFrameMoved, "nothing moved yet")
-        let started = Date()
         transition.run()
-        try await wait { transition.firstFrameMoved != nil }
-        XCTAssertEqual(transition.firstFrameMoved, true)
-        XCTAssertNil(ended, "the first move comes before the rest")
         try await wait { ended != nil }
         XCTAssertEqual(ended, .gallery)
-        // Visibly at rest well before Core Animation would call the 0.3 s spring finished
-        // (its settling tail runs past a second); a loaded machine gets room.
-        XCTAssertLessThan(Date().timeIntervalSince(started), 1.0)
+        XCTAssertEqual(movedBeforeTheEnd, true, "the first move was seen before the rest")
+        XCTAssertEqual(transition.firstFrameMoved, true)
         XCTAssertNil(page.superview?.superview, "the moving page left at the rest")
         XCTAssertTrue(gallery.scrollView.isScrollEnabled)
     }

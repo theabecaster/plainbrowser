@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { intParam, isThreadId, parseSite, siteHost } from "../src/keys";
+import { BODY_MAX_SCALARS, bodyLength } from "../src/limits";
 import { urlHash } from "./fixtures";
 
 describe("parseSite", () => {
@@ -89,5 +90,15 @@ describe("urlHash", () => {
     const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
     expect(await urlHash("example.com", "/a")).toBe(hex);
     expect(hex).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
+
+describe("bodyLength", () => {
+  it("counts Unicode scalar values after trimming, as the app does", () => {
+    expect(bodyLength("  hi  ")).toBe(2);
+    expect(bodyLength("😀")).toBe(1); // one scalar, two UTF-16 units
+    expect(bodyLength("é")).toBe(2); // e + combining accent: two scalars
+    expect(bodyLength("👍🏽")).toBe(2); // emoji + skin tone: two scalars
+    expect(bodyLength("x".repeat(BODY_MAX_SCALARS))).toBe(BODY_MAX_SCALARS);
   });
 });

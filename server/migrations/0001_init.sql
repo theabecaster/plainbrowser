@@ -31,7 +31,8 @@ CREATE TABLE threads (
   id           TEXT    PRIMARY KEY CHECK (length(id) = 10),
   kind         TEXT    NOT NULL CHECK (kind IN ('site', 'page', 'dm')),
   site         TEXT,                            -- site key; null for a direct message
-  path_key     TEXT,                            -- '' for the site thread; null for a direct message
+  path_key     TEXT,                            -- opaque, as the app sent it; '' for the site
+                                                -- thread; null for a direct message
   url_hash     TEXT    UNIQUE,                  -- sha256(site + "\n" + path_key), lowercase hex
   display_url  TEXT,                            -- null when the address must not be published
   title        TEXT,
@@ -46,13 +47,27 @@ CREATE TABLE threads (
   msg_count    INTEGER NOT NULL DEFAULT 0,      -- messages not deleted
   poster_count INTEGER NOT NULL DEFAULT 0,      -- distinct people who posted
   CHECK (
-    (kind = 'site' AND site IS NOT NULL AND path_key = '' AND url_hash IS NOT NULL AND visibility = 'public')
-    OR (kind = 'page' AND site IS NOT NULL AND path_key <> '' AND url_hash IS NOT NULL AND visibility = 'public')
-    OR (kind = 'dm' AND site IS NULL AND path_key IS NULL AND url_hash IS NULL AND visibility = 'private' AND listed = 0)
+    -- IS NOT NULL on every column a branch compares: a CHECK that is NULL passes in SQLite.
+    (kind = 'site' AND site IS NOT NULL AND path_key IS NOT NULL AND path_key = ''
+      AND url_hash IS NOT NULL AND visibility = 'public')
+    OR (kind = 'page' AND site IS NOT NULL AND path_key IS NOT NULL AND path_key <> ''
+      AND length(CAST(path_key AS BLOB)) <= 2048 AND url_hash IS NOT NULL AND visibility = 'public')
+    OR (kind = 'dm' AND site IS NULL AND path_key IS NULL AND url_hash IS NULL
+      AND visibility = 'private' AND listed = 0)
   )
 );
--- The site's room: GET /v1/s/{site} (listed page threads, newest activity first; pageHashes).
-CREATE INDEX threads_site_room ON threads (site, listed, last_msg_at DESC);
+-- GET /v1/s/{site} reads three things; each has an index that holds only the rows it may return,
+-- so a site's removed, locked or unlisted history is never scanned (store.ts, test/plans.test.ts).
+-- The site thread: one per site.
+CREATE UNIQUE INDEX threads_site_thread ON threads (site)
+  WHERE kind = 'site' AND visibility = 'public' AND state <> 'removed';
+-- Listed page threads, newest activity first.
+CREATE INDEX threads_site_listed ON threads (site, last_msg_at DESC)
+  WHERE kind = 'page' AND visibility = 'public' AND state <> 'removed' AND listed = 1;
+-- pageHashes: every page thread not removed, newest activity first. Covering: it also holds the
+-- columns its condition names, which SQLite would otherwise read from the table.
+CREATE INDEX threads_site_hashes ON threads (site, last_msg_at DESC, url_hash, id, kind, visibility, state)
+  WHERE kind = 'page' AND visibility = 'public' AND state <> 'removed';
 -- "Threads you started" (phase 3 reads the user's threads through members as well).
 CREATE INDEX threads_created_by ON threads (created_by);
 

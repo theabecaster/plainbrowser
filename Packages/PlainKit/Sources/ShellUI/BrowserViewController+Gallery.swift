@@ -255,7 +255,12 @@ extension BrowserViewController: GalleryHost {
             self.chromeGlass.transform = CGAffineTransform(translationX: 0, y: target * Spacing.xl)
         }, completion: finish)
         let fade = !staggered ? Motion.galleryZoom : (hidden ? Motion.galleryChromeLeave : Motion.galleryChromeArrive)
-        Motion.animate(fade) { self.chromeGlass.alpha = 1 - target }
+        Motion.animate(fade) {
+            self.chromeGlass.alpha = 1 - target
+            // The top band goes with the bar it backs, on the same spring.
+            self.duo.top.galleryFade = 1 - target
+            self.updateTopBandAlpha()
+        }
     }
 
     private func galleryTransitionEnded(at end: TabGalleryTransition.End, generation: Int) {

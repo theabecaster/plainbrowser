@@ -569,3 +569,7 @@ inner screen, whose design the iPad inherits, so it belongs to the lane that own
 - **Gallery bar on a quick reversal:** a card's zoom turned back to the switcher right away can
   rest before the gallery bar's delayed fade-in (`Motion.galleryChromeArrive`) ends; the run's end
   then sets it to full at once, a small pop (code review round 3, motion lane).
+- **A tapped zoom turned back to the page:** the page's bar comes back only after the page has
+  landed, then waits `galleryChromeArrive`'s 0.12 s, so the page sits a moment without its
+  controls. The shell could start the handoff when the transition reverses (code review, motion
+  lane).

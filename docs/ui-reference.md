@@ -74,7 +74,7 @@ principle 3); with nothing to do a gesture bumps, a key does nothing.
 | ⌘D / ⌘⇧D | Add to Favorites / Read Later | A page that can be kept | The page sheet |
 | ⌃Tab, ⌘⇧] / ⌃⇧Tab, ⌘⇧[ | Next / previous tab | With a tab that way | Bar swipe |
 | ⌘1 to ⌘8, ⌘9 | That tab of the list; ⌘9 the last | The list on screen | Tap a card |
-| ⌘⇧\ | All tabs; again, back to the page | Where Show All Tabs is | Show All Tabs |
+| ⌘⇧\ | All tabs; again, back to the page. Over the open search field too: the field closes at once and the page (a New Tab: its resting start screen) zooms into its card | Where Show All Tabs is, the field open or not | Show All Tabs |
 | ⌘⇧R | Reader on or off | Where Reader is offered | The page sheet |
 | ⌘+ ⌘− ⌘0 | Zoom in, out, actual size | A page | More: Zoom |
 | ⌘Y | History | Always (beside the page on the inner screen) | More: History |

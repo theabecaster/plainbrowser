@@ -4761,6 +4761,7 @@ switcher dropped the empty private tab on the way in.
 - **Cost.** Drawing the start screen when an empty tab leaves the screen or the switcher opens over
   it: one `drawHierarchy` of a few views at about 2x on the main thread (docs/perf-log.md, empty-tab
   lane). Stale until the next draw after a change of appearance, as page thumbnails are.
+  (Superseded the same day by "Empty-tab cards are drawn at rest".)
 
 ## Private web views say so through the content-rules seam; Clear History and Data reaches the pool (2026-11-29)
 
@@ -4835,3 +4836,43 @@ The four B4 items left in docs/polish-backlog.md, and the dark strip's two rings
   nothing a pixel can show. Rejected: the ground under the wider cut (it drew a dark line outside
   the ring) and a smaller radius for the strip's plates (a change of the resting look that did
   not fix the cut).
+
+## Empty-tab cards are drawn at rest (2026-11-29)
+
+Follows "An empty tab is a tab" (same day), closing its four known gaps (docs/polish-backlog.md):
+⌘⇧\ did nothing over a New Tab's open field; a card drawn under the open field showed the
+keyboard-up start screen until an idle draw; start pictures went stale after a change of
+appearance, text size, profile name or shortcuts; and after a relaunch the first card-to-page grow
+swapped the card's paper and mark for the live start screen at its start.
+
+- **One picture per look, drawn at rest.** Every empty tab of a mode and profile shows the same
+  card, keyed by everything it shows (`startPictureKey`: mode, appearance, text size, contrast,
+  bold text, Reduce Transparency, size, safe area, the strip left out at the top, the sentence
+  with the profile's name, the shortcuts). A tab keeps no picture of its own. The live start
+  screen draws its look's picture when it leaves the screen at rest or the switcher opens over it
+  at rest (`drawHierarchy`, as before), so the zoom lands on exactly what moved. Any other time
+  (under the open field, after a relaunch, after a change of look) a resting copy draws it:
+  `EmptyTabView(resting:)`, never in the window, laid out with the keyboard down inside the live
+  screen's safe area, and drawn with `CALayer.render(in:)`. Measured on the iPhone 17 simulator
+  against the live screen: the same picture (masks, shadows, gradients and the paper pattern
+  render), about 14 ms at full size; `drawHierarchy(afterScreenUpdates: true)` off screen gave the
+  same picture in 35 to 62 ms. Considered: drawing the live screen at idle (the old prewarm,
+  racing the first open), and laying the live screen out at rest for a moment to draw it (a frame
+  of the wrong layout on screen).
+- **No invalidation to forget.** A card's revision is a hash of its look's key (and of a fresh live
+  draw), so a new look is a new revision: the card asks again and gets a fresh picture. Pictures
+  for looks no tab has any more are dropped. A trait change, a tab change or a profile rename
+  schedules an idle pass (`FixedChoices.startPictureIdleDelay`, the spare gallery's second, in the
+  default run loop mode, never under a transition or a bar swipe) that draws the missing pictures
+  and reloads the kept gallery, so the switcher's open and a card's tap do not draw. The page on
+  screen also takes a fresh thumbnail after a change of appearance, text size, contrast or bold
+  text; other pages' wait for their next visit (a page off screen may have no web view to draw).
+- **⌘⇧\ over the open field.** The key follows Show All Tabs' predicate alone, the field open or
+  not, as in Safari (`ControlRules.allows`). The field closes at once (`closeFieldForSwitcher`:
+  no shrink of its own, the frost gone with it) and the page zooms into its card as from rest; a
+  New Tab's resting picture is what zooms, so the card it lands on is what moved. Opening the
+  switcher is an end of editing other than the user's close, so a New Tab stays (as before).
+  Other sheets and alerts still take every key (`presentedViewController`); the search sheet is
+  not a presented controller, so it never was what refused the key (the editing rule was).
+- **Cost.** One off-screen draw per new look (regular and private at most), at idle. Nothing added
+  to the switcher's open; the live draw when an empty tab leaves the screen is as before.

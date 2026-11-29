@@ -200,19 +200,6 @@ bucket B7"). Left: one of them, and one found on the way.
 
 ### Empty tabs are tabs (2026-11-29, empty-tab lane)
 
-- **⌘⇧\ from a New Tab with its field up opens no switcher** (seen on the iPhone 17 simulator):
-  the key reaches the shell but the switcher stays shut while the search sheet is up. Tabs and
-  the swipe up are hidden while editing, so the switcher from a fresh New Tab is reached once its
-  field closes; a hardware keyboard should reach it directly. `allowsShortcut` refuses every key
-  while a view controller is presented (the search sheet is one), and `presentGallery` has the
-  same guard.
-- **A New Tab card drawn under the open field** (the switcher opened while editing, the wide top
-  bar or a hardware keyboard) uses the mode's resting start screen, drawn at idle
-  (`prewarmGallery`). Before the first idle draw it is the editing-state screen (keyboard up), and
-  the tab's card keeps that picture until it next leaves the screen at rest.
-- **Start pictures go stale** after a change of appearance, Dynamic Type, profile name or
-  shortcuts (Reopen Closed Tab appearing), until the tab next leaves the screen, as page
-  thumbnails do. The mode's fallback picture is keyed by mode, appearance, size and profile.
 - **Failing on origin/dev too (b4f2ada7, simulator, 2026-11-29):**
   `SplitEntryTests/testSidebarShowsTheSplitAsOneRow` and
   `testMenuOfAParkedEntrySeparatesWithoutTouchingThePage` time out on the Duo's inner screen and
@@ -221,9 +208,6 @@ bucket B7"). Left: one of them, and one found on the way.
   run). `PrivateWideTests/testASplitEndsWhenTheModeChanges` and `testOwnerStepsStayPrivateWide`
   stalled the same way once in a long iPad run, and passed alone on this lane and on dev
   (b047f07d). Not caused by the empty-tab lane.
-- **After a relaunch an empty tab's card** shows the mode's start screen once one was drawn this
-  session, else the paper and mark; its first open draws the live start screen for the card's
-  stand-in, so the first card-to-page grow from that fallback swaps pictures at its start.
 
 ## Wait (active lanes)
 

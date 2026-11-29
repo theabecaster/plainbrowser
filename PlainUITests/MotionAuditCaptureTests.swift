@@ -112,6 +112,22 @@ final class MotionAuditCaptureTests: XCTestCase {
         mark("bar-swipe")
         pill.swipeLeft(velocity: .fast)
         pause(1.5)
+
+        // 7. A long press on the card that peeks from under the one in the middle: it comes to
+        // the middle as its menu lifts. (The Duo simulator synthesizes no long press: nothing
+        // happens there.)
+        app.buttons["tabs"].tap()
+        pause(1.6)
+        guard gallery.exists else { return }
+        let peek = gallery.coordinate(withNormalizedOffset: CGVector(dx: 0.11, dy: 0.45))
+        mark("menu-covered")
+        peek.press(forDuration: 1.3)
+        pause(1.2)
+        mark("menu-dismiss")
+        app.tapOutsideOverlay()
+        pause(1.5)
+        if done.exists { done.tap() }
+        pause(1)
     }
 
     private func card(_ gallery: XCUIElement, _ n: Int) -> XCUIElement {

@@ -34,6 +34,7 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
     public func dragInteraction(_ interaction: UIDragInteraction, sessionWillBegin session: any UIDragSession) {
         guard let (id, card) = dragCard(interaction), let slot = slotOf(id) else { return }
         // The lifted preview stands in for the card while it moves.
+        Signposts.signposter.emitEvent(Signposts.galleryReorder, "lift")
         reorder = (id, slot)
         hideDraggedCard(card, hidden: true)
         dismissToastForReorder()
@@ -47,6 +48,7 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
         autoScroll = nil
         guard operation != .move, let reorder else { return }
         // Cancelled: every card goes back to its place; the lifted preview flies back to its card.
+        Signposts.signposter.emitEvent(Signposts.galleryReorder, "cancel")
         self.reorder = nil
         restoreSlots()
         if let card = cards[reorder.id] { hideDraggedCard(card, hidden: false) }

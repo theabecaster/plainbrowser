@@ -71,6 +71,8 @@ public final class TabGalleryViewController: UIViewController {
     private var departing: [ObjectIdentifier: (card: TabCardView, screenX: CGFloat)] = [:]
 
     private let bottomBar = GalleryBottomBar()
+    /// The grid's pages, as dots between the cards and the bar.
+    private let pageDots = GalleryPageDots()
     private let toast = ReopenToast()
     private let emptyView = GalleryEmptyView()
     /// The profile switcher over the cards, with a second profile.
@@ -157,6 +159,9 @@ public final class TabGalleryViewController: UIViewController {
         bottomBar.menuButton.showsMenuAsPrimaryAction = true
         root.addSubview(bottomBar)
 
+        pageDots.isHidden = true
+        root.addSubview(pageDots)
+
         toast.button.addAction(UIAction { [weak self] _ in self?.reopenClosedTab(offered: true) }, for: .primaryActionTriggered)
         root.addSubview(toast)
 
@@ -234,6 +239,14 @@ public final class TabGalleryViewController: UIViewController {
             x: (midX - barSize.width / 2).rounded(), y: barBottom - barSize.height,
             width: barSize.width, height: barSize.height
         )
+        // The dots sit in the middle of the margin between the cards and the bar, so they take
+        // no room from the cards and nothing moves when a second page appears.
+        let dotsSize = pageDots.sizeThatFits(bounds.size)
+        pageDots.frame = CGRect(
+            x: (midX - dotsSize.width / 2).rounded(),
+            y: (bottomBar.frame.minY - (TabGalleryMetrics.margin + dotsSize.height) / 2).rounded(),
+            width: dotsSize.width, height: dotsSize.height
+        )
         let toastSize = toast.sizeThatFits(bounds.size)
         toast.frame = CGRect(
             x: (midX - toastSize.width / 2).rounded(), y: bottomBar.frame.minY - Spacing.m - toastSize.height,
@@ -260,7 +273,9 @@ public final class TabGalleryViewController: UIViewController {
             // the cards never jump when it hides.
             topChrome: dataSource.profileCount > 1 ? GalleryProfileButton.reserve : 0,
             centeredRow: order.count == 1 ? 1 : 0,
-            pageTopInset: pageTopInset
+            pageTopInset: pageTopInset,
+            occludedTop: occludedTop(within: clip),
+            tabCount: order.count
         )
         if next != metrics { apply(next) }
         if !didFocusSelection, bounds.width > 0 {
@@ -268,6 +283,30 @@ public final class TabGalleryViewController: UIViewController {
             if let selectedID, let slot = slots[selectedID] { scroll(to: metrics.restingOffset(for: slot), animated: false) }
         }
         layoutCards()
+        updatePageDots()
+    }
+
+    /// The bottom edge of the sensor regions the system reports over the top of the cards' area
+    /// (`reservedRegions(kind: .occlusion)`): the camera of the Duo's outer screen sits below the
+    /// safe area's top, where the cascade's next card ran under it. Regions inside the safe area
+    /// (an island, the inner screen's status items) change nothing. Bounded, so an unexpected
+    /// region can never squeeze the cards.
+    private func occludedTop(within clip: CGRect) -> CGFloat {
+        let bounds = view.bounds
+        var top: CGFloat = 0
+        for region in view.reservedRegions(kind: .occlusion) {
+            let frame = region.frame
+            guard frame.maxX > clip.minX, frame.minX < clip.maxX, frame.minY < bounds.height / 4 else { continue }
+            top = max(top, frame.maxY)
+        }
+        return min(top, bounds.height / 5)
+    }
+
+    /// The dots under the grid: how many pages, and which one shows.
+    private func updatePageDots() {
+        let pages = metrics.style == .grid && metrics.width > 0 ? metrics.stopCount(for: slotCount) : 0
+        let page = pages > 1 ? Int((scrollView.contentOffset.x / metrics.snapUnit).rounded()) : 0
+        if pageDots.set(pageCount: pages, currentPage: page) { view.setNeedsLayout() }
     }
 
     /// New bounds, size class or text size: same tab in focus, every card resized.
@@ -474,8 +513,14 @@ public final class TabGalleryViewController: UIViewController {
         // going to or from it moves every card at once, so the change crossfades instead of
         // sliding from slot to slot.
         let centeredRow = order.count == 1 ? 1 : 0
-        let regrids = animated && metrics.style == .grid && metrics.centeredRow != centeredRow
-        metrics.centeredRow = centeredRow
+        var next = metrics
+        next.centeredRow = centeredRow
+        next.tabCount = order.count
+        // Into or out of the sparse grid (a wide screen with a few tabs) the cards change size
+        // too: one crossfade as well.
+        let regrids = animated && metrics.style == .grid
+            && (metrics.centeredRow != centeredRow || metrics.isSparse != next.isSparse)
+        if next.cardSize != metrics.cardSize, metrics.width > 0 { apply(next) } else { metrics = next }
 
         let oldOffset = scrollView.contentOffset.x
         updateContentSize()
@@ -532,6 +577,7 @@ public final class TabGalleryViewController: UIViewController {
             motion.run(in: view, completion: finish)
         }
         updateChrome()
+        updatePageDots()
     }
 
     /// A card whose tab is gone rises off the screen, then goes back to the pool. While it flies
@@ -929,7 +975,7 @@ public final class TabGalleryViewController: UIViewController {
     }
 
     /// The views a transition zooms and fades: the cards, then the floating controls.
-    var transitionContent: [UIView] { [scrollView, bottomBar, toast, profileButton] }
+    var transitionContent: [UIView] { [scrollView, bottomBar, toast, profileButton, pageDots] }
 
     /// The cards' scroll view: the stack a transition zooms.
     var transitionHost: UIView { scrollView }
@@ -1062,8 +1108,11 @@ public final class TabGalleryViewController: UIViewController {
         let target = min(metrics.restingOffset(for: next), metrics.maxOffset(for: slotCount))
         // The last grid page can be part full: moving within it is no scroll.
         guard abs(target - scrollView.contentOffset.x) > 0.5 else { return false }
+        // A scroll like any other in a trace: VoiceOver's page move, begun and ended here.
+        let state = Signposts.signposter.beginInterval(Signposts.galleryScroll, "voiceover")
         scroll(to: target, animated: false)
         layoutCards()
+        Signposts.signposter.endInterval(Signposts.galleryScroll, state)
         let announcement = next >= order.count ? String(localized: "New Tab") : "Tab \(next + 1) of \(order.count)"
         UIAccessibility.post(notification: .pageScrolled, argument: announcement)
         return true
@@ -1103,6 +1152,7 @@ extension TabGalleryViewController: UIGestureRecognizerDelegate {
 extension TabGalleryViewController: UIScrollViewDelegate {
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {
         layoutCards()
+        if metrics.style == .grid { updatePageDots() }
     }
 
     // Scroll signposts: one interval per scroll, finger down to rest.
@@ -1172,6 +1222,7 @@ extension TabGalleryViewController: UIContextMenuInteractionDelegate {
     ) -> UIContextMenuConfiguration? {
         guard let (id, _) = card(for: interaction), let item = items[id] else { return nil }
         Signposts.signposter.emitEvent(Signposts.galleryMenu)
+        revealForMenu(id)
         return UIContextMenuConfiguration(identifier: id as NSUUID, previewProvider: nil) { [weak self] _ in
             self?.cardMenu(for: item)
         }
@@ -1189,6 +1240,17 @@ extension TabGalleryViewController: UIContextMenuInteractionDelegate {
         dismissalPreviewForItemWithIdentifier identifier: any NSCopying
     ) -> UITargetedPreview? {
         card(for: interaction).map { cardPreview($0.1) }
+    }
+
+    /// A cascade card partly under its neighbours comes to rest in the middle as its menu lifts
+    /// (the system's own scroll, done before the menu shows about half a second into the press),
+    /// so the menu's card is the one the stack shows whole, and its preview lands back on a
+    /// whole card, not on one drawn over the card that covered it.
+    private func revealForMenu(_ id: UUID) {
+        guard metrics.style == .cascade, !isTransitionLocked, reorder == nil, let slot = slots[id] else { return }
+        let rest = min(metrics.restingOffset(for: slot), metrics.maxOffset(for: slotCount))
+        guard abs(rest - scrollView.contentOffset.x) > 0.5 else { return }
+        scroll(to: rest, animated: true)
     }
 
     private func cardPreview(_ card: TabCardView) -> UITargetedPreview {

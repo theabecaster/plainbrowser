@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import DesignSystem
 import UIKit
 
@@ -369,6 +370,62 @@ final class GalleryModeSwitch: UIView {
     }
 }
 
+/// The grid's pages as dots over the bar (the Duo's inner screen, iPad): with more tabs than a
+/// page holds, nothing else says there is a next page, since a page ends at the screen's edge.
+/// Quiet marks, not a control: a swipe turns the page, and VoiceOver hears the page change from
+/// the scroll itself. Hidden with one page, and in the cascade (its cards peek from both sides).
+final class GalleryPageDots: UIView {
+    static let dot: CGFloat = 6
+    private static let gap: CGFloat = 8
+    /// More pages than this show as this many dots, the last one standing for the rest.
+    private static let most = 12
+    private var dots: [CALayer] = []
+    private(set) var pageCount = 0
+    private(set) var currentPage = 0
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// - Returns: whether the number of dots changed (the row needs its place again).
+    @discardableResult
+    func set(pageCount count: Int, currentPage page: Int) -> Bool {
+        let shown = count > 1 ? min(count, Self.most) : 0
+        let current = min(max(page, 0), max(0, shown - 1))
+        guard shown != pageCount || current != currentPage else { return false }
+        let countChanged = shown != pageCount
+        pageCount = shown
+        currentPage = current
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        while dots.count > shown { dots.removeLast().removeFromSuperlayer() }
+        while dots.count < shown {
+            let dot = CALayer()
+            dot.cornerRadius = Self.dot / 2
+            dot.frame = CGRect(x: CGFloat(dots.count) * (Self.dot + Self.gap), y: 0, width: Self.dot, height: Self.dot)
+            layer.addSublayer(dot)
+            dots.append(dot)
+        }
+        // On the always-dark gallery: the page shown is white, the others a third of it.
+        for (index, dot) in dots.enumerated() {
+            dot.backgroundColor = UIColor(white: 1, alpha: index == current ? 0.9 : 0.3).cgColor
+        }
+        CATransaction.commit()
+        isHidden = shown == 0
+        return countChanged
+    }
+
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+        guard pageCount > 0 else { return .zero }
+        return CGSize(width: CGFloat(pageCount) * Self.dot + CGFloat(pageCount - 1) * Self.gap, height: Self.dot)
+    }
+}
+
 /// "Reopen Tab", shown only after a close and gone a few seconds later (docs/ui-reference.md).
 final class ReopenToast: UIView {
     let button = UIButton(type: .system)
@@ -417,7 +474,7 @@ final class ReopenToast: UIView {
     func show(animated: Bool) {
         hideTask?.cancel()
         hideTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(TabGalleryChoices.reopenToastDuration))
+            try? await Task.sleep(for: FixedChoices.toastDuration)
             guard !Task.isCancelled else { return }
             self?.hide(animated: true)
         }

@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import BrowserCore
+import DesignSystem
 import Foundation
 import PerfSignposts
 import UIKit
@@ -18,10 +19,6 @@ public enum AppAppearance {
     /// The user-defaults key of the launch copy, in `TestIsolation.defaults`: a test suite in an
     /// isolated run, so tests never change the owner's copy.
     static let launchKey = "PlainAppearance"
-    /// The crossfade when the choice changes: one whole-screen change, at the top of the motion
-    /// table's 0.15–0.3 s range so the colors visibly settle rather than blink.
-    static let crossfadeDuration: TimeInterval = 0.3
-
     /// The choice to show before the database is read: the last one applied.
     public static func launchAppearance(defaults: UserDefaults = TestIsolation.defaults) -> Appearance {
         defaults.string(forKey: launchKey).flatMap(Appearance.init(rawValue:)) ?? FixedChoices.defaultAppearance
@@ -65,7 +62,7 @@ public enum AppAppearance {
             }
             Signposts.signposter.emitEvent(Signposts.appearanceChange)
             UIView.transition(
-                with: window, duration: crossfadeDuration,
+                with: window, duration: Motion.appearanceCrossfadeDuration,
                 options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState]
             ) {
                 window.overrideUserInterfaceStyle = style

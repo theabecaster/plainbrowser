@@ -360,10 +360,13 @@ extension BrowserViewController {
     /// The Archive screen, from the gallery's menu, the tabs menu, More or the start screen.
     /// Restoring a tab closes it and opens the tab (from the gallery when it is up); a swipe
     /// deletes one for good.
-    func showArchive() {
+    /// - Parameter profile: whose archive (the switcher showing another profile's list); nil is
+    ///   the window's.
+    func showArchive(of profile: ProfileID? = nil) {
         if isEditingAddress { endAddressEditing() }
         let footer = (data.archiveAfter ?? FixedChoices.defaultArchiveAfter).archiveFooter
         let archive = sheets.archive(
+            of: profile,
             footer: footer,
             onRestore: { [weak self] archived in
                 guard let self else { return }
@@ -379,7 +382,11 @@ extension BrowserViewController {
                     }
                 }
             },
-            onDelete: { [weak self] ids in self?.session.tabs.deleteArchived(ids) },
+            onDelete: { [weak self] ids in
+                self?.session.tabs.deleteArchived(ids)
+                // Another profile's archive may have just emptied: the switcher counts it again.
+                if let profile { self?.session.tabs.refreshArchiveState(of: profile) }
+            },
             onDone: { [weak self] in self?.closeSheet() }
         )
         present(archive, signpost: Signposts.archiveShow)

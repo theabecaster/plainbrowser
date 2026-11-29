@@ -160,12 +160,16 @@ public final class FeatureSheets {
     }
 
     /// Archived tabs. Restores and deletes go to the shell, which hands them to `TabStore`.
+    /// - Parameter shown: whose archive; nil is the window's profile's.
     func archive(
+        of shown: ProfileID? = nil,
         footer: String, onRestore: @escaping (ArchivedTab) -> Void, onDelete: @escaping ([TabID]) -> Void,
         onDone: @escaping () -> Void
     ) -> UIViewController? {
         guard let database, activeDatabase != nil else { return nil }
-        let model = ArchiveModel(store: ProfileArchive(database: database, profile: profile), onRestore: onRestore, onDelete: onDelete)
+        let model = ArchiveModel(
+            store: ProfileArchive(database: database, profile: shown ?? profile), onRestore: onRestore, onDelete: onDelete
+        )
         return Self.sheet(ArchiveView(model: model, footer: footer, onDone: onDone), identifier: "archiveSheet")
     }
 

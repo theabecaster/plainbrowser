@@ -81,6 +81,16 @@ public final class TabGalleryTransition {
     private var lastProgress: CGFloat = 0
     /// A finger drove this run (`update`, `track`): its bars already follow the progress apart.
     private var wasTracked = false
+    /// The gallery's bar is fading in on its own delayed spring (a button or a tap heading to the
+    /// gallery): the run's end leaves that fade to finish.
+    private var controlsArrive = false
+    /// The run turned around mid-flight (`reverse()`, a tap on the moving page) and now heads to
+    /// the given end. The shell starts its bar's handoff here, with the page, not after it lands.
+    /// `staggered`: a button or a tap drives the run, so the bars hand over apart in time.
+    public var onReverse: ((_ end: End, _ staggered: Bool) -> Void)?
+    /// How the wait for the page's first moved frame ended: true once it moved, false when the
+    /// run ended (or crossfades) without the page moving; nil while still waiting.
+    private(set) var firstFrameMoved: Bool?
 
     /// A later card held above the moving page: where it rests, and where it waits beside the
     /// full-size page, both in `heldClip`'s coordinates.
@@ -97,10 +107,25 @@ public final class TabGalleryTransition {
     ///   - snapshot: a picture of the page, sized like `pageFrame`.
     ///   - pageFrame: the page's frame in `container`.
     ///   - start: where it starts; it heads to the other end.
-    public init(
+    public convenience init(
         tabID: UUID, gallery: TabGalleryViewController, container: UIView, snapshot: UIView,
         pageFrame: CGRect, contentTop: CGFloat = 0, from start: End, interval: OSSignpostIntervalState? = nil,
         firstFrameInterval: OSSignpostIntervalState? = nil,
+        completion: @escaping (End) -> Void
+    ) {
+        self.init(
+            tabID: tabID, gallery: gallery, container: container, snapshot: snapshot, pageFrame: pageFrame,
+            contentTop: contentTop, from: start, interval: interval, firstFrameInterval: firstFrameInterval,
+            crossfades: Motion.prefersCrossfade, completion: completion
+        )
+    }
+
+    /// - Parameter crossfades: Reduce Motion's form of the run (tests pass it; the app reads the
+    ///   setting).
+    init(
+        tabID: UUID, gallery: TabGalleryViewController, container: UIView, snapshot: UIView,
+        pageFrame: CGRect, contentTop: CGFloat = 0, from start: End, interval: OSSignpostIntervalState? = nil,
+        firstFrameInterval: OSSignpostIntervalState? = nil, crossfades: Bool,
         completion: @escaping (End) -> Void
     ) {
         self.contentTop = max(0, contentTop)
@@ -126,7 +151,7 @@ public final class TabGalleryTransition {
         gallery.setThumbnailHidden(for: nil)
         let border = gallery.thumbnailBorder(for: tabID)
         edgeWidth = border.width
-        crossfades = Motion.prefersCrossfade
+        self.crossfades = crossfades
 
         wrapper.clipsToBounds = true
         wrapper.layer.cornerCurve = .continuous
@@ -167,7 +192,9 @@ public final class TabGalleryTransition {
     /// Turns around mid-flight, from where it is on screen.
     public func reverse() {
         guard !isFinished else { return }
-        animate(to: destination == .page ? .gallery : .page)
+        let end: End = destination == .page ? .gallery : .page
+        animate(to: end)
+        onReverse?(end, !wasTracked)
     }
 
     /// Follows a gesture: 0 is the page, 1 is the card.
@@ -206,7 +233,7 @@ public final class TabGalleryTransition {
         let top = lerp(pageFrame.minY, cardFrame.minY, progress) + offset.y
         if top < pageFrame.minY {
             let overshoot = pageFrame.minY - top
-            offset.y += overshoot - Self.rubberBand(overshoot, limit: Self.topOvershoot)
+            offset.y += overshoot - Self.rubberBand(overshoot, limit: Motion.galleryHeldTopOvershoot)
         }
         wasTracked = true
         UIView.animate(Motion.tracking) {
@@ -254,7 +281,7 @@ public final class TabGalleryTransition {
         let current = generation
         let finish: () -> Void = { [weak self] in
             guard let self, generation == current else { return }
-            complete(at: end)
+            complete(at: end, atRest: true)
         }
         if crossfades {
             // Nothing moves: the page fades over or off the gallery.
@@ -290,6 +317,7 @@ public final class TabGalleryTransition {
                 // A finger's release: the SwiftUI-animation spring takes the tracking spring's velocity on.
                 UIView.animate(Motion.galleryZoom, changes: changes, completion: finish)
             }
+            controlsArrive = staggers && end == .gallery
             if staggers {
                 let controls = gallery.transitionContent.dropFirst()
                 let alpha: CGFloat = end == .page ? 0 : 1
@@ -404,7 +432,7 @@ public final class TabGalleryTransition {
     private func landAtRest() {
         guard !isFinished else { return endSignpost() }
         generation += 1
-        complete(at: destination)
+        complete(at: destination, atRest: true)
     }
 
     /// The largest gap between two frames' matching edges.
@@ -418,6 +446,7 @@ public final class TabGalleryTransition {
     private func endFirstFrame(moved: Bool = true) {
         guard let state = firstFrameState else { return }
         firstFrameState = nil
+        firstFrameMoved = moved
         if moved {
             Signposts.signposter.endInterval(firstFrameName, state)
         } else {
@@ -508,8 +537,6 @@ public final class TabGalleryTransition {
     }
 
     private static let ringKey = "selectionRing"
-    /// The most a held page's top goes above its resting top (into the status bar), in points.
-    private static let topOvershoot: CGFloat = 12
 
     /// UIScrollView's rubber band: `distance` past an edge shows as at most `limit`.
     static func rubberBand(_ distance: CGFloat, limit: CGFloat) -> CGFloat {
@@ -577,15 +604,23 @@ public final class TabGalleryTransition {
     /// `removeAllAnimations()` leaves it heading for its old target and snapping to the model at
     /// its end, which would move the cards after they were put back. Everything the run animates
     /// is stopped where it shows (`stopSpringsWhereShown`), then set to its end value.
-    private func complete(at end: End) {
+    /// - Parameter atRest: the run came to rest on its own (not cut short): the gallery's bar,
+    ///   still fading in on its delayed spring, finishes that fade.
+    private func complete(at end: End, atRest: Bool = false) {
         isFinished = true
         wrapper.layer.removeAllAnimations()
         wrapper.removeFromSuperview()
         let heldNow = held.filter { $0.card.superview === heldClip }
-        for view in gallery.transitionContent { view.stopSpringsWhereShown() }
+        // The gallery's bar still fading in on its delayed spring (a zoom turned back to the
+        // switcher can rest before it ends) finishes that fade: it is heading for the end value
+        // already, and stopping it here would set it to full in one frame. A run cut short stops
+        // everything.
+        let content = gallery.transitionContent
+        let stopped = atRest && controlsArrive && end == .gallery ? Array(content.prefix(1)) : content
+        for view in stopped { view.stopSpringsWhereShown() }
         for card in heldNow { card.card.stopSpringsWhereShown() }
         gallery.stopTransitionFades()
-        for view in gallery.transitionContent {
+        for view in stopped {
             view.transform = .identity
             view.alpha = 1
         }
@@ -606,7 +641,6 @@ public final class TabGalleryTransition {
         endSignpost()
         completion(end)
     }
-
 
     private func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat {
         a + (b - a) * t

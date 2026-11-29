@@ -91,6 +91,48 @@ final class SwitcherMotionCaptureTests: XCTestCase {
         pause(settle)
     }
 
+    /// The switcher with a few tabs and with many, for the device matrix (`PLAIN_CAPTURE=1`): a
+    /// wide screen's sparse grid, the grid's page dots (the Duo's inner screen has a second page
+    /// with seven tabs), the cascade under the outer screen's camera.
+    func testCaptureGalleryPages() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        server = try TestServer()
+        try server.start()
+        defer { server.stop() }
+        for (name, count) in [("few", 3), ("many", 7)] {
+            let pages = (1...count).map { "http://" + server.address("/tab\($0)") }
+            let app = XCUIApplication.isolated()
+            app.launchArguments += ["-PlainInMemoryStore", "-PlainOpen", pages.joined(separator: ",")]
+            app.launch()
+            XCTAssertTrue(app.webViews.staticTexts["Tab \(count)"].waitForExistence(timeout: 20), "the last seeded page shows")
+            pause(1)
+            app.buttons["tabs"].firstMatch.tap()
+            let gallery = app.scrollViews["tabGallery"]
+            XCTAssertTrue(gallery.waitForExistence(timeout: 5))
+            pause(1.5)
+            shot("gp-gallery-\(name)")
+            if count > 4 {
+                gallery.swipeRight(velocity: .fast)
+                pause(1.2)
+                shot("gp-gallery-\(name)-back")
+            }
+            app.terminate()
+        }
+    }
+
+    /// Every screen, named `<name>-<width>x<height>` when there is more than one (the Duo).
+    private func shot(_ name: String) {
+        let screens = XCUIScreen.screens
+        for screen in screens {
+            let image = screen.screenshot()
+            let size = image.image.size
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = screens.count > 1 ? "\(name)-\(Int(size.width))x\(Int(size.height))" : name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
     private func card(_ gallery: XCUIElement, _ n: Int) -> XCUIElement {
         gallery.descendants(matching: .any).matching(identifier: "tabCard")
             .matching(NSPredicate(format: "label BEGINSWITH %@", "Tab \(n),")).firstMatch

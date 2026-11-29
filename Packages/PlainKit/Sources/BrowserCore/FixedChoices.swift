@@ -706,6 +706,26 @@ public enum FixedChoices {
     /// Tab gallery columns below and above `tabGalleryWideWidth`. Always even, so on the Duo's
     /// inner screen no card straddles the fold (docs/plan.md, section 6).
     public static let tabGalleryColumns = (narrow: 2, wide: 4)
+    /// A grid card is never narrower than this, in points: smaller, a page is hard to recognise
+    /// and a title shows a word or two (UX audit, 2026-11-27: four 217 pt columns on the Duo's
+    /// inner screen read as a quarter of it each). Where the wide count would go under it, the
+    /// grid keeps the narrow count: the inner screen gets two columns, one each side of the fold.
+    public static let tabGalleryMinGridCardWidth: Double = 300
+    /// A grid card's height over its width stays inside these bounds, whatever the page's shape
+    /// (about 0.6 on the Duo's inner screen in landscape). Wider than 0.55 a card is a strip;
+    /// taller than 1.1 a portrait grid fits only one row.
+    public static let tabGalleryGridAspect = (min: 0.55, max: 1.1)
+    /// A wide grid with this few tabs or fewer shows them as the narrow grid does, larger and
+    /// centered: four small cards in the top left corner of a 13-inch screen read as a nearly
+    /// empty page. Four is what the narrow grid's two rows hold, so nothing scrolls either way.
+    public static let tabGallerySparseCount = 4
+    /// The widest card of that sparse grid, in points: one and a half thumbnails
+    /// (`thumbnailWidth`, captured at 3x), which a 2x screen still shows pixel for pixel, never
+    /// upscaled and soft. A bound, so two cards do not grow to fill a 13-inch screen.
+    public static let tabGallerySparseCardWidth: Double = 390
+    /// Decoded card previews kept in memory, in bytes. 100 phone-size previews at 3x are about
+    /// 60 MB; the cache evicts under pressure, and the rest decode again in about a frame each.
+    public static let tabGalleryPreviewCacheBytes = 64 * 1024 * 1024
 
     // MARK: Duo layouts (docs/plan.md, section 6)
 
@@ -933,7 +953,8 @@ public enum FixedChoices {
     /// one at a time and a short projection would fight that.
     public static let galleryCascadeDeceleration: Double = 0.99
     /// A short toast (Reopen Tab after a close, a finished download) stays this long: time to
-    /// read a few words and reach the button, gone before it is in the way. Same as the gallery's.
+    /// read a few words and reach the button, gone before it is in the way. The gallery's Reopen
+    /// toast uses it too.
     public static let toastDuration = Duration.seconds(4)
     /// A bar gesture with nothing to do (a sideways swipe with one tab, a swipe up with nothing to
     /// switch to) moves the page at most this far, rubber-banded, then springs back with the

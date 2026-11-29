@@ -45,6 +45,27 @@ final class EngineTabs {
     var areProfilesKnown: Bool { app.areProfilesKnown }
     /// The archive holds at least one tab (read off the main thread; `refreshArchiveState()`).
     private(set) var hasArchivedTabs = false
+    /// Other profiles whose archive holds something, as last counted for the switcher
+    /// (`refreshArchiveState(of:)`): it lists any profile's tabs and offers that list's archive.
+    private var otherArchives: Set<ProfileID> = []
+
+    /// Whether `profile`'s archive holds at least one tab, as last counted.
+    func hasArchivedTabs(in profile: ProfileID) -> Bool {
+        profile == activeProfile ? hasArchivedTabs : otherArchives.contains(profile)
+    }
+
+    /// Counts `profile`'s archive off the main thread, as `refreshArchiveState()` does for the
+    /// window's profile.
+    func refreshArchiveState(of profile: ProfileID) {
+        guard profile != activeProfile else { return refreshArchiveState() }
+        Task { [weak self, database] in
+            guard let database = await database() else { return }
+            let count = (try? await database.archivedTabCount(profile: profile)) ?? 0
+            guard let self, otherArchives.contains(profile) != (count > 0) else { return }
+            if count > 0 { otherArchives.insert(profile) } else { otherArchives.remove(profile) }
+            scheduleChange()
+        }
+    }
 
     /// - Parameter windowID: the window the scene showed last time, when it has one (`AppTabs`
     ///   decides which window the scene shows).

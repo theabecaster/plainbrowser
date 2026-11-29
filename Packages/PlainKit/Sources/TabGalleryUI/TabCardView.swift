@@ -53,6 +53,8 @@ final class TabCardView: UIView {
     private var isPrivateTab = false
     private let blankMark = MarkView()
     private var titleAlpha: CGFloat = 1
+    /// Watches the window's appearance for a new tab's paper (`didMoveToWindow`).
+    private var windowStyleWatch: (window: UIWindow, registration: any UITraitChangeRegistration)?
     private var visibleWidth: CGFloat = 0
     /// Whether a finger is moving this card, or it is still springing back from one.
     var isSwiping: Bool { drag.isActive }
@@ -398,12 +400,27 @@ final class TabCardView: UIView {
         }
     }
 
-    /// Ready for another tab: no motion, no handlers.
+    /// A new tab's card shows paper in the window's appearance (the Appearance setting, else the
+    /// system's), which the card's own traits never see: the gallery is always dark. So the card
+    /// watches its window's style and draws the paper again when it changes; before, the paper
+    /// stayed as it was until the card was configured again.
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if let watch = windowStyleWatch, watch.window !== window {
+            watch.window.unregisterForTraitChanges(watch.registration)
+            windowStyleWatch = nil
+        }
+        if let window, windowStyleWatch == nil {
+            let registration = window.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { [weak self] (_: UIWindow, _) in
+                guard let self, isBlankTab else { return }
+                updatePlaceholder()
+            }
+            windowStyleWatch = (window, registration)
+        }
         if window != nil, isBlankTab { updatePlaceholder() }
     }
 
+    /// Ready for another tab: no motion, no handlers.
     func prepareForReuse() {
         body.layer.removeAllAnimations()
         body.transform = .identity

@@ -100,14 +100,34 @@ final class NewTabTests: XCTestCase {
         expectTabCount(app, 1)
     }
 
-    func testNoNewTabButtonOnTheStartScreen() throws {
+    /// With no tab at all (first run) the start screen's Search and the pill are the new tab: no
+    /// "+" beside them.
+    func testNoNewTabButtonWithNoTab() throws {
         let app = try launch()
         // First run: the field is up over the start screen; close it.
         closeSheet(app)
         XCTAssertTrue(app.buttons["more"].waitForExistence(timeout: 3))
         // Hidden in place (the top bar keeps its slot): not on screen to tap.
         let plus = app.buttons["newTab"].firstMatch
-        XCTAssertFalse(plus.exists && plus.isHittable, "already in a new tab")
+        XCTAssertFalse(plus.exists && plus.isHittable, "no tab yet: Search is the new tab")
+    }
+
+    /// New Tab from Start adds a tab (owner, 2026-11-29: "we should be able to open many new tabs
+    /// as we want"): the "+" on the Duo, the page sheet's chip on a phone, as on a page.
+    func testNewTabFromStartAddsATab() throws {
+        let app = try launch()
+        go(app, to: "/a", heading: "Page A")
+        app.tapNewTab()
+        expectNewTabField(app)
+        // Something typed keeps the new tab when the field closes: it rests on its start screen.
+        app.textFields["searchField"].typeText("x")
+        closeSheet(app)
+        XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3), "the new tab's start screen")
+        // From Start, the same New Tab: a third tab, not the one on screen again.
+        app.tapNewTab()
+        expectNewTabField(app)
+        go(app, to: "/b", heading: "Page B")
+        expectTabCount(app, 3)
     }
 
     func testBarPlusLongPressOpensTheOtherKind() throws {
@@ -136,17 +156,84 @@ final class NewTabTests: XCTestCase {
         expectTabCount(app, 2)
     }
 
-    /// New Tab over an empty tab of the same kind reuses it: the field opens on it, and no second
-    /// empty tab is made (state rules, principle 7).
-    func testNewTabOverAnEmptyTabReusesIt() throws {
+    /// New Tab over an empty tab adds another: an empty tab is a tab, and the user may open as
+    /// many as they want (owner, 2026-11-29; it reused the empty tab until then).
+    func testNewTabOverAnEmptyTabAddsAnother() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
         app.tapNewTab()
         expectNewTabField(app)
-        // ⌘T again, on the empty tab with its field up: the same tab.
+        // ⌘T again, on the empty tab with its field up: a new tab beside it.
         app.typeKey("t", modifierFlags: .command)
         expectNewTabField(app)
         go(app, to: "/b", heading: "Page B")
+        expectTabCount(app, 3)
+    }
+
+    /// The switcher opened from a fresh New Tab, its field still up and nothing typed: the new tab
+    /// stays (opening the switcher is not a cancel) and is a "New Tab" card, the one selected, and
+    /// a tap on it goes back into it (owner, 2026-11-29).
+    func testSwitcherFromAFreshNewTabShowsItsCard() throws {
+        let app = try launch()
+        go(app, to: "/a", heading: "Page A")
+        app.tapNewTab()
+        expectNewTabField(app)
+        app.typeKey("\\", modifierFlags: [.command, .shift])
+        let gallery = app.scrollViews["tabGallery"]
+        XCTAssertTrue(gallery.waitForExistence(timeout: 3))
+        let counted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '2 tabs'"), object: gallery)
+        XCTAssertEqual(XCTWaiter().wait(for: [counted], timeout: 4), .completed, "Page A and the new tab")
+        let cards = gallery.descendants(matching: .any).matching(identifier: "tabCard")
+        let newTab = cards.matching(NSPredicate(format: "label == 'New Tab'")).firstMatch
+        XCTAssertTrue(newTab.waitForExistence(timeout: 2), "the new tab is a New Tab card")
+        XCTAssertTrue(newTab.isSelected, "the tab on screen is the selected card")
+        XCTAssertTrue(newTab.isHittable, "in view, not off to a side")
+        newTab.tap()
+        XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3), "back in the new tab: its start screen")
         expectTabCount(app, 2)
+    }
+
+    /// The switcher from the only tab, an empty one: its card alone, selected and centred, as one
+    /// page tab's card rests (state rules §6, "Lone card").
+    func testLoneNewTabCardRestsCentred() throws {
+        let app = try launch()
+        // First run: no tab. ⌘T makes the first one; ⌘⇧\ opens the switcher over it.
+        closeSheet(app)
+        app.typeKey("t", modifierFlags: .command)
+        expectNewTabField(app)
+        app.typeKey("\\", modifierFlags: [.command, .shift])
+        let gallery = app.scrollViews["tabGallery"]
+        XCTAssertTrue(gallery.waitForExistence(timeout: 3))
+        let counted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1 tab'"), object: gallery)
+        XCTAssertEqual(XCTWaiter().wait(for: [counted], timeout: 4), .completed)
+        let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 2))
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertEqual(card.label, "New Tab")
+        XCTAssertTrue(card.isSelected)
+        XCTAssertEqual(card.frame.midX, gallery.frame.midX, accuracy: 2, "the lone card rests centred")
+        card.tap()
+        XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3))
+    }
+
+    /// Three New Tabs are three tabs and three cards, each a "New Tab" card.
+    func testThreeNewTabsMakeThreeCards() throws {
+        let app = try launch()
+        closeSheet(app)
+        for _ in 0..<3 {
+            app.typeKey("t", modifierFlags: .command)
+            expectNewTabField(app)
+            // Typed, so the close keeps it (an untouched close is the New Tab's cancel).
+            app.textFields["searchField"].typeText("x")
+            closeSheet(app)
+        }
+        expectTabCount(app, 3)
+        let gallery = app.scrollViews["tabGallery"]
+        let cards = gallery.descendants(matching: .any).matching(identifier: "tabCard")
+            .matching(NSPredicate(format: "label == 'New Tab'"))
+        let three = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 3"), object: cards)
+        XCTAssertEqual(XCTWaiter().wait(for: [three], timeout: 3), .completed, "three New Tab cards, found \(cards.count)")
     }
 }

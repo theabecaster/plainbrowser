@@ -127,7 +127,10 @@ final class SiteIconView: UIView {
             symbol.image = nil
         } else {
             letter.text = nil
-            symbol.image = UIImage(systemName: item.isPrivate ? "hand.raised" : "globe")
+            // A New Tab (no address yet) is a search waiting to start: the magnifier, the start
+            // screen's main action. A private tab keeps its mark.
+            let name = item.isPrivate ? "hand.raised" : item.url == nil ? "magnifyingglass" : "globe"
+            symbol.image = UIImage(systemName: name)
         }
         letter.alpha = 1
         symbol.alpha = 1

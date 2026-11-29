@@ -115,7 +115,8 @@ public struct ChromeState: Sendable, Equatable {
     public var hasQuery = false
     /// The empty field shows rows of its own (recent pages, closed tabs, a copied link).
     public var showsFocusRows = false
-    /// Open tabs besides the one on screen, regular and private together. Empty tabs never count.
+    /// Open tabs besides the one on screen, regular and private together. An empty tab is a tab
+    /// and counts (owner, 2026-11-29; docs/state-rules.md, principle 7).
     public var others = 0
     /// Tabs in the on-screen tab's own list (regular or private), itself included.
     public var listCount = 0
@@ -255,12 +256,14 @@ public struct ControlRules: Sendable, Equatable {
         return isPlaced ? .dimmed : .hidden
     }
 
-    /// New Tab in the Duo's bars (docs/research/new-tab.md): from any page, regular or private,
-    /// loaded or not. Hidden on Start: the tab on screen is already a new tab, and New Tab there
-    /// would only reuse it (principle 8). Never in the phone bar (owner, 2026-11-29): there New
-    /// Tab is the pill (a new query opens in a new tab), the tabs menu's first item, the page
-    /// sheet's chip (`moreNewTab`), the swipe past the last tab and Command-T.
-    public var newTab: ControlVisibility { isStart || usesPhoneBar ? .hidden : .shown }
+    /// New Tab in the Duo's bars (docs/research/new-tab.md): in every state with the bar, regular
+    /// or private, loaded or not, and on Start too: New Tab always adds a tab, so there is always
+    /// one to add (owner, 2026-11-29: "we should be able to open many new tabs as we want"). Never
+    /// in the phone bar (owner, 2026-11-29): there New Tab is the pill (a new query opens in a new
+    /// tab), the tabs menu's first item, the page sheet's chip (`moreNewTab`), the swipe past the
+    /// last tab and Command-T. With no tab at all (first run) the start screen's Search button and
+    /// the pill are the new tab: a "+" beside them would only repeat them.
+    public var newTab: ControlVisibility { usesPhoneBar || !state.hasTab ? .hidden : .shown }
 
     /// History, Settings and Edit Favorites apply everywhere.
     public var more: ControlVisibility { .shown }
@@ -272,9 +275,11 @@ public struct ControlRules: Sendable, Equatable {
         state.sideTabs || galleryHasCards ? .tabs : .hidden
     }
 
-    /// The gallery has a card to show: another tab, or the page on screen (one page tab shows its
-    /// card alone, with New Tab in the bar under it). An empty tab alone has nothing to show.
-    public var galleryHasCards: Bool { state.others >= 1 || state.hasPage }
+    /// The gallery has a card to show: another tab, or the tab on screen, an empty one too (one
+    /// tab shows its card alone, with New Tab in the bar under it). An empty tab is a tab with a
+    /// New Tab card (owner, 2026-11-29), as one page tab has its card (owner, 2026-11-27). Only
+    /// with no tab at all (first run, everything closed) is there nothing to show.
+    public var galleryHasCards: Bool { state.others >= 1 || state.hasTab }
 
     /// The swipe up from the bar opens the gallery whenever it has a card, so the gesture always
     /// means the switcher; otherwise it bumps ("nothing there"). Off with side tabs: the sidebar
@@ -287,8 +292,8 @@ public struct ControlRules: Sendable, Equatable {
     /// A sideways bar swipe moves between tabs. With no tab at all it only bumps.
     public var barSwipeSwitchesTabs: Bool { state.hasTab }
 
-    /// The New Tab card past the last tab: only from a page, never from an empty tab.
-    public var offersNewTabCard: Bool { state.hasPage && !state.hasNext }
+    /// The New Tab card past the last tab: from any tab, an empty one too (New Tab always adds).
+    public var offersNewTabCard: Bool { state.hasTab && !state.hasNext }
 
     /// Off on Start, in the reader, and on failed, crashed or resend pages (their button owns it).
     public var pullToRefresh: Bool { isPageShowing && !state.isReaderOpen }
@@ -311,11 +316,11 @@ public struct ControlRules: Sendable, Equatable {
 
     // MARK: The tabs menu (§5)
 
-    /// Hidden on an empty regular tab: it would reuse the tab already on screen.
-    public var menuNewTab: Bool { !(state.hasTab && !state.hasPage && !state.isPrivate) }
+    /// Always: New Tab adds a tab, on an empty tab too (owner, 2026-11-29).
+    public var menuNewTab: Bool { true }
 
-    /// Hidden on an empty private tab.
-    public var menuNewPrivateTab: Bool { !(state.hasTab && !state.hasPage && state.isPrivate) }
+    /// Always, as New Tab.
+    public var menuNewPrivateTab: Bool { true }
 
     /// A pair shown with 2 or more tabs in the list; each dims at its end.
     public var menuPreviousTab: ControlVisibility {
@@ -333,8 +338,8 @@ public struct ControlRules: Sendable, Equatable {
     public var menuShowAllTabs: Bool { state.sideTabs ? state.others >= 1 : galleryHasCards }
     public var menuReopenClosedTab: Bool { state.hasClosed }
     public var menuArchivedTabs: Bool { state.hasArchived }
-    /// Closing an empty tab does nothing useful; it goes away by itself.
-    public var menuCloseTab: Bool { state.hasPage }
+    /// Any tab on screen, an empty one too: it is a tab (its close offers no Reopen).
+    public var menuCloseTab: Bool { state.hasTab }
     /// On a private tab with another private page open: ends private browsing in one step, as
     /// Safari's and Chrome's Close All. With one, Close Tab already does it.
     public var menuCloseAllPrivateTabs: Bool { state.isPrivate && state.listCount >= 2 }
@@ -491,15 +496,17 @@ public struct ControlRules: Sendable, Equatable {
     // visible tap away; the long press on the tabs slot is a shortcut, never the only way (owner,
     // 2026-11-26).
 
-    /// Whether More's new-tab item opens a private tab. Always shown; on an empty private tab it
-    /// reads "New Tab" and turns this tab regular (nothing is added).
-    /// Not on an empty private tab, nor on an empty pane in a private window: there it reads
-    /// Leave Private.
+    /// Whether More's new-tab item opens a private tab. Always shown. Not on an empty private tab,
+    /// nor on an empty pane in a private window: there it reads Leave Private, and replaces that
+    /// empty private tab with an empty regular one (nothing is added, no private tab is left
+    /// behind). New Private Tab stays in the tabs menu, the page sheet's New Tab chip and the
+    /// private list's "+".
     public var moreNewTabOpensPrivate: Bool { !(!state.hasPage && state.isPrivate) }
 
     /// New Tab among the page sheet's tab chips, first: where the bar has no "+" (the phone bar),
-    /// on a page. Not on Start (already a new tab), not where the bar holds "+" (principle 8).
-    public var moreNewTab: Bool { usesPhoneBar && !isStart }
+    /// on a page and on Start alike (New Tab always adds a tab). Not where the bar holds "+"
+    /// (principle 8), and not with no tab at all (the start screen's Search is the new tab).
+    public var moreNewTab: Bool { usesPhoneBar && state.hasTab }
 
     public var moreReopenClosedTab: Bool { state.hasClosed }
     public var moreArchivedTabs: Bool { state.hasArchived }
@@ -540,7 +547,7 @@ public enum StartShortcut: Sendable, Equatable {
 
 /// The gallery's list and what it can do, in the terms of docs/state-rules.md §6.
 public struct GalleryState: Sendable, Equatable {
-    /// Cards in the shown list. Empty tabs are never cards.
+    /// Cards in the shown list, empty tabs included.
     public var listCount = 0
     /// Cards Close All Tabs would close (pinned tabs stay).
     public var closableCount = 0
@@ -596,8 +603,9 @@ public struct GalleryRules: Sendable, Equatable {
     /// A menu button with an empty menu is a dead end.
     public var more: Bool { reopenClosedTab || archivedTabs || closeAllTabs || newProfile }
 
-    /// Private tabs never come back, so their close offers nothing.
-    public var reopenToastAfterClose: Bool { !state.isPrivateList }
+    /// Whether a card's close offers Reopen: private tabs never come back, and an empty tab has
+    /// nothing to bring back (its close adds no batch).
+    public func reopenToastAfterClose(cardHasPage: Bool) -> Bool { !state.isPrivateList && cardHasPage }
 
     /// The list the gallery opens on (true: private), or nil when it must not open (no tab to
     /// switch to). Opening the switcher never changes the mode: with a tab on screen, its list,
@@ -626,13 +634,6 @@ public enum NewTabRules {
     /// goes back to that page when its field closes untouched. Only within one mode.
     public static func keepsWayBack(newIsPrivate: Bool, backIsPrivate: Bool) -> Bool {
         FixedChoices.newTabWayBackCrossesModes || newIsPrivate == backIsPrivate
-    }
-
-    /// Whether leaving the switcher without a choice (the empty space, Escape, Show All Tabs)
-    /// brings back a private start screen: the switcher dropped an empty private tab on the way
-    /// in, no tab is on screen now, and no close has emptied the private list since.
-    public static func galleryExitShowsPrivateStart(droppedEmptyPrivateTab: Bool, tabOnScreen: Bool) -> Bool {
-        droppedEmptyPrivateTab && !tabOnScreen
     }
 }
 

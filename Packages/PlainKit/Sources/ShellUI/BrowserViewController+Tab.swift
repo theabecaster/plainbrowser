@@ -324,13 +324,7 @@ extension BrowserViewController {
     func show(_ tab: Tab) {
         guard self.currentTab !== tab else { return }
         tabsUI.swipe.cancel()
-        // A tab coming on screen is where the user went: the switcher's way back to the private
-        // start screen no longer applies (docs/research/private-mode-edges.md, rule 4).
-        tabsUI.galleryBackToPrivateStart = false
-        // An empty tab exists only while it is on screen: leaving it drops it (state rules,
-        // principle 7), once the new tab has the pane.
-        let leftEmpty = currentTab.flatMap { session.tabs.isEmpty($0.id) ? $0 : nil }
-        defer { if let leftEmpty { dropEmptyTab(leftEmpty) } }
+        // The tab left stays, an empty one too: it is a tab (state rules, principle 7).
         // One window, one mode: a tab of the other kind ends a split first.
         endSplitOfOtherMode(before: tab)
         let focusBefore = session.tabs.focusedPane
@@ -415,7 +409,8 @@ extension BrowserViewController {
         pullIndicator.endRefreshing()
     }
 
-    /// Removes an empty tab the user left, with no Reopen: it never shows as a card or neighbour.
+    /// Removes an empty tab off screen with no Reopen: a New Tab cancelled, or the empty private tab
+    /// Leave Private replaced. Never a tab still on screen or one that has something in it.
     func dropEmptyTab(_ tab: Tab) {
         // A split's other pane may still show it (focus moved): it is still on screen.
         guard tab !== currentTab, session.tabs.isEmpty(tab.id), !isShownInOtherPane(tab.id) else { return }

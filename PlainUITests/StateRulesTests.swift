@@ -1,7 +1,7 @@
 import XCTest
 
 /// docs/state-rules.md end to end: the tabs slot's faces, the start screen with nothing open,
-/// empty tabs that never pile up, private closes that offer no regular Reopen, and closing the
+/// empty tabs that are tabs like any other, private closes that offer no regular Reopen, and closing the
 /// last private tab back to the regular one. Pages come from the local TestServer.
 @MainActor
 final class StateRulesTests: XCTestCase {
@@ -455,7 +455,7 @@ final class StateRulesTests: XCTestCase {
     }
 
     /// One page tab: swiping its card up closes it and lands in the search field, never an empty
-    /// switcher. With an empty tab alone, the swipe up bumps.
+    /// switcher. With no tab left, the swipe up bumps.
     func testOneTabCardSwipedAwayGoesToSearch() throws {
         let app = try launch()
         go(app, to: "/a")
@@ -470,43 +470,90 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 3) && field.hasKeyboardFocus, "straight to search")
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
 
-        // The start screen alone has nothing to show: the swipe up bumps.
+        // No tab left: nothing to show, the swipe up bumps.
         closeSearch(app)
         XCTAssertFalse(app.buttons["tabs"].exists)
-        swipeUpOpensNothing(app, "the start screen alone")
+        swipeUpOpensNothing(app, "no tab")
     }
 
-    /// New Tab on an empty tab reuses it, and leaving an empty tab drops it: no blank cards.
-    func testEmptyTabsDoNotPileUp() throws {
+    /// An empty tab is a tab (owner, 2026-11-29; it was dropped when left until then): New Tab on it
+    /// adds another, each is a "New Tab" card, leaving one keeps it, and closing one offers no
+    /// Reopen (it has nothing to bring back).
+    func testEmptyTabsAreTabs() throws {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
         tabsMenu(app, pick: "New Tab")
         keepNewTabAndCloseSearch(app)
-        // The tabs menu on an empty tab has no New Tab: it would be this tab again.
+        // The tabs menu on an empty tab has New Tab: another tab, not this one again.
         app.buttons["tabs"].press(forDuration: 1.0)
-        XCTAssertTrue(app.buttons["menu.newPrivateTab"].waitForExistence(timeout: 3))
-        XCTAssertFalse(app.buttons["menu.newTab"].exists)
-        closeMenu(app, app.buttons["menu.newPrivateTab"])
+        XCTAssertTrue(app.buttons["menu.newTab"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["menu.newPrivateTab"].exists)
+        XCTAssertTrue(app.buttons["menu.closeTab"].exists, "an empty tab closes like any tab")
+        closeMenu(app, app.buttons["menu.newTab"])
         Thread.sleep(forTimeInterval: 0.5)
-        // On the empty tab: Tabs (Page A is somewhere to switch to), and the gallery shows one card.
+        // The switcher: Page A and the New Tab card.
         app.buttons["tabs"].tap()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitForExistence(timeout: 3))
-        XCTAssertTrue(waitForTabCount(gallery, 1), "an empty tab is never a card; found \(String(describing: gallery.value))")
-        // The gallery's + reuses the empty tab on screen.
+        XCTAssertTrue(waitForTabCount(gallery, 2), "the empty tab is a card; found \(String(describing: gallery.value))")
+        let cards = gallery.descendants(matching: .any).matching(identifier: "tabCard")
+        XCTAssertTrue(cards.matching(NSPredicate(format: "label == 'New Tab'")).firstMatch.exists, "a New Tab card")
+        // The gallery's + adds a tab beside the empty one.
         app.buttons["galleryNewTab"].tap()
         closeSearch(app)
         app.buttons["tabs"].tap()
         XCTAssertTrue(gallery.waitForExistence(timeout: 3))
-        XCTAssertTrue(waitForTabCount(gallery, 1))
-        // Opening Page A leaves the empty tab, which goes away for good.
-        gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch.tap()
+        XCTAssertTrue(waitForTabCount(gallery, 3))
+        // Opening Page A leaves the empty tabs where they are.
+        cards.matching(NSPredicate(format: "label BEGINSWITH 'Page A'")).firstMatch.tap()
         waitForPage(app, "Page A")
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
         app.buttons["tabs"].tap()
         XCTAssertTrue(gallery.waitForExistence(timeout: 3))
-        XCTAssertTrue(waitForTabCount(gallery, 1), "one page tab left: the empty one was dropped")
+        XCTAssertTrue(waitForTabCount(gallery, 3), "both empty tabs stay")
+        // Closing an empty card: one tab fewer, and no Reopen (nothing to bring back).
+        let empty = cards.matching(NSPredicate(format: "label == 'New Tab'")).firstMatch
+        empty.swipeUp(velocity: .fast)
+        XCTAssertTrue(waitForTabCount(gallery, 2))
+        XCTAssertFalse(app.buttons["reopenTab"].waitForExistence(timeout: 1), "an empty tab has nothing to reopen")
+    }
+
+    /// An empty regular tab comes back after a relaunch like any tab (owner, 2026-11-29); the
+    /// switcher lists it as a New Tab card.
+    func testAnEmptyTabSurvivesRelaunch() throws {
+        continueAfterFailure = false
+        server = try TestServer()
+        try server.start()
+        addTeardownBlock { [server] in server?.stop() }
+        var app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainTestStore", "-PlainResetStore"]
+        app.launch()
+        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 5))
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        tabsMenu(app, pick: "New Tab")
+        keepNewTabAndCloseSearch(app)
+        XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3))
+        XCUIApplication.leaveForAnotherApp()
+        // The session write lands off the main thread.
+        Thread.sleep(forTimeInterval: 2)
+        app.terminate()
+
+        app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainTestStore"]
+        app.launch()
+        XCTAssertTrue(app.waitForFirstScreen())
+        // Back on the tab the user left: the empty one, its start screen.
+        XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 5), "the empty tab came back on screen")
+        let field = app.textFields["searchField"]
+        if field.exists, field.hasKeyboardFocus { closeSearch(app) }
+        app.buttons["tabs"].tap()
+        let gallery = app.scrollViews["tabGallery"]
+        XCTAssertTrue(gallery.waitForExistence(timeout: 3))
+        XCTAssertTrue(waitForTabCount(gallery, 2), "Page A and the empty tab; found \(String(describing: gallery.value))")
+        let cards = gallery.descendants(matching: .any).matching(identifier: "tabCard")
+        XCTAssertTrue(cards.matching(NSPredicate(format: "label == 'New Tab'")).firstMatch.exists)
     }
 
     /// Closing a private tab never offers a regular Reopen, and closing the last private tab goes
@@ -569,8 +616,9 @@ final class StateRulesTests: XCTestCase {
     }
 
     /// With only private tabs open and an empty regular tab, the switcher stays regular: it opens
-    /// on the empty regular list, never the private one (opening it never changes the mode, owner
-    /// 2026-11-29), and the private tabs are one tap away on its Private side.
+    /// on the regular list, never the private one (opening it never changes the mode, owner
+    /// 2026-11-29), where the empty tab is its New Tab card; the private tabs are one tap away on
+    /// its Private side.
     func testPrivateTabsReachableFromTheStartScreen() throws {
         let app = try launch()
         closeSearch(app)
@@ -582,10 +630,12 @@ final class StateRulesTests: XCTestCase {
         app.buttons["tabs"].tap()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitForExistence(timeout: 3))
-        XCTAssertTrue(waitForTabCount(gallery, 0), "opens on the regular list, empty")
+        XCTAssertTrue(waitForTabCount(gallery, 1), "opens on the regular list: the empty tab's card")
         XCTAssertTrue(app.buttons["galleryRegular"].isSelected, "the Tabs side is the one shown")
         XCTAssertFalse(app.buttons["galleryPrivate"].isSelected)
-        XCTAssertEqual(app.buttons["emptyNewTab"].label, "New Tab", "the regular empty state")
+        let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
+        XCTAssertEqual(card.label, "New Tab", "the empty regular tab is a card, not an empty list")
+        XCTAssertFalse(app.buttons["emptyNewTab"].exists)
         XCTAssertEqual(app.buttons["galleryPrivate"].value as? String, "1 tab", "the private page waits")
         // One tap away.
         app.buttons["galleryPrivate"].tap()

@@ -256,12 +256,10 @@ extension BrowserViewController {
     /// The window is in private mode (docs/decisions.md, "Private as a clear mode on wide
     /// screens"): the tab on screen is private, or, on a split's empty pane, the other pane's is.
     /// One window, one mode: the strip, the sidebar, New Tab and the chrome all follow it, and
-    /// each window has its own (it is read from the window's own panes). While the switcher is up
-    /// after dropping an empty private tab, the window is still private until a choice is made, so
-    /// the screen under the cards never turns regular (owner, 2026-11-29).
+    /// each window has its own (it is read from the window's own panes). The switcher never drops
+    /// the tab on screen (an empty one is a card), so the screen under the cards keeps its mode.
     var showsPrivateMode: Bool {
         if let currentTab { return currentTab.isPrivate }
-        if tabsUI.galleryBackToPrivateStart { return true }
         let panes = session.tabs.panes
         let focused = session.tabs.focusedPane
         return panes.indices.contains { index in

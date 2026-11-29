@@ -4701,3 +4701,60 @@ tabs open on private."
 - **Supersedes** state rules §6 "List shown first" as written on 2026-11-28 ("never open on an
   empty list when the other one has tabs"). That rule hid a mode change inside a look at the tabs.
   Closing the last private card still moves to the regular list (an explicit close, unchanged).
+
+## An empty tab is a tab (2026-11-29)
+
+Owner: "if I am in a new tab and click the app switcher the new tab should show as a new tab in
+the tab switcher and the animation should be propers basically seems like a new empty tab right
+now is not considered an actual tab but it should be it's just empty and also we should be able to
+open many new tabs as we want". ("App switcher" is Plain's tab switcher.)
+
+Supersedes docs/state-rules.md principle 7 as it stood ("Empty tabs are never left behind", from
+the state-rules pass of 2026-11-26: an empty tab was dropped when left, reused by New Tab, never a
+card, a neighbour or one of the `others`), the parts of principle 8 that hid New Tab on Start, and
+the switcher's "way back to the private start" (`NewTabRules.galleryExitShowsPrivateStart`, from
+"The switcher opens on the mode on screen" earlier the same day), which only existed because the
+switcher dropped the empty private tab on the way in.
+
+- **The model.** `TabStore` always kept a tab with no address as a tab; the "never counts" rule
+  lived in the shell (`EngineTabs.pageEntries`, the counts, the drop in `show` and in
+  `presentGallery`, the reuse in New Tab and the gallery's "+", the discard of blank saved tabs at
+  load). All of it is gone: every tab is listed and counted. `EngineTabs.isEmpty` stays, as the
+  rules' `start` (the start screen shows; nothing to reload, share or find).
+- **What still sets an empty tab apart, because it has nothing in it.** Its close joins no recently
+  closed batch (`TabStore.closeTabs`, `recordClosed`): no Reopen toast, no undo; a split with an
+  empty half reopens its page alone. The archive pass leaves it open (archived, it would bring
+  nothing back). And the owner's rule of 2026-11-28 stays: a New Tab whose field closes untouched
+  is a cancel of that New Tab (`returnFromUntouchedNewTab`): the tab it came from comes back and
+  the new one goes with no trace. It now goes back to an empty tab too, not only to a page, since
+  New Tab from Start adds a tab. Opening the switcher ends the field another way, so the new tab
+  stays and is a card.
+- **The card and the motion.** The card is the start screen in miniature: the shell draws the start
+  screen as it leaves the screen (`startScreenPicture`, at the thumbnails' density, memory only,
+  `ThumbnailService.store`), and that picture both zooms into the card and is the card's picture,
+  so the card it lands on is what moved: the same `TabGalleryTransition` as a page, no special
+  path. Card to page grows the same picture back into the live start screen. Before a tab has its
+  own picture (restored at launch) the mode's resting start screen as last drawn stands in, else
+  the card's paper and mark (Night when private). The bar swipe shows the same picture for an
+  empty neighbour, never its blank web view. Considered: a live miniature `EmptyTabView` per card
+  (a view tree per card in the gallery's hot path, and it could not show exactly what the tab
+  showed), and a generic paper-and-mark card for every empty tab (the start screen's sentence and
+  buttons would vanish as the zoom lands: a jump).
+- **A lone empty tab has its card.** The lead's default was the Tabs button "with an empty tab plus
+  any other tab"; it changed to "with any tab", so one empty tab alone also shows Tabs and its one
+  card, for one reason: the owner's rule of 2026-11-27 for one page tab ("Not having a tabs button
+  when there's only one tab is weird too") applies to any tab once an empty tab is a tab, and the
+  swipe up keeps one predicate with it (principle 3). Only with no tab at all (first run, all
+  closed) is there no switcher; there the start screen's Search is the new tab, so no "+" either.
+- **Kept: Leave Private on an empty private tab.** It replaces the empty private tab with an empty
+  regular one (the private one goes with no trace): a one-tap way out of private from its start
+  screen that leaves no private tab behind and adds none. New Private Tab, which adds one, is in
+  the tabs menu, the page sheet's New Tab chip (the kind on screen) and the private list's "+".
+- **Kept: loading into the empty tab on screen.** A link from another app, a search from a widget,
+  links dropped on the strip load into an empty tab of the same kind on screen, as typing in it
+  would; that is not New Tab.
+- **Persistence.** Empty regular tabs are saved and restored; an empty last tab comes back on
+  screen. Private tabs are never kept, as before.
+- **Cost.** Drawing the start screen when an empty tab leaves the screen or the switcher opens over
+  it: one `drawHierarchy` of a few views at about 2x on the main thread (docs/perf-log.md, empty-tab
+  lane). Stale until the next draw after a change of appearance, as page thumbnails are.

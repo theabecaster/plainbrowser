@@ -120,6 +120,11 @@ and the two-finger scrub closes the search field or the overview.
 - **Compact height (an iPhone on its side) is one bottom row,** as Safari keeps one row there:
   Back and Forward in a capsule at the leading end (both slots kept; Forward hides in place), the
   pill in a fixed place, Tabs, New Tab and More in a capsule at the trailing end. About 17% of the height at rest, nothing while reading.
+- **A New Tab card:** an empty tab's card is its start screen in miniature (the mark, the sentence, the
+  Search button and shortcuts as the tab showed them), titled "New Tab", Night on a private one, with a
+  neutral magnifier where a page's card has its site icon. In the strip and the sidebar its row is
+  "New Tab" with the same magnifier on the tile (the private mark on a private one), never a blank
+  tile or a globe.
 - **Tab cards carry a ×:** top-trailing in the title row, a 24 pt plate (ink veil; Night on private cards) inside a 44 pt target, a bold 10 pt glyph in secondary text. A tap closes the tab with the same lift-and-fade as the flick, and a soft haptic. The target never takes a lift or a sideways scroll: a drag that starts on it still lifts or scrolls. VoiceOver: "Close <title>", right after its card.
 
 

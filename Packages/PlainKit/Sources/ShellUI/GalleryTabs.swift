@@ -45,7 +45,8 @@ final class GalleryTabs: TabGalleryDataSource {
         engineTabs = tabs
     }
 
-    /// The shown list's cards. An empty tab is never a card (docs/state-rules.md, principle 7).
+    /// The shown list's cards: every tab, an empty one as a New Tab card (docs/state-rules.md,
+    /// principle 7).
     var tabs: [TabGalleryItem] {
         engineTabs.galleryItems(private: isShowingPrivateTabs, profile: shownProfile)
     }
@@ -133,7 +134,7 @@ final class GalleryTabs: TabGalleryDataSource {
 
     /// The store's entries, without making engine tabs or gallery items.
     func cardCount(private isPrivate: Bool) -> Int {
-        engineTabs.entries(private: isPrivate, profile: shownProfile).count { !engineTabs.isEmpty($0.id) }
+        engineTabs.entries(private: isPrivate, profile: shownProfile).count
     }
 
     /// Lists `profile`'s regular tabs (the switcher, or the window's profile when the gallery

@@ -629,7 +629,7 @@ extension BrowserViewController {
     /// slides on a change of mode.
     func updatePageTabCount() {
         let isPrivate = showsPrivateMode
-        let count = session.tabs.pageEntries(private: isPrivate).count
+        let count = session.tabs.entries(private: isPrivate).count
         let modeChanged = isPrivate != duo.pageTabCountIsPrivate
         let listed = duo.listsTabs
         duo.pageTabCountIsPrivate = isPrivate

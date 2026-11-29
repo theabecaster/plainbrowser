@@ -109,41 +109,47 @@ import Testing
         #expect(rules.startShortcuts.isEmpty, "shortcuts are for the start screen only")
     }
 
-    @Test func emptyTabWithOthersShowsTabsAndTheGallery() {
+    /// An empty tab is a tab (owner, 2026-11-29): New Tab adds another from it, it closes like any
+    /// tab, and the card past the last tab is there.
+    @Test func emptyTabWithOthersIsATabLikeAnyOther() {
         let rules = ControlRules(Self.emptyTab(others: 2))
         #expect(rules.tabsSlot == .tabs)
         #expect(rules.swipeUpOpensGallery)
         #expect(rules.menuShowAllTabs)
         #expect(rules.back == .hidden)
         #expect(rules.forward == .hidden)
-        #expect(rules.newTab == .hidden)
-        #expect(!rules.offersNewTabCard, "swiping past an empty tab would make a second empty tab")
+        #expect(rules.newTab == .hidden && rules.moreNewTab, "the phone bar has no +; the sheet's chip is it, on Start too")
+        #expect(rules.offersNewTabCard, "New Tab always adds a tab, past an empty one too")
         #expect(rules.startShortcuts == [.privateTab])
-        #expect(!rules.menuNewTab, "New Tab would reuse the empty tab on screen")
+        #expect(rules.menuNewTab, "a second empty tab, as many as the user wants")
         #expect(rules.menuNewPrivateTab)
-        #expect(!rules.menuCloseTab)
+        #expect(rules.menuCloseTab, "an empty tab closes like any tab")
         #expect(rules.menuPreviousTab == .shown)
         #expect(rules.menuNextTab == .dimmed)
     }
 
-    @Test func emptyTabAloneHasNoSwitcherAndNoNewTab() {
+    /// One empty tab alone is one tab: the switcher shows its New Tab card, as one page tab's card
+    /// (owner, 2026-11-27 and 2026-11-29).
+    @Test func emptyTabAloneHasItsCard() {
         let rules = ControlRules(Self.emptyTab())
-        #expect(rules.tabsSlot == .hidden)
-        #expect(!rules.galleryHasCards)
-        #expect(!rules.swipeUpOpensGallery, "nothing to show: the swipe bumps")
-        #expect(!rules.menuShowAllTabs)
+        #expect(rules.tabsSlot == .tabs)
+        #expect(rules.galleryHasCards)
+        #expect(rules.swipeUpOpensGallery, "its one card")
+        #expect(rules.menuShowAllTabs)
         #expect(rules.barSwipeSwitchesTabs)
-        #expect(!rules.offersNewTabCard)
+        #expect(rules.offersNewTabCard)
         #expect(rules.menuPreviousTab == .hidden)
         #expect(rules.startShortcuts == [.privateTab])
+        #expect(rules.barBesidePill, "Start keeps its own bar shape")
     }
 
-    @Test func emptyPrivateTabOffersARegularNewTab() {
+    @Test func emptyPrivateTabOffersLeavePrivateAndNewPrivateTab() {
         let rules = ControlRules(Self.emptyTab(isPrivate: true))
-        #expect(!rules.moreNewTabOpensPrivate)
+        #expect(!rules.moreNewTabOpensPrivate, "Leave Private: the way out from its start screen")
         #expect(rules.startShortcuts == [.regularTab])
         #expect(rules.menuNewTab)
-        #expect(!rules.menuNewPrivateTab)
+        #expect(rules.menuNewPrivateTab, "another private tab is a new tab like any")
+        #expect(rules.moreNewTab, "the sheet's New Tab chip opens the kind on screen: private")
     }
 
     @Test func onePageNoOthersTapsAndSwipesToTheSwitcher() {
@@ -662,8 +668,10 @@ import Testing
         let rules = GalleryRules(state)
         #expect(!rules.reopenClosedTab)
         #expect(!rules.archivedTabs)
-        #expect(!rules.reopenToastAfterClose, "private tabs never come back")
-        #expect(GalleryRules(Self.gallery(count: 3)).reopenToastAfterClose)
+        #expect(!rules.reopenToastAfterClose(cardHasPage: true), "private tabs never come back")
+        #expect(GalleryRules(Self.gallery(count: 3)).reopenToastAfterClose(cardHasPage: true))
+        // An empty tab's card has nothing to bring back.
+        #expect(!GalleryRules(Self.gallery(count: 3)).reopenToastAfterClose(cardHasPage: false))
     }
 
     /// Close All Private Tabs is where people expect to end private browsing, even with one card;
@@ -727,7 +735,7 @@ import Testing
         #expect(!ControlRules(bars.top).usesPhoneBar)
     }
 
-    @Test func newTabButtonShowsOnEveryPageInTheDuosBarsAndNeverOnStart() {
+    @Test func newTabButtonShowsInEveryStateInTheDuosBarsOnStartToo() {
         // Every page condition, regular or private, first tab or last, side tabs or not.
         for condition: PageCondition in [.loading, .loaded, .failed, .crashed, .awaitingResubmit] {
             for isPrivate in [false, true] {
@@ -746,13 +754,22 @@ import Testing
         var reader = Self.page()
         reader.isReaderOpen = true
         #expect(ControlRules(Self.bars(reader).vertical).newTab == .shown)
-        // Start: already a new tab, with or without others, regular or private, in every bar.
-        for start in [Self.firstRun, Self.emptyTab(), Self.emptyTab(others: 3), Self.emptyTab(isPrivate: true)] {
+        // Start: New Tab adds a tab there too (owner, 2026-11-29), where it shows on a page: the
+        // Duo's bars' "+", the phone's sheet chip. Still one New Tab on screen (principle 8).
+        for start in [Self.emptyTab(), Self.emptyTab(others: 3), Self.emptyTab(isPrivate: true)] {
             let bars = Self.bars(start)
-            for state in [bars.phone, bars.vertical, bars.top] {
-                #expect(ControlRules(state).newTab == .hidden)
+            for state in [bars.vertical, bars.top] {
+                #expect(ControlRules(state).newTab == .shown)
                 #expect(!ControlRules(state).moreNewTab)
             }
+            #expect(ControlRules(bars.phone).newTab == .hidden)
+            #expect(ControlRules(bars.phone).moreNewTab)
+        }
+        // No tab at all: the start screen's Search and the pill are the new tab.
+        let none = Self.bars(Self.firstRun)
+        for state in [none.phone, none.vertical, none.top] {
+            #expect(ControlRules(state).newTab == .hidden)
+            #expect(!ControlRules(state).moreNewTab)
         }
     }
 
@@ -788,8 +805,10 @@ import Testing
                 #expect(ControlRules(state).offersNewTabCard == !hasNext)
             }
         }
-        let empty = ControlRules(Self.emptyTab(others: 2))
-        #expect(empty.newTab == .hidden && !empty.moreNewTab && !empty.offersNewTabCard, "neither makes a second empty tab")
+        // On an empty tab both add another (owner, 2026-11-29: as many new tabs as wanted).
+        let empty = Self.bars(Self.emptyTab(others: 2))
+        #expect(ControlRules(empty.vertical).newTab == .shown && ControlRules(empty.phone).moreNewTab)
+        #expect(ControlRules(empty.phone).offersNewTabCard, "the empty tab is last: the card is past it")
     }
 
     // MARK: Forward in the phone bar (docs/research/phone-bar.md)
@@ -938,12 +957,5 @@ import Testing
         // And the reverse.
         #expect(!NewTabRules.keepsWayBack(newIsPrivate: false, backIsPrivate: true))
         #expect(!FixedChoices.newTabWayBackCrossesModes)
-    }
-
-    @Test func theSwitcherGoesBackToThePrivateStartItDropped() {
-        #expect(NewTabRules.galleryExitShowsPrivateStart(droppedEmptyPrivateTab: true, tabOnScreen: false))
-        // A card was picked (a tab is on screen), or the dropped tab was regular, or none was.
-        #expect(!NewTabRules.galleryExitShowsPrivateStart(droppedEmptyPrivateTab: true, tabOnScreen: true))
-        #expect(!NewTabRules.galleryExitShowsPrivateStart(droppedEmptyPrivateTab: false, tabOnScreen: false))
     }
 }

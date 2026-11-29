@@ -187,8 +187,7 @@ public final class AppTabs {
         let loaded = TabStore(session: session, persistence: database.tabSession)
         store = loaded
         wireStore()
-        // Empty tabs are never left behind: a blank saved tab (an older build kept them) goes.
-        for entry in saved.tabs where entry.url == nil { loaded.discard(entry.id) }
+        // Empty tabs come back like any tab (state rules, principle 7).
         // Private tabs opened before the session loaded stay (the store never saves them).
         for window in current.windows {
             let target = remapped[window.id] ?? window.id

@@ -122,7 +122,7 @@ extension BrowserViewController {
         if currentTab == nil {
             // Pinned tabs stay: the first of them takes the page, then the regular tabs after
             // the private ones, else the search field.
-            if let pinned = session.tabs.pageEntries(private: isPrivate).first {
+            if let pinned = session.tabs.entries(private: isPrivate).first {
                 show(session.tabs.tab(pinned.id))
             } else if isPrivate, let regular = session.tabs.mostRecent(private: false) {
                 show(session.tabs.tab(regular))

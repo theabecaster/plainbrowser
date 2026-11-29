@@ -4,6 +4,23 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **A new tab should be a real tab: in the switcher as a New Tab card, with the proper motion, and
+  as many new tabs as I want:** built, to check on the device. Owner (2026-11-29): "if I am in a
+  new tab and click the app switcher the new tab should show as a new tab in the tab switcher and
+  the animation should be propers basically seems like a new empty tab right now is not
+  considered an actual tab but it should be it's just empty and also we should be able to open
+  many new tabs as we want". An empty New Tab is now a tab like any other: it is a calm "New Tab"
+  card in the switcher (its start screen in miniature, Night when private), and the start screen
+  shrinks into that card and grows back out of it with the same motion as a page. New Tab always
+  adds a tab, also from a New Tab (the "+" on the Duo, the page sheet's New Tab chip on a phone,
+  the tabs menu, ⌘T, the card past the last tab). Empty tabs count for the Tabs button, show in
+  the strip and the sidebar as "New Tab", are swiped to like any tab, close like any tab (with no
+  Reopen: there is nothing to bring back) and come back after a relaunch. A New Tab opened by
+  mistake still costs nothing: closing its field with nothing typed goes back to where you were
+  and that new tab goes. Opening the switcher keeps it. In private, the empty private tab is a
+  card of the private list (instead of the empty list the private stay fix showed); Leave Private
+  on its start screen stays. (docs/decisions.md, "An empty tab is a tab"; empty-tab lane.)
+
 - **An empty private tab's tab switcher jumps to the regular tabs; it should stay private however
   many private tabs are open:** fixed, to check on the device. Opening the switcher never changes
   the mode now: from an empty private tab it opens on the private list, empty, with "Private tabs

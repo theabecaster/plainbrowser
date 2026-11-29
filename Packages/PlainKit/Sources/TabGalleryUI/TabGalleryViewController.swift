@@ -813,8 +813,9 @@ public final class TabGalleryViewController: UIViewController {
             motion.forget(id)
             depart(card, animated: true)
         }
-        // Read before the close: private tabs never come back, so they get no Reopen offer.
-        let offersReopen = GalleryRules(galleryState).reopenToastAfterClose
+        // Read before the close: private tabs never come back, and an empty tab has nothing to
+        // bring back, so neither gets a Reopen offer.
+        let offersReopen = GalleryRules(galleryState).reopenToastAfterClose(cardHasPage: items[id]?.url != nil)
         dataSource.closeTab(id)
         if dataSource.tabs.isEmpty {
             reloadTabs(animated: false)
@@ -857,7 +858,9 @@ public final class TabGalleryViewController: UIViewController {
     private func confirmCloseAll(from source: UIView) {
         // Only the tabs it closes: pinned ones stay.
         let count = galleryState.closableCount
-        let offersReopen = GalleryRules(galleryState).reopenToastAfterClose
+        // Empty tabs alone have nothing to bring back.
+        let closesPage = items.values.contains { $0.url != nil && !$0.isPinned }
+        let offersReopen = GalleryRules(galleryState).reopenToastAfterClose(cardHasPage: closesPage)
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
         let title = galleryState.isPrivateList
             ? (count == 1 ? "Close Private Tab" : "Close All \(count) Private Tabs")

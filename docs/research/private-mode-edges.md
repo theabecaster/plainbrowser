@@ -49,8 +49,11 @@ it opened a regular tab and ended the private split (state rules: that pane is p
    Private Tabs, closing the last private tab (where it lands depends on the caller: rows D8, D9),
    a link or a search from another app or the system (a regular tab, on screen, with the regular
    chrome), or a relaunch (private tabs are never kept, state rules §7).
-4. **Leaving the switcher without a choice goes back to the mode it was opened from.** When the
-   switcher dropped an empty private tab on the way in, every exit that is not a card, New Tab or a
+4. **Leaving the switcher without a choice goes back to the mode it was opened from.** Since
+   2026-11-29 the switcher never drops a tab (an empty tab is a tab: state rules, principle 7), so
+   the empty private tab is a card of the private list and every exit that picks nothing returns
+   to it, in private; the "way back" below is gone (`NewTabRules.galleryExitShowsPrivateStart`
+   was removed). Before: when the switcher dropped an empty private tab on the way in, every exit that is not a card, New Tab or a
    close (the empty space, Escape, Show All Tabs again; Done does not show then: no card is
    selected) brings back a private start screen (a new empty private tab, keyboard down), whichever
    list the switcher shows at that moment. A look at the other side is not a choice. The way back

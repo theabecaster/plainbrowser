@@ -11,7 +11,11 @@ Plan and reasons: `docs/research/site-chat.md`.
 - Errors: an HTTP status and `{"error":{"code":"<code>"}}`. The app shows its own words for each
   code, never server text. Codes: `not_found`, `ineligible`, `blocked_site`, `removed`,
   `unauthorized`, `rate_limited` (with a `Retry-After` header, seconds), `too_long`, `held`,
-  `bad_request`.
+  `bad_request`, `internal`.
+- Statuses: 400 `bad_request` and `ineligible`, 401 `unauthorized`, 403 `blocked_site`, 404
+  `not_found`, 405 `bad_request` (wrong method), 410 `removed`, 413 `too_long`, 426 `bad_request`
+  (a live request without `Upgrade`), 429 `rate_limited`, 202 `held` (posted, waiting for review),
+  500 `internal` (the app may retry once). Errors are never cached (`Cache-Control: no-store`).
 - Read requests carry no credentials and no cookies. The server keeps no IP log for them.
 
 ## Keys (built by the app, checked by the server)
@@ -20,7 +24,9 @@ Plan and reasons: `docs/research/site-chat.md`.
   `github.com/owner/repo`. Server check: `^[a-z0-9.-]{1,253}(/[A-Za-z0-9._~@-]{1,100}){0,2}$`,
   no leading or trailing dot. In a URL path the site is percent-encoded as one segment.
 - `pathKey`: the page key, a path with an optional kept query, e.g. `/2026/11/29/story`,
-  `/watch?v=abc`. The site thread's `pathKey` is the empty string. At most 2048 bytes.
+  `/watch?v=abc`. A page on a subdomain of the site keeps its host: `//docs.example.com/intro`.
+  The site thread's `pathKey` is the empty string. At most 2048 bytes. The server stores it as
+  given and never parses it.
 - `urlHash`: lowercase hex of `SHA-256(utf8(site + "\n" + pathKey))`.
   Vector: site `example.com`, pathKey `/a` → SHA-256 of the 14 bytes `example.com\n/a`.
 - Thread `id`: 10 characters of `[0-9A-Za-z]`, random, made by the server.
@@ -36,7 +42,10 @@ Message       { seq: int, author: Author?, body: string?, createdAt: int, replyT
                 deleted: bool, hidden: bool }
 ```
 
-- `author` is null for a deleted account. `body` is null when `deleted` is true.
+- `author` is null for a deleted account and for a deleted message. `body` is null when `deleted`
+  is true.
+- A `body` is 1 to 500 Unicode scalar values after trimming (Swift: `unicodeScalars.count`;
+  JavaScript: `[...body].length`), so both sides count alike.
 - `hidden` means reports put it behind a tap; `body` is still sent.
 - `seq` starts at 1 and rises by one per thread. `replyTo` names a top-level message's `seq`.
 - `displayUrl` is null for a page whose address must not be published.
@@ -51,8 +60,9 @@ What a tap on Chat sends. It names the site only.
 200 { site, state: "open"|"blocked",
       siteThread: ThreadSummary?,
       threads: [ThreadSummary],          // listed page threads, newest activity first, at most 50
-      pageHashes: [ { h: urlHash, id } ] // every live page thread on the site, listed or not
-    }
+      pageHashes: [ { h: urlHash, id } ] // every page thread on the site that is not removed
+    }                                    // (live or locked), listed or not; the 2000 with the
+                                         // newest activity
 ```
 
 - `Cache-Control: public, max-age=60`. A site with nothing answers 200 with nulls and empty lists.
@@ -72,8 +82,11 @@ What a tap on Chat sends. It names the site only.
 
 ### `GET /v1/t/{id}/live?after=<seq>` (WebSocket)
 
-Opened only while the thread is on screen. The server first sends every message after `after`,
-then live frames. Frames are JSON text:
+Opened only while the thread is on screen. `after` is required: the last `seq` the app has from
+`GET /v1/t/{id}`. The server sends the messages after `after`, in order, then live frames, with
+none missed and none twice. It replays at most 100 messages: when more are missing it sends one
+`resync` frame instead and then live frames, and the app loads the thread again with
+`GET /v1/t/{id}`. Frames are JSON text:
 
 ```
 { "type": "message", "message": Message }
@@ -81,7 +94,13 @@ then live frames. Frames are JSON text:
 { "type": "hidden",  "seq": int, "hidden": bool }
 { "type": "here",    "count": int }           // on connect and when the count changes
 { "type": "state",   "state": "live"|"locked"|"removed" }
+{ "type": "resync" }                          // too far behind: load the thread again
 ```
+
+- A thread takes at most 1,000 live connections and a site 10,000; past that the upgrade answers
+  429 `rate_limited` with `Retry-After`, and the app shows the thread without live updates.
+- After a `removed` state frame, or when the site is blocked, the server closes the socket.
+- A JSON or binary frame from the app closes the socket (policy violation, 1008).
 
 - The app sends no JSON frames in v1, only protocol pings (every 30 s).
 - On a drop the app reconnects with the last `seq` it has: 1 s, 2 s, 5 s, 15 s, then every 30 s,

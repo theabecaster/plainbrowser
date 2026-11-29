@@ -772,6 +772,8 @@ public final class WebViewPool {
     private func captureThumbnail(of slot: Slot, for tab: Tab) {
         if slot.webView.isBlockedByScreenTime {
             thumbnails.remove(tab.id)
+            // The gallery keeps its own copy of the card's image until the revision moves.
+            tab.thumbnailRevision += 1
         } else {
             thumbnails.capture(slot.webView, for: tab)
         }

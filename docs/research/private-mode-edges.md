@@ -124,7 +124,7 @@ Codex review of revision 2, folded in:
 | "Second tab" means a second page tab; split exceptions | Yes | R3: an empty private start never counts. R10: a split ends only when the other pane holds a tab of the other mode (an empty pane stays, private). |
 | Close All Private Tabs on an empty private start or empty pane | Yes, by routing | There the switcher's Private side → More is the way (the tabs menu's Close All needs a private page on screen); kept so a menu never offers to close what is not on screen. |
 | Open in Private Tab placement, scope, preview | Yes | In the opening group, right after Open in New Tab; web (http/https) links only, linked images too; never in a private tab. The live preview still loads in the source tab's mode before an item is picked: only the tab it opens is private. |
-| Supersede the earlier rules; keep New Private Tab's label | Yes | state-rules (strip row, sidebar rows) and decisions ("Private as a clear mode on wide screens") get a dated note; the sidebar's New Tab row still reads New Private Tab while private; rule 8's "the switcher opens on the private list" holds when the private list has pages (§6, List shown first). |
+| Supersede the earlier rules; keep New Private Tab's label | Yes | state-rules (strip row, sidebar rows) and decisions ("Private as a clear mode on wide screens") get a dated note; the sidebar's New Tab row still reads New Private Tab while private; rule 8's "the switcher opens on the private list" holds when the private list has pages (§6, List shown first); since 2026-11-29 it holds always: the switcher opens on the mode on screen, an empty private list included. |
 
 Rows changed by this revision: A10, A11 (the strip's Private side: gone; the entry is now the
 switcher's Private side or the "+" long press), A14, A15 (the sidebar's Private row and its long
@@ -201,7 +201,7 @@ shared with a tested row.
 | D2 | O ↔ I | New Private Tab, fold or unfold with the sheet up | private start | same | capture (fold job) |
 | D3 | I | New Private Tab, rotate with the sheet up | private start | same | capture |
 | D4 | all | Relaunch after private browsing (sheet up or not) | regular (private tabs are never kept) | same: a relaunch is never private, state rules §7 | `testRelaunchIsNeverPrivate` (existing) |
-| D5 | P, O | Private start, regular pages open, no private pages → Tabs (the regular list shows; Done hides: no card selected) → the empty space, Escape, or the Private side then Escape | regular start screen | **private start screen** (rule 4) | `PrivateModeTests.testSwitcherFromPrivateStartComesBackPrivate` |
+| D5 | P, O | Private start, regular pages open, no private pages → Tabs (the regular list shows; Done hides: no card selected; since 2026-11-29 the empty private list shows, on Night: state rules §6, List shown first) → the empty space, Escape, or the Tabs side then Escape | regular start screen | **private start screen** (rule 4) | `PrivateModeTests.testSwitcherFromPrivateStartComesBackPrivate`, `testEveryWayIntoTheSwitcherStaysPrivate` |
 | D5b | P, O | Private start, private pages open → Tabs (the private list) → the empty space | regular start screen | private start screen | code (same way back) |
 | D6 | P, O | Same as D5, then a regular card | that regular page | same (explicit) | `testSwitcherFromPrivateStartComesBackPrivate` |
 | D7 | P, O | Same as D5, then the switcher's "+" | a new tab of the shown list's kind, field up | same (explicit) | code |

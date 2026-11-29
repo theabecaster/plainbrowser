@@ -599,13 +599,15 @@ public struct GalleryRules: Sendable, Equatable {
     /// Private tabs never come back, so their close offers nothing.
     public var reopenToastAfterClose: Bool { !state.isPrivateList }
 
-    /// The list the gallery opens on, or nil when it must not open (no tab to switch to). The
-    /// on-screen tab's list wins while it has cards; never an empty list when the other has some.
+    /// The list the gallery opens on (true: private), or nil when it must not open (no tab to
+    /// switch to). Opening the switcher never changes the mode: with a tab on screen, its list,
+    /// even when that list is empty once an empty tab is dropped (owner, 2026-11-29: "it should
+    /// stay in private if I'm in private regardless of the amount of actual tabs open on
+    /// private"). With no tab on screen, the regular list while it has tabs, else the private one.
     public static func listToOpen(screenTabIsPrivate: Bool?, regularCount: Int, privateCount: Int) -> Bool? {
         guard regularCount + privateCount > 0 else { return nil }
-        let preferred = screenTabIsPrivate ?? false
-        let preferredCount = preferred ? privateCount : regularCount
-        return preferredCount > 0 ? preferred : !preferred
+        if let screenTabIsPrivate { return screenTabIsPrivate }
+        return regularCount == 0
     }
 
     /// The last card of the shown list just closed. Never an empty gallery (Arc).

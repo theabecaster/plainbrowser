@@ -688,12 +688,13 @@ import Testing
         #expect(!ControlRules(state).menuCloseAllPrivateTabs)
     }
 
-    @Test func galleryOpensOnAListWithCards() {
+    @Test func galleryOpensOnTheListOfTheModeOnScreen() {
         #expect(GalleryRules.listToOpen(screenTabIsPrivate: false, regularCount: 2, privateCount: 1) == false)
         #expect(GalleryRules.listToOpen(screenTabIsPrivate: true, regularCount: 2, privateCount: 1) == true)
-        // An empty regular tab with private pages open opens the private list, and the reverse.
-        #expect(GalleryRules.listToOpen(screenTabIsPrivate: false, regularCount: 0, privateCount: 1) == true)
-        #expect(GalleryRules.listToOpen(screenTabIsPrivate: true, regularCount: 2, privateCount: 0) == false)
+        // Opening the switcher never changes the mode (owner, 2026-11-29): an empty private tab
+        // with regular pages open opens the empty private list, and the reverse.
+        #expect(GalleryRules.listToOpen(screenTabIsPrivate: true, regularCount: 2, privateCount: 0) == true)
+        #expect(GalleryRules.listToOpen(screenTabIsPrivate: false, regularCount: 0, privateCount: 1) == false)
         // No tab on screen: regular first.
         #expect(GalleryRules.listToOpen(screenTabIsPrivate: nil, regularCount: 0, privateCount: 2) == true)
         #expect(GalleryRules.listToOpen(screenTabIsPrivate: nil, regularCount: 1, privateCount: 2) == false)

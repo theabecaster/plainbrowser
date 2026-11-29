@@ -4,6 +4,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **An empty private tab's tab switcher jumps to the regular tabs; it should stay private however
+  many private tabs are open:** fixed, to check on the device. Opening the switcher never changes
+  the mode now: from an empty private tab it opens on the private list, empty, with "Private tabs
+  show up here, and Plain keeps no history of them." and New Private Tab, on Night the whole way
+  (no flash of the regular look). The regular tabs are one tap away on the Tabs side. The same the
+  other way: an empty regular tab with only private pages open opens the regular list. Every way
+  in behaves the same: the tabs button, the swipe up, Show All Tabs, ⌘⇧\, on every screen.
+  (docs/decisions.md, "The switcher opens on the mode on screen"; private stay lane.)
+
 - **Split view: dim the other pane instead of the blue border:** built, to check on the device.
   In a split (the Duo's inner screen, iPad) the focused pane no longer has a blue border. The pane
   you are not in dims slightly, as an unfocused split does in Ghostty: "just dim a little bit, too

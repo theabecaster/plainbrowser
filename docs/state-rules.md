@@ -20,7 +20,8 @@ the state of the app."
 1. **A control shows only when it can do something useful now.** A button that would do nothing,
    or only repeat a button next to it, is not on screen.
 2. **No dead ends, no empty screens.** Every action lands somewhere useful. The only empty screens
-   are ones the user asked for (an empty private list, a search with no results), and each is one
+   are ones the user asked for (an empty private or regular list, including the switcher opened
+   from an empty tab of that mode; a search with no results), and each is one
    sentence and one main button (docs/ui-reference.md).
 3. **One predicate per action.** A button, its gesture and its menu item share one condition, so
    they never disagree. The swipe up and Show All Tabs both open the switcher whenever it has a
@@ -405,7 +406,7 @@ and the icon picked on the intro's icon step from then on.
 
 | Control | Rule | Why |
 |---|---|---|
-| List shown first | Decided after an empty tab on screen is dropped: the list of the tab on screen if it still has tabs, else the other list. With neither, the list of the profile used last. | Never open on an empty list when the other one has tabs (an empty regular tab with private pages open opens the private list, and the reverse). |
+| List shown first | The list of the mode on screen: private stays private, regular stays regular, even when that list is empty once an empty tab on screen is dropped, and even when the other list has tabs (an empty private tab with regular pages open opens the empty private list, and the reverse). A split's empty pane has the other pane's mode. With no tab on screen: the regular list while it has tabs, else the private one; with no tabs at all, the list of the profile used last. The screen under the cards keeps the mode (Night for private) until a choice is made. | Opening the switcher never changes the mode (owner, 2026-11-29: "it should stay in private if I'm in private regardless of the amount of actual tabs open on private"). The empty list is one the user is in, so it is an intentional empty state (principle 2); the other list is one tap away on the Private \| Tabs switch. Replaces "never open on an empty list when the other one has tabs" (docs/decisions.md, "The switcher opens on the mode on screen"). |
 | Profile switcher (a capsule over the cards: the shown profile's name and a chevron) | Two or more profiles, a regular list. Its room stays reserved over the private list, so the cards never move. | Profiles, no tab groups (docs/decisions.md). With Personal alone there is nothing to switch to. |
 | Switcher menu | The profiles, the shown one checked; New Profile (until six); Rename Profile; Delete Profile (never for Personal) | Options on the object. Picking a profile lists its tabs; the window's profile changes only when one of them (or New Tab there) opens. |
 | More → New Profile | Personal is the only profile, regular list | From the second profile on it is in the switcher's menu. |
@@ -424,7 +425,7 @@ and the icon picked on the intro's icon step from then on.
 | More → Archived Tabs | `archived`, regular list | |
 | More → Close All Tabs | The regular list has 2 or more tabs not pinned; the confirmation counts only those. In the private list it reads "Close All Private Tabs" and shows with any card | With one regular card, its swipe or menu closes it. Only the shown profile's tabs. Private: where people expect to end private browsing; nothing comes back. |
 | Empty private list | "Private tabs show up here, and Plain keeps no history of them." + New Private Tab | The user chose this list; it is an intentional empty state. |
-| Empty regular list (toggled to it with only private tabs open) | "Your open tabs show up here." + New Tab | Same. |
+| Empty regular list (toggled to it with only private tabs open, or opened from an empty regular tab with only private pages) | "Your open tabs show up here." + New Tab | Same. |
 | Card menu | Open in Other Pane (Duo split possible), Copy Link and Share (card has an address), Close Tab | Context menu: hide what does not apply. |
 
 ### Toasts

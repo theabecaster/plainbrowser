@@ -4667,3 +4667,31 @@ docs/research/split-tab-entry.md.
   Not chosen: putting the pages back on a timer after a resize (the first version: five passes
   over two seconds with the strip held meanwhile; it raced pages that reload for a new width,
   and a timer is no rule).
+
+
+## The switcher opens on the mode on screen (2026-11-29)
+
+Owner: "if I'm in an empty private tab and click the tab switcher it auto exits private and goes to
+the regular tabs. it should stay in private if I'm in private regardless of the amount of actual
+tabs open on private."
+
+- **Chosen:** opening the switcher never changes the mode. It opens on the list of the mode on
+  screen (`GalleryRules.listToOpen`): private stays private, regular stays regular, even when that
+  list is empty once the empty tab is dropped and the other list has tabs. The same both ways: an
+  empty regular tab with only private pages open opens the empty regular list. A split's empty
+  pane has the other pane's mode. With no tab on screen the old fallback stays (the regular list
+  while it has tabs, else the private one). Every way in (the tabs button, the swipe up, Show All
+  Tabs from the tabs menu or the sidebar, ⌘⇧\) goes through `presentGallery`, so one rule covers
+  them all.
+- **The empty list is the existing empty state:** the mark, "Private tabs show up here, and Plain
+  keeps no history of them." and New Private Tab; the Private | Tabs switch under it shows the
+  regular count, one tap to leave. Nothing new was drawn.
+- **The screen under the cards stays private:** dropping the empty private tab used to turn the
+  chrome, the start screen and the status bar regular under the fading switcher. While the
+  switcher's way back to the private start (rule 4 of docs/research/private-mode-edges.md) is
+  live, `showsPrivateMode` stays true with no tab on screen, so the window keeps Night until a
+  choice is made; when the switcher leaves with nothing on screen the chrome follows the mode it
+  lands in.
+- **Supersedes** state rules §6 "List shown first" as written on 2026-11-28 ("never open on an
+  empty list when the other one has tabs"). That rule hid a mode change inside a look at the tabs.
+  Closing the last private card still moves to the regular list (an explicit close, unchanged).

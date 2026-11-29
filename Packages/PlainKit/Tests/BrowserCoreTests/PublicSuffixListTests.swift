@@ -66,6 +66,17 @@ import Testing
         #expect(list.publicSuffix(of: "www.ck") == "ck")
     }
 
+    /// Only the implicit `*` matched: the top-level domain is not in the list.
+    @Test func unlistedSuffixesAreFlagged() throws {
+        let list = PublicSuffixList.shared
+        #expect(try #require(list.match("payroll.corp")).isListed == false)
+        #expect(try #require(list.match("a.b.notatld")).isListed == false)
+        #expect(try #require(list.match("example.com")).isListed)
+        #expect(try #require(list.match("a.b.test.ck")).isListed)
+        #expect(try #require(list.match("www.ck")).isListed)
+        #expect(try #require(list.match("alice.github.io")).isListed)
+    }
+
     @Test(arguments: ["", ".", ".com", ".example.com", "example..com", "example.com.", "..", "a."])
     func nastyHostsHaveNoDomain(host: String) {
         #expect(PublicSuffixList.shared.registrableDomain(of: host) == nil)

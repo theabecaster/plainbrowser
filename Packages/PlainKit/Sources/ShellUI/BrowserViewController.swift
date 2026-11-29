@@ -654,8 +654,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// How far the pages run past the safe area on each side. A phone on its side (compact
     /// height, the single bottom row) has the camera's safe area on both sides, and the page
     /// stopped at it: paper bars beside the page. There the web view runs to the screen's edges, as
-    /// Safari's does: WebKit keeps the page's content inside the safe area and draws the page's
-    /// own background beside it. Not beside the system's vertical bar (the Duo's outer screen),
+    /// Safari's does, with the safe area's sides as obscured insets (`applyEdgeToEdgePageInsets`):
+    /// WebKit keeps the page's content inside them and draws the page's own background beside it. Not beside the system's vertical bar (the Duo's outer screen),
     /// whose column is glass with no page behind it, nor under a top bar (regular windows have no
     /// side safe area to cross).
     func pageSideBleed(chromeOnTop: Bool) -> (leading: CGFloat, trailing: CGFloat) {
@@ -663,6 +663,18 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         let safe = view.safeAreaInsets
         let isRTL = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
         return isRTL ? (safe.right, safe.left) : (safe.left, safe.right)
+    }
+
+    /// A split's gutter starts where the top bar's glass ends now (`PaneSlot.setGutterTop`): the
+    /// band's own bottom edge as drawn, which moves with the bar's collapse and the strip's tuck.
+    /// Read from the band's glass after each change of it; two small frames move when it differs.
+    func updateSplitGutterTop() {
+        var bottom: CGFloat = 0
+        if duo.topGeometry != nil, duo.layout?.splitShown == true {
+            let band = duo.top.band
+            bottom = max(0, band.convert(band.glass.frame, to: panes.view).maxY)
+        }
+        for slot in panes.slots { slot.setGutterTop(bottom) }
     }
 
     /// Off where the top bar holds the buttons (`+TopBar`): the Duo's inner screen, as Safari.
@@ -1120,11 +1132,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         guard view.bounds.height > 0, !duo.isResizing else { return }
         if let top = duo.topGeometry {
             applyTopBarInsets(top)
-            // A split's gutter starts at the bar's bottom edge (`PaneSlot.setGutterTop`).
-            for slot in panes.slots { slot.setGutterTop(top.expandedBandBottom) }
+            updateSplitGutterTop()
             return
         }
-        for slot in panes.slots { slot.setGutterTop(0) }
+        updateSplitGutterTop()
         // Back from a top bar (a fold to the outer screen): the page's top rests at the top again.
         setPageTopStart(0, for: pageScrollView)
         // The reader's bottom inset was the top bar's own (`pageBottomInset`); the safe area is
@@ -1136,7 +1147,34 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         let hidden = geometry.hiddenInset(pageBottom: pageBottom)
         let expanded = geometry.expandedInset(pageBottom: pageBottom)
         let obscured = geometry.obscuredInset(pageBottom: pageBottom, rest: pageInset.rest)
-        applyPageInsets(obscuredBottom: obscured, minimumBottom: hidden, expandedBottom: expanded)
+        if duo.pageBleed.leading > 0 || duo.pageBleed.trailing > 0 {
+            applyEdgeToEdgePageInsets(obscuredBottom: obscured, minimumBottom: hidden, expandedBottom: expanded)
+        } else {
+            applyPageInsets(obscuredBottom: obscured, minimumBottom: hidden, expandedBottom: expanded)
+        }
+    }
+
+    /// The page's insets where it runs past the side safe area (a phone on its side,
+    /// `pageSideBleed`): the same as `applyPageInsets`, with the safe area's sides as obscured
+    /// insets. WebKit then lays the page out between them and draws the page's own background
+    /// beside it, as Safari does (measured on an iPhone 17 on its side: 750 pt of layout in an
+    /// 874 pt web view, the content 62 pt in). Counting the sides in the scroll view's own safe
+    /// area adjustment instead does nothing here: WebKit takes the obscured insets Plain sets.
+    /// One call per change, never `applyPageInsets` first: two different values in a row would
+    /// lay the page out twice.
+    private func applyEdgeToEdgePageInsets(obscuredBottom: CGFloat, minimumBottom: CGFloat, expandedBottom: CGFloat) {
+        let top = pageStatusInset
+        let safe = view.safeAreaInsets
+        let obscured = UIEdgeInsets(top: top, left: safe.left, bottom: obscuredBottom, right: safe.right)
+        let minimum = UIEdgeInsets(top: top, left: safe.left, bottom: minimumBottom, right: safe.right)
+        let maximum = UIEdgeInsets(top: top, left: safe.left, bottom: expandedBottom, right: safe.right)
+        if let tab = currentTab {
+            session.pool.setInsets(for: tab, obscured: obscured, minimumViewport: minimum, maximumViewport: maximum)
+            session.pool.scrollView(for: tab)?.followObscuredBottom(obscuredBottom)
+            session.pool.scrollView(for: tab)?.showStatusEdgeEffect(top > 0)
+        }
+        engineUI.reader.setInsets(obscured: obscured, minimumViewport: minimum, maximumViewport: maximum)
+        engineUI.reader.webView?.scrollView.showStatusEdgeEffect(top > 0)
     }
 
     /// Moves the page's inset to the bar's resting state, unless the page is bouncing past an
@@ -1204,6 +1242,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         guard !sheetUI.isLaidOutOpen else { return applyFocusProgress(sheetUI.driver.value) }
         if let top = duo.topGeometry {
             applyTopBarCollapse(progress, geometry: top)
+            updateSplitGutterTop()
             return
         }
         let pillMove = geometry.pillTransform(progress: progress)
@@ -1422,6 +1461,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             lastPageOffsetY.setObject(NSNumber(value: Double(scrollView.contentOffset.y)), forKey: scrollView)
             if scrollView.keepPageTopUnderBar(webKitTop: top.obscuredInset, previousY: previousY.map { CGFloat($0) }) { return }
             topBarPageDidScroll(top)
+            updateSplitGutterTop()
         }
         guard scrollView === pageScrollView, !isEditingAddress else { return }
         let (top, bottom) = scrollRange(scrollView)

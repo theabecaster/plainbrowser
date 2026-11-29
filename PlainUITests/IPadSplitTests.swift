@@ -22,7 +22,7 @@ final class IPadSplitTests: XCTestCase {
         XCUIDevice.shared.orientation = orientation
         addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication.isolated()
-        app.launchArguments += ["-PlainInMemoryStore"]
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainPaneProbe"]
         app.launch()
         XCTAssertTrue(app.waitForFirstScreen())
         return app
@@ -163,7 +163,14 @@ final class IPadSplitTests: XCTestCase {
         XCTAssertEqual(strip.count, 2, "the drop moved no tab in the strip")
         // Dropped on the first pane, A takes it: the two pages trade places.
         drop("Plain Test A", atX: 0.25)
-        wait("A and B traded panes", timeout: 10) { a.exists && b.exists && a.frame.maxX <= b.frame.minX }
+        let probe = app.descendants(matching: .any)["duo.paneProbe"]
+        let traded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            a.exists && b.exists && a.frame.maxX <= b.frame.minX
+        }, object: nil)
+        if XCTWaiter().wait(for: [traded], timeout: 10) != .completed {
+            attachEveryScreen("split-drop-not-traded")
+            XCTFail("A and B did not trade panes: A \(a.frame) B \(b.frame) probe \((probe.value as? String) ?? "none")")
+        }
         // A touch on the page still reaches it after the drag: the target takes no touches.
         b.tap()
         let pill = app.buttons["addressPill"]

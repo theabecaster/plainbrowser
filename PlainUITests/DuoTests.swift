@@ -214,7 +214,11 @@ final class DuoTests: XCTestCase {
         XCTAssertEqual(Int(pane["x"] ?? ""), 0, "the page starts at the screen's leading edge")
         XCTAssertEqual(CGFloat(Int(pane["width"] ?? "") ?? 0), window.width, accuracy: 1, "the page runs to the trailing edge")
         let heading = app.webViews.staticTexts["Page A"].frame
-        XCTAssertGreaterThan(heading.minX, 20, "the page's content keeps inside the safe area")
+        XCTAssertGreaterThan(heading.minX, 40, "the page's content keeps inside the safe area")
+        XCTAssertGreaterThan(Int(pane["left"] ?? "") ?? 0, 0, "the safe area's leading side is an obscured inset")
+        XCTAssertEqual(pane["left"], pane["right"], "both sides (the camera's safe area is mirrored)")
+        XCTAssertEqual(CGFloat(Int(pane["contentWidth"] ?? "") ?? 0), window.width - 2 * CGFloat(Int(pane["left"] ?? "") ?? 0), accuracy: 2,
+                       "the page is laid out between the sides, not across them")
         attachEveryScreen("phone-landscape-page")
     }
 

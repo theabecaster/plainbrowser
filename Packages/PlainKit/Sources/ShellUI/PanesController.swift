@@ -321,11 +321,23 @@ final class PaneDropTarget: UIView, UIDropInteractionDelegate {
 
     /// The drag the target is armed for (`TabDrag`'s token for it).
     private var armedDrag: UUID?
+    #if DEBUG
+    /// What happened to the last drags, for the pane probe (`-PlainPaneProbe`): a UI test that
+    /// fails on a drop says where the drop stopped.
+    private(set) var trace: [String] = []
+    private func note(_ what: String) {
+        if trace.last != what { trace.append(what) }
+        if trace.count > 24 { trace.removeFirst(trace.count - 24) }
+    }
+    #else
+    private func note(_ what: String) {}
+    #endif
 
     /// Drag `drag` of a tab began: the target takes part in the drag's hit testing.
     func arm(for drag: UUID) {
         armedDrag = drag
         isArmed = true
+        note("arm")
     }
 
     /// Drag `drag` is over: the pages take every drop again. An older drag's late end leaves a
@@ -336,6 +348,7 @@ final class PaneDropTarget: UIView, UIDropInteractionDelegate {
     }
 
     private func disarm() {
+        if isArmed { note("disarm") }
         armedDrag = nil
         isArmed = false
         show(nil)
@@ -375,14 +388,17 @@ final class PaneDropTarget: UIView, UIDropInteractionDelegate {
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, canHandle session: any UIDropSession) -> Bool {
-        TabDrag.localTab(session) != nil
+        note("canHandle:\(TabDrag.localTab(session) != nil)")
+        return TabDrag.localTab(session) != nil
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: any UIDropSession) -> UIDropProposal {
         guard let target = target(session) else {
+            note("update:none")
             show(nil)
             return UIDropProposal(operation: .cancel)
         }
+        note("update:\(target.pane)")
         if let shownPane, shownPane != target.pane { Haptic.selection.play(in: self, at: session.location(in: self)) }
         show((target.pane, target.frame))
         return UIDropProposal(operation: .move)
@@ -398,6 +414,7 @@ final class PaneDropTarget: UIView, UIDropInteractionDelegate {
 
     func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
         let target = target(session)
+        note("drop:\(target.map { String($0.pane) } ?? "none")")
         disarm()
         guard let target else { return }
         onDrop?(target.tab, target.pane)

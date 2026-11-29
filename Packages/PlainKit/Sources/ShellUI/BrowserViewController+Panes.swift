@@ -271,6 +271,7 @@ extension BrowserViewController {
             ? Set(panes.indices.filter { $0 != focused }.compactMap { panes[$0] })
             : []
         watchPaneBackgrounds(looksSplit: looksSplit)
+        updateSplitGutterTop()
     }
 
     /// Each split pane's slot follows its page's background (what WebKit shows past the page's
@@ -689,7 +690,8 @@ extension BrowserViewController {
     private func paneProbeValue() -> String {
         let panes = session.tabs.panes
         let focused = session.tabs.focusedPane
-        return shownPanes.map { index -> String in
+        let drops = "drops:trace=" + self.panes.dropTarget.trace.joined(separator: ">")
+        return (shownPanes.map { index -> String in
             let name = "\(index)\(index == focused ? "*" : "")"
             guard panes.indices.contains(index), let id = panes[index], let tab = session.tabs.existingTab(id),
                   let webView = session.pool.webView(for: tab) else { return "\(name):empty" }
@@ -702,7 +704,9 @@ extension BrowserViewController {
                 + ",topEdge=\(scrollView.topEdgeEffect.isHidden ? "hidden" : "shown")"
                 + ",bottomEdge=\(scrollView.bottomEdgeEffect.isHidden ? "hidden" : "shown")"
                 + ",x=\(Int(frame.minX.rounded())),width=\(Int(frame.width.rounded()))"
-        }.joined(separator: ";")
+                + ",contentWidth=\(Int(scrollView.contentSize.width.rounded()))"
+                + ",page=\(webView.url?.lastPathComponent ?? "none")"
+        } + [drops]).joined(separator: ";")
     }
 }
 #endif

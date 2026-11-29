@@ -577,6 +577,8 @@ extension BrowserViewController {
         guard paneDropDestination(for: id, at: CGPoint(x: pane == 0 ? 0 : panes.view.bounds.maxX, y: 0))?.pane == pane else { return }
         Haptic.drop.play(in: panes.view)
         guard isSplit else { return openInOtherPane(session.tabs.tab(id)) }
+        // Already in the other pane: the two trade places, as Swap Panes (both pages change slots).
+        if session.tabs.panes.contains(id) { return swapPanes() }
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.splitOpen, id: signposter.makeSignpostID(), "drop")
         defer { signposter.endInterval(Signposts.splitOpen, interval) }

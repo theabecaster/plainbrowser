@@ -102,6 +102,15 @@ extension BrowserViewController: GalleryHost {
                   privateCount: session.tabs.entries(private: true).count
               )
         else { return nil }
+        let tabs = galleryTabs()
+        tabs.setShowingProfile(profile)
+        tabs.setShowingPrivateTabs(showsPrivate)
+        Signposts.signposter.emitEvent(Signposts.galleryOpen, "\(source)")
+        // `gallery.show` runs from here: getting the gallery ready (a diff of the kept one, or a
+        // new one) and the page's snapshot are part of what the user waits for.
+        let showInterval = Signposts.signposter.beginInterval(Signposts.galleryShow)
+        // And the dead time before the page moves (`gallery.showFirstFrame`), from the same moment.
+        let firstFrameInterval = Signposts.signposter.beginInterval(Signposts.galleryShowFirstFrame)
         // An empty tab is a tab (principle 7): its card is its start screen, drawn now as it shows,
         // and the same picture zooms into the card, so the card it lands on is what moved.
         // With the field open (a wide top bar, a hardware keyboard) the start screen is about to
@@ -114,15 +123,6 @@ extension BrowserViewController: GalleryHost {
             return picture.map { (tab, $0) }
         }
         if let (tab, picture) = startPicture { session.pool.thumbnails.store(picture, for: tab) }
-        let tabs = galleryTabs()
-        tabs.setShowingProfile(profile)
-        tabs.setShowingPrivateTabs(showsPrivate)
-        Signposts.signposter.emitEvent(Signposts.galleryOpen, "\(source)")
-        // `gallery.show` runs from here: getting the gallery ready (a diff of the kept one, or a
-        // new one) and the page's snapshot are part of what the user waits for.
-        let showInterval = Signposts.signposter.beginInterval(Signposts.galleryShow)
-        // And the dead time before the page moves (`gallery.showFirstFrame`), from the same moment.
-        let firstFrameInterval = Signposts.signposter.beginInterval(Signposts.galleryShowFirstFrame)
         if isEditingAddress { endAddressEditing() }
         tabsUI.toast.hide(animated: false)
         let gallery = tabsUI.spareGallery ?? makeGallery(tabs)
@@ -414,9 +414,12 @@ extension BrowserViewController: GalleryHost {
         return picture
     }
 
-    /// The mode and the appearance a start screen is drawn in: private is always Night.
+    /// What a start screen picture depends on: the mode (private is always Night), the
+    /// appearance, the size it was drawn at and the window's profile (its sentence names it).
     private func startPictureKey(private isPrivate: Bool) -> String {
-        isPrivate ? "private" : "regular-\(view.traitCollection.userInterfaceStyle.rawValue)"
+        let size = tabsUI.start.bounds.size
+        let look = isPrivate ? "private" : "regular-\(view.traitCollection.userInterfaceStyle.rawValue)"
+        return "\(look)-\(Int(size.width))x\(Int(size.height))-\(session.tabs.activeProfile)"
     }
 
     /// An empty tab's picture: its own (drawn when it last left the screen), else the start screen

@@ -506,7 +506,7 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(gallery.waitForExistence(timeout: 3))
         XCTAssertTrue(waitForTabCount(gallery, 3))
         // Opening Page A leaves the empty tabs where they are.
-        cards.matching(NSPredicate(format: "label BEGINSWITH 'Page A'")).firstMatch.tap()
+        cards.matching(NSPredicate(format: "label != 'New Tab'")).firstMatch.tap()
         waitForPage(app, "Page A")
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
         app.buttons["tabs"].tap()

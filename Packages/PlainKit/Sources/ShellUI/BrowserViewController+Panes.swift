@@ -353,7 +353,33 @@ extension BrowserViewController {
             }
             duo.slotTabs[index] = nil
         }
+        placePaneStartPictures()
         updatePaneLooks()
+    }
+
+    /// An empty tab in a pane without the focus shows its start screen as a picture over its blank
+    /// web view (the live start screen is the focused pane's): the split's other half reads as the
+    /// New Tab it is. The focused pane has none.
+    private func placePaneStartPictures() {
+        let panes = session.tabs.panes
+        let focused = session.tabs.focusedPane
+        let shown = shownPanes
+        for index in self.panes.slots.indices {
+            let container = self.panes.slots[index].container
+            let old = container.subviews.first { $0.accessibilityIdentifier == "paneStartPicture" }
+            let wanted = index != focused && shown.contains(index) && panes.indices.contains(index)
+                ? panes[index].flatMap { session.tabs.isEmpty($0) ? $0 : nil } : nil
+            if let old, let wanted, old.accessibilityLabel == wanted.uuidString, old.bounds.size == container.bounds.size { continue }
+            old?.removeFromSuperview()
+            guard let wanted else { continue }
+            let picture = tabPicture(for: wanted, size: container.bounds.size)
+            picture.accessibilityIdentifier = "paneStartPicture"
+            picture.accessibilityLabel = wanted.uuidString
+            picture.isAccessibilityElement = false
+            picture.isUserInteractionEnabled = false
+            picture.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            container.addSubview(picture)
+        }
     }
 
     /// `id`'s web view is now in pane slot `slot` (and in no other). A tab it displaced there, on

@@ -15,6 +15,8 @@ protocol GalleryHost: AnyObject {
     func galleryNewTab(private isPrivate: Bool, profile: ProfileID) -> TabID
     func galleryReopen(batch: UUID?) -> TabID?
     var galleryLastClosedBatch: UUID? { get }
+    /// An empty tab's start screen picture (its own, else its mode's), for its card.
+    func startPicture(for id: TabID) -> UIImage?
     /// Presents `profile`'s archive (the list the gallery shows).
     func galleryShowArchive(of profile: ProfileID)
     /// Whether `profile`'s archive holds anything and can be shown.
@@ -71,7 +73,10 @@ final class GalleryTabs: TabGalleryDataSource {
     }
 
     func thumbnail(for id: UUID) async -> UIImage? {
-        await engineTabs.pool.thumbnails.thumbnail(for: id)
+        // An empty tab restored at launch has no picture of its own yet: its mode's start screen,
+        // the same one its card grows from when it opens.
+        if engineTabs.isEmpty(id), let picture = host?.startPicture(for: id) { return picture }
+        return await engineTabs.pool.thumbnails.thumbnail(for: id)
     }
 
     /// The site's icon on a tile of its own (a dark mark shows on any card); nil until the site

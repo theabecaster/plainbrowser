@@ -139,19 +139,19 @@ final class EngineTabs {
     /// The window's profile: the tab on screen's, or the last one shown.
     var activeProfile: ProfileID { store.profileID(of: window) }
 
-    /// Page tabs of the window's other profiles: the switcher can reach them.
+    /// Tabs of the window's other profiles: the switcher can reach them.
     var otherProfilesTabCount: Int {
         guard profiles.count > 1, let window = store.window(windowID) else { return 0 }
         let active = activeProfile
-        return window.tabIDs.count { id in store.tabs[id].map { $0.profileID != active } == true && !isEmpty(id) }
+        return window.tabIDs.count { id in store.tabs[id].map { $0.profileID != active } == true }
     }
 
-    /// The other profile whose page tab was on screen last; nil when no other profile has one.
+    /// The other profile whose tab was on screen last; nil when no other profile has one.
     var profileWithLatestTab: ProfileID? {
         guard profiles.count > 1, let window = store.window(windowID) else { return nil }
         let active = activeProfile
         return window.tabIDs.compactMap { store.tabs[$0] }
-            .filter { $0.profileID != active && !isEmpty($0.id) }
+            .filter { $0.profileID != active }
             .max { $0.lastActiveAt < $1.lastActiveAt }?.profileID
     }
 
@@ -235,32 +235,26 @@ final class EngineTabs {
 
     // MARK: Empty tabs (docs/state-rules.md, principle 7)
 
-    /// A tab with nothing in it: no address, not loading, no failed load. An empty tab never counts
-    /// as a tab: it is not a card, a neighbour or one of the "others".
+    /// A tab with nothing in it: no address, not loading, no failed load. It shows the start
+    /// screen (the rules' `start`), and it is a tab like any other: a card, a row, a neighbour and
+    /// one of the "others" (owner, 2026-11-29).
     func isEmpty(_ id: TabID) -> Bool {
         if let tab = engineTabs[id] { return tab.url == nil && !tab.isLoading && tab.loadError == nil }
         return store.tabs[id]?.url == nil
     }
 
-    /// The window's tabs in order, regular (of `profile`, else the window's) or private, without
-    /// empty tabs: the gallery's cards.
-    func pageEntries(private isPrivate: Bool, profile: ProfileID? = nil) -> [TabEntry] {
-        entries(private: isPrivate, profile: profile).filter { !isEmpty($0.id) }
-    }
-
-    /// Open tabs besides `id`, regular and private together, empty tabs left out (the rules'
-    /// `others`).
+    /// Open tabs besides `id`, regular and private together, empty tabs too (the rules' `others`).
     func otherTabCount(besides id: TabID?) -> Int {
         var count = 0
         for isPrivate in [false, true] {
-            for entry in entries(private: isPrivate) where entry.id != id && !isEmpty(entry.id) { count += 1 }
+            count += entries(private: isPrivate).count { $0.id != id }
         }
         return count
     }
 
-    /// The tab of a list the user saw last, empty tabs left out.
+    /// The tab of a list the user saw last.
     func mostRecent(private isPrivate: Bool) -> TabID? {
-        pageEntries(private: isPrivate).max { $0.lastActiveAt < $1.lastActiveAt }?.id
+        entries(private: isPrivate).max { $0.lastActiveAt < $1.lastActiveAt }?.id
     }
 
     /// The engine tab for a store id, made on first use from what the store knows. A tab with an
@@ -378,7 +372,7 @@ final class EngineTabs {
         guard let first = store.window(windowID)?.splits.first(where: { $0.id == split })?.tabs.first,
               let entry = store.tabs[first] else { return }
         store.moveSplit(
-            split, in: window, to: index, among: pageEntries(private: entry.isPrivate, profile: entry.profileID).map(\.id)
+            split, in: window, to: index, among: entries(private: entry.isPrivate, profile: entry.profileID).map(\.id)
         )
     }
 
@@ -396,7 +390,8 @@ final class EngineTabs {
         if wasPrivate { endPrivateSessionIfEmpty() }
     }
 
-    /// Removes an empty tab the user left, with no Reopen (docs/state-rules.md, principle 7).
+    /// Removes an empty tab with no Reopen: a New Tab cancelled, or replaced by Leave Private
+    /// (docs/state-rules.md, principle 7).
     func discard(_ id: TabID, refillingPane: Bool = true) {
         let wasPrivate = store.tabs[id]?.isPrivate == true
         store.discard(id, refillingPane: refillingPane)
@@ -440,11 +435,11 @@ final class EngineTabs {
         return store.reopenClosed(batchID, fallbackWindow: window)
     }
 
-    /// Moves `id` to `index` in its list as the gallery, strip and sidebar show it: empty tabs
-    /// are left out there, so the store places it among the tabs shown.
+    /// Moves `id` to `index` in its list as the gallery, strip and sidebar show it (every tab of
+    /// the list, in its order).
     func move(_ id: TabID, to index: Int) {
         guard let entry = store.tabs[id] else { return }
-        store.move(id, to: index, among: pageEntries(private: entry.isPrivate, profile: entry.profileID).map(\.id))
+        store.move(id, to: index, among: entries(private: entry.isPrivate, profile: entry.profileID).map(\.id))
     }
 
     /// Brings an archived tab back at the end of the list and shows it.
@@ -536,7 +531,8 @@ final class EngineTabs {
         checkProfile()
         refreshArchiveState()
         scheduleChange()
-        guard !app.hadTabsBeforeLoad(windowID), let id = selectedID, store.tabs[id]?.url != nil else { return nil }
+        // An empty tab comes back too: it is the tab the user was on (its start screen).
+        guard !app.hadTabsBeforeLoad(windowID), let id = selectedID, store.tabs[id] != nil else { return nil }
         return tab(id)
     }
 

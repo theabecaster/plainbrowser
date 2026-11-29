@@ -20,8 +20,8 @@ the state of the app."
 1. **A control shows only when it can do something useful now.** A button that would do nothing,
    or only repeat a button next to it, is not on screen.
 2. **No dead ends, no empty screens.** Every action lands somewhere useful. The only empty screens
-   are ones the user asked for (an empty private or regular list, including the switcher opened
-   from an empty tab of that mode; a search with no results), and each is one
+   are ones the user asked for (an empty private or regular list; a search with no results), and
+   each is one
    sentence and one main button (docs/ui-reference.md).
 3. **One predicate per action.** A button, its gesture and its menu item share one condition, so
    they never disagree. The swipe up and Show All Tabs both open the switcher whenever it has a
@@ -50,11 +50,20 @@ the state of the app."
    300 %, Next Tab on the last tab) dims, so the menu keeps its shape. That second half is Plain's
    choice, closer to Apple's rule for regular menus: the page menu opens both from More (a regular
    menu) and from a long press on the pill (a context menu), and it must read the same from both.
-7. **Empty tabs are never left behind.** An empty tab exists only while it is on screen. Leaving
-   it (switching tabs, opening a page in another tab, the gallery) drops it with no Reopen. New Tab
-   on an empty tab reuses it. The gallery therefore never shows a blank card, and the swipe never
-   lands on one.
-8. **At most one New Tab button on screen, and none on an empty tab.** On a page in the Duo's
+7. **An empty tab is a tab.** A New Tab with nothing in it yet is a tab like any other (owner,
+   2026-11-29: "a new empty tab right now is not considered an actual tab but it should be it's
+   just empty and also we should be able to open many new tabs as we want"). It counts among the
+   `others`, it is a card in the switcher (a calm "New Tab" card: its start screen in miniature, in
+   its mode's look, with the same page-to-card motion as a page), a row in the strip and the
+   sidebar, and a neighbour for the bar swipe. New Tab always adds a tab, from an empty tab too.
+   Leaving an empty tab keeps it; it is restored at launch like any regular tab. Two things set it
+   apart, both because it has nothing in it: its close offers no Reopen (nothing to bring back),
+   and a New Tab whose field closes untouched (a swipe down, a tap on the page, the grabber,
+   Cancel, Escape) is a cancel of that New Tab: the tab it came from comes back and the untouched
+   tab goes, with no Reopen (owner, 2026-11-28). Opening the switcher is not a cancel. Until
+   2026-11-29 the rule was the reverse ("empty tabs are never left behind": dropped when left,
+   reused by New Tab, never a card; docs/decisions.md, "An empty tab is a tab").
+8. **At most one New Tab button on screen.** On a page and on Start alike in the Duo's
    bars (the outer screen's vertical bar, the inner screen's top bar) the bar's "+" is the one
    (owner, 2026-11-27: "a quick way to open a new tab instead of having to open the tab
    switcher"; docs/research/new-tab.md); while the gallery is up, the gallery's "+". The phone
@@ -75,9 +84,9 @@ Sources behind these choices are in section 9.
 |---|---|
 | `start` | No tab on screen, or the tab on screen has no address and is not loading. The start screen shows. |
 | `page` | The tab on screen has an address: loaded, loading, failed or crashed. |
-| `others` | Open tabs besides the one on screen, regular and private together, of every profile (the switcher is the way to another profile's). An empty tab never counts (principle 7). |
+| `others` | Open tabs besides the one on screen, regular and private together, of every profile (the switcher is the way to another profile's). Empty tabs count (principle 7). |
 | `profile` | The window's profile: the profile of the regular tab last shown in the focused pane. New tabs, the bar swipe, Close All Tabs, Reopen Closed Tab, the archive and the start screen use its tabs. |
-| `list` | The tab on screen's own list (regular or private), which the bar swipe moves through. |
+| `list` | The tab on screen's own list (regular or private), which the bar swipe moves through: every tab in it, empty ones too. |
 | `closed` | The recently closed stack holds a regular batch. |
 | `archived` | The archive holds at least one tab. Needs a cheap count from Storage. |
 | shown / — / dim | Shown and working / hidden (slot kept in the glass bar) / shown but disabled. |
@@ -94,7 +103,8 @@ tap follows the swipe up's predicate (principle 3), so the button and the gestur
 |---|---|---|---|
 | `others ≥ 1` | Tabs (`square.on.square`) | Gallery | There is somewhere to switch to. |
 | `others = 0`, `page` | Tabs (`square.on.square`) | Gallery: this tab's card alone, centered, with the same page-to-card motion as the swipe up | Owner, 2026-11-27: "Not having a tabs button when there's only one tab is weird too — match the behavior to what dragging the URL bar up does now." Was "+" (New Tab) until then. New Tab is the bar's "+" beside it on the Duo (2026-11-27, new-tab lane), and on a phone the page sheet's New Tab chip (2026-11-29), with the tabs menu's New Tab and More's New Private Tab as before. |
-| `others = 0`, `start` | — | — | You are already in a new tab, and there is nothing to switch to. The tabs menu's other items (New Private Tab, Reopen Closed Tab, Archived Tabs) stay in More (section 4) and show as shortcuts on the start screen, so none of them is ever out of reach. |
+| `others = 0`, an empty tab on screen | Tabs (`square.on.square`) | Gallery: its New Tab card alone, centered, with the same motion | An empty tab is a tab (principle 7, owner 2026-11-29), and one tab shows its card as one page tab does (owner, 2026-11-27). |
+| No tab at all (first run, everything closed) | — | — | There is nothing to switch to. The tabs menu's other items (New Private Tab, Reopen Closed Tab, Archived Tabs) stay in More (section 4) and show as shortcuts on the start screen, so none of them is ever out of reach. |
 | Side tabs in effect (Left, Right) | Tabs | Shows or hides the sidebar | The sidebar is the tab list, so the slot toggles it rather than opening the gallery (M3 lane); the long press keeps the tabs menu, with Show All Tabs for the gallery. Reopen, Archive and private tabs stay in More. The swipe up is off: the sidebar is the switcher. The sidebar's New Tab shows only while the bar has no "+". |
 
 - **The tabs items are never only behind a long press** (owner, 2026-11-26). New Private Tab,
@@ -120,9 +130,9 @@ tap follows the swipe up's predicate (principle 3), so the button and the gestur
 - **The swipe up from the bar always means the switcher.** It opens the gallery whenever the
   gallery has a card: another tab, or the page on screen (owner, 2026-11-26: "Allow users to drag
   the URL bar up when there's only one tab"). With one page tab the page shrinks into its card,
-  centered as in the app switcher, with New Tab on the "+" under it (§6). Only on an
-  empty tab with nothing else open (or no tab) does the page lift a few points, rubber-band back
-  and play "nothing there". It never opens search: the search field is one tap on the pill, and
+  centered as in the app switcher, with New Tab on the "+" under it (§6); an empty tab's start
+  screen shrinks into its New Tab card the same way. Only with no tab at all does the page lift a
+  few points, rubber-band back and play "nothing there". It never opens search: the search field is one tap on the pill, and
   the swipe must keep one meaning.
 - **A top bar has no swipe up** (the Duo's inner screen, iPad-size windows; docs/decisions.md,
   "Duo inner screen: Safari's top bar": it would pull away from the page). Tabs, with the same
@@ -137,7 +147,7 @@ tap follows the swipe up's predicate (principle 3), so the button and the gestur
 | Back | — (wide top bar: dim) | shown; dim when there is nothing to go back to | Dim inside Page | The most used button, leftmost; its place is muscle memory. Safari and Arc both keep Back in reach. On Start there is no page and no history. In the wide top bar (the Duo's inner screen, iPad) Back is always in the row, dim on Start too (`ChromeState.usesTopBar`). |
 | Forward | — (wide top bar: dim) | hidden until there is somewhere forward (wide top bar: dim) | Phone bar: hide, its slot goes to the pill; wide top bar: dim, never hidden | Rarely available. Safari 26 shows Forward only after Back is used (MacRumors). In the phone bar Back and Forward have their own capsule, which holds only what shows and grows away from Back toward the pill, so Back, Tabs and More never move ("The phone bar" below). On the Duo's vertical bar: dim. In the wide top bar Back and Forward are both always in the row, each in its own 44 pt slot, dimmed and inert when there is nowhere to go (owner, 2026-11-29: "both forward and back should always exist, just dim when not available"), on Start and in the reader too, so the row never changes shape. The long press lists the history whenever the button is enabled. |
 | Back in special pages | | Reader: closes the reader. A child tab's first page: closes the tab and returns to its opener. | | One Back for "go to what I was looking at". |
-| New Tab ("+", Share's slot until 2026-11-27; the Duo's bars only since 2026-11-29) | — | the Duo's vertical bar and top bar: shown on every page (loading, failed, crashed, the reader, private). The phone bar: none (`ControlRules.newTab`); New Tab is the page sheet's chip (`moreNewTab`, §4), the tabs menu's first item, the pill, the card past the last tab and ⌘T | Hide on Start | On Start the tab is already a new tab. A tap opens the kind on screen with the keyboard up; a long press, the other kind. A New Tab opened from a page goes back to it when the user closes its field (a swipe down, a tap on the page, the grabber, Cancel, Escape) with nothing typed or opened (`dismissSearchSheet`, `returnFromUntouchedNewTab`), not from the gallery, only in the same pane, and only to a page of its own kind: closing the sheet never changes the mode (owner, 2026-11-28). New Private Tab over a regular page, closed untouched, stays on the private start screen; New Tab over a private page, on the regular one (docs/research/private-mode-edges.md). Share is the page sheet's last tile (§4). |
+| New Tab ("+", Share's slot until 2026-11-27; the Duo's bars only since 2026-11-29) | the Duo's bars: shown on an empty tab (none with no tab at all: the Search button is the new tab) | the Duo's vertical bar and top bar: shown on every page (loading, failed, crashed, the reader, private). The phone bar: none (`ControlRules.newTab`); New Tab is the page sheet's chip (`moreNewTab`, §4), the tabs menu's first item, the pill, the card past the last tab and ⌘T, on Start as on a page | Never hidden by Start since 2026-11-29 | New Tab always adds a tab, on Start too (principle 7; until 2026-11-29 it was hidden there, as it reused the empty tab). A tap opens the kind on screen with the keyboard up; a long press, the other kind. A New Tab opened from a tab of its kind, a page or an empty tab, goes back to it when the user closes its field (a swipe down, a tap on the page, the grabber, Cancel, Escape) with nothing typed or opened (`dismissSearchSheet`, `returnFromUntouchedNewTab`), and the untouched tab goes with no Reopen; not from the gallery, only in the same pane, and only to a tab of its own kind: closing the sheet never changes the mode (owner, 2026-11-28). Any other end of the field (the switcher among them) keeps the new tab. New Private Tab over a regular page, closed untouched, stays on the private start screen; New Tab over a private page, on the regular one (docs/research/private-mode-edges.md). Share is the page sheet's last tile (§4). |
 | More (page menu) | shown | shown | Never hidden | History, Settings and Favorites apply everywhere. |
 | Tabs slot | see above | see above | | VoiceOver value: the tab count, and the window's profile with two or more ("3 tabs, Work"). No badge. |
 | Bar shape | beside the pill: the bar shrinks to a round glass button (More), or a capsule (Tabs and More), at the pill's trailing end, and the pill takes the rest of the row at the bottom (`ControlRules.barBesidePill`) | one row: Back's capsule, the pill, then Tabs and More in a capsule ("The phone bar" below) | Changes between modes only | Start is its own mode, so the bar may change shape (principle 5); the Duo's vertical bar packs its items itself. On a wide screen (the Duo's inner screen) the bar is the top bar in every mode: Back and Forward at the row's leading end, Tabs, New Tab and More at its trailing end, the pill between. The buttons there are bare glyphs on the band's glass, with no capsule behind them; Back and Forward keep their two slots in every mode (dim on Start), and Tabs and New Tab come in beside More, which never moves. |
@@ -147,10 +157,10 @@ tap follows the swipe up's predicate (principle 3), so the button and the gestur
 | Reload in the pill (`arrow.clockwise`, `ControlRules.pillReload`) | — | at the resting pill's trailing end on a loaded page; Stop (`xmark`) in the same place while it loads, the progress bar still along the bottom; its long press is a menu with one item, Reload Without Cache | Hide where pull to refresh is off (failed, crashed and resend pages, the reader), while editing, and as the bar collapses (gone by a third of the way: the compact pill and the inner screen's slim band are the host alone) | Owner (2026-11-28): "easy access to refresh/reload". Pull to refresh's predicate, so the button and the gesture never disagree (principle 3). An error page's Try Again and the crash page's Reload are its one button; in the reader the article is what the page has. Private tabs keep it. The host stays centred: it keeps the glyph's room at both ends. |
 | Progress bar | — | while loading only | Hide | ui-reference: controls show only while they apply. |
 | Start screen (mark, sentence, Search button) | shown; Search only while the keyboard is down | — | | The empty state: one sentence, one button. With two or more profiles the sentence names the window's profile ("Start with a search or an address in Work."), so a search never starts in the wrong one unnoticed. |
-| Start screen shortcuts (under the Search button) | Private Tab always ("Leave Private" on an empty private tab: it turns this tab regular); Reopen Closed Tab with `closed`; Archived Tabs with `archived`. Only while the keyboard is down. | — | | Small, quiet, one tap: the tabs items in plain sight when no switcher shows (owner). |
+| Start screen shortcuts (under the Search button) | Private Tab always (a new private tab; the empty regular tab stays); "Leave Private" on an empty private tab: an empty regular tab takes its place and the empty private tab goes with no trace, so leaving private leaves no private tab behind and adds none; Reopen Closed Tab with `closed`; Archived Tabs with `archived`. Only while the keyboard is down. | — | | Small, quiet, one tap: the tabs items in plain sight when no switcher shows (owner). Leave Private kept on 2026-11-29: the one-tap way out of private from its start screen; New Private Tab stays in the tabs menu, the page sheet's chip and the private list's "+". |
 | Pull to refresh | off | on a loaded or loading page; off on failed and crashed pages (their Try Again / Reload owns it) and in the reader | Off | Nothing to reload on Start; a second reload control next to Try Again is noise. |
-| Bar swipe sideways | to neighbours in `list` | to neighbours in `list` | Rubber-band with no neighbour | The same gesture as on a page. Leaving an empty tab drops it. |
-| New Tab card past the last tab | never | when the tab has an address and is last in `list` | Not offered | Swiping past an empty tab would make a second empty tab. It commits only while armed (80 pt, `threshold` haptic; a tick if pulled back under 70 pt) and only when the finger lets go: a touch the system cancels springs back. |
+| Bar swipe sideways | to neighbours in `list` | to neighbours in `list` | Rubber-band with no neighbour | The same gesture as on a page. An empty neighbour slides in as its start screen (its picture), and leaving an empty tab keeps it. |
+| New Tab card past the last tab | when the tab is last in `list` | when the tab is last in `list` | Not offered | New Tab always adds a tab, past an empty one too (until 2026-11-29: from a page only). It commits only while armed (80 pt, `threshold` haptic; a tick if pulled back under 70 pt) and only when the finger lets go: a touch the system cancels springs back. |
 | Collapsed pill | n/a | taps only | | It sits in the home-indicator zone. |
 
 ### The phone bar (every iPhone but the Duo, upright and on its side)
@@ -164,7 +174,7 @@ docs/research/phone-bar.md). It was two rows, the pill over Back, Forward, Tabs,
 | Back | A round glass capsule at the row's leading end; dim with nothing behind. It never moves. | The most used button keeps its place. On the private (Night) glass a dimmed glyph is half white (`Palette.privateGlyphDimmed`), so a lone dimmed Back still reads as a chevron, not as empty glass. |
 | Forward | Joins Back's capsule only while there is somewhere forward (dim in the reader). The capsule grows toward the pill and the pill's leading end gives up 44 pt, in one spring (`Motion.reflow`), Forward fading in where it lands; it leaves the same way. Under Reduce Motion the change is at once. | Its slot was empty on most pages. The exception to principle 5 is explicit and narrow: only the pill's leading end moves. |
 | While a finger is on the bar | Forward's place does not change (`ControlRules.forwardHeld`): one that should leave stays, dimmed; one that should arrive waits. The lift applies it. | Nothing changes width under a touch, so a tap or a swipe that started on the pill ends on the pill. |
-| Tabs, More | One capsule at the trailing end. They never move. Tabs hides on an empty tab alone, as before. | The switcher and the page sheet stay one tap away. |
+| Tabs, More | One capsule at the trailing end. They never move. Tabs hides only with no tab at all. | The switcher and the page sheet stay one tap away. |
 | New Tab | No "+". The pill (a new query from a page opens in a new tab, and Back returns), the page sheet's first tab chip, the tabs menu's first item, the card past the last tab, ⌘T. | The "+" repeated the pill; two taps (More, New Tab) or one hold (Tabs) is the cost (docs/decisions.md). |
 | The pill | Between the capsules, 44 pt for each button that shows and a 6 pt gap. As the bar collapses the capsules drop and fade and the pill comes to the row's centre; once it rests as the small pill it takes the whole row (one width change, about its centre), so the reading pill shows the host whole. On the way back it narrows first, before the capsules show again: the pill is never over a capsule in sight. | The reading pill is as wide as it was. |
 | A host too long for the pill | Measured, never by device. The Page Appearance glyph gives the host its room when the host would not fit beside it (Site Settings and the page sheet keep the control). "Not Secure" becomes its triangle, as in every narrow pill. A private page keeps the mark and "Private" and cuts the host at its head ("…per.apple.com"); when that would leave fewer than ten host characters (`FixedChoices.privatePillKeepsHostCharacters`) the word gives way and the mark stays. | The end of the host names the site. Private and the security warning are never the ones to go without a mark left behind. |
@@ -286,7 +296,7 @@ Duo's outer screen. Without a page (the start screen) it holds the rows from the
 | Open in Other Pane | — | Duo split possible | Duo split possible | — | — | — | Only where width and height are both regular (plan, section 6). Not while the side pane is open (it holds the second pane's place). |
 | Swap Panes, Close Pane | while a split shows | ← same | ← | ← | ← | ← | Not while the side pane covers the second pane. |
 | Show / Hide Side Pane | where the side pane can show | ← same | ← | ← | ← | ← | The top bar's screens only (the Duo's inner screen, both size classes regular). Hide while it is open. Start screen too: History is useful there. |
-| New Private Tab, Reopen Closed Tab, Archived Tabs (top section) | New Private Tab always (on an empty private tab it reads "Leave Private": it turns this empty tab regular, nothing is added); Reopen Closed Tab with `closed`; Archived Tabs with `archived` | ← same | ← | ← | ← | ← | The tabs menu's other items, one visible tap away in every state (owner). Without them, closed and archived tabs could not be reached with no tab open. |
+| New Private Tab, Reopen Closed Tab, Archived Tabs (top section) | New Private Tab always (on an empty private tab it reads "Leave Private": an empty regular tab takes this one's place, nothing is added; New Private Tab is then the tabs menu's and the New Tab chip's); Reopen Closed Tab with `closed`; Archived Tabs with `archived` | ← same | ← | ← | ← | ← | The tabs menu's other items, one visible tap away in every state (owner). Without them, closed and archived tabs could not be reached with no tab open. |
 | Downloads | while any this session | ← same | ← | ← | ← | ← | Subtitle "1 in progress" while one runs. |
 | Reading List | shown | shown | shown | shown | shown | shown | Above the History row. Always there, like History: its empty state says how to fill it. Dims while the database opens. |
 | History, Favorites, Settings | shown | shown | shown | shown | shown | shown | Dim only in the first moments while the database opens. History opens in the side pane where the pane can show, a sheet elsewhere. |
@@ -295,15 +305,15 @@ Duo's outer screen. Without a page (the start screen) it holds the rows from the
 
 | Item | Rule | Why |
 |---|---|---|
-| New Tab | Hidden when the tab on screen is an empty regular tab | It would reuse the tab already on screen. |
-| New Private Tab | Hidden when the tab on screen is an empty private tab | Same. |
+| New Tab | Always | It adds a tab, on an empty tab too (principle 7). Hidden on an empty tab until 2026-11-29, when it reused it. |
+| New Private Tab | Always | Same. |
 | Previous Tab / Next Tab | Shown when `list` has 2 or more tabs; each dims at its end | A pair, so it keeps its shape. Subtitles name the swipe. |
 | Show All Tabs | `others ≥ 1`, or a page on screen (with the sidebar on screen: `others ≥ 1`, which it always is there) | Same predicate as the swipe up. |
 | Reopen Closed Tab | `closed` in the window's profile | The way back after a close, outside the gallery too. Another profile's close never comes back here. |
 | Archived Tabs | `archived` | Today the archive is reachable only from the gallery, so with no open tabs it cannot be reached. |
 | New Window | where a new window can open (both size classes regular and the app may have several scenes: the Duo's inner screen) | The system has no New Window button on iPhone; the outer screen takes no new windows. |
 | The other windows (one item each: the page it shows, its tab count) | another window exists (connected or in the app switcher) | iPhone has no window list (iPad's Show All Windows); a tap brings that window forward. |
-| Close Tab | `page` | Closing an empty tab does nothing useful; it goes away by itself. |
+| Close Tab | any tab on screen, an empty one too | An empty tab is a tab (principle 7); its close offers no Reopen. |
 | Close All Private Tabs | A private tab on screen and 2 or more private pages in `list` | Ends private browsing in one step, where Safari and Chrome keep Close All. With one, Close Tab does it. The screen goes to the regular tab seen last, else the search field. |
 | Close All N Tabs | A regular tab on screen and 2 or more tabs of `list` it would close (pinned tabs stay) | Safari's tabs button has it. It asks first (a confirmation names the count), then the Reopen toast and the system's undo bring the batch back. With one, Close Tab does it. |
 
@@ -368,7 +378,7 @@ is the time since the app last left the foreground; "long" is `FixedChoices.fres
 | Cold launch, a last tab, away < 4 h | **The last tab**: its saved picture at full size on the first frame, the bar resting with the tab's address and buttons, no keyboard. The live page restores under the picture, which fades once the page has loaded (at most 3 s); a drag uncovers it at once. | Safari, Chrome and Firefox reopen the page being read; the first frame never looks empty. |
 | Cold launch, a last tab, away ≥ 4 h | **Fresh search over the last tab**: keyboard up, empty field, the tab's picture behind a paper veil. Swipe down or tap outside: the tab, as it was. | Arc Search's sheet over the tab; Chrome's new tab after 4 hours. |
 | Cold launch, a link from another app | The link's page | A link always wins. |
-| Cold launch, the last screen was private, a split, the reader or the start screen | Search, keyboard up; the restored tab, if any, shows through the frost behind it | No picture is kept of private pages; a split or the reader restores differently from its picture. |
+| Cold launch, the last screen was private, a split, the reader or the start screen | Search, keyboard up; the restored tab, if any, shows through the frost behind it (an empty last tab is that tab: its start screen) | No picture is kept of private pages; a split or the reader restores differently from its picture. |
 | After private browsing, any launch | Out of private: private tabs are never kept, so the regular tab (or the start screen) comes back with the regular chrome | The private look never outlives the private tabs. |
 | Return from the background, away < 4 h | Exactly where the user left off | |
 | Return, away ≥ 4 h, a page on screen | Fresh search over the page | As cold launch. |
@@ -406,26 +416,26 @@ and the icon picked on the intro's icon step from then on.
 
 | Control | Rule | Why |
 |---|---|---|
-| List shown first | The list of the mode on screen: private stays private, regular stays regular, even when that list is empty once an empty tab on screen is dropped, and even when the other list has tabs (an empty private tab with regular pages open opens the empty private list, and the reverse). A split's empty pane has the other pane's mode. With no tab on screen: the regular list while it has tabs, else the private one; with no tabs at all, the list of the profile used last. The screen under the cards keeps the mode (Night for private) until a choice is made. | Opening the switcher never changes the mode (owner, 2026-11-29: "it should stay in private if I'm in private regardless of the amount of actual tabs open on private"). The empty list is one the user is in, so it is an intentional empty state (principle 2); the other list is one tap away on the Private \| Tabs switch. Replaces "never open on an empty list when the other one has tabs" (docs/decisions.md, "The switcher opens on the mode on screen"). |
+| List shown first | The list of the mode on screen: private stays private, regular stays regular, even when the other list has more tabs (an empty private tab with regular pages open opens the private list, with that tab's New Tab card, and the reverse). A split's empty pane has the other pane's mode. With no tab on screen: the regular list while it has tabs, else the private one; with no tabs at all, the list of the profile used last. The screen under the cards keeps the mode (Night for private) until a choice is made. | Opening the switcher never changes the mode (owner, 2026-11-29: "it should stay in private if I'm in private regardless of the amount of actual tabs open on private"). The empty list is one the user is in, so it is an intentional empty state (principle 2); the other list is one tap away on the Private \| Tabs switch. Replaces "never open on an empty list when the other one has tabs" (docs/decisions.md, "The switcher opens on the mode on screen"). |
 | Profile switcher (a capsule over the cards: the shown profile's name and a chevron) | Two or more profiles, a regular list. Its room stays reserved over the private list, so the cards never move. | Profiles, no tab groups (docs/decisions.md). With Personal alone there is nothing to switch to. |
 | Switcher menu | The profiles, the shown one checked; New Profile (until six); Rename Profile; Delete Profile (never for Personal) | Options on the object. Picking a profile lists its tabs; the window's profile changes only when one of them (or New Tab there) opens. |
 | More → New Profile | Personal is the only profile, regular list | From the second profile on it is in the switcher's menu. |
 | Delete Profile | One confirmation that counts the open tabs and names what goes (archived tabs, history, favorites, logins and site data) and says it can't be undone | Destructive and broad (docs/ui-reference.md, Confirmations). Its tabs close without a Reopen: their data is gone. |
 | Empty profile list | "Tabs in Work show up here, with Work's own logins and history." + New Tab | A new profile's list says whose it is and what is separate. |
-| Cards | Every tab in the list; never an empty tab (principle 7) | |
+| Cards | Every tab in the list. An empty tab is a "New Tab" card (principle 7): its start screen in miniature, the picture drawn as it left the screen, in its mode's look (Night for private); before it has one (restored at launch), the start screen of its mode as last drawn, else the paper with the mark. The page-to-card and card-to-page motion is a page's (the same transition, the start screen's picture standing in for the page). | Owner, 2026-11-29: "the new tab should show as a new tab in the tab switcher and the animation should be proper". |
 | Lone card | When the shown list has exactly one card: it rests centered (cascade and grid); New Tab is the "+" in the bar under it. No New Tab card (removed 2026-11-27, owner: "there's already a simple button under all the tabs, so just remove the fake tab that says New Tab"). | The app switcher with one app shows one centered card; the "+" is always in the bar. |
-| Swipe a card up | Closes it; Reopen toast for regular tabs | |
-| Close button (×) on a card | Every card with at least half of it uncovered (grid, Duo inner columns, the front card of the cascade and the focused one with the next card over its trailing edge; the × then sits at the edge of the part that shows); hidden on a card the next one covers more than that. Private cards wear the private plate. | Owner, 2026-11-27: "tabs should have a close button besides the close gesture too." Same close as the swipe and the menu: same motion, same Reopen toast. The gesture stays the fast way; the button is the discoverable one. |
+| Swipe a card up | Closes it; Reopen toast for regular tabs with a page (an empty tab's close has nothing to reopen) | |
+| Close button (×) on a card | Every card, a New Tab card too with at least half of it uncovered (grid, Duo inner columns, the front card of the cascade and the focused one with the next card over its trailing edge; the × then sits at the edge of the part that shows); hidden on a card the next one covers more than that. Private cards wear the private plate. | Owner, 2026-11-27: "tabs should have a close button besides the close gesture too." Same close as the swipe and the menu: same motion, same Reopen toast. The gesture stays the fast way; the button is the discoverable one. |
 | Closing the last card in the shown list | First match: the tab on screen still exists (it is in the other list) → the gallery opens it; the other list has tabs → the gallery switches to it; else → the search field. Never an empty gallery. The Reopen toast shows wherever this lands. | Arc: never an empty switcher. |
 | Private \| Tabs switch | Always: two named sides, Private leading, each with its count (none at zero); the shown side filled (Horizon with ink for Private, light for Tabs). The counts drop before the bar outgrows the screen, never the words. | The entrance and the exit of private browsing, one tap each, named (NN/g: label the modes, show the active one). Tapping the shown side does nothing. The one visible mode control on every screen: the wide screens' strip and sidebar have none (owner, 2026-11-28, docs/research/private-mode-edges.md, revision 2). |
 | New Tab "+" | When the shown list has tabs. In an empty list the empty state's button is the one New Tab (principle 8). | |
-| Done | When the tab on screen is in the shown list; else hidden | Done returns to that tab. Tapping the background does the same. Opened from an empty private tab (dropped on the way in), the background, Escape and Show All Tabs bring back a private start screen, whichever list shows: leaving without a choice never leaves private (docs/research/private-mode-edges.md, rule 4). The way back goes when a close empties the private list. |
+| Done | When the tab on screen is in the shown list; else hidden | Done returns to that tab. Tapping the background does the same. Opened from an empty tab, that tab is a card (principle 7), so the background, Escape and Show All Tabs return to it in its mode: leaving without a choice never leaves private (docs/research/private-mode-edges.md, rule 4). Until 2026-11-29 the switcher dropped the empty tab on the way in and kept a "way back" to a new private start instead. |
 | More (…) | Shown when its menu has at least one item | A menu button with an empty menu is a dead end. |
 | More → Reopen Closed Tab | `closed`, regular list | |
 | More → Archived Tabs | `archived`, regular list | |
 | More → Close All Tabs | The regular list has 2 or more tabs not pinned; the confirmation counts only those. In the private list it reads "Close All Private Tabs" and shows with any card | With one regular card, its swipe or menu closes it. Only the shown profile's tabs. Private: where people expect to end private browsing; nothing comes back. |
 | Empty private list | "Private tabs show up here, and Plain keeps no history of them." + New Private Tab | The user chose this list; it is an intentional empty state. |
-| Empty regular list (toggled to it with only private tabs open, or opened from an empty regular tab with only private pages) | "Your open tabs show up here." + New Tab | Same. |
+| Empty regular list (toggled to it with only private tabs open) | "Your open tabs show up here." + New Tab | Same. |
 | Card menu | Open in Other Pane (Duo split possible), Copy Link and Share (card has an address), Close Tab | Context menu: hide what does not apply. |
 
 ### Toasts
@@ -502,7 +512,8 @@ combines its base state with the rows that modify it (for example, private + loa
 | Launch with a last tab, picture standing in | as the saved tab | as the saved tab | as the saved tab | ✓ | ✓ | waits for the tab | waits for the tab | — | off | — | — |
 | First run, field closed | — | — | — | — | ✓ (New Private Tab on top) | ≠ bump | ≠ rubber-band | — | off | — | ✓, Search button, Private Tab shortcut |
 | No tabs, some closed or archived | — | — | — | — | ✓ (Reopen Closed Tab, Archived Tabs on top) | ≠ bump | ≠ rubber-band | — | off | — | ✓ + shortcuts |
-| One empty tab, others ≥ 1 | — | — | Tabs | — | ✓ | gallery | neighbours | — | off | — | ✓ |
+| One empty tab, others ≥ 1 | — | — | Tabs | Duo: ✓; phone bar: — (More's chip) | ✓ | gallery (its New Tab card among the others) | neighbours | when last | off | — | ✓ |
+| One empty tab, no others | — | — | Tabs (gallery: its New Tab card) | Duo: ✓; phone bar: — (More's chip) | ✓ | gallery (its card) | ≠ rubber-band | ✓ | off | — | ✓ |
 | One page, no others | ✓ / dim | — / ✓ | Tabs (gallery: its card) | Duo: ✓; phone bar: — (More's chip) | ✓ | gallery (its card) | ≠ rubber-band | ✓ | ✓ | while loading | — |
 | Several tabs | ✓ / dim | — / ✓ | Tabs | ✓ | ✓ | gallery | neighbours | when last | ✓ | while loading | — |
 | Private only (one private page) | ✓ / dim | — / ✓ | Tabs (private gallery: its card) | ✓ | ✓ | gallery (its card) | ≠ rubber-band | ✓ (private) | ✓ | while loading | — |
@@ -549,7 +560,8 @@ strip and keeps the setting.
 |---|---|---|
 | The rail (site icons) | Left or Right in effect and two or more page tabs of the shown mode, or one once the list has shown in this window (it stays until the mode's last tab closes), unless the Tabs button hid it | The tab list. A window with one tab from the start has nothing to switch to, so the page has the whole width; a list that is already there does not vanish when tabs close (owner, 2026-11-29). Before: one tab has nothing to switch to, so the page has the whole width (owner, 2026-11-27: "if I have one tab, the whole bar shows, and this looks weird"); the same rule as the strip. It comes in from its edge with the second tab and leaves with the last but one. New Tab is then the bar's "+", as on every page; the Tabs button opens the switcher, as on any page with one tab. |
 | A tab's plate | every tab, in the strip and in the titled rows | Each tab is its own shape: the one on screen a solid card ringed in Lagoon, the others a veil with a hairline, glass between them (owner: "non-selected tabs [...] are just part of the whole bar"). In the rail the tile is the shape. |
-| New Tab (first row) | only while the bar has no "+" (principle 8); on an empty tab neither shows | One New Tab on screen: the bar's "+" is it on a page. A long press offers New Private Tab. |
+| New Tab (first row) | only while the bar has no "+" (principle 8) | One New Tab on screen: the bar's "+" is it, on a page and on an empty tab. A long press offers New Private Tab. |
+| A New Tab's row | every empty tab of the shown mode, a row like any tab's: "New Tab" with a neutral magnifier on its tile (private: the private mark) | An empty tab is a tab (principle 7). The strip lists it the same way. |
 | Show Titles / Hide Titles (last row) | the rail may widen: not during a split, a book pose or with the side pane open | Where Expanded can't rest, a control that does nothing would be noise. A drag on the sidebar does the same. |
 | Titles and close buttons | Expanded | The rail has room for the tile only; there Close Tab is in the tab's menu (and VoiceOver's actions). |
 | The mode (no rows for it) | never: no Private or Tabs row, no header | Owner, 2026-11-28: "keep the main interface clean." The list shows the shown mode's tabs only, from that mode's second page tab; the tab switcher's Private \| Tabs changes the mode (from the sidebar layout: the tabs button's long press → Show All Tabs, a pinch in, ⌘⇧\\). While private the whole column is Night, drawn dark, and New Tab reads New Private Tab: that is how the sidebar says it. A "Private" header was left out: the column's Night and the pill already say it, and a row that only labels is the chrome the owner asked to remove (docs/research/private-mode-edges.md, revision 2). |
@@ -608,6 +620,8 @@ the ones the state lane closed (2026-11-26); line numbers are from the audit, be
    `ShellUI/EngineTabs.swift:105` — New Tab always makes a tab, even on an empty tab, and an
    empty tab you leave stays in the list, so blank start-screen cards pile up in the gallery →
    New Tab reuses the empty tab on screen; leaving an empty tab drops it (principle 7).
+   **Superseded 2026-11-29** (owner): an empty tab is a tab; New Tab always adds one, and each is a
+   New Tab card (principle 7).
 7. **Fixed.** `ShellUI/BrowserViewController.swift:573-579` — on Start, Back, Forward and Share show dimmed
    with nothing to act on → hidden on Start (slots kept).
 8. **Fixed.** `TabGalleryUI/TabGalleryViewController.swift:599-604`, `ShellUI/BrowserViewController+Gallery.swift:254-266`,
@@ -615,7 +629,8 @@ the ones the state lane closed (2026-11-26); line numbers are from the audit, be
    Tabs, goes to the search field with no Reopen offer; the undo is left in a menu → the Reopen
    toast moves with the close and shows above the search field.
 9. **Fixed.** `ShellUI/TabSwipe.swift:219-222` — the New Tab card shows past the last tab even when that tab
-   is empty → only when the tab on screen has an address.
+   is empty → only when the tab on screen has an address. **Superseded 2026-11-29:** past any last
+   tab, an empty one too (principle 7).
 10. **Fixed.** `ShellUI/BrowserViewController.swift:575` — Forward shows dimmed on every page → hidden in
     place until it applies (dim only on the Duo's system bar). Settles the open item "Back and
     Forward when unavailable" in docs/polish-backlog.md.

@@ -15,6 +15,8 @@ protocol GalleryHost: AnyObject {
     func galleryNewTab(private isPrivate: Bool, profile: ProfileID) -> TabID
     func galleryReopen(batch: UUID?) -> TabID?
     var galleryLastClosedBatch: UUID? { get }
+    /// An empty tab's start screen picture (its own, else its mode's), for its card.
+    func startPicture(for id: TabID) -> UIImage?
     /// Presents `profile`'s archive (the list the gallery shows).
     func galleryShowArchive(of profile: ProfileID)
     /// Whether `profile`'s archive holds anything and can be shown.
@@ -45,7 +47,8 @@ final class GalleryTabs: TabGalleryDataSource {
         engineTabs = tabs
     }
 
-    /// The shown list's cards. An empty tab is never a card (docs/state-rules.md, principle 7).
+    /// The shown list's cards: every tab, an empty one as a New Tab card (docs/state-rules.md,
+    /// principle 7).
     var tabs: [TabGalleryItem] {
         engineTabs.galleryItems(private: isShowingPrivateTabs, profile: shownProfile)
     }
@@ -70,7 +73,10 @@ final class GalleryTabs: TabGalleryDataSource {
     }
 
     func thumbnail(for id: UUID) async -> UIImage? {
-        await engineTabs.pool.thumbnails.thumbnail(for: id)
+        // An empty tab restored at launch has no picture of its own yet: its mode's start screen,
+        // the same one its card grows from when it opens.
+        if engineTabs.isEmpty(id), let picture = host?.startPicture(for: id) { return picture }
+        return await engineTabs.pool.thumbnails.thumbnail(for: id)
     }
 
     /// The site's icon on a tile of its own (a dark mark shows on any card); nil until the site
@@ -133,7 +139,7 @@ final class GalleryTabs: TabGalleryDataSource {
 
     /// The store's entries, without making engine tabs or gallery items.
     func cardCount(private isPrivate: Bool) -> Int {
-        engineTabs.entries(private: isPrivate, profile: shownProfile).count { !engineTabs.isEmpty($0.id) }
+        engineTabs.entries(private: isPrivate, profile: shownProfile).count
     }
 
     /// Lists `profile`'s regular tabs (the switcher, or the window's profile when the gallery

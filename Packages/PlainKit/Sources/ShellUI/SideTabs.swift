@@ -103,9 +103,9 @@ extension EngineTabs {
 
     /// The window's tabs as the gallery and the sidebar show them.
     func galleryItems(private isPrivate: Bool, profile: ProfileID? = nil) -> [TabGalleryItem] {
-        // An empty tab is never a card or a row (docs/state-rules.md, principle 7).
+        // Every tab is a card and a row, an empty one too (docs/state-rules.md, principle 7).
         let favicons = pool.favicons
-        return pageEntries(private: isPrivate, profile: profile).map { entry in
+        return entries(private: isPrivate, profile: profile).map { entry in
             let tab = existingTab(entry.id)
             let url = tab?.url ?? entry.url
             let scope: SiteIconScope = entry.isPrivate ? .privateTabs : .profile(entry.profileID)

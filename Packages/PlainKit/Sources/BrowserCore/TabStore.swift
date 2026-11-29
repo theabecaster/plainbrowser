@@ -262,9 +262,9 @@ public final class TabStore {
     }
 
     /// Removes a tab without a trace: no recently closed batch, nothing to reopen. For an empty tab
-    /// the user left (docs/state-rules.md, principle 7: empty tabs are never left behind). A pane
-    /// that showed it is filled as for `close`, or left on the start page with `refillingPane: false`
-    /// (the gallery opened over the empty tab: nothing else is on screen yet).
+    /// whose New Tab was cancelled (its field closed untouched) or that Leave Private replaced
+    /// (docs/state-rules.md, principle 7). A pane that showed it is filled as for `close`, or left
+    /// on the start page with `refillingPane: false`.
     public func discard(_ id: TabID, refillingPane: Bool = true) {
         guard let windowID = windowOfTab[id], let index = windowIndex(windowID), let entry = tabs[id] else { return }
         let before = Set(windows[index].panes.compactMap { $0 })
@@ -754,7 +754,8 @@ public final class TabStore {
         let date = now()
         let visible = visibleTabIDs
         let candidates = windows.flatMap(\.tabIDs).compactMap { id -> IdleCandidate? in
-            guard let entry = tabs[id], !entry.isPinned, !visible.contains(id) else { return nil }
+            // An empty tab stays open: archived, it would bring nothing back.
+            guard let entry = tabs[id], entry.url != nil, !entry.isPinned, !visible.contains(id) else { return nil }
             return IdleCandidate(id: id, lastActiveAt: entry.lastActiveAt)
         }
         guard !candidates.isEmpty else { return [] }
@@ -1014,11 +1015,14 @@ public final class TabStore {
         for id in ids where !targets.contains(where: { $0.id == id }) {
             guard let windowID = windowOfTab[id], let window = window(windowID), let entry = tabs[id] else { continue }
             targets.append((id, windowID))
-            if !entry.isPrivate, let position = window.tabIDs.firstIndex(of: id) {
+            // An empty tab closes like any tab, but has nothing to reopen: it joins no batch, so
+            // a close of empty tabs alone offers no Reopen (docs/state-rules.md, principle 7).
+            if !entry.isPrivate, entry.url != nil, let position = window.tabIDs.firstIndex(of: id) {
                 // A split closed whole comes back a split. A half closed without its partner comes
                 // back a tab of its own: back in its pane it would pair with whatever shows then.
+                // An empty half has nothing to reopen, so its page comes back alone.
                 let split = window.split(of: id)
-                let whole = split.map { $0.tabs.allSatisfy(ids.contains) } ?? false
+                let whole = split.map { $0.tabs.allSatisfy { ids.contains($0) && tabs[$0]?.url != nil } } ?? false
                 batch.append(ClosedTab(
                     entry: entry, windowID: windowID, index: position,
                     previousTabID: position > 0 ? window.tabIDs[position - 1] : nil,
@@ -1044,8 +1048,10 @@ public final class TabStore {
 
     private func recordClosed(_ ids: [TabID], from window: TabWindow) {
         let batch = ids.enumerated().compactMap { position, id -> ClosedTab? in
-            guard let entry = tabs[id] else { return nil }
-            let split = window.split(of: id)
+            // Empty tabs have nothing to reopen.
+            guard let entry = tabs[id], entry.url != nil else { return nil }
+            // A split with an empty half reopens its page alone.
+            let split = window.split(of: id).flatMap { split in split.tabs.allSatisfy { tabs[$0]?.url != nil } ? split : nil }
             return ClosedTab(
                 entry: entry, windowID: window.id, index: position,
                 previousTabID: position > 0 ? ids[position - 1] : nil,

@@ -141,6 +141,63 @@ final class RecordingPersistence: TabPersistence {
         #expect(store.windows[0].tabIDs == [a])
     }
 
+    /// An empty tab is a tab (docs/state-rules.md, principle 7): it closes like any, but has
+    /// nothing to reopen, so a close of empty tabs alone makes no batch, and one with pages
+    /// brings back the pages only.
+    @Test func closingAnEmptyTabMakesNoBatch() {
+        let store = makeStore()
+        let a = store.open(url("a"))
+        let empty = store.open()
+        store.close(empty)
+        #expect(store.tabs[empty] == nil)
+        #expect(store.recentlyClosed.isEmpty, "nothing to reopen")
+        let second = store.open()
+        store.close([a, second])
+        #expect(store.recentlyClosed.count == 1)
+        #expect(store.recentlyClosed.last?.tabs.map(\.entry.id) == [a])
+    }
+
+    @Test func closeAllOfEmptyTabsAloneMakesNoBatch() {
+        let store = makeStore()
+        let window = store.windows[0].id
+        store.open()
+        store.open()
+        store.closeAllTabs(in: window)
+        #expect(store.windows[0].tabIDs.isEmpty)
+        #expect(store.recentlyClosed.isEmpty)
+    }
+
+    /// A split of a page and an empty tab closed whole brings back the page alone, as a tab of its
+    /// own: the empty half has nothing to reopen.
+    @Test func aClosedSplitWithAnEmptyHalfReopensThePageAlone() {
+        let store = makeStore()
+        let window = store.windows[0].id
+        let a = store.open(url("a"))
+        let empty = store.open(inBackground: true)
+        store.open(url("c"))
+        store.select(a)
+        store.split(window, showing: empty)
+        #expect(store.windows[0].splits.count == 1, "a page and an empty tab are a split entry")
+        store.close([a, empty])
+        #expect(store.reopenLastClosed() == [a])
+        #expect(store.windows[0].splits.isEmpty)
+        #expect(store.windows[0].panes == [a])
+    }
+
+    /// Empty tabs persist like any regular tab (relaunch brings them back); private ones never.
+    @Test func emptyTabsAreSavedAndRestored() {
+        let store = makeStore()
+        let a = store.open(url("a"))
+        let empty = store.open()
+        let privateEmpty = store.open(isPrivate: true)
+        let saved = persistence.lastSession
+        #expect(Set(saved?.tabs.map(\.id) ?? []) == [a, empty])
+        #expect(saved?.tabs.contains { $0.id == privateEmpty } == false)
+        let restored = makeStore(saved!)
+        #expect(restored.windows[0].tabIDs == [a, empty])
+        #expect(restored.tabs[empty]?.url == nil)
+    }
+
     @Test func reopenClosedBringsBackExactlyThatBatch() {
         let store = makeStore()
         let a = store.open(url("a")), b = store.open(url("b")), c = store.open(url("c"))
@@ -382,6 +439,17 @@ final class RecordingPersistence: TabPersistence {
         }
         #expect(entries.map(\.id) == [idle])
         #expect(date == clock.now)
+    }
+
+    /// An idle empty tab stays open: archived, it would bring nothing back.
+    @Test func archiveLeavesEmptyTabsOpen() async {
+        let store = makeStore()
+        let empty = store.open(inBackground: true)
+        let idle = store.open(url("idle"), inBackground: true)
+        store.open(url("shown"))
+        clock.advance(ArchiveAfter.oneDay.interval! + 1)
+        #expect(await store.archiveIdleTabs(after: .oneDay) == [idle])
+        #expect(store.tabs[empty] != nil)
     }
 
     @Test func archiveIntervalsFollowTheSetting() async {

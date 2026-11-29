@@ -312,7 +312,9 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         if let id {
             let tab = browser.session.tabs.tab(id)
             swipe.neighbour = tab
-            if tab.tier != .discarded {
+            // An empty tab's page is its start screen, which the shell draws: its picture moves
+            // in, never its blank web view.
+            if tab.tier != .discarded, !browser.session.tabs.isEmpty(id) {
                 // Live: the real page, re-parented into the preview (no reload).
                 browser.session.pool.attach(tab, to: swipe.preview)
                 swipe.attachedLive = true
@@ -321,7 +323,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
             }
             browser.pill.beginHostSlide(to: tab.url)
         } else if side > 0, (gestureRules ?? browser.currentRules()).offersNewTabCard {
-            // Past the last tab, from a page only: past an empty tab it would make a second one.
+            // Past the last tab, from any tab: New Tab always adds one.
             swipe.isNewTabCard = true
             swipe.preview.addSubview(NewTabCard(frame: swipe.preview.bounds))
             browser.pill.beginHostSlide(to: nil)

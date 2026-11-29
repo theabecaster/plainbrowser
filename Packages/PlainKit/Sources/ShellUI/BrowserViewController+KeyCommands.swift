@@ -98,11 +98,10 @@ extension BrowserViewController {
         return super.canPerformAction(action, withSender: sender)
     }
 
-    /// The tab list ⌘1 to ⌘9 pick from: the on-screen tab's own list, its page tabs and itself.
+    /// The tab list ⌘1 to ⌘9 pick from: the on-screen tab's own list, every tab of it.
     private var shortcutTabList: [TabID] {
         guard let tab = currentTab else { return [] }
-        let tabs = session.tabs
-        return tabs.entries(private: tab.isPrivate).filter { $0.id == tab.id || !tabs.isEmpty($0.id) }.map(\.id)
+        return session.tabs.entries(private: tab.isPrivate).map(\.id)
     }
 
     /// The rule for `shortcut` now. A sheet over the browser owns the keys; over the gallery only

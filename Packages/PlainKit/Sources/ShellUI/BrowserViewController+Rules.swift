@@ -53,9 +53,9 @@ extension BrowserViewController {
         state.isFindOpen = isFindOpen
         // Tabs of other profiles count: the switcher is the way to them.
         state.others = tabs.otherTabCount(besides: tab.id) + tabs.otherProfilesTabCount
-        // The list the bar swipe moves through: the tab on screen and its list's page tabs.
+        // The list the bar swipe moves through: every tab of the on-screen tab's list.
         let list = tabs.entries(private: tab.isPrivate)
-        state.listCount = list.count { $0.id == tab.id || !tabs.isEmpty($0.id) }
+        state.listCount = list.count
         // What the tabs menu's Close All Tabs would close (TabStore.closeAllTabs).
         state.closableInList = tab.isPrivate
             ? list.count : list.count { !(FixedChoices.closeAllKeepsPinnedTabs && $0.isPinned) }
@@ -218,7 +218,7 @@ extension BrowserViewController {
     /// VoiceOver hears how many tabs are open and, with two or more profiles, the window's
     /// profile ("3 tabs, Work"; no badge).
     private func applyTabsFace() {
-        let open = rules.state.others + (rules.state.hasPage ? 1 : 0)
+        let open = rules.state.others + (rules.state.hasTab ? 1 : 0)
         let count = open == 1 ? String(localized: "1 tab") : String(localized: "\(open) tabs")
         let value = shownProfileName.map { "\(count), \($0)" } ?? count
         buttonBar.setAccessibilityValue(value, for: .tabs)

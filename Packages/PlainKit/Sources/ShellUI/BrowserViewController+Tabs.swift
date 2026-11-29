@@ -153,7 +153,7 @@ extension BrowserViewController {
             title: opensPrivate ? "New Private Tab" : "Leave Private",
             image: UIImage(systemName: opensPrivate ? "hand.raised" : "hand.raised.slash")
         ) { [weak self] _ in
-            self?.openNewTab(private: opensPrivate)
+            if opensPrivate { self?.openNewTab(private: true) } else { self?.leavePrivate() }
         }
         newTab.accessibilityIdentifier = opensPrivate ? "more.newPrivateTab" : "more.leavePrivate"
         var items: [UIMenuElement] = [newTab]
@@ -202,28 +202,21 @@ extension BrowserViewController {
         show(tab)
     }
 
-    /// New Tab and New Private Tab: an empty tab, straight to the search field. An empty tab of the
-    /// same kind already on screen is reused, so empty tabs never pile up (state rules, principle 7).
+    /// New Tab and New Private Tab: a new empty tab, straight to the search field. Always a new
+    /// tab, from an empty tab too: as many as the user wants (owner, 2026-11-29; state rules,
+    /// principle 7).
     func openNewTab(private isPrivate: Bool) {
         OpenIntervals.begin(Signposts.newTabReady, until: UIResponder.keyboardDidShowNotification)
         OpenIntervals.begin(Signposts.newTabKeyboardStart, until: UIResponder.keyboardWillShowNotification)
         // From the gallery the page under it is not where the user was: no way back to it.
         let fromGallery = isShowingGallery
         if fromGallery { dismissGalleryFading() }
-        if let current = currentTab, current.isPrivate == isPrivate, session.tabs.isEmpty(current.id) {
-            // The empty tab on screen is the new tab: its open is the field opening on it.
-            let signposter = Signposts.signposter
-            let interval = signposter.beginInterval(Signposts.tabOpen, id: signposter.makeSignpostID(), "reused")
-            beginAddressEditing()
-            signposter.endInterval(Signposts.tabOpen, interval)
-            return
-        }
-        // From a page of the same kind: closing the field untouched goes back to it
-        // (`returnFromUntouchedNewTab`). Never across modes: closing the sheet must not change the
-        // mode, so a private tab over a regular page stays on the private start screen.
-        let back = fromGallery ? nil : currentTab.flatMap { page in
-            session.tabs.isEmpty(page.id) || !NewTabRules.keepsWayBack(newIsPrivate: isPrivate, backIsPrivate: page.isPrivate)
-                ? nil : page.id
+        // From a tab of the same kind, a page or an empty tab: closing the field untouched goes
+        // back to it (`returnFromUntouchedNewTab`), a cancel of this New Tab. Never across modes:
+        // closing the sheet must not change the mode, so a private tab over a regular page stays
+        // on the private start screen.
+        let back = fromGallery ? nil : currentTab.flatMap { tab in
+            NewTabRules.keepsWayBack(newIsPrivate: isPrivate, backIsPrivate: tab.isPrivate) ? tab.id : nil
         }
         let tab = session.tabs.newTab(isPrivate: isPrivate)
         show(tab)
@@ -235,18 +228,30 @@ extension BrowserViewController {
     }
 
     /// The user closed the search sheet (`dismissSearchSheet`: a swipe down, a tap on the page,
-    /// the grabber, Cancel, Escape). Over a New Tab opened from a page, with nothing typed and
-    /// nothing opened, the page comes back and the empty tab, left, drops by itself (state rules,
-    /// principle 7), so a stray "+" or swipe costs nothing. Arc's search over a page works the same
-    /// way. Typed text keeps the new tab; so does the field closing for any other reason
-    /// (backgrounding, a sheet, the gallery, a pane). Called before the field ends (which clears
-    /// the way back), so the closing sheet lands on the page.
+    /// the grabber, Cancel, Escape). Over a New Tab opened from a tab of its kind, with nothing
+    /// typed and nothing opened, that tab comes back and the untouched new tab goes with no Reopen:
+    /// the close cancels the New Tab, so a stray "+" or swipe costs nothing (owner, 2026-11-28).
+    /// Arc's search over a page works the same way. Typed text keeps the new tab; so does the
+    /// field closing for any other reason (backgrounding, a sheet, the switcher, a pane): there it
+    /// is a tab like any other. Called before the field ends (which clears the way back), so the
+    /// closing sheet lands on the tab.
     func returnFromUntouchedNewTab(_ pending: NewTabReturn?, untouched: Bool) {
-        guard untouched, let pending, currentTab?.id == pending.made, session.tabs.isEmpty(pending.made),
+        guard untouched, let pending, let made = currentTab, made.id == pending.made, session.tabs.isEmpty(pending.made),
               session.tabs.focusedPane == pending.pane,
               let back = session.tabs.existingTab(pending.back), !isShownInOtherPane(back.id) else { return }
         Signposts.signposter.emitEvent(Signposts.barNewTab, "returned")
         show(back)
+        dropEmptyTab(made)
+    }
+
+    /// Leave Private on an empty private tab (the start screen's shortcut, More): an empty regular
+    /// tab takes its place, with the field open, and the empty private tab goes with no trace, so
+    /// leaving private leaves no private tab behind and adds none (state rules §3).
+    func leavePrivate() {
+        let left = currentTab.flatMap { $0.isPrivate && session.tabs.isEmpty($0.id) ? $0 : nil }
+        openNewTab(private: false)
+        tabsUI.newTabReturn = nil
+        if let left { dropEmptyTab(left) }
     }
 
     /// The bar's New Tab button: a tab of the kind on screen, like the swipe past the last tab, so
@@ -307,13 +312,23 @@ extension BrowserViewController {
     // MARK: Neighbour previews
 
     /// A picture of a tab without a web view: the 2x snapshot or thumbnail kept for neighbours,
-    /// pinned to the top; the paper where there is none.
+    /// pinned to the top; the paper where there is none. An empty tab shows its start screen (its
+    /// own picture, else its mode's), on Night when private: a bar swipe onto it lands on what
+    /// moved in.
     func tabPicture(for id: TabID, size: CGSize) -> UIView {
         let view = UIView(frame: CGRect(origin: .zero, size: size))
-        Paper.apply(to: view)
-        if let image = tabsUI.previews[id] ?? session.pool.thumbnails.cachedThumbnail(for: id), image.size.width > 0 {
+        let isPrivate = session.tabs.entry(id)?.isPrivate ?? false
+        if isPrivate { view.backgroundColor = Palette.privateBackground } else { Paper.apply(to: view) }
+        let empty = session.tabs.isEmpty(id)
+        let picture = empty ? tabsUI.previews[id] ?? startPicture(for: id)
+            : tabsUI.previews[id] ?? session.pool.thumbnails.cachedThumbnail(for: id)
+        // A start screen picture leaves out the strip a floating bar covers, as a thumbnail does:
+        // it sits that far down, where the live start screen shows the same.
+        // Only a full-screen preview starts at the top; a thumbnail kept as a preview does not.
+        let top = empty && !tabsUI.fullPreviews.contains(id) ? currentTab.map { session.pool.obscuredTop(for: $0) } ?? 0 : 0
+        if let image = picture, image.size.width > 0 {
             let imageView = UIImageView(image: image)
-            imageView.frame = CGRect(x: 0, y: 0, width: size.width, height: size.width * image.size.height / image.size.width)
+            imageView.frame = CGRect(x: 0, y: top, width: size.width, height: size.width * image.size.height / image.size.width)
             view.addSubview(imageView)
         }
         return view
@@ -322,6 +337,16 @@ extension BrowserViewController {
     /// Before `incoming` replaces `outgoing` on screen: a neighbour of the new tab keeps a 2x
     /// full-screen picture of itself, taken now while its page is still in the window.
     func keepPreview(of outgoing: Tab, beside incoming: Tab) {
+        // An empty tab's picture is its start screen, still on screen now: its card and its
+        // neighbour preview both (the web view under it is blank).
+        if session.tabs.isEmpty(outgoing.id) {
+            // Not under the open field: that tab comes back to its resting start screen, which its
+            // mode's picture already shows.
+            if !isEditingAddress, let picture = startScreenPicture() { session.pool.thumbnails.store(picture, for: outgoing) }
+            tabsUI.previews[outgoing.id] = nil
+            tabsUI.fullPreviews.remove(outgoing.id)
+            return
+        }
         let neighbours = session.tabs.neighbours(of: incoming.id)
         guard outgoing.id == neighbours.previous || outgoing.id == neighbours.next else { return }
         let id = outgoing.id

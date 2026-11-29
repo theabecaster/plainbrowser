@@ -200,7 +200,8 @@ final class TabCardView: UIView {
     }
 
     func setFavicon(_ image: UIImage?) {
-        faviconView.image = image ?? UIImage(systemName: "globe")
+        // A New Tab has no site: the magnifier, as its row in the strip and the sidebar.
+        faviconView.image = image ?? UIImage(systemName: isBlankTab ? "magnifyingglass" : "globe")
         updatePlaceholder()
     }
 
@@ -279,17 +280,22 @@ final class TabCardView: UIView {
     }
 
     private func updatePlaceholder() {
-        // A new tab has no page: its card is the start screen (the mark on paper), never a blank
-        // white card.
-        blankMark.isHidden = !isBlankTab
-        imageView.isHidden = isBlankTab
+        // A new tab has no page: its card is its start screen. The picture the shell drew of it
+        // when it left the screen (`ThumbnailService.store`), else the mark on paper (a tab
+        // restored at launch), never a blank white card.
+        let drawsStart = isBlankTab && imageView.image == nil
+        blankMark.isHidden = !drawsStart
+        imageView.isHidden = drawsStart
         // A new tab's card shows its start screen as the tab shows it: in the window's own
         // appearance (the Appearance setting's override, else the system's), not the gallery's
-        // always-dark one.
+        // always-dark one; a private one on Night, drawn dark, as the private start screen.
         let windowStyle = window?.overrideUserInterfaceStyle ?? .unspecified
         let pageStyle = windowStyle != .unspecified
             ? windowStyle : (window?.windowScene?.traitCollection ?? traitCollection).userInterfaceStyle
-        if isBlankTab {
+        if drawsStart, isPrivateTab {
+            thumbnailContainer.overrideUserInterfaceStyle = .dark
+            thumbnailContainer.backgroundColor = Palette.privateBackground
+        } else if drawsStart {
             // Paper follows the page's appearance through the override, and stays current
             // (the tile arriving, Increase Contrast) like every other Paper surface.
             thumbnailContainer.overrideUserInterfaceStyle = pageStyle

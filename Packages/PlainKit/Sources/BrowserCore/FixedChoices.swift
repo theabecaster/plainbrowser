@@ -1316,7 +1316,7 @@ public enum FixedChoices {
         "favourites", "bookmarks", "watchlist", "purchases", "wallet",
     ]
     /// Words that make a compound first segment private too (`reset-your-account-password`,
-    /// `account-settings`, `signIn`), however many words it has. Words of three letters or more.
+    /// `account-settings`, `signIn`), however many words it has.
     public static let chatPrivateFirstSegmentWords: Set<String> = [
         "login", "logon", "signin", "signup", "logout", "signout", "account", "accounts", "settings", "inbox",
         "checkout", "cart", "billing", "payment", "admin", "dashboard", "auth", "oauth", "sso", "password",
@@ -1331,6 +1331,9 @@ public enum FixedChoices {
         "dl", "verify", "verification", "confirm", "confirmation", "unsubscribe", "magic", "magiclink",
         "activate", "activation", "claim", "redeem",
     ]
+    /// The shortest word of a compound first segment matched against those lists: one- and
+    /// two-letter words (`s`, `my`) would match too much inside ordinary slugs (`s-and-p-500`).
+    public static let chatRouteWordMinLength = 3
     /// Sites where one of those first segments is a public section: Lobsters' stories live under `/s/`.
     public static let chatShareFirstSegmentExemptions: [String: Set<String>] = ["lobste.rs": ["s"]]
     /// Search results get the site's thread only: a results page is what one person typed, not a
@@ -1405,6 +1408,9 @@ public enum FixedChoices {
     /// Short-link hosts whose first path segment is a page id, and the address it stands for:
     /// one thread for a video however it was shared.
     public static let chatShortLinks: [String: String] = ["youtu.be": "https://www.youtube.com/watch?v="]
+    /// The longest id a short link's path may hold to be rewritten: video ids are 11, so anything
+    /// past this is not a short link's id and the address is keyed as it is.
+    public static let chatShortLinkMaxIDLength = 64
     /// AMP caches that serve a copy of another site's article under a path prefix, by host (a key
     /// starting with `.` matches every host ending with it). After the prefix, `s/` means https.
     /// The article's own thread is the right one; the cache is only how it was reached. A site's

@@ -475,7 +475,7 @@ enum ChatRewrite {
         let path = url.path(percentEncoded: true)
         if let template = FixedChoices.chatShortLinks[host] {
             let id = path.dropFirst()
-            guard (1...64).contains(id.utf8.count),
+            guard (1...FixedChoices.chatShortLinkMaxIDLength).contains(id.utf8.count),
                   id.utf8.allSatisfy({ ASCII.isLetter($0) || ASCII.isDigit($0) || $0 == UInt8(ascii: "-") || $0 == UInt8(ascii: "_") })
             else { return nil }
             return URL(string: template + id)
@@ -641,11 +641,11 @@ struct SafetyView {
     // MARK: Rules
 
     /// A segment named by `names` as a whole (letters and digits only, so `sign-in` is
-    /// `signin`), or holding one of `words` as a word of three letters or more.
+    /// `signin`), or holding one of `words` as a word of `chatRouteWordMinLength` letters or more.
     static func matches(_ segment: String, _ names: Set<String>, words: Set<String>) -> Bool {
         let stem = dropExtension(segment)
         if names.contains(compact(stem)) { return true }
-        return Self.words(of: stem).contains { $0.count >= 3 && words.contains($0) }
+        return Self.words(of: stem).contains { $0.count >= FixedChoices.chatRouteWordMinLength && words.contains($0) }
     }
 
     /// A parameter name that names a secret: as a whole without separators (`accesstoken`,

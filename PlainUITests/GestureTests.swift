@@ -245,4 +245,34 @@ final class GestureTests: XCTestCase {
         )
         XCTAssertTrue(app.otherElements["sidePane"].waitForExistence(timeout: 3), "then it opens the side pane")
     }
+
+    /// The leading edge swipe on a link-opened tab's first page closes it and shows its opener,
+    /// as Back does there; a short swipe let go goes back to the page and closes nothing.
+    func testLeadingEdgeSwipeReturnsToTheOpener() throws {
+        let app = try launch()
+        go(app, to: "/opener", heading: "Opener Page")
+        app.webViews.links["Open B in a new tab"].tap()
+        waitForPage(app, "Page B")
+        let window = app.windows.firstMatch
+        let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 1, dy: 0))
+        // A short swipe, held still before it lifts: the page goes back, the tab stays.
+        edge.press(
+            forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)),
+            withVelocity: .slow, thenHoldForDuration: 0.4
+        )
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].exists, "a short swipe keeps the tab")
+        // Past a third of the width: back on the opener, live.
+        edge.press(
+            forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)),
+            withVelocity: .default, thenHoldForDuration: 0.05
+        )
+        waitForPage(app, "Opener Page")
+        XCTAssertTrue(app.webViews.links["Open B in a new tab"].isHittable, "the opener takes touches at once")
+        app.buttons["tabs"].firstMatch.tap()
+        let gallery = app.scrollViews["tabGallery"]
+        XCTAssertTrue(gallery.waitForExistence(timeout: 3))
+        let one = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1 tab"), object: gallery)
+        XCTAssertEqual(XCTWaiter().wait(for: [one], timeout: 4), .completed, "the link's tab closed")
+    }
 }

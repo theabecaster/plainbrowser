@@ -75,6 +75,27 @@ final class GestureCaptureTests: XCTestCase {
         shot("gestures-closeall")
     }
 
+    /// The edge swipe back to the opener, held halfway for 3 s: the opener's live page shows under
+    /// the leaving one (with the pop's parallax and shadow), not paper. The hold is for frames
+    /// taken from outside the test (`simctl io screenshot` in a loop, or a recording); the test's
+    /// own shots are before and after.
+    func testCaptureOpenerEdgeSwipe() {
+        let app = launch()
+        go(app, "/opener", heading: "Opener Page")
+        app.webViews.links["Open B in a new tab"].tap()
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitForExistence(timeout: 10))
+        pause(1)
+        shot("gestures-opener-before")
+        let window = app.windows.firstMatch
+        let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 1, dy: 0))
+        edge.press(
+            forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)),
+            withVelocity: .slow, thenHoldForDuration: 3
+        )
+        pause(1.5)
+        shot("gestures-opener-after")
+    }
+
     /// A slow pull, held past the threshold, then let go: the video shows the colors running
     /// faster toward the threshold, the fill and the spin. Then the same in a private tab.
     func testCapturePullSlowly() {

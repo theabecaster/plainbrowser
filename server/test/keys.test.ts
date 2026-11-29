@@ -100,5 +100,9 @@ describe("bodyLength", () => {
     expect(bodyLength("é")).toBe(2); // e + combining accent: two scalars
     expect(bodyLength("👍🏽")).toBe(2); // emoji + skin tone: two scalars
     expect(bodyLength("x".repeat(BODY_MAX_SCALARS))).toBe(BODY_MAX_SCALARS);
+    // Unicode White_Space, not String.trim(): NEL and the ideographic space go, a BOM stays.
+    expect(bodyLength("\u0085hi\u3000")).toBe(2);
+    expect(bodyLength("\uFEFFhi")).toBe(3);
+    expect(bodyLength(" \u00A0\u2028 ")).toBe(0);
   });
 });

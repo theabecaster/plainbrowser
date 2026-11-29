@@ -359,8 +359,9 @@ final class AddressPill: UIView {
             func text(cut: Int) -> NSAttributedString {
                 // Whole characters only: never half an emoji or a letter without its accent. The
                 // last character stays whole too, even where nothing more fits.
-                let last = characters.rangeOfComposedCharacterSequence(at: max(0, cut - 1))
-                let cut = cut > 0 ? (NSMaxRange(last) < plain.length ? NSMaxRange(last) : last.location) : 0
+                guard cut > 0, cut <= plain.length else { return Self.privateMarked(plain, onPage: word) }
+                let last = characters.rangeOfComposedCharacterSequence(at: cut - 1)
+                let cut = NSMaxRange(last) < plain.length ? NSMaxRange(last) : last.location
                 guard cut > 0 else { return Self.privateMarked(plain, onPage: word) }
                 let rest = NSMutableAttributedString(attributedString: plain.attributedSubstring(from: NSRange(location: cut, length: plain.length - cut)))
                 rest.insert(NSAttributedString(string: "…", attributes: rest.attributes(at: 0, effectiveRange: nil)), at: 0)

@@ -61,6 +61,22 @@ private final class FakeWidgets: WidgetReloading, @unchecked Sendable {
     func reloadWidgets() { lock.withLock { count += 1 } }
 }
 
+/// Answers with fixed icons by site and records which sites were asked.
+private actor FakeIconFetcher: SiteIconFetching {
+    let icons: [String: Data]
+    private(set) var asked: [String] = []
+
+    init(icons: [String: Data]) {
+        self.icons = icons
+    }
+
+    func icon(for page: URL) async -> Data? {
+        let site = page.host() ?? ""
+        asked.append(site)
+        return icons[site]
+    }
+}
+
 @Suite struct SystemSyncTests {
     private let folder = FileManager.default.temporaryDirectory.appending(path: "SystemSync-\(UUID().uuidString)")
     private var file: SharedFavoritesFile { SharedFavoritesFile(url: folder.appending(path: "favorites.json")) }
@@ -97,6 +113,42 @@ private final class FakeWidgets: WidgetReloading, @unchecked Sendable {
         try await eventually { await index.calls.last == .replace(["favorite:https://b.example"], domain: "favorites") }
         #expect(widgets.reloads >= 3)
         #expect(indexed.read().map(\.title) == ["b.example"])
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// The shared favorites carry their sites' icons: a visited site's from the database, a
+    /// never-visited one's fetched once and stored there too. Spotlight gets no icons.
+    @Test func favoritesCarryTheirSiteIcons() async throws {
+        let database = try AppDatabase.inMemory()
+        let visited = Data("visited-icon".utf8)
+        try await database.saveFavicon(Favicon(host: "a.example", data: visited, updatedAt: .now))
+        let fetched = Data("fetched-icon".utf8)
+        let fetcher = FakeIconFetcher(icons: ["b.example": fetched])
+        let index = FakeIndex()
+        let file = file
+        let sync = SystemSync(file: file, indexed: indexed, index: index, widgets: FakeWidgets(), icons: fetcher)
+        let following = Task { await sync.follow(database) }
+        defer { following.cancel() }
+
+        try await database.addFavorite(url: URL(string: "https://www.a.example/")!, title: "A")
+        try await database.addFavorite(url: URL(string: "https://b.example/page")!, title: "B")
+        try await database.addFavorite(url: URL(string: "https://c.example")!, title: "C")
+        try await eventually { file.read().map { $0.icon != nil } == [true, true, false] }
+        let shared = file.read()
+        #expect(file.iconData(for: shared[0]) == visited)
+        #expect(file.iconData(for: shared[1]) == fetched)
+        #expect(try await database.favicon(forHost: "b.example")?.data == fetched, "the app's lists get it too")
+        #expect(indexed.read().allSatisfy { $0.icon == nil })
+
+        // Another change asks no site twice.
+        try await database.addFavorite(url: URL(string: "https://d.example")!, title: "D")
+        try await eventually { file.read().count == 4 }
+        #expect(await fetcher.asked.sorted() == ["b.example", "c.example", "d.example"])
+
+        // An icon no favorite names any more goes.
+        try await database.removeFavorite(url: URL(string: "https://www.a.example/")!)
+        try await eventually { file.read().count == 3 }
+        #expect(file.iconData(for: shared[0]) == nil)
         try? FileManager.default.removeItem(at: folder)
     }
 

@@ -1,4 +1,5 @@
 import BrowserCore
+import CryptoKit
 import Foundation
 
 /// The App Group the app and its widget extension share. Both targets list it in their
@@ -29,15 +30,35 @@ public enum AppGroup {
 public struct SharedFavorite: Hashable, Sendable, Codable, Identifiable {
     public var url: URL
     public var title: String
+    /// The site icon's file in `SharedFavoritesFile.iconsDirectory`, nil while the site has none
+    /// (the widget shows the monogram). Named by its content, so a new icon is a new name.
+    public var icon: String?
 
     public var id: String { url.absoluteString }
 
     /// The favorite's name is its title, or the site's host without "www." when it has none. The
     /// same rule as the favorites above the keyboard, so a favorite reads the same everywhere.
-    public init(url: URL, title: String?) {
+    public init(url: URL, title: String?, icon: String? = nil) {
         let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.url = url
         self.title = trimmed.isEmpty ? Self.siteName(url) : trimmed
+        self.icon = icon
+    }
+
+    /// The same favorite without its icon (what Spotlight takes).
+    public var withoutIcon: SharedFavorite {
+        var copy = self
+        copy.icon = nil
+        return copy
+    }
+
+    /// The key site icons are stored under: the host, lowercased, without a leading "www." (as
+    /// `FaviconService` keeps them). Nil for anything but a web page.
+    public var iconSite: String? {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              var host = url.host()?.lowercased(), !host.isEmpty else { return nil }
+        if host.hasPrefix("www.") { host.removeFirst(4) }
+        return host.isEmpty ? nil : host
     }
 
     /// The disc's letter: the name's first letter or digit, uppercased.
@@ -86,6 +107,44 @@ public struct SharedFavoritesFile: Sendable {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(favorites).write(to: url, options: [.atomic])
     }
+
+    // MARK: Site icons
+
+    /// Where the favorites' icons are, next to the file: one small PNG per icon.
+    public var iconsDirectory: URL {
+        url.deletingLastPathComponent().appending(path: "icons", directoryHint: .isDirectory)
+    }
+
+    /// The favorite's icon as stored (PNG), or nil when it has none or the file is gone.
+    public func iconData(for favorite: SharedFavorite) -> Data? {
+        guard let name = favorite.icon, Self.isIconName(name) else { return nil }
+        return try? Data(contentsOf: iconsDirectory.appending(path: name))
+    }
+
+    /// Writes `data` under a name made from its content and returns the name. The same icon
+    /// twice is one file, written once.
+    public func writeIcon(_ data: Data) throws -> String {
+        let name = SHA256.hash(data: data).prefix(12).map { String(format: "%02x", $0) }.joined() + ".png"
+        let file = iconsDirectory.appending(path: name)
+        guard !FileManager.default.fileExists(atPath: file.path) else { return name }
+        try FileManager.default.createDirectory(at: iconsDirectory, withIntermediateDirectories: true)
+        try data.write(to: file, options: [.atomic])
+        return name
+    }
+
+    /// Removes the icons no name in `kept` points to. Call it after the list naming `kept` is
+    /// written, so a widget reading the list never finds an icon gone.
+    public func removeIcons(except kept: Set<String>) {
+        let manager = FileManager.default
+        guard let names = try? manager.contentsOfDirectory(atPath: iconsDirectory.path) else { return }
+        for name in names where !kept.contains(name) {
+            try? manager.removeItem(at: iconsDirectory.appending(path: name))
+        }
+    }
+
+    private static func isIconName(_ name: String) -> Bool {
+        name.hasSuffix(".png") && !name.contains("/") && !name.hasPrefix(".")
+    }
 }
 
 /// What the search widget shows: the first favorites that fit its row. Plain values, so the
@@ -95,14 +154,23 @@ public struct SearchWidgetContent: Hashable, Sendable {
     public static let favoriteSlots = 4
 
     public var favorites: [SharedFavorite]
+    /// The shown favorites' icons (PNG), by favorite id; a favorite without one shows its monogram.
+    public var icons: [String: Data]
 
-    public init(favorites: [SharedFavorite]) {
+    public init(favorites: [SharedFavorite], icons: [String: Data] = [:]) {
         self.favorites = Array(favorites.prefix(Self.favoriteSlots))
+        let shown = Set(self.favorites.map(\.id))
+        self.icons = icons.filter { shown.contains($0.key) }
     }
 
-    /// From the App Group file (empty when there is none).
+    /// From the App Group file (empty when there is none), with the icons of the favorites shown.
     public init(file: SharedFavoritesFile?) {
-        self.init(favorites: file?.read() ?? [])
+        let favorites = Array((file?.read() ?? []).prefix(Self.favoriteSlots))
+        var icons: [String: Data] = [:]
+        for favorite in favorites {
+            if let data = file?.iconData(for: favorite) { icons[favorite.id] = data }
+        }
+        self.init(favorites: favorites, icons: icons)
     }
 
     /// The widget gallery's sample, before the user has favorites of their own.

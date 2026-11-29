@@ -26,7 +26,7 @@ public struct SearchWidgetView: View {
         case .accessoryCircular: AccessoryCircular()
         case .accessoryRectangular: AccessoryRectangular()
         case .accessoryInline: Label("Search Plain", systemImage: "magnifyingglass")
-        case .systemMedium: MediumSearch(favorites: entry.content.favorites)
+        case .systemMedium: MediumSearch(favorites: entry.content.favorites, icons: entry.content.icons)
         default: SmallSearch()
         }
     }
@@ -51,6 +51,8 @@ struct SmallSearch: View {
 /// dawn window fills the row and the whole widget searches.
 struct MediumSearch: View {
     let favorites: [SharedFavorite]
+    /// PNGs by favorite id (`SearchWidgetContent.icons`).
+    var icons: [String: Data] = [:]
 
     var body: some View {
         VStack(spacing: 12) {
@@ -67,7 +69,7 @@ struct MediumSearch: View {
                     HStack(alignment: .top, spacing: 0) {
                         ForEach(favorites) { favorite in
                             Link(destination: PlainLink.url(for: .open(favorite.url))) {
-                                FavoriteDisc(favorite: favorite)
+                                FavoriteDisc(favorite: favorite, icon: icons[favorite.id].flatMap(UIImage.init(data:)))
                             }
                             .frame(width: slot)
                         }
@@ -112,19 +114,35 @@ struct SearchField: View {
     }
 }
 
-/// A favorite: the monogram disc and its name, as above the keyboard in the app.
+/// A favorite: its site's icon on the disc (the monogram while it has none) and its name, as
+/// above the keyboard in the app.
 struct FavoriteDisc: View {
     let favorite: SharedFavorite
+    var icon: UIImage?
     @Environment(\.widgetRenderingMode) private var mode
 
     var body: some View {
         VStack(spacing: 5) {
-            Text(favorite.monogram)
-                .font(.system(size: 19, weight: .semibold))
-                .foregroundStyle(mode == .fullColor ? AnyShapeStyle(Color(Palette.accentOnGlass)) : AnyShapeStyle(.primary))
-                .widgetAccentable()
-                .frame(width: 44, height: 44)
-                .background(Circle().fill(mode == .fullColor ? AnyShapeStyle(Color(Palette.surface)) : AnyShapeStyle(.primary.opacity(0.14))))
+            Group {
+                if let icon {
+                    // The icon in its own colors on paper; in the tinted and clear styles, in
+                    // the tint's shades.
+                    Image(uiImage: icon)
+                        .resizable()
+                        .interpolation(.high)
+                        .widgetAccentedRenderingMode(.desaturated)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 26, height: 26)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                } else {
+                    Text(favorite.monogram)
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(mode == .fullColor ? AnyShapeStyle(Color(Palette.accentOnGlass)) : AnyShapeStyle(.primary))
+                        .widgetAccentable()
+                }
+            }
+            .frame(width: 44, height: 44)
+            .background(Circle().fill(mode == .fullColor ? AnyShapeStyle(Color(Palette.surface)) : AnyShapeStyle(.primary.opacity(0.14))))
             Text(favorite.title)
                 .font(.caption2)
                 .foregroundStyle(mode == .fullColor ? AnyShapeStyle(Color(Palette.textPrimary)) : AnyShapeStyle(.primary))

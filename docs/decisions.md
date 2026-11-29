@@ -4365,8 +4365,12 @@ registrable domain, which needs the Public Suffix List: without it `alice.github
   opens, before any confirmation, so no chat at all when the host's suffix matches no listed rule
   (the implicit `*` would make `payroll.corp` a site), when the host is a tunnel, workspace or
   preview host (`chatTunnelHostSuffixes`, Vercel's `-git-` and Netlify's `--` preview names), or
-  when the label that names the site reads as a token. A token label above the site makes the
-  page site only.
+  when a label of the site key that the host chose reads as a token: the registrable label, and
+  the label a wildcard rule swallowed into the suffix (`*.run.app`); a host that is only a
+  wildcard's expansion (`abc.run.app`) gets none either (review 3). Those labels are judged more
+  strictly than paths: from 8 characters, hex with a digit or a letter-and-digit part that no
+  word vouches for is a token (`a3f9c0e1.github.io`), while `my-blog-2024` and `rust-lang` are
+  names; punycode labels are not judged. A token label above the site makes the page site only.
 - **The rules are a filter for the obvious, not permission to publish.** Permission is the
   user's: before a page thread starts, the sheet shows the exact address that becomes public. So
   the rules close deterministic bypasses and keep ordinary pages:
@@ -4383,7 +4387,9 @@ registrable domain, which needs the Public Suffix List: without it `alice.github
   - Search results: `search` and `results` segments and the search parameters, `s` and `k`
     included, except where a site uses them otherwise (X's `s`).
   - Opaque tokens: each run of a token's characters at least 16 long is judged, so punctuation
-    cannot hide one. UUIDs, hex and runs mixing letters and digits are tokens; letters are judged
+    cannot hide one. UUIDs (also before a file extension), hex of 16 or more and runs mixing
+    letters and digits are tokens; one- to three-letter chunks never vouch for a mixed part
+    (`a3f9-bec-d2c8-efa`, `Qm-Zp-Rt-…`), and count as words only with a vowel; letters are judged
     by word-likeness (camel-case humps against per-character case flips, vowels, consonant
     pairs), so `encodeURIComponent` and `Internationalization_and_localization` pass and
     `QmZpRtWxYbNcVjKhLfDsGaHu` does not. Numbers stay public ids. Every threshold is in
@@ -4393,10 +4399,13 @@ registrable domain, which needs the Public Suffix List: without it `alice.github
     the shape of Notion and Outline share pages, so it stays site only.
 - **Identity parameters are kept, sorted:** a common list (`id`, `p`, `t`, `v`, `title`,
   `article`, `story`, `item`, `post`, `thread`, `topic`, `tid`, `pid`, `page_id`) or a site's own
-  list (YouTube `v` only, with `list`, `index`, `t`, `si`, `pp` ignored there), in the query and in
-  a hash route's query. A script page (`viewtopic.php`, `index.*`) with other parameters is site
+  list, per route where it matters: YouTube's watch page is its `v` (`list`, `index`, `t`, `si`,
+  `pp` are context there), its playlist page its `list`, whose public ids (`PL`, `OL`, `UU`) are
+  allowed and whose personal ones (`LL`, `WL`) are not. In the query and in a hash route's query. A script page (`viewtopic.php`, `index.*`) with other parameters is site
   only: its identity cannot be told. YouTube's embed, Shorts and live addresses map to the watch
-  page; a Reddit post with or without its slug is one page, a comment keeps its id. A site's own
+  page; a Reddit post with or without its slug is one page, a comment keeps its id; an Amazon
+  product is its ASIN (`/dp/<ASIN>` from any slug or `/gp/product/` form); a Stack Exchange
+  question is its number without the slug, and an answer its own `/a/<id>`. A site's own
   `/amp` ending is no longer stripped (`/topics/amp` is a page); AMP caches, the `amp.` host and
   `?amp=1` still map back, and `rel=canonical` covers the rest.
 - **A page on a subdomain keeps its host** in its page key, as a network-path reference
@@ -4407,7 +4416,8 @@ registrable domain, which needs the Public Suffix List: without it `alice.github
 - **Perf cost:** about 150 KB in the binary. Nothing at launch or on page load. The main thread
   only asks `ChatKey.quickRefusal` (the caller's facts and the scheme, about 30 ns). The full
   answer (`eligibility`, `keys`) is `@concurrent`, reads the address once, builds the list on
-  first use and makes both hashes there. Measured on an M-series Mac, release build: the list in
+  first use and makes both hashes there; `urlHash` is internal, so nothing hashes an arbitrary
+  string on another thread (fixtures take hashes from `keys(for:)`). Measured on an M-series Mac, release build: the list in
   about 3 ms with 550 KB of heap kept (about 1.4 MB of footprint growth), under 1 µs a lookup;
   an ordinary address in 17 to 37 µs, a 2 KB query in 0.42 ms, an 8 KB one (the cap) in 1.8 ms,
   an overlong address in 6 µs, a huge authority refused in 0.5 µs. `ChatKeyBenchmarks` prints each case in debug and holds it under its own

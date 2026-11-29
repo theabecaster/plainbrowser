@@ -544,7 +544,9 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "1 tab", "\(why): the regular page waits",
                        file: file, line: line)
         let brightness = topBrightness(app)
-        XCTAssertLessThan(brightness, 0.4, "\(why): Night, not the regular look (brightness \(brightness))",
+        // Night under the private list reads about 0.1; the list's 70% Night tint over a regular
+        // (paper) screen would read about 0.35, so 0.2 tells the two apart.
+        XCTAssertLessThan(brightness, 0.2, "\(why): Night, not the regular look (brightness \(brightness))",
                           file: file, line: line)
     }
 

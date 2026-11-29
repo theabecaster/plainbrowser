@@ -425,7 +425,7 @@ and the icon picked on the intro's icon step from then on.
 | More → Archived Tabs | `archived`, regular list | |
 | More → Close All Tabs | The regular list has 2 or more tabs not pinned; the confirmation counts only those. In the private list it reads "Close All Private Tabs" and shows with any card | With one regular card, its swipe or menu closes it. Only the shown profile's tabs. Private: where people expect to end private browsing; nothing comes back. |
 | Empty private list | "Private tabs show up here, and Plain keeps no history of them." + New Private Tab | The user chose this list; it is an intentional empty state. |
-| Empty regular list (toggled to it with only private tabs open) | "Your open tabs show up here." + New Tab | Same. |
+| Empty regular list (toggled to it with only private tabs open, or opened from an empty regular tab with only private pages) | "Your open tabs show up here." + New Tab | Same. |
 | Card menu | Open in Other Pane (Duo split possible), Copy Link and Share (card has an address), Close Tab | Context menu: hide what does not apply. |
 
 ### Toasts

@@ -210,6 +210,16 @@ bucket B7"). Left: one of them, and one found on the way.
   so it likely reads Back, Forward, the address, Tabs, More, but only VoiceOver on a device can
   say. If it reads the address first, order the row in a plain container view of its own.
 
+### The held tab without its × (2026-11-29)
+
+- **The dark strip's menu lift draws two rings** around the tab on screen: its own Lagoon ring and,
+  just inside, a second edge (iPad captures, before and after this change). Seen on Night and
+  Deep Lagoon; light looks right. Check whether the lifted cell's border and the preview's
+  visible path disagree by a hairline.
+- **The × goes once the tab moves, not at the lift.** The lift and the menu's lift are the same
+  moment, so the × shows there and UIKit crossfades to the held picture when the drag begins. On
+  purpose; a device pass should confirm the crossfade does not read as a flicker.
+
 ## Wait (active lanes)
 
 - [WAIT private] **Bar over a dense grid.** In the inner-landscape grid, titles and close buttons

@@ -67,7 +67,7 @@ enum SplitEntryLook {
 /// A split in the strip: one capsule as wide as two tabs, the left pane's tile and title, a
 /// hairline, the right pane's. On screen it is the selected plate, and the half without the
 /// focus steps back; the focused half has the close button.
-final class SplitStripCell: UICollectionViewCell {
+final class SplitStripCell: UICollectionViewCell, TabDragHeldCell {
     static let reuseID = "SplitStripCell"
     var actions: SplitEntryActions?
 
@@ -78,6 +78,7 @@ final class SplitStripCell: UICollectionViewCell {
     }
     private let titles = [UILabel(), UILabel()]
     private let closeButton = UIButton(type: .system)
+    var closeControl: UIView { closeButton }
     private var split: TabListSplit?
     /// The half the last touch went down on; the strip reads it once when the entry is tapped.
     private var touchedHalf: Int?
@@ -225,7 +226,7 @@ extension SideTabCell: SideRowWidthFollowing {}
 /// A split in the sidebar: one row two tabs tall, the left pane's tab above the right one's, one
 /// mark around both. As `SideTabCell`, the row is as wide as the titled sidebar and the sidebar
 /// clips it, so the rail shows the two tiles alone.
-final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing {
+final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragHeldCell {
     static let reuseID = "SplitSideCell"
     var actions: SplitEntryActions?
 
@@ -235,6 +236,7 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing {
     }
     private let titles = [UILabel(), UILabel()]
     private let closeButton = UIButton(type: .system)
+    var closeControl: UIView { closeButton }
     private var split: TabListSplit?
     private var isPrivate = false
     private var visibleWidth = SideTabMetrics.rail

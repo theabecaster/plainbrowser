@@ -475,7 +475,9 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         Haptic.drop.prepare(in: collectionView)
         // A split moves as one; outside the list it carries its focused half's page.
         let tab = entry.tabs.first { $0.id == entry.primaryTabID }
-        return [TabDrag.item(id: id, tab: tab, newWindow: dataSource.newWindowActivity(for: entry.primaryTabID))]
+        let item = TabDrag.item(id: id, tab: tab, newWindow: dataSource.newWindowActivity(for: entry.primaryTabID))
+        item.previewProvider = heldTab(at: indexPath)
+        return [item]
     }
 
     public func collectionView(

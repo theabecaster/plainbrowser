@@ -42,7 +42,7 @@ enum SideTabMetrics {
 /// always as wide as the expanded sidebar; the sidebar clips it, so the rail shows the tile alone
 /// and a resize never lays a cell out again. Only the selection mark's width and the title's
 /// opacity follow the sidebar's width (`setVisibleWidth`).
-final class SideTabCell: UICollectionViewCell {
+final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
     static let reuseID = "SideTabCell"
 
     /// The close button was tapped.
@@ -52,6 +52,7 @@ final class SideTabCell: UICollectionViewCell {
     private let tile = SiteIconView(side: SideTabMetrics.tileSize, iconSide: SideTabMetrics.iconSize, radius: Radius.medium)
     private let titleLabel = UILabel()
     private let closeButton = UIButton(type: .system)
+    var closeControl: UIView { closeButton }
 
     private enum Mark { case none, focused, otherPane }
     private var markState = Mark.none

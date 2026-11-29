@@ -1519,4 +1519,58 @@ public enum FixedChoices {
     public static let chatWordVowels: Set<UInt8> = Set("aeiouy".utf8)
     /// A file extension dropped before a run is judged (`.html`, `.jpg`): at most this long.
     public static let chatFileExtensionMaxLength = 5
+||||||| ebd90041
+
+    // MARK: Chat network (docs/research/site-chat.md, docs/research/site-chat-api.md)
+
+    /// The chat server's API base (contract: `https://<CHAT_HOST>/v1`). The host is not chosen
+    /// yet, so this is a name under `.invalid`, which by RFC 2606 never resolves: a build made
+    /// before the host is set fails closed, with no request leaving the phone.
+    public static let chatBaseURL = URL(string: "https://chat.invalid/v1")!
+    /// A chat read (the site's room, a page of messages, the live connection's handshake) gives up
+    /// after this long and the sheet says so, with Try Again. Long enough for a cold connection on
+    /// a slow cellular link plus the server waking a sleeping room; URLSession's own 60 s is far
+    /// longer than anyone waits looking at an empty sheet.
+    public static let chatRequestTimeout = Duration.seconds(10)
+    /// A site's room is fresh for this long, so reopening the sheet shows it at once with no
+    /// request. The server's own `Cache-Control: max-age=60` (contract), so the app never shows
+    /// a room older than any cache in front of the server would.
+    public static let chatRoomFreshness = Duration.seconds(60)
+    /// Rooms kept in memory: the sites of the last few chats opened. A room is a few kilobytes,
+    /// and the cache empties on a memory warning.
+    public static let chatRoomCacheSize = 16
+    /// Messages per page of a thread: the server's default and maximum (contract), a sheet or
+    /// two of reading before "older" is needed.
+    public static let chatPageSize = 50
+    /// An open thread's live connection sends a protocol ping this often (contract), which keeps
+    /// mobile networks and proxies from dropping an idle socket and finds a dead one.
+    public static let chatPingInterval = Duration.seconds(30)
+    /// After a dropped live connection the app waits these steps before each try, then the last
+    /// one for every try after (contract: 1, 2, 5, 15, then every 30 s). Quick for a blip, gentle
+    /// on the server and the battery when the network is gone for a while.
+    public static let chatReconnectBackoff: [Duration] = [.seconds(1), .seconds(2), .seconds(5), .seconds(15), .seconds(30)]
+    /// Private tabs never reach the chat server: no row, no request, no cache (plan, section 5).
+    /// The client refuses them as well, in case a caller forgets.
+    public static let chatInPrivateTabs = false
+    /// A live connection's ping gives up after this long without its pong, and the connection
+    /// counts as dropped: a dead socket is found within one ping interval plus this, never later.
+    public static let chatPingTimeout = Duration.seconds(10)
+    /// The largest chat answer read (bytes). The contract's largest answer, a room with 50
+    /// threads and 2,000 page hashes, or a page of 50 messages of 500 characters each written as
+    /// JSON escapes, is under 400 KB; past this the download stops and the answer is unreadable.
+    public static let chatMaxResponseBytes = 1_048_576
+    /// The largest live frame read (bytes): one message of 500 characters as JSON escapes with
+    /// its fields is under 8 KB. The socket refuses larger frames, which drops the connection.
+    public static let chatMaxFrameBytes = 65_536
+    /// Live events held for a screen that hasn't read them yet. A screen busy reloading falls this
+    /// far behind at most; past it the waiting events are dropped and the screen is told to
+    /// reload (`ChatLiveEvent.resync`), so nothing is lost silently and memory stays bounded.
+    public static let chatLiveBufferSize = 256
+    /// The contract's caps on a site's room: listed threads and page hashes. A room past either
+    /// is not the contract's and is refused whole.
+    public static let chatMaxListedThreads = 50
+    public static let chatMaxPageHashes = 2_000
+    /// The contract's longest message body, in Unicode scalars (`unicodeScalars.count`, as the
+    /// server counts). A longer body is not the contract's and is refused.
+    public static let chatMaxBodyScalars = 500
 }

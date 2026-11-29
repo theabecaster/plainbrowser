@@ -240,7 +240,9 @@ bucket B7"). Left: one of them, and one found on the way.
   `testMenuOfAParkedEntrySeparatesWithoutTouchingThePage` time out on the Duo's inner screen and
   the iPad Pro 13"; `StateRulesTests/testPrivateCardCloseOffersNoReopen` stalls on "App animations
   complete" on the iPad Pro now and then (failed on dev, passed on this lane, in one back-to-back
-  run). Not caused by the empty-tab lane.
+  run). `PrivateWideTests/testASplitEndsWhenTheModeChanges` and `testOwnerStepsStayPrivateWide`
+  stalled the same way once in a long iPad run, and passed alone on this lane and on dev
+  (b047f07d). Not caused by the empty-tab lane.
 - **After a relaunch an empty tab's card** shows the mode's start screen once one was drawn this
   session, else the paper and mark; its first open draws the live start screen for the card's
   stand-in, so the first card-to-page grow from that fallback swaps pictures at its start.

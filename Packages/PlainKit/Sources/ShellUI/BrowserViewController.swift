@@ -61,8 +61,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     let buttonBar = ButtonBar()
     let sheet = SearchSheet()
     let pullIndicator = PullIndicator()
-    /// The glass panel behind the system's vertical bar (the Duo's outer screen), under the panes.
-    let verticalBarBacking = VerticalBarBacking()
+    /// The ground of the system's vertical bar (the Duo's outer screen): its column, under the panes.
+    let verticalBarGround = VerticalBarGround()
+    /// The page whose edge color the ground shows, watched for a change of it (`+VerticalBar`).
+    var verticalBarPageColor: NSKeyValueObservation?
+    weak var verticalBarPage: WKWebView?
     /// The bottom-edge strip a hidden bar leaves behind (the home-indicator zone over the focused
     /// pane): a tap there brings the bar back. It takes touches only while the bar is hidden.
     private let revealEdge = UIView()
@@ -190,9 +193,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
-        verticalBarBacking.isHidden = true
-        verticalBarBacking.setPrivate(false)
-        view.insertSubview(verticalBarBacking, belowSubview: panes.view)
+        verticalBarGround.isHidden = true
+        view.insertSubview(verticalBarGround, belowSubview: panes.view)
         for subview in [buttonBar, pill] as [UIView] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             chromeGlass.contentView.addSubview(subview)
@@ -571,9 +573,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             pillOnBar.isActive = true
         }
         // The start screen's bar: a round glass button at the row's end, the pill beside it.
-        // Under a top bar: two capsules at the row's ends.
-        // Compact height: the same two capsules at the bottom row's ends, the pill between them.
+        // Under a top bar: two groups of bare glyphs at the row's ends.
+        // Compact height: two capsules at the bottom row's ends, the pill between them.
         buttonBar.setSplit((onTop || singleRow) && hasBar, packsLeading: !singleRow)
+        buttonBar.setBare(onTop && hasBar)
         buttonBar.setBesidePill(beside)
         if singleRow, !open {
             NSLayoutConstraint.activate(pillInSingleRow)
@@ -615,7 +618,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     override public func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        placeVerticalBarBacking()
+        placeVerticalBarGround()
         updateWindowControlsInset()
         let next = ChromeGeometry(
             viewHeight: view.bounds.height, safeBottom: view.safeAreaInsets.bottom,
@@ -634,21 +637,24 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if !duo.isResizing { updatePageInsets() }
     }
 
-    /// The vertical bar's column (the safe area's side the system's bar takes) gets its glass panel;
-    /// hidden wherever the bar is not in use.
-    private func placeVerticalBarBacking() {
+    /// The vertical bar's column (the safe area's side the system's bar takes) gets its ground,
+    /// edge to edge; hidden wherever the bar is not in use.
+    private func placeVerticalBarGround() {
         let edge = traitCollection.verticalBarEdge
         let safe = view.safeAreaInsets
         let bounds = view.bounds
-        let onTrailing = (edge == .trailing) != (view.effectiveUserInterfaceLayoutDirection == .rightToLeft)
-        let width = onTrailing ? safe.right : safe.left
+        let onRight = (edge == .trailing) != (view.effectiveUserInterfaceLayoutDirection == .rightToLeft)
+        let width = onRight ? safe.right : safe.left
         let shown = usesVerticalBar && width > 0
-        if verticalBarBacking.isHidden == shown { verticalBarBacking.isHidden = !shown }
+        if verticalBarGround.isHidden == shown {
+            verticalBarGround.isHidden = !shown
+            updateVerticalBarGround()
+        }
         guard shown else { return }
 
-        verticalBarBacking.place(column: CGRect(
-            x: onTrailing ? bounds.width - width : 0, y: 0, width: width, height: bounds.height
-        ), in: bounds)
+        verticalBarGround.place(column: CGRect(
+            x: onRight ? bounds.width - width : 0, y: 0, width: width, height: bounds.height
+        ), pageOnLeft: onRight)
     }
 
     /// Off where the top bar holds the buttons (`+TopBar`): the Duo's inner screen, as Safari.

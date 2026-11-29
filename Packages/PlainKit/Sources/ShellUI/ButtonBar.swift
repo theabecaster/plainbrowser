@@ -59,15 +59,19 @@ final class ButtonBar: UIView {
     /// The bar's width while beside the pill: one `ChromeGeometry.barHeight` per button.
     private(set) var besideWidth: NSLayoutConstraint!
 
-    /// The top bar's shape (a wide screen): Back and Forward in a capsule at the row's leading
-    /// end, Tabs, New Tab and More in one at its trailing end, the pill between them, where Safari
-    /// has them on the Duo's inner screen and on iPad. The leading capsule holds only what shows
-    /// and grows away from Back (Forward comes in to its right), so Back never moves; the trailing
-    /// capsule too (in the top bar) holds only what shows and grows away from More (Tabs and New Tab come in to its
-    /// left), so More never moves and the start screen has no empty glass beside it (clarity
-    /// audit: "the inner start screen shows an empty trailing capsule"). The pill keeps its place
-    /// either way.
+    /// The split shape (the top bar of a wide screen, and a phone's one bottom row on its side):
+    /// Back and Forward in a group at the row's leading end, Tabs, New Tab and More in one at its
+    /// trailing end, the pill between them, where Safari has them on the Duo's inner screen and
+    /// on iPad. In the top bar Back and Forward are always there (`ControlRules.back`), and the
+    /// trailing group holds only what shows and grows away from More (Tabs and New Tab come in to
+    /// its left), so More never moves. The pill keeps its place either way.
     private(set) var isSplit = false
+    /// The top bar's look (owner, 2026-11-29: "I'd like the buttons around the search bar to not
+    /// have that bubble-like background; the bare button glyphs are better"): no glass behind the
+    /// two groups, only the glyphs in ink on the band's glass, each in its 44 pt slot with the
+    /// pointer's highlight and the button's own press dimming. The pill keeps its glass.
+    private(set) var isBare = false
+    private var isPrivate = false
     /// The split shape's leading capsule holds only the buttons that show (the top bar, as Safari
     /// has it); off, it keeps both slots and Forward hides in place (the one bottom row in compact
     /// height, so the capsule never changes shape under the thumb inside a mode).
@@ -195,8 +199,16 @@ final class ButtonBar: UIView {
         updateCapsules()
     }
 
-    /// A capsule of the split shape with no button showing (Back and Forward on the start screen)
-    /// leaves no empty glass behind.
+    /// The glass behind the buttons: Plain's tint, or none in the top bar (`isBare`). The glass
+    /// views stay as the groups' containers either way, so nothing is moved between views.
+    func setBare(_ bare: Bool) {
+        guard bare != isBare else { return }
+        isBare = bare
+        applyLook()
+    }
+
+    /// A group of the split shape with no button showing (Back and Forward on a phone's start
+    /// screen) leaves no empty glass behind.
     private func updateCapsules() {
         let leadingShown = stack.arrangedSubviews.filter { $0.isUserInteractionEnabled }
         if isSplit {
@@ -293,8 +305,18 @@ final class ButtonBar: UIView {
     /// The glass tint: Paper, or Night while a private tab is on screen, drawn dark
     /// so the glyphs stay light on it (as the pill).
     func setPrivate(_ isPrivate: Bool) {
-        let effect = UIGlassEffect(style: .regular)
-        effect.tintColor = isPrivate ? Palette.privateGlassTint : Palette.glassTint
+        self.isPrivate = isPrivate
+        applyLook()
+    }
+
+    /// The glass and the glyphs for the mode (private or not) and the look (bare or on glass).
+    private func applyLook() {
+        let isPrivate = isPrivate
+        var effect: UIGlassEffect?
+        if !isBare {
+            effect = UIGlassEffect(style: .regular)
+            effect?.tintColor = isPrivate ? Palette.privateGlassTint : Palette.glassTint
+        }
         glass.effect = effect
         trailingGlass.effect = effect
         scrim.isPrivate = isPrivate
@@ -303,11 +325,16 @@ final class ButtonBar: UIView {
         // Glass picks its content's style from what is behind it unless told (AddressPill).
         glass.overrideUserInterfaceStyle = overrideUserInterfaceStyle
         trailingGlass.overrideUserInterfaceStyle = overrideUserInterfaceStyle
-        // The glyphs too: over a white page the glass still drew them dark on Night.
         for button in buttons.values {
             if isPrivate {
+                // Over a white page the glass still drew the glyphs dark on Night.
                 button.configurationUpdateHandler = { button in
                     button.configuration?.baseForegroundColor = button.isEnabled ? .white : UIColor(white: 1, alpha: 0.45)
+                }
+            } else if isBare {
+                // Bare, on the band: ink, and the system's disabled weight of it when dimmed.
+                button.configurationUpdateHandler = { button in
+                    button.configuration?.baseForegroundColor = button.isEnabled ? Palette.ink : Palette.inkDisabled
                 }
             } else {
                 button.configurationUpdateHandler = nil
@@ -329,9 +356,9 @@ final class ButtonBar: UIView {
     }
 
     /// The glow follows the glass shapes that show: one capsule, the round slot beside the pill,
-    /// or the split shape's two.
+    /// or the split shape's two. None under bare buttons.
     private func updateScrim() {
-        let shown = [glass, trailingGlass].filter { $0.superview === self && !$0.isHidden }
+        let shown = isBare ? [] : [glass, trailingGlass].filter { $0.superview === self && !$0.isHidden }
         // Only under the glass: the page shows in the gaps, so the capsules float apart.
         scrim.shapes = shown.map(\.frame)
     }

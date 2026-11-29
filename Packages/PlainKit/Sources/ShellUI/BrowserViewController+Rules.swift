@@ -13,6 +13,7 @@ extension BrowserViewController {
         let tabs = session.tabs
         var state = ChromeState()
         state.usesVerticalBar = usesVerticalBar
+        state.usesTopBar = chromeOnTop
         state.isEditing = isEditingAddress
         state.hasDownloads = !session.pool.downloads.downloads.isEmpty
         state.sideTabs = duo.layout?.showsSidebar ?? false
@@ -134,6 +135,7 @@ extension BrowserViewController {
         }
         applyTabsFace()
         updateGestureMenus()
+        updateVerticalBarGround()
         // One New Tab button on screen (principle 8): the sidebar's only while the bar has none.
         duo.sidebar?.setNewTabShown(rules.menuNewTab && !rules.newTab.isVisible)
         if !tabsUI.start.isHidden { applyStartShortcuts() }

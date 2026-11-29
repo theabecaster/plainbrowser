@@ -95,24 +95,26 @@ and the two-finger scrub closes the search field or the overview.
   the control so it moves and fades with it. Never a band, never a halo: the page shows in the
   gaps between capsules, so they float apart.
 - **The Duo's outer screen keeps the system's vertical bar** beside the page (status items, then
-  Back, Forward, Tabs, New Tab and More in one capsule). Behind it Plain puts one floating panel of
-  its glass (paper, navy in dark mode, Night in a private tab), 6 pt in from the page and the
-  screen's edges with round corners; the page never runs under it. Its corners follow the
-  "Corners" rule: concentric with the display, and where the column is too narrow for that its
-  ends move in from the top and bottom (18 pt on the Duo), like the system's capsule beside it.
+  Back, Forward, Tabs, New Tab and More in one capsule, as the system draws them). The bar's own
+  column is its ground (`VerticalBarGround`), edge to edge, with nothing floating on it: the
+  theme's color (Paper, Deep Lagoon in dark mode, Night in a private tab) as a veil at 86% (90%
+  for Night) over the page's own edge color, with a little more of the page's color let through
+  in the 16 pt beside the page. So the column keeps the theme's hue, reads a shade lighter beside
+  a white page and a shade deeper beside a dark one, and the page meets a short ramp, not a hard
+  step. The page itself never runs under it. Solid under Increase Contrast and Reduce
+  Transparency. No blur: nothing moves behind it.
 - **Corners near the screen's corners follow the display's.** The real screen's corners are round
   (about 55 to 62 pt; the Duo's outer screen 59 on its free side and 8 at the hinge; square on an
   iPhone SE), and a screenshot hides them. Chrome whose edge comes near a display corner takes one
   of Apple's three shapes, never a fixed radius that the screen cuts off:
   - A capsule with extra margin (the phones' pill and button bar, the switcher's bar, toasts):
     already clear of the corners.
-  - Concentric (`UICornerConfiguration.corners(radius: .containerConcentric(minimum:))`, or
-    `Glass.Shape.concentric`): the display's radius less the distance to it, worked out by UIKit
-    per corner and per device. The minimum is the radius the shape takes away from the corners.
-    Used by the Duo's side-bar panel and split panes (their outer bottom corners take the
-    display's radius, so each card follows the screen's edge).
-  - Edge to edge with square corners (the top band, the side pane, the sidebar, the search sheet's
-    bottom): the screen's own corner rounds it.
+  - Concentric (`UICornerConfiguration.corners(radius: .containerConcentric(minimum:))`): the
+    display's radius less the distance to it, worked out by UIKit per corner and per device. The
+    minimum is the radius the shape takes away from the corners. Used by split panes (their
+    outer bottom corners take the display's radius, so each card follows the screen's edge).
+  - Edge to edge with square corners (the top band, the side pane, the sidebar, the Duo outer
+    screen's side bar, the search sheet's bottom): the screen's own corner rounds it.
   Checked with the display's mask on: `xcrun simctl io <udid> screenshot --mask=black`
   (`CornerCaptureTests`; docs/research/notes.md, "Concentric corners").
 - **Compact height (an iPhone on its side) is one bottom row,** as Safari keeps one row there:
@@ -147,8 +149,11 @@ and the two-finger scrub closes the search field or the overview.
   the leading edge, up to the screen's width, and starts 10 pt under the status items. Every tab in a list is its own plate (the
   one on screen a solid card ringed in Lagoon, the others a veil with a hairline). Where the status items keep
   to a corner (the inner screen) the bar sits on their row. Behind the row and the strip is one
-  band of Liquid Glass across the pages, from the top edge, as Safari has there; the capsules
-  float on it, and it reaches under the strip when there is one. While reading the band rises to the status row's height and shows only the site's
+  band of Liquid Glass across the pages, from the top edge, as Safari has there; the address
+  pill floats on it in its own glass, and the buttons beside it are bare glyphs in ink with no
+  capsule behind them (owner, 2026-11-29), each a 44 pt target with the pointer's highlight and
+  the button's press dimming; Back and Forward are both always there, dimmed when they have
+  nowhere to go. The band reaches under the strip when there is one. While reading the band rises to the status row's height and shows only the site's
   host in a small glass capsule where the address was ("apple.com"), clear of the status items; a
   tap on it brings the bar back. The page's top boundary is the band's bottom in every state: a
   site's fixed header rests under it and nothing in the page moves when the bar collapses or

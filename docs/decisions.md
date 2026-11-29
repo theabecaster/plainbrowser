@@ -3236,6 +3236,9 @@ docs/research/safari-duo-top.md.
 
 ## Duo outer screen: the vertical bar's column is a glass panel (2026-11-28)
 
+Superseded 2026-11-29 by "Duo outer screen: the side bar's own ground, translucent in the theme's
+color": the floating panel is gone.
+
 Owner: "The sidebar on the Duo outer screen should keep the theme colors we are using but be more
 like Apple glass, so the change from the page to it is less abrupt", then: "the page should still
 not show [through it], because it'll stay where it is now, but it'll transition better to the eye
@@ -3954,7 +3957,8 @@ side. On screenshots the issue isn't visible." The panel had fixed 28 pt corners
   and extra margin near a phone's edges; UIKit works the radius out per corner from the display's
   own corners, so every device is right without a table of radii (measured: docs/research/notes.md,
   "Concentric corners"). The display's radius is never read from private API.
-- **The side-bar panel** (`VerticalBarBacking`): the backing now covers the screen with concentric
+- **The side-bar panel** (`VerticalBarBacking`; removed 2026-11-29 with the panel, see "Duo outer
+  screen: the side bar's own ground"): the backing now covers the screen with concentric
   corners of its own (it draws nothing), so it reads the display's radius at each corner and is
   the panel's container. The panel's outer corners resolve to the display's radius less 6 pt; the
   page side keeps 28. A corner is at most half the panel's width (36 pt in the 84 pt column), so
@@ -4353,3 +4357,63 @@ corner.
   the card's edge disappeared (captures, Duo inner and iPad). Clear content on the system's glass:
   changes the sheet from paper to glass, which the owner didn't ask for. No arrow: UIKit centers an
   arrowless popover on its source, covering the button, and nothing else in Plain floats unanchored.
+## Wide top bar: bare glyphs, Back and Forward always there (2026-11-29)
+
+Owner, on the Duo's inner screen and iPad: "I'd like the buttons around the search bar to not
+have that bubble-like background; the bare button glyphs are better. Also both forward and back
+should always exist, just dim when not available."
+
+- **Chosen: no glass behind the top bar's buttons.** Back, Forward, Tabs, New Tab and More sit on
+  the band's glass as glyphs alone (`ButtonBar.setBare`), in ink (`Palette.ink`; white on Night
+  in a private tab). The band already separates the row from the page, so a capsule on it was
+  glass on glass. The address pill keeps its glass: it is the one field in the row. Phones and
+  the Duo's outer screen are unchanged (their bar floats over the page and needs its glass).
+- **Each button is still a full control:** a 44 pt slot, the pointer's highlight on iPad
+  (`Pointer.highlight`), the button's own dimming while pressed, the long-press menus and the
+  Large Content Viewer, as before. The glass views stay in place as the two groups' containers
+  with no effect, so nothing moves between views when a window changes between layouts.
+- **Back and Forward are always in the row** (`ControlRules.back`, `.forward`,
+  `ChromeState.usesTopBar`): shown when they can act, otherwise dimmed and inert
+  (`Palette.inkDisabled`, the system's disabled weight: 30% ink, 50% under Increase Contrast),
+  on the start screen and in the reader too. The row's shape never changes, so the pill and the
+  other buttons never shift. Before, Forward was packed out of the leading capsule until there
+  was somewhere forward, and both left on Start so no empty capsule showed; without capsules
+  there is nothing empty to show. The long press lists the history whenever a button is enabled.
+- **Not changed:** Tabs and New Tab still leave the row on the start screen (principle 1: they
+  would do nothing there), beside More, which never moves. The phones' bar and the compact-height
+  row keep "Forward hides in place".
+- **Cost:** two glass effects fewer on the wide layouts; nothing per frame.
+
+## Duo outer screen: the side bar's own ground, translucent in the theme's color (2026-11-29)
+
+Owner: "On the Duo outside screen, why does the side bar have a weird background? Remove that ...
+that background is not proper, I don't like it, it's kind of pointless. It got added because I
+asked you to make the actual sidebar background more translucent in the color it currently shows
+in each respective theme. Make it a better feel than the solid color after you remove that other
+bubble thing that is on top of it now."
+
+- **Removed: the floating glass panel** behind the system's vertical bar (`VerticalBarBacking`),
+  its shadow, its concentric corners and the end insets that kept them inside the display's
+  (`Glass.Shape.concentric`, `FixedChoices.verticalBarPanel*`). It put a second bubble around
+  the system's own button capsule and answered a request it had misread.
+- **Chosen: the column itself is the surface** (`VerticalBarGround`), full height and edge to
+  edge, square, so the screen rounds it. It is the theme's color as a veil at partial alpha
+  (`FixedChoices.verticalBarVeil`: textured Paper or Deep Lagoon at 86%, Night at 90% in a
+  private tab) over the page's own edge color (`WKWebView.underPageBackgroundColor`, what WebKit
+  shows past the page's end; observed, so it follows a load, Page Appearance and the reader).
+  In the 16 pt beside the page a little more of the page's color comes through, eased to nothing
+  (`FixedChoices.verticalBarSeam`). The paper reads a shade lighter and softer beside a white
+  page, a shade deeper beside a dark one, and the page meets a ramp, not a hard step. The hue
+  stays the theme's on every page, and the system's status items keep their contrast.
+- **The page never runs under the bar** (owner, kept): only its color does. Where no page shows
+  (the start screen, the switcher) the ground is the theme's color alone.
+- **Why no blur or glass:** nothing ever moves behind the column, so a material would blur a
+  flat color at a real cost for the same picture; and the system's capsule in the bar is glass,
+  which must not sit on more glass (docs/ui-reference.md). One flat layer, one blended veil and
+  a fixed gradient, changed only when the page's color, the theme or the column does.
+- **Accessibility:** under Increase Contrast or Reduce Transparency the veil is solid (the
+  theme's color alone, no ramp).
+- **Not chosen:** the plain solid column back (the owner asked for better than that); the page
+  drawn under a translucent bar (the owner wants it beside the bar); a tinted material over the
+  root background (a blur of one flat color is that color).
+

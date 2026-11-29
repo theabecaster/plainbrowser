@@ -112,6 +112,10 @@ public enum Palette {
         light: night.withAlphaComponent(0.8), dark: nightLifted.withAlphaComponent(0.74)
     )
 
+    /// The Duo outer screen's side bar in a private tab (`VerticalBarGround`): Night, a step
+    /// lifted in the dark app, as the private glass.
+    public static let privateBarGround = UIColor(light: night, dark: nightLifted)
+
     /// The private mark (`hand.raised.fill`) on the private glass and the start screen: Horizon.
     public static let privateAccent = horizon
 
@@ -200,6 +204,16 @@ public enum Palette {
 
     /// Ink on paper: the sheets' text. Deep Lagoon ink by day, Paper by night.
     public static let ink = UIColor(light: UIColor(rgb: 0x0A2133), dark: UIColor(rgb: 0xFFF6E6))
+
+    /// Ink for a control that is there but can't act now (Back with nowhere to go, in the wide
+    /// top bar): the system's disabled weight of it (`tertiaryLabel` is 30%), a step firmer under
+    /// Increase Contrast.
+    public static let inkDisabled = UIColor.anyThread { traits in
+        let high = traits.accessibilityContrast == .high
+        return traits.userInterfaceStyle == .dark
+            ? UIColor(rgb: 0xFFF6E6, alpha: high ? 0.5 : 0.32)
+            : UIColor(rgb: 0x0A2133, alpha: high ? 0.5 : 0.3)
+    }
 
     /// Supporting text on paper: a row's address or value, a footer. Ink thinned to keep 4.5:1 on
     /// the ground and the cards.

@@ -186,14 +186,23 @@ final class StateRulesTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [tried], timeout: 10), .completed, "the pill shows the address that was tried")
     }
 
-    /// Nothing open: no switcher, no Back, Forward or New Tab; More and the shortcuts reach the rest.
+    /// Nothing open: no switcher, no Back, Forward or New Tab; More and the shortcuts reach the
+    /// rest. The wide top bar keeps Back and Forward in its row, dimmed.
     func testEmptyStartScreenHasNoSwitcher() throws {
         let app = try launch()
         closeSearch(app)
         XCTAssertTrue(app.otherElements["emptyTab"].exists || app.buttons["start.privateTab"].exists)
         XCTAssertFalse(app.buttons["tabs"].exists, "nothing to switch to and already in a new tab")
-        XCTAssertFalse(app.buttons["back"].exists)
-        XCTAssertFalse(app.buttons["forward"].exists)
+        if barIsOnTop(app) {
+            for name in ["back", "forward"] {
+                let button = app.buttons[name]
+                XCTAssertTrue(button.exists, "the top bar always shows \(name)")
+                XCTAssertFalse(button.isEnabled, "\(name) has nothing to do on the start screen")
+            }
+        } else {
+            XCTAssertFalse(app.buttons["back"].exists)
+            XCTAssertFalse(app.buttons["forward"].exists)
+        }
         let plus = app.buttons["newTab"].firstMatch
         XCTAssertFalse(plus.exists && plus.isHittable, "already in a new tab")
         XCTAssertTrue(app.buttons["more"].exists)
@@ -225,9 +234,15 @@ final class StateRulesTests: XCTestCase {
         let tabs = app.buttons["tabs"]
         XCTAssertTrue(tabs.waitForExistence(timeout: 2))
         XCTAssertEqual(tabs.label, "Tabs")
-        // Forward hides in place until there is somewhere forward; the Duo's vertical bar dims it.
+        // Forward hides in place until there is somewhere forward; the Duo's vertical bar and
+        // the wide top bar show it dimmed.
         let forward = app.buttons["forward"]
         XCTAssertFalse(forward.exists && forward.isEnabled, "Forward does nothing yet")
+        if barIsOnTop(app) {
+            XCTAssertTrue(forward.exists, "the top bar always shows Forward")
+            XCTAssertGreaterThan(forward.frame.minX, app.buttons["back"].frame.maxX - 1, "beside Back, in its own slot")
+            XCTAssertGreaterThanOrEqual(forward.frame.width, 44, "a full hit target")
+        }
         XCTAssertTrue(app.buttons["back"].exists, "Back stays, dimmed")
 
         tabs.tap()

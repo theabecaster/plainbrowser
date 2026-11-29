@@ -397,7 +397,7 @@ extension BrowserViewController {
     func topBarModeDidChange() {
         setNeedsUpdateOfVerticalBarConfiguration()
         updatePillRestConstraint()
-        // Forward dims instead of hiding in the top bar's fixed slots.
+        // The top bar always shows Back and Forward, dimmed when they have nothing to do.
         updateButtons()
         // The geometry stays until the next layout pass compares it (`viewDidLayoutSubviews`),
         // which then places the chrome for the new mode. The buttons' rise is the top bar's alone.

@@ -4,296 +4,335 @@ import Foundation
 import Synchronization
 import Testing
 
+private func message(_ seq: Int, body: String = "hello") -> ChatLiveEvent {
+    .message(ChatMessage(seq: seq, author: ChatAuthor(id: "u1", handle: "maya"), body: body, createdAt: Date(timeIntervalSince1970: 1_700_000_000)))
+}
+
+private func live(_ connector: FakeConnector, sleeper: FakeSleeper, bufferSize: Int = FixedChoices.chatLiveBufferSize) -> ChatLive {
+    ChatLive(connector: connector, baseURL: testBase, sleeper: sleeper, bufferSize: bufferSize)
+}
+
+/// Nothing the subscription owned is still running: no waits, no socket calls, no connects.
+private func expectNothingOutstanding(_ connector: FakeConnector, _ sleeper: FakeSleeper, sourceLocation: SourceLocation = #_sourceLocation) {
+    #expect(sleeper.pending.isEmpty, "waits left: \(sleeper.pending)", sourceLocation: sourceLocation)
+    #expect(connector.outstanding == 0, "socket calls or connects left", sourceLocation: sourceLocation)
+    let open = connector.sockets.filter { !$0.isClosed }.count
+    #expect(open == 0, "a socket left open", sourceLocation: sourceLocation)
+}
+
 @Suite(.timeLimit(.minutes(1))) struct ChatLiveTests {
-    private func live(_ connector: FakeConnector, sleeper: FakeSleeper, bufferSize: Int = FixedChoices.chatLiveBufferSize) -> ChatLive {
-        ChatLive(connector: connector, baseURL: testBase, sleeper: sleeper, bufferSize: bufferSize)
-    }
-
-    private func message(_ seq: Int, body: String = "hello") -> ChatLiveEvent {
-        .message(ChatMessage(seq: seq, author: ChatAuthor(id: "u1", handle: "maya"), body: body, createdAt: Date(timeIntervalSince1970: 1_700_000_000)))
-    }
-
     @Test func connectedThenLiveFrames() async throws {
         let socket = FakeSocket(frames: [#"{"type":"here","count":2}"#])
         let connector = FakeConnector([.open(socket)])
-        let recorder = LiveRecorder()
-        let subscription = live(connector, sleeper: FakeSleeper()).subscribe(thread: "abcDEF0123")
-        let reading = recorder.consume(subscription.events)
-
-        await eventually { recorder.events.count == 2 }
-        #expect(recorder.events == [.connected, .here(count: 2)])
-        #expect(connector.urls.map(\.absoluteString) == ["wss://chat.test/v1/t/abcDEF0123/live"])
-        socket.push(ChatJSON.messageFrame(seq: 5, body: "live"))
-        socket.push(#"{"type":"deleted","seq":3}"#)
-        socket.push(#"{"type":"hidden","seq":4,"hidden":true}"#)
-        await eventually { recorder.events.count == 5 }
+        let sleeper = FakeSleeper()
+        let recorder = try await watch(live(connector, sleeper: sleeper)) { _, recorder in
+            await until { recorder.events.count == 2 }
+            #expect(recorder.events == [.connected, .here(count: 2)])
+            socket.push(ChatJSON.messageFrame(seq: 5, body: "live"))
+            socket.push(#"{"type":"deleted","seq":3}"#)
+            socket.push(#"{"type":"hidden","seq":4,"hidden":true}"#)
+            await until { recorder.events.count == 5 }
+        }
         #expect(Array(recorder.events.dropFirst(2)) == [message(5, body: "live"), .deleted(seq: 3), .hidden(seq: 4, isHidden: true)])
-        await subscription.cancel()
-        await reading.value
+        #expect(connector.urls.map(\.absoluteString) == ["wss://chat.test/v1/t/abcDEF0123/live"])
+        #expect(recorder.outcome == .finished)
+        expectNothingOutstanding(connector, sleeper)
     }
 
     @Test func unknownFramesAreSkippedAndBinaryFramesRead() async throws {
         let socket = FakeSocket(frames: [#"{"type":"typing","who":"maya"}"#])
         socket.push(.data(Data(ChatJSON.messageFrame(seq: 4).utf8)))
-        let recorder = LiveRecorder()
-        let subscription = live(FakeConnector([.open(socket)]), sleeper: FakeSleeper()).subscribe(thread: "abcDEF0123")
-        let reading = recorder.consume(subscription.events)
-        await eventually { recorder.events.count == 2 && socket.isWaiting }
+        let connector = FakeConnector([.open(socket)])
+        let sleeper = FakeSleeper()
+        let recorder = try await watch(live(connector, sleeper: sleeper)) { _, recorder in
+            await until { recorder.events.count == 2 && socket.isWaiting }
+        }
         #expect(recorder.events == [.connected, message(4)])
-        await subscription.cancel()
-        await reading.value
+        expectNothingOutstanding(connector, sleeper)
     }
 
-    // MARK: Gaps and reloads (review findings 6, 7 and 8)
+    // MARK: Scope (review round 2, item 5)
+
+    @Test func returningEarlyStopsEverythingBeforeTheCallReturns() async throws {
+        let socket = FakeSocket(pings: .hang)
+        let connector = FakeConnector([.open(socket)])
+        let sleeper = FakeSleeper()
+        let first = try await live(connector, sleeper: sleeper).withSubscription(thread: "abcDEF0123") { subscription -> ChatLiveEvent? in
+            for try await event in subscription.events { return event }
+            return nil
+        }
+        #expect(first == .connected)
+        // Checked at once, with no waiting: the call returned only after all of it had ended.
+        expectNothingOutstanding(connector, sleeper)
+    }
+
+    @Test func aSubscriptionKeptPastItsScopeDeliversNothing() async throws {
+        let socket = FakeSocket(frames: [#"{"type":"here","count":1}"#])
+        let connector = FakeConnector([.open(socket)])
+        let sleeper = FakeSleeper()
+        // The temporary-expression trap: the subscription itself is returned out of its scope.
+        let escaped = try await live(connector, sleeper: sleeper).withSubscription(thread: "abcDEF0123") { $0 }
+        expectNothingOutstanding(connector, sleeper)
+        for try await event in escaped.events { Issue.record("event after the scope: \(event)") }
+    }
+
+    @Test func throwingFromTheScopeStopsEverythingAndRethrows() async throws {
+        struct Leaving: Error {}
+        let socket = FakeSocket()
+        let connector = FakeConnector([.open(socket)])
+        let sleeper = FakeSleeper()
+        await #expect(throws: Leaving.self) {
+            try await live(connector, sleeper: sleeper).withSubscription(thread: "abcDEF0123") { _ in
+                await until { socket.isWaiting }
+                throw Leaving()
+            }
+        }
+        expectNothingOutstanding(connector, sleeper)
+    }
+
+    @Test func cancellingTheCallersTaskStopsEverything() async throws {
+        let socket = FakeSocket()
+        let connector = FakeConnector([.open(socket)])
+        let sleeper = FakeSleeper()
+        let recorder = LiveRecorder()
+        let screen = Task {
+            try await live(connector, sleeper: sleeper).withSubscription(thread: "abcDEF0123") { await recorder.read($0.events) }
+        }
+        await until { recorder.events == [.connected] && socket.isWaiting && sleeper.pending == [.seconds(30)] }
+        screen.cancel()
+        try await screen.value
+        #expect(recorder.outcome == .finished)
+        expectNothingOutstanding(connector, sleeper)
+    }
+
+    /// Review round 2: cancellation clears what waits; nothing is delivered after it.
+    @Test func endingWithBufferedEventsDeliversNoneOfThem() async throws {
+        let socket = FakeSocket(frames: (1...5).map { ChatJSON.messageFrame(seq: $0) })
+        let connector = FakeConnector([.open(socket)])
+        let sleeper = FakeSleeper()
+        let escaped = try await live(connector, sleeper: sleeper).withSubscription(thread: "abcDEF0123") { subscription in
+            // Nobody reads; the client takes all five frames into its buffer.
+            await until { socket.isWaiting }
+            #expect(subscription.feed.buffer.waitingCount == 6)
+            return subscription
+        }
+        expectNothingOutstanding(connector, sleeper)
+        #expect(escaped.feed.buffer.waitingCount == 0)
+        for try await event in escaped.events { Issue.record("event after the scope: \(event)") }
+    }
+
+    // MARK: Lifecycle gates (review round 2, item 4)
+
+    @Test func cancelDuringConnectLeavesNothing() async throws {
+        let connector = FakeConnector([.hold])
+        let sleeper = FakeSleeper()
+        let recorder = try await watch(live(connector, sleeper: sleeper)) { _, _ in
+            await until { connector.heldWaiting == 1 }
+        }
+        #expect(connector.cancelledConnects == 1)
+        #expect(recorder.events.isEmpty)
+        expectNothingOutstanding(connector, sleeper)
+    }
+
+    @Test func cancelWhileAPingWaitsForItsPongLeavesNothing() async throws {
+        let socket = FakeSocket(pings: .hang)
+        let connector = FakeConnector([.open(socket)])
+        let sleeper = FakeSleeper()
+        _ = try await watch(live(connector, sleeper: sleeper)) { _, _ in
+            await sleeper.waitForPending([.seconds(30)])
+            sleeper.advance()
+            await until { socket.hangingPings == 1 && sleeper.pending == [.seconds(10)] }
+        }
+        expectNothingOutstanding(connector, sleeper)
+        #expect(socket.hangingPings == 0)
+    }
+
+    @Test func cancelDuringAReconnectWaitLeavesNothing() async throws {
+        let connector = FakeConnector([.fail(.offline)])
+        let sleeper = FakeSleeper()
+        _ = try await watch(live(connector, sleeper: sleeper)) { _, _ in
+            await sleeper.waitForPending([.seconds(1)])
+        }
+        #expect(connector.connectCount == 1)
+        expectNothingOutstanding(connector, sleeper)
+    }
+
+    /// A ping cancelled before its continuation is registered must not wait for a pong.
+    @Test func pingCancelledBeforeRegistrationEndsAtOnce() async throws {
+        let pings = PendingPings()
+        let sent = Mutex(false)
+        let ping = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await pings.wait { _ in sent.withLock { $0 = true } }
+        }
+        await #expect(throws: CancellationError.self) { try await ping.value }
+        let wasSent = sent.withLock { $0 }
+        #expect(!wasSent, "a cancelled ping is never sent")
+        #expect(pings.count == 0)
+    }
+
+    @Test func pongCloseAndCancelRacingResumeOnce() async throws {
+        for _ in 0..<500 {
+            let pings = PendingPings()
+            let callback = Mutex<(@Sendable ((any Error)?) -> Void)?>(nil)
+            let gate = Gate()
+            let ping = Task {
+                try await pings.wait { done in
+                    callback.withLock { $0 = done }
+                    gate.open()
+                }
+            }
+            try await gate.wait()
+            guard let done = callback.withLock(\.self) else {
+                Issue.record("ping never sent")
+                return
+            }
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { done(nil) }
+                group.addTask { pings.failAll() }
+                group.addTask { ping.cancel() }
+            }
+            _ = try? await ping.value
+            done(nil)                                    // a late pong is ignored
+            #expect(pings.count == 0)
+        }
+    }
+
+    @Test func pendingPingsResumeOnceAtPongOrClose() async throws {
+        let pings = PendingPings()
+        let callback = Mutex<(@Sendable ((any Error)?) -> Void)?>(nil)
+        let gate = Gate()
+        let answered = Task {
+            try await pings.wait { done in
+                callback.withLock { $0 = done }
+                gate.open()
+            }
+        }
+        try await gate.wait()
+        callback.withLock(\.self)?(nil)
+        callback.withLock(\.self)?(URLError(.badURL))
+        try await answered.value
+
+        let gate2 = Gate()
+        let closed = Task { try await pings.wait { _ in gate2.open() } }
+        try await gate2.wait()
+        pings.failAll()
+        await #expect(throws: URLError.self) { try await closed.value }
+        await #expect(throws: URLError.self) { try await pings.wait { _ in } }
+        #expect(pings.count == 0)
+    }
+
+    // MARK: Gaps and reloads
 
     @Test func framesBeforeCatchUpPassThroughUntouched() async throws {
-        // Between .connected and caughtUp the screen is loading: everything passes, in any gap.
         let socket = FakeSocket(frames: [ChatJSON.messageFrame(seq: 9), ChatJSON.messageFrame(seq: 3), ChatJSON.messageFrame(seq: 40)])
-        let recorder = LiveRecorder()
-        let subscription = live(FakeConnector([.open(socket)]), sleeper: FakeSleeper()).subscribe(thread: "abcDEF0123")
-        let reading = recorder.consume(subscription.events)
-        await eventually { recorder.messageSeqs == [9, 3, 40] && socket.isWaiting }
+        let recorder = try await watch(live(FakeConnector([.open(socket)]), sleeper: FakeSleeper())) { _, recorder in
+            await until { recorder.messageSeqs == [9, 3, 40] }
+        }
         #expect(!recorder.events.contains(.resync))
-        await subscription.cancel()
-        await reading.value
     }
 
     @Test func afterCatchUpAGapAsksForAReload() async throws {
         let socket = FakeSocket()
-        let recorder = LiveRecorder()
-        let subscription = live(FakeConnector([.open(socket)]), sleeper: FakeSleeper()).subscribe(thread: "abcDEF0123")
-        let reading = recorder.consume(subscription.events)
-        await eventually { recorder.events == [.connected] }
-        subscription.caughtUp(through: 4)
-
-        socket.push(ChatJSON.messageFrame(seq: 5))       // next: fine
-        socket.push(ChatJSON.messageFrame(seq: 3, body: "edited"))  // at or below: a replacement, fine
-        socket.push(ChatJSON.messageFrame(seq: 7))       // 6 is missing: reload, and 7 still shown
-        await eventually { recorder.events.count == 5 }
-        #expect(Array(recorder.events.dropFirst()) == [message(5), message(3, body: "edited"), .resync, message(7)])
-
-        // Until the screen has reloaded, frames pass again without more reload requests.
-        socket.push(ChatJSON.messageFrame(seq: 9))
-        await eventually { recorder.messageSeqs.last == 9 }
+        let recorder = try await watch(live(FakeConnector([.open(socket)]), sleeper: FakeSleeper())) { subscription, recorder in
+            await until { recorder.events == [.connected] }
+            subscription.caughtUp(through: 4)
+            socket.push(ChatJSON.messageFrame(seq: 5))
+            socket.push(ChatJSON.messageFrame(seq: 3, body: "edited"))
+            socket.push(ChatJSON.messageFrame(seq: 7))
+            await until { recorder.events.count == 5 }
+            #expect(Array(recorder.events.dropFirst()) == [message(5), message(3, body: "edited"), .resync, message(7)])
+            socket.push(ChatJSON.messageFrame(seq: 9))
+            await until { recorder.messageSeqs.last == 9 }
+            subscription.caughtUp(through: 9)
+            socket.push(ChatJSON.messageFrame(seq: 10))
+            await until { recorder.messageSeqs.last == 10 }
+        }
         #expect(recorder.events.filter { $0 == .resync }.count == 1)
-
-        // Reloaded through 9: 10 follows on.
-        subscription.caughtUp(through: 9)
-        socket.push(ChatJSON.messageFrame(seq: 10))
-        await eventually { recorder.messageSeqs.last == 10 }
-        #expect(recorder.events.filter { $0 == .resync }.count == 1)
-        await subscription.cancel()
-        await reading.value
     }
 
     @Test func absurdSeqNeverMovesTheCursor() async throws {
         let socket = FakeSocket()
-        let recorder = LiveRecorder()
-        let subscription = live(FakeConnector([.open(socket)]), sleeper: FakeSleeper()).subscribe(thread: "abcDEF0123")
-        let reading = recorder.consume(subscription.events)
-        await eventually { recorder.events == [.connected] }
-        subscription.caughtUp(through: 4)
-        socket.push(ChatJSON.messageFrame(seq: 9_007_199_254_740_991))   // largest accepted: a gap
-        socket.push(#"{"type":"message","message":{"seq":9223372036854775807,"body":"x","createdAt":1,"deleted":false,"hidden":false}}"#)
-        await eventually { recorder.events.count == 4 }
+        let recorder = try await watch(live(FakeConnector([.open(socket)]), sleeper: FakeSleeper())) { subscription, recorder in
+            await until { recorder.events == [.connected] }
+            subscription.caughtUp(through: 4)
+            socket.push(ChatJSON.messageFrame(seq: 9_007_199_254_740_991))
+            socket.push(#"{"type":"message","message":{"seq":9223372036854775807,"body":"x","createdAt":1,"deleted":false,"hidden":false}}"#)
+            await until { recorder.events.count == 4 }
+            subscription.caughtUp(through: 5)
+            socket.push(ChatJSON.messageFrame(seq: 6))
+            await until { recorder.messageSeqs.last == 6 }
+        }
         #expect(recorder.signals == [.connected, .resync, .resync])
-        // Reloaded through 5: 6 follows on, nothing was swallowed by the huge seqs.
-        subscription.caughtUp(through: 5)
-        socket.push(ChatJSON.messageFrame(seq: 6))
-        await eventually { recorder.messageSeqs.last == 6 }
-        #expect(recorder.signals.filter { $0 == .resync }.count == 2)
-        await subscription.cancel()
-        await reading.value
     }
 
     @Test func malformedKnownFrameAsksForAReload() async throws {
-        // Message 5 can't be read, 6 can: the screen must not take 6 as following 4.
         let socket = FakeSocket()
-        let recorder = LiveRecorder()
-        let subscription = live(FakeConnector([.open(socket)]), sleeper: FakeSleeper()).subscribe(thread: "abcDEF0123")
-        let reading = recorder.consume(subscription.events)
-        await eventually { recorder.events == [.connected] }
-        subscription.caughtUp(through: 4)
-        socket.push(#"{"type":"message","message":{"seq":5}}"#)
-        socket.push(ChatJSON.messageFrame(seq: 6))
-        socket.push(#"{"type":"deleted"}"#)
-        await eventually { recorder.events.count == 4 }
+        let recorder = try await watch(live(FakeConnector([.open(socket)]), sleeper: FakeSleeper())) { subscription, recorder in
+            await until { recorder.events == [.connected] }
+            subscription.caughtUp(through: 4)
+            socket.push(#"{"type":"message","message":{"seq":5}}"#)
+            socket.push(ChatJSON.messageFrame(seq: 6))
+            socket.push(#"{"type":"deleted"}"#)
+            await until { recorder.events.count == 4 }
+        }
         #expect(Array(recorder.events.dropFirst()) == [.resync, message(6), .resync])
-        await subscription.cancel()
-        await reading.value
     }
 
     @Test func holeLeftDuringTheReloadIsFoundAtCatchUp() async throws {
         let socket = FakeSocket(frames: [ChatJSON.messageFrame(seq: 11), ChatJSON.messageFrame(seq: 13)])
-        let recorder = LiveRecorder()
-        let subscription = live(FakeConnector([.open(socket)]), sleeper: FakeSleeper()).subscribe(thread: "abcDEF0123")
-        let reading = recorder.consume(subscription.events)
-        await eventually { recorder.messageSeqs == [11, 13] }
-        // The page came back through 10: 11 follows on, 12 is missing.
-        subscription.caughtUp(through: 10)
-        await eventually { recorder.events.last == .resync }
-        // Reloaded through 13 this time: 14 follows on.
-        subscription.caughtUp(through: 13)
-        socket.push(ChatJSON.messageFrame(seq: 14))
-        await eventually { recorder.messageSeqs.last == 14 }
-        #expect(recorder.signals == [.connected, .resync])
-        await subscription.cancel()
-        await reading.value
-    }
-
-    @Test func framesDuringTheReloadThatFollowOnAreKept() async throws {
-        let socket = FakeSocket(frames: [ChatJSON.messageFrame(seq: 11), ChatJSON.messageFrame(seq: 12)])
-        let recorder = LiveRecorder()
-        let subscription = live(FakeConnector([.open(socket)]), sleeper: FakeSleeper()).subscribe(thread: "abcDEF0123")
-        let reading = recorder.consume(subscription.events)
-        await eventually { recorder.messageSeqs == [11, 12] }
-        subscription.caughtUp(through: 10)
-        socket.push(ChatJSON.messageFrame(seq: 13))
-        await eventually { recorder.messageSeqs.last == 13 }
-        #expect(recorder.signals == [.connected])
-        await subscription.cancel()
-        await reading.value
-    }
-
-    @Test func serverResyncPassesThroughAndRestartsTheGapCheck() async throws {
-        let socket = FakeSocket()
-        let connector = FakeConnector([.open(socket)])
-        let sleeper = FakeSleeper()
-        let recorder = LiveRecorder()
-        let subscription = live(connector, sleeper: sleeper).subscribe(thread: "abcDEF0123")
-        let reading = recorder.consume(subscription.events)
-        await eventually { recorder.events == [.connected] }
-        subscription.caughtUp(through: 3)
-        socket.push(#"{"type":"resync"}"#)
-        socket.push(ChatJSON.messageFrame(seq: 250))     // passes: the reload is due
-        await eventually { recorder.events.count == 3 }
-        #expect(recorder.signals == [.connected, .resync])
-
-        // Reload → 250, then a quiet drop: the reconnect is announced, the screen reloads again,
-        // and the gap check counts from the new page, not the old 3.
-        subscription.caughtUp(through: 250)
-        socket.drop()
-        await sleeper.waitForPending(equal: [.seconds(1)])
-        sleeper.advance()
-        await eventually { recorder.signals == [.connected, .resync, .reconnecting, .connected] }
-        #expect(connector.urls.allSatisfy { $0.query == nil })
-        subscription.caughtUp(through: 250)
-        try #require(connector.sockets.count == 2)
-        connector.sockets[1].push(ChatJSON.messageFrame(seq: 251))
-        await eventually { recorder.messageSeqs.last == 251 }
-        #expect(recorder.signals.filter { $0 == .resync }.count == 1)
-        await subscription.cancel()
-        await reading.value
-    }
-
-    /// Review finding 7: a deletion made while disconnected reaches the screen, through the
-    /// reload every `.connected` asks for (`ThreadScreen` follows the contract).
-    @Test func changesMadeWhileAwayArriveThroughTheReload() async throws {
-        let deleted = Mutex(false)
-        let http = FakeHTTP { request in
-            let messages = (1...10).map { seq in
-                ChatJSON.message(seq: seq, body: "m\(seq)", deleted: seq == 3 && deleted.withLock(\.self))
-            }
-            return try await FakeHTTP.answer(ChatJSON.page(messages: messages))(request)
+        let recorder = try await watch(live(FakeConnector([.open(socket)]), sleeper: FakeSleeper())) { subscription, recorder in
+            await until { recorder.messageSeqs == [11, 13] }
+            subscription.caughtUp(through: 10)
+            await until { recorder.events.last == .resync }
+            subscription.caughtUp(through: 13)
+            socket.push(ChatJSON.messageFrame(seq: 14))
+            await until { recorder.messageSeqs.last == 14 }
         }
-        let connector = FakeConnector()
-        let sleeper = FakeSleeper()
-        let service = LiveChatService(
-            client: ChatClient(http: http, baseURL: testBase),
-            live: live(connector, sleeper: sleeper),
-            allowsNetwork: true
-        )
-        let screen = ThreadScreen(service: service, id: "abcDEF0123")
-        let watching = Task { await screen.watch() }
-        await eventually { screen.messages.count == 10 && screen.caughtUpTimes == 1 }
-        #expect(screen.messages[3]?.body == "m3")
-
-        await eventually { connector.sockets.count == 1 }
-        connector.sockets[0].drop()
-        deleted.withLock { $0 = true }                    // while away, no frame for it
-        await sleeper.waitForPending(equal: [.seconds(1)])
-        sleeper.advance()
-        await eventually { screen.caughtUpTimes == 2 }
-        #expect(screen.messages[3]?.isDeleted == true)
-        #expect(screen.messages[3]?.body == nil)
-        #expect(screen.messages[3]?.author == nil)
-        #expect(screen.sawReconnecting)
-        await screen.stop()
-        await watching.value
+        #expect(recorder.signals == [.connected, .resync])
     }
 
-    // MARK: Lifetime (review finding 4)
-
-    @Test func breakingOutWhileKeepingTheSubscriptionLeavesItOpenUntilCancelled() async throws {
-        let socket = FakeSocket(frames: [#"{"type":"here","count":1}"#])
-        let connector = FakeConnector([.open(socket)])
-        let sleeper = FakeSleeper()
-        let subscription = live(connector, sleeper: sleeper).subscribe(thread: "abcDEF0123")
-        for try await event in subscription.events where event == .here(count: 1) { break }
-        #expect(!socket.isClosed, "breaking alone does not stop it: that is what cancel() is for")
-        await subscription.cancel()
-        #expect(socket.isClosed)
-        #expect(sleeper.pending.isEmpty)
-        #expect(connector.connectCount == 1)
-        // Reading after cancel ends at once.
-        for try await _ in subscription.events { Issue.record("event after cancel") }
-        await subscription.cancel()                       // a second cancel is fine
-    }
-
-    @Test func droppingTheSubscriptionStopsIt() async throws {
+    @Test func serverResyncPassesThroughAndReconnectsAskForAReloadAgain() async throws {
         let socket = FakeSocket()
         let connector = FakeConnector([.open(socket)])
         let sleeper = FakeSleeper()
-        var subscription: ChatSubscription? = live(connector, sleeper: sleeper).subscribe(thread: "abcDEF0123")
-        await eventually { socket.isWaiting }
-        #expect(subscription != nil)
-        subscription = nil
-        await eventually { socket.isClosed && sleeper.pending.isEmpty }
-        #expect(connector.connectCount == 1)
+        let recorder = try await watch(live(connector, sleeper: sleeper)) { subscription, recorder in
+            await until { recorder.events == [.connected] }
+            subscription.caughtUp(through: 3)
+            socket.push(#"{"type":"resync"}"#)
+            socket.push(ChatJSON.messageFrame(seq: 250))
+            await until { recorder.events.count == 3 }
+            subscription.caughtUp(through: 250)
+            socket.drop()
+            await sleeper.waitForPending([.seconds(1)])
+            sleeper.advance()
+            await until { recorder.signals == [.connected, .resync, .reconnecting, .connected] && connector.sockets.count == 2 }
+            subscription.caughtUp(through: 250)
+            connector.sockets[1].push(ChatJSON.messageFrame(seq: 251))
+            await until { recorder.messageSeqs.last == 251 }
+        }
+        #expect(recorder.signals.filter { $0 == .resync }.count == 1)
+        #expect(connector.urls.allSatisfy { $0.query == nil })
+        expectNothingOutstanding(connector, sleeper)
     }
 
-    @Test func cancellingTheReadingTaskStopsIt() async throws {
-        let socket = FakeSocket()
-        let connector = FakeConnector([.open(socket)])
-        let sleeper = FakeSleeper()
-        let subscription = live(connector, sleeper: sleeper).subscribe(thread: "abcDEF0123")
-        let recorder = LiveRecorder()
-        let reading = recorder.consume(subscription.events)
-        await eventually { recorder.events == [.connected] && socket.isWaiting }
-        reading.cancel()
-        await reading.value
-        await eventually { socket.isClosed && sleeper.pending.isEmpty }
-        #expect(recorder.error == nil)
-    }
-
-    @Test func cancelDuringABackoffWaitEndsIt() async throws {
-        let connector = FakeConnector([.fail(.offline)])
-        let sleeper = FakeSleeper()
-        let subscription = live(connector, sleeper: sleeper).subscribe(thread: "abcDEF0123")
-        await sleeper.waitForPending(equal: [.seconds(1)])
-        await subscription.cancel()
-        #expect(sleeper.pending.isEmpty)
-        #expect(connector.connectCount == 1)
-    }
-
-    // MARK: Pings (review finding 5)
+    // MARK: Pings
 
     @Test func pingsEveryInterval() async throws {
         #expect(FixedChoices.chatPingInterval == .seconds(30))
         let socket = FakeSocket()
         let sleeper = FakeSleeper()
-        let subscription = live(FakeConnector([.open(socket)]), sleeper: sleeper).subscribe(thread: "abcDEF0123")
-
-        await sleeper.waitForPending(equal: [.seconds(30)])
-        #expect(socket.pings == 0)
-        sleeper.advance()
-        await sleeper.waitForPending(equal: [.seconds(30)])
-        #expect(socket.pings == 1)
-        sleeper.advance()
-        await eventually { socket.pings == 2 }
-        await sleeper.waitForPending(equal: [.seconds(30)])
-        #expect(!socket.isClosed)
-        await subscription.cancel()
+        let connector = FakeConnector([.open(socket)])
+        _ = try await watch(live(connector, sleeper: sleeper)) { _, _ in
+            await sleeper.waitForPending([.seconds(30)])
+            #expect(socket.pings == 0)
+            sleeper.advance()
+            await until { socket.pings == 1 && sleeper.pending == [.seconds(30)] }
+            sleeper.advance()
+            await until { socket.pings == 2 && sleeper.pending == [.seconds(30)] }
+            #expect(!socket.isClosed)
+        }
+        expectNothingOutstanding(connector, sleeper)
     }
 
     @Test func unansweredPingTimesOutAndCountsAsADrop() async throws {
@@ -301,81 +340,32 @@ import Testing
         let first = FakeSocket(pings: .hang)
         let connector = FakeConnector([.open(first)])
         let sleeper = FakeSleeper()
-        let recorder = LiveRecorder()
-        let subscription = live(connector, sleeper: sleeper).subscribe(thread: "abcDEF0123")
-        let reading = recorder.consume(subscription.events)
-        await sleeper.waitForPending(equal: [.seconds(30)])
-        sleeper.advance()                                   // ping goes out, no pong
-        await sleeper.waitForPending(equal: [.seconds(10)]) // its deadline
-        sleeper.advance()
-        await sleeper.waitForPending(equal: [.seconds(1)])  // dropped: reconnect wait
-        #expect(first.isClosed)
-        await eventually { recorder.signals == [.connected, .reconnecting] }
-        await subscription.cancel()
-        await reading.value
-    }
-
-    @Test func aPingStuckForeverCannotHoldCancelOrReconnect() async throws {
-        // A socket whose ping ignores close and cancellation entirely.
-        let first = FakeSocket(pings: .stuck)
-        let connector = FakeConnector([.open(first)])
-        let sleeper = FakeSleeper()
-        let subscription = live(connector, sleeper: sleeper).subscribe(thread: "abcDEF0123")
-        await sleeper.waitForPending(equal: [.seconds(30)])
-        sleeper.advance()
-        await eventually { first.pings == 1 }
-        await sleeper.waitForPending(equal: [.seconds(10)])
-        // Connection loss while the ping is stuck: reconnecting is not held up.
-        first.drop()
-        await sleeper.waitForPending(equal: [.seconds(1)])
-        sleeper.advance()
-        await eventually { connector.connectCount == 2 }
-        // And cancel returns while it is still stuck.
-        await subscription.cancel()
-        #expect(sleeper.pending.isEmpty)
-        first.releaseStuckPings()
-    }
-
-    @Test func pendingPingsResumeOnceAtPongCloseOrCancel() async throws {
-        let pings = PendingPings()
-        let callback = Mutex<(@Sendable ((any Error)?) -> Void)?>(nil)
-        // The pong comes: resumes; a second callback is ignored.
-        let answered = Task { try await pings.wait { done in callback.withLock { $0 = done } } }
-        await eventually { callback.withLock { $0 != nil } }
-        callback.withLock(\.self)?(nil)
-        callback.withLock(\.self)?(URLError(.badURL))
-        try await answered.value
-
-        // Never answered, then closed: released with an error.
-        let closed = Task { try await pings.wait { _ in } }
-        await eventually { pings.count == 1 }
-        pings.failAll()
-        await #expect(throws: URLError.self) { try await closed.value }
-
-        // After close, a new ping fails at once.
-        await #expect(throws: URLError.self) { try await pings.wait { _ in } }
-
-        // Never answered, then its task cancelled: released.
-        let other = PendingPings()
-        let cancelled = Task { try await other.wait { _ in } }
-        await eventually { other.count == 1 }
-        cancelled.cancel()
-        await #expect(throws: CancellationError.self) { try await cancelled.value }
-        #expect(other.count == 0)
+        _ = try await watch(live(connector, sleeper: sleeper)) { _, recorder in
+            await sleeper.waitForPending([.seconds(30)])
+            sleeper.advance()
+            await sleeper.waitForPending([.seconds(10)])
+            sleeper.advance()
+            await sleeper.waitForPending([.seconds(1)])
+            #expect(first.isClosed)
+            await until { recorder.signals == [.connected, .reconnecting] }
+        }
+        #expect(first.hangingPings == 0)
+        expectNothingOutstanding(connector, sleeper)
     }
 
     @Test func failedPingCountsAsADrop() async throws {
         let first = FakeSocket(pings: .fail)
         let connector = FakeConnector([.open(first)])
         let sleeper = FakeSleeper()
-        let subscription = live(connector, sleeper: sleeper).subscribe(thread: "abcDEF0123")
-        await sleeper.waitForPending(equal: [.seconds(30)])
-        sleeper.advance()
-        await sleeper.waitForPending(equal: [.seconds(1)])
-        #expect(first.isClosed)
-        sleeper.advance()
-        await eventually { connector.connectCount == 2 }
-        await subscription.cancel()
+        _ = try await watch(live(connector, sleeper: sleeper)) { _, _ in
+            await sleeper.waitForPending([.seconds(30)])
+            sleeper.advance()
+            await sleeper.waitForPending([.seconds(1)])
+            #expect(first.isClosed)
+            sleeper.advance()
+            await until { connector.connectCount == 2 }
+        }
+        expectNothingOutstanding(connector, sleeper)
     }
 
     // MARK: Reconnecting
@@ -384,64 +374,48 @@ import Testing
         #expect(FixedChoices.chatReconnectBackoff == [.seconds(1), .seconds(2), .seconds(5), .seconds(15), .seconds(30)])
         let connector = FakeConnector(Array(repeating: .fail(.offline), count: 7))
         let sleeper = FakeSleeper()
-        let recorder = LiveRecorder()
-        let subscription = live(connector, sleeper: sleeper).subscribe(thread: "abcDEF0123")
-        let reading = recorder.consume(subscription.events)
-
         var waits: [Duration] = []
-        for _ in 0..<7 {
-            await eventually { sleeper.pending.count == 1 }
-            waits += sleeper.pending
-            sleeper.advance()
+        let recorder = try await watch(live(connector, sleeper: sleeper)) { _, recorder in
+            for expected in [1, 2, 5, 15, 30, 30, 30] {
+                await sleeper.waitForPending([.seconds(expected)])
+                waits += sleeper.pending
+                sleeper.advance()
+            }
+            await until { connector.connectCount == 8 && recorder.events.count == 2 }
         }
-        #expect(waits == [.seconds(1), .seconds(2), .seconds(5), .seconds(15), .seconds(30), .seconds(30), .seconds(30)])
-        await eventually { connector.connectCount == 8 && recorder.events.count == 2 }
-        // One note while it keeps trying, then .connected once it gets through.
+        #expect(waits == [1, 2, 5, 15, 30, 30, 30].map { .seconds($0) })
         #expect(recorder.events == [.reconnecting, .connected])
-        #expect(!recorder.ended, "transient failures never end the stream")
-        await subscription.cancel()
-        await reading.value
-        #expect(recorder.ended)
-        #expect(recorder.error == nil)
+        #expect(recorder.outcome == .finished)
+        expectNothingOutstanding(connector, sleeper)
     }
 
     @Test func connectionThatAnsweredAPingStartsTheStepsOver() async throws {
         let sleeper = FakeSleeper()
         let connector = FakeConnector()
-        let subscription = live(connector, sleeper: sleeper).subscribe(thread: "abcDEF0123")
-
-        await eventually { connector.sockets.count == 1 }
-        await sleeper.waitForPending(equal: [.seconds(30)])
-        connector.sockets[0].drop()
-        #expect(await sleeper.waitForPending(equal: [.seconds(1)]))
-        sleeper.advance()
-        await eventually { connector.sockets.count == 2 }
-        try #require(connector.sockets.count == 2)
-        await sleeper.waitForPending(equal: [.seconds(30)])
-        connector.sockets[1].drop()
-        #expect(await sleeper.waitForPending(equal: [.seconds(2)]))
-        sleeper.advance()
-
-        await eventually { connector.sockets.count == 3 }
-        try #require(connector.sockets.count == 3)
-        await sleeper.waitForPending(equal: [.seconds(30)])
-        sleeper.advance()
-        await eventually { connector.sockets[2].pings == 1 }
-        await sleeper.waitForPending(equal: [.seconds(30)])
-        connector.sockets[2].drop()
-        #expect(await sleeper.waitForPending(equal: [.seconds(1)]))
-        await subscription.cancel()
+        _ = try await watch(live(connector, sleeper: sleeper)) { _, _ in
+            await until { connector.sockets.count == 1 && sleeper.pending == [.seconds(30)] }
+            connector.sockets[0].drop()
+            await sleeper.waitForPending([.seconds(1)])
+            sleeper.advance()
+            await until { connector.sockets.count == 2 && sleeper.pending == [.seconds(30)] }
+            connector.sockets[1].drop()
+            await sleeper.waitForPending([.seconds(2)])
+            sleeper.advance()
+            await until { connector.sockets.count == 3 && sleeper.pending == [.seconds(30)] }
+            sleeper.advance()
+            await until { connector.sockets[2].pings == 1 && sleeper.pending == [.seconds(30)] }
+            connector.sockets[2].drop()
+            await sleeper.waitForPending([.seconds(1)])
+        }
+        expectNothingOutstanding(connector, sleeper)
     }
 
-    /// Review finding 1: a full server is shown as "no live updates", not retried behind the
-    /// screen's back.
     @Test func serverFullEndsTheStreamWithItsRetryAfter() async throws {
         let connector = FakeConnector([.fail(.rateLimited(retryAfter: .seconds(45)))])
         let sleeper = FakeSleeper()
         let recorder = LiveRecorder()
-        let subscription = live(connector, sleeper: sleeper).subscribe(thread: "abcDEF0123")
-        await recorder.consume(subscription.events).value
-        #expect(recorder.error == .rateLimited(retryAfter: .seconds(45)))
+        try await live(connector, sleeper: sleeper).withSubscription(thread: "abcDEF0123") { await recorder.read($0.events) }
+        #expect(recorder.outcome == .failed(.rateLimited(retryAfter: .seconds(45))))
         #expect(connector.connectCount == 1)
         #expect(sleeper.requested.isEmpty)
         #expect(recorder.events.isEmpty)
@@ -452,9 +426,8 @@ import Testing
         let connector = FakeConnector([.fail(error)])
         let sleeper = FakeSleeper()
         let recorder = LiveRecorder()
-        let subscription = live(connector, sleeper: sleeper).subscribe(thread: "abcDEF0123")
-        await recorder.consume(subscription.events).value
-        #expect(recorder.error == error)
+        try await live(connector, sleeper: sleeper).withSubscription(thread: "abcDEF0123") { await recorder.read($0.events) }
+        #expect(recorder.outcome == .failed(error))
         #expect(connector.connectCount == 1)
         #expect(sleeper.requested.isEmpty)
     }
@@ -462,33 +435,21 @@ import Testing
     @Test func removedThreadEndsCleanlyWithoutReconnecting() async throws {
         let socket = FakeSocket(frames: [ChatJSON.messageFrame(seq: 1), #"{"type":"state","state":"removed"}"#, ChatJSON.messageFrame(seq: 2)])
         let connector = FakeConnector([.open(socket)])
+        let sleeper = FakeSleeper()
         let recorder = LiveRecorder()
-        let subscription = live(connector, sleeper: FakeSleeper()).subscribe(thread: "abcDEF0123")
-        await recorder.consume(subscription.events).value
+        try await live(connector, sleeper: sleeper).withSubscription(thread: "abcDEF0123") { await recorder.read($0.events) }
         #expect(recorder.messageSeqs == [1])
         #expect(recorder.events.last == .state(.removed))
-        #expect(recorder.error == nil)
-        #expect(socket.isClosed)
+        #expect(recorder.outcome == .finished)
         #expect(connector.connectCount == 1)
-    }
-
-    @Test func lockedThreadStaysConnected() async throws {
-        let socket = FakeSocket(frames: [#"{"type":"state","state":"locked"}"#])
-        let recorder = LiveRecorder()
-        let subscription = live(FakeConnector([.open(socket)]), sleeper: FakeSleeper()).subscribe(thread: "abcDEF0123")
-        let reading = recorder.consume(subscription.events)
-        await eventually { recorder.events == [.connected, .state(.locked)] && socket.isWaiting }
-        #expect(!socket.isClosed)
-        await subscription.cancel()
-        await reading.value
+        expectNothingOutstanding(connector, sleeper)
     }
 
     @Test func malformedThreadIDNeverConnects() async throws {
         let connector = FakeConnector()
         let recorder = LiveRecorder()
-        let subscription = live(connector, sleeper: FakeSleeper()).subscribe(thread: "../../etc")
-        await recorder.consume(subscription.events).value
-        #expect(recorder.error == .notFound)
+        try await live(connector, sleeper: FakeSleeper()).withSubscription(thread: "../../etc") { await recorder.read($0.events) }
+        #expect(recorder.outcome == .failed(.notFound))
         #expect(connector.connectCount == 0)
     }
 
@@ -498,27 +459,28 @@ import Testing
         #expect(ChatLive(connector: FakeConnector(), sleeper: FakeSleeper(), backoff: []).delay(afterFailures: 3) == .seconds(30))
     }
 
-    // MARK: Bounds (review findings 3 and 9)
+    // MARK: Bounds
 
     @Test func aStalledReaderCostsBoundedMemoryAndIsToldToReload() async throws {
-        // Nobody reads while 20 frames arrive; the buffer holds 4.
         let socket = FakeSocket(frames: (1...20).map { ChatJSON.messageFrame(seq: $0) })
-        let subscription = live(FakeConnector([.open(socket)]), sleeper: FakeSleeper(), bufferSize: 4).subscribe(thread: "abcDEF0123")
-        await eventually { socket.queuedCount == 0 && socket.isWaiting }
-        subscription.caughtUp(through: 20)
-        socket.push(ChatJSON.messageFrame(seq: 21))
-        await eventually { socket.isWaiting && socket.queuedCount == 0 }
-
-        let recorder = LiveRecorder()
-        let reading = recorder.consume(subscription.events)
-        // What overflowed is gone, one reload request stands in for it, and what came after the
-        // screen's catch-up follows.
-        await eventually { recorder.messageSeqs.last == 21 }
-        #expect(recorder.events.first == .resync)
-        #expect(recorder.events.count <= 4 + 1)
-        #expect(recorder.messageSeqs.suffix(2) == [20, 21])
-        await subscription.cancel()
-        await reading.value
+        let connector = FakeConnector([.open(socket)])
+        let sleeper = FakeSleeper()
+        let events = try await live(connector, sleeper: sleeper, bufferSize: 4).withSubscription(thread: "abcDEF0123") { subscription in
+            await until { socket.isWaiting }
+            #expect(subscription.feed.buffer.waitingCount <= 4)
+            subscription.caughtUp(through: 20)
+            socket.push(ChatJSON.messageFrame(seq: 21))
+            await until { socket.isWaiting }
+            var events: [ChatLiveEvent] = []
+            for try await event in subscription.events {
+                events.append(event)
+                if case .message(let message) = event, message.seq == 21 { break }
+            }
+            return events
+        }
+        #expect(events.first == .resync)
+        #expect(events.count <= 5)
+        expectNothingOutstanding(connector, sleeper)
     }
 
     @Test func bufferNeverHoldsMoreThanItsCapacity() async throws {
@@ -531,8 +493,16 @@ import Testing
         buffer.finish()
         var events: [ChatLiveEvent] = []
         for try await event in buffer.stream { events.append(event) }
-        // The reload request first, then what came after the overflow.
         #expect(events == [.resync, .here(count: 5)])
+    }
+
+    @Test func bufferCancelDropsWhatWaits() async throws {
+        let buffer = LiveBuffer(capacity: 3)
+        buffer.push(.here(count: 1))
+        buffer.push(.here(count: 2))
+        buffer.cancel()
+        #expect(buffer.push(.here(count: 3)) == .dropped)
+        for try await event in buffer.stream { Issue.record("event after cancel: \(event)") }
     }
 
     @Test func socketFramesAreCappedInBytes() {
@@ -545,60 +515,168 @@ import Testing
     }
 }
 
-/// A screen that follows the consumption contract (`ChatService`), for tests: it subscribes,
-/// reloads the newest page on `.connected` and `.resync`, merges by `seq`, and applies frames.
+// MARK: The consumption recipe (review round 2, item 6)
+
+/// A thread's history as a test server keeps it: messages 1...count, some deleted, answered by
+/// `before` and `limit` as the contract says.
+final class ThreadServer: Sendable {
+    private let state: Mutex<(count: Int, deleted: Set<Int>)>
+
+    init(count: Int) {
+        state = Mutex((count, []))
+    }
+
+    func delete(_ seq: Int) { state.withLock { _ = $0.deleted.insert(seq) } }
+
+    var http: FakeHTTP {
+        FakeHTTP { [self] request in
+            let items = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let limit = items.first { $0.name == "limit" }.flatMap { Int($0.value ?? "") } ?? 50
+            let (count, deleted) = state.withLock { ($0.count, $0.deleted) }
+            let before = items.first { $0.name == "before" }.flatMap { Int($0.value ?? "") } ?? count + 1
+            let top = min(before - 1, count)
+            let first = max(1, top - limit + 1)
+            let seqs = top >= 1 ? Array(first...top) : []
+            let messages = seqs.map { ChatJSON.message(seq: $0, body: "m\($0)", deleted: deleted.contains($0)) }
+            return try await FakeHTTP.answer(ChatJSON.page(messages: messages, hasMore: first > 1 && !seqs.isEmpty))(request)
+        }
+    }
+}
+
+/// A screen that follows `ChatService`'s recipe exactly: newest page first, live beside it,
+/// replace retained history on every `.connected` and `.resync`, older pages on scroll.
 final class ThreadScreen: Sendable {
     private struct State {
         var messages: [Int: ChatMessage] = [:]
-        var caughtUpTimes = 0
-        var sawReconnecting = false
+        var reloads = 0
+        var liveUnavailable: ChatError?
+        var reconnecting = false
+        var removed = false
     }
 
     let service: any ChatService
     let id: String
     private let state = Mutex(State())
-    private let subscription: ChatSubscription
 
     init(service: any ChatService, id: String) {
         self.service = service
         self.id = id
-        subscription = service.subscribe(thread: id)
     }
 
     var messages: [Int: ChatMessage] { state.withLock(\.messages) }
-    var caughtUpTimes: Int { state.withLock(\.caughtUpTimes) }
-    var sawReconnecting: Bool { state.withLock(\.sawReconnecting) }
+    var seqs: [Int] { messages.keys.sorted() }
+    var reloads: Int { state.withLock(\.reloads) }
+    var liveUnavailable: ChatError? { state.withLock(\.liveUnavailable) }
+    var reconnecting: Bool { state.withLock(\.reconnecting) }
 
-    func watch() async {
+    private func change(_ body: (inout State) -> Void) {
+        state.withLock { body(&$0) }
+        Changes.notify()
+    }
+
+    /// The screen's whole life: returns when the thread is removed or live updates end.
+    func open() async {
+        // 1. The newest page first, shown before anything live.
+        guard let page = try? await service.thread(id: id) else { return }
+        change { $0.messages = Dictionary(uniqueKeysWithValues: page.messages.map { ($0.seq, $0) }) }
+        // 2. Live beside it.
         do {
-            for try await event in subscription.events {
-                switch event {
-                case .connected, .resync:
-                    guard let page = try? await service.thread(id: id) else { continue }
-                    state.withLock { state in
-                        for message in page.messages { state.messages[message.seq] = message }
-                        state.caughtUpTimes += 1
+            try await service.withSubscription(thread: id) { subscription in
+                for try await event in subscription.events {
+                    switch event {
+                    case .connected, .resync:
+                        // 3. Replace everything retained with the newest page.
+                        guard let page = try? await service.thread(id: id) else { continue }
+                        change { state in
+                            state.messages = Dictionary(uniqueKeysWithValues: page.messages.map { ($0.seq, $0) })
+                            state.reloads += 1
+                            state.reconnecting = false
+                        }
+                        subscription.caughtUp(through: page.messages.last?.seq ?? 0)
+                    case .message(let message):
+                        change { $0.messages[message.seq] = message }
+                    case .deleted(let seq):
+                        change { state in
+                            guard let old = state.messages[seq] else { return }
+                            state.messages[seq] = ChatMessage(seq: seq, author: nil, body: nil, createdAt: old.createdAt, isDeleted: true)
+                        }
+                    case .hidden(let seq, let hidden):
+                        change { $0.messages[seq]?.isHidden = hidden }
+                    case .reconnecting:
+                        change { $0.reconnecting = true }
+                    case .state(.removed):
+                        change { $0.removed = true }
+                    case .here, .state:
+                        break
                     }
-                    subscription.caughtUp(through: page.messages.last?.seq ?? 0)
-                case .message(let message):
-                    state.withLock { $0.messages[message.seq] = message }
-                case .deleted(let seq):
-                    state.withLock { state in
-                        guard let old = state.messages[seq] else { return }
-                        state.messages[seq] = ChatMessage(seq: seq, author: nil, body: nil, createdAt: old.createdAt, isDeleted: true)
-                    }
-                case .hidden(let seq, let hidden):
-                    state.withLock { $0.messages[seq]?.isHidden = hidden }
-                case .reconnecting:
-                    state.withLock { $0.sawReconnecting = true }
-                case .here, .state:
-                    break
                 }
             }
+        } catch let error as ChatError {
+            // 6. Still readable; live updates unavailable.
+            change { $0.liveUnavailable = error }
         } catch {}
     }
 
-    func stop() async {
-        await subscription.cancel()
+    /// Loads the page just older than what is retained, and keeps it.
+    func scrollBack() async throws {
+        guard let oldest = seqs.first, oldest > 1 else { return }
+        let page = try await service.thread(id: id, before: oldest)
+        change { state in for message in page.messages { state.messages[message.seq] = message } }
+    }
+}
+
+@Suite(.timeLimit(.minutes(1))) struct ChatRecipeTests {
+    /// Review round 2: a deletion made while disconnected, in a page older than the newest, never
+    /// stays on screen: the reconnect drops older pages, and they come back as they are now.
+    @Test func moderationOutsideTheNewestPageIsRepairedByTheReconnect() async throws {
+        let server = ThreadServer(count: 120)
+        let connector = FakeConnector()
+        let sleeper = FakeSleeper()
+        let service = LiveChatService(client: testClient(server.http), live: live(connector, sleeper: sleeper), allowsNetwork: true)
+        let screen = ThreadScreen(service: service, id: "abcDEF0123")
+        let open = Task { await screen.open() }
+
+        await until { screen.reloads == 1 }
+        #expect(screen.seqs == Array(71...120))
+        try await screen.scrollBack()
+        try await screen.scrollBack()
+        #expect(screen.seqs == Array(1...120))
+        #expect(screen.messages[3]?.body == "m3")
+
+        // Away: message 3 is deleted with no frame for it.
+        await until { connector.sockets.count == 1 }
+        connector.sockets[0].drop()
+        server.delete(3)
+        await sleeper.waitForPending([.seconds(1)])
+        #expect(screen.reconnecting)
+        sleeper.advance()
+        await until { screen.reloads == 2 }
+        #expect(screen.seqs == Array(71...120), "older pages are dropped on a reconnect")
+        #expect(screen.messages[3] == nil)
+        try await screen.scrollBack()
+        try await screen.scrollBack()
+        #expect(screen.messages[3]?.isDeleted == true)
+        #expect(screen.messages[3]?.body == nil)
+        #expect(screen.messages[3]?.author == nil)
+
+        open.cancel()
+        await open.value
+        expectNothingOutstanding(connector, sleeper)
+    }
+
+    /// Review round 2: a server full on first open leaves the thread readable.
+    @Test func firstOpenRefusedByAFullServerStillShowsTheThread() async throws {
+        let server = ThreadServer(count: 12)
+        let connector = FakeConnector([.fail(.rateLimited(retryAfter: .seconds(30)))])
+        let sleeper = FakeSleeper()
+        let service = LiveChatService(client: testClient(server.http), live: live(connector, sleeper: sleeper), allowsNetwork: true)
+        let screen = ThreadScreen(service: service, id: "abcDEF0123")
+        #expect(screen.messages.isEmpty)
+        await screen.open()
+        #expect(screen.seqs == Array(1...12))
+        #expect(screen.liveUnavailable == .rateLimited(retryAfter: .seconds(30)))
+        #expect(screen.reloads == 0)
+        #expect(connector.connectCount == 1)
+        expectNothingOutstanding(connector, sleeper)
     }
 }

@@ -91,14 +91,17 @@ private let allThreads = [
 
     @Test func liveFollowsTheContract() async throws {
         let (chat, sleeper) = scripted()
-        let subscription = chat.subscribe(thread: ScriptedChat.Thread.site)
         let recorder = LiveRecorder()
-        let reading = recorder.consume(subscription.events)
-        await eventually { recorder.events == [.connected, .here(count: 2)] }
-        subscription.caughtUp(through: 7)
-        await sleeper.waitForPending(equal: [.seconds(1)])
-        sleeper.advance()
-        await eventually { recorder.events.count == 4 }
+        var reading: Task<Void, Never>?
+        try await chat.withSubscription(thread: ScriptedChat.Thread.site) { subscription in
+            reading = recorder.consume(subscription.events)
+            await until { recorder.events == [.connected, .here(count: 2)] }
+            subscription.caughtUp(through: 7)
+            await sleeper.waitForPending([.seconds(1)])
+            sleeper.advance()
+            await until { recorder.events.count == 4 && sleeper.pending == [.seconds(3_600)] }
+        }
+        await reading?.value
         guard case .message(let live) = recorder.events[2] else {
             Issue.record("no live message")
             return
@@ -107,40 +110,71 @@ private let allThreads = [
         #expect(live.body == ScriptedChat.liveMessageBody)
         #expect(recorder.events[3] == .here(count: 3))
         #expect(!recorder.events.contains(.resync))
-        await subscription.cancel()
-        await reading.value
         #expect(sleeper.pending.isEmpty)
     }
 
-    /// Review finding 11: a locked thread takes no new message.
+    /// Review round 2: one scripted server behind reads and live connections.
+    @Test func aLiveMessageIsInTheNextReadAndNotSentAgain() async throws {
+        let (chat, sleeper) = scripted()
+        let id = ScriptedChat.Thread.site
+        try await chat.withSubscription(thread: id) { subscription in
+            var seen = 0
+            for try await event in subscription.events {
+                if event == .here(count: 2) {
+                    await sleeper.waitForPending([.seconds(1)])
+                    sleeper.advance()
+                }
+                if case .message = event { seen += 1 }
+                if event == .here(count: 3) { break }
+            }
+            #expect(seen == 1)
+        }
+        let reloaded = try await answering(sleeper) { try await chat.thread(id: id) }
+        #expect(reloaded.messages.last?.seq == 8)
+        #expect(reloaded.messages.last?.body == ScriptedChat.liveMessageBody)
+        let room = try await answering(sleeper) { try await chat.siteRoom(site: ScriptedChat.Site.example) }
+        #expect(room.siteThread?.messageCount == 8)
+
+        // Reconnecting: .connected, the people here, and no repeat of message 8.
+        let recorder = LiveRecorder()
+        var reading: Task<Void, Never>?
+        try await chat.withSubscription(thread: id) { subscription in
+            reading = recorder.consume(subscription.events)
+            await until { recorder.events.count == 2 && sleeper.pending == [.seconds(3_600)] }
+        }
+        await reading?.value
+        #expect(recorder.events == [.connected, .here(count: 2)])
+    }
+
     @Test func lockedThreadGetsNoLiveMessage() async throws {
         let (chat, sleeper) = scripted()
-        let subscription = chat.subscribe(thread: ScriptedChat.Thread.locked)
         let recorder = LiveRecorder()
-        let reading = recorder.consume(subscription.events)
-        await eventually { recorder.events == [.connected, .here(count: 2)] }
-        await sleeper.waitForPending(equal: [.seconds(3_600)])
+        var reading: Task<Void, Never>?
+        try await chat.withSubscription(thread: ScriptedChat.Thread.locked) { subscription in
+            reading = recorder.consume(subscription.events)
+            await until { recorder.events == [.connected, .here(count: 2)] && sleeper.pending == [.seconds(3_600)] }
+        }
+        await reading?.value
         #expect(recorder.messageSeqs.isEmpty)
-        await subscription.cancel()
-        await reading.value
     }
 
-    @Test func removedAndUnknownThreadsFail() async {
+    @Test func removedAndUnknownThreadsFail() async throws {
         let (chat, _) = scripted()
         let removed = LiveRecorder()
-        await removed.consume(chat.subscribe(thread: ScriptedChat.Thread.removed).events).value
-        #expect(removed.error == .removed)
+        try await chat.withSubscription(thread: ScriptedChat.Thread.removed) { await removed.read($0.events) }
+        #expect(removed.outcome == .failed(.removed))
         let unknown = LiveRecorder()
-        await unknown.consume(chat.subscribe(thread: "unknown001").events).value
-        #expect(unknown.error == .notFound)
+        try await chat.withSubscription(thread: "unknown001") { await unknown.read($0.events) }
+        #expect(unknown.outcome == .failed(.notFound))
     }
 
-    @Test func privateTabsAreRefused() async {
+    @Test func privateTabsAndOddSitesAreRefused() async throws {
         let (chat, _) = scripted()
         await #expect(throws: ChatError.ineligible) { try await chat.siteRoom(site: ScriptedChat.Site.example, isPrivate: true) }
+        await #expect(throws: ChatError.ineligible) { try await chat.siteRoom(site: "github.com/owner/repo") }
         let recorder = LiveRecorder()
-        await recorder.consume(chat.subscribe(thread: ScriptedChat.Thread.site, isPrivate: true).events).value
-        #expect(recorder.error == .ineligible)
+        try await chat.withSubscription(thread: ScriptedChat.Thread.site, isPrivate: true) { await recorder.read($0.events) }
+        #expect(recorder.outcome == .failed(.ineligible))
     }
 }
 
@@ -169,7 +203,7 @@ private let allThreads = [
                 for limit in [1, 20, 50] {
                     let page = try await answering(sleeper) { try await chat.thread(id: id, before: before, limit: limit, isPrivate: false) }
                     #expect(page.messages.allSatisfy(ChatWire.isValid))
-                    let decoded = try ChatWire.threadPage(from: WireEncoder.page(page), before: before, limit: limit)
+                    let decoded = try ChatWire.threadPage(from: WireEncoder.page(page), id: id, before: before, limit: limit)
                     #expect(decoded == page, "\(id) before \(String(describing: before)) limit \(limit)")
                 }
             }
@@ -181,30 +215,29 @@ private let allThreads = [
         // What the stand-in sends, with the screen caught up on the newest page.
         let (chat, sleeper) = scripted()
         let page = try await answering(sleeper) { try await chat.thread(id: id) }
-        let subscription = chat.subscribe(thread: id)
         let scriptedEvents = LiveRecorder()
-        let reading = scriptedEvents.consume(subscription.events)
-        await eventually { scriptedEvents.events.count == 2 }
-        subscription.caughtUp(through: page.messages.last?.seq ?? 0)
-        await eventually { sleeper.pending.count == 1 }
-        sleeper.advance(.seconds(1))
-        await sleeper.waitForPending(equal: [.seconds(3_600)])
-        await subscription.cancel()
-        await reading.value
+        var reading: Task<Void, Never>?
+        try await chat.withSubscription(thread: id) { subscription in
+            reading = scriptedEvents.consume(subscription.events)
+            await until { scriptedEvents.events.count == 2 && sleeper.pending.count == 1 }
+            subscription.caughtUp(through: page.messages.last?.seq ?? 0)
+            sleeper.advance(.seconds(1))
+            await sleeper.waitForPending([.seconds(3_600)])
+            await until { scriptedEvents.events.count == (id == ScriptedChat.Thread.locked ? 2 : 4) }
+        }
+        await reading?.value
 
         // The same frames through the production connection.
         let frames = scriptedEvents.events.compactMap(WireEncoder.frame)
         let socket = FakeSocket()
-        let real = ChatLive(connector: FakeConnector([.open(socket)]), baseURL: testBase, sleeper: FakeSleeper()).subscribe(thread: id)
-        let realEvents = LiveRecorder()
-        let realReading = realEvents.consume(real.events)
-        await eventually { realEvents.events == [.connected] }
-        real.caughtUp(through: page.messages.last?.seq ?? 0)
-        for frame in frames { socket.push(frame) }
-        await eventually { realEvents.events.count == scriptedEvents.events.count }
+        let real = ChatLive(connector: FakeConnector([.open(socket)]), baseURL: testBase, sleeper: FakeSleeper())
+        let realEvents = try await watch(real, thread: id) { subscription, recorder in
+            await until { recorder.events == [.connected] }
+            subscription.caughtUp(through: page.messages.last?.seq ?? 0)
+            for frame in frames { socket.push(frame) }
+            await until { recorder.events.count == scriptedEvents.events.count }
+        }
         #expect(realEvents.events == scriptedEvents.events)
-        await real.cancel()
-        await realReading.value
     }
 }
 #endif

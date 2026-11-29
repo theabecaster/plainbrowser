@@ -272,10 +272,24 @@ public final class TabGalleryTransition {
             // page's is readable, or arrives once it has gone (`Motion.galleryChromeLeave`,
             // `galleryChromeArrive`). Each opacity has one animation, never two on one value.
             let staggers = !wasTracked
-            UIView.animate(Motion.galleryZoom, changes: {
+            let changes = {
                 self.offset = .zero
                 self.apply(progress: self.progress(of: end), crossfade: false, setsRing: false, setsControls: !staggers)
-            }, completion: finish)
+            }
+            if staggers {
+                // A button or a tap: a Core Animation spring, moving from the first frame after the
+                // tap (`Motion.galleryZoomSpring`). A reversal mid-flight adds to it from where it
+                // shows, as UIKit's springs do.
+                let spring = Motion.galleryZoomSpring
+                UIView.animate(
+                    springDuration: spring.duration, bounce: spring.bounce, initialSpringVelocity: 0, delay: 0,
+                    options: [.allowUserInteraction, .beginFromCurrentState], animations: changes,
+                    completion: { _ in finish() }
+                )
+            } else {
+                // A finger's release: the SwiftUI-animation spring takes the tracking spring's velocity on.
+                UIView.animate(Motion.galleryZoom, changes: changes, completion: finish)
+            }
             if staggers {
                 let controls = gallery.transitionContent.dropFirst()
                 let alpha: CGFloat = end == .page ? 0 : 1
@@ -306,6 +320,12 @@ public final class TabGalleryTransition {
         // when the card goes back.
         clip.bounds.origin = CGPoint(x: stack.bounds.minX - stack.frame.minX, y: stack.bounds.minY - stack.frame.minY)
         clip.clipsToBounds = true
+        // The gallery's traits (always dark, its text cap): a card moved in keeps its appearance,
+        // so nothing about it re-renders on the tap's turn or changes while it is held. In the
+        // page's appearance every held card re-resolved its colors (`applyColors`) and, in light
+        // mode, lost the dark hairline until it went back (motion audit).
+        clip.overrideUserInterfaceStyle = gallery.view.overrideUserInterfaceStyle
+        clip.maximumContentSizeCategory = gallery.view.maximumContentSizeCategory
         container.addSubview(clip)
         heldClip = clip
         // The stack's zoom at the page end, applied to content points: where each card shows on
@@ -605,6 +625,10 @@ extension UIView {
     func stopSpringsWhereShown() {
         guard let shown = layer.presentation() else { return }
         let center = shown.position, transform = shown.affineTransform(), alpha = CGFloat(shown.opacity)
+        // A Core Animation spring (a tapped run's) goes with the layer's animations; a SwiftUI-driven
+        // one outlives that and is replaced by the zero-length animation below. Either way the view
+        // stays where it shows.
+        layer.removeAllAnimations()
         guard center != self.center || transform != self.transform || abs(alpha - self.alpha) > 0.0001 else { return }
         UIView.animate(Animation.linear(duration: 0)) {
             self.center = center

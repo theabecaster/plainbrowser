@@ -59,6 +59,12 @@ public enum Motion {
     /// travel: a soft, physical landing on the card, no wobble; the same spring carries a
     /// swipe's velocity.
     public static let galleryZoom = Animation.spring(duration: 0.3, bounce: 0.1)
+    /// `galleryZoom` as a value: a button or a tap runs it as a Core Animation spring
+    /// (`UIView.animate(springDuration:bounce:)`, the same curve), which starts in the render
+    /// server at the tap's commit. Through UIKit's SwiftUI-animation bridge, stepped from the main
+    /// thread, the page held still for two more frames before its first move (motion audit).
+    /// A swipe's release keeps `galleryZoom`, which takes the finger's velocity on.
+    public static let galleryZoomSpring = Spring(duration: 0.3, bounce: 0.1)
     /// The card's edge (selection ring, dark hairline) on the page landing on its card: it
     /// starts as `galleryZoom` passes 90% of the way and is in by the time the page rests, so the
     /// page never reads as a tile on its way and nothing pops when the card takes over. Were 0.24

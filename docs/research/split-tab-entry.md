@@ -197,12 +197,14 @@ after the store changed panes on its own (a half closed, Separate Tabs): the lay
 page in the focused slot (its web view changes parent, no reload), pages no pane shows detached.
 `tabsDidChange` runs it, and the close paths run it at once.
 
-`keepPageTopsAcrossPaneResize()` (`+SplitEntry`, called where `updateDuoLayout` tells the pool the
-panes changed size): pages resting at their top stay there through a split opening or ending, so
-the strip, which follows the pages' offsets, does not hide with the split (docs/decisions.md).
+The strip stays through a split opening or ending: a page resting at its top whose pane changes
+size is held there until WebKit's relayout for the new size lands (`PageScrollMark.holdsTop`,
+`UIScrollView.holdPageTop`), and meanwhile the strip keeps its share
+(`stripReveal(_:for:keeping:)`; docs/decisions.md). Both live
+in the scroll callback, for every page under the top bar, not in the split code.
 
-In the pane lane's files (`+Panes`): that one call; `DuoUIState` gains `tabListHeld`,
-`pageTabList`, `listsTabs`, `isSettlingPageTops`, `pageTopsSettle`; `layoutInput` reads
+In the pane lane's files (`+Panes`): `DuoUIState` gains `tabListHeld`,
+`pageTabList`, `listsTabs`; `layoutInput` reads
 `listsTabs`; `syncPanes` now detaches the page of a slot no pane uses any more
 (before it only forgot it, since a pane only closed through paths that detached by hand). One
 hunk; nothing in `PanesController`.

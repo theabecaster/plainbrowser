@@ -74,59 +74,6 @@ extension BrowserViewController {
         }
     }
 
-    /// A page resting at its top stays at its top when its pane changes width (a split opening,
-    /// ending or coming back). WebKit lays the page out again for the new width and leaves it near
-    /// its own top, the obscured inset, a little under where Plain rests a page (under the
-    /// expanded bar, `setPageTopStart`); `keepPageTopUnderBar` only answers a move to exactly that
-    /// offset. Left there, the strip reads the page as scrolled and hides (seen on the Duo's inner
-    /// screen: the split's entry gone the moment the split opened). The pages that were at their
-    /// top go back to it once the resize has settled; a page the reader had scrolled is left
-    /// alone, and so is one under a finger.
-    func keepPageTopsAcrossPaneResize() {
-        guard duo.topGeometry != nil else { return }
-        let resting = session.tabs.panes.compactMap { $0.flatMap(session.tabs.existingTab) }.filter { tab in
-            session.pool.scrollView(for: tab).map { $0.contentOffset.y <= -$0.adjustedContentInset.top + 0.5 } ?? true
-        }
-        guard !resting.isEmpty else { return }
-        duo.isSettlingPageTops = true
-        duo.pageTopsSettle += 1
-        let settle = duo.pageTopsSettle
-        // A page the reader starts to drag or zoom meanwhile is theirs from then on.
-        let touches = PageTouchWatch()
-        let watched = resting.compactMap { session.pool.scrollView(for: $0) }
-        for scrollView in watched { touches.watch(scrollView) }
-        // A page that loads again for its new width (desktop or mobile) settles last.
-        let delays = [0, 0.15, 0.5, 1, 2]
-        for delay in delays {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                if delay == delays.last { for scrollView in watched { touches.stop(scrollView) } }
-                guard let self, settle == duo.pageTopsSettle else { return }
-                // The last pass: the strip follows the pages again.
-                if delay == delays.last { duo.isSettlingPageTops = false }
-                guard let geometry = duo.topGeometry else { return }
-                // WebKit's top and a few points of rounding: nearer than that is a resize's doing.
-                let reach = geometry.expandedInset - geometry.obscuredInset + 12
-                for tab in resting {
-                    guard let scrollView = session.pool.scrollView(for: tab), scrollView.window != nil,
-                          !touches.touched(scrollView), !scrollView.isTracking, !scrollView.isDecelerating,
-                          !scrollView.isZooming else { continue }
-                    let start = -scrollView.adjustedContentInset.top
-                    if scrollView.contentOffset.y > start + 0.5, scrollView.contentOffset.y <= start + reach {
-                        scrollView.contentOffset.y = start
-                    }
-                }
-                topBarPageDidScroll(geometry)
-            }
-        }
-    }
-
-    /// A fold or a rotation starts: the pages get their place from its own completion, and a
-    /// settle still pending must not move them into the new layout.
-    func cancelPageTopSettle() {
-        duo.pageTopsSettle += 1
-        duo.isSettlingPageTops = false
-    }
-
     /// Makes the panes on screen match the store after it changed them on its own: a split ended
     /// (a half closed, Separate Tabs), went off screen for another tab, or came back. The layout
     /// shows the store's panes, the focused page sits in the focused pane's slot (its web view
@@ -150,32 +97,6 @@ extension BrowserViewController {
             focusDidChange()
         }
         syncPanes()
-    }
-}
-
-/// Notes which scroll views the reader began to drag or pinch while pages settle at their tops
-/// (`keepPageTopsAcrossPaneResize`): those are left where the reader put them.
-@MainActor
-private final class PageTouchWatch: NSObject {
-    private var began = Set<ObjectIdentifier>()
-
-    func watch(_ scrollView: UIScrollView) {
-        scrollView.panGestureRecognizer.addTarget(self, action: #selector(moved(_:)))
-        scrollView.pinchGestureRecognizer?.addTarget(self, action: #selector(moved(_:)))
-    }
-
-    func stop(_ scrollView: UIScrollView) {
-        scrollView.panGestureRecognizer.removeTarget(self, action: #selector(moved(_:)))
-        scrollView.pinchGestureRecognizer?.removeTarget(self, action: #selector(moved(_:)))
-    }
-
-    func touched(_ scrollView: UIScrollView) -> Bool {
-        began.contains(ObjectIdentifier(scrollView))
-    }
-
-    @objc private func moved(_ recognizer: UIGestureRecognizer) {
-        guard recognizer.state == .began, let view = recognizer.view else { return }
-        began.insert(ObjectIdentifier(view))
     }
 }
 #endif

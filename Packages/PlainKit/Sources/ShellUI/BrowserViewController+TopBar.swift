@@ -507,26 +507,43 @@ extension BrowserViewController {
     /// a split, so the lower of the two: a pane mid-page keeps the strip off its fixed header.
     func currentStripReveal(_ geometry: TopChromeGeometry) -> CGFloat {
         guard geometry.stripHeight > 0 else { return 1 }
-        var reveal = pageScrollView.map { geometry.stripReveal(offset: $0.contentOffset.y) } ?? 1
+        var reveal = pageScrollView.map { stripReveal(geometry, for: $0) } ?? 1
         let panes = session.tabs.panes
         // A second pane under the side pane is off screen: its scroll position hides nothing.
         let covered = duo.layout?.sidePaneCoversSecondPane == true
         for index in shownPanes where index != session.tabs.focusedPane && !(covered && index == 1) {
             guard let id = panes[index], let tab = session.tabs.existingTab(id),
                   let scrollView = session.pool.scrollView(for: tab) else { continue }
-            reveal = min(reveal, geometry.stripReveal(offset: scrollView.contentOffset.y))
+            reveal = min(reveal, stripReveal(geometry, for: scrollView))
         }
         return reveal
+    }
+
+    /// The strip's share one page allows: while a resize holds the page at its top, the share it
+    /// had before (`PageScrollMark.holdsTop`), else its offset's from its own rest.
+    func stripReveal(_ geometry: TopChromeGeometry, for scrollView: UIScrollView) -> CGFloat {
+        if let mark = pageMarks.object(forKey: scrollView), mark.holdsTop, let kept = mark.stripReveal { return kept }
+        return stripReveal(geometry, for: scrollView, keeping: nil) ?? 1
+    }
+
+    /// The strip's share a page allows at its offset. Measured from that scroll view's own rest
+    /// (`-adjustedContentInset.top`), not from the bar's: in a fold or with the strip coming or
+    /// going the geometry changes a pass before the page's inset. `kept`: the share before a move
+    /// WebKit's relayout made while a resize holds the page at its top, which can bring the strip
+    /// out but never send it under: neither the page nor the reader scrolled. A page's own scroll
+    /// still does (Back to a scrolled page, an anchor: docs/research/strip-collapse.md, rule 3).
+    /// Nil without a strip, so a share kept with none is never read later.
+    func stripReveal(_ geometry: TopChromeGeometry, for scrollView: UIScrollView, keeping kept: CGFloat?) -> CGFloat? {
+        guard geometry.stripHeight > 0 else { return nil }
+        let reveal = geometry.stripReveal(offset: scrollView.contentOffset.y, rest: -scrollView.adjustedContentInset.top)
+        return max(reveal, kept ?? 0)
     }
 
     /// A page scrolled under the top bar (or the page on screen changed: another tab, the
     /// reader): the strip follows the pages' tops in and out, frame by frame (transform and alpha
     /// only), whatever the bar's state. Left alone while the search sheet holds the bar.
     func topBarPageDidScroll(_ geometry: TopChromeGeometry) {
-        // Not while pages settle after their pane changed width (`keepPageTopsAcrossPaneResize`):
-        // the strip would blink out and back.
-        guard geometry.stripHeight > 0, duo.strip != nil, !isEditingAddress, !sheetUI.isLaidOutOpen,
-              !duo.isSettlingPageTops else { return }
+        guard geometry.stripHeight > 0, duo.strip != nil, !isEditingAddress, !sheetUI.isLaidOutOpen else { return }
         let reveal = currentStripReveal(geometry)
         guard abs(reveal - duo.top.stripReveal) > 0.001 else { return }
         applyTopBand(geometry, reading: min(collapseProgress, ChromeRest.pill.progress), reveal: reveal)

@@ -4561,11 +4561,31 @@ docs/research/split-tab-entry.md.
   collapse on scroll: that hides the strip with the bar; this decides whether there is a strip.
 - **Private:** a split is one mode, and each mode's list is held on its own: a private window's
   list stays after its second private tab, and goes when private browsing ends.
-- **A page at its top stays at its top when its pane changes width.** On the Duo's inner screen
-  a split opening left both pages a strip's height under their rest (WebKit lays the page out
-  again and leaves it at its own top, the obscured inset; `keepPageTopUnderBar` only answers a
-  move to exactly that offset), and the strip, which follows the pages' offsets since the strip
-  collapse, hid: the split's entry was gone the moment the split opened.
-  `keepPageTopsAcrossPaneResize` puts the pages that were resting at their top back there once
-  the resize has settled (three passes over half a second, the strip held meanwhile so it does
-  not blink); a page the reader had scrolled, or one under a finger, is left alone.
+- **A page at its top stays at its top when its pane changes width, and only the reader's
+  scrolling takes the strip away.** On the Duo's inner screen a split opening left both pages
+  under their rest (logged: rest -118, then -84.5 and -74.67: WebKit lays a page out again for
+  its new width and leaves it near its own top, the obscured inset; `keepPageTopUnderBar` only
+  answers a move to exactly that offset), and the strip, which read every offset as the
+  reader's, hid: the split's entry was gone the moment the split opened. Two rules at the root,
+  per page scroll view, at its scroll callback (`PageScrollMark`):
+  1. A page resting at its top whose scroll view changes width (its pane or window) is held
+     there until WebKit's relayout for that size has landed (`PageScrollMark.holdsTop`): a move
+     the reader did not make within the chrome's height of its rest goes back to the rest in the
+     same pass, before anything is drawn (`UIScrollView.holdPageTop`). The hold ends with the
+     reader's move (finger, coast, bounce, pinch), a move farther than the chrome (the page's
+     own), or the run loop turn in which the page came to fit its new width (WebKit sets the
+     content size and the offset apart in one update), and never outlives
+     `FixedChoices.pageTopHoldLimit` (a backstop for a page that stops fitting its width; each
+     resize's hold has its own generation, so a late release never ends a newer one). No hold
+     starts without a width change, so
+     a page's own scroll at its top (a smooth scroll, an accordion that scrolls to its heading)
+     is never undone (Codex code review: content size alone does not prove a relayout).
+  2. While held, the strip keeps the share it had: a relayout's move can bring the strip out,
+     never send it under. Outside a hold the share is the offset's, so a page's own scroll still
+     tucks it (Back to a scrolled page, an anchor), as docs/research/strip-collapse.md rule 3
+     says. It is measured from each scroll view's own rest (`-adjustedContentInset.top`), not the
+     bar's geometry, which changes a pass before a page's inset in a fold or with the strip
+     coming.
+  Not chosen: putting the pages back on a timer after a resize (the first version: five passes
+  over two seconds with the strip held meanwhile; it raced pages that reload for a new width,
+  and a timer is no rule).

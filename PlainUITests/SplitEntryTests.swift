@@ -164,6 +164,31 @@ final class SplitEntryTests: XCTestCase {
         XCTAssertTrue(c.exists && b.exists)
     }
 
+    /// The strip stays when a split opens and when it ends: the panes changing width leaves the
+    /// pages the reader left at their top there, and only the reader's scrolling takes the strip
+    /// away (seen on the Duo's inner screen: the strip hid the moment a split opened).
+    func testTheStripStaysWhenTheSplitOpensAndEnds() throws {
+        let app = try launch()
+        openSplit(app)
+        stripStays(app, "the split opened")
+        entryMenu(app, pick: "splitEntry.separate")
+        wait("three tabs again") { self.stripTabs(app).count == 3 }
+        stripStays(app, "the split ended")
+    }
+
+    /// The strip shows, and keeps showing for three seconds (a page relaid out for its new width
+    /// settles in that time).
+    private func stripStays(_ app: XCUIApplication, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<6 {
+            let entries = stripTabs(app).allElementsBoundByIndex + stripSplits(app).allElementsBoundByIndex
+            if !entries.contains(where: { $0.exists && $0.isHittable }) {
+                shot("strip-gone")
+                return XCTFail("the strip hid when \(what)", file: file, line: line)
+            }
+            usleep(500_000)
+        }
+    }
+
     func testSeparateTabsMakesTwoTabsAndShowsTheFocusedOne() throws {
         let app = try launch()
         openSplit(app)

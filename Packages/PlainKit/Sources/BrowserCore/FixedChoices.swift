@@ -1268,4 +1268,10 @@ public enum FixedChoices {
     /// bar "looks weird"). Chrome and Firefox on iPad always show the bar; Safari hides it at one
     /// tab, the moment the owner objected to.
     public static let tabListStaysOnceShown = true
+    /// The longest a page resting at its top is held there after its pane or window changed
+    /// width, when WebKit's relayout never shows as landed (a page that stops fitting its width):
+    /// a relayout lands within a few frames, and a page's own scroll at its top is never undone
+    /// for longer than this. Only a backstop: the hold ends on the relayout itself, the reader's
+    /// move or a move past the chrome (`PageScrollMark.holdsTop`).
+    public static let pageTopHoldLimit: TimeInterval = 1
 }

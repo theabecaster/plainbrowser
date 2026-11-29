@@ -1465,7 +1465,7 @@ Safari on iPhone Duo is the model (`docs/research/safari-duo.md`).
 - **Narrow tabs drop the site's name** from the end of a title ("Web browser - Wikipedia" reads
   "Web browser" in the strip and the sidebar; `TabGalleryItem.compactTitle`): the tile already
   shows the site, and the words that tell tabs apart come first. The strip's edges fade where tabs
-  continue. In a split the focus ring starts under the bar, which belongs to both panes.
+  continue. In a split the focus cue (once a ring, now the other pane's dim: "Split focus", 2026-11-29) is the panes' own; the bar belongs to both.
 - **Page area** (inner landscape 951x669, status bar 24 pt; % of the screen the page shows):
 
   | State | Before (M3) | After at rest | After while reading | Safari 27.1 |
@@ -4307,3 +4307,27 @@ page." Research and the full design: docs/research/strip-collapse.md.
 - **Cost:** per frame, the strip's transform (as before) and the band's; no constraint or layout
   pass. While reading the strip's glass is not rendered at all (it sat at alpha 0 before).
   `scroll.step` now spans the whole scroll callback, the band and strip update included.
+## Split focus: the other pane dims, no border (2026-11-29)
+
+Owner: replace the blue border on the focused pane with a subtle dim of the unfocused one, like
+Ghostty's `unfocused-split-opacity`. "Just dim a little bit, too much will defeat the purpose of
+the feature."
+
+- **A veil, not alpha:** a black view over the page inside the pane's clip (`PaneSlot.veil`). The
+  web view keeps its opacity, so nothing behind it shows through and WebKit's layers composite as
+  before. One flat layer per pane; it changes only when the focus does.
+- **Strength:** 0.10 by day (a white page at about 90%), 0.14 in dark mode (the same veil moves
+  a dark page less, and a site that stays white at night still keeps 86%), in `FixedChoices`. The cue has to be seen at a
+  glance and leave the other page as readable as it was.
+- **Motion:** a 0.15 s ease when the focus moves, from the current value, interruptible. No
+  haptic. A split opening or closing sets it at once, inside that change's own layout.
+- **Accessibility:** under Increase Contrast or Reduce Transparency the veil is 0.20 and the
+  focused pane keeps a 1 pt accent hairline (the border's successor there only). The veil takes
+  no touches and is no accessibility element; VoiceOver reads the panes as before.
+- **The whole pane dims, behind the top bar too:** the bar's glass shows the page under it, and a
+  veil that stopped at the bar left a bright strip there while reading with the bar collapsed.
+- **Corners:** the panes stay rounded cards, concentric with the display at the bottom (the
+  corners lane's work is the card's, and the hairline's where it shows). Only the border went.
+- **Rejected:** dimming with the web view's alpha (shows the paper through the page, and an
+  alpha below 1 on a web view costs a group composite); a tint in the accent (reads as a
+  selection, not as "not here").

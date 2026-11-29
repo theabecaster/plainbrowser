@@ -1201,4 +1201,24 @@ public enum FixedChoices {
     /// (docs/research/switcher-open-motion.md). With a third, no sliver shows in the 60 fps
     /// captures.
     public static let switcherStandAsideClearance: CGFloat = 1.0 / 3
+
+    // MARK: B4: split panes (the focus cue)
+
+    /// A split's focus cue: the pane that is not focused dims under a black veil at this alpha
+    /// (owner, 2026-11-29: "just dim a little bit, too much will defeat the purpose of the
+    /// feature"; Ghostty's unfocused split). 0.10 leaves a white page 90% of its brightness:
+    /// seen at a glance beside the focused pane, and the page stays as readable as it was.
+    public static let paneUnfocusedDim = 0.10
+    /// The veil in dark mode. A dark page moves less under the same veil, so it is a step
+    /// stronger, yet a site that stays white at night still keeps 86%.
+    public static let paneUnfocusedDimDark = 0.14
+    /// Under Increase Contrast or Reduce Transparency the veil is a clearer step (80%), and the
+    /// focused pane also keeps a hairline in the accent (`PaneSlot`).
+    public static let paneUnfocusedDimHighContrast = 0.20
+    /// The focused pane's accent hairline under Increase Contrast or Reduce Transparency (pt): the
+    /// thinnest line that reads on every display, since there it backs the dim up, not replaces it.
+    public static let paneFocusHairline = 1.0
+    /// A change of focus eases the veil from one pane to the other over this long (s). Short: it
+    /// answers the tap, and the page tapped is already the one being read.
+    public static let paneFocusFade = 0.15
 }

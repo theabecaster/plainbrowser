@@ -110,7 +110,7 @@ and the two-finger scrub closes the search field or the overview.
     `Glass.Shape.concentric`): the display's radius less the distance to it, worked out by UIKit
     per corner and per device. The minimum is the radius the shape takes away from the corners.
     Used by the Duo's side-bar panel and split panes (their outer bottom corners take the
-    display's radius, so the focus ring follows the screen's edge).
+    display's radius, so each card follows the screen's edge).
   - Edge to edge with square corners (the top band, the side pane, the sidebar, the search sheet's
     bottom): the screen's own corner rounds it.
   Checked with the display's mask on: `xcrun simctl io <udid> screenshot --mask=black`
@@ -227,6 +227,13 @@ and the two-finger scrub closes the search field or the overview.
 - Text inside fixed-height chrome (the address pill) stops growing at the largest non-accessibility size, as Safari's field does; everything else grows The page sheet's grids of captioned cells (address row, tiles, chips, zoom) keep the default size, as a tab bar's items do, and show large on a long press.
 - Corner radii of 6–10 pt for controls and chips. Grouped paper rows in sheets are exempt: they keep the system's inset-grouped radius (about 26 pt), the iOS look (lead's call, 2026-11-27). Liquid Glass only on floating controls, built with one shared helper.
 - **Sheet headers stay.** Every sheet's title and Done (and Back on a pushed screen) sit in a header pinned above the list (`sheetTitle` in `FeatureUI/Style.swift`), never in the system's bar, which hides on scroll at a compact height (the Duo's outer screen). Done sits in the trailing corner and Back in the leading one, lined up with the cards' edges (16 pt in, counting the safe area; the largest iPhones' lists take 20, so there the controls sit 4 pt nearer the edge); header controls are plain accent text or symbols, not glass, with Done in semibold. A list's search field is its first row and scrolls away with the rows.
+- **Split: which pane has the focus.** The pane the bar acts on looks as it always does; the
+  other one dims a little (a dark veil over its page: about 90% of a white page's brightness by
+  day, a step stronger at night, `FixedChoices.paneUnfocusedDim`). No border. The dim is deliberately faint: both
+  pages are for reading. A change of focus eases over 0.15 s, with no haptic. Under Increase
+  Contrast or Reduce Transparency the dim is a step clearer and the focused pane also gets a 1 pt
+  hairline in the accent. The veil takes no touches (a tap on the dim pane focuses it) and
+  VoiceOver never sees it.
 - Motion vocabulary: `.snappy(0.15–0.3)` for most changes, `.spring(0.32–0.42, bounce 0–0.12)` for gesture-driven moves, `.easeInOut(0.2)` crossfade under Reduce Motion. The full table is in the plan.
 - **Haptics** (docs/research/haptics.md has the research and the full inventory). One `Haptic` enum, eight kinds, each with one meaning:
 

@@ -96,6 +96,15 @@ final class IPadSplitTests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
 
+        // A touch on the dim pane focuses it (the veil takes no touches), and the dim moves over.
+        a.tap()
+        let pill = app.buttons["addressPill"]
+        wait("the touched pane has the focus", file: file, line: line) { (pill.value as? String)?.hasSuffix("/a") == true }
+        Thread.sleep(forTimeInterval: 0.4)
+        attachEveryScreen("split-focus-first-\(Int(window.width))x\(Int(window.height))")
+        b.tap()
+        wait("focus back on the second pane", file: file, line: line) { (pill.value as? String)?.hasSuffix("/b") == true }
+
         pageMenu(app, pick: "menu.closePane", file: file, line: line)
         XCTAssertTrue(b.waitForNonExistence(timeout: 5), "the closed pane's page left the screen", file: file, line: line)
         wait("the other page stays", timeout: 3, file: file, line: line) { a.exists && a.frame.minX < half / 2 }
@@ -109,6 +118,25 @@ final class IPadSplitTests: XCTestCase {
         XCTAssertGreaterThan(window.width, window.height, "the window turned to landscape")
         openTwoTabs(app)
         splitOpensAndCloses(app)
+    }
+
+    /// The dim over the pane that is not focused takes no touches: a tap on a link in the dim
+    /// page follows the link there, and the pane takes the focus.
+    func testATapOnTheDimPaneReachesItsPage() throws {
+        let app = try launch(.landscapeLeft)
+        openTwoTabs(app)
+        pageMenu(app, pick: "menu.otherPane")
+        let a = app.webViews.staticTexts["Page A"]
+        let b = app.webViews.staticTexts["Page B"]
+        wait("pages A and B side by side", timeout: 10) { a.exists && b.exists && a.frame.maxX <= b.frame.minX }
+        // B's pane has the focus (its tab has no page to go back to); A's is dim. Its link goes to B.
+        let back = app.buttons["back"]
+        XCTAssertFalse(back.exists && back.isEnabled, "the focused pane's tab has nowhere back")
+        app.webViews.links["Go to B"].tap()
+        let headings = app.webViews.staticTexts.matching(identifier: "Page B")
+        wait("the dim pane's page followed its link", timeout: 10) { headings.count == 2 && !a.exists }
+        // Both panes show /b now; the bar acts on the tapped one, which has A to go back to.
+        wait("the tapped pane has the focus") { back.exists && back.isEnabled }
     }
 
     /// Portrait: two 375 pt panes fit in a window at least 750 pt wide (the iPad Pro 13" and the

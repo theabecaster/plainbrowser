@@ -264,6 +264,8 @@ final class TabGalleryViewTests: XCTestCase {
         var ended: TabGalleryTransition.End?
         var movedBeforeTheEnd: Bool?
         var transition: TabGalleryTransition!
+        // The run's end reads the transition, which keeps that end: let go of it afterwards.
+        defer { transition = nil }
         transition = TabGalleryTransition(
             tabID: data.tabs[2].id, gallery: gallery, container: gallery.view, snapshot: page,
             pageFrame: gallery.view.bounds, from: .page, crossfades: false

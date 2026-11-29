@@ -48,6 +48,9 @@ final class EngineTabs {
     /// Other profiles whose archive holds something, as last counted for the switcher
     /// (`refreshArchiveState(of:)`): it lists any profile's tabs and offers that list's archive.
     private var otherArchives: Set<ProfileID> = []
+    /// The other profile counted last (the list the switcher shows): counted again whenever the
+    /// window's is, so an archive pass or a delete while that list is up shows there too.
+    private var watchedArchive: ProfileID?
 
     /// Whether `profile`'s archive holds at least one tab, as last counted.
     func hasArchivedTabs(in profile: ProfileID) -> Bool {
@@ -57,6 +60,7 @@ final class EngineTabs {
     /// Counts `profile`'s archive off the main thread, as `refreshArchiveState()` does for the
     /// window's profile.
     func refreshArchiveState(of profile: ProfileID) {
+        watchedArchive = profile
         guard profile != activeProfile else { return refreshArchiveState() }
         Task { [weak self, database] in
             guard let database = await database() else { return }
@@ -423,6 +427,7 @@ final class EngineTabs {
     /// count, after the pending tab writes), so Archived Tabs shows only when it leads somewhere.
     func refreshArchiveState() {
         let profile = activeProfile
+        if let watchedArchive, watchedArchive != profile { refreshArchiveState(of: watchedArchive) }
         Task { [weak self, database] in
             guard let database = await database() else { return }
             let count = (try? await database.archivedTabCount(profile: profile)) ?? 0

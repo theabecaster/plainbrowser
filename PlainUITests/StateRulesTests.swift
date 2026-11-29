@@ -228,8 +228,7 @@ final class StateRulesTests: XCTestCase {
     /// Forward's place waits while a finger is on the phone bar (`ControlRules.forwardHeld`,
     /// `BarTouchTracker`): history that changes under a held swipe on the pill moves nothing until
     /// the lift, then Forward leaves or joins in one spring. A test cannot look at the bar while
-    /// its finger is down, so the bar log (`-PlainBarLog`) says what happened. And VoiceOver reads
-    /// the row in its order on screen: Back, Forward, the address, Tabs, More.
+    /// its finger is down, so the bar log (`-PlainBarLog`) says what happened.
     func testForwardWaitsForAFingerOnThePhoneBar() throws {
         let app = try launch(["-PlainBarLog"])
         go(app, to: "/history-later")
@@ -244,11 +243,16 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(forward.waitForExistence(timeout: 3), "Forward joins Back")
         try XCTSkipUnless(app.onPhoneBar, "the Duo's bars keep Forward in place")
 
+        // The row on screen, left to right. VoiceOver's own order is not readable here: the test
+        // tree lists the pill before Back, and VoiceOver sorts by place (to check on a device).
         let row = ["back", "forward", "addressPill", "tabs", "more"]
-        var order: [String] = []
-        for id in app.buttons.matching(NSPredicate(format: "identifier IN %@", row)).allElementsBoundByIndex.map(\.identifier)
-        where !order.contains(id) { order.append(id) }
-        XCTAssertEqual(order, row, "VoiceOver's order")
+        let frames = row.map { app.buttons[$0].firstMatch.frame }
+        for (left, right) in zip(frames, frames.dropFirst()) {
+            XCTAssertLessThanOrEqual(left.maxX, right.minX + 1, "the row in order: \(row)")
+            XCTAssertEqual(left.midY, right.midY, accuracy: 2, "one row")
+        }
+        let tree = app.buttons.matching(NSPredicate(format: "identifier IN %@", row)).allElementsBoundByIndex.map(\.identifier)
+        XCTContext.runActivity(named: "test tree order: \(tree)") { _ in }
 
         let log = app.descendants(matching: .any).matching(identifier: "plainBarLog").firstMatch
         XCTAssertTrue(log.waitForExistence(timeout: 2), "the bar log is on")

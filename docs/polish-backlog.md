@@ -202,9 +202,11 @@ bucket B7"). Left: one of them, and one found on the way.
   60 s three times ("App animations complete notification not received") after the long press
   on a link, so it takes about 215 s on an iPhone 17 simulator (allowance raised to 240 s in the
   phone bar lane's runs). The same on origin/dev b1f6a37b (213 s, three misses), so not the bar.
-- **The top bar's VoiceOver order is not checked.** The phone bar sets its row's order
-  explicitly (`updateRowAccessibilityOrder`); the wide top bar has the same pill-between-groups
-  shape and no test of its order.
+- **VoiceOver's order of the phone bar and the top bar is not checked.** The UI test's tree lists
+  the pill before Back (the pill sits a little higher), and an explicit `accessibilityElements`
+  on the chrome glass and its content view did not change that tree. VoiceOver sorts by place,
+  so it likely reads Back, Forward, the address, Tabs, More, but only VoiceOver on a device can
+  say. If it reads the address first, order the row in a plain container view of its own.
 
 ## Wait (active lanes)
 

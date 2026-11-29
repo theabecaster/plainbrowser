@@ -4554,8 +4554,8 @@ has." Three options were prototyped, captured on four phones and reviewed three 
 - **A dimmed Back on the phone bar's private glass is half white** (`Palette.privateGlyphDimmed`), set through
   the button's color transformer: UIKit dimmed a disabled button's color a second time, and a
   lone dimmed Back on Night read as an empty capsule.
-- **VoiceOver** reads the row in its order on screen: Back, Forward when it shows, the address,
-  Tabs, More. The address keeps its New Tab action.
+- **VoiceOver** sorts the row by place: Back, Forward when it shows, the address, Tabs, More (to
+  confirm with VoiceOver on a device; docs/polish-backlog.md). The address keeps its New Tab action.
 - **Rejected:** B, one row without Tabs (Safari 26's shape, which Apple took back in iOS 27: the
   switcher out of sight is used far less); C, two rows with three buttons (tidier, not lighter:
   the same height); `[‹] [pill] [⧉ + ⋯]` (brings the crowding back on small phones).

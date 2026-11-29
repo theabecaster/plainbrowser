@@ -119,12 +119,18 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         // With the whole width the seam is at the pages' leading edge: the strip stays on the pane,
         // off a rail beside it (whose own drag resizes the sidebar), and the grip sits inside it.
         let minX = max(divider.span.lowerBound, column.minX - target / 2)
-        strip = CGRect(x: minX, y: column.minY, width: max(column.minX, minX + target / 2) + target / 2 - minX, height: column.height)
+        let leadingStrip = CGRect(
+            x: minX, y: column.minY, width: max(column.minX, minX + target / 2) + target / 2 - minX, height: column.height
+        )
+        // On the screen: mirrored in a right-to-left layout, as the pane is (`sidePaneScreenRect`).
+        strip = browser.sidePaneScreenRect(leadingStrip)
         stripView.frame = strip
         let handleHeight = target * 2
-        let grip = max(column.minX, strip.minX + target / 2)
+        let grip = max(column.minX, leadingStrip.minX + target / 2)
+        let handleX = grip - leadingStrip.minX - target / 2
         handle.frame = CGRect(
-            x: grip - strip.minX - target / 2, y: (column.height - handleHeight) / 2, width: target, height: handleHeight
+            x: browser.sidePaneDirection < 0 ? leadingStrip.width - handleX - target : handleX,
+            y: (column.height - handleHeight) / 2, width: target, height: handleHeight
         )
         if !isActive { handle.update(value: valueText(layout: layout), takesOver: layout.sidePaneTakesOver) }
         stripView.isHidden = false
@@ -146,7 +152,7 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         switch pan.state {
         case .began:
             guard begin() else { return }
-            lastTravel = pan.translation(in: browser.view).x
+            lastTravel = travel(pan)
             lastMoveTime = CACurrentMediaTime()
             dragInterval = Signposts.signposter.beginInterval(Signposts.sidePaneDrag, id: Signposts.signposter.makeSignpostID())
             Haptic.selection.prepare(in: browser.view)
@@ -155,9 +161,9 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
             #if DEBUG
             meter = SidePaneDividerMeter(view: browser.view)
             #endif
-            move(travel: pan.translation(in: browser.view).x)
+            move(travel: travel(pan))
         case .changed:
-            let travel = pan.translation(in: browser.view).x
+            let travel = self.travel(pan)
             if travel != lastTravel {
                 lastTravel = travel
                 lastMoveTime = CACurrentMediaTime()
@@ -165,12 +171,12 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
             move(travel: travel)
         case .ended, .cancelled, .failed:
             guard self.drag != nil else { return }
-            move(travel: pan.translation(in: browser.view).x)
+            move(travel: travel(pan))
             guard let drag else { return }
             // A finger that held still before lifting threw nothing: UIKit reports the last move's
             // speed, so a pause would read as a flick (`FixedChoices.sidePaneReleaseStillness`).
             let still = CACurrentMediaTime() - lastMoveTime > FixedChoices.sidePaneReleaseStillness
-            let velocityX = pan.state == .ended && !still ? pan.velocity(in: browser.view).x : 0
+            let velocityX = pan.state == .ended && !still ? browser.sidePaneDirection * pan.velocity(in: browser.view).x : 0
             let outcome = pan.state == .ended ? drag.outcome(velocity: -velocityX) : restingOutcome()
             if pan.state == .ended, let haptic = drag.releaseHaptic(for: outcome) { haptic.play(in: browser.view) }
             if let dragInterval {
@@ -183,6 +189,12 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         default:
             break
         }
+    }
+
+    /// How far the finger moved the divider, toward the pane's trailing edge (the layout's x).
+    private func travel(_ pan: UIPanGestureRecognizer) -> CGFloat {
+        guard let browser else { return 0 }
+        return browser.sidePaneDirection * pan.translation(in: browser.view).x
     }
 
     /// Takes the divider from where it is (at rest, or mid-settle: the spring stops under the
@@ -245,14 +257,17 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         // The page's background beyond the frame it keeps, while it grows.
         // In a split the page the pane serves is the first pane; the second is out of sight.
         let covers = browser.duo.layout?.sidePaneCoversSecondPane == true
-        let pageEnd = covers ? (browser.duo.layout?.paneFrames.first?.maxX ?? span.lowerBound) : browser.panes.view.frame.maxX
+        let pageEnd = covers ? (browser.duo.layout?.paneFrames.first?.maxX ?? span.lowerBound)
+            : browser.sidePaneScreenRect(browser.panes.view.frame).maxX
         if x > pageEnd + 0.5 {
-            fill.frame = CGRect(x: pageEnd, y: 0, width: x - pageEnd, height: browser.view.bounds.height)
+            fill.frame = browser.sidePaneScreenRect(CGRect(x: pageEnd, y: 0, width: x - pageEnd, height: browser.view.bounds.height))
             fill.isHidden = false
         } else if !fill.isHidden {
             fill.isHidden = true
         }
-        veil.frame = CGRect(x: span.lowerBound, y: 0, width: max(0, x - span.lowerBound), height: browser.view.bounds.height)
+        veil.frame = browser.sidePaneScreenRect(
+            CGRect(x: span.lowerBound, y: 0, width: max(0, x - span.lowerBound), height: browser.view.bounds.height)
+        )
         #if DEBUG
         if SidePaneDividerMeter.resizesLive, browser.duo.layout?.sidePaneCoversSecondPane == false {
             // The naive way, for the measurement only: the page's web view follows every frame.
@@ -269,14 +284,17 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
             browser.view.setNeedsLayout()
             browser.view.layoutIfNeeded()
         }
-        pane?.view.transform = CGAffineTransform(translationX: x - span.lowerBound, y: 0)
+        pane?.view.transform = CGAffineTransform(translationX: browser.sidePaneDirection * (x - span.lowerBound), y: 0)
         // The header keeps to what is in view: expand and close at the trailing edge, the picker
         // as wide as the column allows. Three small controls lay out; nothing else in the pane.
         pane?.setVisibleWidthWhileMoving(span.upperBound - x)
         // The card ends at the pages' span (a Right sidebar lies past it): a mask, no layout.
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        cardMask.frame = CGRect(x: 0, y: -1000, width: max(0, span.upperBound - x), height: 100_000)
+        // The part in view is the card's leading part: its left, or its right in right-to-left.
+        let shown = max(0, span.upperBound - x)
+        let maskX = browser.sidePaneDirection < 0 ? (span.upperBound - span.lowerBound) - shown : 0
+        cardMask.frame = CGRect(x: maskX, y: -1000, width: shown, height: 100_000)
         CATransaction.commit()
         if pane?.view.layer.mask !== cardMask { pane?.view.layer.mask = cardMask }
         if let column = browser.sidePaneUI.dragColumn, let layout = browser.duo.layout { place(column: column, layout: layout) }

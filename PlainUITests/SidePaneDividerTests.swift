@@ -69,15 +69,31 @@ final class SidePaneDividerTests: XCTestCase {
                     withVelocity: XCUIGestureVelocity(speed), thenHoldForDuration: hold)
     }
 
-    private func isWidth(_ pane: XCUIElement, _ share: CGFloat, of window: CGRect, minimum: CGFloat = 250) -> Bool {
+    private func isWidth(_ pane: XCUIElement, _ share: CGFloat, of window: CGRect, minimum: CGFloat = 250,
+                         rightToLeft: Bool = false) -> Bool {
         let expected = max(minimum, (window.width * share).rounded())
-        return abs(pane.frame.width - expected) <= 2 && abs(pane.frame.maxX - window.maxX) <= 1
+        let atEdge = rightToLeft ? abs(pane.frame.minX - window.minX) <= 1 : abs(pane.frame.maxX - window.maxX) <= 1
+        return abs(pane.frame.width - expected) <= 2 && atEdge
     }
 
     /// The header follows the column: after the pane widens the picker has grown with it, and
     /// expand and close sit at the pane's trailing edge at every width.
     func testHeaderFollowsThePaneThroughAMove() throws {
-        let app = try launch()
+        try headerFollowsThePaneThroughAMove(rightToLeft: false)
+    }
+
+    /// The same in a right-to-left layout, where the pane mirrors as a whole: its column at the
+    /// left edge, the divider on its right, the header mirrored inside it (close and expand at the
+    /// left, the picker from the seam), at every width the divider leaves it.
+    func testHeaderFollowsThePaneThroughAMoveRightToLeft() throws {
+        try headerFollowsThePaneThroughAMove(rightToLeft: true)
+    }
+
+    /// The launch arguments that turn the app's layout right-to-left in English.
+    static let rightToLeft = ["-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES"]
+
+    private func headerFollowsThePaneThroughAMove(rightToLeft: Bool) throws {
+        let app = try launch(rightToLeft ? Self.rightToLeft : [])
         let (pane, divider) = openPane(app)
         let window = span(app)
         try XCTSkipUnless(window.width >= 900, "needs room for Half (window is \(Int(window.width)) pt wide)")
@@ -85,21 +101,32 @@ final class SidePaneDividerTests: XCTestCase {
         let close = app.buttons["sidePane.close"]
         let expand = app.buttons["sidePane.expand"]
         func checkHeader(_ what: String, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertGreaterThanOrEqual(close.frame.minX, pane.frame.minX - 0.5, "\(what): close is inside the pane", file: file, line: line)
             XCTAssertLessThanOrEqual(close.frame.maxX, pane.frame.maxX + 0.5, "\(what): close is inside the pane", file: file, line: line)
-            XCTAssertGreaterThan(close.frame.maxX, pane.frame.maxX - 8, "\(what): close sits at the trailing edge", file: file, line: line)
-            XCTAssertLessThan(expand.frame.midX, close.frame.midX, "\(what): expand before close", file: file, line: line)
-            XCTAssertLessThan(close.frame.midX - expand.frame.midX, 44, "\(what): expand and close sit as one group", file: file, line: line)
-            XCTAssertGreaterThan(picker.frame.minX, pane.frame.minX + 8, "\(what): the picker starts on the pane's margin", file: file, line: line)
-            XCTAssertLessThan(expand.frame.minX - picker.frame.maxX, 8, "\(what): no wide gap after the picker", file: file, line: line)
+            XCTAssertLessThan(abs(close.frame.midX - expand.frame.midX), 44, "\(what): expand and close sit as one group", file: file, line: line)
+            if rightToLeft {
+                XCTAssertLessThan(close.frame.minX, pane.frame.minX + 8, "\(what): close sits at the trailing edge", file: file, line: line)
+                XCTAssertGreaterThan(expand.frame.midX, close.frame.midX, "\(what): expand before close", file: file, line: line)
+                XCTAssertLessThan(picker.frame.maxX, pane.frame.maxX - 8, "\(what): the picker starts on the pane's margin", file: file, line: line)
+                XCTAssertLessThan(picker.frame.minX - expand.frame.maxX, 8, "\(what): no wide gap after the picker", file: file, line: line)
+            } else {
+                XCTAssertGreaterThan(close.frame.maxX, pane.frame.maxX - 8, "\(what): close sits at the trailing edge", file: file, line: line)
+                XCTAssertLessThan(expand.frame.midX, close.frame.midX, "\(what): expand before close", file: file, line: line)
+                XCTAssertGreaterThan(picker.frame.minX, pane.frame.minX + 8, "\(what): the picker starts on the pane's margin", file: file, line: line)
+                XCTAssertLessThan(expand.frame.minX - picker.frame.maxX, 8, "\(what): no wide gap after the picker", file: file, line: line)
+            }
         }
+        // Toward the page widens the pane: left, or right in right-to-left.
+        let wider: CGFloat = rightToLeft ? 1 : -1
+        XCTAssertTrue(isWidth(pane, 0.3, of: window, rightToLeft: rightToLeft), "opens Narrow at its edge (\(pane.frame))")
         checkHeader("Narrow")
         let narrowPicker = picker.frame.width
-        drag(divider, by: -(window.width * 0.5 - pane.frame.width))
-        wait({ self.isWidth(pane, 0.5, of: window) }, "the pane rests at Half (\(pane.frame))")
+        drag(divider, by: wider * (window.width * 0.5 - pane.frame.width))
+        wait({ self.isWidth(pane, 0.5, of: window, rightToLeft: rightToLeft) }, "the pane rests at Half (\(pane.frame))")
         checkHeader("Half")
         XCTAssertGreaterThan(picker.frame.width, narrowPicker + 50, "the picker grew with the pane")
-        drag(divider, by: window.width * 0.5 - max(250, (window.width * 0.3).rounded()))
-        wait({ self.isWidth(pane, 0.3, of: window) }, "the pane rests at Narrow again (\(pane.frame))")
+        drag(divider, by: -wider * (window.width * 0.5 - max(250, (window.width * 0.3).rounded())))
+        wait({ self.isWidth(pane, 0.3, of: window, rightToLeft: rightToLeft) }, "the pane rests at Narrow again (\(pane.frame))")
         checkHeader("Narrow again")
         XCTAssertEqual(picker.frame.width, narrowPicker, accuracy: 1, "the picker is back at its Narrow width")
     }
@@ -109,15 +136,17 @@ final class SidePaneDividerTests: XCTestCase {
     /// (`TEST_RUNNER_PLAIN_CAPTURE=1`).
     func testCaptureHeaderWhileTheDividerMoves() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
-        let app = try launch()
+        // `PLAIN_RTL=1`: a right-to-left layout.
+        let app = try launch(ProcessInfo.processInfo.environment["PLAIN_RTL"] == "1" ? Self.rightToLeft : [])
         let (pane, divider) = openPane(app)
         sleep(3)  // capture: at rest, Narrow
+        let wider: CGFloat = ProcessInfo.processInfo.environment["PLAIN_RTL"] == "1" ? 1 : -1
         // Wider, held between Narrow and Half; it settles on the nearer rest when the finger lifts.
-        drag(divider, by: -110, speed: 300, hold: 4)
+        drag(divider, by: wider * 110, speed: 300, hold: 4)
         sleep(2)
         // Narrower, held short of the close line.
         let rest = app.descendants(matching: .any)["sidePane.divider"]
-        drag(rest, by: 60, speed: 300, hold: 4)
+        drag(rest, by: -wider * 60, speed: 300, hold: 4)
         sleep(2)
         XCTAssertTrue(pane.exists)
     }

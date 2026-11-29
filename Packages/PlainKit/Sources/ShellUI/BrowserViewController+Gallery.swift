@@ -112,13 +112,13 @@ extension BrowserViewController: GalleryHost {
         // And the dead time before the page moves (`gallery.showFirstFrame`), from the same moment.
         let firstFrameInterval = Signposts.signposter.beginInterval(Signposts.galleryShowFirstFrame)
         // An empty tab is a tab (principle 7): its card is its start screen, drawn now as it shows,
-        // and the same picture zooms into the card, so the card it lands on is what moved.
-        // With the field open (a wide top bar, a hardware keyboard) the start screen is about to
+        // the way a page's thumbnail is taken, and the screen zooms into it by the page's own path
+        // (the container's snapshot), so the card it lands on is what moved. With the field open (a wide top bar, a hardware keyboard) the start screen is about to
         // settle under the leaving keyboard: the mode's resting picture stands in, so the card
         // matches the screen the tab comes back to.
         let startPicture = currentTab.flatMap { tab -> (Tab, UIImage)? in
             guard session.tabs.isEmpty(tab.id) else { return nil }
-            let resting = isEditingAddress ? tabsUI.startPictures[startPictureKey(private: tab.isPrivate)] : nil
+            let resting = isEditingAddress ? modeStartPicture(for: tab.id) : nil
             let picture = resting ?? startScreenPicture()
             return picture.map { (tab, $0) }
         }
@@ -131,7 +131,7 @@ extension BrowserViewController: GalleryHost {
         // search sheet (a new tab from the gallery opens it).
         lowerSidebarForGallery()
         view.insertSubview(gallery.view, aboveSubview: pageAreaTopView)
-        gallery.pageTopInset = currentTab.map(cardContentTop) ?? 0
+        gallery.pageTopInset = currentTab.map { session.pool.obscuredTop(for: $0) } ?? 0
         gallery.prepareToShow()
         gallery.view.isHidden = false
         tabsUI.gallery = gallery
@@ -144,7 +144,7 @@ extension BrowserViewController: GalleryHost {
         // Over the side pane with the whole width the page is out of sight: the gallery fades in.
         guard let tab = currentTab, !(duo.layout?.sidePaneTakesOver ?? false), tab.isPrivate == tabs.isShowingPrivateTabs,
               tab.isPrivate || tab.profileID == tabs.shownProfile,
-              let snapshot = startPicture.map({ pictureView($0.1) }) ?? webContainer.snapshotView(afterScreenUpdates: false)
+              let snapshot = webContainer.snapshotView(afterScreenUpdates: false)
         else {
             // Nothing zooms: the gallery fades in.
             Signposts.signposter.endInterval(Signposts.galleryShowFirstFrame, firstFrameInterval, "none")
@@ -160,7 +160,7 @@ extension BrowserViewController: GalleryHost {
         let generation = tabsUI.galleryGeneration
         let transition = TabGalleryTransition(
             tabID: tab.id, gallery: gallery, container: view, snapshot: snapshot,
-            pageFrame: pageClip.convert(pageClip.bounds, to: view), contentTop: cardContentTop(for: tab),
+            pageFrame: pageClip.convert(pageClip.bounds, to: view), contentTop: session.pool.obscuredTop(for: tab),
             from: .page, interval: showInterval, firstFrameInterval: firstFrameInterval
         ) { [weak self] end in
             self?.galleryTransitionEnded(at: end, generation: generation)
@@ -212,12 +212,12 @@ extension BrowserViewController: GalleryHost {
         // The resting start screen of the mode, drawn at idle once: the stand-in for a New Tab
         // opened into the switcher with its field still up.
         if !isEditingAddress, let tab = currentTab, session.tabs.isEmpty(tab.id),
-           tabsUI.startPictures[startPictureKey(private: tab.isPrivate)] == nil {
+           modeStartPicture(for: tab.id) == nil {
             _ = startScreenPicture()
         }
         guard tabsUI.spareGallery == nil, !isShowingGallery, presentedViewController == nil, wantsSpareGallery else { return }
         let gallery = makeGallery(galleryTabs())
-        gallery.pageTopInset = currentTab.map(cardContentTop) ?? 0
+        gallery.pageTopInset = currentTab.map { session.pool.obscuredTop(for: $0) } ?? 0
         gallery.prepareToShow()
         tabsUI.spareGallery = gallery
     }
@@ -374,7 +374,7 @@ extension BrowserViewController: GalleryHost {
         setChromeHiddenForGallery(false, animated: true)
         let generation = tabsUI.galleryGeneration
         // After `show`: the tab's web view is attached and carries the page's insets.
-        let top = cardContentTop(for: tab)
+        let top = session.pool.obscuredTop(for: tab)
         let transition = TabGalleryTransition(
             tabID: id, gallery: gallery, container: view, snapshot: cardPicture(for: id, top: top),
             pageFrame: pageClip.convert(pageClip.bounds, to: view), contentTop: top, from: .gallery,
@@ -390,50 +390,46 @@ extension BrowserViewController: GalleryHost {
         applyToolbarItems()
     }
 
-    /// How far down the page its card's picture starts: a page's thumbnail leaves out the strip a
-    /// floating bar covers; an empty tab's picture is its whole start screen.
-    func cardContentTop(for tab: Tab) -> CGFloat {
-        session.tabs.isEmpty(tab.id) ? 0 : session.pool.obscuredTop(for: tab)
-    }
-
-    /// The start screen as it shows now, at the thumbnails' density (`FixedChoices.thumbnailWidth`
-    /// at `EngineChoices.thumbnailPixelsPerPoint`): an empty tab's card, and the picture that
-    /// moves between it and the screen. Nil when the start screen is not on screen.
+    /// The start screen as it shows now, drawn as a page's thumbnail is (`ThumbnailService`): at
+    /// the thumbnails' density (`FixedChoices.thumbnailWidth` at
+    /// `EngineChoices.thumbnailPixelsPerPoint`), leaving out the strip a floating bar covers
+    /// (the tab's `obscuredTop`). An empty tab's card, so it moves and lands exactly as a page's.
+    /// Nil when the start screen is not on screen.
     func startScreenPicture(afterScreenUpdates: Bool = false) -> UIImage? {
         let start = tabsUI.start
         let size = start.bounds.size
         guard !start.isHidden, start.window != nil, size.width > 0, size.height > 0 else { return nil }
+        let top = min(max(0, currentTab.map { session.pool.obscuredTop(for: $0) } ?? 0), size.height / 2)
         let format = UIGraphicsImageRendererFormat.preferred()
         format.opaque = true
         format.scale = min(format.scale, CGFloat(FixedChoices.thumbnailWidth) * EngineChoices.thumbnailPixelsPerPoint / size.width)
-        let picture = UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            start.drawHierarchy(in: CGRect(origin: .zero, size: size), afterScreenUpdates: afterScreenUpdates)
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: size.width, height: size.height - top), format: format).image { _ in
+            start.drawHierarchy(in: CGRect(x: 0, y: -top, width: size.width, height: size.height), afterScreenUpdates: afterScreenUpdates)
         }
         // The mode's picture is the resting start screen: not one under the open field.
-        if !isEditingAddress, !start.isReceded { tabsUI.startPictures[startPictureKey(private: start.isPrivate)] = picture }
+        if !isEditingAddress, !start.isReceded {
+            tabsUI.startPictures[startPictureKey(private: start.isPrivate, profile: session.tabs.activeProfile)] = picture
+        }
         return picture
     }
 
     /// What a start screen picture depends on: the mode (private is always Night), the
-    /// appearance, the size it was drawn at and the window's profile (its sentence names it).
-    private func startPictureKey(private isPrivate: Bool) -> String {
+    /// appearance, the size it was drawn at and the profile (its sentence names it).
+    private func startPictureKey(private isPrivate: Bool, profile: ProfileID) -> String {
         let size = tabsUI.start.bounds.size
-        let look = isPrivate ? "private" : "regular-\(view.traitCollection.userInterfaceStyle.rawValue)"
-        return "\(look)-\(Int(size.width))x\(Int(size.height))-\(session.tabs.activeProfile)"
+        let look = isPrivate ? "private" : "regular-\(view.traitCollection.userInterfaceStyle.rawValue)-\(profile)"
+        return "\(look)-\(Int(size.width))x\(Int(size.height))"
+    }
+
+    /// An empty tab's mode's resting start screen, as last drawn (its own profile's).
+    private func modeStartPicture(for id: TabID) -> UIImage? {
+        session.tabs.entry(id).flatMap { tabsUI.startPictures[startPictureKey(private: $0.isPrivate, profile: $0.profileID)] }
     }
 
     /// An empty tab's picture: its own (drawn when it last left the screen), else the start screen
     /// of its mode as last drawn. Nil before any start screen was drawn.
     func startPicture(for id: TabID) -> UIImage? {
-        session.pool.thumbnails.cachedThumbnail(for: id)
-            ?? session.tabs.entry(id).flatMap { tabsUI.startPictures[startPictureKey(private: $0.isPrivate)] }
-    }
-
-    /// A picture as the transition's stand-in for the page: the page's size, at its top.
-    private func pictureView(_ image: UIImage) -> UIView {
-        let view = UIImageView(image: image)
-        view.frame = CGRect(origin: .zero, size: webContainer.bounds.size)
-        return view
+        session.pool.thumbnails.cachedThumbnail(for: id) ?? modeStartPicture(for: id)
     }
 
     /// The page as its card shows it, sized like the page and pinned to its top: the transition's
@@ -443,9 +439,8 @@ extension BrowserViewController: GalleryHost {
     /// launch) draws its start screen now: it is on screen under the gallery already.
     private func cardPicture(for id: TabID, top: CGFloat) -> UIView {
         if session.tabs.isEmpty(id), session.pool.thumbnails.cachedThumbnail(for: id) == nil, let tab = currentTab, tab.id == id,
-           let picture = tabsUI.startPictures[startPictureKey(private: tab.isPrivate)] ?? startScreenPicture(afterScreenUpdates: true) {
+           let picture = modeStartPicture(for: id) ?? startScreenPicture(afterScreenUpdates: true) {
             session.pool.thumbnails.store(picture, for: tab)
-            return pictureView(picture)
         }
         let size = webContainer.bounds.size
         let view = UIView(frame: CGRect(origin: .zero, size: size))

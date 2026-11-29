@@ -322,9 +322,12 @@ extension BrowserViewController {
         let empty = session.tabs.isEmpty(id)
         let picture = empty ? tabsUI.previews[id] ?? startPicture(for: id)
             : tabsUI.previews[id] ?? session.pool.thumbnails.cachedThumbnail(for: id)
+        // A start screen picture leaves out the strip a floating bar covers, as a thumbnail does:
+        // it sits that far down, where the live start screen shows the same.
+        let top = empty && tabsUI.previews[id] == nil ? currentTab.map { session.pool.obscuredTop(for: $0) } ?? 0 : 0
         if let image = picture, image.size.width > 0 {
             let imageView = UIImageView(image: image)
-            imageView.frame = CGRect(x: 0, y: 0, width: size.width, height: size.width * image.size.height / image.size.width)
+            imageView.frame = CGRect(x: 0, y: top, width: size.width, height: size.width * image.size.height / image.size.width)
             view.addSubview(imageView)
         }
         return view

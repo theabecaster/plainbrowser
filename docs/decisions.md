@@ -4730,10 +4730,13 @@ switcher dropped the empty private tab on the way in.
   New Tab from Start adds a tab. Opening the switcher ends the field another way, so the new tab
   stays and is a card.
 - **The card and the motion.** The card is the start screen in miniature: the shell draws the start
-  screen as it leaves the screen (`startScreenPicture`, at the thumbnails' density, memory only,
-  `ThumbnailService.store`), and that picture both zooms into the card and is the card's picture,
-  so the card it lands on is what moved: the same `TabGalleryTransition` as a page, no special
-  path. Card to page grows the same picture back into the live start screen. Before a tab has its
+  screen as it leaves the screen, as a page's thumbnail is taken (`startScreenPicture`: the
+  thumbnails' density, the strip a floating bar covers left out; memory only,
+  `ThumbnailService.store`). Everything after that is a page's path: the page container's
+  snapshot zooms into the card with the page's `contentTop`, and card to page grows the card's
+  picture back into the live start screen (`cardPicture`). The owner saw a plain fade from an
+  empty tab before (build 2611291514); there is no fade path for an empty tab now, and Reduce
+  Motion gets the page's crossfade. Before a tab has its
   own picture (restored at launch) the mode's resting start screen as last drawn stands in, else
   the card's paper and mark (Night when private). The bar swipe shows the same picture for an
   empty neighbour, never its blank web view. Considered: a live miniature `EmptyTabView` per card

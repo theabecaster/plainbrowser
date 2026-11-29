@@ -154,7 +154,9 @@ final class AddressPill: UIView {
     /// The glass has the private tint (`setPrivate`).
     var isPrivateTint = false
     /// The neighbour tab's host, sliding in during a bar swipe.
-    private var incomingHost: UILabel?
+    private(set) var incomingHost: UILabel?
+    /// The resting host's frame in the glass, for the tests that land a swipe's host on it.
+    var restingHostFrame: CGRect { hostLabel.frame }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -673,15 +675,33 @@ final class AddressPill: UIView {
         label.alpha = 0
         label.isAccessibilityElement = false
         let height = max(hostLabel.bounds.height, label.font.lineHeight)
-        // Centred on the capsule, Reload's room kept at both ends, so the host lands where the
-        // resting one sits (a short host, the common case, without a sideways jump).
-        let inset = max(hostLeading.constant, -hostTrailing.constant)
-        label.frame = CGRect(
-            x: inset, y: (hostLabel.center.y - height / 2).rounded(),
-            width: max(0, bounds.width - inset * 2), height: height
+        // Laid out as the resting host will be once the swipe lands (`display(url:)`), so it
+        // arrives there with no sideways step: a long host beside Reload sits off center, cut
+        // to the room between the ends.
+        let x = Self.restingHostSpan(
+            textWidth: label.intrinsicContentSize.width, width: bounds.width,
+            leading: hostClearsIndicator?.isActive == true ? max(hostLeading.constant, darkPagesButton.frame.maxX) : hostLeading.constant,
+            trailing: -hostTrailing.constant, scale: traitCollection.displayScale
         )
+        label.frame = CGRect(x: x.lowerBound, y: (hostLabel.center.y - height / 2).rounded(), width: x.upperBound - x.lowerBound, height: height)
         glass.contentView.addSubview(label)
         incomingHost = label
+    }
+
+    /// Where the resting host's label sits across a pill `width` wide, as its constraints place it:
+    /// as wide as its text, but no wider than the room between `leading` and `trailing` (each end's
+    /// inset); centered on the pill where it fits, else pushed in from the end it would cross.
+    /// Rounded to the screen's pixels, as layout does.
+    static func restingHostSpan(
+        textWidth: CGFloat, width: CGFloat, leading: CGFloat, trailing: CGFloat, scale: CGFloat
+    ) -> ClosedRange<CGFloat> {
+        let pixel = max(scale, 1)
+        func round(_ value: CGFloat) -> CGFloat { (value * pixel).rounded() / pixel }
+        let room = max(0, width - leading - trailing)
+        let labelWidth = min(ceil(textWidth * pixel) / pixel, room)
+        var x = (width - labelWidth) / 2
+        x = min(max(x, leading), width - trailing - labelWidth)
+        return round(x)...round(x + labelWidth)
     }
 
     /// Moves the hosts with the page: `progress` is the page's offset over its width (negative

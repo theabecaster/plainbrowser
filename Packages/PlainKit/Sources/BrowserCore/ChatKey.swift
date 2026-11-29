@@ -7,11 +7,11 @@ import Foundation
 //
 // The rules are a filter for the obvious, not permission to publish. Permission is the user's:
 // before a page thread starts, the sheet shows the exact address that becomes public. A secret
-// made of ordinary words (`/s/correct-horse-battery-staple` aside, which the share route catches)
-// or shorter than `FixedChoices.chatSecretTokenLength` passes them; that is the accepted risk.
-// The site key is different: it is sent as soon as chat opens, before any confirmation, so
-// anything that could make it private (an unlisted suffix, a tunnel, a token for a tenant) means
-// no chat at all.
+// made of ordinary words (`/doc/correct-horse-battery-staple`), or shorter than
+// `FixedChoices.chatSecretTokenLength`, passes them; that is the accepted risk. The site key is
+// different: it is sent as soon as chat opens, before any confirmation, so anything that could
+// make it private (an unlisted suffix, a tunnel or preview host, a token for a tenant) means no
+// chat at all.
 
 /// Which threads a page can have. The UI shows no reason; the tests check each one.
 public enum ChatEligibility: Sendable, Equatable {

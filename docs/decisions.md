@@ -4354,33 +4354,61 @@ registrable domain, which needs the Public Suffix List: without it `alice.github
   file read and decode; a Swift array or set literal of 10k strings is slow to compile; a dependency (swift-psl, already a build-time tool for the block lists) adds a
   package to the app for one lookup; host-only keys (`NavigationRules.siteKey`) merge every
   GitHub Pages, Blogspot or Vercel site into one.
-- **Refresh:** `tools/psl/generate.sh` downloads the current list into a temporary folder and
-  rewrites the file; then `swift test --filter "PublicSuffix|ChatKey"` from `Packages/PlainKit`.
+- **Refresh:** `tools/psl/generate.sh` downloads the current list into a temporary folder,
+  rewrites the file and prints its rule count and SHA-256, which
+  `PublicSuffixListTests.bundledListIsThePinnedOne` pins; then `swift test --filter
+  "PublicSuffix|ChatKey"` from `Packages/PlainKit`.
   Before a release when the list has moved on; an old list only misses suffixes registered since.
-- **Plain's own tables** (all in `FixedChoices`, "Chat"): hosted platforms the list misses where
-  each subdomain is a site (Substack, Medium, WordPress.com, Tumblr), path-based sites (GitHub
-  repositories, YouTube channels, subreddits, Medium writers), host aliases, the identity query
-  parameters (YouTube `v`, Hacker News `id`, Google Play `id`), and the private-path, search,
-  secret-parameter and random-segment rules that keep a page to the site thread.
+- **The site is the registrable domain, never a path (review 2, 2026-11-29).** `github.com` is one
+  site and a repository is a page of it. A short table adds hosted platforms the list does not
+  split (Substack, Medium, WordPress.com, Tumblr) and Hacker News. The site key is sent when chat
+  opens, before any confirmation, so no chat at all when the host's suffix matches no listed rule
+  (the implicit `*` would make `payroll.corp` a site), when the host is a tunnel, workspace or
+  preview host (`chatTunnelHostSuffixes`, Vercel's `-git-` and Netlify's `--` preview names), or
+  when the label that names the site reads as a token. A token label above the site makes the
+  page site only.
+- **The rules are a filter for the obvious, not permission to publish.** Permission is the
+  user's: before a page thread starts, the sheet shows the exact address that becomes public. So
+  the rules close deterministic bypasses and keep ordinary pages:
+  - The original address is checked before any rewrite (length first, before Foundation takes it
+    apart; then scheme, credentials, port, host), then a separate decoded view of the path,
+    matrix parameters, query, hash route and a parameter fragment, and the rewritten
+    destination again.
+  - Account, sign-in, admin and personal routes (`/feed`, `/history`, `/orders`) and share,
+    invitation and download routes (`/s`, `/share`, `/invite`) count only as the first path
+    segment (after a locale such as `/en-US/`), as a whole or as a word of a compound segment of
+    any length. Deeper down they are subjects: `/wiki/Password` and `/topics/auth/` keep their
+    pages. Known share-link hosts (Docs, Drive, Dropbox, OneDrive, iCloud, Notion, Figma files,
+    meetings, Discord and WhatsApp invites) are always site only.
+  - Search results: `search` and `results` segments and the search parameters, `s` and `k`
+    included, except where a site uses them otherwise (X's `s`).
+  - Opaque tokens: each run of a token's characters at least 16 long is judged, so punctuation
+    cannot hide one. UUIDs, hex and runs mixing letters and digits are tokens; letters are judged
+    by word-likeness (camel-case humps against per-character case flips, vowels, consonant
+    pairs), so `encodeURIComponent` and `Internationalization_and_localization` pass and
+    `QmZpRtWxYbNcVjKhLfDsGaHu` does not. Numbers stay public ids. Every threshold is in
+    `FixedChoices` with its reason.
+  - Accepted residual risk: a secret made of ordinary words or shorter than 16 characters passes.
+  - Known false positives: a slug followed by a 32-digit hex id or a UUID (AP News, Spiegel) is
+    the shape of Notion and Outline share pages, so it stays site only.
+- **Identity parameters are kept, sorted:** a common list (`id`, `p`, `t`, `v`, `title`,
+  `article`, `story`, `item`, `post`, `thread`, `topic`, `tid`, `pid`, `page_id`) or a site's own
+  list (YouTube `v` only, with `list`, `index`, `t`, `si`, `pp` ignored there), in the query and in
+  a hash route's query. A script page (`viewtopic.php`, `index.*`) with other parameters is site
+  only: its identity cannot be told. YouTube's embed, Shorts and live addresses map to the watch
+  page; a Reddit post with or without its slug is one page, a comment keeps its id. A site's own
+  `/amp` ending is no longer stripped (`/topics/amp` is a page); AMP caches, the `amp.` host and
+  `?amp=1` still map back, and `rel=canonical` covers the rest.
 - **A page on a subdomain keeps its host** in its page key, as a network-path reference
   (`//docs.example.com/intro`), so the same path on two subdomains of one site is two pages. A
   real path that starts with `//` is site only, so the form never collides. Same-site labels
   (`www.`, `m.`, `mobile.`, `amp.`) are stripped only above the registrable domain or hosted
   tenant: `m.github.io` stays its own site.
-- **When in doubt, the site's thread only (review 1, 2026-11-29).** The original address is
-  checked before any AMP or short-link rewrite (scheme, credentials, port, host, a 8 KB cap),
-  then every safety rule runs on a separate decoded view of the path, matrix parameters, query,
-  hash route and a parameter fragment, and again on the rewritten destination. Share-link routes
-  (Google Docs and Drive, Dropbox, OneDrive, iCloud, Notion, Figma files, meetings) are always
-  site only. A long run in a token's alphabet is a secret unless it reads as a slug. A path-based
-  site's names go into a site key only when each passes every rule. Residual risk: a short or
-  word-like secret can pass, so the UI shows the address that will become public before a page
-  thread starts.
 - **Perf cost:** about 150 KB in the binary. Nothing at launch or on page load. The main thread
   only asks `ChatKey.quickRefusal` (the caller's facts and the scheme, about 30 ns). The full
-  answer (`eligibility`, `keys`) is `@concurrent`, reads the address once and builds the list on
-  first use. Measured on an M-series Mac, release build: the list in about 3 ms with 550 KB of
-  heap kept (about 1.4 MB of footprint growth), under 1 µs a lookup; a typical address in about
-  15 µs, a 2 KB query in 0.35 ms, the 8 KB cap in 1.6 ms, an overlong address in 2 µs. The
-  numbers print from `ChatKeyBenchmarks` (debug, with ceilings); the device numbers come from the
-  perf gate once chat is in the shell.
+  answer (`eligibility`, `keys`) is `@concurrent`, reads the address once, builds the list on
+  first use and makes both hashes there. Measured on an M-series Mac, release build: the list in
+  about 3 ms with 550 KB of heap kept (about 1.4 MB of footprint growth), under 1 µs a lookup;
+  an ordinary address in 17 to 37 µs, a 2 KB query in 0.42 ms, an 8 KB one (the cap) in 1.8 ms,
+  an overlong address in 6 µs, a huge authority refused in 0.5 µs. `ChatKeyBenchmarks` prints each case in debug and holds it under its own
+  ceiling; the device numbers come from the perf gate once chat is in the shell.

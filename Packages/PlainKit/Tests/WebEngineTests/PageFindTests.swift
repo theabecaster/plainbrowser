@@ -7,24 +7,8 @@ import WebKit
 /// Find on Page's list of results (`PageFind`): the words around each match.
 @Suite(.serialized) @MainActor
 struct PageFindTests {
-    @Sendable static func route(_ request: TestServer.Request) -> TestServer.Response {
-        switch request.path {
-        case "/numbered":
-            return .html(Pages.page(title: "Numbered", body: """
-                <ul><li><span class=num>3</span> <span>Papermaking</span></li></ul>
-                <h2>2.1 Paper mills</h2>
-                <ol><li>1. Paper pulp</li><li>\u{2022} Paper rags</li></ol>
-                <p>2024 was a year of paper.</p>
-                <p>1. Paper in a numbered paragraph.</p>
-                <p>Costs 3 paper cranes.</p>
-                """))
-        default:
-            return Pages.route(request)
-        }
-    }
-
     @Test func contextDropsTheBlocksOwnNumberOrBullet() async throws {
-        let harness = try await Harness(route: Self.route)
+        let harness = try await Harness(route: FindPages.route)
         defer { harness.cleanUp() }
         let tab = harness.pool.makeTab()
         harness.pool.attach(tab, to: harness.container)
@@ -42,6 +26,25 @@ struct PageFindTests {
             "Costs 3 ", // a number inside the text stays
         ])
         #expect(result.matches.first?.after == "making")
+    }
+}
+
+/// Pages for these tests; the rest come from `Pages`.
+enum FindPages {
+    @Sendable static func route(_ request: TestServer.Request) -> TestServer.Response {
+        switch request.path {
+        case "/numbered":
+            return .html(Pages.page(title: "Numbered", body: """
+                <ul><li><span class=num>3</span> <span>Papermaking</span></li></ul>
+                <h2>2.1 Paper mills</h2>
+                <ol><li>1. Paper pulp</li><li>\u{2022} Paper rags</li></ol>
+                <p>2024 was a year of paper.</p>
+                <p>1. Paper in a numbered paragraph.</p>
+                <p>Costs 3 paper cranes.</p>
+                """))
+        default:
+            return Pages.route(request)
+        }
     }
 }
 #endif

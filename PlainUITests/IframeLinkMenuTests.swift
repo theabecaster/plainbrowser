@@ -39,10 +39,12 @@ final class IframeLinkMenuTests: XCTestCase {
     private func openMenu(on label: String, in app: XCUIApplication) throws {
         let image = app.webViews.images[label]
         let target = image.waitForExistence(timeout: 3) ? image : app.webViews.links.firstMatch
-        target.press(forDuration: 1.2)
-        guard app.buttons["linkMenu.copyLink"].waitForExistence(timeout: 6) else {
-            throw XCTSkip("the link menu didn't open on this simulator")
+        // The synthesized long press misses now and then: one more try before skipping.
+        for _ in 0..<2 {
+            target.press(forDuration: 1.2)
+            if app.buttons["linkMenu.copyLink"].waitForExistence(timeout: 6) { return }
         }
+        throw XCTSkip("the link menu didn't open on this simulator")
     }
 
     /// A linked picture inside an iframe gets Copy Image, as one in the page itself does.

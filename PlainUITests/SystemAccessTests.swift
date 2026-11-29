@@ -69,6 +69,10 @@ final class SystemAccessTests: XCTestCase {
         app.webViews.buttons["Find Me"].tap()
         XCTAssertTrue(app.staticTexts["Location is off for Plain"].waitForExistence(timeout: 4))
         shot("l2-frame-location-off")
+        // The simulator really has location undecided, so the request may still raise the
+        // system's question: answer it, or it stays up into the next test's launch.
+        let dontAllow = app.alerts.buttons["Don't Allow"]
+        if dontAllow.waitForExistence(timeout: 3) { dontAllow.tap() }
     }
 
     /// Camera and microphone both off: one line names both.

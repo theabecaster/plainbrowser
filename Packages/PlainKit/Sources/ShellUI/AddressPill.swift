@@ -450,7 +450,9 @@ final class AddressPill: UIView {
     }
 
     private var appearanceShouldYield: Bool {
-        guard fitsNarrowRow, darkPagesIndicator != .hidden, let text = restingText, bounds.width > 0 else { return false }
+        // What would show beside the glyph: a warning there is already its symbol (`fitHostText`),
+        // so "Not Secure" in words never costs the page its glyph.
+        guard fitsNarrowRow, darkPagesIndicator != .hidden, let text = compactText ?? restingText, bounds.width > 0 else { return false }
         let room = bounds.width - (Spacing.xxs + Metrics.tapTarget) + hostTrailing.constant
         return Self.width(of: text, font: hostLabel.font) > room
     }

@@ -704,3 +704,12 @@ inner screen, whose design the iPad inherits, so it belongs to the lane that own
   the band is not scriptable there; both run the band tap's path (`revealWholeBar`).
 - **A strip shown part way (the page's top part in view) and a tab switch** releases it to the
   field's progress, which can move it the rest of the way out in one frame.
+- **The address's text handoff (design review).** Through the collapse the pill's text fades out
+  by 40% and the host fades in over the same span, leaving the capsule nearly empty for a frame or
+  two; overlap the two curves so the host stays legible. Top band lane's motion, not the strip's.
+- **The band's blur of big headings (design review).** Large dark headings ghost through the
+  resting band on the Duo; check on hardware, and if muddy raise the band's material, not a
+  surface.
+- **The page's own top under a collapsed bar in the simulator.** In the recordings the bar
+  collapses a few frames before the page's content moves, leaving the page's top inset as white
+  under the slim band for those frames (before this change too). Check on the device.

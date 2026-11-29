@@ -106,8 +106,9 @@ nothing of it is drawn while reading.**
 - **Fullscreen video:** the native player covers everything; nothing to do.
 - **Keyboard up:** the bar comes back (`keyboardWillShow`); the strip follows the latch.
 - **VoiceOver:** the strip's tabs leave the accessibility tree once more than half under the
-  line; the collapsed band is a button that shows the toolbar (the strip stays latched mid-page;
-  Tabs and the switcher list every tab).
+  line; the collapsed band is a button that shows the toolbar, and its activation is the tap's:
+  the strip comes back with the bar. A move up that brings the row back mid-page leaves it
+  tucked; Tabs and the switcher list every tab.
 - **Reduce Motion:** no slide. The strip follows the bar's resting state (expanded or not), and
   changes inside the bar's crossfade; under the finger it stays as it is until the release. A
   latched strip is out or tucked, never between: the page's top coming into view crossfades it
@@ -155,3 +156,12 @@ nothing of it is drawn while reading.**
    bottom sits under the tabs' touch outset. Hover and drop are on the band.
 6. *Reduce Motion.* The clip crossfades with the band; the strip follows the bar's rest.
 7. *iPad glue.* The strip takes the band's full translation (row part included).
+
+## Design review (Codex, round 1, with the 60 fps strips)
+
+The strip reads as part of the collapsing band; no gap between strip and band, no pop; "row back,
+strip tucked" mid-page reads as a deliberate compact toolbar. Fixed: the strip's last sliver (the
+selected tab's ring under the line) now softens over the last third (`stripAlpha`), and it is
+hidden only once all of it is under. Logged, not this change: the address text's crossfade into
+the host leaves a near-empty capsule for a frame or two, and the band's blur of large headings
+(docs/polish-backlog.md).

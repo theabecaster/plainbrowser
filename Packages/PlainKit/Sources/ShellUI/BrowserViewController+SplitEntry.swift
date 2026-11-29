@@ -81,7 +81,9 @@ extension BrowserViewController {
     /// changed: the layout compares, and the slots already match.
     func settlePanesWithStore() {
         guard isViewLoaded else { return }
-        updateDuoLayout()
+        // Every change of the store comes here (a title, a load's progress): a pass only when the
+        // panes changed in what the layout reads.
+        if needsPaneLayout { updateDuoLayout() }
         // A split the store brought back by itself (the tab a closed tab handed its pane to was
         // a half of one): its focused half is the page the bar acts on.
         if session.tabs.isSessionLoaded, session.tabs.shownSplit != nil, let id = session.tabs.selectedID,

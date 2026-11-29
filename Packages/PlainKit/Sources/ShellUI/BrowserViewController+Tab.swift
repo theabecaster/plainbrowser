@@ -359,8 +359,10 @@ extension BrowserViewController {
         // A typed load that ended while the tab was off screen left its marker behind.
         if !tab.isLoading { engineUI.typedVisitTabs.remove(tab.id) }
         // The store may have changed the panes with the tab: a split goes off screen for a tab of
-        // its own, or comes back with one of its halves (docs/research/split-tab-entry.md).
-        updateDuoLayout()
+        // its own, or comes back with one of its halves (docs/research/split-tab-entry.md). The
+        // layout reads only how many panes there are and which has the focus, so an ordinary
+        // switch (a bar swipe, a tap in the strip) skips the pass.
+        if needsPaneLayout { updateDuoLayout() }
         if session.tabs.focusedPane != focusBefore { focusDidChange() }
         if tab.id != launchUI.plan.hint?.tabID { dropLaunchCover(animated: false) }
         session.pool.attach(tab, to: webContainer)

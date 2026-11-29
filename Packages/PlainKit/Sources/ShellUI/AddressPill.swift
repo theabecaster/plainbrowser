@@ -291,6 +291,7 @@ final class AddressPill: UIView {
         rimMask.frame = bounds
         rimMask.path = UIBezierPath(roundedRect: shape, cornerRadius: shape.height / 2).cgPath
         scrim.shapes = [bounds]
+        updateAppearanceYield()
         fitHostText()
         addressElement.accessibilityFrameInContainerSpace = bounds
     }
@@ -389,7 +390,31 @@ final class AddressPill: UIView {
 
     /// The indicator is visible: it applies, the pill rests whole, and no bar swipe is moving.
     private var showsDarkPages: Bool {
-        darkPagesIndicator != .hidden && !isEditing && !isCompact && !isSlidingHost
+        darkPagesIndicator != .hidden && !isEditing && !isCompact && !isSlidingHost && !appearanceYields
+    }
+
+    /// A prototype phone bar's narrow pill (`PhoneBarVariant`, Debug only): the Page Appearance
+    /// glyph gives its room to the host when the host would not fit beside it (design review,
+    /// round 2). Site Settings and the page sheet keep the control.
+    private var appearanceYields = false
+
+    private func updateAppearanceYield() {
+        var yields = false
+        if PhoneBarVariant.active.packs, darkPagesIndicator != .hidden, let text = restingText, bounds.width > 0 {
+            let room = bounds.width - (Spacing.xxs + Metrics.tapTarget) + hostTrailing.constant
+            yields = Self.width(of: text, font: hostLabel.font) > room
+        }
+        guard yields != appearanceYields else { return }
+        appearanceYields = yields
+        updateDarkPagesVisibility(animated: false)
+    }
+
+    private static func width(of text: NSAttributedString, font: UIFont?) -> CGFloat {
+        let measured = NSMutableAttributedString(attributedString: text)
+        measured.enumerateAttribute(.font, in: NSRange(location: 0, length: measured.length)) { value, range, _ in
+            if value == nil, let font { measured.addAttribute(.font, value: font, range: range) }
+        }
+        return ceil(measured.size().width)
     }
 
     private func updateDarkPagesVisibility(animated: Bool) {

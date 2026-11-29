@@ -122,6 +122,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     private var pillOnRowLeading: NSLayoutConstraint!
     /// The pill between the split bar's capsules in the single bottom row (compact height).
     private var pillInSingleRow: [NSLayoutConstraint] = []
+    /// A prototype one-row bar (`PhoneBarVariant`, Debug only): once the bar starts to collapse
+    /// the pill takes the whole row (the capsules are leaving), so the collapsed pill keeps
+    /// today's width and the host whole (design review, round 2).
+    private var pillWideWhileCollapsed = false
     /// Set while `applyEditingLayout` runs, which lays out the bar's shape in its own animation.
     private var isApplyingEditingLayout = false
     private(set) var geometry = ChromeGeometry(viewHeight: 0, safeBottom: 0, hasButtonBar: true)
@@ -606,7 +610,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         buttonBar.setBare(onTop && hasBar)
         updateSingleRowPillInsets()
         buttonBar.setBesidePill(beside)
-        if singleRow, !open {
+        if singleRow, !open, !pillWideWhileCollapsed {
             NSLayoutConstraint.activate(pillInSingleRow)
         } else if !pillOnTop {
             pillOnRowLeading.isActive = true
@@ -1285,6 +1289,19 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         var centring: CGFloat = 0
         if PhoneBarVariant.active.packs, usesSingleRow {
             centring = (chromeRow.layoutFrame.midX - pill.center.x) * min(max(progress, 0), 1)
+            let wide = progress > 0
+            if wide != pillWideWhileCollapsed {
+                pillWideWhileCollapsed = wide
+                // One width change per motion, after this layout pass: a short spring.
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.updatePillRestConstraint()
+                    Motion.animate(Motion.quick) {
+                        self.view.layoutIfNeeded()
+                        self.applyCollapse(self.collapse.progress)
+                    }
+                }
+            }
         }
         pill.transform = CGAffineTransform(translationX: centring, y: pillMove.translationY)
             .scaledBy(x: pillMove.scale, y: pillMove.scale)

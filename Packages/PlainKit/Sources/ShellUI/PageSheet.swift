@@ -85,7 +85,7 @@ final class PageSheetController: UIViewController {
             PagePopoverMotion.open(card: parts.card.layer, content: view.layer, tip: parts.tip, rest: onRest)
         } else {
             PagePopoverMotion.fadeIn(PagePopoverMotion.fallbackView(of: view, in: container).layer)
-            onRest()
+            DispatchQueue.main.asyncAfter(deadline: .now() + Motion.crossfadeDuration) { [weak self] in self?.onRest() }
         }
     }
 
@@ -94,7 +94,7 @@ final class PageSheetController: UIViewController {
         guard animated, growsFromSource, isBeingDismissed, !Motion.prefersCrossfade,
               let parts = PagePopoverMotion.parts(of: view, in: presentationController?.containerView) else { return }
         Signposts.signposter.emitEvent(Signposts.pageSheetClose)
-        PagePopoverMotion.close(card: parts.card.layer, surface: parts.surface.layer, content: view.layer, tip: parts.tip)
+        PagePopoverMotion.close(card: parts.card.layer, content: view.layer, tip: parts.tip)
     }
 
     override func viewDidDisappear(_ animated: Bool) {

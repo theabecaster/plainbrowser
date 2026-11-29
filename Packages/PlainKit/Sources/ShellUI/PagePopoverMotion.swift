@@ -6,64 +6,73 @@ import UIKit
 /// How the page sheet's popover arrives and leaves on a wide screen (owner, 2026-11-29: "needs to
 /// show with a nice animation that matches our style").
 ///
-/// It grows out of the button: the whole popover (card, arrow and shadow, one layer) scales up
-/// about the arrow's tip on `Motion.popoverOpen`, solid within a few frames, and its content
-/// fades in and settles a moment after the card. It leaves the same way back, faster
-/// (`Motion.popoverClose`). The popover itself stays the system's: its place, the tap outside,
-/// keyboard avoidance and accessibility are untouched.
+/// It grows out of the button: the whole presentation (card, arrow and the system's shadow, which
+/// is a view of its own beside the card) scales up about the arrow's tip on `Motion.popoverOpen`,
+/// solid within a few frames, and its content fades in and settles a moment after the card. It
+/// leaves the same way back, faster (`Motion.popoverClose`). The popover itself stays the
+/// system's: its place, the tap outside, keyboard avoidance and accessibility are untouched.
 ///
 /// Every animation is an explicit Core Animation one on a transform or an opacity: the layers'
 /// own values never change (identity, 1), so UIKit can lay the popover out at any time, nothing
-/// is laid out per frame, and the motion runs in the render server from the tap's own commit.
+/// is laid out per frame, hit testing sees the popover where it rests (a tap during the growth
+/// lands on what it shows), and the motion runs in the render server from the tap's own commit.
 /// A close reads where the layers are on screen and leaves from there, so a tap mid-open closes
 /// from where the popover is.
 ///
-/// Finding what to animate means walking UIKit's own popover views, which are not API and may
-/// change. The walk only trusts what it can check (`parts`); when it finds no card, the popover
-/// fades in as the system's does (`fadeIn`) and closes under the system's fade alone.
+/// What moves is the presentation's container view (API), not one of UIKit's own popover views:
+/// the shadow is drawn by a view beside the card, and scaling the card alone left it behind as a
+/// full-size grey box for the first frames and after the close (frame strips, iPad Pro). The
+/// container holds only this presentation (the popover, its shadow and an invisible dimming
+/// view). The tip comes from Plain's own `PaperPopoverBackground`; without it (a bottom sheet,
+/// or a popover drawn some other way) the popover fades in as the system's does (`fadeIn`) and
+/// closes under the system's fade alone.
 @MainActor
 enum PagePopoverMotion {
     static let key = "pagePopover"
 
-    /// What the motion moves: `card`, the system's view holding the paper background and the
-    /// sheet's view (the whole popover, shadow included); `surface`, the paper; `tip`, the
-    /// arrow's tip measured from the card's center, the point it scales about.
+    /// What the motion moves: `card`, the presentation's container view (the whole popover with
+    /// its shadow); `tip`, the arrow's tip measured from the card's anchor, the point it scales
+    /// about.
     struct Parts {
         let card: UIView
-        let surface: PaperPopoverBackground
         let tip: CGPoint
     }
 
-    /// The popover around `content`, below `container` (the presentation's container view), or
-    /// nil when the views are not the shape the motion expects: no `PaperPopoverBackground`
-    /// beside `content`, the container itself as the card (it holds the dimming view too), or no
-    /// size yet. Nil as a bottom sheet.
+    /// The popover around `content` in `container`, or nil when it is not the shape the motion
+    /// expects: no container, `content` not in it, no `PaperPopoverBackground` in it, or no size
+    /// yet. Nil as a bottom sheet.
     static func parts(of content: UIView, in container: UIView?) -> Parts? {
-        var ancestor = content.superview
-        while let card = ancestor, card !== container, !(card is UIWindow) {
-            let nearby = card.subviews + card.subviews.flatMap(\.subviews)
-            if let surface = nearby.lazy.compactMap({ $0 as? PaperPopoverBackground }).first {
-                if surface.bounds.isEmpty || card.bounds.isEmpty { card.layoutIfNeeded() }
-                guard !surface.bounds.isEmpty, !card.bounds.isEmpty else { return nil }
-                surface.layoutIfNeeded()
-                let tip = card.convert(surface.arrowTip, from: surface)
-                return Parts(card: card, surface: surface, tip: CGPoint(x: tip.x - card.bounds.midX, y: tip.y - card.bounds.midY))
-            }
-            ancestor = card.superview
+        guard let container, content.isDescendant(of: container) else { return nil }
+        if container.bounds.isEmpty { container.layoutIfNeeded() }
+        guard !container.bounds.isEmpty, let surface = paper(in: container, depth: 6) else { return nil }
+        if surface.bounds.isEmpty { container.layoutIfNeeded() }
+        guard !surface.bounds.isEmpty else { return nil }
+        surface.layoutIfNeeded()
+        let tip = container.convert(surface.arrowTip, from: surface)
+        let anchor = CGPoint(
+            x: container.bounds.minX + container.bounds.width * container.layer.anchorPoint.x,
+            y: container.bounds.minY + container.bounds.height * container.layer.anchorPoint.y
+        )
+        return Parts(card: container, tip: CGPoint(x: tip.x - anchor.x, y: tip.y - anchor.y))
+    }
+
+    /// Plain's popover background within `depth` levels under `view`.
+    private static func paper(in view: UIView, depth: Int) -> PaperPopoverBackground? {
+        for subview in view.subviews {
+            if let paper = subview as? PaperPopoverBackground { return paper }
+        }
+        guard depth > 0 else { return nil }
+        for subview in view.subviews {
+            if let paper = paper(in: subview, depth: depth - 1) { return paper }
         }
         return nil
     }
 
-    /// What fades in when `parts` finds nothing: the topmost view under `container` that holds
-    /// `content` (the system's popover, as its own fade moves it), else `content` itself.
+    /// What fades in when `parts` finds nothing: the container (the popover with its shadow, as
+    /// the system's own fade shows it), else `content` itself.
     static func fallbackView(of content: UIView, in container: UIView?) -> UIView {
-        guard let container else { return content }
-        var view = content
-        while let parent = view.superview, parent !== container {
-            if parent is UIWindow { return content }
-            view = parent
-        }
-        return view.superview === container ? view : content
+        guard let container, content.isDescendant(of: container) else { return content }
+        return container
     }
 
     /// The system's appearance in place of the growth: a fade of `layer`, the Reduce Motion
@@ -108,20 +117,22 @@ enum PagePopoverMotion {
         CATransaction.commit()
     }
 
-    /// The popover shrinking back into `tip`, from wherever it is on screen. The system's own
-    /// fade of the popover runs over it; these stay on the layers until the popover is gone.
-    static func close(card: CALayer, surface: CALayer, content: CALayer, tip: CGPoint) {
+    /// The popover shrinking back into `tip`, from wherever it is on screen, and fading. The
+    /// system's own fade of the popover runs under it; these stay on the layers until the
+    /// popover is gone.
+    static func close(card: CALayer, content: CALayer, tip: CGPoint) {
         let shrink = spring(Motion.popoverClose, keyPath: "transform")
         shrink.fromValue = card.presentation()?.transform ?? CATransform3DIdentity
         shrink.toValue = transform(scale: Motion.popoverEndScale, about: tip)
         hold(shrink)
         card.add(shrink, forKey: key + ".transform")
-        for layer in [surface, content] {
-            let leave = fade(from: layer.presentation()?.opacity ?? 1, to: 0, duration: Motion.popoverLeaveFade)
-            hold(leave)
-            layer.add(leave, forKey: key + ".opacity")
-        }
-        // A close mid-open: the content finishes its settle from where it is, without a jump.
+        let leave = fade(from: card.presentation()?.opacity ?? 1, to: 0, duration: Motion.popoverLeaveFade)
+        hold(leave)
+        card.add(leave, forKey: key + ".opacity")
+        // A close mid-open: the content finishes its fade and settle from where it is, without
+        // a jump.
+        let appear = fade(from: content.presentation()?.opacity ?? 1, to: 1, duration: Motion.popoverLeaveFade)
+        content.add(appear, forKey: key + ".opacity")
         let settle = spring(Motion.popoverClose, keyPath: "transform")
         settle.fromValue = content.presentation()?.transform ?? CATransform3DIdentity
         settle.toValue = CATransform3DIdentity

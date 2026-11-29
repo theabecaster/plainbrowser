@@ -1677,12 +1677,17 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     #if DEBUG
     /// `-PlainAnimationSpeed <share>`: Debug builds only, for the page sheet's frame strips.
-    static let debugAnimationSpeed: Float? = {
+    static let debugAnimationSpeed: Float? = debugNumber("-PlainAnimationSpeed").map { Float($0) }
+    /// `-PlainPageSheetCloseAfter <seconds>`: Debug builds only; the page sheet closes itself that
+    /// long after it was asked for (a close mid-open for the frame strips).
+    static let debugCloseAfter: TimeInterval? = debugNumber("-PlainPageSheetCloseAfter")
+
+    private static func debugNumber(_ flag: String) -> Double? {
         let arguments = ProcessInfo.processInfo.arguments
-        guard let index = arguments.firstIndex(of: "-PlainAnimationSpeed"), index + 1 < arguments.count,
-              let speed = Float(arguments[index + 1]), speed > 0 else { return nil }
-        return speed
-    }()
+        guard let index = arguments.firstIndex(of: flag), index + 1 < arguments.count,
+              let value = Double(arguments[index + 1]), value > 0 else { return nil }
+        return value
+    }
     #endif
 
     private func endPageSheetShow() {
@@ -1692,7 +1697,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     private func presentPageSheet(from source: (any UIPopoverPresentationControllerSourceItem)?) {
-        guard presentedViewController == nil else { return endPageSheetShow() }
+        // Two quick taps: the first one's sheet, still growing, ends the open interval at rest.
+        guard presentedViewController == nil else {
+            if presentedViewController !== pageSheet { endPageSheetShow() }
+            return
+        }
         let controller = PageSheetController { [weak self] in
             self?.pageSheetModel(marks: self?.lastPageMarks) ?? PageSheetModel()
         }
@@ -1738,6 +1747,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         } else {
             present(controller, animated: true) { [weak self] in self?.endPageSheetShow() }
         }
+        #if DEBUG
+        // A close mid-open for the frame strips: XCUITest can't tap during an animation.
+        if let delay = Self.debugCloseAfter {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak controller] in controller?.dismiss(animated: true) }
+        }
+        #endif
     }
 
     /// The sheet's content: every item follows docs/state-rules.md §4 through ControlRules, built

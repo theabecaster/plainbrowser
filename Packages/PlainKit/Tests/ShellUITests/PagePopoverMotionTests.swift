@@ -3,59 +3,64 @@
 import Testing
 import UIKit
 
-/// The page sheet's popover motion finds what to move in UIKit's own popover views, which are not
-/// API. Where they are not the shape it expects, the popover still appears: it fades in as the
-/// system's does, and nothing is scaled (`PagePopoverMotion.parts`, `fallbackView`).
+/// The page sheet's popover motion moves the presentation's container (the popover with its
+/// shadow) about the tip of Plain's own popover background. Where that background is not there,
+/// nothing is scaled: the popover fades in as the system's does (`PagePopoverMotion.parts`,
+/// `fallbackView`).
 @MainActor
 struct PagePopoverMotionTests {
-    /// window > container > card (300 × 400) > [paper, wrapper > content], as UIKit builds a popover.
-    private func popover(paper: Bool) -> (container: UIView, card: UIView, content: UIView) {
+    /// window > container (800 × 800) > popover at (100, 100), 300 × 400 > [paper, wrapper > content],
+    /// as UIKit builds one.
+    private func popover(paper: Bool) -> (container: UIView, popover: UIView, content: UIView) {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 800))
         let container = UIView(frame: window.bounds)
         window.addSubview(container)
-        let card = UIView(frame: CGRect(x: 100, y: 100, width: 300, height: 400))
-        container.addSubview(card)
+        let popover = UIView(frame: CGRect(x: 100, y: 100, width: 300, height: 400))
+        container.addSubview(popover)
         if paper {
-            let surface = PaperPopoverBackground(frame: card.bounds)
+            let surface = PaperPopoverBackground(frame: popover.bounds)
             surface.arrowDirection = .up
             surface.arrowOffset = 0
-            card.addSubview(surface)
+            popover.addSubview(surface)
         }
-        let wrapper = UIView(frame: card.bounds)
-        card.addSubview(wrapper)
+        let wrapper = UIView(frame: popover.bounds)
+        popover.addSubview(wrapper)
         let content = UIView(frame: wrapper.bounds)
         wrapper.addSubview(content)
-        return (container, card, content)
+        return (container, popover, content)
     }
 
-    @Test func theCardIsThePopoverAroundThePaper() throws {
-        let (container, card, content) = popover(paper: true)
+    @Test func theWholePresentationGrowsFromTheArrowsTip() throws {
+        let (container, _, content) = popover(paper: true)
         let parts = try #require(PagePopoverMotion.parts(of: content, in: container))
-        #expect(parts.card === card)
-        // The arrow's tip: the middle of the top edge, from the card's center.
-        #expect(parts.tip == CGPoint(x: 0, y: -200))
+        #expect(parts.card === container)
+        // The arrow's tip, the middle of the popover's top edge (250, 100), from the container's
+        // center (400, 400).
+        #expect(parts.tip == CGPoint(x: -150, y: -300))
+        // Scaled about it, the tip stays where it is.
+        let scaled = CGPoint(x: parts.tip.x, y: parts.tip.y).applying(CATransform3DGetAffineTransform(
+            PagePopoverMotion.transform(scale: 0.6, about: parts.tip)
+        ))
+        #expect(abs(scaled.x - parts.tip.x) < 0.001 && abs(scaled.y - parts.tip.y) < 0.001)
     }
 
     @Test func withoutThePaperNothingIsScaledAndThePopoverFades() {
-        let (container, card, content) = popover(paper: false)
+        let (container, _, content) = popover(paper: false)
         #expect(PagePopoverMotion.parts(of: content, in: container) == nil)
-        #expect(PagePopoverMotion.fallbackView(of: content, in: container) === card)
+        #expect(PagePopoverMotion.fallbackView(of: content, in: container) === container)
     }
 
-    @Test func theContainerIsNeverTheCard() {
-        // The paper right beside the content in the container: scaling the container would move
-        // the dimming view and the whole presentation with it.
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 800))
-        let container = UIView(frame: window.bounds)
-        window.addSubview(container)
-        container.addSubview(PaperPopoverBackground(frame: CGRect(x: 0, y: 0, width: 300, height: 400)))
-        let content = UIView(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
-        container.addSubview(content)
-        #expect(PagePopoverMotion.parts(of: content, in: container) == nil)
-        #expect(PagePopoverMotion.fallbackView(of: content, in: container) === content)
+    @Test func withoutAContainerOnlyTheSheetFades() {
+        let (_, _, content) = popover(paper: true)
+        #expect(PagePopoverMotion.parts(of: content, in: nil) == nil)
+        #expect(PagePopoverMotion.fallbackView(of: content, in: nil) === content)
+        // A container the sheet is not in is not the sheet's.
+        let other = UIView(frame: CGRect(x: 0, y: 0, width: 800, height: 800))
+        #expect(PagePopoverMotion.parts(of: content, in: other) == nil)
+        #expect(PagePopoverMotion.fallbackView(of: content, in: other) === content)
     }
 
-    @Test func aSheetOutsideAPopoverFadesInAndIsAtRest() {
+    @Test func aSheetOutsideAPopoverFadesInAndIsAtRest() async throws {
         let controller = PageSheetController { PageSheetModel() }
         controller.growsFromSource = true
         var rested = false
@@ -63,9 +68,12 @@ struct PagePopoverMotionTests {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
         window.addSubview(controller.view)
         controller.grow()
-        #expect(rested)
         #expect(controller.view.layer.animation(forKey: PagePopoverMotion.key + ".fallback") != nil)
         #expect(controller.view.layer.animation(forKey: PagePopoverMotion.key + ".transform") == nil)
+        // At rest once the fade is done, not before.
+        #expect(!rested)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(rested)
     }
 }
 #endif

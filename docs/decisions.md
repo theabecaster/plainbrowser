@@ -4469,7 +4469,7 @@ that matches our style in the app, smooth and performant." The popover (a wide s
 inner screen, iPad) came and went with the system's fade.
 
 - **Chosen:** the system popover, presented without its fade, with Plain's own motion on it
-  (`PagePopoverMotion`). The whole popover (paper, arrow and the system's shadow: one view) scales
+  (`PagePopoverMotion`). The whole presentation (paper, arrow and the system's shadow) scales
   from `Motion.popoverStartScale` (0.6) about the arrow's tip on `Motion.popoverOpen`, the tab
   switch's spring (0.28 s, bounce 0.08: 90% in ~0.17 s, under a point of overshoot). The paper is
   solid in 0.1 s; the content fades in over 0.14 s after 0.04 s and settles its last 6 pt away from
@@ -4477,6 +4477,15 @@ inner screen, iPad) came and went with the system's fade.
   (`Motion.popoverClose`, 0.18 s, no bounce, to 0.8, paper and content gone in 0.12 s) under the
   system's own dismissal, started from the layers' on-screen values, so a tap outside mid-open
   leaves from where the popover is. Reduce Motion keeps the system's fade (a crossfade).
+- **What moves:** the presentation's container view (API), which holds only this popover, its
+  shadow and an invisible dimming view, about the tip of Plain's own `PaperPopoverBackground`.
+  The first build scaled one of UIKit's own popover views found by walking its private
+  hierarchy; the frame strips (iPad Pro, 60 fps and 1/20-speed stills) showed the shadow is a
+  separate view beside it: a full-size grey box for two frames before the card, and a grey ghost
+  for ~10 frames after it closed. The container takes the shadow with it and needs no private
+  view. When the paper isn't found (a popover drawn some other way, a future UIKit), nothing is
+  scaled: the container fades in as the system's fade does and closes under the system's fade
+  (`PagePopoverMotionTests`).
 - **How:** explicit Core Animation springs on transform and opacity only. The layers' own values
   stay at identity and 1, so UIKit lays the popover out as always (content size, keyboard,
   rotation) and nothing is laid out per frame; the animations are added in the tap's own commit

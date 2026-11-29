@@ -13,8 +13,9 @@ import XCTest
 /// (`-PlainAnimationSpeed`, Debug builds) with one open and close per round, and
 /// `PLAIN_SHEET_MOTION_MARKS=<host folder>` gets a file `recording` while each move runs, so a
 /// script beside the test can take screenshots of just those (`simctl io screenshot`).
-/// The last move of a round taps the sheet's address right after More: a tap while the popover
-/// is still growing (the `urlBar.editAddress` signpost against `pageSheet.show`'s end).
+/// XCUITest waits for the app's animations to finish before each touch, so its taps never land
+/// mid-motion. `PLAIN_SHEET_MOTION_CLOSE_AFTER=<s>` adds a launch whose sheet closes itself that
+/// long after it was asked for (`-PlainPageSheetCloseAfter`, Debug builds): a close mid-open.
 @MainActor
 final class PageSheetMotionCaptureTests: XCTestCase {
     private var server: TestServer!
@@ -68,7 +69,7 @@ final class PageSheetMotionCaptureTests: XCTestCase {
             mark("interrupted \(round)", recording: false)
             XCTAssertFalse(address.exists, "a tap outside right after More closes the page sheet")
             if address.exists { more.tap(); pause(stretch) }
-            // A tap on the sheet as early as the test can make one: it lands while the popover grows.
+            // A tap on the sheet as early as the test can make one: the address goes to the field.
             mark("settle-tap \(round)", recording: false)
             more.tap()
             address.tap()
@@ -79,18 +80,31 @@ final class PageSheetMotionCaptureTests: XCTestCase {
             mark("settle-tapped \(round)", recording: false)
             app.terminate()
         }
+        guard let after = environment["PLAIN_SHEET_MOTION_CLOSE_AFTER"], Double(after) != nil else { return }
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainPageSheetCloseAfter", after]
+        if let speed { app.launchArguments += ["-PlainAnimationSpeed", String(speed)] }
+        app.launch()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText(server.address("/a") + "\n")
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 30))
+        pause(1.5)
+        mark("midopen", recording: true)
+        app.buttons["more"].tap()
+        pause(1.2 * stretch)
+        mark("midopened", recording: false)
+        XCTAssertFalse(app.buttons["pageSheet.address"].exists, "the sheet closed itself mid-open")
+        app.terminate()
     }
 
     private var marks: URL?
 
     /// `tapOutsideOverlay`, logging where it lands on the screen.
     private func tapOutside(_ app: XCUIApplication) {
-        let pill = app.buttons["addressPill"].firstMatch
-        let barOnTop = pill.exists && pill.frame.midY < app.frame.height / 2
-        let offset = barOnTop ? CGVector(dx: 0.08, dy: 0.92) : CGVector(dx: 0.5, dy: 0.1)
-        let point = app.coordinate(withNormalizedOffset: offset)
-        print("SHEETMARK tap-outside app \(app.frame) window \(app.windows.firstMatch.frame) at \(point.screenPoint)")
-        point.tap()
+        let window = app.windows.firstMatch
+        print("SHEETMARK tap-outside app \(app.frame) window \(window.frame)")
+        app.tapOutsideOverlay()
     }
 
     private func mark(_ name: String, recording: Bool) {

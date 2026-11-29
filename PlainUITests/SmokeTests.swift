@@ -56,10 +56,18 @@ extension XCUIApplication {
     /// Duo's inner screen) a tap near the top would edit the address, and menus there hang from the
     /// bar: the tap goes low on the left. With the bar at the bottom (a phone) sheets rise from
     /// the bottom: the tap goes near the top.
+    ///
+    /// The point is taken in the window, not the app: on the Duo's inner screen XCUITest reports
+    /// the app's frame in the screen's portrait axes (669 × 951) while the window and every
+    /// element are in the interface's landscape ones (951 × 669), so a point from the app's frame
+    /// landed off the screen and the tap closed nothing.
     func tapOutsideOverlay() {
         let pill = buttons["addressPill"].firstMatch
-        let barOnTop = pill.exists && pill.frame.midY < frame.height / 2
-        coordinate(withNormalizedOffset: barOnTop ? CGVector(dx: 0.08, dy: 0.92) : CGVector(dx: 0.5, dy: 0.1)).tap()
+        let window = windows.firstMatch
+        let area = window.exists ? window.frame : frame
+        let barOnTop = pill.exists && pill.frame.midY < area.midY
+        let offset = barOnTop ? CGVector(dx: 0.08, dy: 0.92) : CGVector(dx: 0.5, dy: 0.1)
+        (window.exists ? window : self).coordinate(withNormalizedOffset: offset).tap()
     }
 }
 

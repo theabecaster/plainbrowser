@@ -251,13 +251,6 @@ final class ButtonBar: UIView {
 
     func button(_ kind: PageButton) -> UIButton { buttons[kind]! }
 
-    /// The split row in its order on screen, `middle` (the pill) between the two groups: what
-    /// VoiceOver reads. Hidden buttons are skipped by VoiceOver itself.
-    func accessibilityOrder(around middle: UIView) -> [Any] {
-        let leading = PageButton.allCases.filter { !Self.trailingKinds.contains($0) }
-        return leading.map(button) + [middle] + Self.trailingKinds.map(button)
-    }
-
     /// Shows, dims or hides a button (docs/state-rules.md, principle 5). A hidden button leaves
     /// the accessibility tree and gives up its slot: each capsule holds what shows, growing away
     /// from its anchored button (Back, More), which never moves. `animatesAlpha` off inside the

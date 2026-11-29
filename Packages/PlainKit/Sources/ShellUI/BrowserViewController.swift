@@ -131,9 +131,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     let barTouches = BarTouchTracker()
     /// Forward's place changed under a finger and was kept; the lift applies it.
     var forwardWaitsForLift = false
-    /// The chrome row reads in the phone bar's order for VoiceOver (`updatePillRestConstraint`).
-    /// Its own flag: the glass's content view answers `accessibilityElements` with its subviews.
-    private var phoneRowOrdered = false
     /// Set while `applyEditingLayout` runs, which lays out the bar's shape in its own animation.
     private var isApplyingEditingLayout = false
     private(set) var geometry = ChromeGeometry(viewHeight: 0, safeBottom: 0, hasButtonBar: true)
@@ -560,23 +557,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// Duo's bars, upright and on its side: Back (and Forward while there is somewhere forward),
     /// the pill, then Tabs and More (owner, 2026-11-29; docs/research/phone-bar.md). The start
     /// screen keeps its own one-row shape, the buttons beside the pill.
-    /// VoiceOver reads the phone bar in its order on screen: Back, Forward, the address, Tabs,
-    /// More. By frames alone the pill, a little taller than the capsules, came first. Called with
-    /// every layout of the row and every rules change, so the start screen's shape (the bar
-    /// beside the pill) and the other layouts go back to the default order.
-    func updateRowAccessibilityOrder() {
-        let row = chromeGlass.contentView
-        let phoneRow = usesSingleRow && buttonBar.isSplit && !buttonBar.isBesidePill
-            && buttonBar.superview === row && pill.superview === row
-        guard phoneRowOrdered != phoneRow else { return }
-        phoneRowOrdered = phoneRow
-        // On the glass container and its content view both: the container answers for its
-        // children itself, and the UI tests still read the pill first with the content view's alone.
-        let order = phoneRow ? buttonBar.accessibilityOrder(around: pill) : nil
-        chromeGlass.accessibilityElements = order
-        row.accessibilityElements = order
-    }
-
     var usesSingleRow: Bool {
         !usesVerticalBar && !chromeOnTop && buttonBar.superview != nil
     }
@@ -631,7 +611,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Only the phone bar's pill is narrow enough to need its fitting rules.
         pill.fitsNarrowRow = usesSingleRow
         buttonBar.keepsDimmedGlyphReadable = usesSingleRow
-        updateRowAccessibilityOrder()
         buttonBar.setBesidePill(beside)
         if singleRow, !open, !pillWideWhileCollapsed {
             NSLayoutConstraint.activate(pillInSingleRow)

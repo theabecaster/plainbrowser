@@ -5,14 +5,15 @@ import { errorResponse, forHead, json, methodNotAllowed } from "./http";
 import { intParam, isThreadId, parseSite } from "./keys";
 import { noticePage, threadPage } from "./page";
 import { connectRequest } from "./room";
-import { PAGE_LIMIT, readHistory, readSite, readThread } from "./store";
+import { PAGE_LIMIT, SITE_CACHE_S } from "./limits";
+import { readHistory, readSite, readThread } from "./store";
 
 export { SiteRoom } from "./room";
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     try {
-      return forHead(request, await route(request, env));
+      return forHead(request, await route(request, env, caches.default));
     } catch {
       // Never a stack trace to the client.
       return errorResponse("internal");
@@ -20,14 +21,14 @@ export default {
   },
 } satisfies ExportedHandler<Env>;
 
-async function route(request: Request, env: Env): Promise<Response> {
+async function route(request: Request, env: Env, cache: Cache): Promise<Response> {
   const url = new URL(request.url);
   const found = match(url.pathname);
   if (!found) return errorResponse("not_found");
   if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed();
   switch (found.route) {
     case "site":
-      return site(found.segment, env);
+      return site(found.segment, url, env, cache);
     case "history":
       return history(found.segment, url, env);
     case "live":
@@ -51,7 +52,7 @@ function match(pathname: string): Route | null {
 }
 
 /** GET /v1/s/{site}: the site's room. The site arrives percent-encoded as one segment. */
-async function site(segment: string, env: Env): Promise<Response> {
+async function site(segment: string, url: URL, env: Env, cache: Cache): Promise<Response> {
   let raw: string;
   try {
     raw = decodeURIComponent(segment);
@@ -60,8 +61,16 @@ async function site(segment: string, env: Env): Promise<Response> {
   }
   const key = parseSite(raw);
   if (!key) return errorResponse("bad_request");
+
+  // Served from this data center's cache for up to SITE_CACHE_S. The app may cache the answer
+  // too, so a hit's max-age is what is left of those seconds: a new thread or a block shows
+  // within SITE_CACHE_S in all. Only successful answers are cached.
+  const cacheKey = new Request(`${url.origin}/v1/s/${encodeURIComponent(key)}`);
+  const hit = await cache.match(cacheKey).catch(() => undefined);
+  if (hit) return fromCache(hit);
+
   const room = await readSite(env.DB, key);
-  return json(
+  const response = json(
     {
       site: key,
       state: room.blocked ? "blocked" : "open",
@@ -69,8 +78,24 @@ async function site(segment: string, env: Env): Promise<Response> {
       threads: room.threads,
       pageHashes: room.pageHashes,
     },
-    { cache: "public, max-age=60" },
+    { cache: `public, max-age=${SITE_CACHE_S}`, headers: { [CACHED_AT]: String(Date.now()) } },
   );
+  await cache.put(cacheKey, response.clone()).catch(() => {});
+  response.headers.delete(CACHED_AT);
+  return response;
+}
+
+/** When the cached copy was made. Kept in the cache only, never sent. */
+const CACHED_AT = "X-Plain-Cached-At";
+
+function fromCache(hit: Response): Response {
+  const madeAt = Number(hit.headers.get(CACHED_AT));
+  const age = Number.isFinite(madeAt) ? Math.floor((Date.now() - madeAt) / 1000) : SITE_CACHE_S;
+  const left = Math.min(SITE_CACHE_S, Math.max(0, SITE_CACHE_S - age));
+  const response = new Response(hit.body, hit);
+  response.headers.delete(CACHED_AT);
+  response.headers.set("Cache-Control", `public, max-age=${left}`);
+  return response;
 }
 
 /** GET /v1/t/{id}?before=&limit=: the thread and one page of history. */

@@ -1,9 +1,7 @@
 // D1 reads and the mapping from rows to wire objects. Parameterised SQL only.
 import { siteHost } from "./keys";
+import { PAGE_HASH_LIMIT, PAGE_LIMIT, REPLAY_LIMIT } from "./limits";
 import type { Message, Thread, ThreadKind, ThreadState, ThreadSummary } from "./types";
-
-export const PAGE_LIMIT = 50; // messages per history page, and listed threads per site
-export const CATCH_UP_CHUNK = 100; // messages per D1 read while a socket catches up
 
 interface ThreadRow {
   id: string;
@@ -39,9 +37,6 @@ const THREAD_COLUMNS = `t.id, t.kind, t.site, t.display_url, t.title, t.listed, 
 // A site is blocked when its key or its host is on the list (`github.com` covers its repos).
 const SITE_BLOCKED = `EXISTS (SELECT 1 FROM blocked_sites b WHERE b.site = t.site OR b.site =
   CASE WHEN instr(t.site, '/') > 0 THEN substr(t.site, 1, instr(t.site, '/') - 1) ELSE t.site END)`;
-
-// Public threads only: there is no membership check yet, so anything else is not found.
-const PUBLIC = `t.visibility = 'public' AND t.kind IN ('site', 'page')`;
 
 const MESSAGE_SELECT = `SELECT m.seq, m.body, m.created_at, m.reply_to, m.deleted_at, m.hidden,
   u.id AS author_id, u.handle, u.deleted_at AS author_deleted_at
@@ -86,18 +81,34 @@ export interface SiteListing {
   pageHashes: { h: string; id: string }[];
 }
 
+// The site's three reads. Each WHERE repeats its partial index's condition word for word, so
+// SQLite can use it (migrations/0001_init.sql). Each searches the index for SITE_KEY, which is
+// the site, or NULL when the site is blocked: the subquery is uncorrelated, so SQLite runs it
+// once, and a NULL key finds no row, so a blocked site reads no thread.
+const SITE_KEY = `(SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM blocked_sites WHERE site IN (?1, ?2)))`;
+
+export const SITE_SQL = {
+  blocked: `SELECT 1 AS blocked FROM blocked_sites WHERE site IN (?1, ?2) LIMIT 1`,
+  siteThread: `SELECT ${THREAD_COLUMNS} FROM threads t
+    WHERE t.site = ${SITE_KEY} AND t.kind = 'site' AND t.visibility = 'public' AND t.state <> 'removed'`,
+  listed: `SELECT ${THREAD_COLUMNS} FROM threads t
+    WHERE t.site = ${SITE_KEY} AND t.kind = 'page' AND t.visibility = 'public' AND t.state <> 'removed'
+      AND t.listed = 1
+    ORDER BY t.last_msg_at DESC LIMIT ?3`,
+  // The contract: every page thread not removed, listed or not; the newest PAGE_HASH_LIMIT.
+  hashes: `SELECT t.url_hash AS h, t.id FROM threads t
+    WHERE t.site = ${SITE_KEY} AND t.kind = 'page' AND t.visibility = 'public' AND t.state <> 'removed'
+    ORDER BY t.last_msg_at DESC LIMIT ?3`,
+};
+
 /** Everything GET /v1/s/{site} answers, in one round trip. */
 export async function readSite(db: D1Database, site: string): Promise<SiteListing> {
+  const host = siteHost(site);
   const [blocked, siteThread, listed, hashes] = await db.batch([
-    db.prepare(`SELECT 1 FROM blocked_sites WHERE site = ?1 OR site = ?2 LIMIT 1`).bind(site, siteHost(site)),
-    db.prepare(`SELECT ${THREAD_COLUMNS} FROM threads t
-      WHERE t.site = ?1 AND t.kind = 'site' AND ${PUBLIC} AND t.state <> 'removed' LIMIT 1`).bind(site),
-    db.prepare(`SELECT ${THREAD_COLUMNS} FROM threads t
-      WHERE t.site = ?1 AND t.listed = 1 AND t.kind = 'page' AND ${PUBLIC} AND t.state <> 'removed'
-      ORDER BY t.last_msg_at DESC LIMIT ?2`).bind(site, PAGE_LIMIT),
-    // The contract: "every live page thread on the site, listed or not".
-    db.prepare(`SELECT t.url_hash AS h, t.id FROM threads t
-      WHERE t.site = ?1 AND t.kind = 'page' AND ${PUBLIC} AND t.state = 'live'`).bind(site),
+    db.prepare(SITE_SQL.blocked).bind(site, host),
+    db.prepare(SITE_SQL.siteThread).bind(site, host),
+    db.prepare(SITE_SQL.listed).bind(site, host, PAGE_LIMIT),
+    db.prepare(SITE_SQL.hashes).bind(site, host, PAGE_HASH_LIMIT),
   ]);
   if (!blocked || !siteThread || !listed || !hashes) throw new Error("D1 batch returned too few results");
   if (blocked.results.length > 0) return { blocked: true, siteThread: null, threads: [], pageHashes: [] };
@@ -154,11 +165,24 @@ export async function readHistory(db: D1Database, id: string, before: number | n
   return { access: result, messages: rows.slice(0, limit).reverse().map(toMessage), hasMore };
 }
 
-/** Up to `limit` messages after `after`, ascending: a socket's catch-up, one chunk at a time. */
-export async function readAfter(db: D1Database, id: string, after: number, limit = CATCH_UP_CHUNK): Promise<Message[]> {
-  const { results } = await db
-    .prepare(`${MESSAGE_SELECT} WHERE m.thread_id = ?1 AND m.seq > ?2 ORDER BY m.seq ASC LIMIT ?3`)
-    .bind(id, after, limit)
-    .all<MessageRow>();
-  return results.map(toMessage);
+export interface Admission {
+  access: ThreadAccess;
+  /** The messages after `after`, ascending; null when more than REPLAY_LIMIT are missing. */
+  replay: Message[] | null;
+}
+
+/**
+ * What a socket needs before it joins, in one round trip: the thread's access now (it may have
+ * been removed or blocked since the Worker looked) and its replay.
+ */
+export async function readAdmission(db: D1Database, id: string, after: number): Promise<Admission> {
+  const [thread, page] = await db.batch([
+    db.prepare(THREAD_BY_ID).bind(id),
+    db.prepare(`${MESSAGE_SELECT} WHERE m.thread_id = ?1 AND m.seq > ?2 ORDER BY m.seq ASC LIMIT ?3`).bind(id, after, REPLAY_LIMIT + 1),
+  ]);
+  if (!thread || !page) throw new Error("D1 batch returned too few results");
+  const result = access((thread.results as unknown as ThreadRow[])[0]);
+  if (!result.ok) return { access: result, replay: [] };
+  const rows = page.results as unknown as MessageRow[];
+  return { access: result, replay: rows.length > REPLAY_LIMIT ? null : rows.map(toMessage) };
 }

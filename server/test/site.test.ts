@@ -1,3 +1,4 @@
+import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { addDirectThread, addThread, blockSite, get, getJson, uniqueSite, urlHash } from "./fixtures";
 
@@ -11,14 +12,14 @@ describe("GET /v1/s/{site}", () => {
     expect(response.headers.get("Content-Type")).toBe("application/json; charset=utf-8");
   });
 
-  it("returns the site thread, listed page threads newest first, and every live page's hash", async () => {
+  it("returns the site thread, listed page threads newest first, and every page hash not removed", async () => {
     const site = uniqueSite();
     const siteThread = await addThread({ site, kind: "site", title: "Whole site", lastMsgAt: 5000 });
     const older = await addThread({ site, pathKey: "/older", listed: true, title: "Older", lastMsgAt: 2000 });
     const newer = await addThread({ site, pathKey: "/newer", listed: true, title: "Newer", lastMsgAt: 3000, displayUrl: `https://${site}/newer` });
-    const unlisted = await addThread({ site, pathKey: "/quiet", listed: false });
+    const unlisted = await addThread({ site, pathKey: "/quiet", listed: false, lastMsgAt: 1000 });
     const locked = await addThread({ site, pathKey: "/locked", listed: true, state: "locked", lastMsgAt: 1500 });
-    const removed = await addThread({ site, pathKey: "/gone", listed: true, state: "removed", lastMsgAt: 9000 });
+    await addThread({ site, pathKey: "/gone", listed: true, state: "removed", lastMsgAt: 9000 });
     await addThread({ site: uniqueSite(), pathKey: "/elsewhere", listed: true });
     await addDirectThread();
 
@@ -45,11 +46,13 @@ describe("GET /v1/s/{site}", () => {
       messageCount: 0,
       posterCount: 0,
     });
-    // Only live page threads: not the site thread, not locked or removed ones.
-    const hashes = new Map(body.pageHashes.map((p: { h: string; id: string }) => [p.id, p.h]));
-    expect([...hashes.keys()].sort()).toEqual([older, newer, unlisted].sort());
-    expect(hashes.get(unlisted)).toBe(await urlHash(site, "/quiet"));
-    expect(removed).not.toBeUndefined();
+    // Page threads that are not removed (live or locked), newest activity first; not the site thread.
+    expect(body.pageHashes).toEqual([
+      { h: await urlHash(site, "/newer"), id: newer },
+      { h: await urlHash(site, "/older"), id: older },
+      { h: await urlHash(site, "/locked"), id: locked },
+      { h: await urlHash(site, "/quiet"), id: unlisted },
+    ]);
   });
 
   it("lists at most 50 page threads", async () => {
@@ -109,4 +112,87 @@ describe("GET /v1/s/{site}", () => {
       expect(response.headers.get("Cache-Control")).toBe("no-store");
     },
   );
+});
+
+describe("GET /v1/s/{site}: pageHashes cap and opaque page keys", () => {
+  it("caps pageHashes at the 2000 with the newest activity", async () => {
+    const site = uniqueSite();
+    await env.DB.prepare(
+      `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2005)
+       INSERT INTO threads (id, kind, site, path_key, url_hash, visibility, state, created_at, last_msg_at)
+       SELECT printf('C%09d', i), 'page', ?1, '/p' || i, ?1 || '-' || i, 'public', 'live', 1, i FROM n`,
+    )
+      .bind(site)
+      .run();
+    const response = await get(`/v1/s/${site}`);
+    const text = await response.text();
+    const body = JSON.parse(text);
+    expect(body.pageHashes).toHaveLength(2000);
+    // The size budget at the cap, with real 64-character hashes: under 200 KB before compression (about 90 bytes each).
+    const fullSize = text.length + 2000 * (64 - `${site}-2005`.length);
+    expect(fullSize).toBeLessThan(200_000);
+    expect(body.pageHashes[0].id).toBe("C000002005");
+    expect(body.pageHashes[1999].id).toBe("C000000006");
+  });
+
+  it("a page key that keeps its host (`//docs.example.com/intro`) is stored and hashed as given", async () => {
+    const site = uniqueSite();
+    const id = await addThread({ site, pathKey: `//docs.${site}/intro` });
+    const { body } = await getJson(`/v1/s/${site}`);
+    expect(body.pageHashes).toEqual([{ h: await urlHash(site, `//docs.${site}/intro`), id }]);
+  });
+});
+
+describe("GET /v1/s/{site}: the server's cache", () => {
+  it("a repeat within the minute is served from cache, without D1", async () => {
+    const site = uniqueSite();
+    const first = await get(`/v1/s/${site}`);
+    expect(((await first.json()) as { threads: unknown[] }).threads).toEqual([]);
+    await addThread({ site, listed: true });
+    const again = await get(`/v1/s/${site}`);
+    expect(((await again.json()) as { threads: unknown[] }).threads).toEqual([]); // the new thread is not read yet
+    expect(again.headers.get("Cache-Control")).toMatch(/^public, max-age=(59|60)$/);
+    expect(again.headers.get("X-Plain-Cached-At")).toBeNull();
+    expect(first.headers.get("X-Plain-Cached-At")).toBeNull();
+  });
+
+  it("a cached answer's max-age is what is left of the minute, so the app never adds a second one", async () => {
+    const site = uniqueSite();
+    const cache = caches.default;
+    for (const [madeSecondsAgo, maxAge] of [
+      [45, 15],
+      [60, 0],
+      [90, 0],
+    ] as const) {
+      await cache.put(
+        new Request(`https://chat.test/v1/s/${site}`),
+        new Response(JSON.stringify({ site, state: "open", siteThread: null, threads: [], pageHashes: [] }), {
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Cache-Control": "public, max-age=60",
+            "X-Plain-Cached-At": String(Date.now() - madeSecondsAgo * 1000),
+          },
+        }),
+      );
+      const response = await get(`/v1/s/${site}`);
+      expect(response.headers.get("Cache-Control")).toBe(`public, max-age=${maxAge}`);
+      await response.arrayBuffer();
+    }
+  });
+
+  it("errors are not cached", async () => {
+    const response = await get(`/v1/s/BAD`);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await caches.default.match(new Request(`https://chat.test/v1/s/BAD`))).toBeUndefined();
+    await response.arrayBuffer();
+  });
+
+  it("the cache key is the canonical site, not the spelling of the request", async () => {
+    const site = `${uniqueSite()}/owner/repo`;
+    await get(`/v1/s/${encodeURIComponent(site)}`).then((r) => r.arrayBuffer());
+    await addThread({ site, listed: true });
+    // %2f and %2F name the same site: one cache entry.
+    const response = await get(`/v1/s/${encodeURIComponent(site).replaceAll("%2F", "%2f")}`);
+    expect(((await response.json()) as { threads: unknown[] }).threads).toEqual([]);
+  });
 });

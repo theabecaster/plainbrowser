@@ -349,3 +349,7 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
 - UI tests: WebKit keeps a moved page's text at its old place for accessibility when equal
   panes trade places without a resize (iPad Swap Sides). Tests that compare pages' places
   after a move without a resize read the web views' frames.
+- A half of the split on screen can no longer be dragged onto the other pane to trade places
+  (B4's drop): the split is one strip entry, which drags as one and does nothing on the pages.
+  Swap Sides in the entry's menu (and Swap Panes in the page sheet) trades them. A drag that
+  names a half would need the strip's custom drag.

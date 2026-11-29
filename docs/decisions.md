@@ -4331,3 +4331,43 @@ the feature."
 - **Rejected:** dimming with the web view's alpha (shows the paper through the page, and an
   alpha below 1 on a web view costs a group composite); a tint in the accent (reads as a
   selection, not as "not here").
+
+## Site chat keys: the Public Suffix List, built in (2026-11-29)
+
+Site chat keys a thread by site and page (docs/research/site-chat.md, section 6). A site is a
+registrable domain, which needs the Public Suffix List: without it `alice.github.io` and
+`bob.github.io` are one site.
+
+- **Chosen:** Mozilla's Public Suffix List, both sections (ICANN and private), version
+  2026-11-28, 10,509 rules. Licence MPL-2.0: file-level copyleft, compatible with the AGPL
+  (MPL-2.0 section 3.3; the list is not marked "Incompatible With Secondary Licenses"). The
+  generated file keeps the MPL notice, the list's version and commit, and the source URL.
+  `ChatKey` (BrowserCore) builds the keys and decides eligibility; `PublicSuffixList` does the
+  lookups by the list's algorithm (exceptions first, then the longest rule, wildcards, the
+  implicit `*`), checked against the list's official test cases.
+- **Shipped as a generated Swift string literal, not a package resource:**
+  `BrowserCore/PublicSuffixRules.swift`, one rule per line, lowercased, Unicode labels in
+  punycode (the form URL hosts take). A literal sits in the binary's read-only data and costs
+  nothing until read; no `Bundle.module`, no file I/O, no `Package.swift` change.
+- **Why not the alternatives:** a resource in BrowserCore would give it a resource bundle, which
+  the widget extension then carries too (it links BrowserCore through PlainShared), and adds a
+  file read and decode; a Swift array or set literal of 10k strings is slow to compile and is
+  built eagerly; a dependency (swift-psl, already a build-time tool for the block lists) adds a
+  package to the app for one lookup; host-only keys (`NavigationRules.siteKey`) merge every
+  GitHub Pages, Blogspot or Vercel site into one.
+- **Refresh:** `tools/psl/generate.sh` downloads the current list into a temporary folder and
+  rewrites the file; then `swift test --filter "PublicSuffix|ChatKey"` from `Packages/PlainKit`.
+  Before a release when the list has moved on; an old list only misses suffixes registered since.
+- **Plain's own tables** (all in `FixedChoices`, "Chat"): hosted platforms the list misses where
+  each subdomain is a site (Substack, Medium, WordPress.com, Tumblr), path-based sites (GitHub
+  repositories, YouTube channels, subreddits, Medium writers), host aliases, the identity query
+  parameters (YouTube `v`, Hacker News `id`, Google Play `id`), and the private-path, search,
+  secret-parameter and random-segment rules that keep a page to the site thread.
+- **A page on a subdomain keeps its host** in its page key, as a network-path reference
+  (`//news.ycombinator.com/item?id=1`), so the same path on two subdomains of one site is two
+  pages. The site's own host (after `www.`, `m.`, `mobile.`, `amp.`) writes the path alone.
+- **Perf cost:** about 150 KB in the binary. Nothing at launch or on page load: the list is built
+  on its first lookup, which runs only in `ChatKey.keys` (`@concurrent`, so never on the main
+  thread). Measured on an M-series Mac, release build: built in about 3 ms, 550 KB of heap kept
+  (about 1.4 MB of footprint growth at the build), under 1 µs a lookup.
+  `ChatKey.eligibility` (what the page sheet asks to show the Chat row) does not use the list.

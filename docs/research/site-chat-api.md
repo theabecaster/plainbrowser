@@ -69,6 +69,7 @@ What a tap on Chat sends. It names the site only.
 - `Cache-Control: public, max-age=<n>` with `n` at most 60, counted from before the server's
   read. A site with nothing answers 200 with nulls and empty lists.
 - `state: "blocked"` (the owner opted out, or a blocked category): everything else is empty.
+  A block names one exact site key; it never spreads to other sites.
 - The app hashes its own page key and looks it up in `pageHashes`. The server never gets the page.
 
 ### `GET /v1/t/{id}?before=<seq>&limit=<n>`
@@ -87,7 +88,9 @@ What a tap on Chat sends. It names the site only.
 Opened only while the thread is on screen. The server replays nothing. The rule is subscribe,
 then fetch: every time the socket connects, the app loads the newest page with `GET /v1/t/{id}`
 and merges by `seq`; live frames that arrive meanwhile apply on top (a frame for a `seq` the app
-already has replaces it). So nothing is missed in a gap, deletions and hidden changes included.
+already has replaces it). On a reconnect the app first drops every older page it had loaded and
+keeps only what the newest page returns; older pages are loaded again when the user scrolls to
+them. So nothing is missed in a gap, deletions and hidden changes included.
 Frames are JSON text:
 
 ```

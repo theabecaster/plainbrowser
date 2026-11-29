@@ -4382,7 +4382,8 @@ the same rectangle, white below the plate in the sidebar.
 - **No × while held (Codex design review):** `UIDragItem.previewProvider` gives the moving tab a
   picture of the cell drawn without its × when the drag is asked for (the × hidden for that one
   drawing only), same shape and fill; the cell on screen keeps its ×, so it is there at rest, in
-  both lifts and in every drop or cancel (toggling the cell's × around the drag could be left hidden).
+  both lifts and in every drop or cancel. Hiding the cell's × in `dragSessionWillBegin` was
+  tried: the moving tab kept it (UIKit holds the picture it took at the lift).
 - **Rejected:** a tilt or squeeze toward the finger. The lifted view belongs to UIKit inside a
   collection view; a hand-made transform would fight its lift and drop animations (a jump at
   hand-over) and need its own Reduce Motion path. A clear fill: the inactive plate's veil then

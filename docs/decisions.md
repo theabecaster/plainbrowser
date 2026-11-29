@@ -4331,3 +4331,44 @@ the feature."
 - **Rejected:** dimming with the web view's alpha (shows the paper through the page, and an
   alpha below 1 on a web view costs a group composite); a tint in the accent (reads as a
   selection, not as "not here").
+
+## Chat server: in this repo, on Cloudflare Workers, D1 and Durable Objects (2026-11-29)
+
+Site chat (`docs/research/site-chat.md`) needs a server. Phase 1 builds its read path in
+`server/`.
+
+- **Chosen:** a server of Plain's own, in `server/` in this repository, under the same
+  AGPL-3.0-only licence as the app. TypeScript on Cloudflare Workers; D1 (SQLite) for durable
+  data; one Durable Object per site (`SiteRoom`, SQLite-backed) for live sockets, accepted with
+  the WebSocket Hibernation API.
+- **Why its own server:** a managed chat service costs about $8.6k a month at 100k users
+  (Stream); Workers Paid is about $5 a month flat at that size. Owning it also lets the privacy
+  promise be kept in code: reads name the site only, carry no credentials and keep no IP log.
+- **Why this repo and AGPL:** the app and the server are built against one contract
+  (`docs/research/site-chat-api.md`) and change together in one commit. Anyone running a
+  modified copy as a service must publish it, as with the app.
+- **Why D1:** "your threads", the share page and direct messages need queries across sites, which
+  per-site Durable Object storage cannot answer. D1 is plain SQLite, so the data can move.
+- **Why a Durable Object per site:** an empty room costs nothing, a hibernated socket bills no
+  duration, protocol pings are answered without waking it, and one writer per site (phase 2)
+  removes create races and holds exact rate counters. The room keeps nothing countable in memory:
+  `here` counts come from `getWebSockets`, and each socket's catch-up mark rides in its
+  attachment, so eviction changes nothing.
+- **Why not the alternatives:** a VM or container (a server to patch and keep up, for one
+  person); Firebase or Supabase realtime (per-connection billing, and a third party sees every
+  read); server-sent events (bills the whole connection); polling (costlier and less live).
+  Lock-in is the cost: Durable Objects have no portable equivalent, so the live layer would be
+  rewritten on a move (plan, section 11).
+- **No web framework:** four routes do not need one; a small `match()` in `src/index.ts` keeps the
+  Worker at about 22 KB with no runtime dependency.
+- **Dependencies:** none at runtime; the deployed Worker is only our code. Development only,
+  pinned exactly:
+  - `wrangler` 4.163.0 (MIT OR Apache-2.0): local runtime, D1 migrations, deploys.
+  - `@cloudflare/vitest-plugin` 1.8.3 (MIT): runs the tests inside the Workers runtime with real
+    local D1 and Durable Objects.
+  - `vitest` 5.1.0 (MIT): the test runner the plugin needs.
+  - `typescript` 6.0.3 (Apache-2.0): strict type checks.
+  All four licences are compatible with AGPL-3.0 and none ships in the app or the Worker.
+- **Perf cost:** none on the device. The app contacts the server only when chat opens. On the
+  server, `GET /v1/s/{site}` and `GET /v1/t/{id}` are one D1 round trip each (a batch), counts come
+  from counters on the thread row, and the site answer is cached for 60 s.

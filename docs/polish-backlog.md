@@ -187,6 +187,25 @@ bucket B7"). Left: one of them, and one found on the way.
   `testPrintAndSaveAsPDF` passes on iPad (on `dev` it failed: no share sheet cells; why `dev`
   didn't raise is not known).
 
+### Phone bar (2026-11-29)
+
+- **The Page Appearance glyph yields often on a 6.3" phone.** The rule (measured, the host keeps
+  the room) leaves no moon on an iPhone 17 for `developer.apple.com` with Reload showing; the Pro
+  Max keeps it. Site Settings keeps the control, so nothing is lost, but the glyph comes and goes
+  by site. If the owner wants it steadier: cut the host at its head as a private page does, down
+  to `FixedChoices.privatePillKeepsHostCharacters`, before the glyph yields.
+- **White status strip over a darkened page (design review of the phone bar captures).** With
+  Plain light and a page darkened by Page Appearance, the status bar area stays white above the
+  dark page on SE, 17 and Pro Max. Not the bar's change; the status area could follow the page's
+  top edge color. Page Appearance lane.
+- **The link menu's idle wait on iPhones.** `PrivateModeTests.testOpenLinkInPrivateTab` waits
+  60 s three times ("App animations complete notification not received") after the long press
+  on a link, so it takes about 215 s on an iPhone 17 simulator (allowance raised to 240 s in the
+  phone bar lane's runs). The same on origin/dev b1f6a37b (213 s, three misses), so not the bar.
+- **The top bar's VoiceOver order is not checked.** The phone bar sets its row's order
+  explicitly (`updateRowAccessibilityOrder`); the wide top bar has the same pill-between-groups
+  shape and no test of its order.
+
 ## Wait (active lanes)
 
 - [WAIT private] **Bar over a dense grid.** In the inner-landscape grid, titles and close buttons

@@ -71,6 +71,12 @@ and in ShellUI `ChromeModel`, `ChromeScrim`, `ProgressBar`, `TabsMenuTip`, `TabS
 - [B1] **The bar buttons' long-press menus lift a blurred backing** ("+" and Tabs). Give the menu
   a targeted preview of the button's own glass shape so `ChromeScrim` is not lifted (`ButtonBar`).
   Verify: a capture of the "+" long press over body text; the look on the Duo.
+- [B1] **Content Blocking in private tabs: the menu's call** (from B5, merge-blocking if B5 lands
+  first). The rules now show the toggle in private tabs and `ContentBlocker` keeps private choices
+  in memory, but `siteMenuItems` in `BrowserViewController+Tab` still reads and writes the regular
+  choice. Pass `isPrivate: tab.isPrivate` to `session.isBlockingEnabled(for:)` and
+  `blocker.setBlockingEnabled(_:forHost:)` (patch in the B5 hand-back). Verify: ContentBlockerTests'
+  `privateChoicesAreNotSaved`; the page menu in a private tab.
 
 ### B2: Engine
 
@@ -101,6 +107,14 @@ Owns in WebEngine `WebViewPool.swift`, `UserScripts`, `LinkMenu`, `TabWebViewHan
   parents' website limits and cover a blocked page as Safari does. Large: it sits over every web
   view, so it needs the device perf gate. Do it last in the bucket. Verify: perf gate; a Screen
   Time limit on the Duo.
+- [B2] **Privacy in the content-rules seam** (from B5). `UserContentRules.apply` carries no tab,
+  so the shell finds a private web view by scanning its private tabs (`SessionContentRules`); a
+  link preview's web view is in no tab and gets the regular choice. Add `isPrivate` to the seam
+  (the pool knows it at every call) and drop the scan. Also: after Clear History and Data the
+  pool's remembered permission answers (`siteAnswers`) show the old ones until the page commits
+  again, and the private session's own choices the pool keeps (permissions, zoom, desktop or
+  mobile, page appearance) stay until it ends; drop them on
+  `LiveBrowsingDataClearer.siteSettingsCleared`. Verify: WebEngineTests.
 
 ### B3: Translate and reader
 
@@ -180,28 +194,8 @@ Owns `ContentBlocking/*`, `tools/blocklists`, `tools/autoconsent`, `BrowserCore/
 `scripts/testflight.sh`, docs/state-rules.md, docs/workflow.md, docs/privacy.md,
 docs/research/permissions-states.md.
 
-- [B5] **Blocking per site in private tabs.** Hidden because the allow-list is saved to disk. Add a
-  memory-only private allow-list (as cookie banners have) and show the toggle; the toggle reads
-  `ControlRules`, so `BrowserViewController+Tab` (B1) should not need an edit. Update state rules.
-  Verify: ContentBlockingTests (not persisted); StateRulesTests.
-- [B5] **Cookie list in its own compiled list.** Turning cookie banner blocking off for a site
-  stops the answering, but the EasyList Cookie List's hiding stays with the blocking switch. Compile
-  it as its own rule list and leave it out where cookie banner blocking is off. Verify: a
-  ContentBlockingTests case.
-- [B5] **Cookie banners: rules updates.** autoconsent ships rule fixes almost daily. Add a version
-  check or bump to the TestFlight flow and the land step in docs/workflow.md. Verify: a dry run warns
-  on a stale autoconsent.
-- [B5] **"Not Allowed" in Site Settings** reads without its scope. Use "Not Allowed on This Site"
-  if it fits without wrapping. Verify: a label test; Site Settings capture on the outer screen and
-  the SE.
-- [B5] **Clear History and Data keeps site permissions** (docs/privacy.md says site settings go
-  with it). Clear site settings in Storage and reset the in-memory site stores. Verify: a new
-  SiteSettings clear test.
-- [B5] **Local network.** No `NSLocalNetworkUsageDescription` yet. Add it; then check on the device
-  whether a LAN load asks and what a denial fails with, and record it in permissions-states.md.
-- [B5] **Site icons in the widget.** Favorites have icons above the keyboard but monograms in the
-  widget, and a favorite never visited keeps its letter. Write the icon into the shared favorites
-  and fetch it when a favorite is saved. Verify: a SharedFavorites round-trip test; widget capture.
+No open items: the seven were done on 2026-11-28 (the local network prompt's device check is in
+"Device pass (owner)").
 
 ### B6: Intro, the mark, scripts and UI tests
 
@@ -298,6 +292,11 @@ Owns `FeatureUI/Intro/*`, `TabGalleryUI/MarkView.swift`, a new DesignSystem mark
 ## Device pass (owner)
 
 On the Duo unless noted. Each is a look, a feel or a number the simulator cannot give.
+
+- **Local network (B5):** load a LAN address (a router's page) in a regular tab: does iOS ask for
+  local network access (Plain now has `NSLocalNetworkUsageDescription`), and what does the page
+  fail with after Don't Allow? Record both in docs/research/permissions-states.md. The simulator
+  never asks.
 
 - **Gestures:** the edge swipe back and forward; the bar swipe at 120 Hz with a live neighbour, on
   a page still loading; the swipe-up gallery with the vertical bar; the swipe-up and close numbers

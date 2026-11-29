@@ -4,6 +4,7 @@
 #if os(iOS)
 import BrowserCore
 @testable import ContentBlocking
+import CryptoKit
 import Foundation
 import Testing
 import WebKit
@@ -201,6 +202,122 @@ import WebKit
         #expect(report.removedStale.isEmpty)
         #expect(blocker.ruleLists.map(\.identifier) == [old])
         #expect(await store.availableIdentifiers()?.contains(old) == true)
+    }
+
+    /// A private tab's choice holds for the private session only: it never reaches the store, it
+    /// leaves regular tabs alone, a site it has not decided follows the regular choice, and it
+    /// goes with the session.
+    @Test func privateChoicesAreNotSaved() async throws {
+        let (store, url) = try makeTemporaryStore()
+        defer { removeStore(at: url) }
+        let allowList = MemoryAllowListStore(["regular.example"])
+        let blocker = ContentBlocker(allowListStore: allowList, store: store)
+        await blocker.prepare()
+        let probe = PageProbe()
+        let pageURL = PageProbe.url(host: "private.example")
+        let regularOff = PageProbe.url(host: "regular.example")
+
+        blocker.setBlockingEnabled(false, forHost: "private.example", isPrivate: true)
+        #expect(!blocker.isBlockingEnabled(for: pageURL, isPrivate: true))
+        #expect(blocker.isBlockingEnabled(for: pageURL), "regular tabs keep blocking")
+        #expect(!blocker.isBlockingEnabled(for: regularOff, isPrivate: true), "the regular choice shows through")
+
+        // A private tab's page loads unblocked; a regular tab's page on the same site stays blocked.
+        let privateController = WKUserContentController()
+        blocker.apply(to: privateController, forMainFrameURL: pageURL, isPrivate: true, cookieBannersOff: false)
+        let privateView = WKWebView(frame: .zero, configuration: probe.configuration(controller: privateController))
+        #expect(try await probe.load(pageURL, in: privateView).adLoaded == true)
+        let regularController = WKUserContentController()
+        blocker.apply(to: regularController, forMainFrameURL: pageURL, isPrivate: false, cookieBannersOff: false)
+        let regularView = WKWebView(frame: .zero, configuration: probe.configuration(controller: regularController))
+        #expect(try await probe.load(pageURL, in: regularView).adLoaded == false)
+
+        // A private tab turning a regularly-off site back on, also for this session only.
+        blocker.setBlockingEnabled(true, forHost: "regular.example", isPrivate: true)
+        #expect(blocker.isBlockingEnabled(for: regularOff, isPrivate: true))
+        #expect(!blocker.isBlockingEnabled(for: regularOff))
+
+        await blocker.waitForPendingSaves()
+        #expect(await allowList.sites == ["regular.example"])
+        #expect(await allowList.saveCount == 0, "a private choice is never saved")
+
+        // A regular change still reaches private tabs where they made no choice of their own.
+        blocker.setBlockingEnabled(false, forHost: "later.example")
+        #expect(!blocker.isBlockingEnabled(for: PageProbe.url(host: "later.example"), isPrivate: true))
+
+        blocker.endPrivateSession()
+        #expect(blocker.isBlockingEnabled(for: pageURL, isPrivate: true))
+        #expect(!blocker.isBlockingEnabled(for: regularOff, isPrivate: true))
+        #expect(try await probe.load(pageURL, in: privateView).adLoaded == false, "detached lists come back")
+        await blocker.waitForPendingSaves()
+        #expect(await allowList.sites == ["regular.example", "later.example"])
+    }
+
+    /// The cookie lists are their own compiled lists: they stay out where Cookie Banner Blocking
+    /// is off, while ad blocking stays, and they stay in where only Content Blocking is off.
+    @Test func cookieListsFollowCookieBannerBlocking() async throws {
+        let (store, url) = try makeTemporaryStore()
+        defer { removeStore(at: url) }
+        let resources = url.appendingPathComponent("resources", isDirectory: true)
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        func write(_ name: String, _ json: String, kind: RuleListManifest.Kind) throws -> RuleListManifest.List {
+            let data = Data(json.utf8)
+            try data.write(to: resources.appendingPathComponent("\(name).json"))
+            let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            return .init(name: name, file: "\(name).json", sha256: hash, ruleCount: 1, kind: kind)
+        }
+        let lists = [
+            try write("blocklist-01", #"[{"trigger":{"url-filter":"doubleclick"},"action":{"type":"block"}}]"#, kind: .blocking),
+            try write(
+                "blocklist-02", ##"[{"trigger":{"url-filter":".*"},"action":{"type":"css-display-none","selector":"#ad_banner"}}]"##,
+                kind: .cookieBanners),
+        ]
+        try JSONEncoder().encode(RuleListManifest(lists: lists)).write(to: resources.appendingPathComponent("manifest.json"))
+        let decoded = try await RuleListManifest.load(from: resources)
+        #expect(decoded.lists.map(\.kind) == [.blocking, .cookieBanners])
+
+        let blocker = ContentBlocker(allowListStore: MemoryAllowListStore(), store: store, resourceDirectory: resources)
+        let report = await blocker.prepare()
+        #expect(report.failures.isEmpty, "\(report.failures)")
+        let probe = PageProbe()
+        let pageURL = PageProbe.url(host: "cookies.example")
+        let controller = WKUserContentController()
+        let webView = WKWebView(frame: .zero, configuration: probe.configuration(controller: controller))
+
+        blocker.apply(to: controller, forMainFrameURL: pageURL, isPrivate: false, cookieBannersOff: false)
+        #expect(try await probe.load(pageURL, in: webView) == .init(adLoaded: false, ownImageLoaded: true, adElementHidden: true))
+
+        blocker.apply(to: controller, forMainFrameURL: pageURL, isPrivate: false, cookieBannersOff: true)
+        #expect(try await probe.load(pageURL, in: webView) == .init(adLoaded: false, ownImageLoaded: true, adElementHidden: false))
+
+        blocker.setBlockingEnabled(false, forHost: "cookies.example")
+        blocker.apply(to: controller, forMainFrameURL: pageURL, isPrivate: false, cookieBannersOff: false)
+        #expect(try await probe.load(pageURL, in: webView) == .init(adLoaded: true, ownImageLoaded: true, adElementHidden: true))
+    }
+
+    /// The bundled cookie lists are marked as such, and the blocking lists keep no rule of the
+    /// EasyList Cookie List's own (its cosmetic rules were in the cosmetic list before).
+    @Test func bundledCookieListsAreMarked() async throws {
+        let directory = try #require(RuleListManifest.bundledDirectory)
+        let manifest = try await RuleListManifest.load(from: directory)
+        #expect(manifest.lists.contains { $0.kind == .cookieBanners })
+        #expect(manifest.lists.first { $0.name == FixedChoices.priorityBlocklist }?.kind == .blocking)
+        #expect(manifest.lists.first { $0.name == FixedChoices.cosmeticBlocklist }?.kind == .blocking)
+    }
+
+    /// Clear History and Data: every site gets blocking back, saved after the earlier saves.
+    @Test func removingAllSiteChoicesSavesAnEmptyList() async throws {
+        let (store, url) = try makeTemporaryStore()
+        defer { removeStore(at: url) }
+        let allowList = MemoryAllowListStore(["kept.example"])
+        let blocker = ContentBlocker(allowListStore: allowList, store: store)
+        blocker.setBlockingEnabled(false, forHost: "new.example")
+        blocker.setBlockingEnabled(false, forHost: "private.example", isPrivate: true)
+        blocker.removeAllSiteChoices()
+        await blocker.waitForPendingSaves()
+        #expect(await allowList.sites.isEmpty)
+        #expect(blocker.isBlockingEnabled(for: URL(string: "https://kept.example/")))
+        #expect(blocker.isBlockingEnabled(for: URL(string: "https://private.example/"), isPrivate: true))
     }
 
     /// Cold compile time of each bundled list on its own, priority list first. A measurement for

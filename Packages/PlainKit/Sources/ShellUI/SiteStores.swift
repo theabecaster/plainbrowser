@@ -15,6 +15,17 @@ import WebKit
 /// then: reads wait for it, and the content mode map fills when it arrives.
 public typealias DatabaseProvider = @Sendable () async -> AppDatabase?
 
+/// Runs `reset` on the main thread each time Clear History and Data has deleted the stored site
+/// choices (`LiveBrowsingDataClearer.siteSettingsCleared`). The stores live as long as the app.
+@discardableResult
+func onSiteSettingsCleared(_ reset: @escaping @MainActor () -> Void) -> any NSObjectProtocol {
+    NotificationCenter.default.addObserver(
+        forName: LiveBrowsingDataClearer.siteSettingsCleared, object: nil, queue: .main
+    ) { _ in
+        MainActor.assumeIsolated { reset() }
+    }
+}
+
 /// Permission answers (camera, microphone, location, motion) remembered per site in Storage.
 nonisolated struct StorageSitePermissionStore: SitePermissionStore {
     let database: DatabaseProvider
@@ -54,6 +65,22 @@ final class StorageSiteContentModeStore: SiteContentModeStore {
 
     init(database: @escaping DatabaseProvider) {
         self.database = database
+        onSiteSettingsCleared { [weak self] in self?.removeAll() }
+    }
+
+    /// Clear History and Data: every site follows the automatic choice again. The rows go again
+    /// behind any write still queued, so none lands after the clear; a load still under way is
+    /// not kept.
+    func removeAll() {
+        modes = [:]
+        editsBeforeLoad = [:]
+        isLoaded = true
+        let previous = lastWrite
+        let database = database
+        lastWrite = Task {
+            await previous?.value
+            try? await database()?.clearSiteSettings([.contentModes])
+        }
     }
 
     /// Reads the stored choices off the main thread. Call once, after the first frame.
@@ -96,6 +123,21 @@ final class StorageSitePageZoomStore: SitePageZoomStore {
 
     init(database: @escaping DatabaseProvider) {
         self.database = database
+        onSiteSettingsCleared { [weak self] in self?.removeAll() }
+    }
+
+    /// Clear History and Data: every site is back at 100% from its next page (as
+    /// `StorageSiteContentModeStore.removeAll`).
+    func removeAll() {
+        zooms = [:]
+        editsBeforeLoad = [:]
+        isLoaded = true
+        let previous = lastWrite
+        let database = database
+        lastWrite = Task {
+            await previous?.value
+            try? await database()?.clearSiteSettings([.pageZooms])
+        }
     }
 
     /// Reads the stored zooms off the main thread. Call once, after the first frame.
@@ -152,6 +194,21 @@ final class StoragePageAppearanceStore: PageAppearanceStore {
         self.database = database
         self.defaults = defaults
         choices = Self.launchCopy(defaults.dictionary(forKey: Self.launchKey))
+        onSiteSettingsCleared { [weak self] in self?.removeAllSites() }
+    }
+
+    /// Clear History and Data: every site follows the default again (the default is a setting and
+    /// stays). The pools follow at once; the rows go again behind any write still queued.
+    func removeAllSites() {
+        editsBeforeLoad = [:]
+        isLoaded = true
+        _ = replace(with: PageAppearanceChoices(defaultAppearance: choices.defaultAppearance, sites: [:]))
+        let previous = lastWrite
+        let database = database
+        lastWrite = Task {
+            await previous?.value
+            try? await database()?.clearSiteSettings([.pageAppearances])
+        }
     }
 
     /// `observer` runs on the main thread after every change of the policy (each window's pool
@@ -233,6 +290,21 @@ final class StorageSiteCookieBannersStore: SiteCookieBannersStore {
 
     init(database: @escaping DatabaseProvider) {
         self.database = database
+        onSiteSettingsCleared { [weak self] in self?.removeAll() }
+    }
+
+    /// Clear History and Data: banners are answered on every site again (as
+    /// `StorageSiteContentModeStore.removeAll`). Private tabs read through it.
+    func removeAll() {
+        offSites = []
+        editsBeforeLoad = [:]
+        isLoaded = true
+        let previous = lastWrite
+        let database = database
+        lastWrite = Task {
+            await previous?.value
+            try? await database()?.clearSiteSettings([.cookieBannersOff])
+        }
     }
 
     /// Reads the stored list off the main thread. Call once, after the first frame.
@@ -294,6 +366,47 @@ nonisolated struct StorageSiteAllowListStore: SiteAllowListStore {
 
 /// `ContentBlocker` already has `UserContentRules`' two methods.
 extension ContentBlocker: UserContentRules {}
+
+/// Content blocking for one window's pool. The pool's seam (`UserContentRules`) carries a
+/// controller and a page; this adds what the blocker also needs for each page: whether the web
+/// view is a private tab's (its blocking choice is the private session's) and whether Cookie
+/// Banner Blocking is off for the page (the cookie lists stay out). The session sets both
+/// questions once its tabs and cookie banners exist.
+final class SessionContentRules: UserContentRules {
+    let blocker: ContentBlocker
+    /// Whether `controller` is the controller of one of this window's private tabs' web views.
+    var isPrivateController: (WKUserContentController) -> Bool = { _ in false }
+    /// Whether Cookie Banner Blocking is off for the page (private: the private session's choice).
+    var cookieBannersOff: (URL?, _ isPrivate: Bool) -> Bool = { _, _ in false }
+    /// Controllers found to be private ones: a controller never changes kind, so it is looked up
+    /// once. One not found is asked again (its tab may not have been attached yet).
+    private let knownPrivate = NSHashTable<WKUserContentController>.weakObjects()
+
+    init(blocker: ContentBlocker) {
+        self.blocker = blocker
+    }
+
+    func apply(to controller: WKUserContentController, forMainFrameURL mainFrameURL: URL?) {
+        // No page yet (a new web view): every list applies whatever the kind.
+        let isPrivate = mainFrameURL != nil && resolvePrivacy(of: controller)
+        blocker.apply(
+            to: controller, forMainFrameURL: mainFrameURL, isPrivate: isPrivate,
+            cookieBannersOff: mainFrameURL != nil && cookieBannersOff(mainFrameURL, isPrivate)
+        )
+    }
+
+    func release(_ controller: WKUserContentController) {
+        knownPrivate.remove(controller)
+        blocker.release(controller)
+    }
+
+    private func resolvePrivacy(of controller: WKUserContentController) -> Bool {
+        if knownPrivate.contains(controller) { return true }
+        guard isPrivateController(controller) else { return false }
+        knownPrivate.add(controller)
+        return true
+    }
+}
 
 /// Adds Reader's readerable check to every tab's controller. The check's source is read off the
 /// main thread after launch; controllers made before that (the warm web view) get it when it is

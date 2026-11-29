@@ -67,11 +67,12 @@ public nonisolated enum SitePermissionValue: Sendable, Equatable {
     /// Screen Time's Content & Privacy Restrictions).
     case notAllowedOnPhone
 
-    /// The row's value, as Settings rows show theirs.
+    /// The row's value, as Settings rows show theirs. Not Allowed names its scope: the answer is
+    /// this site's, where Off in Settings is all of Plain's.
     public var label: String {
         switch self {
         case .allowed: "Allowed"
-        case .notAllowed: "Not Allowed"
+        case .notAllowed: "Not Allowed on This Site"
         case .offInSettings: "Off in Settings"
         case .notAllowedOnPhone: "Restricted"
         }

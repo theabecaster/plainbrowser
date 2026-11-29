@@ -235,10 +235,16 @@ nonisolated struct ShellHistoryStore: HistoryStoring {
 }
 
 /// Settings > Clear History and Data: history (after the visits the shell has queued, through
-/// the one history writer), cached site icons, then every cookie, cache and storage entry in the
-/// website data store the web views share, then what the system holds for Plain (`cleared`).
-/// Open tabs, favorites and the reading list stay.
+/// the one history writer), cached site icons, every site's remembered choices (permissions,
+/// desktop or mobile, zoom, blocking and cookie banners off, page appearance; docs/privacy.md),
+/// then every cookie, cache and storage entry in the website data store the web views share, then
+/// what the system holds for Plain (`cleared`). Open tabs, favorites and the reading list stay.
 nonisolated struct LiveBrowsingDataClearer: BrowsingDataClearing {
+    /// Posted on the main thread once the stored site choices are gone: the in-memory site stores
+    /// and the content blocker empty themselves (`SiteStores`, `BrowserSession`), each behind its
+    /// own queued writes, so no choice outlives its row.
+    static let siteSettingsCleared = Notification.Name("plain.siteSettings.cleared")
+
     let database: AppDatabase
     let settle: @MainActor @Sendable () async -> Void
     /// Every profile but Personal, with its history database: they are cleared too.
@@ -262,6 +268,9 @@ nonisolated struct LiveBrowsingDataClearer: BrowsingDataClearing {
             try await history.clearHistory(since: nil)
             try await history.clearFavicons()
         }
+        // The site choices live in the main database only.
+        try await database.clearSiteSettings()
+        await MainActor.run { NotificationCenter.default.post(name: Self.siteSettingsCleared, object: nil) }
         #if os(iOS)
         await Self.removeWebsiteData(profiles: others.map(\.0))
         #endif

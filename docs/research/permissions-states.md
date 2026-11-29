@@ -83,7 +83,7 @@ turned off (Plain then reopens on its last tab), and keeps it running for locati
 | Denied for Plain | WebKit denies before asking Plain; the page fails, **Plain says nothing** | One toast, once per site: "Camera is off for Plain" (or "Camera and mic are off for Plain") with **Settings** |
 | Restricted (Screen Time, profile) | Silent failure | "Camera is restricted", no button |
 | Later revoked | iOS ends Plain; it reopens on the last tab | Unchanged; the next request explains as above |
-| A site the user said Don't Allow | Remembered forever; **no way to change it** in Plain | Site Settings lists it: "Not Allowed"; a tap allows it |
+| A site the user said Don't Allow | Remembered forever; **no way to change it** in Plain | Site Settings lists it: "Not Allowed on This Site"; a tap allows it |
 | Site allowed, camera off for Plain | Nothing showed | Site Settings: "Camera — Off in Settings"; a tap opens Settings |
 
 ### Location for websites (Core Location, while in use)
@@ -96,7 +96,7 @@ turned off (Plain then reopens on its last tab), and keeps it running for locati
 | Restricted | Silent | "Location is restricted", no button |
 | Approximate only | Pages get approximate positions | Unchanged (nothing is blocked; nothing to say) |
 | Later revoked | WebKit stops the page's updates; silent | The next request explains |
-| Site Settings | No row | "Location — Allowed / Not Allowed / Off in Settings" |
+| Site Settings | No row | "Location — Allowed / Not Allowed on This Site / Off in Settings" |
 
 ### Adding images to Photos (Save Image)
 
@@ -183,6 +183,8 @@ itself once it is back on; and a Screen Time blocked site.
 - **Screen Time per-website limits:** `STWebpageController` per tab would let parents' website
   limits apply in Plain and cover a blocked page as Safari does. It sits on the hot path (one per
   tab, over the web view), so it needs its own lane with the perf gate.
-- **Local network:** whether a WKWebView load of a LAN address asks iOS's local network
-  permission, and what it fails with when denied, is unverified; Plain has no
-  `NSLocalNetworkUsageDescription`.
+- **Local network:** Plain has `NSLocalNetworkUsageDescription` (2026-11-28: "Pages on your
+  network, such as a router or a printer, open when you go to them."). Whether a WKWebView load
+  of a LAN address asks iOS's local network permission, and what it fails with when denied, still
+  needs the device (the simulator never asks): owner device pass. Record both here, and turn the
+  "Local network denied" row above into the answer.

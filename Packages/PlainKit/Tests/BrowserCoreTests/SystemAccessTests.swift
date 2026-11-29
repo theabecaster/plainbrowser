@@ -110,6 +110,8 @@ import Testing
         #expect(SystemAccessRules.siteValue(remembered: nil, askedWhileOff: true, system: .servicesOff) == .offInSettings)
         #expect(SystemAccessRules.siteValue(remembered: nil, askedWhileOff: true, system: .restricted) == .notAllowedOnPhone)
         #expect(SystemAccessRules.siteValue(remembered: nil, askedWhileOff: true, system: .allowed) == nil, "on again: it asks again")
+        #expect(SitePermissionValue.allowed.label == "Allowed")
+        #expect(SitePermissionValue.notAllowed.label == "Not Allowed on This Site", "names its scope")
         #expect(SitePermissionValue.offInSettings.label == "Off in Settings")
         #expect(SitePermissionValue.notAllowedOnPhone.label == "Restricted")
     }

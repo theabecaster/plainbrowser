@@ -6,6 +6,12 @@ import WebKit
 
 /// Ad, tracker and cookie-banner blocking. Always on; the page menu turns it off per site.
 ///
+/// Two kinds of list (`RuleListManifest.Kind`): the blocking lists follow Content Blocking's
+/// per-site switch, the cookie lists (the EasyList Cookie List) follow Cookie Banner Blocking's,
+/// which the caller passes to `apply` for each navigation. Private tabs have their own choices,
+/// kept in memory for the private session only and layered over the regular ones (as cookie
+/// banners' are): a site a private tab has not decided follows the regular choice.
+///
 /// Lifecycle:
 /// 1. Create one `ContentBlocker` at launch. `init` does no work.
 /// 2. After the first frame, call `prepare()`. It looks each bundled list up in the
@@ -20,9 +26,10 @@ import WebKit
 ///    - **Most valuable first:** `FixedChoices.priorityBlocklist` compiles first, then
 ///      `FixedChoices.cosmeticBlocklist`, then the rest in manifest order. Each list is attached
 ///      as soon as it is ready.
-/// 3. Call `apply(to:forMainFrameURL:)` for a web view's `WKUserContentController` before its
-///    first real navigation and again in `decidePolicyFor navigationAction` for each main-frame
-///    navigation. It attaches the lists, or detaches them on a site where blocking is off.
+/// 3. Call `apply(to:forMainFrameURL:isPrivate:cookieBannersOff:)` for a web view's
+///    `WKUserContentController` before its first real navigation and again in `decidePolicyFor
+///    navigationAction` for each main-frame navigation. It attaches the lists, or detaches them
+///    on a site where they are off.
 ///    Lists that finish compiling later are attached to every controller already registered.
 ///
 /// Per-site off works by detaching, not by an allow-list rule list: WebKit applies
@@ -64,6 +71,12 @@ public final class ContentBlocker {
     private let logger = Logger(subsystem: Signposts.subsystem, category: "contentBlocking")
 
     private var allowedSites: Set<String> = []
+    /// Private tabs' own choices, in the order made, replayed over `allowedSites`. Memory only.
+    private var privateEdits: [(site: String, enabled: Bool)] = []
+    /// `allowedSites` with `privateEdits` applied; read only while `privateEdits` has any.
+    private var privateAllowedSites: Set<String> = []
+    /// Each bundled list's kind, by identifier. A stand-in from an older version counts as blocking.
+    private var listKinds: [String: RuleListManifest.Kind] = [:]
     private var allowListLoaded = false
     /// Allow-list edits made before the stored list finished loading, replayed on top of it.
     private var editsBeforeLoad: [(inout Set<String>) -> Void] = []
@@ -77,6 +90,8 @@ public final class ContentBlocker {
 
     private final class ControllerState {
         var mainFrameURL: URL?
+        var isPrivate = false
+        var cookieBannersOff = false
         var attached: [WKContentRuleList] = []
     }
 
@@ -130,6 +145,7 @@ public final class ContentBlocker {
         }
 
         let ordered = Self.compileOrder(manifest.lists)
+        for list in manifest.lists { listKinds[list.identifier] = list.kind }
         let currentIdentifiers = Set(manifest.lists.map(\.identifier))
 
         // 1. Every list already compiled is attached at once.
@@ -278,20 +294,32 @@ public final class ContentBlocker {
 
     // MARK: - Attaching
 
-    /// Attaches the lists to `controller`, or detaches them when blocking is off for the site of
-    /// `mainFrameURL`. Call it before a web view's first real navigation and for every main-frame
-    /// navigation (in `decidePolicyFor navigationAction`, before allowing it). Cheap and
-    /// idempotent: it only adds or removes what changed.
+    /// Attaches the lists to `controller`, or detaches them where they are off for the site of
+    /// `mainFrameURL`: the blocking lists where Content Blocking is off (the private session's
+    /// choice in a private tab), the cookie lists where `cookieBannersOff`. Call it before a web
+    /// view's first real navigation and for every main-frame navigation (in `decidePolicyFor
+    /// navigationAction`, before allowing it). Cheap and idempotent: it only adds or removes what
+    /// changed.
     ///
     /// `controller` must belong to a single web view. See the type's documentation.
-    public func apply(to controller: WKUserContentController, forMainFrameURL mainFrameURL: URL?) {
+    public func apply(
+        to controller: WKUserContentController, forMainFrameURL mainFrameURL: URL?, isPrivate: Bool,
+        cookieBannersOff: Bool
+    ) {
         let state = controllers.object(forKey: controller) ?? {
             let state = ControllerState()
             controllers.setObject(state, forKey: controller)
             return state
         }()
         state.mainFrameURL = mainFrameURL
+        state.isPrivate = isPrivate
+        state.cookieBannersOff = cookieBannersOff
         sync(controller, state)
+    }
+
+    /// A regular tab's page with Cookie Banner Blocking on (`UserContentRules`).
+    public func apply(to controller: WKUserContentController, forMainFrameURL mainFrameURL: URL?) {
+        apply(to: controller, forMainFrameURL: mainFrameURL, isPrivate: false, cookieBannersOff: false)
     }
 
     /// Detaches the lists from `controller` and stops managing it.
@@ -302,7 +330,13 @@ public final class ContentBlocker {
     }
 
     private func sync(_ controller: WKUserContentController, _ state: ControllerState) {
-        let wanted = isBlockingEnabled(for: state.mainFrameURL) ? ruleLists : []
+        let blocking = isBlockingEnabled(for: state.mainFrameURL, isPrivate: state.isPrivate)
+        let wanted = ruleLists.filter { list in
+            switch list.identifier.flatMap({ listKinds[$0] }) ?? .blocking {
+            case .blocking: blocking
+            case .cookieBanners: !state.cookieBannersOff
+            }
+        }
         for list in state.attached where !wanted.contains(where: { $0 === list }) {
             controller.remove(list)
         }
@@ -320,32 +354,76 @@ public final class ContentBlocker {
 
     // MARK: - Per-site off
 
-    /// False when the user turned blocking off for this URL's site.
-    public func isBlockingEnabled(for url: URL?) -> Bool {
-        !SiteKey.host(url?.host(), isIn: allowedSites)
+    /// False when the user turned blocking off for this URL's site (in a private tab: the
+    /// private session's choice, else the regular one).
+    public func isBlockingEnabled(for url: URL?, isPrivate: Bool = false) -> Bool {
+        let sites = isPrivate && !privateEdits.isEmpty ? privateAllowedSites : allowedSites
+        return !SiteKey.host(url?.host(), isIn: sites)
     }
 
-    /// Turns blocking on or off for the site of `host` ("Turn off on this site" in the page menu).
+    /// Turns blocking on or off for the site of `host` ("Content Blocking" in the page menu).
     /// Takes effect at once for every managed controller; reload the page to see it. Turning it
     /// back on also removes an entry for a parent domain that covered `host`.
-    public func setBlockingEnabled(_ enabled: Bool, forHost host: String) {
+    ///
+    /// From a private tab (`isPrivate`) the choice holds for the private session only: it is
+    /// never saved, and it goes with `endPrivateSession()`.
+    public func setBlockingEnabled(_ enabled: Bool, forHost host: String, isPrivate: Bool = false) {
         guard let site = SiteKey.site(forHost: host) else { return }
         let signpost = Signposts.signposter.beginInterval(Signposts.contentBlockingSiteToggle)
         defer { Signposts.signposter.endInterval(Signposts.contentBlockingSiteToggle, signpost) }
-        let edit: (inout Set<String>) -> Void = { sites in
-            if enabled {
-                sites = sites.filter { !SiteKey.host(site, isIn: [$0]) }
-            } else {
-                sites.insert(site)
-            }
+        if isPrivate {
+            privateEdits.append((site, enabled))
+            recomputePrivateSites()
+            syncAllControllers()
+            return
         }
+        let edit: (inout Set<String>) -> Void = { Self.applyChoice(enabled, site: site, to: &$0) }
         edit(&allowedSites)
         if allowListLoaded {
             persistAllowList()
         } else {
             editsBeforeLoad.append(edit)
         }
+        recomputePrivateSites()
         syncAllControllers()
+    }
+
+    /// The private session ended: its choices go with it.
+    public func endPrivateSession() {
+        guard !privateEdits.isEmpty else { return }
+        privateEdits = []
+        privateAllowedSites = []
+        syncAllControllers()
+    }
+
+    /// Clear History and Data: every site gets blocking back, the private session's too. The
+    /// empty list is saved after any save already running, so no earlier save lands over it.
+    public func removeAllSiteChoices() {
+        allowedSites = []
+        privateEdits = []
+        privateAllowedSites = []
+        if allowListLoaded {
+            persistAllowList()
+        } else {
+            editsBeforeLoad.append { $0 = [] }
+        }
+        syncAllControllers()
+    }
+
+    /// One choice applied to a set of allow-list entries.
+    private nonisolated static func applyChoice(_ enabled: Bool, site: String, to sites: inout Set<String>) {
+        if enabled {
+            sites = sites.filter { !SiteKey.host(site, isIn: [$0]) }
+        } else {
+            sites.insert(site)
+        }
+    }
+
+    private func recomputePrivateSites() {
+        guard !privateEdits.isEmpty else { return }
+        var sites = allowedSites
+        for edit in privateEdits { Self.applyChoice(edit.enabled, site: edit.site, to: &sites) }
+        privateAllowedSites = sites
     }
 
     /// Waits until every allow-list change so far is saved. For tests and app suspension. Loads
@@ -374,6 +452,7 @@ public final class ContentBlocker {
         editsBeforeLoad = []
         allowListLoaded = true
         if hadEdits { persistAllowList() }
+        recomputePrivateSites()
         syncAllControllers()
     }
 

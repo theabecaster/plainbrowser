@@ -214,10 +214,12 @@ Seven of the eight items were fixed on 2026-11-28 (docs/decisions.md, "Page appe
 bucket B7"). One is left:
 
 - **The suggestion card's saturated glass and the pill's halo over dark pages** (design review):
-  chrome, looked at by B7 and left. The card's glass is `Palette.cardGlassTint` (Deep Lagoon's
-  navy at 0.84, which `InkContrastTests` pins at 4.5:1 for the card's words over any page); a
-  less saturated card needs another dark tint for glass, which is the palette's call for every
-  glass control, not a change inside the card. The halo is the pill's `ChromeScrim` (shell).
+  chrome, looked at by B7 and left. In a light Plain over a dark page the card reads gold: its
+  glass is `Palette.cardGlassTint` (Paper's warmth at 0.88, which `InkContrastTests` pins at
+  4.5:1 for the card's words over any page), and the glass saturates it over black. A calmer
+  card needs another tint or a paper ground under the glass, which is the palette's call for
+  every glass control, not a change inside the card. The halo is the pill's `ChromeScrim`
+  (shell). Capture: `DarkPagesUITests/testCapturePageThemes`, `pt-app-light-0-suggestion`.
   Judge both on the Duo over a dark page before changing either.
 
 ### Switcher motion follow-ups (2026-11-28) — bucket B8 (unassigned)

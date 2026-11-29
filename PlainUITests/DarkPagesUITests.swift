@@ -350,12 +350,13 @@ final class DarkPagesUITests: XCTestCase {
     /// and Settings. Runs on request (`TEST_RUNNER_PLAIN_CAPTURE=1`).
     func testCapturePageThemes() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        // A run's first launch on a slow simulator (the iPad Pro's) stays busy for minutes: every
+        // action then waits 60 s for the app to idle, and the card (8 s) is gone before the test
+        // looks. That launch is spent here, and the test runs on the next one.
+        executionTimeAllowance = 600
+        try launch().terminate()
         let app = try launch()
         chooseAppearance(app, "Light")
-        // A run's first launch on a slow simulator (the iPad Pro's) takes up to a minute to go
-        // idle, and the card leaves on its own after 8 s: the first page is one that suggests
-        // nothing (a light page in light colors), so the wait is spent before the card's page.
-        go(app, to: otherSite("/light-site"), heading: "Light Only")
         go(app, to: server.address("/dark-only-site"), heading: "Dark Only")
         XCTAssertTrue(suggestion(app).waitForExistence(timeout: suggestionWait), "the card shows for the capture")
         Thread.sleep(forTimeInterval: 0.6)

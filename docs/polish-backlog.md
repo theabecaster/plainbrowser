@@ -28,56 +28,7 @@ and in ShellUI `ChromeModel`, `ChromeScrim`, `ProgressBar`, `TabsMenuTip`, `TabS
 `BrowserViewController+SearchSheet`, `DuoLayout`, `AddressPill`, `ButtonBar`; also
 `FeatureUI/Downloads.swift`, `WebEngine/LinkMenuRules.swift`, `WebEngine/PageExport.swift`.
 
-- [B1] **Shell constants.** Move the pull-to-refresh threshold (80), the collapse distance and the
-  compact pill scale (0.75) from `ChromeModel` to `FixedChoices`, with reasons. Verify:
-  ShellUITests' ChromeModel and pull-to-refresh tests.
-- [B1] **Snap and glass values.** The snap's clear velocity (0.2 pt/ms), speed cap (8 progress/s)
-  and the glass merge spacing (4 pt) in `ChromeModel`: move the product decisions to
-  `FixedChoices`. Verify: ShellUITests' settle and snap tests.
-- [B1] **Tuning values outside FixedChoices.** The glow's size and opacity (`ChromeScrim`), the
-  progress creep (`ProgressBar`) and the link preview's sizing (`LinkMenuRules`): move the
-  product decisions to `FixedChoices`. Verify: ShellUITests, LinkMenuRulesTests.
-- [B1] **Tip, bump and edge-swipe values.** The tabs tip's trigger (2 opens) and display count
-  (`TabsMenuTip`), the bump's travel (`TabSwipe`, 24) and the edge swipe's commit (`OpenerEdgeSwipe`,
-  a third of the width or 600 pt/s) go to `FixedChoices`. Verify: BrowserCoreTests, GestureTests.
-- [B1] **Find poll and favorites fade.** The find bar's close check (0.25 s,
-  `BrowserViewController+Tab`) and the favorites strip's edge fade (28 pt, `SearchSheet`) go to
-  `FixedChoices`. (The held page's 12 pt overshoot waits: gallery lane.) Verify: PageFeatureTests
-  Find, SearchSheetTests.
-- [B1] **Pill margin in book pose.** Shifted off the crease, the pill keeps the 12 pt margin of a
-  phone-width lane. Give the crease side a wider margin (`DuoLayout`, value in `FixedChoices`).
-  Verify: a new DuoLayoutTests book-pose case.
-- [B1] **Share in Downloads has no signpost.** `ShareLink` gives no hook: use a button that emits
-  the share signpost and presents the share sheet. Verify: the event in a trace; Downloads UI test.
-- [B1] **Signposts: a reused empty tab and the tabs tip.** New Tab reusing an empty tab emits no
-  `tab.open` (`BrowserViewController+Tabs`); the tip's display and retirement emit none. Add the
-  events. Verify: NewTabTests reuse path, events in a trace.
-- [B1] **Save as PDF on very long pages.** The long-page cue shows only after the page count is
-  known, so the layout wait (about 0.4 s for 121 pages) shows nothing. Show the cue after a
-  ~150 ms delay (`PageExport`, delay in `FixedChoices`). Verify: PageExportTests on a 121-page
-  fixture.
-- [B1] **Download Linked File wraps** in the link menu beside a preview. Shorten to "Download
-  File" (`LinkMenuRules`). Verify: LinkMenuRulesTests, CompletenessTests, link preview capture.
-- [B1] **Spin the mark with the keyboard up.** The clear search sheet takes the touches over the
-  mark, so a tap there closes search. Pass hits inside the mark's frame through to it; other taps
-  still close. Verify: NewTabTests UI test (drag on the mark spins it, search stays open).
-- [B1] **Back to the opener by the edge swipe** still slides the page over paper, then switches.
-  Put the opener's live view under the page when the swipe begins, as the Back button does
-  (`OpenerEdgeSwipe`, `BrowserViewController+Tab`). Verify: GestureCaptureTests mid-swipe frame,
-  GestureTests. (Motion work: Fable.)
-- [B1] **A long host on a bar swipe beside Reload** can land a few points to the side when the swipe
-  commits. Lay the incoming label out with the resting label's frame (`AddressPill`). Verify: a new
-  PillReloadTests case.
-- [B1] **The bar buttons' long-press menus lift a blurred backing** ("+" and Tabs). Give the menu
-  a targeted preview of the button's own glass shape so `ChromeScrim` is not lifted (`ButtonBar`).
-  Verify: a capture of the "+" long press over body text; the look on the Duo.
-- [B1] **Content Blocking in private tabs: the menu's call** (from B5, merge-blocking if B5 lands
-  first). The rules now show the toggle in private tabs and `ContentBlocker` keeps private choices
-  in memory, but `siteMenuItems` in `BrowserViewController+Tab` still reads and writes the regular
-  choice. Pass `isPrivate: tab.isPrivate` to `session.isBlockingEnabled(for:)` and
-  `blocker.setBlockingEnabled(_:forHost:)` (patch in the B5 hand-back). Verify: ContentBlockerTests'
-  `privateChoicesAreNotSaved`; the page menu in a private tab.
-
+No open items (done 2026-11-28; what only the Duo can judge is under "Device pass").
 
 ### B2: Engine
 
@@ -324,7 +275,8 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
 - **Gestures:** the edge swipe back and forward; the bar swipe at 120 Hz with a live neighbour, on
   a page still loading; the swipe-up gallery with the vertical bar; the swipe-up and close numbers
   (40% card size, 30% or 600 pt/s commit, cascade curve); the "+" tap and untouched return, both
-  screens; the edge swipe against WebKit's swipe forward.
+  screens; the edge swipe against WebKit's swipe forward; the edge swipe back to an opener (its
+  live page under the leaving one, the parallax and shadow, a third or 600 pt/s to commit).
 - **120 Hz and hitches:** the chrome snap (Animation Hitches trace); the splash and its
   `intro.splash` interval; the gallery and transitions; scrolling 50 tabs in the rail
   (`favicon.decode` off the main thread); the URL-focus and sheet springs.
@@ -343,7 +295,7 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
   per pane or one bottom pill (decide); the Duo's stored Tab Layout: set Settings > Tab Layout >
   Above once.
 - **Book pose:** pills and toasts off the fold with the state rules; the bar on the focused pane's
-  side.
+  side; the 24 pt the pill keeps from the crease (`chromeCreaseClearance`), enough or too much.
 - **Look:** the hard edge and pill/bar glass merge mid-collapse; text in the 6 pt gap under the
   glass; the system's soft top edge on phones (not a band); the status items over a red header
   during motion (no flash); the collapse and reveal over a fixed header; the expanded sidebar's
@@ -356,12 +308,15 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
   one) share only their box (`DesignSystem/MarkGeometry`): they differ in ring (inner radius
   212 vs 210), crease, web, gradients and motion, so one view for both would change a look the
   owner asked to keep. Decide whether the start screen's mark should take the intro's drawing.
+  night; a blank frame when a tab moves between panes; the long press on "+" and Tabs lifting only
+  the button's round slot on Paper (or Night), light and dark, over a colored page.
 - **Screen Time:** a website limit (Settings > Screen Time > App Limits, a site) covers the page
   with the system's view once reached (WebKit's own controller, docs/decisions.md "Screen Time
   website limits"); the tab's card has no thumbnail then; Plain shows once in Screen Time's
   website usage, not twice; whether a private tab's visits show there.
-- **Page features:** long-press menus and the live preview on real links and images, and on
-  images inside iframes (Save Image, Copy Image); the find bar
+- **Page features:** Save as PDF on a very long page ("Saving as PDF…" shows through the first
+  page's wait, about 0.3 s on the simulator for 121 pages); long-press menus and the live preview
+  on real links and images, and on images inside iframes (Save Image, Copy Image); the find bar
   above the keyboard with the bottom pill; PiP and fullscreen with a real video; `<input
   type=file>` and `capture` pickers; location and camera prompts; Translate's download sheet,
   `.lowLatency` quality and timings; HTTPS-first on a `.local` or intranet name; WebKit removing a

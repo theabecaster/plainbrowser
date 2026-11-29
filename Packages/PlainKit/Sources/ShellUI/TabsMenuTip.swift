@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
 import Foundation
+import PerfSignposts
 import TipKit
 import UIKit
 
@@ -15,15 +16,21 @@ struct TabsMenuTip: Tip {
     var message: Text? { Text("New private tab, closed tabs and archived tabs are a long press on Tabs away.") }
     var image: Image? { Image(systemName: "hand.tap") }
 
+    /// `FixedChoices.tabsTipOpens` taps on Tabs. TipKit's event rule takes only a literal count,
+    /// so the value is repeated here; keep the two the same.
     var rules: [Rule] {
         [#Rule(Self.galleryOpenedByTap) { $0.donations.count >= 2 }]
     }
 
-    var options: [any TipOption] { [MaxDisplayCount(1)] }
+    var options: [any TipOption] { [MaxDisplayCount(FixedChoices.tabsTipDisplays)] }
 
-    /// The menu opened: the tip has done its job, or was never needed.
+    /// The menu opened: the tip has done its job, or was never needed. Retires it once: later
+    /// opens find it invalidated already and say nothing.
     static func menuOpened() {
-        TabsMenuTip().invalidate(reason: .actionPerformed)
+        let tip = TabsMenuTip()
+        guard tip.status != .invalidated(.actionPerformed) else { return }
+        if isEnabled { Signposts.signposter.emitEvent(Signposts.tipRetire, "tabsMenu used") }
+        tip.invalidate(reason: .actionPerformed)
     }
 
     /// Tips stay off under UI tests and perf runs (any `-Plain…` launch argument), where a popover
@@ -46,6 +53,8 @@ final class TabsTipPresenter {
     private var task: Task<Void, Never>?
     private var wantsToShow = false
     private weak var popover: UIViewController?
+    /// The tip showed this launch: its retirement is worth a signpost.
+    private var didShow = false
 
     /// Starts listening, once, after launch.
     func start(in browser: BrowserViewController) {
@@ -58,6 +67,12 @@ final class TabsTipPresenter {
                 if shouldDisplay {
                     showIfPossible(in: browser)
                 } else {
+                    // Shown, then no longer offered: closed by hand or its one display used up.
+                    // The long press retiring it says so itself (`menuOpened`).
+                    if didShow, TabsMenuTip().status != .invalidated(.actionPerformed) {
+                        didShow = false
+                        Signposts.signposter.emitEvent(Signposts.tipRetire, "tabsMenu dismissed")
+                    }
                     popover?.dismiss(animated: true)
                 }
             }
@@ -79,6 +94,8 @@ final class TabsTipPresenter {
             : browser.buttonBar.button(.tabs)
         let controller = TipUIPopoverViewController(TabsMenuTip(), sourceItem: source)
         popover = controller
+        didShow = true
+        Signposts.signposter.emitEvent(Signposts.tipShow, "tabsMenu")
         browser.present(controller, animated: true)
     }
 }

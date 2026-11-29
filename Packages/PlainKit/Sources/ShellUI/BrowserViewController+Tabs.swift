@@ -198,7 +198,11 @@ extension BrowserViewController {
         let fromGallery = isShowingGallery
         if fromGallery { dismissGalleryFading() }
         if let current = currentTab, current.isPrivate == isPrivate, session.tabs.isEmpty(current.id) {
+            // The empty tab on screen is the new tab: its open is the field opening on it.
+            let signposter = Signposts.signposter
+            let interval = signposter.beginInterval(Signposts.tabOpen, id: signposter.makeSignpostID(), "reused")
             beginAddressEditing()
+            signposter.endInterval(Signposts.tabOpen, interval)
             return
         }
         // From a page of the same kind: closing the field untouched goes back to it
@@ -266,6 +270,13 @@ extension BrowserViewController {
     func completeTabSwipe(to tab: Tab, cover: UIView?) {
         show(tab)
         guard let cover else { return }
+        holdCover(cover, over: tab)
+    }
+
+    /// Keeps `cover`, a picture of `tab`, over the page while the tab on screen restores, then
+    /// fades it.
+    func holdCover(_ cover: UIView, over tab: Tab) {
+        cover.transform = .identity
         cover.frame = webContainer.bounds
         webContainer.addSubview(cover)
         Task { [weak self, weak tab, weak cover] in
@@ -281,6 +292,19 @@ extension BrowserViewController {
     }
 
     // MARK: Neighbour previews
+
+    /// A picture of a tab without a web view: the 2x snapshot or thumbnail kept for neighbours,
+    /// pinned to the top; the paper where there is none.
+    func tabPicture(for id: TabID, size: CGSize) -> UIView {
+        let view = UIView(frame: CGRect(origin: .zero, size: size))
+        Paper.apply(to: view)
+        if let image = tabsUI.previews[id] ?? session.pool.thumbnails.cachedThumbnail(for: id), image.size.width > 0 {
+            let imageView = UIImageView(image: image)
+            imageView.frame = CGRect(x: 0, y: 0, width: size.width, height: size.width * image.size.height / image.size.width)
+            view.addSubview(imageView)
+        }
+        return view
+    }
 
     /// Before `incoming` replaces `outgoing` on screen: a neighbour of the new tab keeps a 2x
     /// full-screen picture of itself, taken now while its page is still in the window.

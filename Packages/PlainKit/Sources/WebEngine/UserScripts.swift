@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import WebKit
 
 /// Scripts the engine adds to every web view, in their own content world so pages can't see or
@@ -35,8 +36,8 @@ enum UserScripts {
 
     /// The launch argument that lets presses a page dispatched itself count, for the UI tests
     /// that show a page can't hide its image items only because presses must be real. Never set
-    /// outside a test.
-    // TODO(B1): move to `FixedChoices` or `TestIsolation` if test arguments get a shared home.
+    /// outside a test. A test switch, not a value Plain decides, so it stays beside its one use
+    /// rather than in `FixedChoices`.
     static let syntheticPressesArgument = "-PlainSyntheticPresses"
 
     /// Whether presses a page made itself count (`syntheticPressesArgument`). Off in every real launch.
@@ -88,11 +89,8 @@ enum UserScripts {
     /// The name of the message handler `subframePressSource` posts to.
     static let subframePressHandlerName = "plainPress"
 
-    /// The longest image address (UTF-16 units) an iframe sends with a press: any web address,
-    /// and a small inline picture. A larger `data:` picture would copy its bytes to the app on
-    /// every finger down in the frame, so its menu has no image items.
-    // TODO(B1): move to `FixedChoices` with this reason.
-    static let subframeImageSourceLimit = 65_536
+    /// The longest image address an iframe sends with a press (`FixedChoices.subframeImageSourceLimit`).
+    static let subframeImageSourceLimit = FixedChoices.subframeImageSourceLimit
 
     /// A press inside an iframe never reaches the main document, so the main document's last press
     /// could be an older one. Each iframe reports its presses (one small message per finger down in

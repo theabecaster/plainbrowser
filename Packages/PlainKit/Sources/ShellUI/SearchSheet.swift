@@ -1129,7 +1129,7 @@ final class FavoritesStrip: UIView, UIContextMenuInteractionDelegate, UIScrollVi
     private let stack = UIStackView()
     /// Fades the edge where more favorites wait, so a cut tile reads as "scrolls".
     private let edgeFade = CAGradientLayer()
-    private static let fadeWidth: CGFloat = 28
+    private static let fadeWidth = CGFloat(FixedChoices.favoritesEdgeFade)
 
     override init(frame: CGRect) {
         super.init(frame: frame)

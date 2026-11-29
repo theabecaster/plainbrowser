@@ -24,7 +24,7 @@ struct CompletenessTests {
         #expect(menu.hasPreview)
         #expect(menu.element.imageURL == nil)
         let titles = menu.menu { _ in }.children.compactMap { $0 as? UIMenu }.map { $0.children.map(\.title) }
-        #expect(titles == [["Open in New Tab", "Open in Private Tab", "Open in Background"], ["Copy Link", "Share"], ["Download Linked File"]])
+        #expect(titles == [["Open in New Tab", "Open in Private Tab", "Open in Background"], ["Copy Link", "Share"], ["Download File"]])
 
         // The shell says a second pane is on screen.
         harness.host.hasOtherPane = true

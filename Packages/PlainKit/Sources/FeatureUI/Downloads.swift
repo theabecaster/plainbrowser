@@ -53,6 +53,7 @@ nonisolated enum DownloadStatusText {
 import PerfSignposts
 import QuickLook
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 /// The Downloads sheet: newest first, with progress and Cancel while running; tap a finished file
@@ -123,6 +124,9 @@ struct DownloadRow<Item: DownloadListItem>: View {
     let item: Item
     let open: (URL) -> Void
     let showInFiles: (URL) -> Void
+    /// The row's place on screen, where the share sheet presents from (its popover's anchor on
+    /// a wide screen).
+    @State private var anchor = ShareAnchor()
 
     var body: some View {
         let file = item.fileURL
@@ -148,11 +152,13 @@ struct DownloadRow<Item: DownloadListItem>: View {
                     .frame(minWidth: 44, minHeight: 44)
             }
         }
+        .background(ShareAnchorView(anchor: anchor))
         .contextMenu {
             if let file {
                 Button("Open", systemImage: "eye") { open(file) }
                 Button("Show in Files", systemImage: "folder") { showInFiles(file) }
-                ShareLink(item: file)
+                // A button, not `ShareLink`: ShareLink gives no hook for the share signpost.
+                Button("Share", systemImage: "square.and.arrow.up") { anchor.share(file) }
             }
             if item.isInProgress {
                 Button("Cancel Download", systemImage: "xmark", role: .destructive) { item.cancel() }
@@ -220,6 +226,41 @@ struct DownloadRow<Item: DownloadListItem>: View {
         if type.conforms(to: .audio) { return "music.note" }
         if type.conforms(to: .archive) { return "doc.zipper" }
         return "doc"
+    }
+}
+
+/// Where a row's share sheet presents from: the row's own UIKit view, so the sheet comes from the
+/// window the row is in (the Duo's inner screen can have two) and, on a wide screen, points at it.
+@MainActor
+final class ShareAnchor {
+    weak var view: UIView?
+
+    /// Emits the share signpost and presents the share sheet for `file` over whatever is on top.
+    func share(_ file: URL) {
+        guard let view, var top = view.window?.rootViewController else { return }
+        while let presented = top.presentedViewController, !presented.isBeingDismissed { top = presented }
+        Signposts.signposter.emitEvent(Signposts.share, "download")
+        let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = view
+        sheet.popoverPresentationController?.sourceRect = view.bounds
+        top.present(sheet, animated: true)
+    }
+}
+
+/// An empty view behind the row that hands `ShareAnchor` the row's place in UIKit.
+private struct ShareAnchorView: UIViewRepresentable {
+    let anchor: ShareAnchor
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        anchor.view = view
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        anchor.view = view
     }
 }
 

@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import DesignSystem
 import PerfSignposts
 import UIKit
@@ -8,9 +9,20 @@ import WebEngine
 /// opener, as the Back button does there, so button and gesture agree (docs/state-rules.md §8,
 /// notes). WebKit's own swipe back runs whenever the page has history; this one only when it has
 /// none and the tab has an opener, so the two never compete.
+///
+/// As the swipe begins the opener goes under the page, live (`beginOpenerUnderlay`), so the
+/// finger uncovers the page it returns to, with the pop's parallax and shadow, and a commit hands
+/// the opener the pane with nothing more to move. A summary's source has no tab under it: its
+/// page slides over paper and the summary comes back after.
 final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
     weak var browser: BrowserViewController?
     private let pan = UIScreenEdgePanGestureRecognizer()
+    /// The swipe in progress: the tab it would close and what is under its page.
+    private var closing: Tab?
+    private var underlay: OpenerUnderlay?
+    /// The page container the swipe moves, kept from its start: the focus may move to another
+    /// pane while it settles, and this one must still come back to rest.
+    private weak var movedPage: UIView?
 
     func install(on view: UIView, browser: BrowserViewController) {
         self.browser = browser
@@ -22,7 +34,7 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard let browser, let tab = browser.currentTab, !browser.isEditingAddress, !browser.isShowingGallery,
-              browser.presentedViewController == nil else { return false }
+              browser.presentedViewController == nil, closing == nil else { return false }
         // A source opened from a summary goes back to the summary, as its Back button does.
         let returns = browser.returnsToOpener(tab) || browser.summaryUI.returnTab === tab
         return returns && !tab.canGoBack && !browser.isShowingReader
@@ -30,31 +42,62 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
 
     @objc private func panned(_ pan: UIScreenEdgePanGestureRecognizer) {
         guard let browser, let view = pan.view else { return }
-        let page = browser.webContainer
+        if pan.state == .began { movedPage = browser.webContainer }
+        guard let page = movedPage else { return }
         let width = max(page.bounds.width, 1)
         let travel = max(0, pan.translation(in: view).x)
         switch pan.state {
+        case .began:
+            closing = browser.currentTab
+            underlay = closing.flatMap { browser.beginOpenerUnderlay(for: $0) }
         case .changed:
             page.transform = CGAffineTransform(translationX: travel, y: 0)
+            if let underlay { browser.moveOpenerUnderlay(underlay, pageOffset: travel) }
         case .ended, .cancelled, .failed:
             let velocity = pan.velocity(in: view).x
-            let commits = pan.state == .ended && (travel > width / 3 || velocity > 600)
-            guard commits, let tab = browser.currentTab else {
-                Motion.animate(Motion.tabSwitch) { page.transform = .identity }
+            let commits = pan.state == .ended
+                && (travel > width * CGFloat(FixedChoices.openerSwipeCommit) || velocity > CGFloat(FixedChoices.openerSwipeFlickSpeed))
+            let underlay = self.underlay
+            let tab = closing
+            guard commits, let tab, tab === browser.currentTab else {
+                Motion.animate(Motion.tabSwitch, changes: {
+                    page.transform = .identity
+                    if let underlay { browser.moveOpenerUnderlay(underlay, pageOffset: 0) }
+                }, completion: { [weak self, weak browser] in
+                    guard let self else { return }
+                    if let underlay { browser?.cancelOpenerUnderlay(underlay) }
+                    self.end()
+                })
                 return
             }
-            Signposts.signposter.emitEvent(Signposts.navBack, "closes child tab")
-            Motion.animate(Motion.tabSwitch, changes: {
-                page.transform = CGAffineTransform(translationX: width, y: 0)
-            }, completion: { [weak browser, weak tab] in
-                page.transform = .identity
-                guard let browser, let tab, tab === browser.currentTab else { return }
+            if underlay == nil { Signposts.signposter.emitEvent(Signposts.navBack, "closes child tab") }
+            // The leaving page clears the edge with its shadow, as Back's pop does.
+            Motion.animate(underlay == nil ? Motion.tabSwitch : Motion.backToOpener, changes: {
+                page.transform = CGAffineTransform(translationX: width + 24, y: 0)
+                if let underlay { browser.moveOpenerUnderlay(underlay, pageOffset: width + 24) }
+            }, completion: { [weak self, weak browser, weak tab] in
+                defer { self?.end() }
+                guard let browser else { return }
+                // Still the same tab, in the same pane, with nothing to go back to in its own
+                // history: otherwise (a page that navigated meanwhile) the page just comes back.
+                guard let tab, tab === browser.currentTab, browser.webContainer === page, !tab.canGoBack,
+                      !browser.isShowingReader else {
+                    page.transform = .identity
+                    if let underlay { browser.cancelOpenerUnderlay(underlay) }
+                    return
+                }
                 // Back's own path: it closes the tab, then shows the opener or the summary.
-                browser.performBack()
+                browser.finishOpenerSwipe(closing: tab, underlay: underlay)
             })
         default:
             break
         }
+    }
+
+    private func end() {
+        closing = nil
+        underlay = nil
+        movedPage = nil
     }
 }
 #endif

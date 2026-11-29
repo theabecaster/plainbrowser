@@ -47,6 +47,55 @@ final class EngineUIState {
     #endif
 }
 
+/// Whether a tab's page is covered by a parent's Screen Time limit (WebKit's blocking view). The
+/// web view pool answers in the app; tests stub it.
+@MainActor
+protocol ScreenTimeStatus {
+    func isBlockedByScreenTime(_ id: TabID) -> Bool
+}
+
+/// Features that read a page's content and show it outside its web view: Reader and Summarize
+/// Page. A page Screen Time covers stays covered: they read nothing from it.
+enum PageContentGate {
+    @MainActor
+    static func mayRead(_ id: TabID, status: some ScreenTimeStatus) -> Bool {
+        !status.isBlockedByScreenTime(id)
+    }
+}
+
+/// The pool's answer, by tab id.
+struct PoolScreenTimeStatus: ScreenTimeStatus {
+    let tabs: EngineTabs
+    let pool: WebViewPool
+
+    func isBlockedByScreenTime(_ id: TabID) -> Bool {
+        tabs.existingTab(id).map(pool.isBlockedByScreenTime) ?? false
+    }
+}
+
+/// What the edge swipe back to the opener shows under the leaving page (`beginOpenerUnderlay`).
+final class OpenerUnderlay {
+    let view: UIView
+    /// Between the opener and the page, moving with the page: its edge's shadow on the opener
+    /// (the page's own container clips, so it can't cast one).
+    let shade: UIView
+    let opener: Tab
+    /// The opener's web view sits in `view` (else its picture does).
+    let isLive: Bool
+
+    init(view: UIView, shade: UIView, opener: Tab, isLive: Bool) {
+        self.view = view
+        self.shade = shade
+        self.opener = opener
+        self.isLive = isLive
+    }
+
+    func remove() {
+        shade.removeFromSuperview()
+        view.removeFromSuperview()
+    }
+}
+
 // MARK: - The tab on screen
 
 extension BrowserViewController {
@@ -131,6 +180,108 @@ extension BrowserViewController {
         }, completion: {
             cover.removeFromSuperview()
         })
+    }
+
+    // MARK: The edge swipe back to the opener
+
+    /// The opener `tab` goes back to, when the close will show it in this pane: the tab the store
+    /// picks after the close (`TabStore`, `closingChildSelectsOpener`), of the same kind and
+    /// profile and not on screen in the other pane. nil otherwise (a summary's source, an opener
+    /// closed meanwhile): the edge swipe then slides the page over paper, as before.
+    func openerShownAfterClose(of tab: Tab) -> Tab? {
+        guard summaryUI.returnTab !== tab else { return nil }
+        guard let id = tab.openerID ?? session.tabs.store.tabs[tab.id]?.openerID,
+              let opener = session.tabs.existingTab(id), opener !== tab, opener.isPrivate == tab.isPrivate,
+              tab.isPrivate || opener.profileID == tab.profileID, !isShownInOtherPane(opener.id) else { return nil }
+        return opener
+    }
+
+    /// Puts the opener under the page as the edge swipe begins, as Back's pop shows it: its live
+    /// web view (no reload), or its picture when it has none, parked a little behind the page
+    /// (`Motion.backToOpenerParallax`). The leaving page casts the pop's shadow on it (`shade`).
+    func beginOpenerUnderlay(for tab: Tab) -> OpenerUnderlay? {
+        guard let opener = openerShownAfterClose(of: tab), view.window != nil else { return nil }
+        let page = webContainer
+        let under = UIView()
+        under.clipsToBounds = true
+        under.isUserInteractionEnabled = false
+        Paper.apply(to: under)
+        // From bounds and center: the page may already be moved by a transform.
+        under.bounds = page.bounds
+        under.center = page.center
+        pageClip.insertSubview(under, belowSubview: page)
+        let isLive = opener.tier != .discarded
+        if isLive {
+            session.pool.attach(opener, to: under)
+        } else {
+            under.addSubview(tabPicture(for: opener.id, size: under.bounds.size))
+        }
+        // The pop's shadow (`closeReturningToOpener`): a clear view the page's size, its path
+        // only, under the page.
+        let shade = UIView()
+        shade.isUserInteractionEnabled = false
+        shade.bounds = page.bounds
+        shade.center = page.center
+        shade.layer.shadowColor = Palette.floatingShadow.resolvedColor(with: traitCollection).cgColor
+        shade.layer.shadowOpacity = 0.18
+        shade.layer.shadowRadius = 12
+        shade.layer.shadowOffset = .zero
+        shade.layer.shadowPath = UIBezierPath(rect: shade.bounds).cgPath
+        pageClip.insertSubview(shade, belowSubview: page)
+        let underlay = OpenerUnderlay(view: under, shade: shade, opener: opener, isLive: isLive)
+        moveOpenerUnderlay(underlay, pageOffset: 0)
+        return underlay
+    }
+
+    /// The underlay with the page moved `pageOffset` toward the trailing edge: the opener comes
+    /// out from behind it, from the pop's parallax to its place as the page leaves.
+    func moveOpenerUnderlay(_ underlay: OpenerUnderlay, pageOffset: CGFloat) {
+        let width = max(underlay.view.bounds.width, 1)
+        let p = min(max(pageOffset / width, 0), 1)
+        underlay.view.transform = CGAffineTransform(translationX: -width * Motion.backToOpenerParallax * (1 - p), y: 0)
+        underlay.shade.transform = CGAffineTransform(translationX: pageOffset, y: 0)
+    }
+
+    /// The swipe committed and the page is off screen: closes `tab` the way Back does, and the
+    /// opener, on screen under it already, takes the page container with no motion of its own.
+    func finishOpenerSwipe(closing tab: Tab, underlay: OpenerUnderlay?) {
+        guard let underlay else {
+            // Nothing was under the page (a summary's source, an opener in the other pane): the
+            // page has already left, so the close takes no motion of its own.
+            let toSummary = summaryUI.returnTab === tab
+            dropLaunchCover(animated: false)
+            closeTab(tab)
+            webContainer.transform = .identity
+            if toSummary { reopenSummary() }
+            return
+        }
+        Signposts.signposter.emitEvent(Signposts.navBack, "closes child tab")
+        dropLaunchCover(animated: false)
+        let page = webContainer
+        let clip = pageClip
+        closeTab(tab)
+        let landed = currentTab === underlay.opener && webContainer === page && pageClip === clip
+        // Elsewhere on screen now (a split's other pane came back): it stays attached there.
+        if underlay.isLive, !landed, underlay.opener !== currentTab, !isShownInOtherPane(underlay.opener.id) {
+            session.pool.detach(underlay.opener)
+        }
+        // The swap's own layout (the pill's text, the buttons) lands at once, as Back's pop does.
+        UIView.performWithoutAnimation { view.layoutIfNeeded() }
+        page.transform = .identity
+        if landed, !underlay.isLive, let picture = underlay.view.subviews.first {
+            // The opener reloads under its picture, which fades once the page is back.
+            holdCover(picture, over: underlay.opener)
+        }
+        underlay.remove()
+    }
+
+    /// The swipe went back: the opener leaves the underlay (it was off screen before) and the
+    /// page loses the pop's shadow.
+    func cancelOpenerUnderlay(_ underlay: OpenerUnderlay) {
+        if underlay.isLive, underlay.opener !== currentTab, !isShownInOtherPane(underlay.opener.id) {
+            session.pool.detach(underlay.opener)
+        }
+        underlay.remove()
     }
 
     /// Whether `tab`'s visits go into history: never for a private tab.
@@ -521,18 +672,21 @@ extension BrowserViewController {
         updateButtons()
         engineUI.findWatch = Task { [weak self] in
             // The find bar can take a moment to show (it rides in with the keyboard): the chrome
-            // stays hidden until it has shown and closed again, or never showed within 2 s.
+            // stays hidden until it has shown and closed again, or never showed within
+            // `FixedChoices.findBarShowWait`.
+            let poll = FixedChoices.findBarCloseCheck
+            let patience = Int((FixedChoices.findBarShowWait / poll).rounded(.up))
             var hasShown = false
             var checks = 0
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(250))
+                try? await Task.sleep(for: poll)
                 guard let self, !Task.isCancelled else { return }
                 checks += 1
                 let isOpen = self.isFindOpen
                 hasShown = hasShown || isOpen
                 // Bar gestures follow the rules, which read the find bar when they are applied.
                 if isOpen != self.rules.state.isFindOpen { self.updateButtons() }
-                guard !isOpen, hasShown || checks >= 8 else { continue }
+                guard !isOpen, hasShown || checks >= patience else { continue }
                 self.engineUI.findWatch = nil
                 self.setChromeHiddenForFind(false)
                 return
@@ -645,13 +799,21 @@ extension BrowserViewController {
     /// Extracts the page's article, then shows it in the reader view over the page.
     func openReader() {
         guard let tab = currentTab, let page = session.pool.webView(for: tab) else { return }
+        // A page Screen Time covers has no article to show.
+        guard pageContentIsReadable(tab) else { return Haptic.nothingThere.play() }
         engineUI.readerTask?.cancel()
         engineUI.readerTask = Task { [weak self, session] in
             let article = try? await session.reader.article(in: page)
             guard let self, !Task.isCancelled, self.currentTab === tab else { return }
-            guard let article else { return Haptic.nothingThere.play() }
+            // The limit may have come while the article was read.
+            guard let article, self.pageContentIsReadable(tab) else { return Haptic.nothingThere.play() }
             await self.presentReader(article, over: tab)
         }
+    }
+
+    /// Whether Reader and Summarize Page may read `tab`'s page: not while Screen Time covers it.
+    func pageContentIsReadable(_ tab: Tab) -> Bool {
+        PageContentGate.mayRead(tab.id, status: PoolScreenTimeStatus(tabs: session.tabs, pool: session.pool))
     }
 
     /// A saved page failed to load for want of the network (`ControlRules.opensSavedCopy`): its

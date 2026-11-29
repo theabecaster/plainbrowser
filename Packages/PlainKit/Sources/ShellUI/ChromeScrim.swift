@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import DesignSystem
 import UIKit
 
@@ -22,19 +23,16 @@ final class ChromeScrim: UIView {
         didSet { if isPrivate != oldValue { resolveColor() } }
     }
 
-    /// The softening at the glass edge (the shadow's blur radius). Two design review rounds:
-    /// any wider glow read as a cream halo joining the capsules over a colored page.
-    static let feather: CGFloat = 2
+    /// The softening at the glass edge (the shadow's blur radius), `FixedChoices.chromeGlowFeather`.
+    static let feather = CGFloat(FixedChoices.chromeGlowFeather)
     /// Drawn this far inside the glass edge, so the softening stays under the glass's own rim.
-    static let inset: CGFloat = 1
-    /// Under the glass the page shows only faintly; at the edge the glow fades out. Denser in
-    /// dark mode: light text under the dark ground showed through more than dark text on paper.
-    /// At 82% body text still ghosted under the host, worst in the collapsed pill's smaller
-    /// text (clarity audit 13): 92% leaves the glass its light and the page a hint, no words.
-    /// The inner screen's top band turns this ground off (`setScrimShown`), so the lighter glass
-    /// shows its refraction there; on phones and the outer screen legibility wins.
-    static let opacity: CGFloat = 0.92
-    static let darkOpacity: CGFloat = 0.95
+    static let inset = CGFloat(FixedChoices.chromeGlowInset)
+    /// Under the glass the page shows only faintly; at the edge the glow fades out
+    /// (`FixedChoices.chromeGlowOpacity`). The inner screen's top band turns this ground off
+    /// (`setScrimShown`), so the lighter glass shows its refraction there; on phones and the outer
+    /// screen legibility wins.
+    static let opacity = CGFloat(FixedChoices.chromeGlowOpacity.light)
+    static let darkOpacity = CGFloat(FixedChoices.chromeGlowOpacity.dark)
 
     override init(frame: CGRect) {
         super.init(frame: frame)

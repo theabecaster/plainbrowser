@@ -139,7 +139,8 @@ public enum Signposts {
     /// Event: Back or Forward from a button (the swipe gestures show up as navigations).
     public static let navBack: StaticString = "nav.back"
     public static let navForward: StaticString = "nav.forward"
-    /// Event: the share sheet opened.
+    /// Event: the share sheet opened (message: what from, where it says: "download" from the
+    /// Downloads list).
     public static let share: StaticString = "share.open"
     /// Events: page menu actions.
     public static let reload: StaticString = "page.reload"
@@ -290,7 +291,9 @@ public enum Signposts {
     // MARK: Tabs (TabStore). The shell emits these around its `TabStore` calls.
 
     /// Interval: a new tab, from the open request (new-tab button, link, popup) to its pane
-    /// showing it (or, in the background, to it being in the list).
+    /// showing it (or, in the background, to it being in the list). Message: "shown",
+    /// "background", "popup", or "reused" when New Tab found an empty tab of its kind on screen
+    /// and opened the field on it.
     public static let tabOpen: StaticString = "tab.open"
     /// Interval from New Tab (a menu, the gallery, a swipe past the last tab) to the keyboard at
     /// rest under the new tab's focused search field (`keyboardDidShow`; `OpenIntervals`). The perf
@@ -355,6 +358,11 @@ public enum Signposts {
     public static let profileDataOpen: StaticString = "profile.dataOpen"
     /// Event: a short toast over the chrome (Reopen Tab after a close, a finished download).
     public static let toast: StaticString = "toast.show"
+    /// Event: a one-time tip showed (message: which, "tabsMenu" for the tabs button's long press).
+    public static let tipShow: StaticString = "tip.show"
+    /// Event: a tip retired for good (message: which, then why: "used" when its gesture ran,
+    /// "dismissed" when it closed or TipKit stopped offering it).
+    public static let tipRetire: StaticString = "tip.retire"
     /// Event: a line saying a feature is off for Plain (a site's camera, microphone or location
     /// request, Save Image, cellular data). The message says which.
     public static let systemAccessNotice: StaticString = "systemAccess.notice"

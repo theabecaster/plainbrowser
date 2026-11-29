@@ -288,7 +288,7 @@ struct DuoLayout: Equatable {
         // Book pose: the pill and toasts keep off the fold. A flat fold has no width and is
         // only used for its position (the split above).
         if input.isDivisionActive, let fold = vertical {
-            lane = Self.lane(lane, avoiding: fold.minX...fold.maxX)
+            lane = Self.lane(lane, clearing: fold)
         }
         var strip = lane
         let corner = chromeOnTop ? input.statusCorner : nil
@@ -316,6 +316,21 @@ struct DuoLayout: Equatable {
     /// which needs no layout of its own: the page keeps spanning the screen.
     static func verticalFold(_ division: CGRect) -> CGRect? {
         division.height > division.width ? division : nil
+    }
+
+    /// `lane` off an active fold, with `FixedChoices.chromeCreaseClearance` more room on the side
+    /// that faces it (the lane's own margin applies at both ends on top), so the pill and toasts
+    /// keep clearly to their half. A lane that doesn't reach the fold is left as it is.
+    static func lane(_ lane: ClosedRange<CGFloat>, clearing fold: CGRect) -> ClosedRange<CGFloat> {
+        let off = Self.lane(lane, avoiding: fold.minX...fold.maxX)
+        let clearance = CGFloat(FixedChoices.chromeCreaseClearance)
+        var lower = off.lowerBound
+        var upper = off.upperBound
+        // The end that meets the fold, whether the fold cut the lane there or a pane already ended
+        // at it (a split in book pose, one pane each side).
+        if abs(upper - fold.minX) <= 0.5 { upper = max(lower, upper - clearance) }
+        if abs(lower - fold.maxX) <= 0.5 { lower = min(upper, lower + clearance) }
+        return lower...upper
     }
 
     /// `lane` without `obstacle`: the larger side left, or `lane` when they don't meet.

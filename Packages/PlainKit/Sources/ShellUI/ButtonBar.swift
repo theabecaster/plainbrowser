@@ -100,7 +100,7 @@ final class ButtonBar: UIView {
             var configuration = UIButton.Configuration.plain()
             configuration.image = UIImage(systemName: kind.symbol)
             configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 19, weight: .medium)
-            let button = UIButton(configuration: configuration)
+            let button = BarButton(configuration: configuration)
             button.accessibilityLabel = kind.title
             button.accessibilityIdentifier = kind.identifier
             button.isEnabled = false
@@ -298,6 +298,7 @@ final class ButtonBar: UIView {
         glass.effect = effect
         trailingGlass.effect = effect
         scrim.isPrivate = isPrivate
+        for case let button as BarButton in buttons.values { button.isPrivate = isPrivate }
         overrideUserInterfaceStyle = isPrivate ? .dark : .unspecified
         // Glass picks its content's style from what is behind it unless told (AddressPill).
         glass.overrideUserInterfaceStyle = overrideUserInterfaceStyle
@@ -333,6 +334,41 @@ final class ButtonBar: UIView {
         let shown = [glass, trailingGlass].filter { $0.superview === self && !$0.isHidden }
         // Only under the glass: the page shows in the gaps, so the capsules float apart.
         scrim.shapes = shown.map(\.frame)
+    }
+}
+
+/// A bar button whose long-press menu (Tabs, New Tab, Back and Forward) lifts only the button's own
+/// round slot of glass, on the ground the bar's glass shows (Paper, or Night in a private tab).
+/// Left to UIKit, the lift took a blurred rectangle with the soft glow under the glass
+/// (`ChromeScrim`) in it.
+final class BarButton: UIButton {
+    /// The private tint's ground in place of Paper (`ButtonBar.setPrivate`).
+    var isPrivate = false
+
+    override func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration
+    ) -> UITargetedPreview? {
+        slotPreview() ?? super.contextMenuInteraction(interaction, previewForHighlightingMenuWithConfiguration: configuration)
+    }
+
+    override func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration
+    ) -> UITargetedPreview? {
+        slotPreview() ?? super.contextMenuInteraction(interaction, previewForDismissingMenuWithConfiguration: configuration)
+    }
+
+    /// The slot: a circle as tall as the bar, centered on the symbol, as the glass beside the pill
+    /// draws one.
+    private func slotPreview() -> UITargetedPreview? {
+        guard window != nil, !bounds.isEmpty else { return nil }
+        let side = min(bounds.width, bounds.height)
+        let slot = UIBezierPath(ovalIn: CGRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side))
+        let parameters = UIPreviewParameters()
+        parameters.visiblePath = slot
+        parameters.shadowPath = slot
+        let ground = isPrivate ? Palette.privateBackground : Palette.background
+        parameters.backgroundColor = ground.resolvedColor(with: traitCollection)
+        return UITargetedPreview(view: self, parameters: parameters)
     }
 }
 #endif

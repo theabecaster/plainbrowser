@@ -134,4 +134,18 @@ final class NewTabTests: XCTestCase {
         go(app, to: "/b", heading: "Page B")
         expectTabCount(app, 2)
     }
+
+    /// New Tab over an empty tab of the same kind reuses it: the field opens on it, and no second
+    /// empty tab is made (state rules, principle 7).
+    func testNewTabOverAnEmptyTabReusesIt() throws {
+        let app = try launch()
+        go(app, to: "/a", heading: "Page A")
+        app.buttons["newTab"].firstMatch.tap()
+        expectNewTabField(app)
+        // ⌘T again, on the empty tab with its field up: the same tab.
+        app.typeKey("t", modifierFlags: .command)
+        expectNewTabField(app)
+        go(app, to: "/b", heading: "Page B")
+        expectTabCount(app, 2)
+    }
 }

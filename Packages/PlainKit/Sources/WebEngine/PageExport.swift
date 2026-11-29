@@ -42,6 +42,8 @@ public enum PageExport {
 
     /// How long each step of the last `pdf(of:)` held the main thread, for the perf test.
     static var lastTimings: (layout: Duration, longestPage: Duration, pages: Int) = (.zero, .zero, 0)
+    /// Whether the last `pdf(of:)` told its caller "long" and committed its cue before drawing.
+    static var lastCueCommitted = false
 
     /// Marks the document now in `webView` (a token in the engine's world, invisible to the page)
     /// and returns the token; `isSameDocument` tells later whether that document is still there.
@@ -72,8 +74,10 @@ public enum PageExport {
     /// touches, scrolling and the spinner keep going (measured in `PageExportTests`). Call it from
     /// a menu action, never from a gesture or scroll path.
     /// - Parameter isLong: called before drawing a document of more than
-    ///   `FixedChoices.exportProgressPages` pages, so the caller can show that it is working; the
-    ///   main run loop turns once before the first page waits on the page's process.
+    ///   `FixedChoices.exportProgressPages` pages, so the caller can show that it is working. What
+    ///   it shows is committed to the screen before the first page draws: that first draw is the
+    ///   long hold (it waits on the page's process for the whole document, about 0.3 s for 121
+    ///   pages, while the count takes about 10 ms), and the render server shows the cue through it.
     public static func pdf(
         of webView: WKWebView, title: String?, paperSize: CGSize = paperSize(), isLong: (() -> Void)? = nil
     ) async -> Data {
@@ -89,8 +93,14 @@ public enum PageExport {
         let pages = renderer.numberOfPages
         renderer.prepare(forDrawingPages: NSRange(location: 0, length: pages))
         let layout = clock.now - layoutStart
+        lastCueCommitted = false
         if pages > FixedChoices.exportProgressPages, let isLong {
             isLong()
+            // A turn of the run loop does not always commit (it may run the next main-queue block
+            // first): the cue's frame and its animation go to the render server now, so they show
+            // while the first page holds the main thread.
+            CATransaction.flush()
+            lastCueCommitted = true
             await nextRunLoopTurn()
         }
 

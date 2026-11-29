@@ -1,3 +1,4 @@
+import BrowserCore
 import CoreGraphics
 import Foundation
 
@@ -48,13 +49,12 @@ struct ChromeGeometry: Equatable {
     static let barHeight: CGFloat = 48
     /// Between the pill and the button bar.
     static let gap: CGFloat = 6
-    /// How close the pill and bar glass come before they merge: under `gap`, so at rest they stay
-    /// two shapes and only flow together while they pass each other in a collapse.
-    static let glassMergeSpacing: CGFloat = 4
+    /// How close the pill and bar glass come before they merge (`FixedChoices.chromeGlassMergeSpacing`).
+    static let glassMergeSpacing = CGFloat(FixedChoices.chromeGlassMergeSpacing)
     /// Above the bottom edge when there is no home indicator (iPhone SE).
     static let edgeMargin: CGFloat = 8
-    /// The collapsed pill's size relative to the expanded one.
-    static let compactScale: CGFloat = 0.75
+    /// The collapsed pill's size relative to the expanded one (`FixedChoices.compactPillScale`).
+    static let compactScale = CGFloat(FixedChoices.compactPillScale)
     /// How far above the bottom edge the collapsed pill ends on a phone with a home indicator.
     /// It sits clear above the indicator, which is about 13 pt from the edge.
     static let collapsedLiftOverIndicator: CGFloat = 18
@@ -177,18 +177,20 @@ struct ChromeCollapse: Equatable {
     private var upTravel: CGFloat = 0
     private var lastOffset: CGFloat?
 
-    init(distance: CGFloat = 56, hideDistance: CGFloat = 120) {
+    init(
+        distance: CGFloat = CGFloat(FixedChoices.chromeCollapseDistance),
+        hideDistance: CGFloat = CGFloat(FixedChoices.chromeHideDistance)
+    ) {
         self.distance = distance
         self.hideDistance = hideDistance
     }
 
-    /// Upward travel in one drag that brings a hidden bar back: a deliberate move, not a nudge to
-    /// reread a line or a finger's jitter (Firefox uses 20 pt, Chrome 10 pt).
-    static let revealDistance: CGFloat = 24
+    /// Upward travel in one drag that brings a hidden bar back (`FixedChoices.chromeRevealDistance`).
+    static let revealDistance = CGFloat(FixedChoices.chromeRevealDistance)
     /// An upward drag at least this fast (points per millisecond) brings it back sooner, after
     /// `revealMinimumTravel`.
-    static let revealVelocity: CGFloat = 0.3
-    static let revealMinimumTravel: CGFloat = 8
+    static let revealVelocity = CGFloat(FixedChoices.chromeRevealVelocity)
+    static let revealMinimumTravel = CGFloat(FixedChoices.chromeRevealMinimumTravel)
 
     /// The downward travel since the bar was expanded at which it hides.
     var hideTravel: CGFloat { distance + hideDistance }
@@ -296,11 +298,11 @@ struct ChromeCollapse: Equatable {
         return progress >= 0.5 ? .pill : .expanded
     }
 
-    /// A release faster than this (points per millisecond) picks the snap's direction.
-    static let clearVelocity: CGFloat = 0.2
-    /// The fastest the snap starts (progress per second): a hard flick still eases into place
-    /// instead of slamming into the end.
-    static let maxSnapVelocity: CGFloat = 8
+    /// A release faster than this (points per millisecond) picks the snap's direction
+    /// (`FixedChoices.chromeSnapClearVelocity`).
+    static let clearVelocity = CGFloat(FixedChoices.chromeSnapClearVelocity)
+    /// The fastest the snap starts, in progress per second (`FixedChoices.chromeSnapMaxVelocity`).
+    static let maxSnapVelocity = CGFloat(FixedChoices.chromeSnapMaxVelocity)
 
     /// The snap's starting velocity in progress per second, from the scroll's release velocity
     /// (points per millisecond, positive scrolling down the page): the bar keeps the speed it had
@@ -361,18 +363,18 @@ struct PageInsetState: Equatable {
 }
 
 
-/// Pull to refresh's threshold logic (docs/plan.md, motion table: arms at 80 pt, selection haptic
-/// at arm).
+/// Pull to refresh's threshold logic (docs/plan.md, motion table: arms at
+/// `FixedChoices.pullToRefreshThreshold`, selection haptic at arm).
 struct PullToRefreshTracker: Equatable {
     enum Change: Equatable {
         case armed
         case disarmed
     }
 
-    static let threshold: CGFloat = 80
+    static let threshold = CGFloat(FixedChoices.pullToRefreshThreshold)
     /// An armed pull disarms only this far back under the threshold, so a finger resting on the
     /// line never chatters between the two haptics (haptics plan, rule 4).
-    static let disarmHysteresis: CGFloat = 10
+    static let disarmHysteresis = FixedChoices.hapticThresholdHysteresis
     private(set) var isArmed = false
 
     /// Feeds how far past the top the page is pulled. Returns the arm state's change, if any.

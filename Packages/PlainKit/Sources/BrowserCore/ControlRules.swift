@@ -129,6 +129,9 @@ public struct ChromeState: Sendable, Equatable {
     public var hasArchived = false
     /// The buttons sit in the system's vertical bar (iPhone Duo): it dims instead of hiding.
     public var usesVerticalBar = false
+    /// The buttons sit in the top bar of a wide screen (the Duo's inner screen, iPad): Back and
+    /// Forward are always in its row, dimmed when they have nothing to do.
+    public var usesTopBar = false
     // Facts about the page, for the page menu.
     public var isWebPage = false
     public var isReaderAvailable = false
@@ -213,23 +216,27 @@ public struct ControlRules: Sendable, Equatable {
     }
 
 
-    /// Leftmost; dim inside Page so its place stays muscle memory. Hidden on Start.
+    /// Leftmost; dim inside Page so its place stays muscle memory. Hidden on Start, except in
+    /// the wide top bar, where Back and Forward are always in the row (owner, 2026-11-29: "both
+    /// forward and back should always exist, just dim when not available"), so the row never
+    /// changes shape.
     public var back: ControlVisibility {
-        guard !isStart else { return .hidden }
+        guard !isStart else { return state.usesTopBar ? .dimmed : .hidden }
         return state.canGoBack ? .shown : .dimmed
     }
 
-    /// Hidden in place until there is somewhere forward; dim in the vertical bar. In the reader it
-    /// does nothing, so a Forward already showing dims.
+    /// Hidden in place until there is somewhere forward; dim in the vertical bar and in the wide
+    /// top bar, which always shows it (as `back`). In the reader it does nothing, so a Forward
+    /// already showing dims.
     public var forward: ControlVisibility {
-        guard !isStart else { return .hidden }
+        guard !isStart else { return state.usesTopBar ? .dimmed : .hidden }
         let base: ControlVisibility
         if state.isReaderOpen {
             base = state.canGoForward ? .dimmed : .hidden
         } else {
             base = state.canGoForward ? .shown : .hidden
         }
-        return base.dimmingInsteadOfHiding(state.usesVerticalBar)
+        return base.dimmingInsteadOfHiding(state.usesVerticalBar || state.usesTopBar)
     }
 
     /// New Tab in the bar (docs/research/new-tab.md): from any page, regular or private, loaded or

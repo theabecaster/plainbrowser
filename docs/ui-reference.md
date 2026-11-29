@@ -147,8 +147,11 @@ and the two-finger scrub closes the search field or the overview.
   the leading edge, up to the screen's width, and starts 10 pt under the status items. Every tab in a list is its own plate (the
   one on screen a solid card ringed in Lagoon, the others a veil with a hairline). Where the status items keep
   to a corner (the inner screen) the bar sits on their row. Behind the row and the strip is one
-  band of Liquid Glass across the pages, from the top edge, as Safari has there; the capsules
-  float on it, and it reaches under the strip when there is one. While reading the band rises to the status row's height and shows only the site's
+  band of Liquid Glass across the pages, from the top edge, as Safari has there; the address
+  pill floats on it in its own glass, and the buttons beside it are bare glyphs in ink with no
+  capsule behind them (owner, 2026-11-29), each a 44 pt target with the pointer's highlight and
+  the button's press dimming; Back and Forward are both always there, dimmed when they have
+  nowhere to go. The band reaches under the strip when there is one. While reading the band rises to the status row's height and shows only the site's
   host in a small glass capsule where the address was ("apple.com"), clear of the status items; a
   tap on it brings the bar back. The page's top boundary is the band's bottom in every state: a
   site's fixed header rests under it and nothing in the page moves when the bar collapses or

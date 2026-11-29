@@ -192,6 +192,28 @@ import Testing
         #expect(ControlRules(start).back == .hidden)
     }
 
+    /// The wide top bar (the Duo's inner screen, iPad): Back and Forward are always in the row,
+    /// dimmed when they have nothing to do, on the start screen and in the reader too.
+    @Test func theTopBarAlwaysShowsBackAndForward() {
+        var state = Self.page()
+        state.usesTopBar = true
+        #expect(ControlRules(state).back == .dimmed)
+        #expect(ControlRules(state).forward == .dimmed)
+        state.canGoBack = true
+        state.canGoForward = true
+        #expect(ControlRules(state).back == .shown)
+        #expect(ControlRules(state).forward == .shown)
+        state.isReaderOpen = true
+        #expect(ControlRules(state).forward == .dimmed)
+        state.canGoForward = false
+        #expect(ControlRules(state).forward == .dimmed)
+        var start = Self.emptyTab()
+        start.usesTopBar = true
+        #expect(ControlRules(start).back == .dimmed)
+        #expect(ControlRules(start).forward == .dimmed)
+        #expect(ControlRules(Self.emptyTab()).back == .hidden, "elsewhere Start still hides them")
+    }
+
     @Test func severalTabs() {
         let middle = ControlRules(Self.page(others: 2, hasNext: true))
         #expect(middle.tabsSlot == .tabs)

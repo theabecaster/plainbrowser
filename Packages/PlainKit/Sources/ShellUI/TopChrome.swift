@@ -9,7 +9,7 @@ import Foundation
 // Where the system keeps its status items to a corner (the Duo's inner screen: clock and battery in
 // the top-trailing corner of an 81 pt safe area), the row sits in that zone, on the status items'
 // row and clear of their corner. Where the status bar spans the width, the row sits under it.
-// Either way the capsules float on a band of glass across the top (`TopBand`), which shrinks to a
+// Either way the pill and the bare buttons sit on a band of glass across the top (`TopBand`), which shrinks to a
 // slim band with the host while reading; everything moves by transform and alpha only, and the
 // page's top `obscuredContentInsets` never follows the bar: it is the slim band's bottom in every
 // state (`TopChromeGeometry.obscuredInset`). Decisions: docs/decisions.md, "Duo inner screen: the

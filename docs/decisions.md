@@ -4331,3 +4331,30 @@ the feature."
 - **Rejected:** dimming with the web view's alpha (shows the paper through the page, and an
   alpha below 1 on a web view costs a group composite); a tint in the accent (reads as a
   selection, not as "not here").
+
+## Wide top bar: bare glyphs, Back and Forward always there (2026-11-29)
+
+Owner, on the Duo's inner screen and iPad: "I'd like the buttons around the search bar to not
+have that bubble-like background; the bare button glyphs are better. Also both forward and back
+should always exist, just dim when not available."
+
+- **Chosen: no glass behind the top bar's buttons.** Back, Forward, Tabs, New Tab and More sit on
+  the band's glass as glyphs alone (`ButtonBar.setBare`), in ink (`Palette.ink`; white on Night
+  in a private tab). The band already separates the row from the page, so a capsule on it was
+  glass on glass. The address pill keeps its glass: it is the one field in the row. Phones and
+  the Duo's outer screen are unchanged (their bar floats over the page and needs its glass).
+- **Each button is still a full control:** a 44 pt slot, the pointer's highlight on iPad
+  (`Pointer.highlight`), the button's own dimming while pressed, the long-press menus and the
+  Large Content Viewer, as before. The glass views stay in place as the two groups' containers
+  with no effect, so nothing moves between views when a window changes between layouts.
+- **Back and Forward are always in the row** (`ControlRules.back`, `.forward`,
+  `ChromeState.usesTopBar`): shown when they can act, otherwise dimmed and inert
+  (`Palette.inkDisabled`, the system's disabled weight: 30% ink, 50% under Increase Contrast),
+  on the start screen and in the reader too. The row's shape never changes, so the pill and the
+  other buttons never shift. Before, Forward was packed out of the leading capsule until there
+  was somewhere forward, and both left on Start so no empty capsule showed; without capsules
+  there is nothing empty to show. The long press lists the history whenever a button is enabled.
+- **Not changed:** Tabs and New Tab still leave the row on the start screen (principle 1: they
+  would do nothing there), beside More, which never moves. The phones' bar and the compact-height
+  row keep "Forward hides in place".
+- **Cost:** two glass effects fewer on the wide layouts; nothing per frame.

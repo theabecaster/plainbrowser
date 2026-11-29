@@ -201,6 +201,16 @@ public enum Palette {
     /// Ink on paper: the sheets' text. Deep Lagoon ink by day, Paper by night.
     public static let ink = UIColor(light: UIColor(rgb: 0x0A2133), dark: UIColor(rgb: 0xFFF6E6))
 
+    /// Ink for a control that is there but can't act now (Back with nowhere to go, in the wide
+    /// top bar): the system's disabled weight of it (`tertiaryLabel` is 30%), a step firmer under
+    /// Increase Contrast.
+    public static let inkDisabled = UIColor.anyThread { traits in
+        let high = traits.accessibilityContrast == .high
+        return traits.userInterfaceStyle == .dark
+            ? UIColor(rgb: 0xFFF6E6, alpha: high ? 0.5 : 0.32)
+            : UIColor(rgb: 0x0A2133, alpha: high ? 0.5 : 0.3)
+    }
+
     /// Supporting text on paper: a row's address or value, a footer. Ink thinned to keep 4.5:1 on
     /// the ground and the cards.
     public static let inkSecondary = UIColor.anyThread { traits in

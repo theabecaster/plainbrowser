@@ -7,8 +7,8 @@ import UIKit
 ///
 /// Safari's model there (docs/research/safari-duo-top.md): expanded, a glass band holds the row
 /// and the strip and the page starts under it; while reading it shrinks to a slim band holding only
-/// the site's host, and the page's top boundary is its bottom edge, never the controls. Plain keeps
-/// its floating capsules on it.
+/// the site's host, and the page's top boundary is its bottom edge, never the controls. The address
+/// pill floats on it in its own glass; the buttons beside it are bare glyphs (`ButtonBar.isBare`).
 ///
 /// It moves by transform and alpha only: the glass rises from the expanded chrome's bottom to the
 /// collapsed band's (`TopChromeGeometry.bandTranslation`), and the host fades in on the status row

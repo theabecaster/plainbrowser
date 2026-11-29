@@ -12,6 +12,7 @@ Plain (app target: main.swift, AppDelegate, SceneDelegate, Intents/)
        │              │        │             │
   WebEngine  ContentBlocking  Reader  SystemSync          engine layer
        └── Intelligence (Reader + WebEngine: on-device summaries)
+  Chat (site chat's client: BrowserCore + PerfSignposts, Foundation only)
        │              │        │             │
        └──────────── Storage ────────────────┘            persistence (GRDB), nonisolated
                          │
@@ -39,6 +40,7 @@ writes to the App Group (`SharedFavoritesFile`).
 | `TabGalleryUI` | MainActor | UIKit | `TabGalleryViewController` (app-switcher cascade on compact width, sideways grid pages on regular width, one `UIScrollView` whose cards are placed every frame by position and transform only; swipe up to close, menus), `TabCardView`, `CardMotion` (springs for gaps, new cards and scroll shifts on one update link), `TabGalleryReorder` (drag to reorder, edge auto-scroll), `EmptyTabView` + `MarkView` (the start screen with the spinnable Stem mark; the shell shows it for an empty tab), `TabGalleryDataSource` seam (the shell implements it over `TabStore`) + `TabGalleryDemoData` fake, `TabGalleryTransition` (snapshot animator page <-> card; zooms the cards about the card; `track`/`release` for the swipe up from the bar), `ThumbnailPipeline` (off-main decode), `TabGalleryLayout`: `CascadeCurve`/`TabGalleryMetrics`/`CardSwipe` (plain values tested on macOS; numbers in `docs/research/arc-tab-switcher.md`), side tabs: `SideTabsViewController` + `SideTabCell`, `SideTabsDataSource` seam, `SidebarState`/`SidebarDrag` (plain values), the Above strip: `TabStripViewController` + `TabStripCell` |
 | `FeatureUI` | MainActor | SwiftUI | `SettingsView`, `HistoryView`, `ReadingListView`, `FavoritesEditor`, `AboutView` and their `@Observable` models; store protocols in `Stores.swift`; the first-run intro (`Intro/`) and the launch splash (`Splash/`: `LaunchSplash`, `SplashArt`, `SplashTimeline`, `SplashRenderer`, plain values tested on macOS; Core Animation and Metal, no SwiftUI) |
 | `DesignSystem` | MainActor | UIKit, SwiftUI | `Palette` (brand + semantic colors), `Spacing`/`Radius`/`Metrics`, `Motion` (named springs, Reduce Motion crossfade), `SpringDriver` (frame-by-frame spring at 80–120 Hz), `Haptic` (eight kinds on per-window generators, throttled and recorded; `ThresholdLatch` for both-ways thresholds), `Glass` (the one Liquid Glass helper and its container), `Paper` (the textured Paper background: `apply(to:)`, `PaperBackground`) and `PaperTexture` (the tile, CoreGraphics only) |
+| `Chat` | nonisolated (`ChatClient` actor) | BrowserCore, PerfSignposts, Foundation | Site chat's read path (docs/research/site-chat-api.md): `ChatClient` (a site's room with a 60 s in-memory cache, pages of a thread; `HTTPLoading` seam, ephemeral session), `ChatLive` (an open thread's WebSocket: catch-up, pings, reconnect with backoff; `ChatSocketConnecting` and `ChatSleeping` seams), `ChatService` (what the UI uses: `LiveChatService`, `ScriptedChat` in Debug for `-PlainTestChat`), `ChatWire` (JSON to BrowserCore's chat values) |
 | `PerfSignposts` | nonisolated | os | signpost subsystem, category and names |
 | `PlainShared` | nonisolated (`CommandInbox` MainActor) | Foundation, BrowserCore (TestIsolation) | `PlainCommand` (what the system asks for), `PlainLink` (`plainbrowser:` links both ways), `CommandInbox` (App Intents to the scene), `AppGroup`, `SharedFavorite`/`SharedFavoritesFile` (the App Group file), `SearchWidgetContent` |
 | `SystemSync` | actor | Storage, PlainShared, BrowserCore, CoreSpotlight, WidgetKit | `SystemSync` (follows `AppDatabase.favoritesChanges()`: Spotlight, the App Group file, widget timelines; Clear History empties Spotlight), `SpotlightIndexing` seam + `CoreSpotlightIndex`, `WidgetReloading` seam, `SystemActivity` (Handoff and Spotlight activities to commands) |
@@ -276,6 +278,9 @@ exactly what the app emits.
 | `readingList.offlineCopy` | interval | saved page failed to load → its copy handed to the reader |
 | `reader.extract` | interval | reader request → article returned (or not readerable) |
 | `reader.show` | interval | show article → rendered page handed to the reader web view |
+| `chat.load` | interval | a site's room asked for → decoded ("network", "cached", or the error; never the site) |
+| `chat.thread` | interval | a page of a thread's messages asked for → decoded ("network" or the error) |
+| `chat.live` | event | an open thread's live connection "connected", waiting to "reconnect" (try and wait), or "closed" (why) |
 | `tab.attach` | interval | `WebViewPool.attach` (tab switch) |
 | `tab.restore` | interval | discarded tab's restore start → its page commits |
 | `tab.discard` | interval | discard start (state read) → web view released |

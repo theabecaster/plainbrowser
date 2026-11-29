@@ -307,5 +307,17 @@ enum Schema {
                 _ = try HistorySearchIndex.finishIfDone(in: db)
             }
         }
+
+        // A window's splits, on screen or not (docs/research/split-tab-entry.md): JSON in one
+        // column, as `panes` is text; and for a closed tab, the split it closed with.
+        migrator.registerMigration("v13.tabSplits") { db in
+            try db.alter(table: tabWindow) { t in
+                t.add(column: "splits", .text).notNull().defaults(to: "")
+            }
+            try db.alter(table: closedTab) { t in
+                t.add(column: "splitID", .text)
+                t.add(column: "splitSide", .integer)
+            }
+        }
     }
 }

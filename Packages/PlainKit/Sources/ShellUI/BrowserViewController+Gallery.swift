@@ -401,6 +401,7 @@ extension BrowserViewController: GalleryHost {
     }
 
     func galleryCloseTab(_ id: TabID) {
+        let collapse = beginPaneCollapse()
         let wasShown = currentTab?.id == id
         if wasShown { clearPage() }
         let before = session.tabs.lastClosedBatchID
@@ -408,6 +409,9 @@ extension BrowserViewController: GalleryHost {
         // The gallery offers its own Reopen; the system's undo reopens the same card.
         if let batch = session.tabs.lastClosedBatchID, batch != before { registerUndoClose(batch) }
         if wasShown, let next = session.tabs.selected { show(next) }
+        // A closed half of a split took its pane with it: the page left takes the window.
+        settlePanesWithStore()
+        collapse?()
     }
 
     func galleryCloseAll(private isPrivate: Bool, profile: ProfileID) {
@@ -689,8 +693,8 @@ extension BrowserViewController: GalleryHost {
         tabsUI.gallery?.reloadTabs(animated: false)
         duo.sidebar?.reloadTabs()
         duo.strip?.reloadTabs()
-        // A tab closed or archived elsewhere may have left the other pane.
-        syncPanes()
+        // A tab closed or archived elsewhere may have left the other pane, or ended a split.
+        settlePanesWithStore()
         updateStartScreen()
     }
 

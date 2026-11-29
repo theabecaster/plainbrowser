@@ -61,6 +61,24 @@ public struct TabEntry: Identifiable, Hashable, Sendable, Codable {
     }
 }
 
+/// Two tabs the user put side by side. They stay a pair while another tab is on screen (the lists
+/// show them as one entry) until one closes or the user separates them
+/// (docs/research/split-tab-entry.md).
+public struct TabSplit: Identifiable, Hashable, Sendable, Codable {
+    /// Stable through Swap Sides: the entry's identity in the strip and the sidebar.
+    public let id: UUID
+    /// Exactly two: the left pane's tab, then the right one's.
+    public internal(set) var tabs: [TabID]
+    /// The half focused last (0 or 1): the split comes back with it.
+    public internal(set) var focused: Int
+
+    public init(id: UUID = UUID(), tabs: [TabID], focused: Int = 0) {
+        self.id = id
+        self.tabs = tabs
+        self.focused = min(max(0, focused), 1)
+    }
+}
+
 /// One window's tabs and what its panes show.
 ///
 /// A window has one pane, or two in a split (the Duo's inner screen). Each pane shows one tab or
@@ -79,11 +97,15 @@ public struct TabWindow: Identifiable, Hashable, Sendable {
     /// The tab each pane shows; nil shows the start page. One or two panes.
     public internal(set) var panes: [TabID?]
     public internal(set) var focusedPane: Int
+    /// The window's splits, on screen or not. `panes` says what is on screen; this says which
+    /// tabs belong together. `TabStore` keeps the two in step (`settleSplits`).
+    public internal(set) var splits: [TabSplit]
 
     public init(
         id: WindowID = WindowID(), tabIDs: [TabID] = [], privateTabIDs: [TabID] = [], panes: [TabID?] = [nil],
-        focusedPane: Int = 0, profileID: ProfileID = Profile.defaultID
+        focusedPane: Int = 0, profileID: ProfileID = Profile.defaultID, splits: [TabSplit] = []
     ) {
+        self.splits = splits
         self.id = id
         self.tabIDs = tabIDs
         self.profileID = profileID
@@ -94,6 +116,17 @@ public struct TabWindow: Identifiable, Hashable, Sendable {
 
     /// The tab in the focused pane.
     public var selectedTabID: TabID? { panes[focusedPane] }
+
+    /// The split `tab` belongs to, on screen or not.
+    public func split(of tab: TabID) -> TabSplit? {
+        splits.first { $0.tabs.contains(tab) }
+    }
+
+    /// The split on screen: both panes hold a tab.
+    public var shownSplit: TabSplit? {
+        guard panes.count == 2, let left = panes[0], let right = panes[1] else { return nil }
+        return splits.first { $0.tabs == [left, right] }
+    }
 }
 
 /// A tab as it was when closed, with enough to put it back where it was.
@@ -108,8 +141,17 @@ public struct ClosedTab: Hashable, Sendable, Codable {
     public var pane: Int?
     /// Its pane was the focused one; reopening focuses it again.
     public var wasFocused: Bool
+    /// The split it was in, when its partner closed in the same batch, and its side there (0
+    /// left, 1 right): reopening the batch makes them a split again.
+    public var splitID: UUID?
+    public var splitSide: Int?
 
-    public init(entry: TabEntry, windowID: WindowID, index: Int, previousTabID: TabID?, pane: Int? = nil, wasFocused: Bool = false) {
+    public init(
+        entry: TabEntry, windowID: WindowID, index: Int, previousTabID: TabID?, pane: Int? = nil, wasFocused: Bool = false,
+        splitID: UUID? = nil, splitSide: Int? = nil
+    ) {
+        self.splitID = splitID
+        self.splitSide = splitSide
         self.entry = entry
         self.windowID = windowID
         self.index = index
@@ -141,8 +183,14 @@ public struct WindowSession: Hashable, Sendable {
     public var panes: [TabID?]
     public var focusedPane: Int
     public var profileID: ProfileID
+    /// Splits of regular tabs, on screen or not.
+    public var splits: [TabSplit]
 
-    public init(id: WindowID, tabIDs: [TabID], panes: [TabID?], focusedPane: Int, profileID: ProfileID = Profile.defaultID) {
+    public init(
+        id: WindowID, tabIDs: [TabID], panes: [TabID?], focusedPane: Int, profileID: ProfileID = Profile.defaultID,
+        splits: [TabSplit] = []
+    ) {
+        self.splits = splits
         self.id = id
         self.tabIDs = tabIDs
         self.panes = panes

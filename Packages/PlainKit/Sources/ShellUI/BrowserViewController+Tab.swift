@@ -358,6 +358,9 @@ extension BrowserViewController {
         setPrivateChrome(tab.isPrivate)
         // A typed load that ended while the tab was off screen left its marker behind.
         if !tab.isLoading { engineUI.typedVisitTabs.remove(tab.id) }
+        // The store may have changed the panes with the tab: a split goes off screen for a tab of
+        // its own, or comes back with one of its halves (docs/research/split-tab-entry.md).
+        updateDuoLayout()
         if session.tabs.focusedPane != focusBefore { focusDidChange() }
         if tab.id != launchUI.plan.hint?.tabID { dropLaunchCover(animated: false) }
         session.pool.attach(tab, to: webContainer)
@@ -452,6 +455,7 @@ extension BrowserViewController {
     /// the last tab closes (docs/ui-reference.md). `offerReopen` shows the Reopen toast (a close
     /// from the tabs menu) when the close can be undone; it shows over the search field too.
     func closeTab(_ tab: Tab, offerReopen: Bool = false) {
+        let collapse = beginPaneCollapse()
         let wasShown = tab === self.currentTab
         if wasShown { clearPage() }
         engineUI.crashedTabs.remove(tab.id)
@@ -464,6 +468,11 @@ extension BrowserViewController {
         } else if offerReopen {
             // An earlier offer must not read as this close's undo.
             tabsUI.toast.hide(animated: true)
+        }
+        // A closed half of a split took its pane with it: the page left takes the window.
+        defer {
+            settlePanesWithStore()
+            collapse?()
         }
         guard wasShown else { return updateButtons() }
         if let next = session.tabs.selected {

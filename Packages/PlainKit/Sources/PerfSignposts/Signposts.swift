@@ -511,6 +511,9 @@ public enum Signposts {
     public static let splitClose: StaticString = "split.close"
     /// Event: the panes traded places.
     public static let splitSwap: StaticString = "split.swap"
+    /// Event: Separate Tabs on a split's entry (the strip, the sidebar): its two tabs are tabs of
+    /// their own again.
+    public static let splitSeparate: StaticString = "split.separate"
     /// Event: the focused pane changed (a touch on the other pane, or a tab chosen in it).
     public static let paneFocus: StaticString = "pane.focus"
     /// Interval: the side pane opening (More, the edge swipe, History, Find on Page), from the

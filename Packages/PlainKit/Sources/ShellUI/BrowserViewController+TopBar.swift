@@ -523,7 +523,10 @@ extension BrowserViewController {
     /// reader): the strip follows the pages' tops in and out, frame by frame (transform and alpha
     /// only), whatever the bar's state. Left alone while the search sheet holds the bar.
     func topBarPageDidScroll(_ geometry: TopChromeGeometry) {
-        guard geometry.stripHeight > 0, duo.strip != nil, !isEditingAddress, !sheetUI.isLaidOutOpen else { return }
+        // Not while pages settle after their pane changed width (`keepPageTopsAcrossPaneResize`):
+        // the strip would blink out and back.
+        guard geometry.stripHeight > 0, duo.strip != nil, !isEditingAddress, !sheetUI.isLaidOutOpen,
+              !duo.isSettlingPageTops else { return }
         let reveal = currentStripReveal(geometry)
         guard abs(reveal - duo.top.stripReveal) > 0.001 else { return }
         applyTopBand(geometry, reading: min(collapseProgress, ChromeRest.pill.progress), reveal: reveal)
@@ -611,10 +614,20 @@ extension BrowserViewController {
         let isPrivate = showsPrivateMode
         let count = session.tabs.pageEntries(private: isPrivate).count
         let modeChanged = isPrivate != duo.pageTabCountIsPrivate
+        let listed = duo.listsTabs
         duo.pageTabCountIsPrivate = isPrivate
-        guard count != duo.pageTabCount else { return }
-        let crossed = (count > 1) != (duo.pageTabCount > 1)
         duo.pageTabCount = count
+        // Each list on its own: a profile's regular tabs, or the private tabs.
+        let list: UUID? = isPrivate ? nil : session.tabs.activeProfile
+        duo.pageTabList = .some(list)
+        // Once a mode's list has shown it stays while the mode has a tab: closing down to one
+        // never takes the bar away under the finger (`FixedChoices.tabListStaysOnceShown`).
+        if count > 1, FixedChoices.tabListStaysOnceShown {
+            duo.tabListHeld.insert(list)
+        } else if count == 0 {
+            duo.tabListHeld.remove(list)
+        }
+        let crossed = duo.listsTabs != listed
         guard crossed, duo.layout?.tabLayout != nil, view.window != nil else { return }
         animateTabListPresence(fadeInPlace: modeChanged)
     }

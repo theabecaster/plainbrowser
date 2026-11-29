@@ -24,6 +24,9 @@ public protocol SideTabsDataSource: AnyObject {
     var otherPaneTabID: UUID? { get }
     /// A split can show (the Duo's inner screen): rows offer Open in Other Pane.
     var canOpenInOtherPane: Bool { get }
+    /// The shown mode's splits, on screen or not: each is one entry in the list
+    /// (docs/research/split-tab-entry.md). Empty where a split can't show: the tabs list as two.
+    var splits: [TabListSplit] { get }
 
     /// The tab's site icon at `pixelSize` square if it is decoded in memory now: assigned at once,
     /// so a row never shows its letter first.
@@ -37,6 +40,13 @@ public protocol SideTabsDataSource: AnyObject {
     func moveTab(_ id: UUID, to index: Int)
     func newTab(private isPrivate: Bool)
     func openInOtherPane(_ id: UUID)
+    /// Moves an entry (a tab's id, or a split's: both its tabs together) to `index` among the
+    /// list's entries.
+    func moveEntry(_ id: UUID, to index: Int)
+    /// Separate Tabs: the split's two tabs are tabs of their own again.
+    func separateSplit(_ id: UUID)
+    /// Swap Sides.
+    func swapSplit(_ id: UUID)
     /// The window a tab dragged out of the list asks for where it lands outside a window (an
     /// iPad's screen edge): a new window showing its page. Nil: the drag carries only the link.
     func newWindowActivity(for id: UUID) -> NSUserActivity?
@@ -49,6 +59,12 @@ public protocol SideTabsDataSource: AnyObject {
 }
 
 public extension SideTabsDataSource {
+    var splits: [TabListSplit] { [] }
+    func moveEntry(_ id: UUID, to index: Int) { moveTab(id, to: index) }
+    func separateSplit(_ id: UUID) {}
+    func swapSplit(_ id: UUID) {}
+    /// The list's entries: tabs, with each split's two as one.
+    var entries: [TabListEntry] { TabListEntries.make(tabs: tabs, splits: splits) }
     func newWindowActivity(for id: UUID) -> NSUserActivity? { nil }
     var dropsOpenPrivate: Bool { false }
     func openDropped(_ urls: [URL], private isPrivate: Bool) {}

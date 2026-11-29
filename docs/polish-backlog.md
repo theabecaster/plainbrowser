@@ -319,3 +319,26 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
   synthesizes no long press); the cascade under the outer screen's camera (the cards start under
   any sensor region the system reports below the safe area: check the card right of the focus);
   a new tab's card after Settings > Appearance changes while the switcher is up.
+
+## Split tab entry (2026-11-29, docs/research/split-tab-entry.md)
+
+- A parked split reopened from a closed batch (Close All Tabs, a closed window) comes back with
+  its left half focused, not the half that had the focus: the batch records the window's focus,
+  not each split's.
+- The switcher shows a split as two neighbouring cards. One card would need a composed thumbnail
+  and a zoom into two panes.
+- No drop of a tab onto a split's entry to replace a half (the strip's drag is the system
+  reorder session).
+- A bar swipe to a neighbour out of a split lands on the neighbour alone: the page slides in the
+  focused pane and then takes the window. Check the feel on the device; turning the swipe off
+  while a split shows is the alternative.
+- Close Pane (page sheet) ends the split without `beginPaneCollapse`'s motion (it lives in the
+  pane lane's file); the entry's Close and Separate Tabs, Close Tab and the switcher have it.
+- Private tabs opened in the first moment before the saved session loads come back without
+  their split.
+- UI tests: a long press on a strip tab or a split's entry leaves XCUITest waiting 60 s for the
+  app to idle while the menu is up (seen before this lane too: the strip's drag interaction).
+  `SplitEntryTests` pays it once or twice a test.
+- Device pass: the collapse motion when a half closes (the page widens, the closed pane's picture
+  closes toward its edge) and the strip staying put through it, on the Duo's inner screen.
+

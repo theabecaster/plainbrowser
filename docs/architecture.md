@@ -318,6 +318,9 @@ exactly what the app emits.
 2. **Model:** windows in order; each has regular tabs (pinned first), private tabs, and one or two
    panes, each showing a tab or the start page, with one focused pane. `open`, `select`, `close`,
    `closeAllTabs`, `move`, `setPinned`, `split`/`closePane`/`focusPane`/`swapPanes`,
+   `separate`/`swapSplit`/`moveSplit` (a window's `splits`: the pairs of tabs that are side by
+   side, on screen or not, kept in step with the panes by one function, `settleSplits`;
+   docs/research/split-tab-entry.md),
    `reopenLastClosed`, `restoreArchived`. Rules and their reasons are in `FixedChoices` ("Tabs").
 3. **Engine in step:** `EngineTabs` makes engine `Tab`s on first use (a saved tab through
    `makeSavedTab`, which reads its state file when it first attaches) and follows each one's
@@ -401,6 +404,12 @@ BrowserCore's `SystemAccess.swift`).
   a tab attached while the other pane shows it; `syncPanes()` attaches or detaches the other
   pane's tab when it comes on screen or leaves (fold, split, close). Open in Other Pane comes from
   the page menu (with Swap Panes and Close Pane), the link menu, the gallery and the sidebar.
+  A choice of tab can change how many panes show (a split goes off screen for a tab of its own
+  and comes back with one of its halves), so `show(_:)` lays the panes out after the store chose;
+  `settlePanesWithStore()` (`+SplitEntry`) follows the store after a change it made on its own (a
+  half closed, Separate Tabs), and `beginPaneCollapse()` moves the page left to the whole window.
+  The strip and the sidebar list `TabListEntry`s (`TabListEntries.make`): a split's two tabs are
+  one entry (`SplitStripCell`, `SplitSideCell`).
 - **Folds.** `viewWillTransition(to:with:)` lays out once for the final size inside the
   transition's animation and applies page insets in its completion (`fold.transition`).
 - **Tab Layout.** `DuoLayout.tabLayout` is the layout in effect: Left or Right shows

@@ -22,7 +22,7 @@ import UIKit
 /// the shown mode's tabs only, and while private the whole column is Night, drawn dark. The mode
 /// changes in the tab switcher (its Private | Tabs) or from a menu; the sidebar has no switch of
 /// its own (owner, 2026-11-28: keep the main interface plain).
-public final class SideTabsViewController: UIViewController, UICollectionViewDelegate,
+public final class SideTabsViewController: UIViewController, UICollectionViewDelegate, UICollectionViewDelegateFlowLayout,
     UICollectionViewDragDelegate, UICollectionViewDropDelegate, UIGestureRecognizerDelegate {
     public enum ResizePhase {
         case began, changed, ended
@@ -41,8 +41,11 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     private let separator = UIView()
     /// Show Titles (or Hide Titles) was tapped: the host widens the rail or brings it back.
     public var onToggleTitles: (() -> Void)?
-    private var items: [UUID: TabGalleryItem] = [:]
+    /// The rows shown, by id: a tab's id, or a split's (one row two tabs tall).
+    private var items: [UUID: TabListEntry] = [:]
+    /// The row holding the focused pane's tab.
     private var focusedID: UUID?
+    private var focusedTabID: UUID?
     private var otherID: UUID?
     /// The mode the rows shown belong to.
     private(set) var showsPrivate = false
@@ -78,7 +81,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
 
     private func applyVisibleWidth() {
         let width = visibleWidth
-        for case let cell as SideTabCell in collectionView.visibleCells { cell.setVisibleWidth(width) }
+        for case let cell as any SideRowWidthFollowing in collectionView.visibleCells { cell.setVisibleWidth(width) }
         newTabButton.setVisibleWidth(width)
         titlesButton.setVisibleWidth(width)
     }
@@ -196,6 +199,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         collectionView.showsVerticalScrollIndicator = false
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         collectionView.register(SideTabCell.self, forCellWithReuseIdentifier: SideTabCell.reuseID)
+        collectionView.register(SplitSideCell.self, forCellWithReuseIdentifier: SplitSideCell.reuseID)
         content.addSubview(collectionView)
 
         separator.backgroundColor = Palette.paperHairline
@@ -237,6 +241,14 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         separatorOnLeading.isActive = isOnRight
 
         diffable = UICollectionViewDiffableDataSource<Int, UUID>(collectionView: collectionView) { [weak self] collectionView, indexPath, id in
+            if let self, case .split(let split, let left, let right) = items[id] {
+                let cell = collectionView.dequeueReusableCell(withReuseIdentifier: SplitSideCell.reuseID, for: indexPath)
+                if let cell = cell as? SplitSideCell {
+                    cell.configure(split: split, left: left, right: right, visibleWidth: visibleWidth, icons: dataSource)
+                    cell.actions = splitActions(split)
+                }
+                return cell
+            }
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: SideTabCell.reuseID, for: indexPath)
             if let self, let cell = cell as? SideTabCell { self.configure(cell, id: id) }
             return cell
@@ -255,17 +267,24 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         applyVisibleWidth()
     }
 
+    /// Rows stacked with no gap, each as wide as the titled sidebar. A flow layout, so a row's
+    /// height comes from the row itself (`sizeForItemAt`): a split's row is two tabs tall, and
+    /// stays so while it is dragged to another place.
     private static func makeLayout() -> UICollectionViewLayout {
-        UICollectionViewCompositionalLayout { _, _ in
-            let item = NSCollectionLayoutItem(
-                layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .absolute(SideTabMetrics.rowHeight))
-            )
-            let group = NSCollectionLayoutGroup.vertical(
-                layoutSize: NSCollectionLayoutSize(widthDimension: .fractionalWidth(1), heightDimension: .absolute(SideTabMetrics.rowHeight)),
-                subitems: [item]
-            )
-            return NSCollectionLayoutSection(group: group)
-        }
+        let layout = UICollectionViewFlowLayout()
+        layout.scrollDirection = .vertical
+        layout.minimumLineSpacing = 0
+        layout.minimumInteritemSpacing = 0
+        layout.sectionInset = .zero
+        layout.itemSize = CGSize(width: SidebarState.expanded.width, height: SideTabMetrics.rowHeight)
+        return layout
+    }
+
+    public func collectionView(
+        _ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath
+    ) -> CGSize {
+        let rows = diffable.itemIdentifier(for: indexPath).flatMap { items[$0]?.tabs.count } ?? 1
+        return CGSize(width: SidebarState.expanded.width, height: SideTabMetrics.rowHeight * CGFloat(rows))
     }
 
     // MARK: Tabs
@@ -297,10 +316,11 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         guard isViewLoaded else { return }
         let modeChanged = dataSource.showsPrivate != showsPrivate
         showsPrivate = dataSource.showsPrivate
-        let shown = dataSource.tabs
-        var next: [UUID: TabGalleryItem] = [:]
-        for item in shown { next[item.id] = item }
-        let focused = dataSource.focusedTabID
+        let shown = dataSource.entries
+        var next: [UUID: TabListEntry] = [:]
+        for entry in shown { next[entry.id] = entry }
+        let focusedTab = dataSource.focusedTabID
+        let focused = focusedTab.flatMap { tab in shown.first { $0.contains(tab) }?.id }
         let other = dataSource.otherPaneTabID
 
         newTabButton.set(
@@ -319,6 +339,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         let focusMoved = focused != focusedID || modeChanged
         items = next
         focusedID = focused
+        focusedTabID = focusedTab
         otherID = other
         let animated = old.numberOfItems > 0 && view.window != nil
         if focusMoved { needsFocusScroll = true }
@@ -359,11 +380,27 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     }
 
     private func configure(_ cell: SideTabCell, id: UUID) {
-        guard let item = items[id] else { return }
+        guard case .tab(let item) = items[id] else { return }
         cell.configure(
-            item: item, isFocused: id == focusedID, isInOtherPane: id == otherID, visibleWidth: visibleWidth, icons: dataSource
+            item: item, isFocused: id == focusedTabID, isInOtherPane: id == otherID, visibleWidth: visibleWidth, icons: dataSource
         )
         cell.onClose = { [weak self] in self?.close(id) }
+    }
+
+    private func splitActions(_ split: TabListSplit) -> SplitEntryActions {
+        SplitEntryActions(
+            separate: { [weak self] in
+                Haptic.selection.play()
+                self?.dataSource.separateSplit(split.id)
+                self?.reloadTabs()
+            },
+            swap: { [weak self] in
+                Haptic.selection.play()
+                self?.dataSource.swapSplit(split.id)
+                self?.reloadTabs()
+            },
+            closeHalf: { [weak self] half in self?.close(half == 1 ? split.right : split.left) }
+        )
     }
 
     private func close(_ id: UUID) {
@@ -376,7 +413,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         let moves = TabListReorder.moves(in: transaction)
         for move in moves {
             Signposts.signposter.emitEvent(Signposts.galleryReorder, "sidebar")
-            dataSource.moveTab(move.id, to: move.index)
+            dataSource.moveEntry(move.id, to: move.index)
         }
         // One drop for the landing, however many moves the transaction holds.
         if !moves.isEmpty { Haptic.drop.play(in: view) }
@@ -390,8 +427,14 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
 
     public func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: false)
-        guard let id = diffable.itemIdentifier(for: indexPath) else { return }
-        dataSource.selectTab(id)
+        guard let id = diffable.itemIdentifier(for: indexPath), let entry = items[id] else { return }
+        if case .split(let split, _, _) = entry {
+            // The half under the finger gets the focus; without a touch, the half that had it.
+            let half = (collectionView.cellForItem(at: indexPath) as? SplitSideCell)?.takeTouchedHalf() ?? split.focused
+            dataSource.selectTab(half == 1 ? split.right : split.left)
+        } else {
+            dataSource.selectTab(id)
+        }
         reloadTabs()
     }
 
@@ -402,8 +445,11 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         else { return nil }
         return UIContextMenuConfiguration(identifier: id as NSUUID, previewProvider: nil) { [weak self] _ in
             guard let self else { return nil }
+            if case .split(let split, let left, let right) = items[id] {
+                return SplitEntryLook.menu(left: left, right: right, actions: splitActions(split))
+            }
             var top: [UIMenuElement] = []
-            if dataSource.canOpenInOtherPane, id != focusedID || otherID != nil {
+            if dataSource.canOpenInOtherPane, id != focusedTabID || otherID != nil {
                 let other = UIAction(title: "Open in Other Pane", image: UIImage(systemName: "rectangle.split.2x1")) { [weak self] _ in
                     self?.dataSource.openInOtherPane(id)
                     self?.reloadTabs()
@@ -423,11 +469,13 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     public func collectionView(
         _ collectionView: UICollectionView, itemsForBeginning session: any UIDragSession, at indexPath: IndexPath
     ) -> [UIDragItem] {
-        guard let id = diffable.itemIdentifier(for: indexPath) else { return [] }
+        guard let id = diffable.itemIdentifier(for: indexPath), let entry = items[id] else { return [] }
         dragDestination = nil
         Haptic.selection.prepare(in: collectionView)
         Haptic.drop.prepare(in: collectionView)
-        return [TabDrag.item(id: id, tab: items[id], newWindow: dataSource.newWindowActivity(for: id))]
+        // A split moves as one; outside the list it carries its focused half's page.
+        let tab = entry.tabs.first { $0.id == entry.primaryTabID }
+        return [TabDrag.item(id: id, tab: tab, newWindow: dataSource.newWindowActivity(for: entry.primaryTabID))]
     }
 
     public func collectionView(

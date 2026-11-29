@@ -350,6 +350,38 @@ final class EngineTabs {
         store.swapPanes(in: window)
     }
 
+    // MARK: Splits (docs/research/split-tab-entry.md)
+
+    /// The window's splits of one mode, on screen or not.
+    func splits(private isPrivate: Bool) -> [TabSplit] {
+        store.window(windowID)?.splits.filter { $0.tabs.first.flatMap { store.tabs[$0]?.isPrivate } == isPrivate } ?? []
+    }
+
+    /// The split both panes show now.
+    var shownSplit: TabSplit? { store.window(windowID)?.shownSplit }
+
+    /// Separate Tabs: both tabs stay open, each a tab of its own.
+    func separate(_ split: UUID) {
+        store.separate(split, in: window)
+        checkProfile()
+        scheduleChange()
+    }
+
+    /// Swap Sides for a split that is not on screen (`swapPanes` for the one that is).
+    func swapSplit(_ split: UUID) {
+        store.swapSplit(split, in: window)
+        scheduleChange()
+    }
+
+    /// Moves a split's two tabs together to `index` among the tabs its list shows.
+    func moveSplit(_ split: UUID, to index: Int) {
+        guard let first = store.window(windowID)?.splits.first(where: { $0.id == split })?.tabs.first,
+              let entry = store.tabs[first] else { return }
+        store.moveSplit(
+            split, in: window, to: index, among: pageEntries(private: entry.isPrivate, profile: entry.profileID).map(\.id)
+        )
+    }
+
     /// Closes a tab. Its state file and thumbnail stay for Reopen Closed Tab (a private tab keeps
     /// nothing). The pane then shows the store's choice (`selectedID`).
     func close(_ id: TabID) {
@@ -359,6 +391,8 @@ final class EngineTabs {
         let wasPrivate = store.tabs[id]?.isPrivate == true
         store.close(id)
         drop(id)
+        // A closed half of a split of two profiles leaves the window on the other's profile.
+        checkProfile()
         if wasPrivate { endPrivateSessionIfEmpty() }
     }
 
@@ -367,6 +401,7 @@ final class EngineTabs {
         let wasPrivate = store.tabs[id]?.isPrivate == true
         store.discard(id, refillingPane: refillingPane)
         drop(id)
+        checkProfile()
         if wasPrivate { endPrivateSessionIfEmpty() }
     }
 
@@ -378,6 +413,7 @@ final class EngineTabs {
         store.closeAllTabs(in: window, private: isPrivate, profile: profile)
         let after = Set(entries(private: isPrivate, profile: profile).map(\.id))
         for id in before.subtracting(after) { drop(id) }
+        checkProfile()
         if isPrivate { endPrivateSessionIfEmpty() }
     }
 

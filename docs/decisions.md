@@ -4511,3 +4511,61 @@ inner screen, iPad) came and went with the system's fade.
   one host, `dev` and this branch ran the same capture test with the same idle waits (~1.4 s per
   step, 41 s and 48 s in all), and every animation here is removed or the popover is gone when it
   ends; the slow run was the host.
+
+## A split is one tab entry; closing a half ends it; the tab list stays once shown (2026-11-29)
+
+Owner, on the Duo and the iPad: "when I use the side by side tabs [...] the tabs on top should
+mix into one tab with options to split them and turn them into single view each." "The app
+behaves weird when I close a tab in split mode [...] once I close one of them the one left should
+become a single view, not give me an empty tab on the closed one." "When I close tabs on the Duo
+it closes the tabs bar, that shouldn't be." Plan, model and edge cases:
+docs/research/split-tab-entry.md.
+
+- **Looked at.** Chrome's split view (desktop, 2025) and Arc's keep the two tabs as one tab in
+  the strip, which stays when another tab is chosen and has Separate, Swap and Close for each
+  side in its menu; closing one side leaves the other as a normal tab. Safari on iPad has no
+  pair: its Split View is two windows. Vivaldi tiles tabs but keeps two entries.
+- **Chosen: the pair is a thing the store keeps** (`TabWindow.splits`, next to `panes`). Two tabs
+  on screen are a split; a tab chosen while a split shows takes the whole window and the split
+  stays one entry; a tap on the entry brings it back. Before, a tab chosen in a split replaced
+  the focused pane's page and the pair was gone, and a closed half left its pane to a neighbour
+  or to a start page, the "empty tab on the closed one".
+- **One owner.** `TabStore` owns `panes` (what is on screen) and `splits` (which tabs belong
+  together) and keeps them in step in one function (`settleSplits`); the panes controller owns
+  only the views' arrangement. The lists read entries (`TabListEntries.make`).
+- **Closing a half ends the split,** from anywhere (the entry's menu or close button, Close Tab,
+  ⌘W, the switcher, a page closing itself): the page left takes the window, in one short spring
+  (`beginPaneCollapse`: the page widens from its pane, a picture of the closed pane closes toward
+  its edge; Reduce Motion: the picture fades). No close leaves an empty pane: a tab beside
+  another takes its pane with it, and two start pages side by side are one. A half closed alone
+  reopens as a tab of its own; a split closed whole (Close All Tabs, a closed window) reopens a
+  split.
+- **Where a split is managed:** the entry's menu (Separate Tabs, Swap Sides, Close for each
+  half). The page sheet keeps Swap Panes and Close Pane.
+- **Not chosen: one card in the switcher.** It would need a composed thumbnail and a second zoom
+  path, and the switcher is also the phone's list, where the pair is two tabs. The two cards sit
+  side by side and either brings the split back.
+- **Not chosen: dropping a tab on the entry** to replace a half: the strip's drag is the system
+  reorder session. Open in Other Pane does it.
+- **The tab list stays once shown.** Safari on iPad and macOS hides its tab bar at one tab unless
+  told to always show it (so closing the second tab makes the bar go, the moment the owner
+  objected to); Chrome, Firefox and Edge on iPad always show the strip, one tab alone in it;
+  Arc's sidebar is always there. The owner's earlier word stands for a window that never had two
+  tabs ("if I have one tab, the whole bar shows, and this looks weird", 2026-11-27): no list. But
+  a list that is on screen is where the finger is while closing tabs, so it now stays until the
+  list's last tab closes (`FixedChoices.tabListStaysOnceShown`; `DuoUIState.tabListHeld`, per
+  window and per list, each profile's tabs and the private tabs on their own; not saved: a cold
+  launch with one tab starts without the list). Not
+  chosen: always showing it on wide layouts (the 2026-11-27 objection), or a delay before it
+  leaves (it would still leave under the finger, only later). It does not touch the strip's
+  collapse on scroll: that hides the strip with the bar; this decides whether there is a strip.
+- **Private:** a split is one mode, and each mode's list is held on its own: a private window's
+  list stays after its second private tab, and goes when private browsing ends.
+- **A page at its top stays at its top when its pane changes width.** On the Duo's inner screen
+  a split opening left both pages a strip's height under their rest (WebKit lays the page out
+  again and leaves it at its own top, the obscured inset; `keepPageTopUnderBar` only answers a
+  move to exactly that offset), and the strip, which follows the pages' offsets since the strip
+  collapse, hid: the split's entry was gone the moment the split opened.
+  `keepPageTopsAcrossPaneResize` puts the pages that were resting at their top back there once
+  the resize has settled (three passes over half a second, the strip held meanwhile so it does
+  not blink); a page the reader had scrolled, or one under a finger, is left alone.

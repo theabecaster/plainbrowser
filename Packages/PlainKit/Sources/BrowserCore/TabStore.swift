@@ -63,7 +63,10 @@ public final class TabStore {
                 id.flatMap { placed[$0] == stored.id ? $0 : nil }
             }
             let profile = known.contains(stored.profileID) ? stored.profileID : Profile.defaultID
-            windows.append(TabWindow(id: stored.id, tabIDs: ids, panes: panes, focusedPane: stored.focusedPane, profileID: profile))
+            windows.append(TabWindow(
+                id: stored.id, tabIDs: ids, panes: panes, focusedPane: stored.focusedPane, profileID: profile,
+                splits: stored.splits
+            ))
         }
         if windows.isEmpty { windows.append(TabWindow()) }
         // Tabs no window lists (an older database, or a damaged one) join the first window.
@@ -87,6 +90,8 @@ public final class TabStore {
         windowOfTab = placed
         self.profiles = profiles
         recentlyClosed = Array(Self.batches(session.recentlyClosed, keeping: known).suffix(FixedChoices.recentlyClosedLimit))
+        // Saved splits are checked like everything else read back (`settleSplits`, rule 1).
+        for index in self.windows.indices { settleSplits(index) }
     }
 
     // MARK: Reading
@@ -149,8 +154,10 @@ public final class TabStore {
         let index = windowIndex(target)!
         windows[index].tabIDs += moving.tabIDs
         windows[index].privateTabIDs += moving.privateTabIDs
+        windows[index].splits += moving.splits
         Self.normalizePinned(&windows[index].tabIDs, entries: tabs)
         for id in moving.tabIDs + moving.privateTabIDs { windowOfTab[id] = target }
+        settleSplits(index)
         saveSession()
     }
 
@@ -231,8 +238,10 @@ public final class TabStore {
     }
 
     /// Shows a tab in a pane of its window and focuses that pane. Without `pane`, a tab already on
-    /// screen just gets focus, and any other tab shows in the focused pane. With `pane`, a tab
-    /// already in the other pane trades places with what `pane` showed.
+    /// screen just gets focus; a tab of a split that is not on screen brings its split; any other
+    /// tab shows alone when a split is on screen (the split stays a pair, off screen), else in the
+    /// focused pane. With `pane`, a tab already in the other pane trades places with what `pane`
+    /// showed.
     public func select(_ id: TabID, pane: Int? = nil) {
         guard let windowID = windowOfTab[id], let index = windowIndex(windowID) else { return }
         show(id, inPane: pane, windowIndex: index)
@@ -240,7 +249,8 @@ public final class TabStore {
     }
 
     /// Closes a tab. A pane that showed it shows the tab's opener when that is still open and not
-    /// in the other pane, else the next tab, else the previous one, else the start page.
+    /// in the other pane, else the next tab, else the previous one, else the start page. A half of
+    /// the split on screen takes its pane with it: the other half fills the window.
     public func close(_ id: TabID) {
         close([id])
     }
@@ -257,9 +267,9 @@ public final class TabStore {
     /// (the gallery opened over the empty tab: nothing else is on screen yet).
     public func discard(_ id: TabID, refillingPane: Bool = true) {
         guard let windowID = windowOfTab[id], let index = windowIndex(windowID), let entry = tabs[id] else { return }
-        let shownIn = windows[index].panes.indices.filter { windows[index].panes[$0] == id }
+        let before = Set(windows[index].panes.compactMap { $0 })
         remove(id, windowIndex: index)
-        if !refillingPane { for pane in shownIn { windows[index].panes[pane] = nil } }
+        if !refillingPane { clearRefilledPanes(index, shownBefore: before) }
         clearOpeners(of: [id])
         if !entry.isPrivate { saveSession() }
     }
@@ -274,10 +284,9 @@ public final class TabStore {
             : tabs(in: window, profile: profile).map(\.id)
                 .filter { !(FixedChoices.closeAllKeepsPinnedTabs && tabs[$0]?.isPinned == true) }
         guard !ids.isEmpty else { return }
-        let gone = Set(ids)
-        let emptied = windows[index].panes.indices.filter { windows[index].panes[$0].map(gone.contains) == true }
+        let before = Set(windows[index].panes.compactMap { $0 })
         _ = closeTabs(ids)
-        for pane in emptied { windows[index].panes[pane] = nil }
+        clearRefilledPanes(index, shownBefore: before)
         saveSession()
     }
 
@@ -381,13 +390,16 @@ public final class TabStore {
             removed += doomed
             if windows[index].profileID == id { windows[index].profileID = Profile.defaultID }
             // Panes the deletion emptied show Personal's latest tab, else the start page.
-            for pane in emptied where windows[index].panes[pane] == nil {
+            // By what the panes show now, not by the indices from before: a pane may have gone
+            // with its tab.
+            for pane in windows[index].panes.indices where !emptied.isEmpty && windows[index].panes[pane] == nil {
                 let shown = Set(windows[index].panes.compactMap { $0 })
                 let latest = tabs(in: windows[index].id, profile: Profile.defaultID)
                     .filter { !shown.contains($0.id) }
                     .max { $0.lastActiveAt < $1.lastActiveAt }
                 windows[index].panes[pane] = latest?.id
             }
+            settleSplits(index)
         }
         clearOpeners(of: Set(removed))
         recentlyClosed = Self.batches(recentlyClosed, keeping: Set(profiles.map(\.id)).subtracting([id]))
@@ -472,12 +484,15 @@ public final class TabStore {
         guard let index = windowIndex(window), windows[index].panes.count > 1,
               windows[index].panes.indices.contains(pane) else { return }
         if touching, let id = windows[index].panes[pane] { touch(id) }
+        // The pair on screen ends with its pane: both are tabs of their own again.
+        if let shown = windows[index].shownSplit { windows[index].splits.removeAll { $0.id == shown.id } }
         windows[index].panes.remove(at: pane)
         windows[index].focusedPane = 0
         // The remaining pane's tab decides the window's profile.
         if let id = windows[index].panes[0], let entry = tabs[id], !entry.isPrivate {
             windows[index].profileID = entry.profileID
         }
+        settleSplits(index)
         saveSession()
     }
 
@@ -489,6 +504,7 @@ public final class TabStore {
         if let id = windows[index].panes[pane], let entry = tabs[id], !entry.isPrivate {
             windows[index].profileID = entry.profileID
         }
+        settleSplits(index)
         saveSession()
     }
 
@@ -497,7 +513,156 @@ public final class TabStore {
         guard let index = windowIndex(window), windows[index].panes.count == 2 else { return }
         windows[index].panes.swapAt(0, 1)
         windows[index].focusedPane = 1 - windows[index].focusedPane
+        settleSplits(index)
         saveSession()
+    }
+
+    // MARK: Splits (docs/research/split-tab-entry.md)
+
+    /// Separate Tabs: the two tabs of a split are tabs of their own again. When the split is on
+    /// screen the window shows its focused tab alone.
+    public func separate(_ split: UUID, in window: WindowID) {
+        guard let index = windowIndex(window), let position = windows[index].splits.firstIndex(where: { $0.id == split })
+        else { return }
+        let isShown = windows[index].shownSplit?.id == split
+        windows[index].splits.remove(at: position)
+        if isShown {
+            let other = 1 - windows[index].focusedPane
+            if let id = windows[index].panes[other] { touch(id) }
+            windows[index].panes.remove(at: other)
+            windows[index].focusedPane = 0
+        }
+        settleSplits(index)
+        saveSession()
+    }
+
+    /// Swap Sides for a split, on screen (as `swapPanes`) or not.
+    public func swapSplit(_ split: UUID, in window: WindowID) {
+        guard let index = windowIndex(window), let position = windows[index].splits.firstIndex(where: { $0.id == split })
+        else { return }
+        if windows[index].shownSplit?.id == split { return swapPanes(in: window) }
+        windows[index].splits[position].tabs.swapAt(0, 1)
+        windows[index].splits[position].focused = 1 - windows[index].splits[position].focused
+        let swapped = windows[index].splits[position]
+        seat(swapped, in: &windows[index])
+        saveSession()
+    }
+
+    /// Moves a split's two tabs together so they sit at `index` of `shown` (their list as a screen
+    /// shows it, as `move(_:to:among:)`), left then right. A pinned half and an unpinned one each
+    /// stay in their own part of the list.
+    public func moveSplit(_ split: UUID, in window: WindowID, to index: Int, among shown: [TabID]) {
+        guard let position = self.window(window)?.splits.firstIndex(where: { $0.id == split }),
+              let pair = self.window(window)?.splits[position].tabs, pair.count == 2 else { return }
+        let others = shown.filter { !pair.contains($0) }
+        move(pair[0], to: index, among: others)
+        // Right after its partner, wherever the pinned bound let that land.
+        var withLeft = others
+        withLeft.insert(pair[0], at: min(max(0, index), others.count))
+        move(pair[1], to: min(max(0, index), others.count) + 1, among: withLeft)
+    }
+
+    /// Keeps `splits` and `panes` in step after any change of either (one place for the rules).
+    /// Running it again changes nothing.
+    /// 1. A split is two different tabs of this window, of one mode (both private or both
+    ///    regular), each in one split only; any other is gone. Two profiles may share a split,
+    ///    as before: the focused pane decides the window's profile, and the lists, which show one
+    ///    profile, show that half as a tab.
+    /// 2. Two tabs on screen are a split, in pane order, and sit together in the list; a split
+    ///    either was in before is gone. Tabs that can't be a split (rule 1) never share the
+    ///    screen: the focused one stays.
+    /// 3. A tab on screen whose split is not on screen brings it: the panes become that split
+    ///    (the tab a closed tab hands its pane to, a reopened tab).
+    private func settleSplits(_ index: Int) {
+        var window = windows[index]
+        let windowID = window.id
+        var used = Set<TabID>()
+        var ids = Set<UUID>()
+        window.splits.removeAll { split in
+            guard split.tabs.count == 2, canPair(split.tabs[0], split.tabs[1], in: windowID),
+                  !used.contains(split.tabs[0]), !used.contains(split.tabs[1]), ids.insert(split.id).inserted
+            else { return true }
+            used.formUnion(split.tabs)
+            return false
+        }
+        for position in window.splits.indices where !(0...1).contains(window.splits[position].focused) {
+            window.splits[position].focused = 0
+        }
+        if window.panes.count == 2, let left = window.panes[0], let right = window.panes[1] {
+            if !canPair(left, right, in: window.id) {
+                window.panes = [window.panes[window.focusedPane]]
+                window.focusedPane = 0
+            } else if let position = window.splits.firstIndex(where: { Set($0.tabs) == [left, right] }) {
+                window.splits[position].tabs = [left, right]
+                window.splits[position].focused = window.focusedPane
+                let seated = window.splits[position]
+                seat(seated, in: &window)
+            } else {
+                window.splits.removeAll { $0.tabs.contains(left) || $0.tabs.contains(right) }
+                let split = TabSplit(tabs: [left, right], focused: window.focusedPane)
+                window.splits.append(split)
+                seat(split, in: &window)
+            }
+        }
+        // Two start pages side by side are one start page.
+        if window.panes.count == 2, window.panes.allSatisfy({ $0 == nil }) {
+            window.panes = [nil]
+            window.focusedPane = 0
+        }
+        if window.shownSplit == nil {
+            let onScreen = ([window.panes[window.focusedPane]] + window.panes).compactMap { $0 }
+            if let id = onScreen.first(where: { window.split(of: $0) != nil }),
+               let position = window.splits.firstIndex(where: { $0.tabs.contains(id) }) {
+                let focused = window.splits[position].tabs.firstIndex(of: id) ?? 0
+                window.splits[position].focused = focused
+                window.panes = window.splits[position].tabs
+                window.focusedPane = focused
+                let seated = window.splits[position]
+                seat(seated, in: &window)
+            }
+        }
+        windows[index] = window
+    }
+
+    /// Whether two tabs may be a split: different tabs of `window`, both private or both regular.
+    private func canPair(_ left: TabID, _ right: TabID, in window: WindowID) -> Bool {
+        guard left != right, let a = tabs[left], let b = tabs[right] else { return false }
+        return windowOfTab[left] == window && windowOfTab[right] == window && a.isPrivate == b.isPrivate
+    }
+
+    /// Puts a split's tabs next to each other in their list, left then right, at the place of the
+    /// first of them: Separate Tabs then parts the entry in place, and the switcher shows them as
+    /// neighbours. Not a pinned tab with an unpinned one, or tabs of two profiles: each stays in
+    /// its own part of the list.
+    private func seat(_ split: TabSplit, in window: inout TabWindow) {
+        guard split.tabs.count == 2, let left = tabs[split.tabs[0]], let right = tabs[split.tabs[1]],
+              left.isPinned == right.isPinned, left.isPrivate || left.profileID == right.profileID else { return }
+        var list = left.isPrivate ? window.privateTabIDs : window.tabIDs
+        guard let first = list.firstIndex(of: left.id), let second = list.firstIndex(of: right.id), second != first + 1
+        else { return }
+        let place = min(first, second)
+        list.removeAll { $0 == left.id || $0 == right.id }
+        list.insert(contentsOf: [left.id, right.id], at: min(place, list.count))
+        if left.isPrivate {
+            window.privateTabIDs = list
+        } else {
+            window.tabIDs = list
+        }
+    }
+
+    /// After tabs closed with "panes that showed them show the start page": a pane now showing a
+    /// tab that was not on screen before (the tab a closed one handed its pane to) is emptied. A
+    /// tab that was on screen and stays open keeps its pane.
+    private func clearRefilledPanes(_ index: Int, shownBefore: Set<TabID>) {
+        for pane in windows[index].panes.indices {
+            if let id = windows[index].panes[pane], !shownBefore.contains(id) { windows[index].panes[pane] = nil }
+        }
+        // A refill may have brought a whole split: one start-page pane is enough.
+        if windows[index].panes.allSatisfy({ $0 == nil }) {
+            windows[index].panes = [nil]
+            windows[index].focusedPane = 0
+        }
+        settleSplits(index)
     }
 
     // MARK: Recently closed
@@ -542,6 +707,15 @@ public final class TabStore {
             reopened.append(entry.id)
             if closed.pane != nil { toShow.append(closed) }
         }
+        // Splits closed whole are splits again, before anything shows (a tab shown brings its split).
+        for (splitID, halves) in Dictionary(grouping: batch.tabs.filter { $0.splitID != nil }, by: { $0.splitID! }) {
+            let sides = halves.sorted { ($0.splitSide ?? 0) < ($1.splitSide ?? 0) }.map(\.entry.id)
+            guard sides.count == 2, sides.allSatisfy(reopened.contains), let windowID = windowOfTab[sides[0]],
+                  let index = windowIndex(windowID) else { continue }
+            let focused = halves.first { $0.wasFocused }.flatMap { sides.firstIndex(of: $0.entry.id) } ?? 0
+            windows[index].splits.append(TabSplit(id: splitID, tabs: sides, focused: focused))
+            settleSplits(index)
+        }
         // Openers are checked once the whole batch is back: a child may come before its opener.
         for id in reopened {
             if let opener = tabs[id]?.openerID, tabs[opener] == nil { tabs[id]?.openerID = nil }
@@ -549,15 +723,13 @@ public final class TabStore {
         if toShow.isEmpty, let first = batch.tabs.first(where: { reopened.contains($0.entry.id) }) {
             toShow = [first]
         }
-        // Each back in its own pane (a closed split comes back whole); the focused one last.
+        // The focused one last. A half of a split closed whole brings its split (`show`); any
+        // other tab shows as a tab chosen by hand, never into a pane beside a page it was not
+        // paired with.
         for closed in toShow.sorted(by: { !$0.wasFocused && $1.wasFocused }) {
             let id = closed.entry.id
             guard let windowID = windowOfTab[id], let index = windowIndex(windowID) else { continue }
-            // A closed window comes back with one pane; a split in it gets its second pane back.
-            if let pane = closed.pane, pane < FixedChoices.maxPanesPerWindow {
-                while windows[index].panes.count <= pane { windows[index].panes.append(nil) }
-            }
-            show(id, inPane: closed.pane, windowIndex: index)
+            show(id, inPane: nil, windowIndex: index, alone: true)
         }
         saveSession()
         return reopened
@@ -664,7 +836,8 @@ public final class TabStore {
                 WindowSession(
                     id: window.id, tabIDs: window.tabIDs,
                     panes: window.panes.map { id in id.flatMap { tabs[$0]?.isPrivate == false ? $0 : nil } },
-                    focusedPane: window.focusedPane, profileID: window.profileID
+                    focusedPane: window.focusedPane, profileID: window.profileID,
+                    splits: window.splits.filter { $0.tabs.allSatisfy { tabs[$0]?.isPrivate == false } }
                 )
             },
             tabs: windows.flatMap(\.tabIDs).compactMap { tabs[$0] },
@@ -713,8 +886,27 @@ public final class TabStore {
     /// Puts `id` in a pane of window `index` and focuses it. When the tab is already in the other
     /// pane, the two panes trade tabs, unless `refillVacated`, which fills the vacated pane with a
     /// neighbour instead (a split moving the tab over).
-    private func show(_ id: TabID, inPane pane: Int?, windowIndex index: Int, refillVacated: Bool = false) {
+    /// `alone`: a tab without a split takes the whole window even beside a start-page pane (a
+    /// reopened tab never pairs with a page it was not closed with).
+    private func show(
+        _ id: TabID, inPane pane: Int?, windowIndex index: Int, refillVacated: Bool = false, alone: Bool = false
+    ) {
+        defer { settleSplits(index) }
         var window = windows[index]
+        // An ordinary choice of a tab that is not on screen: a tab with a split brings its split;
+        // any other tab shows alone while a split is on screen (the split stays a pair).
+        if pane == nil, !window.panes.contains(id) {
+            let split = window.split(of: id)
+            if split != nil || (window.panes.count == 2 && (alone || window.panes.allSatisfy { $0 != nil })) {
+                for old in window.panes.compactMap({ $0 }) where split?.tabs.contains(old) != true { touch(old) }
+                window.panes = split?.tabs ?? [id]
+                window.focusedPane = window.panes.firstIndex(of: id) ?? 0
+                if let entry = tabs[id], !entry.isPrivate { window.profileID = entry.profileID }
+                windows[index] = window
+                touch(id)
+                return
+            }
+        }
         // Without a pane, a tab already on screen keeps its pane, which gets focus.
         let target = pane.flatMap { window.panes.indices.contains($0) ? $0 : nil }
             ?? window.panes.firstIndex(of: id) ?? window.focusedPane
@@ -726,9 +918,10 @@ public final class TabStore {
                     windows[index] = window
                     let isPrivate = tabs[id]?.isPrivate == true
                     let list = isPrivate ? window.privateTabIDs : window.tabIDs
+                    // Never a tab of another split: taking it would undo that split unasked.
                     windows[index].panes[current] = replacement(
                         nearIndex: list.firstIndex(of: id), in: window, opener: nil, isPrivate: isPrivate,
-                        profile: tabs[id]?.profileID ?? window.profileID
+                        profile: tabs[id]?.profileID ?? window.profileID, skippingSplits: true
                     )
                     windows[index].focusedPane = target
                     if let entry = tabs[id], !entry.isPrivate { windows[index].profileID = entry.profileID }
@@ -762,27 +955,40 @@ public final class TabStore {
         } else {
             window.tabIDs.removeAll { $0 == id }
         }
-        for pane in window.panes.indices where window.panes[pane] == id {
-            window.panes[pane] = nil
-            window.panes[pane] = replacement(
-                nearIndex: position, in: window, opener: entry.openerID, isPrivate: entry.isPrivate,
-                profile: entry.profileID
-            )
+        if let pane = window.panes.firstIndex(of: id) {
+            if window.panes.count == 2, let other = window.panes[1 - pane] {
+                // A tab beside another: its pane goes with it and the other fills the window. A
+                // close never leaves an empty pane (owner, 2026-11-29).
+                window.panes = [other]
+                window.focusedPane = 0
+                if let entry = tabs[other], !entry.isPrivate { window.profileID = entry.profileID }
+            } else {
+                window.panes[pane] = nil
+                window.panes[pane] = replacement(
+                    nearIndex: position, in: window, opener: entry.openerID, isPrivate: entry.isPrivate,
+                    profile: entry.profileID
+                )
+            }
         }
         windows[index] = window
         tabs[id] = nil
         windowOfTab[id] = nil
+        settleSplits(index)
     }
 
     /// The tab a pane shows after its tab goes away: the closing tab's opener, else the tab now at
     /// its index, else earlier ones; never one already in another pane, and for a regular tab
     /// only one of the same profile (another profile's page would sign in as someone else).
     private func replacement(
-        nearIndex position: Int?, in window: TabWindow, opener: TabID?, isPrivate: Bool, profile: ProfileID
+        nearIndex position: Int?, in window: TabWindow, opener: TabID?, isPrivate: Bool, profile: ProfileID,
+        skippingSplits: Bool = false
     ) -> TabID? {
         let shown = Set(window.panes.compactMap { $0 })
         let list = isPrivate ? window.privateTabIDs : window.tabIDs
-        let fits = { (id: TabID) in !shown.contains(id) && (isPrivate || self.tabs[id]?.profileID == profile) }
+        let fits = { (id: TabID) in
+            !shown.contains(id) && (isPrivate || self.tabs[id]?.profileID == profile)
+                && !(skippingSplits && window.split(of: id) != nil)
+        }
         if FixedChoices.closingChildSelectsOpener, let opener, list.contains(opener), fits(opener) {
             return opener
         }
@@ -809,10 +1015,16 @@ public final class TabStore {
             guard let windowID = windowOfTab[id], let window = window(windowID), let entry = tabs[id] else { continue }
             targets.append((id, windowID))
             if !entry.isPrivate, let position = window.tabIDs.firstIndex(of: id) {
+                // A split closed whole comes back a split. A half closed without its partner comes
+                // back a tab of its own: back in its pane it would pair with whatever shows then.
+                let split = window.split(of: id)
+                let whole = split.map { $0.tabs.allSatisfy(ids.contains) } ?? false
                 batch.append(ClosedTab(
                     entry: entry, windowID: windowID, index: position,
                     previousTabID: position > 0 ? window.tabIDs[position - 1] : nil,
-                    pane: window.panes.firstIndex(of: id), wasFocused: window.selectedTabID == id
+                    pane: split != nil && !whole ? nil : window.panes.firstIndex(of: id),
+                    wasFocused: window.selectedTabID == id,
+                    splitID: whole ? split?.id : nil, splitSide: whole ? split?.tabs.firstIndex(of: id) : nil
                 ))
             }
         }
@@ -833,10 +1045,12 @@ public final class TabStore {
     private func recordClosed(_ ids: [TabID], from window: TabWindow) {
         let batch = ids.enumerated().compactMap { position, id -> ClosedTab? in
             guard let entry = tabs[id] else { return nil }
+            let split = window.split(of: id)
             return ClosedTab(
                 entry: entry, windowID: window.id, index: position,
                 previousTabID: position > 0 ? ids[position - 1] : nil,
-                pane: window.panes.firstIndex(of: id), wasFocused: window.selectedTabID == id
+                pane: window.panes.firstIndex(of: id), wasFocused: window.selectedTabID == id,
+                splitID: split?.id, splitSide: split?.tabs.firstIndex(of: id)
             )
         }
         pushClosed(batch)

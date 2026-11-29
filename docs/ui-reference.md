@@ -145,7 +145,11 @@ and the two-finger scrub closes the search field or the overview.
   Layout Above adds a 34 pt strip under the bar from the second tab; Left and Right show a 52 pt
   rail of site icons beside the page instead, in landscape and portrait, which widens to titles
   (a drag, or Show Titles at its foot). With one tab neither shows: the page has the room, and
-  the list comes in from its edge with the second tab. The strip is as wide as its tabs, from
+  the list comes in from its edge with the second tab; once there it stays while the mode has a
+  tab. Two tabs side by side are one entry (a capsule two tabs wide in the strip, a row two tabs
+  tall in the sidebar; the half without the focus dimmed), which stays while another tab is on
+  screen; its menu is where a split is managed: Separate Tabs, Swap Sides, Close for each half
+  (docs/research/split-tab-entry.md). The strip is as wide as its tabs, from
   the leading edge, up to the screen's width, and starts 10 pt under the status items. Every tab in a list is its own plate (the
   one on screen a solid card ringed in Lagoon, the others a veil with a hairline). Where the status items keep
   to a corner (the inner screen) the bar sits on their row. Behind the row and the strip is one

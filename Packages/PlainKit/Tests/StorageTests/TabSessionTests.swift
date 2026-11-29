@@ -35,7 +35,7 @@ import Testing
         #expect(restored.session == store.session)
         #expect(restored.windows[0].tabIDs == [b, a, child])
         #expect(restored.windows[0].privateTabIDs.isEmpty, "private tabs are never written")
-        #expect(restored.windows[0].panes == [nil, child])
+        #expect(restored.windows[0].panes == [child], "a private and a regular page never share the screen")
         #expect(restored.tabs[a]?.thumbnail == TabThumbnail(fileName: "x.jpg", revision: 3))
         #expect(restored.tabs[child]?.openerID == a)
         #expect(restored.recentlyClosed.map { $0.tabs.map(\.entry.id) } == [[closed]])

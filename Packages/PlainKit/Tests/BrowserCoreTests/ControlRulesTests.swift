@@ -393,10 +393,28 @@ import Testing
             state.condition = condition
             #expect(ControlRules(state).translate == .hidden, "\(condition)")
         }
-        state.condition = .loaded
+        state.isWebPage = false
+        #expect(ControlRules(state).translate == .hidden)
+    }
+
+    @Test func translateFollowsThePageUnderTheReader() {
+        var state = Self.page()
         state.isReaderOpen = true
-        #expect(ControlRules(state).translate == .hidden, "under the reader it acts out of sight")
-        state.isReaderOpen = false
+        #expect(ControlRules(state).translate == .hidden, "an article in a language the user reads")
+        state.isForeignLanguage = true
+        #expect(ControlRules(state).translate == .translate, "a foreign page, reader open")
+        state.condition = .loading
+        #expect(ControlRules(state).translate == .translate, "the article has finished; the page's load state does not gate it")
+        state.condition = .loaded
+        state.isTranslated = true
+        #expect(ControlRules(state).translate == .showOriginal, "translated page, reader open")
+        state.isForeignLanguage = false
+        #expect(ControlRules(state).translate == .showOriginal, "the way back stays")
+        for condition in [PageCondition.failed, .crashed, .awaitingResubmit] {
+            state.condition = condition
+            #expect(ControlRules(state).translate == .showOriginal, "the reader stays over \(condition)")
+        }
+        state.condition = .loaded
         state.isWebPage = false
         #expect(ControlRules(state).translate == .hidden)
     }

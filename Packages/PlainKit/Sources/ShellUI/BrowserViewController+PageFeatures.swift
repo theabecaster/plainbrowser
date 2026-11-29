@@ -69,9 +69,6 @@ extension BrowserViewController {
     /// reader too: the reader is a view of the page and follows its translation
     /// (`WebViewPool.setReader(_:for:)`), so the item acts on what the user reads.
     func translateMenuItems(for tab: Tab, item: TranslateItem) -> [UIMenuElement] {
-        // TODO(B5): fold this into `ControlRules.translate` (`isReaderOpen` no longer hides it:
-        // `.showOriginal` while translated, `.translate` on a foreign page) and drop the override.
-        let item = isShowingReader ? Self.readerTranslateItem(for: tab) : item
         switch item {
         case .hidden:
             return []
@@ -95,13 +92,6 @@ extension BrowserViewController {
             translate.accessibilityIdentifier = "menu.translate"
             return [translate]
         }
-    }
-
-    /// The translate item while the reader shows the tab's article: as on the page, minus the
-    /// page's load state (the article has finished).
-    static func readerTranslateItem(for tab: Tab) -> TranslateItem {
-        if tab.translation != .original { return .showOriginal }
-        return tab.translationTarget != nil ? .translate : .hidden
     }
 
     /// Keeps the engine told which reader view is over the tab on screen, so the reader follows

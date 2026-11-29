@@ -1375,27 +1375,45 @@ public enum FixedChoices {
     public static let chatIdentityParameters: Set<String> = [
         "id", "p", "t", "v", "title", "article", "story", "item", "post", "thread", "topic", "tid", "pid", "page_id",
     ]
-    /// Sites whose page names are a different set of parameters: this list replaces
-    /// `chatIdentityParameters` there. YouTube's `t` is a start time, not a page; X has none.
+    /// Sites, or one route of a site (`host/path`, matched on the whole path before the host's
+    /// own entry), whose page names are a different set of parameters: this list replaces
+    /// `chatIdentityParameters` there. YouTube's watch page is its video `v` (its `t` is a start
+    /// time); its playlist page is the playlist `list`. X has none.
     public static let chatSiteIdentityParameters: [String: Set<String>] = [
-        "youtube.com": ["v"], "x.com": [], "news.ycombinator.com": ["id"], "play.google.com": ["id"],
+        "youtube.com/playlist": ["list"], "youtube.com": ["v"], "x.com": [], "news.ycombinator.com": ["id"],
+        "play.google.com": ["id"],
     ]
-    /// Parameters a site uses for something public that is not the page's identity: not kept, not
-    /// read as a search or a secret, not counted against a script-like page. YouTube's playlist,
-    /// position, start time and share ids; X's share-source `s` and tracking `t`.
+    /// Parameters a site (or one of its routes, as above) uses for something public that is not
+    /// the page's identity: not kept, not read as a search or a secret, not counted against a
+    /// script-like page. On YouTube's watch page the playlist, position, start time and share
+    /// ids are context for the video; X's share-source `s` and tracking `t`.
     public static let chatIgnoredParameters: [String: Set<String>] = [
+        "youtube.com/playlist": ["index", "si", "pp", "feature"],
         "youtube.com": ["list", "index", "t", "si", "pp", "feature", "ab_channel", "start"],
         "x.com": ["s", "t"],
     ]
+    /// Identity parameters whose values are public ids that look like tokens, per route, with
+    /// the prefixes that mark the public kinds: YouTube playlists (`PL`), albums (`OL`) and
+    /// uploads (`UU`). Their values skip the opaque-value check; other prefixes (`LL` liked,
+    /// `WL` watch later) are personal and stay checked.
+    public static let chatPublicIDParameters: [String: [String: [String]]] = [
+        "youtube.com/playlist": ["list": ["PL", "OL", "UU"]],
+    ]
+    /// The longest public id `chatPublicIDParameters` accepts, in letters, digits, `-` and `_`:
+    /// YouTube playlist ids are 18 to 34 characters.
+    public static let chatPublicIDMaxLength = 64
     /// The last path segment of a script page whose identity is in its query (`viewtopic.php`,
     /// `index.aspx`), and `index.*` of any kind. Such a page with parameters beyond identity and
     /// tracking ones is site only: which of them name the page cannot be told.
     public static let chatScriptExtensions: Set<String> = ["php", "aspx", "asp", "jsp", "cgi", "do", "pl", "cfm"]
-    /// Other addresses of one page, per site: `{name}` matches one path segment, and the first
-    /// pattern that matches the whole path gives the page's own address. YouTube's embed, Shorts
-    /// and live players show the watch page's video; a Reddit post with or without its title
-    /// slug is one post, and a comment keeps its own id.
-    public static let chatPageAliases: [String: [(pattern: String, page: String)]] = [
+    /// Other addresses of one page, per site: `{name}` matches one path segment, `{name#}` one
+    /// made of digits, and the first pattern that matches the whole path gives the page's own
+    /// address. YouTube's embed, Shorts and live players show the watch page's video; a Reddit
+    /// post with or without its title slug is one post, and a comment keeps its own id; an Amazon
+    /// product is its ASIN whatever slug or referral segment surrounds it; a Stack Exchange
+    /// question is its number without the slug, its short `/q/` link the same, and an answer is
+    /// its own number (`/a/<id>`) in every form.
+    public static let chatPageAliases: [String: [(pattern: String, page: String)]] = amazonAliases.merging(stackExchangeAliases) { $1 }.merging([
         "youtube.com": [
             ("/embed/{id}", "/watch?v={id}"), ("/shorts/{id}", "/watch?v={id}"), ("/live/{id}", "/watch?v={id}"),
         ],
@@ -1404,7 +1422,23 @@ public enum FixedChoices {
             ("/r/{sub}/comments/{id}/{slug}/{comment}", "/r/{sub}/comments/{id}/comment/{comment}"),
             ("/r/{sub}/comments/{id}/{slug}", "/r/{sub}/comments/{id}"),
         ],
-    ]
+    ]) { $1 }
+    private static let amazonAliases: [String: [(pattern: String, page: String)]] = Dictionary(
+        uniqueKeysWithValues: ["amazon.com", "amazon.co.uk", "amazon.de", "amazon.fr", "amazon.ca", "amazon.co.jp", "amazon.in"].map { host in
+            (host, [
+                ("/{slug}/dp/{asin}", "/dp/{asin}"), ("/{slug}/dp/{asin}/{ref}", "/dp/{asin}"), ("/dp/{asin}/{ref}", "/dp/{asin}"),
+                ("/gp/product/{asin}", "/dp/{asin}"), ("/gp/product/{asin}/{ref}", "/dp/{asin}"),
+            ])
+        }
+    )
+    private static let stackExchangeAliases: [String: [(pattern: String, page: String)]] = Dictionary(
+        uniqueKeysWithValues: ["stackoverflow.com", "stackexchange.com", "superuser.com", "serverfault.com", "askubuntu.com", "mathoverflow.net"].map { host in
+            (host, [
+                ("/questions/{id#}/{slug}", "/questions/{id#}"), ("/questions/{id#}/{slug}/{answer#}", "/a/{answer#}"),
+                ("/q/{id#}", "/questions/{id#}"), ("/q/{id#}/{user#}", "/questions/{id#}"), ("/a/{answer#}/{user#}", "/a/{answer#}"),
+            ])
+        }
+    )
     /// Short-link hosts whose first path segment is a page id, and the address it stands for:
     /// one thread for a video however it was shared.
     public static let chatShortLinks: [String: String] = ["youtu.be": "https://www.youtube.com/watch?v="]
@@ -1438,9 +1472,26 @@ public enum FixedChoices {
     /// token's groups.
     public static let chatSlugShortMixedLength = 6
     public static let chatSlugMaxShortMixed = 2
-    /// The longest id (letters and digits mixed) a slug may end with after two words or more, as
-    /// Medium's `my-post-title-3f9a8b7c6d5e` does.
+    /// The longest id (letters and digits mixed) a slug may end with after `chatSlugTrailingIDMinWords`
+    /// words, as Medium's `my-post-title-3f9a8b7c6d5e` does.
     public static let chatSlugTrailingIDLength = 12
+    /// The words (of `chatSlugMinWordLength` letters or more) a slug needs before a trailing id:
+    /// one word and an id is the shape of a share link (`/doc/report-a1b2c3d4e5f6`).
+    public static let chatSlugTrailingIDMinWords = 2
+    /// A slug's letter part counts as a word that can excuse mixed parts (`128GB`, a trailing id)
+    /// only from this length: one- to three-letter chunks are what a token split by hyphens
+    /// leaves (`a3f9-bec-d2c8-efa`, `Qm-Zp-Rt`), so they never vouch for anything. A short
+    /// chunk still counts toward a slug's word share when it has a vowel (`how-to-do-it`).
+    public static let chatSlugMinWordLength = 4
+    /// A run of hex digits (with a letter) at least this long is a token, word-like or not: no
+    /// word is made of a to f alone past ten letters (`feedbacked`), and 64-bit ids are 16.
+    public static let chatSecretHexLength = 16
+    /// A host label that names the site is checked more strictly than a path segment, because
+    /// a wrong answer is sent before any confirmation: from this length, hex with a digit or a
+    /// part mixing letters and digits that no word vouches for makes it a token
+    /// (`a3f9c0e1.github.io`, `a3f9-bec-d2c8-efa.github.io`), where `my-blog-2024` and
+    /// `rust-lang` are names.
+    public static let chatHostLabelTokenLength = 8
     /// The share of a slug's letters that must sit in word-like humps: an article title with an odd
     /// word (`strengths`) passes, random letters do not.
     public static let chatSlugWordShare = 0.6
@@ -1464,6 +1515,8 @@ public enum FixedChoices {
     public static let chatWordLongMaxConsonantPairs = 0.5
     /// A word has no run of more consonants than this: English stops at five (`strengths`).
     public static let chatWordMaxConsonantRun = 5
+    /// The letters counted as vowels by the word tests. `y` is one: `rhythm`, `my`, `by`.
+    public static let chatWordVowels: Set<UInt8> = Set("aeiouy".utf8)
     /// A file extension dropped before a run is judged (`.html`, `.jpg`): at most this long.
     public static let chatFileExtensionMaxLength = 5
 }

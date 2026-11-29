@@ -166,7 +166,9 @@ public enum ChatKey {
     }
 
     /// The thread's hash: lowercase hex of SHA-256 over the UTF-8 of `site + "\n" + pathKey`.
-    public static func urlHash(site: String, pathKey: String) -> String {
+    /// Internal: only keys this file made, so bounded and validated, are hashed (`ChatKeys` holds
+    /// the results). A fixture that needs a hash takes it from `keys(for:)`.
+    static func urlHash(site: String, pathKey: String) -> String {
         let digest = SHA256.hash(data: Data((site + "\n" + pathKey).utf8))
         return digest.map { byte in
             let hex = String(byte, radix: 16)
@@ -277,7 +279,9 @@ struct ChatAddress: Sendable {
             return .address(ChatAddress(site: boundary.site, host: boundary.host, path: "", parameters: [], route: nil, siteOnly: .tooLong))
         }
         let view = SafetyView(url)
-        let parameters = ChatParameters(host: boundary.host)
+        var path = PercentEncoding.normalized(url.path(percentEncoded: true)[...], literal: PercentEncoding.pathLiteral)
+        while path.hasSuffix("/") { path.removeLast() }
+        let parameters = ChatParameters(host: boundary.host, path: path)
         let unsafe = view.siteOnlyReason(host: host, parameters: parameters) ?? (boundary.hasOpaqueLabel ? .opaqueHost : nil)
 
         if rewriting, let destination = ChatRewrite.destination(of: url, host: host, keyedHost: boundary.host) {
@@ -291,8 +295,6 @@ struct ChatAddress: Sendable {
             }
         }
 
-        var path = PercentEncoding.normalized(url.path(percentEncoded: true)[...], literal: PercentEncoding.pathLiteral)
-        while path.hasSuffix("/") { path.removeLast() }
         let ambiguous: ChatSiteOnlyReason? = path.hasPrefix("//") ? .ambiguousPath : nil
         let kept = parameters.identity(of: view.keyQuery)
         let unclear: ChatSiteOnlyReason? = view.isScriptPage && kept.hasOthers ? .unclearIdentity : nil
@@ -381,21 +383,28 @@ enum ChatHost {
         } else {
             guard let match = suffixes.match(host) else { return .refused(.invalidHost) }
             guard match.isListed else { return .refused(.unlistedSuffix) }
+            // A wildcard rule's label (`a3f9….run.app` for `*.run.app`) is the host's own, not the
+            // list's: a host that is only that is a generated name, and the label is checked too.
+            if match.isWildcard, match.suffix.count == host.count { return .refused(.opaqueSite) }
+            if match.isWildcard, let label = match.suffix.split(separator: ".").first, isOpaqueSiteLabel(label) {
+                return .refused(.opaqueSite)
+            }
             if let domain = suffixes.registrableDomain(of: host) {
                 siteHost = String(domain)
                 tenant = domain.split(separator: ".").first
             } else {
+                // A listed suffix itself (`github.io`): the list names it, so it is public.
                 siteHost = host
             }
             above = host == siteHost ? [] : host.dropLast(siteHost.count + 1).split(separator: ".")
         }
-        if let tenant, SafetyView.isOpaqueToken(String(tenant)) { return .refused(.opaqueSite) }
+        if let tenant, isOpaqueSiteLabel(tenant) { return .refused(.opaqueSite) }
         if let tenant, let markers = FixedChoices.chatPreviewTenantMarkers.first(where: { siteHost.hasSuffix("." + $0.key) })?.value,
            markers.contains(where: tenant.contains) {
             return .refused(.tunnelHost)
         }
         while let first = above.first, FixedChoices.chatSameSiteHostLabels.contains(String(first)) { above.removeFirst() }
-        let hasOpaqueLabel = above.contains { SafetyView.isOpaqueToken(String($0)) }
+        let hasOpaqueLabel = above.contains { !isPunycode($0) && SafetyView.isOpaqueToken(String($0)) }
         var keyed = (above.map(String.init) + [siteHost]).joined(separator: ".")
         if let alias = FixedChoices.chatHostAliases[keyed] {
             keyed = alias
@@ -404,6 +413,28 @@ enum ChatHost {
         guard isSiteKey(siteHost) else { return .refused(.invalidHost) }
         return .site(Boundary(site: siteHost, host: keyed, hasOpaqueLabel: hasOpaqueLabel))
     }
+
+    /// A label that would name the site, judged more strictly than a path segment because it is
+    /// sent before any confirmation: an opaque token, or from `chatHostLabelTokenLength` on, hex
+    /// with a digit or a part mixing letters and digits that no word vouches for. An
+    /// internationalised label (`xn--85x722f`) is a Unicode name in punycode, whose letters and
+    /// digits are the encoding's, so it is not judged.
+    static func isOpaqueSiteLabel(_ label: Substring) -> Bool {
+        if isPunycode(label) { return false }
+        let label = String(label)
+        if SafetyView.isOpaqueToken(label) { return true }
+        guard label.utf8.count >= FixedChoices.chatHostLabelTokenLength else { return false }
+        let parts = label.split(separator: "-")
+        if parts.contains(where: { $0.count >= FixedChoices.chatHostLabelTokenLength && $0.allSatisfy(\.isHexDigit)
+            && $0.contains(where: \.isNumber) && $0.contains(where: \.isLetter) }) {
+            return true
+        }
+        let mixed = parts.contains { $0.contains(where: \.isNumber) && $0.contains(where: \.isLetter) }
+        return mixed && !SafetyView.readsAsSlug(label)
+    }
+
+    /// An internationalised label in its ASCII form (RFC 5890's `xn--` prefix).
+    static func isPunycode(_ label: Substring) -> Bool { label.hasPrefix("xn--") }
 
     /// The contract's site check: 2 to 11 labels of 1 to 63 letters, digits and hyphens, at most
     /// 253 bytes.
@@ -435,13 +466,30 @@ enum ChatHost {
 struct ChatParameters {
     let identity: Set<String>
     let ignored: Set<String>
+    /// Identity parameters whose public ids skip the opaque-value check, with their prefixes.
+    let publicIDs: [String: [String]]
 
-    init(host: String) {
+    /// The rules for a host and its normalised path: a `host/path` entry for that exact route
+    /// first, then the host's own entry, then the common ones.
+    init(host: String, path: String) {
         func entry<Value>(_ table: [String: Value]) -> Value? {
-            table.first { host == $0.key || host.hasSuffix("." + $0.key) }?.value
+            func matches(_ key: String) -> Bool { host == key || host.hasSuffix("." + key) }
+            let route = table.first { key, _ in
+                guard let slash = key.firstIndex(of: "/") else { return false }
+                return matches(String(key[..<slash])) && key[slash...] == path
+            }
+            return route?.value ?? table.first { !$0.key.contains("/") && matches($0.key) }?.value
         }
         identity = entry(FixedChoices.chatSiteIdentityParameters) ?? FixedChoices.chatIdentityParameters
         ignored = entry(FixedChoices.chatIgnoredParameters) ?? []
+        publicIDs = entry(FixedChoices.chatPublicIDParameters) ?? [:]
+    }
+
+    /// A value that is one of this route's public ids (`list=PL…` on YouTube's playlist page).
+    func isPublicID(name: String, value: String) -> Bool {
+        guard let prefixes = publicIDs[name.lowercased()], value.utf8.count <= FixedChoices.chatPublicIDMaxLength else { return false }
+        return prefixes.contains(where: value.hasPrefix)
+            && value.utf8.allSatisfy { ASCII.isLetter($0) || ASCII.isDigit($0) || $0 == UInt8(ascii: "-") || $0 == UInt8(ascii: "_") }
     }
 
     /// A parameter that is neither identity nor something else that is known: tracking, or ignored here.
@@ -507,7 +555,7 @@ enum ChatRewrite {
         var page = page
         for (rule, segment) in zip(rules, segments) {
             if rule.hasPrefix("{") {
-                guard !segment.isEmpty else { return nil }
+                guard !segment.isEmpty, !rule.hasSuffix("#}") || segment.allSatisfy(\.isASCIIDigit) else { return nil }
                 page = page.replacingOccurrences(of: rule, with: segment)
             } else if rule != segment {
                 return nil
@@ -581,7 +629,7 @@ struct SafetyView {
         let exempt = FixedChoices.chatShareFirstSegmentExemptions.first { host == $0.key || host.hasSuffix("." + $0.key) }?.value ?? []
         let shares = FixedChoices.chatShareFirstSegments.subtracting(exempt)
         if firsts.contains(where: { Self.matches($0, shares, words: shares) }) { return .shareLink }
-        if checked.contains(where: { Self.isSecretParameterName($0.name) || Self.isOpaqueToken($0.value) }) {
+        if checked.contains(where: { Self.isSecretParameterName($0.name) || (Self.isOpaqueToken($0.value) && !rules.isPublicID(name: $0.name, value: $0.value)) }) {
             return .secretParameter
         }
         if (pathSegments + routeSegments).contains(where: Self.isOpaqueToken) { return .secretSegment }
@@ -669,36 +717,57 @@ struct SafetyView {
         }
         return runs.contains { run in
             let run = String(run)
-            if isUUID(run) { return true }
             let stem = dropExtension(run)
+            if isUUID(run) || isUUID(stem) || isHexToken(stem) { return true }
             return stem.utf8.count >= FixedChoices.chatSecretTokenLength && !readsAsSlug(stem)
         }
     }
 
+    /// Hex at least `chatSecretHexLength` long with a letter in it, in one part or across the
+    /// whole run once separators are dropped (`a3f9c0e1-b2d4f6a8`), whatever the word tests say.
+    static func isHexToken(_ stem: String) -> Bool {
+        func isHex(_ text: some StringProtocol) -> Bool {
+            text.count >= FixedChoices.chatSecretHexLength && text.allSatisfy(\.isHexDigit) && text.contains(where: \.isLetter)
+        }
+        let parts = stem.split(whereSeparator: { "-_.~+=/".contains($0) })
+        return parts.contains(where: isHex) || isHex(parts.joined())
+    }
+
     /// Parts joined by separators that read as a title or a name: word-like letters (most of
-    /// them), numbers, a few short mixed parts (`v2`, `h264`) and one short trailing id after two
-    /// words (`my-post-title-3f9a8b7c6d5e`). A long part mixing letters and digits never does.
+    /// them), numbers, a few short mixed parts (`v2`, `128GB`) and one short trailing id after
+    /// words (`my-post-title-3f9a8b7c6d5e`). Mixed parts need a real word (four letters or more)
+    /// beside them; one- to three-letter chunks never vouch (`a3f9-bec-d2c8-efa`), and count
+    /// toward the word share only with a vowel (`how-to-do-it`, not `Qm-Zp-Rt`). A long part
+    /// mixing letters and digits never reads as a slug.
     static func readsAsSlug(_ text: String) -> Bool {
         let parts = text.split(whereSeparator: { "-_.~+=/".contains($0) })
         var letters = 0
         var wordLetters = 0
         var words = 0
         var mixedShorts = 0
+        var needsWord = false
         for (index, part) in parts.enumerated() {
             if part.allSatisfy(\.isASCIIDigit) {
                 guard part.count <= FixedChoices.chatSlugNumberMaxDigits else { return false }
             } else if part.allSatisfy(\.isASCIILetter) {
-                let wordLike = wordLikeLetters(part)
                 letters += part.count
-                wordLetters += wordLike
-                if wordLike == part.count { words += 1 }
+                if part.count < FixedChoices.chatSlugMinWordLength {
+                    if part.utf8.contains(where: { FixedChoices.chatWordVowels.contains($0 | 0x20) }) { wordLetters += part.count }
+                } else {
+                    let wordLike = wordLikeLetters(part)
+                    wordLetters += wordLike
+                    if wordLike == part.count { words += 1 }
+                }
             } else if part.count <= FixedChoices.chatSlugShortMixedLength {
                 mixedShorts += 1
+                needsWord = true
                 guard mixedShorts <= FixedChoices.chatSlugMaxShortMixed else { return false }
-            } else if !(index == parts.count - 1 && words >= 2 && part.count <= FixedChoices.chatSlugTrailingIDLength) {
+            } else if !(index == parts.count - 1 && words >= FixedChoices.chatSlugTrailingIDMinWords
+                        && part.count <= FixedChoices.chatSlugTrailingIDLength) {
                 return false
             }
         }
+        if needsWord, words == 0 { return false }
         guard letters > 0 else { return mixedShorts == 0 }
         return Double(wordLetters) / Double(letters) >= FixedChoices.chatSlugWordShare
     }
@@ -718,7 +787,7 @@ struct SafetyView {
         if hump.count <= FixedChoices.chatAcronymMaxLength, hump.allSatisfy({ !ASCII.isLower($0) }) { return true }
         if hump.count < FixedChoices.chatWordMinCheckedLength { return true }
         let lowered = hump.map { ASCII.isLower($0) ? $0 : $0 + 32 }
-        let isVowel = lowered.map { "aeiouy".utf8.contains($0) }
+        let isVowel = lowered.map { FixedChoices.chatWordVowels.contains($0) }
         let vowels = isVowel.filter { $0 }.count
         var run = 0
         for vowel in isVowel {

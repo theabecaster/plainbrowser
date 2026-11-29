@@ -1,0 +1,27 @@
+// Plain's chat server (docs/research/site-chat.md, section 7). Local only until deploy: the
+// database id and the host below are placeholders (README.md, "Deploying later").
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "plain-chat",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // Reads keep no IP log (docs/research/site-chat-api.md, Basics): no Workers Logs, no
+  // invocation logs, no tail consumers.
+  "observability": { "enabled": false },
+  "vars": {
+    "CHAT_HOST": "chat.example.invalid",
+    "APP_STORE_URL": "https://apps.apple.com/app/id0000000000"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "plain-chat",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "SiteRoom" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SiteRoom"] }]
+}

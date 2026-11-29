@@ -1,0 +1,24 @@
+{
+  "name": "plain-chat-server",
+  "version": "0.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "wrangler dev --local",
+    "types": "wrangler types --strict-vars=false",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "db:migrate": "wrangler d1 migrations apply DB --local",
+    "seed": "npm run db:migrate && node scripts/seed.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.8.3",
+    "typescript": "6.0.3",
+    "vitest": "5.1.0",
+    "wrangler": "4.163.0"
+  }
+}

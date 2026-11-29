@@ -1,0 +1,116 @@
+// Plain's chat server, phase 1: the read path (docs/research/site-chat-api.md).
+//
+// No request is logged: no console output, and Workers Logs are off in wrangler.jsonc.
+import { errorResponse, forHead, json, methodNotAllowed } from "./http";
+import { intParam, isThreadId, parseSite } from "./keys";
+import { noticePage, threadPage } from "./page";
+import { connectRequest } from "./room";
+import { PAGE_LIMIT } from "./limits";
+import { cachedSite } from "./sitecache";
+import { readHistory, readSite, readThread } from "./store";
+
+export { SiteRoom } from "./room";
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    try {
+      return forHead(request, await route(request, env, caches.default));
+    } catch {
+      // Never a stack trace to the client.
+      return errorResponse("internal");
+    }
+  },
+} satisfies ExportedHandler<Env>;
+
+async function route(request: Request, env: Env, cache: Cache): Promise<Response> {
+  const url = new URL(request.url);
+  const found = match(url.pathname);
+  if (!found) return errorResponse("not_found");
+  if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed();
+  switch (found.route) {
+    case "site":
+      return site(found.segment, url, env, cache);
+    case "history":
+      return history(found.segment, url, env);
+    case "live":
+      return live(found.segment, request, env);
+    case "page":
+      return page(found.segment, env);
+  }
+}
+
+type Route = { route: "site" | "history" | "live" | "page"; segment: string };
+
+/** The route for a path, with its one variable segment, as sent. */
+function match(pathname: string): Route | null {
+  const parts = pathname.split("/").slice(1); // "/v1/s/x" → ["v1", "s", "x"]
+  const [a, b = "", c = "", d] = parts;
+  if (a === "v1" && b === "s" && parts.length === 3 && c) return { route: "site", segment: c };
+  if (a === "v1" && b === "t" && parts.length === 3 && c) return { route: "history", segment: c };
+  if (a === "v1" && b === "t" && parts.length === 4 && c && d === "live") return { route: "live", segment: c };
+  if (a === "t" && parts.length === 2 && b) return { route: "page", segment: b };
+  return null;
+}
+
+/** GET /v1/s/{site}: the site's room. */
+async function site(segment: string, url: URL, env: Env, cache: Cache): Promise<Response> {
+  // Checked as sent: a valid site key has nothing to percent-decode.
+  const key = parseSite(segment);
+  if (!key) return errorResponse("bad_request");
+  const cacheKey = `${url.origin}/v1/s/${key}`;
+  return cachedSite(cacheKey, cache, Date, async () => {
+    const room = await readSite(env.DB, key);
+    return {
+      site: key,
+      state: room.blocked ? "blocked" : "open",
+      siteThread: room.siteThread,
+      threads: room.threads,
+      pageHashes: room.pageHashes,
+    };
+  });
+}
+
+/** GET /v1/t/{id}?before=&limit=: the thread and one page of history. */
+async function history(id: string, url: URL, env: Env): Promise<Response> {
+  if (!isThreadId(id)) return errorResponse("not_found");
+  const before = intParam(url.searchParams.get("before"), 1, Number.MAX_SAFE_INTEGER, null);
+  // Above the maximum is served as the maximum.
+  const limit = intParam(url.searchParams.get("limit"), 1, Number.MAX_SAFE_INTEGER, PAGE_LIMIT);
+  if (before === undefined || limit === undefined || limit === null) return errorResponse("bad_request");
+  const result = await readHistory(env.DB, id, before, Math.min(limit, PAGE_LIMIT));
+  if (!result.access.ok) return errorResponse(result.access.code);
+  // `here` is 0 until the count ships (phase 3); the room already knows it (SiteRoom.here).
+  return json({ thread: result.access.thread, messages: result.messages, hasMore: result.hasMore, here: 0 });
+}
+
+/** GET /v1/t/{id}/live: the thread's socket, held by its site's room. */
+async function live(id: string, request: Request, env: Env): Promise<Response> {
+  if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+    return errorResponse("bad_request", { Upgrade: "websocket" }, 426);
+  }
+  if (!isThreadId(id)) return errorResponse("not_found");
+  const access = await readThread(env.DB, id);
+  if (!access.ok) return errorResponse(access.code);
+  const room = env.ROOMS.get(env.ROOMS.idFromName(access.thread.site));
+  return room.fetch(connectRequest(id));
+}
+
+/** GET /t/{id}: the share link's page. */
+async function page(id: string, env: Env): Promise<Response> {
+  if (!isThreadId(id)) return noticePage(404, "This thread does not exist.");
+  const result = await readHistory(env.DB, id, null, PAGE_LIMIT);
+  if (!result.access.ok) {
+    switch (result.access.code) {
+      case "removed":
+        return noticePage(410, "This thread was removed.");
+      case "blocked_site":
+        return noticePage(403, "Chat is off for this site.");
+      default:
+        return noticePage(404, "This thread does not exist.");
+    }
+  }
+  return threadPage(result.access.thread, result.messages, result.hasMore, {
+    host: env.CHAT_HOST,
+    appStoreUrl: env.APP_STORE_URL,
+  });
+}

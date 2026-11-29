@@ -4331,3 +4331,77 @@ the feature."
 - **Rejected:** dimming with the web view's alpha (shows the paper through the page, and an
   alpha below 1 on a web view costs a group composite); a tint in the accent (reads as a
   selection, not as "not here").
+
+## Chat server: in this repo, on Cloudflare Workers, D1 and Durable Objects (2026-11-29)
+
+Site chat (`docs/research/site-chat.md`) needs a server. Phase 1 builds its read path in
+`server/`.
+
+- **Chosen:** a server of Plain's own, in `server/` in this repository, under the same
+  AGPL-3.0-only licence as the app. TypeScript on Cloudflare Workers; D1 (SQLite) for durable
+  data; one Durable Object per site (`SiteRoom`, SQLite-backed) for live sockets, accepted with
+  the WebSocket Hibernation API.
+- **Why its own server:** a managed chat service costs about $8.6k a month at 100k users
+  (Stream); Workers Paid is about $5 a month flat at that size. Owning it also lets the privacy
+  promise be kept in code: reads name the site only, carry no credentials and keep no IP log.
+- **Why this repo and AGPL:** the app and the server are built against one contract
+  (`docs/research/site-chat-api.md`) and change together in one commit. Anyone running a
+  modified copy as a service must publish it, as with the app.
+- **Why D1:** "your threads", the share page and direct messages need queries across sites, which
+  per-site Durable Object storage cannot answer. D1 is plain SQLite, so the data can move.
+- **Why a Durable Object per site:** an empty room costs nothing, a hibernated socket bills no
+  duration, protocol pings are answered without waking it, and one writer per site (phase 2)
+  removes create races and holds exact rate counters. The room keeps nothing countable in memory:
+  `here` counts come from `getWebSockets`, and each socket's catch-up mark rides in its
+  attachment, so eviction changes nothing.
+- **Why not the alternatives:** a VM or container (a server to patch and keep up, for one
+  person); Firebase or Supabase realtime (a third party would see every read and hold the data);
+  server-sent events (bills the whole connection); polling (costlier and less live).
+  Lock-in is the cost: Durable Objects have no portable equivalent, so the live layer would be
+  rewritten on a move (plan, section 11).
+- **No web framework:** four routes do not need one; a small `match()` in `src/index.ts` keeps the
+  Worker at about 22 KB with no runtime dependency.
+- **Dependencies:** none at runtime; the deployed Worker is only our code. Development only,
+  pinned exactly:
+  - `wrangler` 4.163.0 (MIT OR Apache-2.0): local runtime, D1 migrations, deploys.
+  - `@cloudflare/vitest-plugin` 1.8.3 (MIT): runs the tests inside the Workers runtime with real
+    local D1 and Durable Objects.
+  - `vitest` 5.1.0 (MIT): the test runner the plugin needs.
+  - `typescript` 6.0.3 (Apache-2.0): strict type checks.
+  All four licences are compatible with AGPL-3.0 and none ships in the app or the Worker.
+- **Perf cost:** none on the device. The app contacts the server only when chat opens. On the
+  server, `GET /v1/s/{site}` and `GET /v1/t/{id}` are one D1 round trip each (a batch), counts come
+  from counters on the thread row, and the site answer is cached for 60 s.
+
+## Chat server: site cache and presence (2026-11-29)
+
+- **Site cache: the Cache API, not Workers Caching.** Both honour `Cache-Control`, but Workers
+  Caching answers before the Worker runs, so a hit cannot shorten its `max-age` by the copy's
+  age, and it cannot be exercised in the local tests. With the Cache API the minute starts before
+  the D1 read, every answer carries what is left of it (rounded down), and an expired snapshot is
+  never served or stored, so the server's and the app's caches together never hide a new thread
+  or a block for longer than the contract's minute. Tests with a controlled clock prove it, and
+  one proves a repeat skips D1.
+  Cost: the cache is per data center, and it does nothing on `workers.dev`, so it needs the
+  custom domain.
+- **Presence: one alarm-driven pass per room, at most once a second.** Sending `here` to every
+  socket on every connect costs O(N^2) frames in a burst of N. A timer would keep the room awake
+  and billed; an alarm does not. Each pass is one alarm invocation (billed as a request) plus a
+  few milliseconds, and each `setAlarm` is one row written; an idle room schedules nothing. The
+  new socket still hears its own count at once; the others hear changes up to a second later,
+  and only when their count changed.
+
+## Chat server: no replay on the socket; the room decides "closed" (2026-11-29)
+
+- **Subscribe, then fetch.** The socket replays nothing; on every connect the app loads the
+  newest page over HTTP and merges by seq (contract, "live"). Replay needed a pending queue, a
+  watermark and a resync path, and each round of review found another race in them. Without
+  replay, admission is a limit check, a D1 read, a second check and an accept.
+- **The room holds removed threads and its site's block** in its own SQLite storage, read
+  synchronously, and moderation calls the room before writing D1. A socket can then never be
+  admitted after a close has entered the room: admission checks the flags after its D1 read with
+  no await before the accept. Each flag carries the version of the operation that set it
+  (`moderation_actions.id`, which only rises), so a repeated or delayed older call never undoes a
+  newer one, and an interrupted moderation is repeated from its D1 row. A block names one exact
+  site (the contract has no path-based sites), so it reaches exactly one room.
+- **Cost:** two tiny tables per room; two indexed lookups per admission.

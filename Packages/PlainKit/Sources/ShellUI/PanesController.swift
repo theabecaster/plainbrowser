@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import DesignSystem
 import UIKit
 
@@ -93,24 +94,32 @@ final class PaneSlot: UIViewController {
 
     /// The focus cue for the pane's state now: the veil over the pane that is not focused, at the
     /// strength for the appearance; the hairline on the focused one where the system asks for
-    /// more contrast. A change of focus eases over `PaneMetrics.focusFade`; no haptic.
+    /// more contrast (`FixedChoices.paneUnfocusedDim` and its neighbours). A change of focus eases
+    /// over `FixedChoices.paneFocusFade`; no haptic.
     private func applyFocusLook(animated: Bool) {
         let needsContrast = traitCollection.accessibilityContrast == .high || UIAccessibility.isReduceTransparencyEnabled
         let dark = traitCollection.userInterfaceStyle == .dark
         var dim: CGFloat = 0
         if isSplit, !isFocused {
-            dim = needsContrast ? PaneMetrics.unfocusedDimHighContrast : (dark ? PaneMetrics.unfocusedDimDark : PaneMetrics.unfocusedDim)
+            dim = CGFloat(needsContrast ? FixedChoices.paneUnfocusedDimHighContrast
+                : (dark ? FixedChoices.paneUnfocusedDimDark : FixedChoices.paneUnfocusedDim))
         }
         let ringAlpha: CGFloat = isSplit && isFocused && needsContrast ? 1 : 0
-        guard veil.alpha != dim || ring.alpha != ringAlpha else { return }
         let changes = { [veil, ring] in
             veil.alpha = dim
             ring.alpha = ringAlpha
         }
-        guard animated, view.window != nil else { return changes() }
+        guard animated, view.window != nil else {
+            // At once (a split opening or closing, a trait change): a fade still running from a
+            // change of focus ends here, or the pane left alone would go on fading.
+            veil.layer.removeAnimation(forKey: "opacity")
+            ring.layer.removeAnimation(forKey: "opacity")
+            return UIView.performWithoutAnimation(changes)
+        }
+        guard veil.alpha != dim || ring.alpha != ringAlpha else { return }
         UIView.animate(
-            withDuration: PaneMetrics.focusFade, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction],
-            animations: changes
+            withDuration: FixedChoices.paneFocusFade, delay: 0,
+            options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction], animations: changes
         )
     }
 
@@ -154,16 +163,6 @@ final class PaneSlot: UIViewController {
 enum PaneMetrics {
     /// Between two panes, so the rounded corners read as two pages.
     static let gutter: CGFloat = 6
-    /// The veil over the pane that is not focused: black at this alpha, so a white page keeps
-    /// about 90% of its brightness. Enough to tell the panes apart at a glance, little enough
-    /// that the other page stays as readable as it was (the split is for reading two pages).
-    static let unfocusedDim: CGFloat = 0.10
-    /// In dark mode the same veil over a dark page moves it less, so it is a step stronger.
-    static let unfocusedDimDark: CGFloat = 0.22
-    /// Under Increase Contrast or Reduce Transparency: a clearer step, with the hairline.
-    static let unfocusedDimHighContrast: CGFloat = 0.20
-    /// A change of focus eases the veil in and out.
-    static let focusFade: TimeInterval = 0.15
     /// The focused pane's hairline under Increase Contrast or Reduce Transparency.
     static let ringWidth: CGFloat = 1
 }

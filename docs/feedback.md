@@ -8,10 +8,10 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   In a split (the Duo's inner screen, iPad) the focused pane no longer has a blue border. The pane
   you are not in dims slightly, as an unfocused split does in Ghostty: "just dim a little bit, too
   much will defeat the purpose of the feature." By day a white page keeps about 90% of its
-  brightness; at night the veil is a step stronger, since a dark page moves less. Tapping the dim
+  brightness; at night the veil is a touch stronger, since a dark page moves less. Tapping the dim
   pane focuses it and the dim moves over in 0.15 s. With Increase Contrast or Reduce Transparency
   on, the dim is a little clearer and a thin accent line stays around the focused pane. The
-  strengths are `PaneMetrics.unfocusedDim` (0.10) and `unfocusedDimDark` (0.22) if they need
+  strengths are `FixedChoices.paneUnfocusedDim` (0.10) and `paneUnfocusedDimDark` (0.14) if they need
   tuning on the Duo. (Panes lane.)
 
 - **Resize the side pane, and let it take over when the page gets too thin:** built, to check on

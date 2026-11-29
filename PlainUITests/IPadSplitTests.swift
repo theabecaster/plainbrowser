@@ -120,6 +120,23 @@ final class IPadSplitTests: XCTestCase {
         splitOpensAndCloses(app)
     }
 
+    /// The dim over the pane that is not focused takes no touches: a tap on a link in the dim
+    /// page follows the link there, and the pane takes the focus.
+    func testATapOnTheDimPaneReachesItsPage() throws {
+        let app = try launch(.landscapeLeft)
+        openTwoTabs(app)
+        pageMenu(app, pick: "menu.otherPane")
+        let a = app.webViews.staticTexts["Page A"]
+        let b = app.webViews.staticTexts["Page B"]
+        wait("pages A and B side by side", timeout: 10) { a.exists && b.exists && a.frame.maxX <= b.frame.minX }
+        // B's pane has the focus; A's is dim. Its link goes to B.
+        app.webViews.links["Go to B"].tap()
+        let headings = app.webViews.staticTexts.matching(identifier: "Page B")
+        wait("the dim pane's page followed its link", timeout: 10) { headings.count == 2 && !a.exists }
+        let pill = app.buttons["addressPill"]
+        wait("the tapped pane has the focus") { (pill.value as? String)?.hasSuffix("/b") == true }
+    }
+
     /// Portrait: two 375 pt panes fit in a window at least 750 pt wide (the iPad Pro 13" and the
     /// current mini both are), and the split shows there with narrower panes than in landscape.
     /// A narrower window never offers Open in Other Pane.

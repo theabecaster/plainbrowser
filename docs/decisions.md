@@ -4169,8 +4169,8 @@ the feature."
 - **A veil, not alpha:** a black view over the page inside the pane's clip (`PaneSlot.veil`). The
   web view keeps its opacity, so nothing behind it shows through and WebKit's layers composite as
   before. One flat layer per pane; it changes only when the focus does.
-- **Strength:** 0.10 by day (a white page at about 90%), 0.22 in dark mode (the same veil moves
-  a dark page less; a converted dark page too), in `PaneMetrics`. The cue has to be seen at a
+- **Strength:** 0.10 by day (a white page at about 90%), 0.14 in dark mode (the same veil moves
+  a dark page less, and a site that stays white at night still keeps 86%), in `FixedChoices`. The cue has to be seen at a
   glance and leave the other page as readable as it was.
 - **Motion:** a 0.15 s ease when the focus moves, from the current value, interruptible. No
   haptic. A split opening or closing sets it at once, inside that change's own layout.

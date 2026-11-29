@@ -228,7 +228,7 @@ and the two-finger scrub closes the search field or the overview.
 - **Sheet headers stay.** Every sheet's title and Done (and Back on a pushed screen) sit in a header pinned above the list (`sheetTitle` in `FeatureUI/Style.swift`), never in the system's bar, which hides on scroll at a compact height (the Duo's outer screen). Done sits in the trailing corner and Back in the leading one, lined up with the cards' edges (16 pt in, counting the safe area; the largest iPhones' lists take 20, so there the controls sit 4 pt nearer the edge); header controls are plain accent text or symbols, not glass, with Done in semibold. A list's search field is its first row and scrolls away with the rows.
 - **Split: which pane has the focus.** The pane the bar acts on looks as it always does; the
   other one dims a little (a dark veil over its page: about 90% of a white page's brightness by
-  day, a step stronger at night, `PaneMetrics`). No border. The dim is deliberately faint: both
+  day, a step stronger at night, `FixedChoices.paneUnfocusedDim`). No border. The dim is deliberately faint: both
   pages are for reading. A change of focus eases over 0.15 s, with no haptic. Under Increase
   Contrast or Reduce Transparency the dim is a step clearer and the focused pane also gets a 1 pt
   hairline in the accent. The veil takes no touches (a tap on the dim pane focuses it) and

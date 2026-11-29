@@ -487,7 +487,7 @@ extension BrowserViewController {
             self.duo.strip?.setPrivate(isPrivate)
             self.duo.sidebar?.setPrivate(isPrivate)
             self.sheet.setPrivate(isPrivate)
-            self.verticalBarBacking.setPrivate(isPrivate)
+            self.verticalBarGround.setPrivate(isPrivate)
             self.buttonBar.setPrivate(isPrivate)
             self.tabsUI.toast.setPrivate(isPrivate)
             // The strip under the status bar too, so the whole screen says private, quietly.

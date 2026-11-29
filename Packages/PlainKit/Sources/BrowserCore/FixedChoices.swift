@@ -773,30 +773,18 @@ public enum FixedChoices {
     /// items' backing reaches about 6 pt below the region the system reports for them, so the
     /// 4 pt used between the row and the strip let the strip's edge slide under it.
     public static let tabStripStatusGap: Double = 10
-    /// The glass panel behind the Duo outer screen's vertical bar: this far in from the page and
-    /// the screen's edges, so it floats as a panel (Apple's sidebars) rather than a slab cut
-    /// against the page (owner, 2026-11-28: "more like Apple glass, so the change from the page to
-    /// it is less abrupt"). Small enough that the bar's own capsule keeps its room.
-    public static let verticalBarPanelInset: Double = 6
-    /// Its corners: concentric with the display's corners (UIKit's `.containerConcentric`, the
-    /// display's radius less the inset, resolved per device), never under this. Owner, on the
-    /// Duo, 2026-11-28: the fixed 28 pt corners were cut off by the screen's round corners, "only
-    /// the corner area on the right side". The corners facing the page, far from any display
-    /// corner, take this minimum.
-    public static let verticalBarPanelRadius: Double = 28
-    /// The most the panel's ends may move in from the top and bottom of the screen. A panel as
-    /// narrow as the column can't round its outer corners to the display's radius less the inset
-    /// (a corner is at most half the panel's width: 36 pt on the Duo's outer screen against 53),
-    /// so its ends move in until the rounder corner sits inside the display's corner, the way
-    /// the system's own capsule in that bar sits 24 pt above the bottom (Apple: "use a capsule
-    /// with extra margin" near a phone's screen edge). At most 18 pt, which keeps 6 pt of glass
-    /// below the system's capsule. On the Duo the gap at the corner is then about 5 pt against
-    /// 6 along the edges.
-    public static let verticalBarPanelEndInsetLimit: Double = 18
-    /// The panel's shadow: lifts it off the paper so the page meets a raised glass edge rather
-    /// than a flat change of colour, strongest over a dark page (design review). Blur radius, then
-    /// opacity in light mode and in dark mode or a private tab, where a faint one vanishes.
-    public static let verticalBarPanelShadow: (radius: Double, light: Double, dark: Double) = (10, 0.14, 0.45)
+    /// The Duo outer screen's side bar (the system's vertical bar): how much of the theme's color
+    /// its ground is, over the page's own edge color (`VerticalBarGround`). Owner, 2026-11-29:
+    /// the bar's background "more translucent in the color it currently shows in each respective
+    /// theme", "a better feel than the solid color". High enough that the column keeps the
+    /// theme's hue and the system's status items their contrast over any page (a black page
+    /// under Paper, a white one under Deep Lagoon or Night); low enough that a white page
+    /// lightens the paper and a dark one deepens it.
+    public static let verticalBarVeil: (light: Double, dark: Double, night: Double) = (0.86, 0.86, 0.9)
+    /// Beside the page the ground lets this much more of the page's color through, fading out
+    /// over this width, so the page meets a short ramp rather than a hard step. Kept faint and
+    /// narrow: at 28 pt and 30% it read as a shadow along the bar, a bevel (design review).
+    public static let verticalBarSeam: (width: Double, bleed: Double) = (16, 0.12)
     /// The top bar on a wide screen (the Duo's inner screen, iPad-size windows): one row of 44 pt
     /// controls under the status bar, as Safari puts it there. The page gets the full width and
     /// height under it, and the bar shrinks to the address while reading.

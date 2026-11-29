@@ -112,6 +112,10 @@ public enum Palette {
         light: night.withAlphaComponent(0.8), dark: nightLifted.withAlphaComponent(0.74)
     )
 
+    /// The Duo outer screen's side bar in a private tab (`VerticalBarGround`): Night, a step
+    /// lifted in the dark app, as the private glass.
+    public static let privateBarGround = UIColor(light: night, dark: nightLifted)
+
     /// The private mark (`hand.raised.fill`) on the private glass and the start screen: Horizon.
     public static let privateAccent = horizon
 

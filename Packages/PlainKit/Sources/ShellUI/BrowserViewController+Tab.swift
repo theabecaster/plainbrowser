@@ -235,7 +235,10 @@ extension BrowserViewController {
         let clip = pageClip
         closeTab(tab)
         let landed = currentTab === underlay.opener && webContainer === page && pageClip === clip
-        if underlay.isLive, !landed { session.pool.detach(underlay.opener) }
+        // Elsewhere on screen now (a split's other pane came back): it stays attached there.
+        if underlay.isLive, !landed, underlay.opener !== currentTab, !isShownInOtherPane(underlay.opener.id) {
+            session.pool.detach(underlay.opener)
+        }
         // The swap's own layout (the pill's text, the buttons) lands at once, as Back's pop does.
         UIView.performWithoutAnimation { view.layoutIfNeeded() }
         page.transform = .identity

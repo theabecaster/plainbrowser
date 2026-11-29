@@ -80,13 +80,13 @@ What a tap on Chat sends. It names the site only.
 - `here` is the count of open live connections (0 until the count ships).
 - A removed thread answers 410 `removed`. An unknown id answers 404 `not_found`.
 
-### `GET /v1/t/{id}/live?after=<seq>` (WebSocket)
+### `GET /v1/t/{id}/live` (WebSocket)
 
-Opened only while the thread is on screen. `after` is required: the last `seq` the app has from
-`GET /v1/t/{id}`. The server sends the messages after `after`, in order, then live frames, with
-none missed and none twice. It replays at most 100 messages: when more are missing it sends one
-`resync` frame instead and then live frames, and the app loads the thread again with
-`GET /v1/t/{id}`. Frames are JSON text:
+Opened only while the thread is on screen. The server replays nothing. The rule is subscribe,
+then fetch: every time the socket connects, the app loads the newest page with `GET /v1/t/{id}`
+and merges by `seq`; live frames that arrive meanwhile apply on top (a frame for a `seq` the app
+already has replaces it). So nothing is missed in a gap, deletions and hidden changes included.
+Frames are JSON text:
 
 ```
 { "type": "message", "message": Message }
@@ -94,17 +94,19 @@ none missed and none twice. It replays at most 100 messages: when more are missi
 { "type": "hidden",  "seq": int, "hidden": bool }
 { "type": "here",    "count": int }           // on connect and when the count changes
 { "type": "state",   "state": "live"|"locked"|"removed" }
-{ "type": "resync" }                          // too far behind: load the thread again
+{ "type": "resync" }                          // reserved: load the thread again
 ```
 
+- Message frames for one thread arrive in rising `seq` order. After its reload, the app treats a
+  `seq` more than one above the newest it has as a gap and loads the thread again.
+- The app sends no JSON frames in v1, only protocol pings (every 30 s). A JSON or binary frame
+  from the app closes the socket (policy violation, 1008).
 - A thread takes at most 1,000 live connections and a site 10,000; past that the upgrade answers
   429 `rate_limited` with `Retry-After`, and the app shows the thread without live updates.
-- After a `removed` state frame, or when the site is blocked, the server closes the socket.
-- A JSON or binary frame from the app closes the socket (policy violation, 1008).
-
-- The app sends no JSON frames in v1, only protocol pings (every 30 s).
-- On a drop the app reconnects with the last `seq` it has: 1 s, 2 s, 5 s, 15 s, then every 30 s,
-  and stops when the thread leaves the screen.
+- After a `removed` state frame, or when the site is blocked, the server closes the socket. An
+  upgrade for a removed thread answers 410, for a blocked site 403.
+- On a drop the app reconnects: 1 s, 2 s, 5 s, 15 s, then every 30 s, and stops when the thread
+  leaves the screen.
 
 ### `GET /t/{id}` (HTML, not under `/v1`)
 
@@ -127,5 +129,6 @@ PUT    /v1/blocks/{userId}  /  DELETE /v1/blocks/{userId}    → 204
 ```
 
 - `clientId` is a UUID made by the app; a repeat returns the first result and posts nothing.
-- `body`: 1 to 500 characters after trimming.
+- `body`: 1 to 500 Unicode scalar values after trimming Unicode White_Space from both ends.
+- Posts and moderation go through the site's room, which writes and then broadcasts in order.
 - Auth, account, "your threads" and push endpoints are specified with phase 2.

@@ -344,8 +344,9 @@ final class AddressPill: UIView {
             }
             return (wanted, plain.length - cut)
         }
-        var (wanted, shown) = fitted(word: true)
-        if shown < min(10, plain.length) { (wanted, shown) = fitted(word: false) }
+        var result = fitted(word: true)
+        if result.1 < min(10, plain.length) { result = fitted(word: false) }
+        let wanted = result.0
         if hostLabel.attributedText != wanted { hostLabel.attributedText = wanted }
     }
 

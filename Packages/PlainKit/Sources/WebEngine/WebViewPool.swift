@@ -44,7 +44,9 @@ public final class WebViewPool {
     public var interfaceStyle: UIUserInterfaceStyle = .unspecified {
         didSet {
             guard interfaceStyle != oldValue else { return }
-            for slot in slots.values { applyInterfaceStyle(to: slot.webView, site: NavigationRules.siteKey(for: slot.tab?.url), isPrivate: slot.tab?.isPrivate ?? false) }
+            for slot in slots.values where applyInterfaceStyle(to: slot.webView, site: NavigationRules.siteKey(for: slot.tab?.url), isPrivate: slot.tab?.isPrivate ?? false) {
+                slot.appearanceChangedWhileShown()
+            }
             if let warm { applyInterfaceStyle(to: warm.webView) }
         }
     }
@@ -56,16 +58,19 @@ public final class WebViewPool {
     /// A site whose page appearance is Dark or Light gets that style instead (its own dark or
     /// light design, through `prefers-color-scheme`), on its web view alone: Plain's own windows and
     /// chrome keep their colors.
-    func applyInterfaceStyle(to webView: WKWebView, site: String? = nil, isPrivate: Bool = false) {
+    @discardableResult
+    func applyInterfaceStyle(to webView: WKWebView, site: String? = nil, isPrivate: Bool = false) -> Bool {
         let style = pageStyle(site: site, isPrivate: isPrivate)
         if style == .unspecified {
+            guard webView.traitOverrides.contains(UITraitUserInterfaceStyle.self) else { return false }
             webView.traitOverrides.remove(UITraitUserInterfaceStyle.self)
         } else if webView.traitOverrides.contains(UITraitUserInterfaceStyle.self), webView.traitOverrides.userInterfaceStyle == style {
-            return
+            return false
         } else {
             webView.traitOverrides.userInterfaceStyle = style
         }
         webView.updateTraitsIfNeeded()
+        return true
     }
 
     /// The style a page of `site` is drawn in: Dark or Light by its page appearance, otherwise
@@ -383,7 +388,14 @@ public final class WebViewPool {
         let current = [false: pageAppearanceChoices(isPrivate: false), true: pageAppearanceChoices(isPrivate: true)]
         if current != appliedPageAppearanceChoices {
             for slot in slots.values {
-                applyInterfaceStyle(to: slot.webView, site: NavigationRules.siteKey(for: slot.tab?.url), isPrivate: slot.tab?.isPrivate ?? false)
+                let site = NavigationRules.siteKey(for: slot.tab?.url), isPrivate = slot.tab?.isPrivate ?? false
+                applyInterfaceStyle(to: slot.webView, site: site, isPrivate: isPrivate)
+                // A page whose choice changed is converted, lightened or shown in its own other
+                // design without a reload.
+                if let site, let before = appliedPageAppearanceChoices[isPrivate], let after = current[isPrivate],
+                   before.appearance(for: site) != after.appearance(for: site) {
+                    slot.appearanceChangedWhileShown()
+                }
             }
             appliedPageAppearanceChoices = current
             rebuildDarkPagesScripts()
@@ -1816,21 +1828,49 @@ extension WebViewPool {
             _ state: DarkPagesState, document: String? = nil, theme: PageAppearance = .dark, ground: UIColor? = nil
         ) {
             let overscroll = state == .converted ? ground ?? DarkPages.overscrollColor(toward: theme) : nil
-            if let tab {
-                // Converted while it showed: the page had loaded unconverted (a conversion as it
-                // loads reports while the load is still on), or was already converted in place and
-                // keeps following its ground.
-                let wasShownUnconverted = tab.darkPages != .converted && !tab.isLoading
-                let inPlace = wasShownUnconverted || (tab.darkPages == .converted && tab.statusGround != nil)
-                tab.set(\.statusGround, state == .converted && inPlace ? overscroll : nil)
-            }
+            // A new document (the shell's reset at commit): WebKit fills the status area from it.
+            if state == .inactive, document == nil { endAppearanceChangeWhileShown() }
             tab?.set(\.darkPagesDocument, document)
             tab?.set(\.pageTheme, theme)
             tab?.set(\.darkPages, state)
-            guard overscroll != convertedOverscroll else { return }
-            convertedOverscroll = overscroll
-            webView.underPageBackgroundColor = overscroll
+            if overscroll != convertedOverscroll {
+                convertedOverscroll = overscroll
+                webView.underPageBackgroundColor = overscroll
+            }
+            refreshStatusGround()
         }
+
+        /// The page's colors changed while it showed: Page Appearance chosen over it or Plain's
+        /// own appearance changed, converting it, lightening it or bringing its own other design
+        /// in, with no reload. WebKit keeps filling the status bar's area from the page as it
+        /// first showed (white over a page gone dark), so until the next document the tab carries
+        /// the page's ground for the shell to draw there (`Tab.statusGround`), following it as it
+        /// changes. A page still loading, or one that never reported, is filled by WebKit itself.
+        func appearanceChangedWhileShown() {
+            guard let tab, !tab.isLoading, tab.darkPagesDocument != nil else { return }
+            isAppearanceChangedWhileShown = true
+            if pageGroundWatch == nil {
+                pageGroundWatch = webView.observe(\.underPageBackgroundColor) { [weak self] _, _ in
+                    Task { @MainActor in self?.refreshStatusGround() }
+                }
+            }
+            refreshStatusGround()
+        }
+
+        private func endAppearanceChangeWhileShown() {
+            isAppearanceChangedWhileShown = false
+            pageGroundWatch?.invalidate()
+            pageGroundWatch = nil
+        }
+
+        /// The page's ground as WebKit has it now (the converted color Plain set, or the page's
+        /// own), while its colors changed in place; nil otherwise.
+        private func refreshStatusGround() {
+            tab?.set(\.statusGround, isAppearanceChangedWhileShown ? webView.underPageBackgroundColor : nil)
+        }
+
+        private var isAppearanceChangedWhileShown = false
+        private var pageGroundWatch: NSKeyValueObservation?
 
         /// The overscroll area's converted color (`receiveDarkPagesState`), nil while it is the
         /// page's own.

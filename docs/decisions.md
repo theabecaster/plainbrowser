@@ -4940,15 +4940,17 @@ Owner: "fix all known gaps and issues now". The chrome items of docs/polish-back
 - **The status area over a page darkened in place.** On a phone the page runs under the status
   bar and WebKit fills that area from the page. Over a page converted as it loads the fill is the
   converted ground, as over a page made dark (`DarkPagesUITests/testStatusAreaFollowsADarkenedPagesTop`:
-  a solid and a glass sticky header, a page naming a white theme color, developer.apple.com).
-  Over a page converted while it shows (Page Appearance chosen over it, no reload) WebKit kept the
-  white it had before: 1.0 brightness at the top on dev, for developer.apple.com scrolled too
-  (`testStatusAreaFollowsAPageDarkenedInPlace`). Nudging the obscured inset made WebKit recompute
-  it for a sticky header but not for developer.apple.com; nudging the scroll position or the
-  under-page color did nothing. So the pool marks a page converted in place
-  (`Tab.statusGround`: converted after it had loaded unconverted; a conversion as it loads
-  reports while the load is on) and the shell
-  draws the status area in the converted ground over it (`updateStatusGround`, a plain view over
-  the page in its pane, under the reader and the page state), until the next document. WebKit's
-  fill stays for everything else. Left: a page converted at load and turned back to Off in place
-  keeps WebKit's dark fill until it loads again (the same WebKit cause, the rarer direction).
+  a solid and a glass sticky header, a page naming a white theme color, a page made dark). Over a
+  page whose colors change while it shows (Page Appearance chosen over it, or Plain's appearance
+  changed, no reload) WebKit kept the white it had: 1.0 brightness on dev
+  (`testStatusAreaFollowsAPageDarkenedInPlace`), for a converted page and for developer.apple.com,
+  which goes dark by its own design (reported `native` before and after). Nudging the obscured
+  inset made WebKit recompute it for a sticky header but not for developer.apple.com; nudging the
+  scroll position or the under-page color did nothing. So the pool marks a loaded page whose
+  choice (or style) changed (`Slot.appearanceChangedWhileShown`), and until its next document the
+  tab carries the page's ground as WebKit has it, `underPageBackgroundColor` (the converted color
+  Plain sets, or the page's own), followed by observation (`Tab.statusGround`). The shell draws
+  the status area in it (`updateStatusGround`, a plain view right over the page's web view in its
+  pane, under the reader and the page state). A page as it loads keeps WebKit's own fill; the
+  system picks the status bar's light or dark text from what is under it (white over the dark
+  ground in the captures).

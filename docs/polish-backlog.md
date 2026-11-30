@@ -142,11 +142,6 @@ dark pages, is under "Device pass").
 
 ### Phone bar (2026-11-29)
 
-- **A page turned back to Off in place keeps a dark status area** (gaps-chrome lane): WebKit
-  keeps its status-area fill from before a conversion in place; the shell now draws it over a page
-  darkened in place (`Tab.statusGround`), but not over one converted at load and turned Off in
-  place, which shows WebKit's dark fill over the light page until it loads again. Extend
-  `statusGround` to the page's own top color if the owner sees it.
 - **The strip's release spring and a drag right after it** (code review): the release animates
   the strip's transform additively; a scroll or the bar's spring in its first 0.25 s carries the
   rest of that offset with it for those frames. Hand the release's presentation progress to the

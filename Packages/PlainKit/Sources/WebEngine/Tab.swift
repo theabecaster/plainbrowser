@@ -110,11 +110,11 @@ public final class Tab: Identifiable {
     /// The token of the document `darkPages` was reported by, so a delayed action (the
     /// suggestion) can tell it is still the same page. Nil until the page reports.
     public internal(set) var darkPagesDocument: String?
-    /// The converted page's ground while the page was converted after it showed unconverted (Page
-    /// Appearance chosen over it, no reload), nil otherwise. WebKit keeps the color it fills the
-    /// status bar's area with from before such a conversion (white over a darkened page), so on a
-    /// phone the shell draws that area in this color itself (docs/decisions.md, "The status area
-    /// over a page darkened in place"). A page converted as it loads gets WebKit's own fill.
+    /// The page's ground while its colors changed after it showed (Page Appearance chosen over it
+    /// or Plain's appearance changed, no reload), nil otherwise. WebKit keeps the color it fills
+    /// the status bar's area with from before such a change (white over a page gone dark), so on
+    /// a phone the shell draws that area in this color itself (docs/decisions.md, "The status area
+    /// over a page darkened in place"). A page as it loads gets WebKit's own fill.
     public internal(set) var statusGround: UIColor?
     /// The page's language once recognized (`PageTranslation`); nil until then, or when it can't
     /// be told.

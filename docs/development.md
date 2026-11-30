@@ -311,8 +311,8 @@ plain Core Animation such as the caret's blink is not in that count). Run the te
 `tmp/plain-idle-probe.log` in its data container (`xcrun simctl get_app_container <udid>
 dev.abrahamgonzalez.plainbrowser data`) with each UIKit animation state still open after 2 s (its
 animations' key paths, layers and the stacks that added them), each property animator still
-active, each layer animation older than 2 s in any window, and each display link or update link
-still running (`Plain/IdleProbe.swift`). What it found so far is in `docs/decisions.md`, "UI test
+active, each layer animation older than 2 s in any window, and each display link still unpaused
+or update link still enabled (`Plain/IdleProbe.swift`). What it found so far is in `docs/decisions.md`, "UI test
 idle stalls".
 
 ## TestFlight

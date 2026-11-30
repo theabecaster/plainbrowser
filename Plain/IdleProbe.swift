@@ -16,10 +16,11 @@ import UIKit
 /// - `openState`: a UIKit animation state started 2 s ago or more that has not stopped (exactly
 ///   what XCUITest waits on), with each of its animations' key path, layer, view chain and the
 ///   stack that added it;
-/// - `animator`: a `UIViewPropertyAnimator` still active after 2 s, with where it was started or
-///   paused;
+/// - `animator`: a `UIViewPropertyAnimator` still active after 2 s, with where it was first
+///   started or paused;
 /// - `anim`: a layer animation on a layer for 2 s or more, in any window (the keyboard's too);
-/// - `link` and `updateLink`: a display link or update link still asking for frames after 2 s.
+/// - `link` and `updateLink`: a display link still unpaused, or an update link still enabled
+///   (`continuous=` says whether it asks for frames), after 2 s.
 /// Each repeats every 10 s while it lasts. Read the file with `xcrun simctl get_app_container
 /// <udid> <bundle id> data`. UI test runs pass the argument with
 /// `TEST_RUNNER_PLAIN_MATRIX_ARGS=-PlainIdleProbe` (`IsolatedApplication.applyMatrixRow`).
@@ -138,13 +139,16 @@ enum IdleProbe {
         return "\(chain.joined(separator: " < ")) frame=\(layer.frame) window=\(type(of: window))"
     }
 
+    /// The log stops growing at this size: a stall that lasts hours repeats its lines every 10 s.
+    private static let largestLog: UInt64 = 32 << 20
+
     private static func write(_ line: String) {
         let data = Data((line + "\n").utf8)
         let file = file
+        let largest = largestLog
         writer.async {
             if let handle = try? FileHandle(forWritingTo: file) {
-                handle.seekToEndOfFile()
-                handle.write(data)
+                if handle.seekToEndOfFile() < largest { handle.write(data) }
                 try? handle.close()
             } else {
                 try? data.write(to: file)
@@ -161,12 +165,17 @@ enum IdleProbe {
 @MainActor
 enum ViewAnimationLedger {
     private final class Open {
+        /// Weak: a state freed with its count still open is reported once, then dropped.
+        weak var state: AnyObject?
         let first = CACurrentMediaTime()
         var reported: TimeInterval = 0
         var count = 0
         var history: [String] = []
         let startedFrom: [NSNumber]
-        init(startedFrom: [NSNumber]) { self.startedFrom = startedFrom }
+        init(state: AnyObject, startedFrom: [NSNumber]) {
+            self.state = state
+            self.startedFrom = startedFrom
+        }
     }
 
     /// Held by identifier; the state itself stays alive while UIKit holds it.
@@ -212,7 +221,7 @@ enum ViewAnimationLedger {
 
     private static func didStart(_ state: AnyObject, _ animation: CAAnimation?, stack: [NSNumber]) {
         let id = ObjectIdentifier(state)
-        let entry = open[id] ?? Open(startedFrom: stack)
+        let entry = open[id].flatMap { $0.state === state ? $0 : nil } ?? Open(state: state, startedFrom: stack)
         entry.count += 1
         if entry.history.count < historyLimit {
             let added = animation.map { AnimationAddLedger.addition(of: $0) } ?? ""
@@ -234,6 +243,10 @@ enum ViewAnimationLedger {
 
     static func report(now: TimeInterval) -> [String] {
         var lines: [String] = []
+        for (id, entry) in open where entry.state == nil {
+            open[id] = nil
+            lines.append("openState freed with \(entry.count) open, age=\(IdleProbe.fmt(now - entry.first))")
+        }
         for entry in open.values where IdleProbe.isDue(first: entry.first, reported: entry.reported, now: now) {
             entry.reported = now
             lines.append("openState age=\(IdleProbe.fmt(now - entry.first)) open=\(entry.count) of \(open.count) states, "

@@ -4926,7 +4926,9 @@ swapped the card's paper and mark for the live start screen at its start.
   each shown page keeps where it is (`PageTurnAnchor`); back at the same size, page size and zoom
   the layout is the same, so the same offset is the same place, and the page goes back to it to
   the point. A move of the reader ends the anchor; a page's own scroll after the turn is left
-  alone (the anchor stops one run-loop turn after it applies). Left: WebKit hears of a web
+  alone (the anchor stops one run-loop turn after it applies); a page moved between turns (its
+  own scroll, find) or another address gets a new anchor; a page read at its top is the top
+  hold's (`PageScrollMark.holdsTop`), one owner per place. Left: WebKit hears of a web
   view's new frame and of its new insets in two messages, so a width between them can show for a
   frame or two at the turn's start (Safari batches them with SPI). `RotationTests` checks the
   place to the point and that the page rests at no third width.

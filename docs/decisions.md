@@ -4915,9 +4915,23 @@ swapped the card's paper and mark for the live start screen at its start.
   `takeSnapshot` and `drawHierarchy` gave empty pictures in the package's test host (they read
   composited layers the host's window never shows); the PDF is painted by the web process. A
   hosted test app was the other way out, at the cost of a new target.
-- **Not fixed here: a turn with the native player up moves the page** (`MediaTests`
-  `testNativePlayerRotatesToLandscapeAndBack`). The test is right; the cause is the phone's side
-  insets applied to the other orientation's frame mid-turn (docs/polish-backlog.md).
+- **A turn keeps the reader's place** (fixed in the follow-up, same day). Two causes, both the
+  app's. (1) The page insets waited for the turn's completion, while the panes took their new
+  frames at its start: for the whole turn WebKit laid the page out at one orientation's frame
+  with the other's side insets (688 and 216 pt on an iPhone 17, 298 on the Duo's outer screen),
+  and the reflow lost the place (1,580 pt down came back at 1,200). Now each pane's insets are set
+  in the layout pass that resizes its web view (`PaneSlot.onContainerResize`,
+  `applyInsetsDuringResize`), never on a timer. (2) Even with the right widths throughout, WebKit
+  keeps the place only roughly across two layouts (1,550 came back at 1,110). At the turn's start
+  each shown page keeps where it is (`PageTurnAnchor`); back at the same size, page size and zoom
+  the layout is the same, so the same offset is the same place, and the page goes back to it to
+  the point. A move of the reader ends the anchor; a page's own scroll after the turn is left
+  alone (the anchor stops one run-loop turn after it applies). Left: WebKit hears of a web
+  view's new frame and of its new insets in two messages, so a width between them can show for a
+  frame or two at the turn's start (Safari batches them with SPI). `RotationTests` checks the
+  place to the point and that the page rests at no third width.
+- **AppearanceTests closes the search with `closeSearchSheet()`**: the Duo inner failure was
+  the test's tap, not the app (the chrome lane owns the app side of Appearance).
 - **CI shards accept PlainTests as the bare target.** A hosted runner listed the target, not its
   tests, and the shard check stopped the third shard ("tests the shards don't know: PlainTests").
   The shards run PlainTests whole, so it is the same unit (`scripts/lib/smoke-shards.zsh`).

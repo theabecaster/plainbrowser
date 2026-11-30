@@ -125,25 +125,10 @@ bucket B7"). Left: one of them (the blank engine captures were fixed on 2026-11-
 
 ### Page sheet popover motion (2026-11-29, sheet motion lane)
 
-- **A turn with the native player up moves the page** (`MediaTests`
-  `testNativePlayerRotatesToLandscapeAndBack`, iPhone 17; fails on dev 0a9f59cc too). Not the
-  test: the page really comes back 70 to 100 pt lower. The page's own log of its viewport through
-  the turn: 402 → 874 → 750 → 688 → 216 → 402 pt wide, while Plain's panes are only ever 750 and
-  402 (the `duo` log). The 688 and 216 come from the side insets of the phone on its side
-  (`applyEdgeToEdgePageInsets`, 62 pt a side) still set while the web view already has the other
-  orientation's frame: `updatePageInsets` waits for the transition's end. A 216 pt layout reflows
-  the page and its scroll anchor is lost; after the player closes the page also creeps 25 pt three
-  times. Fix in the shell: drop or swap the side insets with the frame at the turn's start, so
-  WebKit never lays out at a width no screen has; then check the creep. Verify: the test as is,
-  and the page's own trace (log `innerWidth` and `scrollY` on `resize` in `TestServer`'s media
-  script).
-- **Duo inner tests that fail on dev too** (found by the gaps-tests lane, dev 0a9f59cc, same lines
-  with and without its change): `AppearanceTests.testAppearanceIsSystemByDefaultAndSurvivesRelaunch`
-  (line 43: its search-closing tap at 0.3, 0.12 closes nothing there, off the screen on dev and
-  on the top band in the window; `closeSearchSheet()` is the fix, in the chrome lane's file), `EngineTests`
-  `testDesktopSiteIsRememberedAcrossReloads` (the first `/ua` load never shows "Mobile UA") and
-  `testReaderOpensOnAnArticleAndBackReturnsToThePage` (the field does not open after a menu
-  closes), `SummaryTests.testBrowseForMeCancels` (a swipe down does not close the summary there).
+- **A width between frame and insets at a turn's start.** WebKit hears of a web view's new
+  frame and of its new insets in two messages; a page can show for a frame or two at the width
+  between them (278 pt on an iPhone 17 turning upright, the turn's frame strip). The place is
+  kept to the point anyway (`PageTurnAnchor`). Public API has no way to hand WebKit both at once.
 - **GitHub's runners are slow for Smoke**: on origin/dev c3d4a513 nine Smoke tests timed out at
   120 s there and passed on a test Mac. CI is advisory; raise the runners' allowance if it
   matters.

@@ -77,10 +77,9 @@ extension XCUIApplication {
     /// at the bottom.
     var chromeOnTop: Bool {
         let window = windows.firstMatch
-        guard window.exists, window.frame.width >= 640 else { return false }
-        // A window that reports no size class is judged by its width alone.
-        if window.horizontalSizeClass == .unspecified { return true }
-        return window.horizontalSizeClass == .regular && window.verticalSizeClass != .compact
+        guard window.exists, window.frame.width >= 640, window.verticalSizeClass != .compact else { return false }
+        // A window that reports no width class is judged by its width.
+        return window.horizontalSizeClass == .regular || window.horizontalSizeClass == .unspecified
     }
 
     /// Closes the focused address field's sheet (the start screen's, or the search sheet over a

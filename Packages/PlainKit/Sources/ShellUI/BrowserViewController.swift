@@ -1631,7 +1631,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Off once this turn of the run loop is through: WebKit's own moves for the relayout come
         // in it; a page's later scroll is its own.
         DispatchQueue.main.async { [weak anchor] in anchor?.isSettling = false }
-        guard abs(scrollView.contentOffset.y - anchor.offsetY) > 0.25 else { return false }
+        guard abs(scrollView.contentOffset.y - anchor.offsetY) > 0.01 else { return false }
         Signposts.signposter.emitEvent(Signposts.pageTurnKept)
         anchor.isRestoring = true
         scrollView.contentOffset.y = anchor.offsetY

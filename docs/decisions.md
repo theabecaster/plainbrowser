@@ -5095,3 +5095,9 @@ keyboard as they were.
   `TabDragCaptureTests`, the panes' drops) never do. Rejected: closing the menu as soon as its
   action is chosen (the wait is inside `press(forDuration:)`, before any action), and finishing
   the paused lift from app code (it is UIKit's, with no public handle).
+- A third cause, Plain's own, found while tracing the iPad Pro's `StateRulesTests` stalls (Find
+  on Page, a new private tab): every start screen (`EmptyTabView`) fades its button and shortcuts
+  when the keyboard comes or goes, the ones off screen too (another window's, one drawn for a
+  card's picture). A fade started outside a window never reports its stop, so the app never
+  idled again. A start screen off screen, or under a hidden or clear view, now sets its alphas
+  without the fade; there was nothing to see.

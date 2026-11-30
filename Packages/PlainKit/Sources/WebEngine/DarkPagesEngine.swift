@@ -37,18 +37,6 @@ import BrowserCore
 /// the engine's content world, so pages never see a changed `<style>` and their scripts read the
 /// colors they wrote.
 extension DarkPages {
-    // TODO(B1): move these two to `FixedChoices` (`darkPagesAsMadeContrast`,
-    // `lightPagesGalleryGap`); bucket B1 owned that file while this was written.
-    /// Toward dark, the site's own text on a surface it made dark or mid-toned stands when the
-    /// pair reads at least this well (WCAG's 3:1 for large text and controls): white on a brand
-    /// blue at 4.2:1 is the site's design, and "fixing" it to 4.5 can only flip it dark. Under
-    /// it the text is fixed as before.
-    static let asMadeContrast = 3.0
-    /// A gallery goes on: two pictures over the check points are one when a third of their size
-    /// follows within their own gap plus this share of a picture's height (room for a caption).
-    /// A third one further off (after an article's prose) is another illustration.
-    static let galleryGap = 0.25
-
     /// The engine's values, from `FixedChoices` (each has its reason there).
     static var engineConstants: String {
         """
@@ -78,7 +66,7 @@ extension DarkPages {
         const SHADOW = \(FixedChoices.lightPagesShadowAlpha);
         const MEDIA_ONE = \(FixedChoices.lightPagesContentShare), MEDIA_POINTS = \(FixedChoices.lightPagesPicturePoints);
         const MEDIA_READ = \(FixedChoices.lightPagesContentRead);
-        const AS_MADE = \(asMadeContrast), GALLERY_GAP = \(galleryGap);
+        const AS_MADE = \(FixedChoices.darkPagesAsMadeContrast), GALLERY_GAP = \(FixedChoices.lightPagesGalleryGap);
         """
     }
 

@@ -212,6 +212,15 @@ public enum FixedChoices {
     /// darkening's own judgement reads only the root, so anything this check passes is darkened
     /// when turned on.
     public static let darkPagesLightSamplesNeeded = 3
+    /// Toward dark, the site's own text on a surface it made dark or mid-toned stands when the
+    /// pair reads at least this well (WCAG's 3:1 for large text and controls): white on a brand
+    /// blue at 4.2:1 is the site's design, and "fixing" it to 4.5 can only flip it dark. Under
+    /// it the text is fixed as before.
+    public static let darkPagesAsMadeContrast = 3.0
+    /// A gallery goes on: two pictures over the check points are one when a third of their size
+    /// follows within their own gap plus this share of a picture's height (room for a caption).
+    /// A third one further off (after an article's prose) is another illustration.
+    public static let lightPagesGalleryGap = 0.25
     /// The suggestion waits this long after the page was checked, so it never shows during a
     /// load, and the page has a moment to be read first.
     public static let darkPagesSuggestionDelay = Duration.seconds(2)

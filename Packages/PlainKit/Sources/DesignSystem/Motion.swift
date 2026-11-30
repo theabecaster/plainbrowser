@@ -31,6 +31,11 @@ public enum Motion {
     /// The pill sinking away once the reader keeps scrolling: a calmer exit than the snap, so the
     /// chrome leaves without drawing the eye. Coming back uses `toolbarSnap`: it answers the user.
     public static let toolbarHide = Spring.smooth(duration: 0.35)
+    /// The tab strip coming the rest of the way out from part way under the bar's band when the
+    /// bar is already out (another tab shown): no bounce, a little longer than the bar's 0.25 s
+    /// snap, since it starts in the same turn as the tab switch's work and at 0.25 s its first
+    /// frames read as a jump (design review, 30 fps strips).
+    public static let stripRelease = Animation.spring(duration: 0.35, bounce: 0)
     /// Tab switch by bar swipe (M2), with the gesture's velocity. Damping 0.92: the page reaches
     /// the neighbour a touch quicker than the old 0.35 s / 0.12 spring (95% of the way in
     /// ~0.18 s, was ~0.21 s) and its overshoot stays under half a point, so it is at rest in

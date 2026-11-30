@@ -146,6 +146,57 @@ final class StripCollapseTests: XCTestCase {
         if let line = topOfReadablePage(app) { print("strip-collapse: first paragraph at \(line)") }
     }
 
+    /// The address handed from the pill to the slim band's host, slowly (about 40 pt/s, so the
+    /// 56 pt collapse spans some 40 frames at 30 fps): for a recording's frames. `PLAIN_CAPTURE=1` only.
+    func testCaptureAddressHandoff() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = try launch()
+        pause(1)
+        let start = app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -100)), withVelocity: 40, thenHoldForDuration: 1)
+        pause(1.5)
+        shot("h1-collapsed")
+        drag(app, from: 0.4, to: 0.6, velocity: 40, hold: 1)
+        pause(1.5)
+        shot("h2-back")
+    }
+
+    /// A strip part way under the band (the page's top part way in view, the bar out) and another
+    /// tab shown (⌘1): the strip comes the rest of the way out in a spring, never in one frame.
+    /// For a recording's frames; `PLAIN_CAPTURE=1` only.
+    func testCaptureStripReleaseOnTabSwitch() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = try launch()
+        drag(app, from: 0.7, to: 0.35)
+        pause(1.5)
+        drag(app, from: 0.4, to: 0.6)
+        pause(1.5)
+        // The page's top part way in view: the strip, latched under, comes out with it 1:1.
+        let heading = app.webViews.staticTexts["Long Read"]
+        let page = app.webViews.firstMatch
+        var short = CGFloat.greatestFiniteMagnitude
+        for _ in 0..<10 {
+            short = heading.exists ? headingAtTop - heading.frame.minY : .greatestFiniteMagnitude
+            if (10...26).contains(short) { break }
+            if short > 250 {
+                page.swipeDown(velocity: .fast)
+            } else {
+                // The drag's slop takes about 10 pt; a page already too near its top goes down a little.
+                let move = short > 26 ? short - 18 + 10 : -(28 - short)
+                let start = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: move)),
+                            withVelocity: .slow, thenHoldForDuration: 0.3)
+            }
+            pause(1)
+        }
+        print("gc: page \(short) pt from its top before the switch")
+        shot("r1-part")
+        pause(1)
+        app.typeKey("1", modifierFlags: .command)
+        pause(2)
+        shot("r2-switched")
+    }
+
     /// The collapse's cost (`PLAIN_PERF=1` only, for an A/B on one host): a slow drag that
     /// collapses the field and the strip, a move up mid-page that brings the bar back, and flicks
     /// back to the top, with the hitch ratio, the scroll's frame stats and the `toolbar.scrollStep`

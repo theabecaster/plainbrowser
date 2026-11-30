@@ -487,10 +487,12 @@ struct TopChromeGeometryTests {
         // Past the pill nothing changes: under a top bar the chrome never hides.
         #expect(bar.pillTransform(progress: 2) == collapsed)
         #expect(bar.stripTranslation(progress: 1) < 0 && bar.buttonsTranslation(progress: 1) < 0)
-        // The pill's text and the host cross only while both are faint, and the host's size is
-        // the pill's text size at every step.
+        // The pill fades off a host already whole under it, gone by 40% as before.
         #expect(TopChromeGeometry.pillAlpha(progress: 0) == 1 && TopChromeGeometry.pillAlpha(progress: 0.4) == 0)
-        #expect(TopChromeGeometry.hostAlpha(progress: 0) == 0 && TopChromeGeometry.hostAlpha(progress: 0.4) == 1)
+        #expect(TopChromeGeometry.hostAlpha(progress: 0) == 0 && TopChromeGeometry.hostAlpha(progress: 0.2) == 1)
+        // A short fade at the end: the fading glass hides the host under it.
+        #expect(TopChromeGeometry.pillAlpha(progress: 0.39) == 1)
+        #expect(abs(TopChromeGeometry.pillAlpha(progress: 0.395) - 0.5) < 0.01)
         // One pill shrinking: the host's capsule starts at the pill's size and ends at its own,
         // the text at the pill's text size, and the two crossfade at the same place.
         let pill = CGSize(width: 560, height: 44)
@@ -499,11 +501,16 @@ struct TopChromeGeometryTests {
         #expect(TopChromeGeometry.hostShellSize(progress: 1, pill: pill, host: host) == host)
         for step in 0...10 {
             let p = CGFloat(step) / 10
-            #expect(abs(TopChromeGeometry.pillAlpha(progress: p) + TopChromeGeometry.hostAlpha(progress: p) - 1) < 0.0001)
             let pillTextScale = bar.pillTransform(progress: p).scale
             #expect(abs(TopChromeGeometry.hostScale(progress: p) * TopChromeGeometry.compactScale - pillTextScale) < 0.0001)
         }
         #expect(TopChromeGeometry.hostScale(progress: 1) == 1)
+        // The pill starts to fade only once the host under it is whole: the address is all there
+        // at every step of the collapse and of the way back.
+        for step in 0...40 {
+            let p = CGFloat(step) / 100
+            if TopChromeGeometry.pillAlpha(progress: p) < 1 { #expect(TopChromeGeometry.hostAlpha(progress: p) == 1, "at \(p)") }
+        }
     }
 
     @Test func stripShowsOnlyWhileThePageTopIsInView() {

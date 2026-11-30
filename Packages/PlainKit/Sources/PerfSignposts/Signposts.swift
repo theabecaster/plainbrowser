@@ -136,6 +136,9 @@ public enum Signposts {
     /// Event: a hidden or collapsed bar comes back whole. Message: what brought it back (scroll
     /// up, edge tap, status bar, page end, navigation...).
     public static let toolbarReveal: StaticString = "toolbar.reveal"
+    /// Event: the tab strip, part way under the top bar's band with the bar already out, comes the
+    /// rest of the way out in its own spring (another tab shown, the reader asking for the tabs).
+    public static let stripRelease: StaticString = "toolbar.stripRelease"
     /// Interval: the shell's work in one page scroll callback (the toolbar's tracking, pull to
     /// refresh). Emitted only while a signpost recorder listens; the main-thread cost per scroll
     /// frame.

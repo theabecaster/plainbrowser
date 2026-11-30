@@ -497,9 +497,19 @@ extension BrowserViewController {
 
     /// The reader asked for the tabs (a tap on the slim band, the pointer on it, a drag arriving
     /// at it): a latched strip comes back with the bar, from where it is, arriving out with the
-    /// bar's spring, never jumping (`StripTuck.release`).
+    /// bar's spring, never jumping (`StripTuck.release`). With the field already out there is no
+    /// spring for it to ride (another tab shown under an expanded bar, the strip part way under a
+    /// page part way down): the strip comes the rest of the way out in the bar's snap instead of
+    /// in one frame.
     func releaseStripTuck() {
-        duo.top.tuck.release(current: duo.top.stripProgress, collapse: collapseProgress)
+        let top = duo.top
+        let from = top.stripProgress
+        top.tuck.release(current: from, collapse: collapseProgress)
+        guard collapseProgress <= 0, from > 0, !isEditingAddress, let geometry = duo.topGeometry else { return }
+        Signposts.signposter.emitEvent(Signposts.stripRelease)
+        Motion.animate(Motion.stripRelease, crossfading: top.stripWell) {
+            self.applyTopBarCollapse(self.collapseProgress, geometry: geometry)
+        }
     }
 
     /// How much of the strip the pages' scroll positions allow (`TopChromeGeometry.stripReveal`):

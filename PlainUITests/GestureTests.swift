@@ -198,6 +198,33 @@ final class GestureTests: XCTestCase {
         waitForPage(app, "Load 2")
     }
 
+    /// One fast drag from part way down the page past its top: the pull reloads, and the page comes
+    /// back at its top, not where WebKit last saw it mid-drag (docs/decisions.md, "A pull to
+    /// refresh lands at the top").
+    func testAPullFromPartWayDownLandsAtTheTop() throws {
+        let app = try launch()
+        go(app, to: "/long-count", heading: "Long Count")
+        let heading = app.webViews.staticTexts["Long Count"]
+        Thread.sleep(forTimeInterval: 1)
+        let top = heading.frame.minY
+        let page = app.webViews.firstMatch
+        // Down the page by a few paragraphs, resting there.
+        let low = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+        low.press(forDuration: 0.05, thenDragTo: low.withOffset(CGVector(dx: 0, dy: -260)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertGreaterThan(top - heading.frame.minY, 150, "the page left its top")
+        let back = app.buttons["back"].firstMatch
+        let couldGoBack = back.exists && back.isEnabled
+        // Back past the top in one quick drag, released while pulled.
+        let high = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+        high.press(forDuration: 0.05, thenDragTo: high.withOffset(CGVector(dx: 0, dy: 520)), withVelocity: .fast, thenHoldForDuration: 0)
+        waitForPage(app, "Load 2")
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertTrue(heading.exists, "the reloaded page shows its heading")
+        XCTAssertEqual(heading.frame.minY, top, accuracy: 4, "the reloaded page rests at its top")
+        XCTAssertEqual(back.exists && back.isEnabled, couldGoBack, "the reload adds no step back")
+    }
+
     // MARK: The Duo's inner screen
 
     private func skipUnlessWide(_ app: XCUIApplication) throws {

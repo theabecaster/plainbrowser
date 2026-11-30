@@ -1060,8 +1060,24 @@ public enum FixedChoices {
     /// A private page in the phone bar's narrow pill keeps the word Private only while at least
     /// this many characters of the host fit beside it; with fewer the site would be unreadable
     /// ("Private …com"), so the word gives its room to the host. The mark and the Night glass
-    /// still say private (docs/research/phone-bar.md, design review round 3).
+    /// still say private (docs/research/phone-bar.md, design review round 3). The same floor holds
+    /// the Page Appearance glyph in the narrow pill: the host is cut at its head first, and the
+    /// glyph yields only when fewer characters than this would be left (2026-11-29: it came and
+    /// went by site on a 6.3" phone, where whole hosts rarely fit beside it).
     public static let privatePillKeepsHostCharacters = 10
+    /// The top bar's collapse hands the address from the pill to the slim band's host, which sits
+    /// under the pill at its place and size. The host is whole by this share of the collapse, and
+    /// the pill fades over `addressHandoffPillFade` above it, so the pill always fades off an
+    /// address that is all there: the capsule never reads empty mid-collapse. Mirrored fades (both
+    /// over 0–0.4) left it nearly empty for a frame or two, since the pill's glass hides what is
+    /// under it until it is nearly gone (design review of the strip collapse; 30 fps strips).
+    public static let addressHandoffHostWhole: Double = 0.2
+    /// The pill's fade through the collapse: whole until 0.39, gone by 0.4 (as before), so in
+    /// effect a swap in one frame. While the pill's glass fades it still covers the host under it,
+    /// so any fade thins the address (30 fps strips on the Duo's inner screen: four thin frames
+    /// over 0.25–0.4, two over 0.35–0.4). The host has the pill's place and size at every step,
+    /// so the swap reads as one pill shrinking.
+    public static let addressHandoffPillFade: ClosedRange<Double> = 0.39...0.4
     /// The tip shows this many times at most: it teaches one gesture, and every item in that menu
     /// is also in More, so nobody is stuck without it.
     public static let tabsTipDisplays = 1

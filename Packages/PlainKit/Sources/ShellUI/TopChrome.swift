@@ -388,16 +388,22 @@ struct TopChromeGeometry: Equatable {
         return ((hostCenterY - restCenter) * p, scale)
     }
 
-    /// The pill's opacity: gone by 40% of the collapse, handing over to the host's capsule and
-    /// text, which sit exactly where the pill's shell and text are at every step
-    /// (`hostShellSize`, `hostScale`), so the crossfade reads as one pill shrinking.
+    /// The pill's opacity: whole until `FixedChoices.addressHandoffPillFade` begins, gone by 40% of
+    /// the collapse. Under it the host's capsule and text are already whole (`hostAlpha`) and sit
+    /// exactly where the pill's shell and text are at every step (`hostShellSize`, `hostScale`), so
+    /// the pill fades off a host that is all there and the handoff reads as one pill shrinking.
+    /// Mirrored curves left the capsule nearly empty for a frame or two: the pill's glass keeps
+    /// covering what is under it while it fades, so a host fading in under it showed only once the
+    /// pill was gone (design review, 2026-11-28; 30 fps strips, 2026-11-29).
     static func pillAlpha(progress: CGFloat) -> CGFloat {
-        1 - hostAlpha(progress: progress)
+        1 - smoothstep(CGFloat(FixedChoices.addressHandoffPillFade.lowerBound), CGFloat(FixedChoices.addressHandoffPillFade.upperBound), progress)
     }
 
-    /// The host's opacity in the band: the pill's, mirrored, over the first 40% of the collapse.
+    /// The host's opacity in the band, its capsule and text alike: whole by
+    /// `FixedChoices.addressHandoffHostWhole` of the collapse, before the pill above it starts to
+    /// fade, and gone again on the way back only once the pill is whole over it.
     static func hostAlpha(progress: CGFloat) -> CGFloat {
-        smoothstep(0, 0.4, progress)
+        smoothstep(0, CGFloat(FixedChoices.addressHandoffHostWhole), progress)
     }
 
     /// The host capsule's on-screen size at `progress`: the pill's (`pill`, as the pill itself

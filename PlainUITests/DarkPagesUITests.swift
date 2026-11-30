@@ -414,6 +414,117 @@ final class DarkPagesUITests: XCTestCase {
         }
     }
 
+    /// Plain light, a light page darkened by Page Appearance, scrolled under its white sticky
+    /// header: the status area above follows the converted header, dark, as it does over a page
+    /// made dark (docs/decisions.md, "The status area over a darkened page"). Phones, where the
+    /// page runs under the status bar.
+    func testStatusAreaFollowsADarkenedPagesTop() throws {
+        let app = try launch()
+        let window = app.windows.firstMatch
+        try XCTSkipIf(window.frame.width >= 600, "the top bar covers the status area here")
+        chooseAppearance(app, "Light")
+        choosePageDefault(app, "Dark")
+        continueAfterFailure = true
+        var pages = [("/light-sticky-glass", "glass"), ("/light-sticky", "solid"), ("/light-sticky-theme", "theme"),
+                     ("/light-theme", "theme-plain"), ("/dark-header", "made-dark")].map { (server.address($0.0), $0.1) }
+        if ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1" {
+            pages.insert(("https://developer.apple.com/design/human-interface-guidelines/tab-bars", "live"), at: 0)
+        }
+        for (address, name) in pages {
+            let field = app.textFields["searchField"]
+            if !(field.exists && field.hasKeyboardFocus) {
+                app.buttons["addressPill"].tap()
+                XCTAssertTrue(field.waitForExistence(timeout: 2))
+            }
+            field.typeText(address + "\n")
+            Thread.sleep(forTimeInterval: name == "live" ? 6 : 2)
+            shot("status-\(name)-top")
+            print("status-area: \(name) top \(statusAreaBrightness(app))")
+            let page = app.webViews.firstMatch
+            let start = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -300)), withVelocity: .slow, thenHoldForDuration: 0.3)
+            Thread.sleep(forTimeInterval: 1.5)
+            shot("status-\(name)-scrolled")
+            let brightness = statusAreaBrightness(app)
+            print("status-area: \(name) scrolled \(brightness)")
+            XCTAssertLessThan(brightness, 0.35, "the status area over \(name) is dark (\(brightness))")
+            // The bar back for the next address.
+            page.swipeDown(velocity: .fast)
+            Thread.sleep(forTimeInterval: 1)
+        }
+    }
+
+    /// The same, with the page darkened while it shows: a light page loaded, scrolled and back at
+    /// its top, then Page Appearance Dark (and then Plain dark) chosen over it, with no reload.
+    /// WebKit keeps its white fill there (dev: 1.0 at the top), so the shell draws the area
+    /// (`updateStatusGround`).
+    func testStatusAreaFollowsAPageDarkenedInPlace() throws {
+        let app = try launch()
+        try XCTSkipIf(app.windows.firstMatch.frame.width >= 600, "the top bar covers the status area here")
+        continueAfterFailure = true
+        chooseAppearance(app, "Light")
+        var pages = [(server.address("/light-sticky-glass"), "glass")]
+        if ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1" {
+            pages.insert(("https://developer.apple.com/design/human-interface-guidelines/tab-bars", "live"), at: 0)
+        }
+        for (address, name) in pages {
+            choosePageDefault(app, "Off")
+            let field = app.textFields["searchField"]
+            if !(field.exists && field.hasKeyboardFocus) {
+                app.buttons["addressPill"].tap()
+                XCTAssertTrue(field.waitForExistence(timeout: 2))
+            }
+            field.typeText(address + "\n")
+            Thread.sleep(forTimeInterval: name == "live" ? 6 : 2)
+            let page = app.webViews.firstMatch
+            let start = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -300)), withVelocity: .slow, thenHoldForDuration: 0.3)
+            Thread.sleep(forTimeInterval: 1.5)
+            print("status-area: inplace-\(name) light \(statusAreaBrightness(app))")
+            page.swipeDown(velocity: .fast)
+            Thread.sleep(forTimeInterval: 1)
+            choosePageDefault(app, "Dark")
+            Thread.sleep(forTimeInterval: 2.5)
+            shot("status-inplace-\(name)-dark")
+            let top = statusAreaBrightness(app)
+            print("status-area: inplace-\(name) darkened top \(top)")
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -300)), withVelocity: .slow, thenHoldForDuration: 0.3)
+            Thread.sleep(forTimeInterval: 1.5)
+            shot("status-inplace-\(name)-dark-scrolled")
+            let scrolled = statusAreaBrightness(app)
+            print("status-area: inplace-\(name) darkened scrolled \(scrolled)")
+            XCTAssertLessThan(max(top, scrolled), 0.35, "the status area over \(name), darkened in place, is dark")
+            page.swipeDown(velocity: .fast)
+            Thread.sleep(forTimeInterval: 1)
+            chooseAppearance(app, "Dark")
+            Thread.sleep(forTimeInterval: 2.5)
+            shot("status-inplace-\(name)-plain-dark")
+            let both = statusAreaBrightness(app)
+            print("status-area: inplace-\(name) plain-dark \(both)")
+            XCTAssertLessThan(both, 0.35, "and with Plain dark too")
+            chooseAppearance(app, "Light")
+        }
+    }
+
+    /// The median brightness (0 black, 1 white) of points across the status bar's band, clear of
+    /// its clock and icons: along its top edge.
+    private func statusAreaBrightness(_ app: XCUIApplication) -> CGFloat {
+        let screenshot = XCUIScreen.main.screenshot()
+        guard let image = screenshot.image.cgImage, let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return 1 }
+        let scale = CGFloat(image.width) / app.windows.firstMatch.frame.width
+        // Its top 2 pt: above the clock and icons on every phone (the SE's 20 pt bar too).
+        let y = Int(2 * scale)
+        let step = image.bitsPerPixel / 8
+        var values: [CGFloat] = []
+        for fraction in [0.02, 0.05, 0.3, 0.35, 0.65, 0.7, 0.95, 0.98] as [CGFloat] {
+            let x = Int(CGFloat(image.width) * fraction)
+            let offset = y * image.bytesPerRow + x * step
+            let r = CGFloat(bytes[offset]), g = CGFloat(bytes[offset + 1]), b = CGFloat(bytes[offset + 2])
+            values.append((0.299 * r + 0.587 * g + 0.114 * b) / 255)
+        }
+        return values.sorted()[values.count / 2]
+    }
+
     /// Every screen (the Duo has two, and the one that is off is black); the matrix keeps the one
     /// that shows something.
     private func shot(_ name: String) {

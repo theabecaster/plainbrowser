@@ -4901,8 +4901,10 @@ Owner: "fix all known gaps and issues now". The chrome items of docs/polish-back
   mirrored. The 30 fps strips showed why the capsule read empty for a few frames: the pill's
   glass keeps covering what is under it while it fades, so the host showed only once the pill was
   gone. Now the host (capsule and text, at the pill's place and size at every step) is whole by
-  `FixedChoices.addressHandoffHostWhole` (0.2), and the pill stays whole until 0.25 and fades by
-  0.4 above it (`addressHandoffPillFade`): the address is all there at every step, both ways.
+  `FixedChoices.addressHandoffHostWhole` (0.2), and the pill stays whole until 0.35 and fades by
+  0.4 above it (`addressHandoffPillFade`): the pill's text stays whole until just before the host,
+  at its place and size, takes over, and the fade is short because the fading glass still covers the host (with
+  0.25–0.4 the text thinned for three frames on the Duo's inner screen).
   Rejected: the host's text alone leading (tried first; under the pill's glass it still did not
   show), and moving the host above the pill (the band lives under the chrome's glass).
   `DuoLayoutTests` pins the order of the two curves.

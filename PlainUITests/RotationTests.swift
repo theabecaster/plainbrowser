@@ -88,6 +88,36 @@ final class RotationTests: XCTestCase {
         }
     }
 
+    /// On its side, either way round, the page is laid out between the safe area's sides with the
+    /// page's own background beside it (docs/decisions.md, "A phone on its side"): the content box
+    /// keeps the same margin left and right, and the page's width plus those insets is the window.
+    func testOnItsSideThePageSitsBetweenTheSafeAreasSides() throws {
+        try XCTSkipIf(XCUIScreen.screens.count > 1, "the Duo turns with Device Hub")
+        let app = try launch()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText(server.address("/turn") + "\n")
+        XCTAssertTrue(app.webViews.staticTexts["Turn"].waitForExistence(timeout: 10))
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for (orientation, name) in [(UIDeviceOrientation.landscapeLeft, "left"), (.landscapeRight, "right")] {
+            XCUIDevice.shared.orientation = orientation
+            Thread.sleep(forTimeInterval: 2.5)
+            attach("side-\(name)")
+            let band = app.webViews.images["Turn band"]
+            XCTAssertTrue(band.waitForExistence(timeout: 5))
+            let window = app.windows.firstMatch.frame
+            let page = try XCTUnwrap(rest(app))
+            // The body's own margin is 20 pt; the rest of each side is the page's inset.
+            let leading = band.frame.minX - window.minX - 20
+            let trailing = window.maxX - band.frame.maxX - 20
+            print("SIDERESULT \(name) window \(window) band \(band.frame) width \(page.width) insets \(leading)/\(trailing)")
+            XCTAssertGreaterThan(window.width, window.height, "\(name): the app turned")
+            XCTAssertEqual(leading, trailing, accuracy: 1, "\(name): the page sits in the middle")
+            XCTAssertEqual(CGFloat(page.width) + leading + trailing, window.width, accuracy: 1,
+                           "\(name): the page and its insets fill the window")
+        }
+    }
+
     private func attach(_ name: String) {
         for screen in XCUIScreen.screens {
             let shot = screen.screenshot()

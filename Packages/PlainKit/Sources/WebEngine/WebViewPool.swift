@@ -852,6 +852,7 @@ public final class WebViewPool {
     ) {
         guard let webView = slots[tab.id]?.webView else { return }
         if webView.obscuredContentInsets != obscured { webView.obscuredContentInsets = obscured }
+        webView.scrollView.followObscuredSides(of: obscured)
         if webView.minimumViewportInset != minimumViewport || webView.maximumViewportInset != maximumViewport {
             webView.setMinimumViewportInset(minimumViewport, maximumViewportInset: maximumViewport)
         }
@@ -2104,6 +2105,28 @@ extension WebViewPool {
                 frame: id, playing: body["playing"] as? Bool ?? false, pictureInPicture: body["pip"] as? Bool ?? false
             )
         }
+    }
+}
+extension UIScrollView {
+    /// Puts the page between the obscured sides (a phone on its side, where the web view reaches
+    /// the screen's edges and the safe area's sides are obscured insets). `obscuredContentInsets`
+    /// makes WebKit lay the page out for the width between them, but the scroll view's range
+    /// still starts at the web view's edge: the page sat against one edge with both insets'
+    /// worth of empty background on the other (an iPhone 17: the content box from 0, 124 pt
+    /// beside it), and WebKit's viewport, the part between the sides, cut 62 pt off the page
+    /// (688 of its 750). The sides become the scroll view's own horizontal insets, so the
+    /// range starts at the obscured left edge, and the page keeps its place across the change
+    /// (its offset from the range's start). Set with the obscured insets, never per frame.
+    public func followObscuredSides(of obscured: UIEdgeInsets) {
+        let left = max(0, obscured.left - (adjustedContentInset.left - contentInset.left))
+        let right = max(0, obscured.right - (adjustedContentInset.right - contentInset.right))
+        guard abs(contentInset.left - left) > 0.5 || abs(contentInset.right - right) > 0.5 else { return }
+        let fromStart = contentOffset.x + adjustedContentInset.left
+        contentInset.left = left
+        contentInset.right = right
+        horizontalScrollIndicatorInsets.left = left
+        horizontalScrollIndicatorInsets.right = right
+        contentOffset.x = fromStart - adjustedContentInset.left
     }
 }
 #endif

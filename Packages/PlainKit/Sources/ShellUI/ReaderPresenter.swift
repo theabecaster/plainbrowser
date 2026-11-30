@@ -85,6 +85,7 @@ final class ReaderPresenter: NSObject, WKNavigationDelegate {
         guard let webView else { return }
         if webView.obscuredContentInsets != obscured { webView.obscuredContentInsets = obscured }
         webView.scrollView.followObscuredBottom(obscured.bottom)
+        webView.scrollView.followObscuredSides(of: obscured)
         if webView.minimumViewportInset != minimumViewport || webView.maximumViewportInset != maximumViewport {
             webView.setMinimumViewportInset(minimumViewport, maximumViewportInset: maximumViewport)
         }

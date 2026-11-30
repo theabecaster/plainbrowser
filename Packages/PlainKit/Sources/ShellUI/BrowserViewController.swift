@@ -1219,11 +1219,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// The page's insets where it runs past the side safe area (a phone on its side,
     /// `pageSideBleed`): the same as `applyPageInsets`, with the safe area's sides as obscured
     /// insets. WebKit then lays the page out between them and draws the page's own background
-    /// beside it, as Safari does (measured on an iPhone 17 on its side: 750 pt of layout in an
-    /// 874 pt web view, the content 62 pt in). Counting the sides in the scroll view's own safe
-    /// area adjustment instead does nothing here: WebKit takes the obscured insets Plain sets.
-    /// One call per change, never `applyPageInsets` first: two different values in a row would
-    /// lay the page out twice.
+    /// beside it, as Safari does (an iPhone 17 on its side: 750 pt of layout in an 874 pt web
+    /// view, the content 62 pt in on both sides). The obscured sides set the layout's width; the
+    /// scroll view takes the same sides as its own horizontal insets (`followObscuredSides`,
+    /// in the pool), or the page sits against one edge. The safe area adjustment alone does not
+    /// move it (`.automatic` leaves a vertical scroller's sides out). One call per change, never
+    /// `applyPageInsets` first: two different values in a row would lay the page out twice.
     private func applyEdgeToEdgePageInsets(obscuredBottom: CGFloat, minimumBottom: CGFloat, expandedBottom: CGFloat) {
         let top = pageStatusInset
         let safe = view.safeAreaInsets

@@ -137,6 +137,13 @@ bucket B7"). Left: one of them (the blank engine captures were fixed on 2026-11-
   WebKit never lays out at a width no screen has; then check the creep. Verify: the test as is,
   and the page's own trace (log `innerWidth` and `scrollY` on `resize` in `TestServer`'s media
   script).
+- **Duo inner tests that fail on dev too** (found by the gaps-tests lane, dev 0a9f59cc, same lines
+  with and without its change): `AppearanceTests.testAppearanceIsSystemByDefaultAndSurvivesRelaunch`
+  (line 43: its search-closing tap at 0.3, 0.12 closes nothing there, off the screen on dev and
+  on the top band in the window; `closeSearchSheet()` is the fix, in the chrome lane's file), `EngineTests`
+  `testDesktopSiteIsRememberedAcrossReloads` (the first `/ua` load never shows "Mobile UA") and
+  `testReaderOpensOnAnArticleAndBackReturnsToThePage` (the field does not open after a menu
+  closes), `SummaryTests.testBrowseForMeCancels` (a swipe down does not close the summary there).
 - **GitHub's runners are slow for Smoke**: on origin/dev c3d4a513 nine Smoke tests timed out at
   120 s there and passed on a test Mac. CI is advisory; raise the runners' allowance if it
   matters.

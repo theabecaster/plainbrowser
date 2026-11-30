@@ -312,7 +312,7 @@ final class TestServer: @unchecked Sendable {
                 const every = document.getElementById('every');
                 const seen = [innerWidth], brief = [];
                 let rest, held;
-                const note = () => { turn.textContent = 'Turn scroll ' + Math.round(scrollY) + ' width ' + innerWidth; };
+                const note = () => { turn.textContent = 'Turn scroll ' + scrollY.toFixed(2) + ' width ' + innerWidth; };
                 const later = () => { clearTimeout(rest); rest = setTimeout(note, 400); };
                 const show = () => {
                   widths.textContent = 'Widths ' + seen.join(' ');

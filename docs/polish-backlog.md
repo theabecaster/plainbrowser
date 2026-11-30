@@ -103,12 +103,6 @@ and the pill's halo over dark pages are under "Device pass").
   frame and of its new insets in two messages; a page can show for a frame or two at the width
   between them (278 pt on an iPhone 17 turning upright, the turn's frame strip). The place is
   kept to the point anyway (`PageTurnAnchor`). Public API has no way to hand WebKit both at once.
-- **A phone on its side lays the page out 688 pt wide, not 750** (iPhone 17, `RotationTests`'
-  page, before and after the turn fix). The web view is 874 pt with 62 pt side insets, yet the
-  page rests at 688 with its text from about 124 pt to the far edge: one side's inset counted
-  twice, the other's not at all. docs/decisions.md ("a phone on its side") measured 750 with the
-  content 62 pt in. Check `applyEdgeToEdgePageInsets` against WebKit's current treatment of
-  side `obscuredContentInsets`, and on the device (Device pass: "a phone on its side").
 - **GitHub's runners are slow for Smoke**: on origin/dev c3d4a513 nine Smoke tests timed out at
   120 s there and passed on a test Mac. CI is advisory; raise the runners' allowance if it
   matters.

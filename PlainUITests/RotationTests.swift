@@ -25,11 +25,11 @@ final class RotationTests: XCTestCase {
     }
 
     /// The page's report: its scroll position and width once it rests.
-    private func rest(_ app: XCUIApplication) -> (scroll: Int, width: Int)? {
+    private func rest(_ app: XCUIApplication) -> (scroll: Double, width: Int)? {
         let text = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Turn scroll'")).firstMatch
         guard text.waitForExistence(timeout: 5) else { return nil }
         let parts = text.label.split(separator: " ")
-        guard parts.count == 5, let scroll = Int(parts[2]), let width = Int(parts[4]) else { return nil }
+        guard parts.count == 5, let scroll = Double(parts[2]), let width = Int(parts[4]) else { return nil }
         return (scroll, width)
     }
 

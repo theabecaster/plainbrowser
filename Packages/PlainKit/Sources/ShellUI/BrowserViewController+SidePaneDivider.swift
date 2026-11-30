@@ -297,7 +297,13 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         cardMask.frame = CGRect(x: maskX, y: -1000, width: shown, height: 100_000)
         CATransaction.commit()
         if pane?.view.layer.mask !== cardMask { pane?.view.layer.mask = cardMask }
-        if let column = browser.sidePaneUI.dragColumn, let layout = browser.duo.layout { place(column: column, layout: layout) }
+        if let column = browser.sidePaneUI.dragColumn, let layout = browser.duo.layout {
+            place(column: column, layout: layout)
+            // The bar keeps its lane until the rest: once the column passes the lane's end the
+            // header steps under the bar's row, as it rests there, instead of sliding under its
+            // buttons (the content holds its top, so only the header moves; a no-op otherwise).
+            pane?.setHeaderTop(browser.sidePaneHeaderTop(column: column, layout: layout))
+        }
         setArmed(close: closeArmed, takeOver: takeOverArmed)
         #if DEBUG
         meter?.record(work: CACurrentMediaTime() - started)

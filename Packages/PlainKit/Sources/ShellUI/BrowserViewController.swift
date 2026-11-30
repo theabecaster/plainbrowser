@@ -1533,6 +1533,15 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         collapse.resetTracking()
     }
 
+    /// The system's share of the scroll view's insets changed (a page zoomed past the width
+    /// becomes horizontally scrollable, and the safe area's sides join the adjustment, or leave
+    /// it): the page's sides are set again so the two together stay the obscured sides
+    /// (`followObscuredSides`).
+    public func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {
+        guard let webView = scrollView.superview as? WKWebView else { return }
+        scrollView.followObscuredSides(of: webView.obscuredContentInsets)
+    }
+
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {
         // The whole step on the page on screen, the top bar's band and strip included.
         let signposter = Signposts.signposter

@@ -782,6 +782,9 @@ extension BrowserViewController {
         let panes = session.tabs.panes
         let focused = session.tabs.focusedPane
         let drops = "drops:trace=" + self.panes.dropTarget.trace.joined(separator: ">")
+        // The window's safe area sides, as UIKit has them: what a page on a phone on its side
+        // keeps clear of (`RotationTests`).
+        let safe = "safe:left=\(Int(view.safeAreaInsets.left.rounded())),right=\(Int(view.safeAreaInsets.right.rounded()))"
         return (shownPanes.map { index -> String in
             let name = "\(index)\(index == focused ? "*" : "")"
             guard panes.indices.contains(index), let id = panes[index], let tab = session.tabs.existingTab(id),
@@ -797,7 +800,7 @@ extension BrowserViewController {
                 + ",x=\(Int(frame.minX.rounded())),width=\(Int(frame.width.rounded()))"
                 + ",contentWidth=\(Int(scrollView.contentSize.width.rounded()))"
                 + ",page=\(webView.url?.lastPathComponent ?? "none")"
-        } + [drops]).joined(separator: ";")
+        } + [drops, safe]).joined(separator: ";")
     }
 }
 #endif

@@ -12,13 +12,13 @@ import XCTest
 final class RotationTests: XCTestCase {
     private var server: TestServer!
 
-    private func launch() throws -> XCUIApplication {
+    private func launch(_ arguments: [String] = []) throws -> XCUIApplication {
         continueAfterFailure = false
         server = try TestServer()
         try server.start()
         addTeardownBlock { [server] in server?.stop() }
         let app = XCUIApplication.isolated()
-        app.launchArguments += ["-PlainInMemoryStore"]
+        app.launchArguments += ["-PlainInMemoryStore"] + arguments
         app.launch()
         XCTAssertTrue(app.waitForFirstScreen())
         return app
@@ -93,7 +93,8 @@ final class RotationTests: XCTestCase {
     /// keeps the same margin left and right, and the page's width plus those insets is the window.
     func testOnItsSideThePageSitsBetweenTheSafeAreasSides() throws {
         try XCTSkipIf(XCUIScreen.screens.count > 1, "the Duo turns with Device Hub")
-        let app = try launch()
+        // The pane probe says the window's safe area sides, as UIKit has them.
+        let app = try launch(["-PlainPaneProbe"])
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.typeText(server.address("/turn") + "\n")
@@ -112,6 +113,15 @@ final class RotationTests: XCTestCase {
             let trailing = window.maxX - band.frame.maxX - 20
             print("SIDERESULT \(name) window \(window) band \(band.frame) width \(page.width) insets \(leading)/\(trailing)")
             XCTAssertGreaterThan(window.width, window.height, "\(name): the app turned")
+            let probe = app.descendants(matching: .any)["duo.paneProbe"].value as? String ?? ""
+            let safe = probe.split(separator: ";").first { $0.hasPrefix("safe:") } ?? ""
+            let sides = safe.dropFirst(5).split(separator: ",").compactMap { Double($0.split(separator: "=").last ?? "") }
+            XCTAssertEqual(sides.count, 2, "the probe says the safe area: \(probe)")
+            // Each side keeps exactly the safe area's side clear, the page's own background there.
+            if sides.count == 2 {
+                XCTAssertEqual(Double(leading), sides[0], accuracy: 1, "\(name): the leading inset is the safe area's")
+                XCTAssertEqual(Double(trailing), sides[1], accuracy: 1, "\(name): the trailing inset is the safe area's")
+            }
             XCTAssertEqual(leading, trailing, accuracy: 1, "\(name): the page sits in the middle")
             XCTAssertEqual(CGFloat(page.width) + leading + trailing, window.width, accuracy: 1,
                            "\(name): the page and its insets fill the window")

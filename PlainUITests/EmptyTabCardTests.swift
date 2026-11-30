@@ -270,10 +270,15 @@ final class EmptyTabCardTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         app.buttons["tabs"].firstMatch.tap()
         XCTAssertTrue(gallery(app).waitForExistence(timeout: 3))
-        _ = cardImage(app)
+        let closed = cardImage(app)
         newTabCard(app).tap()
         XCTAssertTrue(gallery(app).waitForNonExistence(timeout: 3))
         XCTAssertFalse(offer.waitForExistence(timeout: 1), "the card stays closed")
+        Thread.sleep(forTimeInterval: 1)
+        app.buttons["tabs"].firstMatch.tap()
+        let plain = cardImage(app)
+        let after = difference(inset(closed), inset(plain))
+        XCTAssertLessThan(after, 6, "closed, the empty tab's card is drawn without it (difference \(after))")
     }
 
     /// The middle of a card's picture, without its ring and title.

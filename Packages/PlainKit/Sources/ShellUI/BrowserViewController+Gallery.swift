@@ -576,6 +576,8 @@ extension BrowserViewController: GalleryHost {
         // The last tab's picture stands in for its page until the restored session is in.
         let showsStart = currentTab.map { session.tabs.isEmpty($0.id) } ?? (launchUI.placeholder == nil)
         start.isHidden = !showsStart
+        // Its wash under the Duo's vertical bar comes and goes with it.
+        updateVerticalBarWash()
         // Back on an idle start screen with the field closed (a load stopped before it
         // committed): the mark and its company return.
         if showsStart, !isEditingAddress, start.isReceded { start.setReceded(false, animated: true) }
@@ -619,7 +621,10 @@ extension BrowserViewController: GalleryHost {
             message: DefaultBrowserPrompts.cardMessage, buttonTitle: DefaultBrowserPrompts.cardButtonTitle,
             buttonID: DefaultBrowserPrompts.cardButtonID, closeID: DefaultBrowserPrompts.cardCloseID,
             action: { DefaultBrowserPrompts.openSettings() },
-            close: { DefaultBrowserPrompts.dismissEmptyTabCard() }
+            close: {
+                Signposts.signposter.emitEvent(Signposts.defaultBrowserCardClose)
+                DefaultBrowserPrompts.dismissEmptyTabCard()
+            }
         )
     }
 

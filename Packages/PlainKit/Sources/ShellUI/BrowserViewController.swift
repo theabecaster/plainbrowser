@@ -1625,13 +1625,17 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             turnAnchors.removeObject(forKey: scrollView)
             return false
         }
-        guard anchor.isSettling, anchor.matches(scrollView) else { return false }
+        // Not while it moves the page itself (the move calls back), and not for a page read at its
+        // top: there the top hold keeps it (`PageScrollMark.holdsTop`), one owner per place.
+        guard anchor.isSettling, !anchor.isRestoring, !anchor.wasAtTop, anchor.matches(scrollView) else { return false }
         // Off once this turn of the run loop is through: WebKit's own moves for the relayout come
         // in it; a page's later scroll is its own.
         DispatchQueue.main.async { [weak anchor] in anchor?.isSettling = false }
         guard abs(scrollView.contentOffset.y - anchor.offsetY) > 0.25 else { return false }
         Signposts.signposter.emitEvent(Signposts.pageTurnKept)
+        anchor.isRestoring = true
         scrollView.contentOffset.y = anchor.offsetY
+        anchor.isRestoring = false
         return true
     }
 
@@ -1648,14 +1652,19 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// its place now (WebKit's last move for the relayout may have come before, with no callback
     /// after it).
     func keepTurnAnchors() {
-        for scrollView in shownPageScrollViews { keepTurnAnchor(of: scrollView) }
+        for scrollView in shownPageScrollViews {
+            keepTurnAnchor(of: scrollView)
+            // Where this turn left the page: the next turn keeps the anchor only if the page is
+            // still there (nothing scrolled it or loaded another page since).
+            turnAnchors.object(forKey: scrollView)?.noteTurnEnded(scrollView)
+        }
     }
 
-    /// A fold or rotation starts: each shown page keeps where it is now, unless it already keeps
-    /// a place from an earlier turn the reader has not moved since.
+    /// A fold or rotation starts: each shown page keeps where it is now, unless it is still where
+    /// the last turn left it (then the place read before that turn stands).
     func setTurnAnchors() {
         for scrollView in shownPageScrollViews {
-            if let anchor = turnAnchors.object(forKey: scrollView) {
+            if let anchor = turnAnchors.object(forKey: scrollView), anchor.isUntouchedSinceTurn(scrollView) {
                 anchor.isSettling = true
             } else {
                 turnAnchors.setObject(PageTurnAnchor(scrollView), forKey: scrollView)

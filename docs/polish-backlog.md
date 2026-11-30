@@ -154,11 +154,10 @@ dark pages, is under "Device pass").
 - **A bar swipe toward a tab darkened in place** (code review): its live preview slides in with
   WebKit's stale white status area; the shell's ground (`updateStatusGround`) arrives at the
   handoff. Give the preview its own ground view if it shows on the device.
-- **The address handoff thins for a frame or two** (gaps-chrome lane, 30 fps strips on the Duo's
-  inner screen): the pill now fades only over 0.35–0.4 above a host already whole, which took the
-  thin span from four frames to two in a snap; the pill's fading glass still covers the host
-  under it. To end it, draw the host's text above the pill during the handoff (a label in the
-  chrome's row, not in the band under it).
+- **The address handoff is a swap** (gaps-chrome lane): the pill now goes in one frame (0.39–0.4)
+  above a host already whole, because a fading pill's glass hides the host under it. If the swap
+  of the two glass shells shows on the Duo, draw the host's text above the pill during the
+  handoff (a label in the chrome's row, not in the band under it) and fade again.
 - **The link menu's idle wait on iPhones.** `PrivateModeTests.testOpenLinkInPrivateTab` waits
   60 s three times ("App animations complete notification not received") after the long press
   on a link, so it takes about 215 s on an iPhone 17 simulator (allowance raised to 240 s in the

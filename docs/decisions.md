@@ -4891,8 +4891,8 @@ Owner: "fix all known gaps and issues now". The chrome items of docs/polish-back
   part way in view, the latched strip shows part way. Another tab shown (or any ask for the tabs)
   released it to the field's progress, which is 0 there, so it jumped the rest of the way out in
   one frame. With the field already out there is no bar spring to ride, so the release now
-  animates the band and the strip to their new place in `Motion.stripRelease` (the bar snap's
-  0.25 s, no bounce; a crossfade under Reduce Motion), signposted `toolbar.stripRelease`
+  animates the band and the strip to their new place in `Motion.stripRelease` (0.35 s, no
+  bounce: at the bar snap's 0.25 s the first frames read as a jump in the design review; a crossfade under Reduce Motion), signposted `toolbar.stripRelease`
   (`releaseStripTuck`). Transform and alpha only; later frames set the same values, so the spring
   runs through. Rejected: a frame-driven settle inside `StripTuck` (a second spring driver for a
   move that never needs grabbing).
@@ -4901,10 +4901,11 @@ Owner: "fix all known gaps and issues now". The chrome items of docs/polish-back
   mirrored. The 30 fps strips showed why the capsule read empty for a few frames: the pill's
   glass keeps covering what is under it while it fades, so the host showed only once the pill was
   gone. Now the host (capsule and text, at the pill's place and size at every step) is whole by
-  `FixedChoices.addressHandoffHostWhole` (0.2), and the pill stays whole until 0.35 and fades by
-  0.4 above it (`addressHandoffPillFade`): the pill's text stays whole until just before the host,
-  at its place and size, takes over, and the fade is short because the fading glass still covers the host (with
-  0.25–0.4 the text thinned for three frames on the Duo's inner screen).
+  `FixedChoices.addressHandoffHostWhole` (0.2), and the pill stays whole until 0.39 and is gone
+  by 0.4 above it (`addressHandoffPillFade`): in effect a swap in one frame, at a step where the
+  two have the same place and size. Any longer fade thins the address, since the fading glass
+  still covers the host (30 fps strips on the Duo's inner screen: four thin frames over
+  0.25–0.4, two over 0.35–0.4; design review round 1 called the two blocking).
   Rejected: the host's text alone leading (tried first; under the pill's glass it still did not
   show), and moving the host above the pill (the band lives under the chrome's glass).
   `DuoLayoutTests` pins the order of the two curves.

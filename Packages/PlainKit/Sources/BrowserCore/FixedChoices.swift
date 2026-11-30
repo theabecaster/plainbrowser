@@ -1064,12 +1064,12 @@ public enum FixedChoices {
     /// over 0–0.4) left it nearly empty for a frame or two, since the pill's glass hides what is
     /// under it until it is nearly gone (design review of the strip collapse; 30 fps strips).
     public static let addressHandoffHostWhole: Double = 0.2
-    /// The pill's fade through the collapse: whole until 0.35, gone by 0.4 (as before). Short on
-    /// purpose: while the pill's glass fades it still covers the host under it (30 fps strips on
-    /// the Duo's inner screen: over 0.25–0.4 its text thinned for three frames before the host
-    /// showed), so the less of the collapse the fade spans, the less the address thins. The host
-    /// has the pill's place and size at every step, so the short swap reads as one pill.
-    public static let addressHandoffPillFade: ClosedRange<Double> = 0.35...0.4
+    /// The pill's fade through the collapse: whole until 0.39, gone by 0.4 (as before), so in
+    /// effect a swap in one frame. While the pill's glass fades it still covers the host under it,
+    /// so any fade thins the address (30 fps strips on the Duo's inner screen: four thin frames
+    /// over 0.25–0.4, two over 0.35–0.4). The host has the pill's place and size at every step,
+    /// so the swap reads as one pill shrinking.
+    public static let addressHandoffPillFade: ClosedRange<Double> = 0.39...0.4
     /// The tip shows this many times at most: it teaches one gesture, and every item in that menu
     /// is also in More, so nobody is stuck without it.
     public static let tabsTipDisplays = 1

@@ -74,10 +74,12 @@ enum IdleProbe {
         var parts: [String] = []
         if let type = NSClassFromString("TIPreferencesController") as? NSObject.Type,
            type.responds(to: NSSelectorFromString("sharedPreferencesController")),
-           let shared = type.perform(NSSelectorFromString("sharedPreferencesController"))?.takeUnretainedValue() as? NSObject {
+           let shared = type.perform(NSSelectorFromString("sharedPreferencesController"))?.takeUnretainedValue() as? NSObject,
+           shared.responds(to: NSSelectorFromString("automaticMinimizationEnabled")) {
             parts.append("preference=\(shared.value(forKey: "automaticMinimizationEnabled") ?? "-")")
         }
-        if let keyboard = NSClassFromString("UIKeyboard") as? NSObject.Type {
+        if let keyboard = NSClassFromString("UIKeyboard") as? NSObject.Type,
+           keyboard.responds(to: NSSelectorFromString("shouldMinimizeForHardwareKeyboard")) {
             parts.append("shouldMinimize=\((keyboard as AnyObject).value(forKey: "shouldMinimizeForHardwareKeyboard") ?? "-")")
         }
         return parts.joined(separator: " ")

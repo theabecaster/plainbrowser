@@ -5066,8 +5066,9 @@ groups from the address field (no bar, so nothing to minimize; it would take und
 from iPad users for a test artifact), and turning off drag interactions while a menu is open
 (above).
 
-**The test side (same day).** No UI test pays either wait now; users keep drag and the keyboard
-as they were.
+**The test side (same day).** UI tests run on Debug builds no longer pay the keyboard's wait, and
+the tests that pass `-PlainUITestNoMenuDrag` no longer pay the menu's; users keep drag and the
+keyboard as they were.
 
 - The keyboard: the probe's later runs caught the minimize's own stack. Each `typeText` flips
   `_UIDeviceHardwareKeyboardAvailabilityDidChangeNotification` twice (attached, then gone), and

@@ -11,13 +11,13 @@ final class StripCollapseTests: XCTestCase {
     /// Where the page's heading sits with the page at its top (read at launch).
     private var headingAtTop: CGFloat = 0
 
-    private func launch(_ extra: [String] = []) throws -> XCUIApplication {
+    private func launch(_ extra: [String] = [], paths: [String] = ["/a", "/b", "/long"]) throws -> XCUIApplication {
         continueAfterFailure = false
         server = try TestServer()
         try server.start()
         addTeardownBlock { [server] in server?.stop() }
         let app = XCUIApplication.isolated()
-        let pages = ["/a", "/b", "/long"].map { "http://" + server.address($0) }.joined(separator: ",")
+        let pages = paths.map { "http://" + server.address($0) }.joined(separator: ",")
         app.launchArguments += ["-PlainIntroSeen", "YES", "-PlainTabLayout", "above", "-PlainOpen", pages] + extra
         if let corner = ProcessInfo.processInfo.environment["PLAIN_STATUS_CORNER"] {
             app.launchArguments += ["-PlainStatusCorner", corner]
@@ -195,6 +195,41 @@ final class StripCollapseTests: XCTestCase {
         app.typeKey("1", modifierFlags: .command)
         pause(2)
         shot("r2-switched")
+    }
+
+    /// A page's own smooth scroll back to its top (a "back to top" button): it eases into the
+    /// page's rest under the bar, with no step at the end. For a recording's frames;
+    /// `PLAIN_CAPTURE=1` only.
+    func testCaptureSmoothScrollToTop() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = try launch(paths: ["/a", "/b", "/smooth-top"])
+        drag(app, from: 0.7, to: 0.4)
+        pause(1)
+        drag(app, from: 0.4, to: 0.6)
+        pause(1.5)
+        shot("s1-mid")
+        app.webViews.buttons["Back to top"].tap()
+        pause(2.5)
+        shot("s2-top")
+        if let line = topOfReadablePage(app) { print("smooth-top: first paragraph at \(line)") }
+        print("smooth-top: heading at \(app.webViews.staticTexts["Long Read"].frame.minY), rest \(headingAtTop)")
+    }
+
+    /// Another tab shown with the strip latched under an expanded bar (its release spring), then
+    /// at once a drag that collapses the bar: the strip goes from where it is drawn, no jump. For
+    /// a recording's frames; `PLAIN_CAPTURE=1` only.
+    func testCaptureReleaseThenDrag() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = try launch(paths: ["/long-count", "/b", "/long"])
+        drag(app, from: 0.7, to: 0.35)
+        pause(1.5)
+        drag(app, from: 0.4, to: 0.6)
+        pause(1.5)
+        shot("d1-latched")
+        app.typeKey("1", modifierFlags: .command)
+        drag(app, from: 0.7, to: 0.45, velocity: 300, hold: 0.5)
+        pause(1.5)
+        shot("d2-dragged")
     }
 
     /// The collapse's cost (`PLAIN_PERF=1` only, for an A/B on one host): a slow drag that

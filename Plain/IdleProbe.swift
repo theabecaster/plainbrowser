@@ -44,6 +44,14 @@ enum IdleProbe {
         DisplayLinkLedger.install()
         UpdateLinkLedger.install()
         write("=== launch pid \(ProcessInfo.processInfo.processIdentifier)")
+        // A hardware keyboard coming or going: iOS then minimizes or restores the software
+        // keyboard, whose minimize can leave UIKit animation states open.
+        NotificationCenter.default.addObserver(forName: nil, object: nil, queue: nil) { note in
+            let name = note.name.rawValue
+            guard name.localizedCaseInsensitiveContains("hardwarekeyboard") else { return }
+            let now = CACurrentMediaTime()
+            Task { @MainActor in write("t=\(fmt(now)) notification \(name)") }
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
             MainActor.assumeIsolated { sample() }
         }
@@ -195,7 +203,7 @@ enum ViewAnimationLedger {
             let block: @convention(block) (AnyObject, CAAnimation?) -> Void = { object, animation in
                 // Main thread: UIKit delivers these there.
                 nonisolated(unsafe) let stateObject = object, started = animation
-                let stack = Array(Thread.callStackReturnAddresses.dropFirst(1).prefix(24))
+                let stack = Array(Thread.callStackReturnAddresses.dropFirst(1).prefix(64))
                 MainActor.assumeIsolated { didStart(stateObject, started, stack: stack) }
                 original(object, startSelector, animation)
             }
@@ -245,7 +253,9 @@ enum ViewAnimationLedger {
         var lines: [String] = []
         for (id, entry) in open where entry.state == nil {
             open[id] = nil
-            lines.append("openState freed with \(entry.count) open, age=\(IdleProbe.fmt(now - entry.first))")
+            lines.append("openState freed with \(entry.count) open, age=\(IdleProbe.fmt(now - entry.first))"
+                + "\n    history: \(entry.history.joined(separator: "\n      "))"
+                + "\n    first start from: \(IdleProbe.symbols(entry.startedFrom))")
         }
         for entry in open.values where IdleProbe.isDue(first: entry.first, reported: entry.reported, now: now) {
             entry.reported = now

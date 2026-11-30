@@ -54,8 +54,10 @@ extension XCUIApplication {
 
     /// Closes a menu, sheet or popover with a tap outside it. With the address bar at the top (the
     /// Duo's inner screen) a tap near the top would edit the address, and menus there hang from the
-    /// bar: the tap goes low on the left. With the bar at the bottom (a phone) sheets rise from
-    /// the bottom: the tap goes near the top.
+    /// bar on the right: the tap goes on the page's leading edge, halfway down (not lower: the
+    /// keyboard's window can hold the bottom third even with no keyboard showing, and swallowed a
+    /// tap there). With the bar at the bottom (a phone) sheets rise from the bottom: the tap goes
+    /// near the top.
     ///
     /// The point is taken in the window, not the app: on the Duo's inner screen XCUITest reports
     /// the app's frame in the screen's portrait axes (669 × 951) while the window and every
@@ -67,15 +69,17 @@ extension XCUIApplication {
     /// up by the keyboard, so a pill above the window's middle sent the tap to the bottom-left
     /// corner on an iPhone, onto the sheet or a key, and nothing closed.
     func tapOutsideOverlay() {
-        let offset = chromeOnTop ? CGVector(dx: 0.08, dy: 0.92) : CGVector(dx: 0.5, dy: 0.1)
+        let offset = chromeOnTop ? CGVector(dx: 0.05, dy: 0.5) : CGVector(dx: 0.5, dy: 0.1)
         tapInWindow(offset)
     }
 
-    /// The bar is at the top: the app's rule (`DuoLayout.tabLayoutAvailable`), a window regular in
-    /// both size classes and at least `FixedChoices.sideTabsMinimumPageWidth` (640 pt) wide: the
-    /// Duo's inner screen, an iPad. Phones, the Duo's outer screen and narrow iPad windows keep it
-    /// at the bottom.
+    /// The bar is at the top: the app shows its top band (`topBand`, hidden without a top bar), or,
+    /// while the band is faded out (find, the switcher), the app's rule
+    /// (`DuoLayout.tabLayoutAvailable`): a window regular in both size classes and at least
+    /// `FixedChoices.sideTabsMinimumPageWidth` (640 pt) wide: the Duo's inner screen, an iPad.
+    /// Phones, the Duo's outer screen and narrow iPad windows keep it at the bottom.
     var chromeOnTop: Bool {
+        if buttons["topBand"].exists { return true }
         let window = windows.firstMatch
         guard window.exists, window.frame.width >= 640, window.verticalSizeClass != .compact else { return false }
         // A window that reports no width class is judged by its width.

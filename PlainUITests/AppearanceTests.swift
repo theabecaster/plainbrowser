@@ -34,8 +34,8 @@ final class AppearanceTests: XCTestCase {
     private func openSettings(_ app: XCUIApplication) {
         let field = app.textFields["searchField"]
         if field.exists && field.hasKeyboardFocus {
-            // The search field covers the bar: close it with a tap above it.
-            app.tapInWindow(CGVector(dx: 0.3, dy: 0.12))
+            // The search field covers the bar: close it (its Close or Cancel, or a tap outside it).
+            app.closeSearchSheet()
         }
         XCTAssertTrue(app.buttons["more"].waitForExistence(timeout: 3))
         app.buttons["more"].tap()
@@ -237,7 +237,7 @@ final class AppearanceTests: XCTestCase {
         app.buttons["addressPill"].tap()
         Thread.sleep(forTimeInterval: 1)
         shot("a9-search-dark")
-        app.tapInWindow(CGVector(dx: 0.3, dy: 0.12))
+        app.closeSearchSheet()
         Thread.sleep(forTimeInterval: 0.5)
         chooseAppearance(app, "System")
     }

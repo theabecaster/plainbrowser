@@ -5061,7 +5061,30 @@ iPad Pro simulators had one of two causes, both in UIKit, and none was a Plain a
   caret) in 2 of 6 runs, both before the probe counted animation states, so that one is the same
   cause by its pattern, not by a caught stack.
 
-Not changed: no app code works around either, and no test wait was changed. Considered: dropping
-the shortcuts bar's groups from the address field (no bar, so nothing to minimize; it would take
-undo and paste away from iPad users for a test artifact), and turning off drag interactions while
-a menu is open (above).
+Not changed for users: no app code works around either. Considered: dropping the shortcuts bar's
+groups from the address field (no bar, so nothing to minimize; it would take undo and paste away
+from iPad users for a test artifact), and turning off drag interactions while a menu is open
+(above).
+
+**The test side (same day).** No UI test pays either wait now; users keep drag and the keyboard
+as they were.
+
+- The keyboard: the probe's later runs caught the minimize's own stack. Each `typeText` flips
+  `_UIDeviceHardwareKeyboardAvailabilityDidChangeNotification` twice (attached, then gone), and
+  when the second flip lands inside the minimize's 0.38 s, the minimize's animation state (the
+  keyboard backdrop's opacity and glass diffuse) is freed with a start never stopped; XCUITest's
+  count never comes back to zero. The iPad Pro's `StateRulesTests` stalls
+  (`testFailedPillAndFindReplacesTheBar`, `testLastPrivateCloseReturnsToRegularWithNoReopen`)
+  start where the keyboard comes up too. Fix: every `plain-*` simulator gets iOS's keyboard
+  setting `AutomaticMinimizationEnabled` off (`com.apple.Preferences`, in the simulator's own
+  preferences, `sim_test_keyboard` and `sim_boot` in `scripts/lib/sim.zsh`): a hardware keyboard
+  no longer minimizes the software one, so there is no minimize to interrupt. Never the Mac's or
+  Simulator.app's preferences, never another simulator. Rejected: a test-only app argument for it
+  (the keyboard is the system's, not the app's), and longer test allowances (the wait stays).
+- The menu: `-PlainUITestNoMenuDrag` (`TestIsolation.disablesMenuDrag`, isolated runs only)
+  turns off the strip's and sidebar's drag and WebKit's link drag (`_setDragInteractionPolicy:`,
+  never), so a long press opens its menu with no drag lift under it. `SplitEntryTests` (no test
+  there drags) and `testOpenLinkInPrivateTab` pass it; drag tests (`TabReorderTests`,
+  `TabDragCaptureTests`, the panes' drops) never do. Rejected: closing the menu as soon as its
+  action is chosen (the wait is inside `press(forDuration:)`, before any action), and finishing
+  the paused lift from app code (it is UIKit's, with no public handle).

@@ -193,7 +193,8 @@ final class EmptyTabCardTests: XCTestCase {
         app.buttons["tabs"].firstMatch.tap()
         XCTAssertTrue(gallery(app).waitForExistence(timeout: 3))
         let dark = cardImage(app)
-        XCTAssertLessThan(lightness(dark), 0.35, "the New Tab card turned Dark with the appearance")
+        // Night paper under the mark, the sentence and the button: well below the light card.
+        XCTAssertLessThan(lightness(dark), lightness(light) - 0.3, "the New Tab card turned Dark with the appearance")
     }
 
     /// After a relaunch an empty tab's card is its start screen (not the card's paper and mark),
@@ -218,6 +219,10 @@ final class EmptyTabCardTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         app.buttons["tabs"].firstMatch.tap()
         XCTAssertTrue(gallery(app).waitForExistence(timeout: 3))
+        // Page A is the selected card: the New Tab rests beside it, mostly off screen. A flick
+        // brings it into view whole.
+        XCTAssertTrue(newTabCard(app).waitForExistence(timeout: 3))
+        gallery(app).swipeLeft(velocity: .fast)
         let restored = cardImage(app)
         newTabCard(app).tap()
         XCTAssertTrue(gallery(app).waitForNonExistence(timeout: 3))

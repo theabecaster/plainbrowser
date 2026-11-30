@@ -549,14 +549,14 @@ final class DarkPagesUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         choosePageDefault(app, "Dark")
         Thread.sleep(forTimeInterval: 2.5)
-        // A second tab, its page dark from its load.
+        // A second tab, a dark page of its own.
         let tabs = app.buttons["tabs"].firstMatch
         XCTAssertTrue(tabs.waitForExistence(timeout: 2))
         tabs.press(forDuration: 1.0)
         let newTab = app.buttons["menu.newTab"]
         XCTAssertTrue(newTab.waitForExistence(timeout: 3))
         newTab.tap()
-        go(app, to: server.address("/light-sticky"), heading: "Sticky Nav")
+        go(app, to: server.address("/dark-header"), heading: "Dark Header Page")
         Thread.sleep(forTimeInterval: 2)
         shot("status-swipe-0-second")
         // Toward the first tab (a finger moving right), held a third of the way, then let go:
@@ -565,7 +565,7 @@ final class DarkPagesUITests: XCTestCase {
         let start = pill.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
         start.press(
             forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: window.frame.width * 0.35, dy: 0)),
-            withVelocity: XCUIGestureVelocity(300), thenHoldForDuration: 1.5
+            withVelocity: XCUIGestureVelocity(800), thenHoldForDuration: 1.5
         )
         Thread.sleep(forTimeInterval: 1)
         // All the way over.

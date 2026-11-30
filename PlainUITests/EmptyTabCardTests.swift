@@ -192,6 +192,9 @@ final class EmptyTabCardTests: XCTestCase {
         Thread.sleep(forTimeInterval: 2.5)
         app.buttons["tabs"].firstMatch.tap()
         XCTAssertTrue(gallery(app).waitForExistence(timeout: 3))
+        // Page A is selected: the New Tab card rests beside it, partly off screen.
+        XCTAssertTrue(newTabCard(app).waitForExistence(timeout: 3))
+        gallery(app).swipeLeft(velocity: .fast)
         let dark = cardImage(app)
         // Night paper under the mark, the sentence and the button: well below the light card.
         XCTAssertLessThan(lightness(dark), lightness(light) - 0.3, "the New Tab card turned Dark with the appearance")

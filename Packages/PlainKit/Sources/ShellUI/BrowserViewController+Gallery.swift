@@ -61,8 +61,6 @@ final class TabsUIState {
     var startPictures: [String: UIImage] = [:]
     /// Bumped when the live start screen redraws a look's picture, so that look's cards take it.
     var startPictureGenerations: [String: Int] = [:]
-    /// The start screen laid out at rest off screen, for drawing a card no live screen showed.
-    var restingStart: EmptyTabView?
     /// Start pictures are waiting for an idle moment to be drawn again.
     var isStartPrewarmScheduled = false
     /// The page on screen takes a fresh thumbnail at that moment (its appearance changed).

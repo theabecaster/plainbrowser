@@ -216,34 +216,47 @@ extension BrowserViewController {
         let live = tabsUI.start
         let size = live.bounds.size
         guard live.superview != nil, size.width > 0, size.height > 0 else { return nil }
-        let copy = tabsUI.restingStart ?? {
-            let copy = EmptyTabView(resting: true)
-            tabsUI.restingStart = copy
-            return copy
-        }()
-        // The window's traits, which a view outside it does not get.
-        let traits = view.traitCollection
-        copy.traitOverrides.preferredContentSizeCategory = traits.preferredContentSizeCategory
-        copy.traitOverrides.accessibilityContrast = traits.accessibilityContrast
-        copy.traitOverrides.legibilityWeight = traits.legibilityWeight
-        copy.traitOverrides.displayScale = traits.displayScale
-        copy.traitOverrides.layoutDirection = traits.layoutDirection
-        copy.setPrivate(isPrivate)
-        // Private is always Night (`setPrivate`); regular follows the window.
-        if !isPrivate { copy.overrideUserInterfaceStyle = traits.userInterfaceStyle }
-        copy.frame = CGRect(origin: .zero, size: size)
-        copy.restingInsets = live.safeAreaInsets
-        copy.bottomReserve = live.bottomReserve
-        copy.buttonTitle = live.buttonTitle
-        copy.message = startScreenMessage(private: isPrivate, profile: profile)
-        copy.setShortcuts(startShortcuts(private: isPrivate, profile: profile).map(startShortcutItem))
-        copy.setNeedsLayout()
-        copy.layoutIfNeeded()
+        let message = startScreenMessage(private: isPrivate, profile: profile)
+        let shortcuts = startShortcuts(private: isPrivate, profile: profile).map(startShortcutItem)
+        let copy = Self.restingStartCopy(private: isPrivate, traits: view.traitCollection, size: size) { copy in
+            copy.restingInsets = live.safeAreaInsets
+            copy.bottomReserve = live.bottomReserve
+            copy.buttonTitle = live.buttonTitle
+            copy.message = message
+            copy.setShortcuts(shortcuts)
+        }
         let top = startPictureTop
         return startPictureRenderer(size: size, top: top).image { context in
             context.cgContext.translateBy(x: 0, y: -top)
             copy.layer.render(in: context.cgContext)
         }
+    }
+
+    /// A resting copy of the start screen, laid out at `size` in the window's `traits` (a view
+    /// outside the window gets none of them): a fresh one per draw, its traits applied before it
+    /// resolves a color, so a reused copy can never keep an old appearance (it kept Light after a
+    /// switch to Dark on the iPad simulator).
+    static func restingStartCopy(
+        private isPrivate: Bool, traits: UITraitCollection, size: CGSize, configure: (EmptyTabView) -> Void
+    ) -> EmptyTabView {
+        let host = UIView(frame: CGRect(origin: .zero, size: size))
+        host.traitOverrides.userInterfaceStyle = isPrivate ? .dark : traits.userInterfaceStyle
+        host.traitOverrides.preferredContentSizeCategory = traits.preferredContentSizeCategory
+        host.traitOverrides.accessibilityContrast = traits.accessibilityContrast
+        host.traitOverrides.legibilityWeight = traits.legibilityWeight
+        host.traitOverrides.displayScale = traits.displayScale > 0 ? traits.displayScale : 3
+        host.traitOverrides.layoutDirection = traits.layoutDirection
+        let copy = EmptyTabView(resting: true)
+        copy.frame = host.bounds
+        host.addSubview(copy)
+        // Private is always Night (`setPrivate`); regular follows the window, through the host.
+        copy.setPrivate(isPrivate)
+        configure(copy)
+        host.updateTraitsIfNeeded()
+        copy.updateTraitsIfNeeded()
+        copy.setNeedsLayout()
+        copy.layoutIfNeeded()
+        return copy
     }
 }
 #endif

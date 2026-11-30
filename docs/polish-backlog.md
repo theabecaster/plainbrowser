@@ -86,16 +86,9 @@ No open items: the seven were done on 2026-11-28 (the local network prompt's dev
 ### Page appearance, both ways (2026-11-28) — bucket B7
 
 Seven of the eight items were fixed on 2026-11-28 (docs/decisions.md, "Page appearance: polish
-bucket B7"). Left: one of them, and one found on the way.
+bucket B7"). Left: one found on the way (the eighth, the card's glass and the pill's halo over
+dark pages, is under "Device pass").
 
-- **The suggestion card's saturated glass and the pill's halo over dark pages** (design review):
-  chrome, looked at by B7 and left. In a light Plain over a dark page the card reads gold: its
-  glass is `Palette.cardGlassTint` (Paper's warmth at 0.88, which `InkContrastTests` pins at
-  4.5:1 for the card's words over any page), and the glass saturates it over black. A calmer
-  card needs another tint or a paper ground under the glass, which is the palette's call for
-  every glass control, not a change inside the card. The halo is the pill's `ChromeScrim`
-  (shell). Capture: `DarkPagesUITests/testCapturePageThemes`, `pt-app-light-0-suggestion`.
-  Judge both on the Duo over a dark page before changing either.
 - **Engine test captures come out blank** (found by B7). `DarkPagesTests.capture`
   (`TEST_RUNNER_PLAIN_CAPTURE_DIR`) writes a white picture for every page on the test Macs, the
   older tests' pages too: `takeSnapshot` in the package's test host draws nothing. Not checked
@@ -106,17 +99,8 @@ bucket B7"). Left: one of them, and one found on the way.
 
 ### Strip collapse (2026-11-28)
 
-- **Check on the device.** Liquid Glass under a clipping parent (`StripWell`) and the reading
-  state with the strip hidden: the simulator draws glass fades cleanly, so the "bar under it"
-  the owner saw can only be confirmed gone on the Duo and an iPad.
 - **Pointer and drag reveals have no UI test.** XCUITest has no iPad hover, and a drag held over
   the band is not scriptable there; both run the band tap's path (`revealWholeBar`).
-- **A strip shown part way (the page's top part in view) and a tab switch** releases it to the
-  field's progress, which can move it the rest of the way out in one frame.
-- **A pull to refresh can bring the page back scrolled.** In the Duo capture the reloaded page
-  came back a few paragraphs down (WebKit restores the place), with the bar out. The strip now
-  tucks there; whether a pull to refresh from the top should land at the top is the reload's
-  question, not the strip's.
 - **An animation that sometimes never ends on iPad simulators.** `FocusCaptureTests` on the iPad
   mini (and once on the iPad Pro) can wait 60 s per step ("App animations complete notification
   not received") from the moment the search sheet is open over a page, then run out of time. It
@@ -125,15 +109,6 @@ bucket B7"). Left: one of them, and one found on the way.
   host than a loaded one, so it is a race in the sheet or the keyboard, not the strip. Asking
   the page's scroll view for its state on every band update with no strip made it frequent
   (9 of 16), which is why the band no longer asks without a strip. Find what keeps animating.
-- **The address's text handoff (design review).** Through the collapse the pill's text fades out
-  by 40% and the host fades in over the same span, leaving the capsule nearly empty for a frame or
-  two; overlap the two curves so the host stays legible. Top band lane's motion, not the strip's.
-- **The band's blur of big headings (design review).** Large dark headings ghost through the
-  resting band on the Duo; check on hardware, and if muddy raise the band's material, not a
-  surface.
-- **The page's own top under a collapsed bar in the simulator.** In the recordings the bar
-  collapses a few frames before the page's content moves, leaving the page's top inset as white
-  under the slim band for those frames (before this change too). Check on the device.
 
 ### Page sheet popover motion (2026-11-29, sheet motion lane)
 
@@ -159,10 +134,6 @@ bucket B7"). Left: one of them, and one found on the way.
   close the popover on the Duo inner" report: a test bug, not the app's). About 20 other tests
   still tap from `app.coordinate` (`PageFeatureTests.closeMenu`, `AppearanceTests`,
   `PillReloadTests`, `SuggestionTests` and others); move them to the window too.
-- **Hit testing during the popover's growth** (code review): taps land where the menu rests,
-  not where its 0.36 s growth shows it, like every UIKit transform animation. A tap in the first
-  ~0.15 s on a row near the card's far corner could hit its neighbor. Not seen; check on the
-  device.
 - **Share from the page sheet on iPad crashed** ("UIPopoverPresentationController should have a
   non-nil sourceView or barButtonItem"): Share pointed from the More toolbar item, which is not
   on screen under the wide top bar. It now points from the view the sheet hung from, and
@@ -171,32 +142,21 @@ bucket B7"). Left: one of them, and one found on the way.
 
 ### Phone bar (2026-11-29)
 
-- **The Page Appearance glyph yields often on a 6.3" phone.** The rule (measured, the host keeps
-  the room) leaves no moon on an iPhone 17 for `developer.apple.com` with Reload showing; the Pro
-  Max keeps it. Site Settings keeps the control, so nothing is lost, but the glyph comes and goes
-  by site. If the owner wants it steadier: cut the host at its head as a private page does, down
-  to `FixedChoices.privatePillKeepsHostCharacters`, before the glyph yields.
-- **White status strip over a darkened page (design review of the phone bar captures).** With
-  Plain light and a page darkened by Page Appearance, the status bar area stays white above the
-  dark page on SE, 17 and Pro Max. Not the bar's change; the status area could follow the page's
-  top edge color. Page Appearance lane.
+- **A page turned back to Off in place keeps a dark status area** (gaps-chrome lane): WebKit
+  keeps its status-area fill from before a conversion in place; the shell now draws it over a page
+  darkened in place (`Tab.statusGround`), but not over one converted at load and turned Off in
+  place, which shows WebKit's dark fill over the light page until it loads again. Extend
+  `statusGround` to the page's own top color if the owner sees it.
+- **The strip's release spring and a drag right after it** (code review): the release animates
+  the strip's transform additively; a scroll or the bar's spring in its first 0.25 s carries the
+  rest of that offset with it for those frames. Hand the release's presentation progress to the
+  drag if it shows on the device.
 - **The link menu's idle wait on iPhones.** `PrivateModeTests.testOpenLinkInPrivateTab` waits
   60 s three times ("App animations complete notification not received") after the long press
   on a link, so it takes about 215 s on an iPhone 17 simulator (allowance raised to 240 s in the
   phone bar lane's runs). The same on origin/dev b1f6a37b (213 s, three misses), so not the bar.
   2026-11-29 (private stay lane): it also runs past a 180 s allowance on the Duo's inner screen,
   on origin/dev 151ae4d5 too, so not the switcher's list either.
-- **VoiceOver's order of the phone bar and the top bar is not checked.** The UI test's tree lists
-  the pill before Back (the pill sits a little higher), and an explicit `accessibilityElements`
-  on the chrome glass and its content view did not change that tree. VoiceOver sorts by place,
-  so it likely reads Back, Forward, the address, Tabs, More, but only VoiceOver on a device can
-  say. If it reads the address first, order the row in a plain container view of its own.
-
-### The held tab without its × (2026-11-29)
-
-- **The × goes once the tab moves, not at the lift.** The lift and the menu's lift are the same
-  moment, so the × shows there and UIKit crossfades to the held picture when the drag begins. On
-  purpose; a device pass should confirm the crossfade does not read as a flicker.
 
 ### Empty tabs are tabs (2026-11-29, empty-tab lane)
 
@@ -343,6 +303,12 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
   synthesizes no long press); the cascade under the outer screen's camera (the cards start under
   any sensor region the system reports below the safe area: check the card right of the focus);
   a new tab's card after Settings > Appearance changes while the switcher is up.
+- **Strip glass (2026-11-29):** on the Duo's inner screen and an iPad, read with the strip tucked: no "bar under it" from the glass in its clipping parent (`StripWell`).
+- **Band blur:** big dark headings under the resting top band on the Duo: if they ghost through muddy, raise the band's material, not a surface.
+- **Page top under a collapsing bar:** no white inset under the slim band for a few frames before the page moves (the simulator shows it).
+- **Card glass and halo over dark pages (B7):** in a light Plain over a dark page (`pt-app-light-0-suggestion`), does the suggestion card read gold or the pill's halo heavy? If so it is the palette's call for every glass control.
+- **Popover growth taps:** a tap in the page sheet's first ~0.15 s on a row near its far corner lands on that row, not its neighbour.
+- **Held tab's ×:** a held strip tab shows its × at the lift and crossfades it away once it moves, with no flicker.
 
 ## Split tab entry (2026-11-29, docs/research/split-tab-entry.md)
 

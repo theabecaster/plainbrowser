@@ -4882,3 +4882,68 @@ swapped the card's paper and mark for the live start screen at its start.
   draws the missing picture before its zoom (one draw, about 14 ms on the simulator). The
   alternative, the old look's picture as a stand-in, would show the wrong size or colors on the
   card the zoom lands on.
+
+## Chrome gaps: the strip's release, the address handoff, the glyph's floor, VoiceOver's row, a pull to refresh lands at the top, the status area over a page darkened in place (2026-11-29)
+
+Owner: "fix all known gaps and issues now". The chrome items of docs/polish-backlog.md.
+
+- **A strip part way under the band comes out in a spring.** With the bar out and the page's top
+  part way in view, the latched strip shows part way. Another tab shown (or any ask for the tabs)
+  released it to the field's progress, which is 0 there, so it jumped the rest of the way out in
+  one frame. With the field already out there is no bar spring to ride, so the release now
+  animates the band and the strip to their new place in `Motion.stripRelease` (the bar snap's
+  0.25 s, no bounce; a crossfade under Reduce Motion), signposted `toolbar.stripRelease`
+  (`releaseStripTuck`). Transform and alpha only; later frames set the same values, so the spring
+  runs through. Rejected: a frame-driven settle inside `StripTuck` (a second spring driver for a
+  move that never needs grabbing).
+- **The pill fades off a host that is already whole.** Through the collapse the pill (text and
+  glass) faded out over 0–0.4 while the slim band's host faded in under it over the same span,
+  mirrored. The 30 fps strips showed why the capsule read empty for a few frames: the pill's
+  glass keeps covering what is under it while it fades, so the host showed only once the pill was
+  gone. Now the host (capsule and text, at the pill's place and size at every step) is whole by
+  `FixedChoices.addressHandoffHostWhole` (0.2), and the pill stays whole until 0.25 and fades by
+  0.4 above it (`addressHandoffPillFade`): the address is all there at every step, both ways.
+  Rejected: the host's text alone leading (tried first; under the pill's glass it still did not
+  show), and moving the host above the pill (the band lives under the chrome's glass).
+  `DuoLayoutTests` pins the order of the two curves.
+- **The Page Appearance glyph keeps its place in the phone bar's pill unless the site would be
+  lost.** It yielded whenever the whole host did not fit beside it, so on a 6.3" phone it came and
+  went by site (`developer.apple.com` with Reload showing lost it). Now the host is cut at its
+  head first, as a private page's is, and the glyph yields only when fewer than ten of the host's
+  characters would be left (`FixedChoices.privatePillKeepsHostCharacters`, one floor for both).
+  "…per.apple.com" still names the site. A page that is not secure keeps its rule (the warning
+  shortens to its symbol first). docs/state-rules.md, "The phone bar".
+- **The bar's row is one accessibility container in its order.** VoiceOver read the row by place,
+  and the pill sits a point higher than the buttons, so the address came before Back; the glass
+  container does not follow an `accessibilityElements` set on it or its content view. The pill
+  and the button bar now sit in a plain view of their own inside the glass container
+  (`ChromeRowView`, which passes touches on its empty area through), whose
+  `accessibilityElements` read Back, Forward, the address, Tabs, New Tab, More (what shows of
+  them) in the split row, the address first where the bar sits under or beside it.
+  `StateRulesTests/testVoiceOverReadsTheBarRowInOrder` reads the tree.
+- **A pull to refresh lands at the top.** A quick drag up from part way down a page, past its top
+  and released while pulled, reloaded it, and WebKit put the reloaded page back a few paragraphs
+  down, where its history entry last kept its place (`GestureTests/testAPullFromPartWayDownLandsAtTheTop`
+  fails on dev: the heading 274 pt above its rest). Telling WebKit the top first changed nothing,
+  measured on an iPhone 17 simulator: a script's `scrollTo(0, 0)` before the reload, and waiting
+  for the page to rest at its top before reloading (which also delayed the reload). A load of the
+  address on screen does it (`Tab.reloadAtTop`): WebKit treats it as the same page loaded again,
+  replacing its history entry (no new step back) and restoring no place, and it revalidates the
+  cache as a reload does. Only the pull uses it: the pull starts at the top, while the pill's
+  Reload, ⌘R and the page sheet keep WebKit's reload, which keeps the reader's place. An address
+  with a fragment (a same-document jump), a form's result and a page waiting to resend a form
+  reload as before (a load would turn the POST into a GET).
+- **The status area over a page darkened in place.** On a phone the page runs under the status
+  bar and WebKit fills that area from the page. Over a page converted as it loads the fill is the
+  converted ground, as over a page made dark (`DarkPagesUITests/testStatusAreaFollowsADarkenedPagesTop`:
+  a solid and a glass sticky header, a page naming a white theme color, developer.apple.com).
+  Over a page converted while it shows (Page Appearance chosen over it, no reload) WebKit kept the
+  white it had before: 1.0 brightness at the top on dev, for developer.apple.com scrolled too
+  (`testStatusAreaFollowsAPageDarkenedInPlace`). Nudging the obscured inset made WebKit recompute
+  it for a sticky header but not for developer.apple.com; nudging the scroll position or the
+  under-page color did nothing. So the pool marks a page converted in place
+  (`Tab.statusGround`: the same document reported before, not converted then) and the shell
+  draws the status area in the converted ground over it (`updateStatusGround`, a plain view over
+  the page in its pane, under the reader and the page state), until the next document. WebKit's
+  fill stays for everything else. Left: a page converted at load and turned back to Off in place
+  keeps WebKit's dark fill until it loads again (the same WebKit cause, the rarer direction).

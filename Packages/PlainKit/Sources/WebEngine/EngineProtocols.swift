@@ -96,9 +96,9 @@ nonisolated public protocol SitePermissionStore: Sendable {
 }
 
 extension SitePermissionStore {
-    public func clearMark() -> Int? { nil }
+    nonisolated public func clearMark() -> Int? { nil }
 
-    public func setAllowed(
+    nonisolated public func setAllowed(
         _ allowed: Bool, _ permissions: [SitePermission], forSite site: String, ifNotClearedSince mark: Int?
     ) async {
         for permission in permissions { await setAllowed(allowed, permission, forSite: site) }

@@ -61,6 +61,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     /// finds the same order, entries, focus and mode applies nothing (`reloadTabs`).
     private var shownOrder: [UUID] = []
     private var hasShownTabs = false
+    /// The next reload configures every tab again, changed or not (a new text size).
+    private var reconfiguresAll = false
     /// Reloads asked for and reloads applied, for tests and the strip's perf check (one action
     /// asks twice: the strip's own handler and the shell's tabs-changed pass).
     private(set) var reloadRequests = 0 {
@@ -186,6 +188,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             strip.applyCountFont()
             strip.titleWidths = [:]
             strip.hasShownTabs = false
+            strip.reconfiguresAll = true
             strip.reloadTabs()
         }
 
@@ -233,6 +236,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             // The list now shows the dragged order: the reload below compares with that, so a
             // move the store refused is put back.
             shownOrder = transaction.finalSnapshot.itemIdentifiers
+            tabPrefix = shownOrder.reduce(into: [0]) { $0.append($0[$0.count - 1] + (items[$1]?.tabs.count ?? 1)) }
             // After the reorder has been committed: a snapshot applied inside this handler
             // raises in UIKit (a crash on TestFlight while dragging a tab in the strip).
             DispatchQueue.main.async { [weak self] in self?.reloadTabs() }
@@ -496,7 +500,11 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         snapshot.appendItems(shown.map(\.id), toSection: Self.regularSection)
         let old = diffable.snapshot()
         let marked = Set([focusedID, otherID, focused, other].compactMap { $0 })
-        snapshot.reconfigureItems(next.keys.filter { old.indexOfItem($0) != nil && (items[$0] != next[$0] || marked.contains($0)) })
+        let all = reconfiguresAll
+        reconfiguresAll = false
+        snapshot.reconfigureItems(next.keys.filter {
+            old.indexOfItem($0) != nil && (all || items[$0] != next[$0] || marked.contains($0))
+        })
         let focusMoved = focused != focusedID
         let count = shown.reduce(0) { $0 + $1.tabs.count }
         let countChanged = count != tabCount

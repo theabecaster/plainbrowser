@@ -81,6 +81,14 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
 
     var isActive: Bool { swipe != nil || mode != .none }
 
+    /// The swipe works toward the next tab as the finger moves toward the leading edge: its
+    /// offsets are along the reading direction, turned into the screen's x where the page and
+    /// the preview move (1, or -1 in a right-to-left layout, where the next tab comes from the
+    /// left as the strip lists it).
+    private var direction: CGFloat {
+        browser?.view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1
+    }
+
     // MARK: Gesture
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -128,14 +136,14 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
             }
         case .changed:
             switch mode {
-            case .tabs: track(startOffset + translation.x)
+            case .tabs: track(startOffset + direction * translation.x)
             case .gallery: trackGallery(translation)
             case .bump: trackBump(translation)
             case .none: break
             }
         case .ended, .cancelled, .failed:
             switch mode {
-            case .tabs: release(velocity: pan.state == .ended ? velocity.x : 0, ended: pan.state == .ended)
+            case .tabs: release(velocity: pan.state == .ended ? direction * velocity.x : 0, ended: pan.state == .ended)
             case .gallery: releaseGallery(velocity: pan.state == .ended ? velocity : .zero)
             case .bump: releaseBump()
             case .none: break
@@ -291,11 +299,11 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     private func apply(_ swipe: Swipe, browser: BrowserViewController) {
         let width = browser.webContainer.bounds.width
         let shown = displayed(swipe.offset, swipe: swipe, width: width)
-        browser.webContainer.transform = CGAffineTransform(translationX: shown, y: 0)
-        let previewX = shown + CGFloat(swipe.side) * width
+        browser.webContainer.transform = CGAffineTransform(translationX: direction * shown, y: 0)
+        let previewX = direction * (shown + CGFloat(swipe.side) * width)
         swipe.preview.transform = CGAffineTransform(translationX: previewX, y: 0)
         swipe.preview.isHidden = swipe.side == 0 || (swipe.neighbour == nil && !swipe.isNewTabCard)
-        browser.pill.slideHost(progress: (swipe.neighbour != nil || swipe.isNewTabCard) ? shown / max(width, 1) : 0)
+        browser.pill.slideHost(progress: (swipe.neighbour != nil || swipe.isNewTabCard) ? direction * shown / max(width, 1) : 0)
     }
 
     /// Sets up the neighbour on `side`: its live web view, its picture, or the New Tab card.
@@ -384,14 +392,15 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         }
         driver.jump(to: swipe.offset)
         let isCard = swipe.isNewTabCard
+        let direction = direction
         driver.animate(to: target, velocity: velocity, in: browser.view, onFrame: { [weak self] value in
             guard let self, let swipe = self.swipe, let browser = self.browser else { return }
             swipe.offset = value
             if isCard {
                 // 1:1 now: the card follows the spring, not the band.
-                browser.webContainer.transform = CGAffineTransform(translationX: value, y: 0)
-                swipe.preview.transform = CGAffineTransform(translationX: value + width, y: 0)
-                browser.pill.slideHost(progress: value / max(width, 1))
+                browser.webContainer.transform = CGAffineTransform(translationX: direction * value, y: 0)
+                swipe.preview.transform = CGAffineTransform(translationX: direction * (value + width), y: 0)
+                browser.pill.slideHost(progress: direction * value / max(width, 1))
             } else {
                 self.apply(swipe, browser: browser)
             }

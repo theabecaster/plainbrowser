@@ -26,7 +26,12 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
 
     func install(on view: UIView, browser: BrowserViewController) {
         self.browser = browser
-        pan.edges = .left
+        // The leading edge, as the system's swipe back: the right one in right-to-left, where the
+        // side pane takes the left (`sidePaneEdge`), so the two never share an edge.
+        pan.edges = Self.leadingEdge(of: view)
+        view.registerForTraitChanges([UITraitLayoutDirection.self]) { [weak self] (view: UIView, _) in
+            self?.pan.edges = Self.leadingEdge(of: view)
+        }
         pan.delegate = self
         pan.addTarget(self, action: #selector(panned(_:)))
         view.addGestureRecognizer(pan)
@@ -40,21 +45,27 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
         return returns && !tab.canGoBack && !browser.isShowingReader
     }
 
+    static func leadingEdge(of view: UIView) -> UIRectEdge {
+        view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
+    }
+
     @objc private func panned(_ pan: UIScreenEdgePanGestureRecognizer) {
         guard let browser, let view = pan.view else { return }
         if pan.state == .began { movedPage = browser.webContainer }
         guard let page = movedPage else { return }
         let width = max(page.bounds.width, 1)
-        let travel = max(0, pan.translation(in: view).x)
+        // Travel toward the trailing edge, where the page leaves; on screen it moves by `direction`.
+        let direction: CGFloat = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1
+        let travel = max(0, direction * pan.translation(in: view).x)
         switch pan.state {
         case .began:
             closing = browser.currentTab
             underlay = closing.flatMap { browser.beginOpenerUnderlay(for: $0) }
         case .changed:
-            page.transform = CGAffineTransform(translationX: travel, y: 0)
+            page.transform = CGAffineTransform(translationX: direction * travel, y: 0)
             if let underlay { browser.moveOpenerUnderlay(underlay, pageOffset: travel) }
         case .ended, .cancelled, .failed:
-            let velocity = pan.velocity(in: view).x
+            let velocity = direction * pan.velocity(in: view).x
             let commits = pan.state == .ended
                 && (travel > width * CGFloat(FixedChoices.openerSwipeCommit) || velocity > CGFloat(FixedChoices.openerSwipeFlickSpeed))
             let underlay = self.underlay
@@ -73,7 +84,7 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
             if underlay == nil { Signposts.signposter.emitEvent(Signposts.navBack, "closes child tab") }
             // The leaving page clears the edge with its shadow, as Back's pop does.
             Motion.animate(underlay == nil ? Motion.tabSwitch : Motion.backToOpener, changes: {
-                page.transform = CGAffineTransform(translationX: width + 24, y: 0)
+                page.transform = CGAffineTransform(translationX: direction * (width + 24), y: 0)
                 if let underlay { browser.moveOpenerUnderlay(underlay, pageOffset: width + 24) }
             }, completion: { [weak self, weak browser, weak tab] in
                 defer { self?.end() }

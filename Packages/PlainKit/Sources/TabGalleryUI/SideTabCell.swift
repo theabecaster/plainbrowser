@@ -152,16 +152,16 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
             // A tab not on screen: in the rail its tile is its shape; with titles, the row gets
             // a plate of its own (`setVisibleWidth` fades it in with the title).
             mark.backgroundColor = isPrivate ? Palette.privateTabPlate : Palette.tabPlate
-            mark.layer.borderWidth = 0.5
+            mark.layer.borderWidth = TabPlateEdge.hairline
             mark.alpha = SideTabMetrics.titleAlpha(visibleWidth: visibleWidth)
         case .focused:
             // The tab on screen: Lagoon, tinted with the pane ring's color around it.
             mark.backgroundColor = Palette.pressed
-            mark.layer.borderWidth = 1.5
+            mark.layer.borderWidth = TabPlateEdge.onScreen
             mark.alpha = 1
         case .otherPane:
             mark.backgroundColor = .clear
-            mark.layer.borderWidth = 1
+            mark.layer.borderWidth = TabPlateEdge.otherPane
             mark.alpha = 1
         }
         resolveBorder()

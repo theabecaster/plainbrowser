@@ -130,8 +130,6 @@ and the pill's halo over dark pages are under "Device pass").
 
 ## Wait (active lanes)
 
-- [WAIT private] **Bar over a dense grid.** In the inner-landscape grid, titles and close buttons
-  show through the gallery's bar; give it a paper ground like the shell's (`GalleryChrome`).
 - [WAIT private] **Hosting the empty-tab default-browser card** on the start screen
   (`EmptyTabView`), replacing its mark and sentence, behind `showsEmptyTabCard()`.
 - [WAIT private] **Default-browser prompts back to back.** Once hosted, skip the card in the first
@@ -141,16 +139,6 @@ and the pill's halo over dark pages are under "Device pass").
 - [WAIT private] **Duo start screen wash** ends in a hard line at the vertical bar's lane. Extend it
   under the lane or fade it before the edge.
 - [WAIT private] **Start screen captions** read lighter than their symbols; use ink secondary.
-- [WAIT private] **Tab strip reloads twice per action.** Skip the reload when items, focus and mode
-  are unchanged.
-- [WAIT private] **Strip overflow cue.** With many tabs the edge fade is the only sign of more.
-- [WAIT private] **Strip width budget** counts one gap per tab, not per pair (6 pt extra).
-- [WAIT private] **Tab list hairline.** One DesignSystem hairline token for `TabStripCell` and
-  `SideTabCell`.
-- [WAIT private] **Strip tabs truncate early on wide windows.** Grow tabs to fit their titles up to
-  the maximum width.
-- [WAIT private] **Pinned tabs in the rail.** No control pins a tab yet; when one does, pinned tabs
-  go first as tiles.
 - [WAIT top band] **Strip in the row.** A Safari compact-style row (tabs beside the address) in
   inner landscape would bring the chrome from 17% to about 11%.
 - [WAIT top band] **Smooth scroll to the very top** ends at offset 0, then steps 72.5 pt down. Ease

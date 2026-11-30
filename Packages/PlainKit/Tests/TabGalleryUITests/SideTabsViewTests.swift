@@ -209,6 +209,77 @@ final class SideTabsViewTests: XCTestCase {
         for width in tabWidths() { XCTAssertEqual(width, max(140, share), accuracy: 1) }
     }
 
+    private func showStrip(_ data: FakeSideTabs, width: CGFloat? = nil) -> TabStripViewController {
+        let strip = TabStripViewController(dataSource: data)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.addChild(strip)
+        host.view.addSubview(strip.view)
+        strip.didMove(toParent: host)
+        strip.view.frame = CGRect(x: 12, y: 80, width: width ?? strip.preferredWidth, height: 34)
+        strip.view.layoutIfNeeded()
+        strip.collectionView.layoutIfNeeded()
+        return strip
+    }
+
+    /// One action reaches the strip twice (its own handler, then the shell's tabs-changed pass):
+    /// the second, with nothing new, applies nothing.
+    func testTheStripSkipsAReloadThatChangesNothing() {
+        let data = FakeSideTabs(count: 3, cached: true)
+        let strip = showStrip(data)
+        let applied = strip.reloadApplies
+        strip.reloadTabs()
+        XCTAssertEqual(strip.reloadApplies, applied, "the same tabs, focus and mode: skipped")
+        // A tap on another tab: the strip's handler, then the shell's pass.
+        data.selectTab(data.regularTabs[1].id)
+        strip.reloadTabs()
+        strip.reloadTabs()
+        XCTAssertEqual(strip.reloadApplies, applied + 1, "one apply per action")
+        data.regularTabs[2].title = "Renamed"
+        strip.reloadTabs()
+        XCTAssertEqual(strip.reloadApplies, applied + 2, "a title change still shows")
+        data.showsPrivate = true
+        strip.reloadTabs()
+        XCTAssertEqual(strip.reloadApplies, applied + 3, "a mode change still shows")
+    }
+
+    /// On a wide window the tabs grow to fit their titles before the strip fills its lane, up to
+    /// the widest a tab may be; short titles keep the resting width.
+    func testTheStripsTabsGrowToFitTheirTitles() {
+        let data = FakeSideTabs(count: 2, cached: true)
+        let strip = showStrip(data)
+        XCTAssertEqual(strip.restingItemWidth, 180, "short titles: the resting width")
+        data.regularTabs[1].title = "A Title Longer Than Most"
+        strip.reloadTabs()
+        XCTAssertGreaterThan(strip.restingItemWidth, 180, "grown to show the title")
+        XCTAssertLessThan(strip.restingItemWidth, 280)
+        data.regularTabs[0].title = String(repeating: "A very long page title ", count: 4)
+        strip.reloadTabs()
+        XCTAssertEqual(strip.restingItemWidth, 280, "never past the widest")
+        XCTAssertEqual(strip.preferredWidth, 2 + 280 + 6 + 280 + 2, "one gap between two tabs, 2 pt at each end")
+    }
+
+    /// With more tabs than fit, the edges the tabs continue past say how many: "+N" at the trailing
+    /// edge at the start, at both edges in the middle.
+    func testTheStripCountsTheTabsPastItsEdges() {
+        let data = FakeSideTabs(count: 12, cached: true)
+        let strip = showStrip(data, width: 500)
+        XCTAssertEqual(strip.hiddenCounts.leading, 0)
+        // 140 pt tabs in 500 pt: three whole, the fourth cut by the edge.
+        XCTAssertEqual(strip.hiddenCounts.trailing, 9)
+        strip.collectionView.contentOffset.x = 146 * 4
+        strip.collectionView.layoutIfNeeded()
+        XCTAssertEqual(strip.hiddenCounts.leading, 4)
+        XCTAssertEqual(strip.hiddenCounts.trailing, 5)
+        // All in view: no count.
+        strip.view.frame.size.width = strip.preferredWidth * 2
+        strip.collectionView.contentOffset.x = 0
+        strip.view.layoutIfNeeded()
+        XCTAssertEqual(strip.hiddenCounts.leading, 0)
+        XCTAssertEqual(strip.hiddenCounts.trailing, 0)
+    }
+
     /// Each step's cost as main-thread CPU time (the work done; a loaded host stretches wall time,
     /// not work) and as wall time (which also counts a step that waits on something).
     private func scrollCost(of scroll: UIScrollView, vertical: Bool) async throws -> (count: Int, p95: Duration, max: Duration, wallP95: Duration) {

@@ -57,15 +57,45 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     private static let sectionInset = UIEdgeInsets(top: 0, left: Spacing.xxs, bottom: 0, right: Spacing.xxs)
     /// The mode the tabs shown belong to.
     private var showsPrivate = false
+    /// The entries' order as last shown, and whether anything has been shown yet: a reload that
+    /// finds the same order, entries, focus and mode applies nothing (`reloadTabs`).
+    private var shownOrder: [UUID] = []
+    private var hasShownTabs = false
+    /// Reloads asked for and reloads applied, for tests and the strip's perf check (one action
+    /// asks twice: the strip's own handler and the shell's tabs-changed pass).
+    private(set) var reloadRequests = 0 {
+        didSet { showReloadCounts() }
+    }
+    private(set) var reloadApplies = 0 {
+        didSet { showReloadCounts() }
+    }
 
-    /// The strip's width with its tabs at their resting width
-    /// (`FixedChoices.tabStripRestingItemWidth`): the host makes the strip this wide, up to its
-    /// lane, so the strip grows with its tabs. New Tab is the top bar's "+", not the strip's.
+    /// Debug builds: the counts on the strip's view, for the UI tests (`StripCaptureTests`). The
+    /// view is a container, not an accessibility element, so VoiceOver never reads it.
+    private func showReloadCounts() {
+        #if DEBUG
+        view.accessibilityValue = "reloads \(reloadApplies) of \(reloadRequests)"
+        #endif
+    }
+    /// A tab's width while the strip is narrower than its lane: wide enough for the longest
+    /// title, from the resting width (`FixedChoices.tabStripRestingItemWidth`) up to the widest a
+    /// tab may be, so a wide window shows whole titles before the tabs share the lane.
+    private(set) var restingItemWidth = CGFloat(FixedChoices.tabStripRestingItemWidth)
+    /// Measured title widths, by title, at the current text size.
+    private var titleWidths: [String: CGFloat] = [:]
+    /// "+N" at an edge the tabs continue past: how many tabs are out of view that way. The edge
+    /// fade alone did not say there were more (polish backlog).
+    private let moreLeading = UILabel()
+    private let moreTrailing = UILabel()
+    private(set) var hiddenCounts = (leading: 0, trailing: 0)
+
+    /// The strip's width with its tabs at their resting width (`restingItemWidth`): the host
+    /// makes the strip this wide, up to its lane, so the strip grows with its tabs. New Tab is the top bar's "+", not the strip's.
     public var preferredWidth: CGFloat {
         let inset = Self.sectionInset.left + Self.sectionInset.right
         let count = CGFloat(tabCount)
         // Gaps between tabs only, none after the last.
-        return inset + count * CGFloat(FixedChoices.tabStripRestingItemWidth) + max(0, count - 1) * Self.tabGap
+        return inset + count * restingItemWidth + max(0, count - 1) * Self.tabGap
     }
 
     /// The number of tabs changed, so `preferredWidth` did: the host resizes the strip (inside
@@ -137,6 +167,26 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         fade.layer.mask = fadeMask
         view.addSubview(fade)
         fade.addSubview(collectionView)
+        for label in [moreLeading, moreTrailing] {
+            label.font = UIFont.monospacedDigitSystemFont(
+                ofSize: UIFont.preferredFont(forTextStyle: .caption2).pointSize, weight: .semibold
+            )
+            label.textColor = Palette.textSecondary
+            label.textAlignment = .center
+            label.alpha = 0
+            label.isUserInteractionEnabled = false
+            // The strip scrolls for VoiceOver; the count is for the eye.
+            label.isAccessibilityElement = false
+            view.addSubview(label)
+        }
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (strip: TabStripViewController, _) in
+            // Titles measure differently at the new text size.
+            strip.titleWidths = [:]
+            if strip.updateRestingItemWidth() {
+                strip.onPreferredWidthChange?()
+                strip.view.setNeedsLayout()
+            }
+        }
 
         // No Private | Tabs switch here (owner, 2026-11-28: keep the main interface plain): the
         // tab switcher's is the mode control; the strip lists the shown mode's tabs only.
@@ -179,6 +229,9 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             }
             // One drop for the landing, however many moves the transaction holds.
             if !moves.isEmpty { Haptic.drop.play(in: view) }
+            // The list now shows the dragged order: the reload below compares with that, so a
+            // move the store refused is put back.
+            shownOrder = transaction.finalSnapshot.itemIdentifiers
             // After the reorder has been committed: a snapshot applied inside this handler
             // raises in UIKit (a crash on TestFlight while dragging a tab in the strip).
             DispatchQueue.main.async { [weak self] in self?.reloadTabs() }
@@ -201,6 +254,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             // The tabs' width may have changed (a tab opened or closed).
             updateFade(force: false)
         }
+        layoutOverflowCue()
+        updateOverflowCue()
         // The first layout with tabs: the focused one comes into view (a strip built while the
         // twentieth tab is on screen shows it, not the first).
         if needsFocusScroll, collectionView.bounds.width > 0, let focusedID, let indexPath = diffable.indexPath(for: focusedID) {
@@ -212,6 +267,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
 
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {
         updateFade(force: false)
+        updateOverflowCue()
     }
 
     /// A strip that scrolls comes to rest with a whole tab at its leading edge, never a sliver of
@@ -284,6 +340,82 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         CATransaction.commit()
     }
 
+    /// The two counts sit in the faded edges, centered in the strip's height.
+    private func layoutOverflowCue() {
+        let width = Self.fadeLength
+        let height = view.bounds.height
+        let leading = CGRect(x: 0, y: 0, width: width, height: height)
+        let trailing = CGRect(x: view.bounds.width - width, y: 0, width: width, height: height)
+        let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        moreLeading.frame = rtl ? trailing : leading
+        moreTrailing.frame = rtl ? leading : trailing
+    }
+
+    /// How many tabs are out of view past each edge, a tab the edge cuts included (a split counts
+    /// its two). Shown as "+N" in that edge's fade, which fades in and out with the count.
+    private func updateOverflowCue() {
+        // Only while the tabs scroll: otherwise every tab is in view.
+        guard collectionView.bounds.width > 0, !shownOrder.isEmpty,
+              collectionView.contentSize.width > collectionView.bounds.width + 1 else { return setHiddenCounts((0, 0)) }
+        let visible = collectionView.bounds
+        var counts = (leading: 0, trailing: 0)
+        for (index, id) in shownOrder.enumerated() {
+            let indexPath = IndexPath(item: index, section: Self.regularSection)
+            guard let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { continue }
+            let tabs = items[id]?.tabs.count ?? 1
+            if frame.minX < visible.minX - 0.5 {
+                counts.leading += tabs
+            } else if frame.maxX > visible.maxX + 0.5 {
+                counts.trailing += tabs
+            }
+        }
+        // In right to left the first tab is at the physical right: the counts are by content
+        // offset, physical left and right, so they swap there.
+        if view.effectiveUserInterfaceLayoutDirection == .rightToLeft { counts = (counts.trailing, counts.leading) }
+        setHiddenCounts(counts)
+    }
+
+    private func setHiddenCounts(_ counts: (leading: Int, trailing: Int)) {
+        guard counts != hiddenCounts else { return }
+        let old = hiddenCounts
+        hiddenCounts = counts
+        for (label, count, was) in [(moreLeading, counts.leading, old.leading), (moreTrailing, counts.trailing, old.trailing)] {
+            if count > 0 { label.text = "+\(count)" }
+            guard (count > 0) != (was > 0) else { continue }
+            let changes = { label.alpha = count > 0 ? 1 : 0 }
+            if view.window != nil { Motion.animate(Motion.quick, changes: changes) } else { changes() }
+        }
+    }
+
+    /// Measures the entries' titles: the resting width becomes the widest any of them needs,
+    /// between `FixedChoices.tabStripRestingItemWidth` and the widest a tab may be. Returns
+    /// whether it changed.
+    @discardableResult
+    private func updateRestingItemWidth() -> Bool {
+        let font = TabStripCell.titleFont(focused: true)
+        let maximum = CGFloat(FixedChoices.tabStripItemWidth.maximum)
+        var needed = CGFloat(FixedChoices.tabStripRestingItemWidth)
+        for entry in items.values {
+            for tab in entry.tabs where needed < maximum {
+                let title = tab.compactTitle
+                let width: CGFloat
+                if let known = titleWidths[title] {
+                    width = known
+                } else {
+                    width = ceil((title as NSString).size(withAttributes: [.font: font]).width)
+                    titleWidths[title] = width
+                }
+                needed = max(needed, TabStripCell.width(fittingTitle: width))
+            }
+        }
+        // Titles change as pages load: keep the cache near the tabs' own.
+        if titleWidths.count > 2 * tabCount + 32 { titleWidths = [:] }
+        let width = min(needed, maximum)
+        guard width != restingItemWidth else { return false }
+        restingItemWidth = width
+        return true
+    }
+
     /// The tabs share the strip's width, between the narrowest and the widest a tab may be.
     private func updateItemWidth() {
         let count = max(1, tabCount)
@@ -329,14 +461,26 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     /// never slide in among these.
     public func reloadTabs() {
         guard isViewLoaded else { return }
+        reloadRequests += 1
         let modeChanged = dataSource.showsPrivate != showsPrivate
-        showsPrivate = dataSource.showsPrivate
         let shown = dataSource.entries
         var next: [UUID: TabListEntry] = [:]
         for entry in shown { next[entry.id] = entry }
         let focusedTab = dataSource.focusedTabID
         let focused = focusedTab.flatMap { tab in shown.first { $0.contains(tab) }?.id }
         let other = dataSource.otherPaneTabID
+        let order = shown.map(\.id)
+        // One action reaches the strip twice (its own handler, then the shell's tabs-changed
+        // pass): the second finds nothing new, and a snapshot of the same tabs is skipped.
+        if hasShownTabs, !modeChanged, order == shownOrder, next == items, focusedTab == focusedTabID, other == otherID {
+            Signposts.signposter.emitEvent(Signposts.tabListReload, "strip.skip")
+            return
+        }
+        Signposts.signposter.emitEvent(Signposts.tabListReload, "strip")
+        reloadApplies += 1
+        hasShownTabs = true
+        shownOrder = order
+        showsPrivate = dataSource.showsPrivate
         var snapshot = NSDiffableDataSourceSnapshot<Int, UUID>()
         snapshot.appendSections([Self.regularSection])
         snapshot.appendItems(shown.map(\.id), toSection: Self.regularSection)
@@ -351,7 +495,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         focusedID = focused
         focusedTabID = focusedTab
         otherID = other
-        if countChanged {
+        let restingChanged = updateRestingItemWidth()
+        if countChanged || restingChanged {
             // The bar takes its new width first (the host lays it out), so the tabs keep theirs.
             onPreferredWidthChange?()
             updateItemWidth()
@@ -362,7 +507,9 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         let apply: () -> Void = { [weak self] in
             guard let self else { return }
             diffable.apply(snapshot, animatingDifferences: animated) { [weak self] in
-                guard let self, focusMoved || countChanged || modeChanged else { return }
+                guard let self else { return }
+                updateOverflowCue()
+                guard focusMoved || countChanged || modeChanged else { return }
                 scrollFocusedIntoViewIfNeeded(animated: animated)
             }
         }
@@ -505,8 +652,17 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell {
     private var shownID: UUID?
     private static let tileSize: CGFloat = 22
     private static let iconSize: CGFloat = 16
-    /// The hairline around a tab that is not on screen.
-    private static let hairline: CGFloat = 0.5
+
+    /// The title's font: semibold on the tab on screen.
+    static func titleFont(focused: Bool) -> UIFont {
+        UIFont.preferredFont(forTextStyle: .footnote).withWeight(focused ? .semibold : .regular)
+    }
+
+    /// The tab's width that shows a title `titleWidth` wide in full, with the close button's
+    /// room (`layoutSubviews`).
+    static func width(fittingTitle titleWidth: CGFloat) -> CGFloat {
+        Spacing.s + tileSize + Spacing.s + titleWidth + Metrics.tapTarget
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -545,7 +701,7 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell {
         let sameTab = shownID == item.id
         shownID = item.id
         titleLabel.text = item.compactTitle
-        titleLabel.font = UIFont.preferredFont(forTextStyle: .footnote).withWeight(isFocused ? .semibold : .regular)
+        titleLabel.font = Self.titleFont(focused: isFocused)
         tile.show(item, from: icons)
         let changes = {
             // Every tab is its own plate on the strip's glass, a gap of glass between two: the
@@ -553,7 +709,7 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell {
             // private tab on Night).
             self.highlight.backgroundColor = isFocused
                 ? Palette.surface : (item.isPrivate ? Palette.privateTabPlate : Palette.tabPlate)
-            self.highlight.layer.borderWidth = isFocused ? 1.5 : (isInOtherPane ? 1 : Self.hairline)
+            self.highlight.layer.borderWidth = isFocused ? TabPlateEdge.onScreen : (isInOtherPane ? TabPlateEdge.otherPane : TabPlateEdge.hairline)
             self.closeButton.alpha = isFocused ? 1 : 0
         }
         // The card fades from the tab left to the tab chosen; nothing moves.

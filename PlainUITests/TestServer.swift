@@ -254,6 +254,11 @@ final class TestServer: @unchecked Sendable {
             let stripes = String(repeating: "<i></i>", count: 14)
             return ("200 OK", styled("Tab \(n)", css, "<h1>\(n)</h1><p>Tab \(n)</p>" + stripes))
         }
+        // `/titled<n>`: a page whose title runs well past a resting strip tab's (StripCaptureTests).
+        if path.hasPrefix("/titled"), let n = Int(path.dropFirst(7)) {
+            let title = "Field notes \(n): reading a long page title in the tab strip"
+            return ("200 OK", html(title, "<h1>Titled \(n)</h1><p>\(title)</p>"))
+        }
         switch path {
         case "/a":
             return ("200 OK", html("Plain Test A", "<h1>Page A</h1><p><a href=\"/b\">Go to B</a></p>"))

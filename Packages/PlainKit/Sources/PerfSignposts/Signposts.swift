@@ -421,6 +421,9 @@ public enum Signposts {
     public static let galleryReopen: StaticString = "gallery.reopen"
     public static let galleryCloseAll: StaticString = "gallery.closeAll"
     public static let galleryReorder: StaticString = "gallery.reorder"
+    /// A tab list read its tabs again: "strip" when it showed a change, "strip.skip" when nothing it
+    /// shows had changed (items, focus, mode), so it applied nothing.
+    public static let tabListReload: StaticString = "tabList.reload"
     public static let galleryMenu: StaticString = "gallery.menu"
     public static let galleryCopyLink: StaticString = "gallery.copyLink"
     public static let galleryShare: StaticString = "gallery.share"

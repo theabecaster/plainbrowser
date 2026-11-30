@@ -5101,3 +5101,41 @@ keyboard as they were.
   card's picture). A fade started outside a window never reports its stop, so the app never
   idled again. A start screen off screen, or under a hidden or clear view, now sets its alphas
   without the fade; there was nothing to see.
+
+## Tab strip polish: one reload per action, "+N" at its edges, tabs as wide as their titles (2026-11-30, strip lane)
+
+- **One reload per action.** A tap, close or menu action reached the strip twice: its own
+  handler reloads, then the shell's tabs-changed pass (`tabsDidChange`) reloads again with
+  nothing new. `TabStripViewController.reloadTabs` now compares the entries' order, the entries,
+  the focused and other pane's tab and the mode with what it last showed and applies nothing
+  when all match (signpost `tabList.reload`, `strip` or `strip.skip`; Debug builds show
+  "reloads <applied> of <asked>" on the strip's view for `StripCaptureTests`). After a drag the
+  shown order is the dragged one, so a move the store refuses is put back. Rejected: removing
+  the strip's own reloads (the strip would then rely on the shell reporting every action it
+  takes) and coalescing reloads to the next turn (a tap would show its focus a
+  frame late).
+- **"+N" at an edge the tabs continue past.** With many tabs the fade alone did not say there
+  were more. A small count in secondary ink (caption 2, semibold, monospaced digits) sits in the
+  faded edge: how many tabs are out of view that way, a tab the edge cuts included and a split
+  counting two. It fades in and out with `Motion.quick`; it takes no touches (a touch there goes
+  to the tab under it) and VoiceOver does not read it (the strip scrolls for VoiceOver). Rejected:
+  a scroll indicator (it shows only while scrolling), a chevron button (a control that duplicates
+  a swipe), and a page count (pages are not how the strip scrolls).
+- **Tabs as wide as their titles, up to the widest.** While the strip is narrower than its lane
+  (it grows with its tabs), every tab was 180 pt, so a wide window cut titles at about 18
+  characters with room to spare. The resting width is now the widest any tab's title needs
+  (semibold footnote, the tile and the close button's room), from 180 pt up to the widest a tab
+  may be (280 pt, `FixedChoices.tabStripItemWidth`). All tabs keep one width, so the strip's
+  whole-tab snapping stays. Titles are measured once each (a cache by title, cleared when the
+  text size changes). Past the lane nothing changes: the tabs share it down to 140 pt, then
+  scroll.
+- **The width budget's gaps** were already one per pair (`preferredWidth`: tabs − 1 gaps, the
+  private lane, 2026-11-28); the backlog item was stale.
+- **One edge token for the tab lists' plates** (`TabPlateEdge` in DesignSystem: 0.5 pt hairline,
+  1 pt for the other pane's tab, 1.5 pt for the tab on screen), used by `TabStripCell`,
+  `SplitStripCell`, `SideTabCell` and `SplitSideCell`, which each had their own numbers.
+- **The gallery's bar has the shell's paper ground.** Over the Duo's inner landscape grid the
+  cards' titles and close buttons showed through its clear glass. `ChromeScrim` (the soft glow
+  under the shell's bar and pill) moved to DesignSystem, its values passed in from
+  `FixedChoices.chromeGlow*`, and `GalleryBottomBar` draws one under its capsule (Night's ground
+  over the private list).

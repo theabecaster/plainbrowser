@@ -20,6 +20,11 @@ final class GalleryBottomBar: UIView {
         }
     }
     private let glass = Glass.makeView(shape: .capsule, tint: Palette.glassTintOnPaper)
+    /// A paper ground under the glass, as the shell's bar has: over the dense grid (the Duo's
+    /// inner landscape) the cards' titles and close buttons showed through the clear glass.
+    private let scrim = ChromeScrim(
+        feather: FixedChoices.chromeGlowFeather, inset: FixedChoices.chromeGlowInset, opacity: FixedChoices.chromeGlowOpacity
+    )
     /// Which of the optional controls are in the row (the private toggle follows
     /// `showsPrivateButton`).
     private(set) var showsMenu = true
@@ -31,6 +36,7 @@ final class GalleryBottomBar: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        addSubview(scrim)
         addSubview(glass)
         // The pill's cap (AddressPill): past it the capsule would outgrow its row.
         maximumContentSizeCategory = .extraExtraExtraLarge
@@ -162,6 +168,7 @@ final class GalleryBottomBar: UIView {
             let effect = UIGlassEffect(style: .regular)
             effect.tintColor = isPrivate ? Palette.privateGlassTint : Palette.glassTintOnPaper
             glass.effect = effect
+            scrim.isPrivate = isPrivate
         }
         let changed = modeSwitch.set(isPrivate: isPrivate, regularCount: regularCount, privateCount: privateCount)
         if changed { setNeedsLayout() }
@@ -216,6 +223,8 @@ final class GalleryBottomBar: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         glass.frame = bounds
+        scrim.frame = bounds
+        scrim.shapes = [bounds]
         let side = Metrics.tapTarget
         let y = ((bounds.height - side) / 2).rounded()
         var x = Self.padding

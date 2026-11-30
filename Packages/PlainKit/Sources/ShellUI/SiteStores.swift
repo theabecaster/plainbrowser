@@ -31,7 +31,7 @@ func onSiteSettingsCleared(_ reset: @escaping @MainActor () -> Void) -> any NSOb
 nonisolated final class StorageSitePermissionStore: SitePermissionStore {
     private let provider: DatabaseProvider
     /// The database once a read or write reached it, so `clearMark` answers at once. A site asks
-    /// only after its answers were read, so by any answer it is here.
+    /// only after its answers were read, so by any prompt it is here.
     private let opened = Mutex<AppDatabase?>(nil)
 
     init(database: @escaping DatabaseProvider) {

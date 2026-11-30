@@ -225,7 +225,7 @@ struct PrivacySeamTests {
 
 /// A permission store in a real database whose every write first lets Clear History and Data's
 /// delete run (`clearSiteSettings`), as when the delete lands between the user's answer and its
-/// write. Writes the way the app's store does: the mark read at the answer, checked in the write.
+/// write. Writes the way the app's store does: the mark read as the prompt went up, checked in the write.
 nonisolated private final class ClearFirstPermissionStore: SitePermissionStore {
     let database: AppDatabase
     private let state = Mutex((clears: 0, clearing: true))

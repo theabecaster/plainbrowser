@@ -43,7 +43,7 @@ extension AppDatabase {
     }
 
     /// Remembers one answer for `permissions` on `site`, in one transaction. `ifNotClearedSince`:
-    /// the `sitePermissionClears` count read when the user answered. Checked inside the write, so
+    /// the `sitePermissionClears` count read as the prompt went up. Checked inside the write, so
     /// an answer given before Clear History and Data deleted the rows is dropped even when its
     /// write reaches the database after the delete (it is never remembered past the clear).
     public func setSitePermissions(
@@ -62,7 +62,7 @@ extension AppDatabase {
     }
 
     /// How many times the stored permission answers were cleared since the database opened. Read
-    /// when the user answers, and handed to `setSitePermissions(_:_:forSite:ifNotClearedSince:)`.
+    /// as a permission prompt goes up, and handed to `setSitePermissions(_:_:forSite:ifNotClearedSince:)`.
     public var sitePermissionClears: Int { permissionClears.withLock { $0 } }
 
     // MARK: Desktop or mobile site

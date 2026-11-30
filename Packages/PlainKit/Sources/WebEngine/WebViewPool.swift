@@ -1686,8 +1686,10 @@ public final class WebViewPool {
             guard let self, askedAt == siteSettingsGeneration,
                   !tab.isPrivate || session == privateSessionGeneration else { return allowed }
             await store.setAllowed(allowed, unknown, forSite: site, ifNotClearedSince: mark)
-            // A clear that came while it was written takes this answer too.
-            guard askedAt == siteSettingsGeneration, !tab.isPrivate || session == privateSessionGeneration else {
+            // A clear that came while it was written takes this answer too, including one whose
+            // delete the store saw before the pool heard of it.
+            guard askedAt == siteSettingsGeneration, store.clearMark() == mark,
+                  !tab.isPrivate || session == privateSessionGeneration else {
                 return allowed
             }
             for permission in unknown { siteAnswers[Self.answersKey(site, isPrivate: tab.isPrivate), default: [:]][permission] = allowed }

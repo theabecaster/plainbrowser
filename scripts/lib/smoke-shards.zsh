@@ -80,9 +80,12 @@ if [[ $which == --verify ]]; then
   ids=${3:?usage: smoke-shards.zsh <count> --verify <file>}
   # The enumerated classes, as the shards name them: PlainUITests/<Class>, and PlainTests whole.
   # Only the two targets the shards know: a test from any other target fails the check.
-  other=(${(f)"$(grep -vE '^Plain(UI)?Tests/[A-Za-z0-9_]+/' $ids | grep -v '^[[:space:]]*$' || true)"})
+  # PlainTests may come back as the bare target: a hosted runner whose host app was slow to
+  # answer the enumeration lists the target, not its tests (GitHub's third shard, 2026-11-29).
+  # The shards run PlainTests whole either way, so the bare name is the same unit.
+  other=(${(f)"$(grep -vE '^(Plain(UI)?Tests/[A-Za-z0-9_]+/|PlainTests/?$)' $ids | grep -v '^[[:space:]]*$' || true)"})
   (( ${#other} )) && { print -u2 "smoke-shards: tests the shards don't know: ${other[1,5]}"; exit 1; }
-  enumerated=(${(f)"$(awk -F/ '$1 == "PlainTests" { print "PlainTests"; next } { print $1 "/" $2 }' $ids | sort -u)"})
+  enumerated=(${(f)"$(awk -F/ 'NF == 0 { next } $1 == "PlainTests" { print "PlainTests"; next } { print $1 "/" $2 }' $ids | sort -u)"})
   sharded=(${(f)"$(for u in $units; do print -r -- ${u#* }; done | sort)"})
   (( ${#enumerated} )) || { print -u2 "smoke-shards: no tests in $ids"; exit 1; }
   unique=(${(u)sharded})

@@ -86,9 +86,24 @@ nonisolated public protocol SitePermissionStore: Sendable {
     func setAllowed(_ allowed: Bool, _ permission: SitePermission, forSite site: String) async
     /// Every remembered answer for `site` (Site Settings' rows). Default: one read per permission.
     func answers(forSite site: String) async -> [SitePermission: Bool]
+    /// A mark of Clear History and Data's deletes of the stored answers, read when the user
+    /// answers; nil when the store keeps none (default). Read at once, never awaited.
+    func clearMark() -> Int?
+    /// Remembers one answer for `permissions`, unless the stored answers were cleared since
+    /// `mark` (checked where the store writes, so an answer given before a clear never lands
+    /// after its delete). Default: `setAllowed` per permission, unchecked.
+    func setAllowed(_ allowed: Bool, _ permissions: [SitePermission], forSite site: String, ifNotClearedSince mark: Int?) async
 }
 
 extension SitePermissionStore {
+    public func clearMark() -> Int? { nil }
+
+    public func setAllowed(
+        _ allowed: Bool, _ permissions: [SitePermission], forSite site: String, ifNotClearedSince mark: Int?
+    ) async {
+        for permission in permissions { await setAllowed(allowed, permission, forSite: site) }
+    }
+
     public func answers(forSite site: String) async -> [SitePermission: Bool] {
         var answers: [SitePermission: Bool] = [:]
         for permission in SitePermission.allCases {

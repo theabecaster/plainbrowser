@@ -5101,3 +5101,45 @@ keyboard as they were.
   card's picture). A fade started outside a window never reports its stop, so the app never
   idled again. A start screen off screen, or under a hidden or clear view, now sets its alphas
   without the fade; there was nothing to see.
+
+## Dark pages: known limits (2026-11-30)
+
+Looked at by B7 (2026-11-28), which fixed two (a border shorthand from one variable, a logo whose
+`src` changes). These stay, each for a reason:
+
+- **Anonymous `@layer` twins.** CSS can't add rules to an existing anonymous layer.
+- **In-place CSSOM edits.** No event fires, and reading every rule to notice one costs more than
+  it saves.
+- **One late, large sheet rewritten in one go.** Slicing it leaves new content unconverted for
+  longer, the worse trade.
+- **A grey `fill` from CSS in a colored SVG logo.** Kept dark: a grey wordmark in the logo would
+  vanish.
+- **A theme class on a large subtree.** Taking fixes off one by one restyles on every body class
+  change, which pages do while scrolling.
+- **Closed shadow roots, `about:srcdoc` and `about:blank` frames, non-CORS pictures.** Out of a
+  user script's reach.
+
+## The status area over a page recolored outside the page container; a permission answer racing the clear (2026-11-30, engine2 lane)
+
+- **A page back from the back-forward cache with a changed Page Appearance.** It reports the
+  choice its script held; the pool gives it the current one (`reconcileDarkPages`) and its colors
+  change in place, under WebKit's status fill from when it first showed. The pool now marks it
+  changed in place (`Slot.appearanceChangedOnReport`), so the tab carries `statusGround` as for a
+  page darkened while it shows. A page still loading (a page back from the cache reports as it
+  comes back) is marked when its load ends, and only if the tab still shows the document that
+  reported (its dark-pages token); a new document's commit drops the pending mark. Only a change
+  of the appearance itself marks it, not one of who chose it (the default or the site).
+- **A bar swipe toward a tab darkened in place.** The live preview gets its own ground view over
+  its status area (`statusGround(for:width:)`, the same color and height as `updateStatusGround`),
+  so the page slides in without WebKit's stale white; at the handoff the shell's own ground takes
+  over in the same turn. Drawn once per gesture: the preview lives for one swipe. A picture
+  preview (a tab without a web view) is unchanged: it is replaced by the restored page.
+- **A permission answer racing Clear History and Data.** The pool heard of the clear only after
+  Storage's delete, so an answer given in between could be written after the delete and survive.
+  Storage now counts the clears that delete the permission answers (`sitePermissionClears`,
+  bumped as the delete commits, on the writer). The pool reads the store's mark synchronously as
+  the answer comes (`SitePermissionStore.clearMark`) and writes the answer once for all its
+  permissions with it (`setAllowed(_:_:forSite:ifNotClearedSince:)`); the write checks the mark
+  inside its own transaction and is dropped when a clear committed since. An answer given after
+  the clear is kept, as before. Site Settings' own changes go the same way. Private answers are
+  in memory and are replaced by the pool itself, so they had no such race.

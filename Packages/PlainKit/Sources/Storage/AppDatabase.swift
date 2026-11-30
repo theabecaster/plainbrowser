@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import GRDB
+import Synchronization
 
 /// The app's one SQLite database. Owns the schema (migrations) and is the only place that talks to
 /// GRDB. Every call is async and runs on GRDB's own queues, never on the main thread.
@@ -20,6 +21,8 @@ public final class AppDatabase: Sendable {
     let maintenance: DatabaseMaintenance
     /// Which history index the address bar reads (`HistorySearchIndex`).
     let historyIndex: HistoryIndexState
+    /// Clear History and Data's deletes of the permission answers, counted (`sitePermissionClears`).
+    let permissionClears = Mutex(0)
 
     /// Opens (or creates) the database at `url` and migrates it to the current schema. Tab state
     /// files live in a `TabState` folder next to it unless `tabStateDirectory` says otherwise.

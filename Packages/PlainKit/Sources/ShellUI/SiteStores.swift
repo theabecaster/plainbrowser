@@ -4,6 +4,7 @@ import ContentBlocking
 import Foundation
 import Reader
 import Storage
+import Synchronization
 import WebEngine
 import WebKit
 
@@ -27,8 +28,22 @@ func onSiteSettingsCleared(_ reset: @escaping @MainActor () -> Void) -> any NSOb
 }
 
 /// Permission answers (camera, microphone, location, motion) remembered per site in Storage.
-nonisolated struct StorageSitePermissionStore: SitePermissionStore {
-    let database: DatabaseProvider
+nonisolated final class StorageSitePermissionStore: SitePermissionStore {
+    private let provider: DatabaseProvider
+    /// The database once a read or write reached it, so `clearMark` answers at once. A site asks
+    /// only after its answers were read, so by any answer it is here.
+    private let opened = Mutex<AppDatabase?>(nil)
+
+    init(database: @escaping DatabaseProvider) {
+        provider = database
+    }
+
+    private func database() async -> AppDatabase? {
+        if let database = opened.withLock({ $0 }) { return database }
+        let database = await provider()
+        opened.withLock { $0 = database }
+        return database
+    }
 
     func isAllowed(_ permission: SitePermission, forSite site: String) async -> Bool? {
         guard let database = await database() else { return nil }
@@ -36,8 +51,18 @@ nonisolated struct StorageSitePermissionStore: SitePermissionStore {
     }
 
     func setAllowed(_ allowed: Bool, _ permission: SitePermission, forSite site: String) async {
+        await setAllowed(allowed, [permission], forSite: site, ifNotClearedSince: nil)
+    }
+
+    func clearMark() -> Int? {
+        opened.withLock { $0 }?.sitePermissionClears
+    }
+
+    func setAllowed(_ allowed: Bool, _ permissions: [SitePermission], forSite site: String, ifNotClearedSince mark: Int?) async {
         guard let database = await database() else { return }
-        try? await database.setSitePermission(allowed, permission.rawValue, forSite: site)
+        try? await database.setSitePermissions(
+            allowed, permissions.map(\.rawValue), forSite: site, ifNotClearedSince: mark
+        )
     }
 
     func answers(forSite site: String) async -> [SitePermission: Bool] {

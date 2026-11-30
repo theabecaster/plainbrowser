@@ -1,5 +1,7 @@
 #if canImport(UIKit)
 import Foundation
+import Storage
+import Synchronization
 import Testing
 import UIKit
 import WebKit
@@ -121,6 +123,33 @@ struct PrivacySeamTests {
         #expect(harness.pool.rememberedPermissions(for: tab) == [.microphone: false])
     }
 
+    /// The race: the user answers a prompt, Clear History and Data deletes the stored answers,
+    /// then the answer's write reaches the database, all before the pool hears of the clear. The
+    /// answer must not be remembered past the clear (on `dev` before the fix it was).
+    @Test func anAnswerGivenJustBeforeTheClearIsNotRemembered() async throws {
+        let database = try AppDatabase.inMemory()
+        let store = ClearFirstPermissionStore(database: database)
+        let harness = try await Harness(permissionStore: store)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/a", in: tab)
+        let site = "https://a.example"
+
+        // Motion: no iOS switch of its own, so the simulator never has it off for Plain.
+        #expect(await harness.pool.decide([.motion], site: site, for: tab))
+        #expect(harness.host.permissionAsks.count == 1)
+        #expect(store.clears == 1, "the clear's delete ran between the answer and its write")
+        #expect(try await database.sitePermissions(forSite: site).isEmpty, "the answer went with the clear")
+
+        // The pool hears of the clear; an answer given after it is remembered as usual.
+        harness.pool.siteSettingsWereCleared()
+        store.stopClearing()
+        #expect(await harness.pool.decide([.motion], site: site, for: tab))
+        #expect(harness.host.permissionAsks.count == 2)
+        #expect(try await database.sitePermissions(forSite: site) == ["motion": true])
+    }
+
     @Test func afterTheClearAPrivateTabIsAskedAgain() async throws {
         let harness = try await Harness()
         defer { harness.cleanUp() }
@@ -172,6 +201,39 @@ struct PrivacySeamTests {
 
         harness.pool.siteSettingsWereCleared()
         #expect(harness.pool.pageAppearanceChoices(isPrivate: true).sites.isEmpty)
+    }
+}
+
+/// A permission store in a real database whose every write first lets Clear History and Data's
+/// delete run (`clearSiteSettings`), as when the delete lands between the user's answer and its
+/// write. Writes the way the app's store does: the mark read at the answer, checked in the write.
+private final class ClearFirstPermissionStore: SitePermissionStore {
+    let database: AppDatabase
+    private let state = Mutex((clears: 0, clearing: true))
+    var clears: Int { state.withLock { $0.clears } }
+
+    init(database: AppDatabase) {
+        self.database = database
+    }
+
+    func stopClearing() { state.withLock { $0.clearing = false } }
+
+    func isAllowed(_ permission: SitePermission, forSite site: String) async -> Bool? {
+        try? await database.sitePermission(permission.rawValue, forSite: site)
+    }
+
+    func setAllowed(_ allowed: Bool, _ permission: SitePermission, forSite site: String) async {
+        await setAllowed(allowed, [permission], forSite: site, ifNotClearedSince: nil)
+    }
+
+    func clearMark() -> Int? { database.sitePermissionClears }
+
+    func setAllowed(_ allowed: Bool, _ permissions: [SitePermission], forSite site: String, ifNotClearedSince mark: Int?) async {
+        if state.withLock({ $0.clearing }) {
+            try? await database.clearSiteSettings()
+            state.withLock { $0.clears += 1 }
+        }
+        try? await database.setSitePermissions(allowed, permissions.map(\.rawValue), forSite: site, ifNotClearedSince: mark)
     }
 }
 

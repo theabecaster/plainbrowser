@@ -473,8 +473,20 @@ public final class WebViewPool {
         webView.allowsBackForwardNavigationGestures = true
         // The system find bar for "Find on Page" (`Tab.beginFind()`).
         webView.isFindInteractionEnabled = true
+        if TestIsolation.disablesMenuDrag { Self.disableDrag(of: webView) }
         contentRules?.apply(to: controller, forMainFrameURL: nil, isPrivate: isPrivate)
         return webView
+    }
+
+    /// `TestIsolation.disablesMenuDrag` (isolated UI tests only): WebKit's own drag policy, set
+    /// to never drag, so a link's long press opens its menu without a drag lift under it.
+    /// `_dragInteractionPolicy` is WebKit SPI (`_WKDragInteractionPolicyAlwaysDisable` = 2); it
+    /// never runs outside a test.
+    private static func disableDrag(of webView: WKWebView) {
+        let setter = NSSelectorFromString("_setDragInteractionPolicy:")
+        guard let method = class_getInstanceMethod(WKWebView.self, setter) else { return }
+        typealias SetPolicy = @convention(c) (AnyObject, Selector, UInt) -> Void
+        unsafeBitCast(method_getImplementation(method), to: SetPolicy.self)(webView, setter, 2)
     }
 
     /// A web view for a link preview: no engine scripts but dark pages (a light-only page

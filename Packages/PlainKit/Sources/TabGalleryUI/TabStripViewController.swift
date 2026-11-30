@@ -125,7 +125,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         collectionView.delegate = self
         collectionView.dragDelegate = self
         collectionView.dropDelegate = self
-        collectionView.dragInteractionEnabled = true
+        collectionView.dragInteractionEnabled = !TestIsolation.disablesMenuDrag
         collectionView.register(TabStripCell.self, forCellWithReuseIdentifier: TabStripCell.reuseID)
         collectionView.register(SplitStripCell.self, forCellWithReuseIdentifier: SplitStripCell.reuseID)
         collectionView.translatesAutoresizingMaskIntoConstraints = false

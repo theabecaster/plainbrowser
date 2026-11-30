@@ -385,7 +385,10 @@ final class PrivateModeTests: XCTestCase {
     /// A link's Open in Private Tab (a quiet way in, no chrome): the page opens in a private tab,
     /// on screen, the bar private. A private page's link menu has no such item.
     func testOpenLinkInPrivateTab() throws {
-        let app = try launch()
+        // The link's menu without WebKit's drag lift under it, which XCUITest would wait 60 s on
+        // at each step (`TestIsolation.disablesMenuDrag`); this test drags nothing.
+        let noDrag = ["-PlainInMemoryStore", "-PlainUITestNoMenuDrag"]
+        let app = try launch(noDrag)
         go(app, to: "/a")
         waitForPage(app, "Page A")
         let link = app.webViews.links["Go to B"].firstMatch
@@ -401,7 +404,7 @@ final class PrivateModeTests: XCTestCase {
         app.terminate()
 
         // In a private tab, Open in New Tab is private already.
-        let again = try launch()
+        let again = try launch(noDrag)
         close(again, .grabber)
         again.buttons["start.privateTab"].tap()
         go(again, to: "/a")

@@ -151,6 +151,9 @@ dark pages, is under "Device pass").
   the strip's transform additively; a scroll or the bar's spring in its first 0.25 s carries the
   rest of that offset with it for those frames. Hand the release's presentation progress to the
   drag if it shows on the device.
+- **A bar swipe toward a tab darkened in place** (code review): its live preview slides in with
+  WebKit's stale white status area; the shell's ground (`updateStatusGround`) arrives at the
+  handoff. Give the preview its own ground view if it shows on the device.
 - **The address handoff thins for a frame or two** (gaps-chrome lane, 30 fps strips on the Duo's
   inner screen): the pill now fades only over 0.35–0.4 above a host already whole, which took the
   thin span from four frames to two in a snap; the pill's fading glass still covers the host

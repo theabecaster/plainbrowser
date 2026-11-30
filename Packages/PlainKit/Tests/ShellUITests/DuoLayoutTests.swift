@@ -490,6 +490,9 @@ struct TopChromeGeometryTests {
         // The pill fades off a host already whole under it, gone by 40% as before.
         #expect(TopChromeGeometry.pillAlpha(progress: 0) == 1 && TopChromeGeometry.pillAlpha(progress: 0.4) == 0)
         #expect(TopChromeGeometry.hostAlpha(progress: 0) == 0 && TopChromeGeometry.hostAlpha(progress: 0.2) == 1)
+        // A short fade at the end: the fading glass hides the host under it.
+        #expect(TopChromeGeometry.pillAlpha(progress: 0.35) == 1)
+        #expect(abs(TopChromeGeometry.pillAlpha(progress: 0.375) - 0.5) < 0.01)
         // One pill shrinking: the host's capsule starts at the pill's size and ends at its own,
         // the text at the pill's text size, and the two crossfade at the same place.
         let pill = CGSize(width: 560, height: 44)

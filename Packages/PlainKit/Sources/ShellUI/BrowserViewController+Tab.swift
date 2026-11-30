@@ -654,18 +654,18 @@ extension BrowserViewController {
             return
         }
         let container = webContainer
-        if cover.superview !== container {
-            cover.isUserInteractionEnabled = false
-            cover.autoresizingMask = [.flexibleWidth, .flexibleBottomMargin]
-            container.addSubview(cover)
-        }
-        // Over the page's web view (attached after it, for another tab), under the page state's
-        // sentence and the launch cover.
+        cover.isUserInteractionEnabled = false
+        cover.autoresizingMask = [.flexibleWidth, .flexibleBottomMargin]
+        // Right over the page's web view (attached after it, for another tab), so the reader, the
+        // page state's sentence, the start screen, the launch cover and a crossfade's picture
+        // stay above it.
         let page = currentTab.flatMap { session.pool.scrollView(for: $0)?.superview }
-        if let page, page.superview === container,
-           let pageIndex = container.subviews.firstIndex(of: page), let coverIndex = container.subviews.firstIndex(of: cover),
-           coverIndex < pageIndex {
-            container.insertSubview(cover, aboveSubview: page)
+        if let page, page.superview === container {
+            let pageIndex = container.subviews.firstIndex(of: page)
+            let coverIndex = cover.superview === container ? container.subviews.firstIndex(of: cover) : nil
+            if let pageIndex, coverIndex != pageIndex + 1 { container.insertSubview(cover, aboveSubview: page) }
+        } else if cover.superview !== container {
+            container.addSubview(cover)
         }
         let frame = CGRect(x: 0, y: 0, width: container.bounds.width, height: height)
         if cover.frame != frame { cover.frame = frame }

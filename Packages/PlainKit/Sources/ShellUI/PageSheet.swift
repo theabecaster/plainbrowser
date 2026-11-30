@@ -55,8 +55,17 @@ final class PageSheetController: UIViewController {
     /// The popover's growth is at rest (the shell's `pageSheet.show` interval ends).
     var onRest: () -> Void = {}
     private var hasGrown = false
+    private var hasAppeared = false
     private let scroll = UIScrollView()
     private let stack = UIStackView()
+    private var stackTop: NSLayoutConstraint?
+    private var stackBottom: NSLayoutConstraint?
+    /// The rows close up (`FixedChoices.pageSheetTightSpacing`): the popover had less height
+    /// than the regular spacing needs. Set once per sheet, before its first frame.
+    private var isTight = false
+    /// The popover size `fitPopover` last measured against: a layout at the same size measures
+    /// nothing again.
+    private var checkedSize: CGSize?
     private var copyToken = 0
     private weak var copyButton: UIButton?
 
@@ -71,6 +80,8 @@ final class PageSheetController: UIViewController {
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
         Signposts.signposter.emitEvent(Signposts.pageSheetFirstFrame)
+        hasAppeared = true
+        fitPopover()
         guard growsFromSource, !hasGrown else { return }
         hasGrown = true
         grow()
@@ -138,13 +149,16 @@ final class PageSheetController: UIViewController {
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(stack)
         let guide = scroll.contentLayoutGuide
+        let top = stack.topAnchor.constraint(equalTo: guide.topAnchor, constant: Spacing.xl)
+        let bottom = stack.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -Spacing.l)
+        stackTop = top
+        stackBottom = bottom
         NSLayoutConstraint.activate([
+            top, bottom,
             scroll.topAnchor.constraint(equalTo: view.topAnchor),
             scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: guide.topAnchor, constant: Spacing.xl),
-            stack.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -Spacing.l),
             stack.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: Spacing.l),
             stack.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -Spacing.l),
         ])
@@ -169,7 +183,48 @@ final class PageSheetController: UIViewController {
             CGSize(width: width - 2 * Spacing.l, height: UIView.layoutFittingCompressedSize.height),
             withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
         )
-        return ceil(size.height + Spacing.xl + Spacing.l)
+        return ceil(size.height + insets.top + insets.bottom)
+    }
+
+    /// The space above the first row and under the last.
+    private var insets: (top: CGFloat, bottom: CGFloat) {
+        isTight ? (FixedChoices.pageSheetTightSpacing.top, FixedChoices.pageSheetTightSpacing.bottom) : (Spacing.xl, Spacing.l)
+    }
+
+    /// Presented as the popover under More (a wide screen). Read from the presentation, not the
+    /// size class: a popover's content is compact even in a regular window.
+    private var isPresentedAsPopover: Bool {
+        modalPresentationStyle == .popover
+            && popoverPresentationController?.popoverBackgroundViewClass is PaperPopoverBackground.Type
+    }
+
+    /// A popover shorter than its rows (UIKit keeps it inside the window, under its button)
+    /// closes them up so every item shows without scrolling: the tight insets, and the widest gap
+    /// between rows that fits, at least `FixedChoices.pageSheetTightSpacing.minimumRows`. Runs
+    /// before the first frame and the popover's growth, so the sheet never shows at the regular
+    /// spacing first; the regular spacing stays wherever it fits.
+    private func fitPopover() {
+        guard isPresentedAsPopover, !isTight, view.bounds.height > 0, view.bounds.size != checkedSize else { return }
+        checkedSize = view.bounds.size
+        let width = view.bounds.width
+        let available = view.bounds.height
+        let needed = fittingHeight(width: width)
+        guard needed > available + 0.5 else { return }
+        let gaps = CGFloat(max(1, stack.arrangedSubviews.count - 1))
+        let rows = needed - Spacing.xl - Spacing.l - gaps * stack.spacing
+        isTight = true
+        let room = available - rows - insets.top - insets.bottom
+        stack.spacing = min(Spacing.m, max(FixedChoices.pageSheetTightSpacing.minimumRows, floor(room / gaps)))
+        stackTop?.constant = insets.top
+        stackBottom?.constant = -insets.bottom
+        preferredContentSize = CGSize(width: 360, height: fittingHeight(width: width))
+        view.layoutIfNeeded()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // A backstop for a popover that took its size after it appeared.
+        if hasAppeared { fitPopover() }
     }
 
     /// Rebuilds the content from the shell's current state, without animation: it changes only

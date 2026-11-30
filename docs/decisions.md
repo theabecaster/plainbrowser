@@ -4946,7 +4946,8 @@ Owner: "fix all known gaps and issues now". The chrome items of docs/polish-back
   (`testStatusAreaFollowsAPageDarkenedInPlace`). Nudging the obscured inset made WebKit recompute
   it for a sticky header but not for developer.apple.com; nudging the scroll position or the
   under-page color did nothing. So the pool marks a page converted in place
-  (`Tab.statusGround`: it reported it could be converted and was not, then was) and the shell
+  (`Tab.statusGround`: converted after it had loaded unconverted; a conversion as it loads
+  reports while the load is on) and the shell
   draws the status area in the converted ground over it (`updateStatusGround`, a plain view over
   the page in its pane, under the reader and the page state), until the next document. WebKit's
   fill stays for everything else. Left: a page converted at load and turned back to Off in place

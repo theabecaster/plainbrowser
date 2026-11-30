@@ -1817,11 +1817,10 @@ extension WebViewPool {
         ) {
             let overscroll = state == .converted ? ground ?? DarkPages.overscrollColor(toward: theme) : nil
             if let tab {
-                // Converted while it showed: the page reported it could be converted and was not
-                // (Off for the site or by default), or was already converted in place and keeps
-                // following its ground. A new document starts from `.inactive` (the shell resets
-                // it), so a page converted as it loads is not in place.
-                let wasShownUnconverted = tab.darkPages == .offForSite || tab.darkPages == .available
+                // Converted while it showed: the page had loaded unconverted (a conversion as it
+                // loads reports while the load is still on), or was already converted in place and
+                // keeps following its ground.
+                let wasShownUnconverted = tab.darkPages != .converted && !tab.isLoading
                 let inPlace = wasShownUnconverted || (tab.darkPages == .converted && tab.statusGround != nil)
                 tab.set(\.statusGround, state == .converted && inPlace ? overscroll : nil)
             }

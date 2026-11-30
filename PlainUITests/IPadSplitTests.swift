@@ -215,10 +215,10 @@ final class IPadSplitTests: XCTestCase {
         (dim, lit) = (brightness(app, page: "Page B"), brightness(app, page: "Page A"))
         XCTAssertGreaterThan(lit, 0.9, "the focused page is drawn at full strength (\(lit))")
         XCTAssertEqual(dim / lit, 0.9, accuracy: 0.05, "the dim moved to the other pane (\(dim) beside \(lit))")
-        // A lone page: no veil over it.
+        // Close Pane closes the focused pane, A's: B, dim until now, is alone and has no veil.
         pageMenu(app, pick: "menu.closePane")
-        XCTAssertTrue(b.waitForNonExistence(timeout: 5), "the closed pane's page left the screen")
-        let lone = brightness(app, page: "Page A")
+        XCTAssertTrue(a.waitForNonExistence(timeout: 5), "the closed pane's page left the screen")
+        let lone = brightness(app, page: "Page B")
         XCTAssertEqual(lone, lit, accuracy: 0.02, "the lone page is drawn as the focused one was (\(lone), \(lit))")
     }
 

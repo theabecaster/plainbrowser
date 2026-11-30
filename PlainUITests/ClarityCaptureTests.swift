@@ -479,7 +479,7 @@ final class ClarityCaptureTests: XCTestCase {
             shot("settings-1\(index)-\(row.lowercased().replacingOccurrences(of: " ", with: "-"))")
             let back = app.otherElements["settingsSheet"].buttons["BackButton"]
             // A pushed screen goes back; a picker's menu closes with a tap on the sheet's paper.
-            if back.exists { back.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap() }
+            if back.exists { back.tap() } else { app.tapInWindow(CGVector(dx: 0.5, dy: 0.95)) }
             pause(0.9)
         }
         if tapLabel(app, "Clear History and Data") {
@@ -965,20 +965,20 @@ final class ClarityCaptureTests: XCTestCase {
 
     private func dismissSheet(_ app: XCUIApplication) {
         guard app.buttons["menu.settings"].exists else { return }
-        app.coordinate(withNormalizedOffset: CGVector(dx: inner ? 0.2 : 0.5, dy: inner ? 0.8 : 0.07)).tap()
+        app.tapInWindow(CGVector(dx: inner ? 0.2 : 0.5, dy: inner ? 0.8 : 0.07))
         _ = app.buttons["menu.settings"].waitForNonExistence(timeout: 3)
         pause(0.6)
     }
 
     private func dismissMenu(_ app: XCUIApplication) {
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.07)).tap()
+        app.tapOutsideOverlay()
         pause(0.8)
     }
 
     private func closeField(_ app: XCUIApplication) {
         let field = app.textFields["searchField"]
         guard field.exists, field.hasKeyboardFocus else { return }
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+        app.closeSearchSheet()
         pause(1.2)
         if field.exists, field.hasKeyboardFocus {
             app.swipeDown(velocity: .fast)

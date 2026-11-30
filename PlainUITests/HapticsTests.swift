@@ -71,7 +71,7 @@ final class HapticsTests: XCTestCase {
     func testBarSwipeArmsOnceAndAFlickTicksOnce() throws {
         let app = try launch()
         twoTabs(app)
-        let width = app.frame.width
+        let width = app.windowFrame.width
         app.expectHaptics(["threshold"]) {
             drag(from: pillPoint(app, x: 0.1), by: CGVector(dx: width * 0.7, dy: 0), speed: 400, hold: 0.3)
         }
@@ -88,7 +88,7 @@ final class HapticsTests: XCTestCase {
     func testNewTabCardArmsOnceAndOpensSilently() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
-        let width = app.frame.width
+        let width = app.windowFrame.width
         app.expectHaptics(["threshold"]) {
             drag(from: pillPoint(app, x: 0.9), by: CGVector(dx: -width * 0.75, dy: 0), speed: 400, hold: 0.4)
         }
@@ -100,7 +100,7 @@ final class HapticsTests: XCTestCase {
     func testSwipeUpArmsOnceAndOpensTheGallerySilently() throws {
         let app = try launch()
         twoTabs(app)
-        let height = app.frame.height
+        let height = app.windowFrame.height
         app.expectHaptics(["threshold"]) {
             drag(from: pillPoint(app), by: CGVector(dx: 0, dy: -height * 0.3), speed: 400, hold: 0.4)
         }

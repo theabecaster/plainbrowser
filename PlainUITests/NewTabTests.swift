@@ -148,8 +148,8 @@ final class NewTabTests: XCTestCase {
         let pill = app.buttons["addressPill"]
         // A long, slow drag on the pill toward the leading edge: past the card's line, then let go.
         let start = pill.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
-        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5))
-            .withOffset(CGVector(dx: 0, dy: pill.frame.midY - app.frame.midY))
+        let end = app.windowPoint(CGVector(dx: 0.02, dy: 0.5))
+            .withOffset(CGVector(dx: 0, dy: pill.frame.midY - app.windowFrame.midY))
         start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
         expectNewTabField(app)
         go(app, to: "/b", heading: "Page B")

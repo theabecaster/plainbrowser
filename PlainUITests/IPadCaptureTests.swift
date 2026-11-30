@@ -178,7 +178,7 @@ final class IPadCaptureTests: XCTestCase {
     }
 
     private func dismiss(_ app: XCUIApplication) {
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.95)).tap()
+        app.tapInWindow(CGVector(dx: 0.05, dy: 0.95))
         pause(1)
     }
 

@@ -60,7 +60,7 @@ final class PillReloadTests: XCTestCase {
         } else if cancel.exists, cancel.isHittable {
             cancel.tap()
         } else {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+            app.tapInWindow(CGVector(dx: 0.5, dy: 0.12))
         }
         XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 2))
         Thread.sleep(forTimeInterval: 0.6)
@@ -143,7 +143,7 @@ final class PillReloadTests: XCTestCase {
                 show.tap()
                 opened = true
             } else {
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+                app.tapInWindow(CGVector(dx: 0.5, dy: 0.08))
                 Thread.sleep(forTimeInterval: 1)
             }
         }
@@ -294,7 +294,7 @@ final class PillReloadCaptureTests: XCTestCase {
             reload.press(forDuration: 1.0)
             pause(0.8)
             shot("3-hold-menu")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+            app.tapInWindow(CGVector(dx: 0.5, dy: 0.3))
             pause(0.8)
         }
 
@@ -343,7 +343,7 @@ final class PillReloadCaptureTests: XCTestCase {
                 show.tap()
                 break
             }
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.06)).tap()
+            app.tapInWindow(CGVector(dx: 0.5, dy: 0.06))
             pause(1)
         }
         _ = app.webViews["readerView"].waitForExistence(timeout: 5)
@@ -431,7 +431,7 @@ final class PillReloadCaptureTests: XCTestCase {
     private func dismissSheet(_ app: XCUIApplication) {
         for _ in 0..<3 where app.buttons["menu.settings"].exists {
             // The dimmed page above the sheet, clear of the status bar (whose tap scrolls the page).
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+            app.tapInWindow(CGVector(dx: 0.5, dy: 0.25))
             _ = app.buttons["menu.settings"].waitForNonExistence(timeout: 2)
         }
         pause(0.6)

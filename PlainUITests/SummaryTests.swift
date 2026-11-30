@@ -114,7 +114,7 @@ final class SummaryTests: XCTestCase {
         go(app, to: "/a", heading: "Page A")
         openPageMenu(app)
         XCTAssertFalse(app.buttons["menu.summarize"].exists, "a page with no article has nothing to summarize")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        app.tapOutsideOverlay()
         Thread.sleep(forTimeInterval: 0.5)
 
         go(app, to: "/article", heading: "The Quiet Page")

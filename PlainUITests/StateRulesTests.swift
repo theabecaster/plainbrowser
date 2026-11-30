@@ -61,7 +61,7 @@ final class StateRulesTests: XCTestCase {
         } else if cancel.exists, cancel.isHittable {
             cancel.tap()
         } else {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+            app.tapOutsideOverlay()
         }
         XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 2))
         Thread.sleep(forTimeInterval: 0.6)

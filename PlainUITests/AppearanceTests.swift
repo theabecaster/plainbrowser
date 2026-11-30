@@ -35,7 +35,7 @@ final class AppearanceTests: XCTestCase {
         let field = app.textFields["searchField"]
         if field.exists && field.hasKeyboardFocus {
             // The search field covers the bar: close it with a tap above it.
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.12)).tap()
+            app.tapInWindow(CGVector(dx: 0.3, dy: 0.12))
         }
         XCTAssertTrue(app.buttons["more"].waitForExistence(timeout: 3))
         app.buttons["more"].tap()
@@ -109,7 +109,7 @@ final class AppearanceTests: XCTestCase {
     private func closeMenu(_ app: XCUIApplication) {
         // A tap above closes the Site Settings menu first, then the sheet under it.
         for _ in 0..<3 {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+            app.tapInWindow(CGVector(dx: 0.5, dy: 0.15))
             if app.buttons["menu.settings"].waitForNonExistence(timeout: 1.5) { return }
         }
     }
@@ -226,7 +226,7 @@ final class AppearanceTests: XCTestCase {
         openPageMenu(app)
         Thread.sleep(forTimeInterval: 0.8)
         shot("a6-page-menu-dark-pages")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+        app.tapInWindow(CGVector(dx: 0.5, dy: 0.1))
         pickPageAppearance(app, "off")
         Thread.sleep(forTimeInterval: 1)
         shot("a7-light-site-dark-pages-off")
@@ -237,7 +237,7 @@ final class AppearanceTests: XCTestCase {
         app.buttons["addressPill"].tap()
         Thread.sleep(forTimeInterval: 1)
         shot("a9-search-dark")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.12)).tap()
+        app.tapInWindow(CGVector(dx: 0.3, dy: 0.12))
         Thread.sleep(forTimeInterval: 0.5)
         chooseAppearance(app, "System")
     }

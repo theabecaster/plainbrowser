@@ -99,7 +99,7 @@ final class IconCaptureTests: XCTestCase {
     private func openAppIcon(_ app: XCUIApplication) {
         let field = app.textFields["searchField"]
         if field.exists && field.hasKeyboardFocus {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.12)).tap()
+            app.closeSearchSheet()
         }
         XCTAssertTrue(app.buttons["more"].waitForExistence(timeout: 3))
         app.buttons["more"].tap()

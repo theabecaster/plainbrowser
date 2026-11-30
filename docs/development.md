@@ -277,7 +277,7 @@ The launch splash: an isolated run plays it only with `-PlainSplash` (any build;
 tests pass it). Debug builds also take `-PlainSplashIcon Dawn|Night|Coral|Paper` (that icon's
 world, without changing the Home Screen icon), `-PlainSplashSlow <factor>` (the dive that many
 times slower, for frame strips), `-PlainSplashHold <seconds>` (the still splash that much longer)
-and `-PlainSplashPath iris` (Core Animation's iris instead of the GPU dive). How it ended is in
+and `-PlainSplashPath iris` (Core Animation's iris instead of the GPU dive). Debug builds also take `-PlainIntroSplashHold`: the intro's own splash waits for a tap instead of ending when the mark has assembled, so a UI test can tell the tap's work from the clock's. How it ended is in
 the `launch.splash` signpost's message and, in an isolated run, in the value of the
 `plainLaunchSplash` accessibility element in the app's window ("metal", "iris", "crossfade",
 "skipped", "left", "missed"), followed after a GPU dive by its frame timing. The same timing goes to the

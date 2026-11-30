@@ -17,6 +17,7 @@ extension BrowserViewController {
             verticalBarPage = nil
             return
         }
+        updateVerticalBarWash()
         let page = verticalBarGroundPage
         if page !== verticalBarPage {
             verticalBarPage = page
@@ -25,6 +26,17 @@ extension BrowserViewController {
             }
         }
         applyVerticalBarPageColor()
+    }
+
+    /// The start screen's wash under the column, where the start screen shows beside it (not
+    /// under the switcher). Called with the ground and on each layout of the column.
+    func updateVerticalBarWash() {
+        let start = tabsUI.start
+        guard !verticalBarGround.isHidden, !isShowingGallery, !start.isHidden, start.window != nil else {
+            return verticalBarGround.setStartWash(nil)
+        }
+        let frame = start.convert(start.bounds, to: verticalBarGround)
+        verticalBarGround.setStartWash(frame.minY...frame.maxY)
     }
 
     /// The web view whose edge the bar's column meets: the reader over the page, else the page;

@@ -8,10 +8,51 @@ import UIKit
 /// (docs/ui-reference.md: an empty state is one sentence and one main button). Spin the mark and
 /// it turns; nothing else moves on its own.
 public final class EmptyTabView: UIView {
-    /// The sentence under the mark.
-    public var message: String {
-        get { label.text ?? "" }
-        set { label.text = newValue }
+    /// The sentence under the mark (an offer's, while one shows, takes its place on screen).
+    public var message: String = EmptyTabView.defaultMessage {
+        didSet { applyOffer() }
+    }
+
+    /// An offer the start screen makes in place of its sentence and main button: one sentence,
+    /// one button and a close button beside the mark (the empty-tab default-browser card). The
+    /// shell decides when one shows.
+    public struct Offer {
+        public let message: String
+        public let buttonTitle: String
+        /// The offer's button's accessibility identifier.
+        public let buttonID: String
+        /// The close button's accessibility identifier.
+        public let closeID: String
+        public let action: () -> Void
+        /// The close button was tapped: the shell remembers it and removes the offer.
+        public let close: () -> Void
+
+        public init(
+            message: String, buttonTitle: String, buttonID: String, closeID: String,
+            action: @escaping () -> Void, close: @escaping () -> Void
+        ) {
+            self.message = message
+            self.buttonTitle = buttonTitle
+            self.buttonID = buttonID
+            self.closeID = closeID
+            self.action = action
+            self.close = close
+        }
+    }
+
+    /// The offer on show, if any (`setOffer`).
+    public private(set) var offer: Offer?
+
+    /// Shows `offer` in place of the sentence and the main button, or takes it away. `animated`:
+    /// a crossfade, on screen only (off screen a fade never ends; see `applyButton`).
+    public func setOffer(_ offer: Offer?, animated: Bool) {
+        guard offer != nil || self.offer != nil else { return }
+        let changes = {
+            self.offer = offer
+            self.applyOffer()
+            self.layoutIfNeeded()
+        }
+        if animated, isOnScreen { Motion.crossfade(self, changes: changes) } else { changes() }
     }
 
     /// An empty private tab: the screen is drawn dark on Night, and "Private" with the
@@ -99,6 +140,8 @@ public final class EmptyTabView: UIView {
     private let privateTitle = UILabel()
     private let label = UILabel()
     private let button = UIButton(type: .system)
+    /// An offer's close button, at the top trailing corner of the column it fills.
+    private let closeButton = UIButton(type: .system)
     /// The shortcuts, side by side; like the main button, only while the keyboard is down.
     private let shortcutRow = UIStackView()
     private let stack = UIStackView()
@@ -108,11 +151,17 @@ public final class EmptyTabView: UIView {
     private var restingEdges: [NSLayoutConstraint] = []
     private var keyboardUp = false
     private let glow = CAGradientLayer()
-    private var accessory: UIView?
 
     /// The mark's width: large, the one thing on the screen (Arc's start screen shows its logo the
     /// same way).
     public static let markSize: CGFloat = 132
+
+    /// The sentence of a regular start screen that names no profile.
+    public static let defaultMessage = String(localized: "Start with a search or an address.")
+
+    /// The offer's close button sits this far trailing of the column's center: half the
+    /// sentence's 320 pt measure less half a tap target, so its edge lines up with the sentence's.
+    static let offerCloseOffset: CGFloat = 160 - Metrics.tapTarget / 2
 
     override public convenience init(frame: CGRect) {
         self.init(frame: frame, resting: false)
@@ -131,7 +180,7 @@ public final class EmptyTabView: UIView {
         // Opaque: an empty tab's blank web view is under it. Paper warming toward Lagoon at the
         // bottom, a quiet dawn behind the mark.
         Paper.apply(to: self)
-        glow.locations = [0.35, 1]
+        glow.locations = Self.glowLocations
         layer.addSublayer(glow)
         applyGlow()
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: EmptyTabView, _) in view.applyGlow() }
@@ -142,7 +191,7 @@ public final class EmptyTabView: UIView {
         mark.accessibilityLabel = "Plain"
         mark.accessibilityIdentifier = "startMark"
 
-        label.text = String(localized: "Start with a search or an address.")
+        label.text = message
         label.font = UIFont.preferredFont(forTextStyle: .body)
         label.adjustsFontForContentSizeCategory = true
         // Plain's own secondary ink: the system's secondary label is 3.35:1 on day paper, below
@@ -157,7 +206,19 @@ public final class EmptyTabView: UIView {
         configuration.contentInsets = .init(top: Spacing.m, leading: Spacing.xl, bottom: Spacing.m, trailing: Spacing.xl)
         button.configuration = configuration
         button.accessibilityIdentifier = "emptyTabAction"
-        button.addAction(UIAction { [weak self] _ in self?.onAction?() }, for: .primaryActionTriggered)
+        button.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            if let offer { offer.action() } else { onAction?() }
+        }, for: .primaryActionTriggered)
+
+        var close = UIButton.Configuration.plain()
+        close.image = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .bold))
+        close.baseForegroundColor = Palette.inkSecondary
+        closeButton.configuration = close
+        closeButton.accessibilityLabel = String(localized: "Close")
+        closeButton.isHidden = true
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        closeButton.addAction(UIAction { [weak self] _ in self?.offer?.close() }, for: .primaryActionTriggered)
 
         stack.axis = .vertical
         stack.alignment = .center
@@ -191,10 +252,15 @@ public final class EmptyTabView: UIView {
         stack.setCustomSpacing(Spacing.xl, after: mark)
         stack.setCustomSpacing(Spacing.s, after: privateTitle)
         addSubview(stack)
+        // In the stack, not arranged: it recedes and fades with the mark.
+        stack.addSubview(closeButton)
         addLayoutGuide(region)
 
         let centered = stack.centerYAnchor.constraint(equalTo: region.centerYAnchor)
         centered.priority = .defaultHigh
+        // Gives way to the region's edge on a narrow screen.
+        let closeCenter = closeButton.centerXAnchor.constraint(equalTo: stack.centerXAnchor, constant: Self.offerCloseOffset)
+        closeCenter.priority = .defaultHigh
         let edges: [NSLayoutConstraint]
         if resting {
             // The keyboard's guide rests on the safe area's bottom while the keyboard is down.
@@ -222,6 +288,13 @@ public final class EmptyTabView: UIView {
             label.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             mark.widthAnchor.constraint(equalToConstant: Self.markSize),
             mark.heightAnchor.constraint(equalToConstant: (Self.markSize / MarkView.aspect).rounded()),
+            // The offer's column: as wide as the sentence may be, the close button at its corner,
+            // level with the mark's top.
+            closeButton.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
+            closeButton.heightAnchor.constraint(equalToConstant: Metrics.tapTarget),
+            closeButton.topAnchor.constraint(equalTo: mark.topAnchor, constant: -Spacing.s),
+            closeButton.trailingAnchor.constraint(lessThanOrEqualTo: region.trailingAnchor, constant: -Spacing.s),
+            closeCenter,
         ])
         // The button only while the keyboard is down: with it up, the field is the action. A
         // resting copy always shows it.
@@ -248,7 +321,8 @@ public final class EmptyTabView: UIView {
             configuration.imagePadding = Spacing.xs
             configuration.title = shortcut.title
             configuration.titleAlignment = .center
-            configuration.baseForegroundColor = Palette.textSecondary
+            // Ink secondary: the system's secondary label read lighter than the symbols over it.
+            configuration.baseForegroundColor = Palette.inkSecondary
             configuration.imageColorTransformer = UIConfigurationColorTransformer { _ in Palette.accent }
             configuration.contentInsets = .init(top: Spacing.s, leading: Spacing.s, bottom: Spacing.s, trailing: Spacing.s)
             configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
@@ -288,7 +362,8 @@ public final class EmptyTabView: UIView {
         let changes = {
             self.stack.alpha = receded ? 0 : 1
             self.stack.transform = receded && !Motion.prefersCrossfade
-                ? CGAffineTransform(translationX: 0, y: -Spacing.l).scaledBy(x: 0.94, y: 0.94)
+                ? CGAffineTransform(translationX: 0, y: -Motion.startRecedeDrift)
+                    .scaledBy(x: Motion.startRecedeScale, y: Motion.startRecedeScale)
                 : .identity
         }
         guard animated, window != nil else {
@@ -300,17 +375,6 @@ public final class EmptyTabView: UIView {
 
     /// The mark and its company stepped back for typed suggestions.
     public private(set) var isReceded = false
-
-    /// A card that sits under the sentence, above the search field (a "Set as Default Browser"
-    /// offer, say). One at most; nil removes it.
-    public func setAccessory(_ view: UIView?) {
-        accessory?.removeFromSuperview()
-        accessory = view
-        guard let view else { return }
-        // Above the main button (the shortcuts stay last, under it).
-        stack.insertArrangedSubview(view, at: stack.arrangedSubviews.firstIndex(of: button) ?? stack.arrangedSubviews.count)
-        stack.setCustomSpacing(Spacing.xl, after: label)
-    }
 
     override public func layoutSubviews() {
         super.layoutSubviews()
@@ -327,10 +391,18 @@ public final class EmptyTabView: UIView {
     }
 
     private func applyGlow() {
-        // Private: the screen is drawn dark on Night, and the glow is a low Horizon, the dawn
-        // before it breaks.
-        let color = isPrivate ? Palette.privateGlow : Palette.startGlow.resolvedColor(with: traitCollection)
-        glow.colors = [UIColor.clear.cgColor, color.cgColor]
+        glow.colors = Self.glowColors(private: isPrivate, traits: traitCollection)
+    }
+
+    /// The wash toward the bottom: clear down to `glowLocations[0]` of the height, then rising to
+    /// the glow color at the bottom edge. The shell carries it under the system's vertical bar.
+    public static let glowLocations: [NSNumber] = [0.35, 1]
+
+    /// The wash's colors. Private: the screen is drawn dark on Night, and the glow is a low
+    /// Horizon, the dawn before it breaks.
+    public static func glowColors(private isPrivate: Bool, traits: UITraitCollection) -> [CGColor] {
+        let color = isPrivate ? Palette.privateGlow : Palette.startGlow.resolvedColor(with: traits)
+        return [UIColor.clear.cgColor, color.cgColor]
     }
 
     @objc private func keyboardWillShow() {
@@ -343,10 +415,18 @@ public final class EmptyTabView: UIView {
         applyButton()
     }
 
+    private func applyOffer() {
+        label.text = offer?.message ?? message
+        button.accessibilityIdentifier = offer?.buttonID ?? "emptyTabAction"
+        closeButton.accessibilityIdentifier = offer?.closeID
+        closeButton.isHidden = offer == nil
+        applyButton()
+    }
+
     private func applyButton() {
-        button.configuration?.title = buttonTitle
+        button.configuration?.title = offer?.buttonTitle ?? buttonTitle
         let aside = keyboardUp || isSearchFieldActive
-        let hidden = buttonTitle == nil || aside
+        let hidden = (offer?.buttonTitle ?? buttonTitle) == nil || aside
         // The shortcuts follow the field too: while it is open, the search sheet takes the touches.
         shortcutRow.isUserInteractionEnabled = !aside
         shortcutRow.accessibilityElementsHidden = aside

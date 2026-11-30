@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
 import DesignSystem
+import TabGalleryUI
 import UIKit
 
 /// The ground of the system's vertical bar (the Duo's outer screen): the full-height column beside
@@ -27,6 +28,11 @@ final class VerticalBarGround: UIView {
     private let veil = UIView()
     /// More of the page's color beside the page, fading into the column.
     private let seam = CAGradientLayer()
+    /// The start screen's wash carried under the column, so it does not stop in a hard line at
+    /// the page's edge: over the veil, at the start screen's height (`setStartWash`).
+    private let wash = CAGradientLayer()
+    /// The start screen's top and bottom in the column; nil where none shows.
+    private var washSpan: ClosedRange<CGFloat>?
     private var isPrivate = false
     private var pageColor: UIColor?
     /// The page is on the column's leading (left) side.
@@ -46,6 +52,10 @@ final class VerticalBarGround: UIView {
             "bounds": NSNull(), "position": NSNull(), "startPoint": NSNull(), "endPoint": NSNull(),
             "colors": NSNull(), "hidden": NSNull(),
         ]
+        wash.actions = seam.actions
+        wash.locations = EmptyTabView.glowLocations
+        wash.isHidden = true
+        layer.addSublayer(wash)
         layer.addSublayer(seam)
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) {
             (view: VerticalBarGround, _) in view.apply()
@@ -99,6 +109,16 @@ final class VerticalBarGround: UIView {
         apply()
     }
 
+    /// The start screen shows beside the column over `span` (its top and bottom in the column's
+    /// coordinates): its wash continues under the column. Nil: no start screen beside it.
+    func setStartWash(_ span: ClosedRange<CGFloat>?) {
+        guard span != washSpan else { return }
+        let shown = span != nil, wasShown = washSpan != nil
+        washSpan = span
+        setNeedsLayout()
+        if shown != wasShown { apply() }
+    }
+
     /// `color` over white, the web view's own backing: a page with a clear or translucent
     /// background shows as WebKit paints it.
     static func opaque(_ color: UIColor) -> UIColor {
@@ -117,6 +137,10 @@ final class VerticalBarGround: UIView {
         if seam.frame != frame { seam.frame = frame }
         seam.startPoint = CGPoint(x: pageOnLeft ? 0 : 1, y: 0.5)
         seam.endPoint = CGPoint(x: pageOnLeft ? 1 : 0, y: 0.5)
+        if let span = washSpan {
+            let frame = CGRect(x: 0, y: span.lowerBound, width: bounds.width, height: span.upperBound - span.lowerBound)
+            if wash.frame != frame { wash.frame = frame }
+        }
     }
 
     private func apply() {
@@ -129,6 +153,9 @@ final class VerticalBarGround: UIView {
         let page = solid ? nil : pageColor.map { Self.opaque($0.resolvedColor(with: traitCollection)) }
         backgroundColor = solid ? nil : page ?? (isPrivate ? Palette.privateBarGround : Palette.background)
         seam.isHidden = page == nil
+        // The start screen's own glow, as it draws it (Night's in a private tab).
+        wash.isHidden = washSpan == nil
+        if washSpan != nil { wash.colors = EmptyTabView.glowColors(private: isPrivate, traits: traitCollection) }
         guard let page else { return }
         // An eased ramp: most of the bleed is in the first few points beside the page.
         let bleed = CGFloat(FixedChoices.verticalBarSeam.bleed)

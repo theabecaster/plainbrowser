@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
 import DesignSystem
+import FeatureUI
 import PerfSignposts
 import TabGalleryUI
 import UIKit
@@ -31,6 +32,7 @@ extension BrowserViewController {
         // the window's profile has already changed while this screen still shows the old one.
         let profile = session.tabs.activeProfile
         guard start.message == startScreenMessage(private: start.isPrivate, profile: profile),
+              (start.offer != nil) == startShowsOffer(private: start.isPrivate, profile: profile),
               tabsUI.startShortcuts == startShortcuts(private: start.isPrivate, profile: profile) else { return nil }
         let top = startPictureTop
         let picture = startPictureRenderer(size: size, top: top).image { _ in
@@ -118,6 +120,10 @@ extension BrowserViewController {
         registerForTraitChanges(traits) { (controller: BrowserViewController, _) in
             controller.scheduleStartLookRefresh(page: true)
         }
+        // The default-browser card closed, in any window.
+        NotificationCenter.default.addObserver(forName: DefaultBrowserPrompts.cardDismissed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.defaultBrowserCardDismissed() }
+        }
         // Reduce Transparency flattens the paper: a setting, not a trait.
         NotificationCenter.default.addObserver(
             forName: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil, queue: .main
@@ -169,7 +175,7 @@ extension BrowserViewController {
 
     /// What a start picture shows: the mode (private is always Night), the appearance, text size,
     /// contrast and bold text, the size and safe area it is drawn in, the strip left out at the
-    /// top, its sentence (the profile's name) and its shortcuts.
+    /// top, its sentence (the profile's name), the default-browser card and its shortcuts.
     func startPictureKey(private isPrivate: Bool, profile: ProfileID) -> String {
         let start = tabsUI.start
         let traits = view.traitCollection
@@ -181,7 +187,8 @@ extension BrowserViewController {
             "\(traits.legibilityWeight.rawValue)", "\(UIAccessibility.isReduceTransparencyEnabled)",
             "\(Int(size.width))x\(Int(size.height))",
             "\(Int(insets.top)) \(Int(insets.left)) \(Int(insets.bottom)) \(Int(insets.right)) \(Int(startPictureTop))",
-            startScreenMessage(private: isPrivate, profile: profile), shortcuts,
+            startScreenMessage(private: isPrivate, profile: profile),
+            startShowsOffer(private: isPrivate, profile: profile) ? "offer" : "", shortcuts,
         ].joined(separator: "|")
     }
 
@@ -218,12 +225,14 @@ extension BrowserViewController {
         guard live.superview != nil, size.width > 0, size.height > 0 else { return nil }
         let message = startScreenMessage(private: isPrivate, profile: profile)
         let shortcuts = startShortcuts(private: isPrivate, profile: profile).map(startShortcutItem)
+        let offer = startShowsOffer(private: isPrivate, profile: profile) ? startOffer() : nil
         let copy = Self.restingStartCopy(private: isPrivate, traits: view.traitCollection, size: size) { copy in
             copy.restingInsets = live.safeAreaInsets
             copy.bottomReserve = live.bottomReserve
             copy.buttonTitle = live.buttonTitle
             copy.message = message
             copy.setShortcuts(shortcuts)
+            copy.setOffer(offer, animated: false)
         }
         let top = startPictureTop
         return startPictureRenderer(size: size, top: top).image { context in

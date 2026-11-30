@@ -96,6 +96,11 @@ public enum Motion {
     public static let barGlide = Animation.spring(duration: 0.3, bounce: 0)
     /// Cards reflowing after a close (M2).
     public static let reflow = Animation.snappy(duration: 0.3)
+    /// The start screen stepping back for typed suggestions (`EmptyTabView.setReceded`, with
+    /// `reflow`): the mark, sentence and shortcuts fade, shrink to this share of their size and
+    /// drift up this far, in points. Enough to read as making room under the rows, not a zoom.
+    public static let startRecedeScale: CGFloat = 0.94
+    public static let startRecedeDrift: CGFloat = Spacing.l
     /// Tab gallery cards closing a gap or making room, run frame by frame so a scroll or another
     /// close can join in mid-flight. Damping 0.9: the neighbors settle with the faintest give.
     /// 0.3 s (was 0.35, 2026-11-28, motion audit): the gap closes as the thrown card clears the

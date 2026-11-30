@@ -132,15 +132,6 @@ and the pill's halo over dark pages are under "Device pass").
 
 - [WAIT private] **Bar over a dense grid.** In the inner-landscape grid, titles and close buttons
   show through the gallery's bar; give it a paper ground like the shell's (`GalleryChrome`).
-- [WAIT private] **Hosting the empty-tab default-browser card** on the start screen
-  (`EmptyTabView`), replacing its mark and sentence, behind `showsEmptyTabCard()`.
-- [WAIT private] **Default-browser prompts back to back.** Once hosted, skip the card in the first
-  session after the intro.
-- [WAIT private] **Start screen recede values** (94 % scale, drift in `EmptyTabView.setReceded`) to
-  `Motion`.
-- [WAIT private] **Duo start screen wash** ends in a hard line at the vertical bar's lane. Extend it
-  under the lane or fade it before the edge.
-- [WAIT private] **Start screen captions** read lighter than their symbols; use ink secondary.
 - [WAIT private] **Tab strip reloads twice per action.** Skip the reload when items, focus and mode
   are unchanged.
 - [WAIT private] **Strip overflow cue.** With many tabs the edge fade is the only sign of more.

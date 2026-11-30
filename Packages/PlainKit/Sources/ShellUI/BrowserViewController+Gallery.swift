@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
 import DesignSystem
+import FeatureUI
 import PerfSignposts
 import TabGalleryUI
 import UIKit
@@ -42,6 +43,9 @@ final class TabsUIState {
     let start = EmptyTabView()
     /// The start screen's shortcuts as last applied, so they are rebuilt only when they change.
     var startShortcuts: [StartShortcut]?
+    /// Whether the default-browser card may show on a regular start screen
+    /// (`DefaultBrowserPrompts.showsEmptyTabCard()`), read once; false once it is closed.
+    var defaultBrowserCardAllowed: Bool?
     /// The private start screen is on screen: drawn dark, it wants the light status bar.
     var prefersLightStatusBar = false
     /// A toast that waits while the gallery or a sheet is up (it could not act from there); the
@@ -588,6 +592,44 @@ extension BrowserViewController: GalleryHost {
             webContainer.bringSubviewToFront(start)
             if let state = engineUI.madePageState { webContainer.bringSubviewToFront(state) }
         }
+    }
+
+    /// The default-browser card on a regular start screen, in place of its sentence and Search
+    /// button (state rules, start screen), behind `DefaultBrowserPrompts.showsEmptyTabCard()`.
+    func updateStartOffer(animated: Bool) {
+        let start = tabsUI.start
+        let shows = startShowsOffer(private: start.isPrivate, profile: session.tabs.activeProfile)
+        guard shows != (start.offer != nil) else { return }
+        start.setOffer(shows ? startOffer() : nil, animated: animated)
+    }
+
+    /// Whether a start screen in that mode and profile shows the default-browser card: a regular
+    /// one whose sentence names no profile (that sentence keeps a search out of the wrong one).
+    func startShowsOffer(private isPrivate: Bool, profile: ProfileID) -> Bool {
+        if tabsUI.defaultBrowserCardAllowed == nil {
+            tabsUI.defaultBrowserCardAllowed = DefaultBrowserPrompts.showsEmptyTabCard()
+        }
+        guard tabsUI.defaultBrowserCardAllowed == true, !isPrivate else { return false }
+        return startScreenMessage(private: false, profile: profile) == EmptyTabView.defaultMessage
+    }
+
+    /// The default-browser card as the start screen shows it (and its resting copy draws it).
+    func startOffer() -> EmptyTabView.Offer {
+        EmptyTabView.Offer(
+            message: DefaultBrowserPrompts.cardMessage, buttonTitle: DefaultBrowserPrompts.cardButtonTitle,
+            buttonID: DefaultBrowserPrompts.cardButtonID, closeID: DefaultBrowserPrompts.cardCloseID,
+            action: { DefaultBrowserPrompts.openSettings() },
+            close: { DefaultBrowserPrompts.dismissEmptyTabCard() }
+        )
+    }
+
+    /// The card was closed (here or in another window): it goes, and the empty tabs' cards are
+    /// drawn again without it.
+    func defaultBrowserCardDismissed() {
+        guard tabsUI.defaultBrowserCardAllowed != false else { return }
+        tabsUI.defaultBrowserCardAllowed = false
+        updateStartOffer(animated: true)
+        scheduleStartLookRefresh()
     }
 
     /// The start screen while typing (state rules §3): with a query, the mark and its shortcuts

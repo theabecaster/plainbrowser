@@ -142,6 +142,10 @@ dark pages, is under "Device pass").
 
 ### Phone bar (2026-11-29)
 
+- **A page back from the back-forward cache with a changed Page Appearance** (code review round
+  3): its report reconciles the choice (`reconcileDarkPages`) without marking the page changed in
+  place, so WebKit's old status fill can show over it until it loads again. Mark it there once
+  its load ends (a document-token check).
 - **The strip's release spring and a drag right after it** (code review): the release animates
   the strip's transform additively; a scroll or the bar's spring in its first 0.25 s carries the
   rest of that offset with it for those frames. Hand the release's presentation progress to the

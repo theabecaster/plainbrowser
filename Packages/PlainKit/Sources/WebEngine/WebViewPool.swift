@@ -934,6 +934,26 @@ public final class WebViewPool {
         }
     }
 
+    /// `Tab.reloadAtTop`: the page's own address loaded again in place, revalidating what WebKit
+    /// keeps, as a reload does. A load of the address on screen replaces its history entry (no
+    /// new step back) and, unlike `reload()`, restores no scroll position: WebKit's reload puts
+    /// the page back where its history entry last kept it, even after the page has come back to
+    /// its top (measured: telling WebKit the top first, by a script's scroll or by waiting for the page to
+    /// rest there, did not change it). An
+    /// address with a fragment would be a same-document jump, and a form's result (a POST) or a
+    /// page waiting to resend one must resend it: those reload as before. A discarded tab's
+    /// restore is its reload.
+    func reloadAtTop(_ tab: Tab) {
+        guard tab.pool === self, slots[tab.id] != nil, !tab.isAwaitingResubmit, !tab.isFormResult else { return reload(tab) }
+        perform(in: tab) { webView in
+            if let url = webView.url, url.fragment == nil, !url.isFileURL {
+                webView.load(URLRequest(url: url, cachePolicy: .reloadRevalidatingCacheData))
+            } else {
+                webView.reload()
+            }
+        }
+    }
+
     /// `Tab.reloadFromOrigin`: after any restore, so the restored page is the one asked for again.
     func reloadFromOrigin(_ tab: Tab) {
         guard tab.pool === self else { return }
@@ -1795,10 +1815,17 @@ extension WebViewPool {
         func receiveDarkPagesState(
             _ state: DarkPagesState, document: String? = nil, theme: PageAppearance = .dark, ground: UIColor? = nil
         ) {
+            let overscroll = state == .converted ? ground ?? DarkPages.overscrollColor(toward: theme) : nil
+            if let tab {
+                // Converted while it showed: the same document reported before, not converted
+                // then (or already converted in place, which keeps following its ground).
+                let sameDocument = document != nil && document == tab.darkPagesDocument
+                let inPlace = sameDocument && (tab.darkPages != .converted || tab.statusGround != nil)
+                tab.set(\.statusGround, state == .converted && inPlace ? overscroll : nil)
+            }
             tab?.set(\.darkPagesDocument, document)
             tab?.set(\.pageTheme, theme)
             tab?.set(\.darkPages, state)
-            let overscroll = state == .converted ? ground ?? DarkPages.overscrollColor(toward: theme) : nil
             guard overscroll != convertedOverscroll else { return }
             convertedOverscroll = overscroll
             webView.underPageBackgroundColor = overscroll

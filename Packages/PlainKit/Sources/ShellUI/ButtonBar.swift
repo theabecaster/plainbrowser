@@ -425,4 +425,48 @@ final class BarButton: UIButton {
         return UITargetedPreview(view: self, parameters: parameters)
     }
 }
+
+/// The bar's row: the button bar and the pill in a plain view of their own inside the chrome's
+/// glass container, so VoiceOver reads the row in its order, not by place. The glass container
+/// exposes its content by place, and an `accessibilityElements` set on it or on its content view
+/// is not followed; the pill sits a point higher than the buttons, so the address came before
+/// Back. Here the split row (the phone bar, the top bar) reads Back, Forward, the address, Tabs,
+/// New Tab, More (what shows of them); a bar under or beside the pill, the address first. Only
+/// the buttons and the pill take touches; its empty area passes them to the page.
+final class ChromeRowView: UIView {
+    weak var buttonBar: ButtonBar?
+    weak var pill: UIView?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        accessibilityIdentifier = "chromeRow"
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        return hit === self ? nil : hit
+    }
+
+    override var accessibilityElements: [Any]? {
+        get {
+            var elements: [Any] = []
+            let pill = pill.flatMap { $0.superview === self && !$0.isHidden && !$0.accessibilityElementsHidden ? $0 : nil }
+            guard let bar = buttonBar, bar.superview === self, !bar.isHidden else { return pill.map { [$0] } ?? [] }
+            func shown(_ kinds: [PageButton]) -> [Any] {
+                kinds.map { bar.button($0) }.filter { !$0.isHidden && !$0.accessibilityElementsHidden }
+            }
+            let leading = PageButton.allCases.filter { !ButtonBar.trailingKinds.contains($0) }
+            if bar.isSplit {
+                elements = shown(leading) + (pill.map { [$0] } ?? []) + shown(ButtonBar.trailingKinds)
+            } else {
+                elements = (pill.map { [$0] } ?? []) + shown(PageButton.allCases)
+            }
+            return elements
+        }
+        set { _ = newValue }
+    }
+}
 #endif

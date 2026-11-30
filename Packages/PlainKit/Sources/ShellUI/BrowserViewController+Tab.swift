@@ -15,6 +15,12 @@ final class EngineUIState {
     var observation: TabObservation?
     let reader = ReaderPresenter()
     var readerTask: Task<Void, Never>?
+    /// The status bar's area over a page converted in place (`updateStatusGround`).
+    let statusGround: UIView = {
+        let view = UIView()
+        view.isHidden = true
+        return view
+    }()
     /// What covers a page that can't show. Made on first use (`updatePageState`), never for the
     /// launch's first frame: most launches show no page state at all.
     var pageState: PageStateView {
@@ -331,7 +337,7 @@ extension BrowserViewController {
         // A strip on screen stays there for the new tab, wherever its page is (a tab picked from
         // the strip must not slip under the band); a tucked one stays tucked.
         if chromeOnTop, duo.top.stripProgress < ChromeRest.pill.progress {
-            duo.top.tuck.release(current: duo.top.stripProgress, collapse: collapseProgress)
+            releaseStripTuck()
         }
         // The store decides the pane first: the outgoing tab stays attached if it is still shown.
         session.tabs.select(tab)
@@ -360,6 +366,7 @@ extension BrowserViewController {
         if session.tabs.focusedPane != focusBefore { focusDidChange() }
         if tab.id != launchUI.plan.hint?.tabID { dropLaunchCover(animated: false) }
         session.pool.attach(tab, to: webContainer)
+        updateStatusGround()
         record(tab.id, inSlot: session.tabs.focusedPane)
         keepLaunchCoverOnTop()
         if let state = engineUI.madePageState { webContainer.bringSubviewToFront(state) }
@@ -543,6 +550,7 @@ extension BrowserViewController {
         }
         if old != nil, old?.canTranslate == false, new.canTranslate { offerTranslationOnce() }
         darkPagesPageChanged(from: old, to: new)
+        if old?.statusGround != new.statusGround { updateStatusGround() }
         updateButtons()
         updatePageState()
         updateHandoff(page: new.isFailed ? nil : new.url, title: new.title, isPrivate: currentTab?.isPrivate ?? false)
@@ -626,6 +634,43 @@ extension BrowserViewController {
         }
         engineUI.reader.setInsets(obscured: obscured, minimumViewport: minimum, maximumViewport: maximum)
         engineUI.reader.webView?.scrollView.showStatusEdgeEffect(top > 0)
+        updateStatusGround()
+    }
+
+    /// The status bar's area over a page Page Appearance converted while it showed
+    /// (`Tab.statusGround`): drawn here in the converted page's ground, where the page runs under
+    /// the status bar (phones, the Duo's outer screen). WebKit fills that area from the page as it
+    /// first showed and does not follow a conversion in place, so a darkened page kept a white
+    /// strip above it (docs/decisions.md, "The status area over a page darkened in place"). In the
+    /// focused pane's container, over the page, so it goes wherever the page goes (the switcher's
+    /// zoom, a crossfade), and under the reader, which opens over the page with its own top. The
+    /// top bar has its own band.
+    func updateStatusGround() {
+        let cover = engineUI.statusGround
+        let color = chromeOnTop ? nil : currentTab?.statusGround
+        let height = pageStatusInset
+        guard let color, height > 0 else {
+            if !cover.isHidden { cover.isHidden = true }
+            return
+        }
+        let container = webContainer
+        if cover.superview !== container {
+            cover.isUserInteractionEnabled = false
+            cover.autoresizingMask = [.flexibleWidth, .flexibleBottomMargin]
+            container.addSubview(cover)
+        }
+        // Over the page's web view (attached after it, for another tab), under the page state's
+        // sentence and the launch cover.
+        let page = currentTab.flatMap { session.pool.scrollView(for: $0)?.superview }
+        if let page, page.superview === container,
+           let pageIndex = container.subviews.firstIndex(of: page), let coverIndex = container.subviews.firstIndex(of: cover),
+           coverIndex < pageIndex {
+            container.insertSubview(cover, aboveSubview: page)
+        }
+        let frame = CGRect(x: 0, y: 0, width: container.bounds.width, height: height)
+        if cover.frame != frame { cover.frame = frame }
+        if cover.backgroundColor != color { cover.backgroundColor = color }
+        if cover.isHidden { cover.isHidden = false }
     }
 
     /// Under a bottom bar (phones, the Duo's outer screen) the page runs under the status bar, as
@@ -918,6 +963,8 @@ struct TabSnapshot: Equatable {
     /// What page appearance does on the page, and the document that said so.
     var darkPages: DarkPagesState
     var darkPagesDocument: String?
+    /// The status area's ground over a page converted in place (`Tab.statusGround`).
+    var statusGround: UIColor?
 
     init(_ tab: Tab) {
         url = tab.url
@@ -933,6 +980,7 @@ struct TabSnapshot: Equatable {
         isTranslated = tab.translation == .translated
         darkPages = tab.darkPages
         darkPagesDocument = tab.darkPagesDocument
+        statusGround = tab.statusGround
     }
 
     /// The load failed and nothing newer is loading.

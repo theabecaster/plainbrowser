@@ -59,6 +59,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     let chromeGlass = Glass.makeContainer(spacing: ChromeGeometry.glassMergeSpacing)
     let pill = AddressPill()
     let buttonBar = ButtonBar()
+    /// The pill and the button bar's own parent in the glass container's content: it orders the
+    /// row for VoiceOver (`ChromeRowView`).
+    let barRow = ChromeRowView()
     let sheet = SearchSheet()
     let pullIndicator = PullIndicator()
     /// The ground of the system's vertical bar (the Duo's outer screen): its column, under the panes.
@@ -212,9 +215,14 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         verticalBarGround.isHidden = true
         view.insertSubview(verticalBarGround, belowSubview: panes.view)
+        barRow.frame = chromeGlass.contentView.bounds
+        barRow.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        barRow.buttonBar = buttonBar
+        barRow.pill = pill
+        chromeGlass.contentView.addSubview(barRow)
         for subview in [buttonBar, pill] as [UIView] {
             subview.translatesAutoresizingMaskIntoConstraints = false
-            chromeGlass.contentView.addSubview(subview)
+            barRow.addSubview(subview)
         }
         barTouches.tracked = [pill, buttonBar]
         barTouches.onLift = { [weak self] in self?.barTouchesLifted() }
@@ -549,7 +557,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if vertical {
             buttonBar.removeFromSuperview()
         } else if buttonBar.superview == nil {
-            chromeGlass.contentView.insertSubview(buttonBar, belowSubview: pill)
+            barRow.insertSubview(buttonBar, belowSubview: pill)
             NSLayoutConstraint.activate(buttonBarConstraints)
         }
         if changed || buttonBar.superview != nil { updatePillRestConstraint() }
@@ -1728,7 +1736,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         Signposts.signposter.emitEvent(Signposts.pullToRefresh)
         // It spins in its one color until the load ends (`+Tab`, `tabChanged`).
         pullIndicator.beginRefreshing()
-        reloadPage()
+        // A pull starts at the page's top, so the page comes back there (`Tab.reloadAtTop`); the
+        // reader reloads its article as before.
+        if isShowingReader { return reloadPage() }
+        dropLaunchCover(animated: true)
+        currentTab?.reloadAtTop()
     }
 
     // MARK: Buttons and page menu

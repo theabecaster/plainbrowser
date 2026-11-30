@@ -302,6 +302,30 @@ final class TestServer: @unchecked Sendable {
                 "<p>Paragraph \($0). A browser shows pages, and Plain promises nothing extra: the page gets the screen, and the chrome steps aside while you read.</p>"
             }
             return ("200 OK", html("Plain Long Read", "<h1>Long Read</h1>" + paragraphs.joined()))
+        case "/long-count":
+            // The long page with a load count: a reload says it came back ("Load 2").
+            loads += 1
+            let paragraphs = (1...80).map { "<p>Paragraph \($0). A reload from the page's top lands at its top.</p>" }
+            return ("200 OK", html("Plain Long Count", "<h1>Long Count</h1><p>Load \(loads)</p>" + paragraphs.joined()))
+        case "/light-theme":
+            // A light-only page that names a white theme color, no sticky header.
+            let paragraphs = (1...60).map { "<p>Line \($0). A light page that names its theme color.</p>" }
+            return ("200 OK", styled("Plain Light Theme", "body{margin:0;background:#fff;color:#1d1d1f}main{padding:0 16px}",
+                                     "<main><h1>Light Theme</h1>" + paragraphs.joined() + "</main>",
+                                     head: "<meta name=\"theme-color\" content=\"#ffffff\">"))
+        case "/light-sticky", "/light-sticky-glass", "/light-sticky-theme":
+            // A light-only page with a white sticky header, solid or translucent glass (a
+            // documentation site's local nav). Darkened by Page Appearance, the status area above
+            // the header must follow its converted color, not its own white.
+            let glass = path != "/light-sticky"
+            let ground = glass ? "background:rgba(255,255,255,.72);-webkit-backdrop-filter:saturate(180%) blur(20px)" : "background:#fff"
+            let header = "<header style=\"position:sticky;top:0;height:52px;\(ground);border-bottom:1px solid #d2d2d7;"
+                + "color:#1d1d1f;font-weight:600;display:flex;align-items:center;padding:0 16px;z-index:2\">Sticky Nav</header>"
+            let paragraphs = (1...60).map { "<p>Line \($0). A light page with a header that stays at the top.</p>" }
+            return ("200 OK", styled("Plain Light Sticky", "body{margin:0;background:#fff;color:#1d1d1f}main{padding:0 16px}",
+                                     "<div style=\"height:44px;background:#f5f5f7\"></div>" + header
+                                        + "<main><h1>Light Sticky</h1>" + paragraphs.joined() + "</main>",
+                                     head: path == "/light-sticky-theme" ? "<meta name=\"theme-color\" content=\"#ffffff\">" : ""))
         case "/footer":
             // A long page with a fixed footer, like a cookie bar or an app's tab bar: the resting
             // toolbar must never cover it.

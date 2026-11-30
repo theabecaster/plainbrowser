@@ -151,6 +151,12 @@ final class AddressPill: UIView {
     /// A private page's text without the private mark, for the phone bar's narrow pill: see
     /// `fitPrivateHost`.
     private var privateUnmarked: NSAttributedString?
+    /// The least of the text the phone bar's narrow pill keeps beside the Page Appearance glyph:
+    /// the host cut at its head down to its last `FixedChoices.privatePillKeepsHostCharacters`
+    /// characters ("…apple.com"), with a private page's mark. The glyph yields only when not even
+    /// that fits (`appearanceShouldYield`). Nil for a page that is not secure, whose warning
+    /// shortens to its symbol instead.
+    private var shortestKept: NSAttributedString?
     /// The pill sits between the phone bar's capsules (`BrowserViewController.usesSingleRow`),
     /// where a long host may not fit: the Page Appearance glyph gives the host its room
     /// (`appearanceYields`) and a private page keeps its site in sight (`fitPrivateHost`). Off
@@ -439,9 +445,10 @@ final class AddressPill: UIView {
         darkPagesIndicator != .hidden && !isEditing && !isCompact && !isSlidingHost && !appearanceYields
     }
 
-    /// The phone bar's narrow pill: the Page Appearance glyph gives its room to the host when the
-    /// host would not fit beside it, by measured width (docs/research/phone-bar.md, design review
-    /// round 2). Site Settings and the page sheet keep the control.
+    /// The phone bar's narrow pill: the Page Appearance glyph gives its room to the host only when
+    /// not even the host cut at its head to `FixedChoices.privatePillKeepsHostCharacters` fits
+    /// beside it (`shortestKept`), by measured width (docs/research/phone-bar.md, design review
+    /// round 2; steadier since 2026-11-29). Site Settings and the page sheet keep the control.
     private var appearanceYields = false
 
     private func updateAppearanceYield() {
@@ -452,9 +459,25 @@ final class AddressPill: UIView {
     private var appearanceShouldYield: Bool {
         // What would show beside the glyph: a warning there is already its symbol (`fitHostText`),
         // so "Not Secure" in words never costs the page its glyph.
-        guard fitsNarrowRow, darkPagesIndicator != .hidden, let text = compactText ?? restingText, bounds.width > 0 else { return false }
+        guard fitsNarrowRow, darkPagesIndicator != .hidden, let text = shortestKept ?? compactText ?? restingText, bounds.width > 0 else { return false }
         let room = bounds.width - (Spacing.xxs + Metrics.tapTarget) + hostTrailing.constant
         return Self.width(of: text, font: hostLabel.font) > room
+    }
+
+    /// `text` cut at its head to its last `FixedChoices.privatePillKeepsHostCharacters` whole
+    /// characters behind an ellipsis, the way the label truncates it; whole when that is no
+    /// shorter.
+    static func headCut(_ text: NSAttributedString) -> NSAttributedString {
+        let string = text.string as NSString
+        var start = string.length
+        for _ in 0..<FixedChoices.privatePillKeepsHostCharacters {
+            guard start > 0 else { return text }
+            start = string.rangeOfComposedCharacterSequence(at: start - 1).location
+        }
+        guard start > 1 else { return text }
+        let rest = NSMutableAttributedString(attributedString: text.attributedSubstring(from: NSRange(location: start, length: string.length - start)))
+        rest.insert(NSAttributedString(string: "…", attributes: rest.attributes(at: 0, effectiveRange: nil)), at: 0)
+        return rest
     }
 
     private static func width(of text: NSAttributedString, font: UIFont?) -> CGFloat {
@@ -545,6 +568,8 @@ final class AddressPill: UIView {
         compactText = lead == .notSecure
             ? Self.compactNotSecureText(for: url, font: hostLabel.font).map { isPrivateTint ? Self.privateMarked($0, onPage: true) : $0 }
             : nil
+        shortestKept = notSecure ? nil : privateUnmarked.map { Self.privateMarked(Self.headCut($0), onPage: false) }
+            ?? Self.headCut(text)
         hostLabel.attributedText = text
         updateAppearanceYield()
         // The full text's truncation (`fitHostText` changes it for the short form).

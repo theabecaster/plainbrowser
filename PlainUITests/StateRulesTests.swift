@@ -383,6 +383,33 @@ final class StateRulesTests: XCTestCase {
         XCTAssertLessThan(app.buttons["menu.newTab"].frame.minY, app.buttons["menu.newPrivateTab"].frame.minY, "first in the menu")
     }
 
+    /// VoiceOver reads the bar's row in its order, not by place (the pill sits a point higher than
+    /// the buttons): Back, Forward, the address, Tabs, More, and New Tab before More where the bar
+    /// has one (the top bar). The accessibility tree is what VoiceOver walks.
+    func testVoiceOverReadsTheBarRowInOrder() throws {
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        app.webViews.links["Go to B"].tap()
+        waitForPage(app, "Page B")
+        let back = app.buttons["back"].firstMatch
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: back)
+        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 5), .completed)
+        back.tap()
+        waitForPage(app, "Page A")
+        XCTAssertTrue(app.buttons["forward"].firstMatch.waitForExistence(timeout: 3), "Forward shows")
+        Thread.sleep(forTimeInterval: 0.8)
+        let row = app.otherElements["chromeRow"]
+        XCTAssertTrue(row.waitForExistence(timeout: 3), app.debugDescription)
+        let pillIDs = ["addressPill", "addressPillGroup"]
+        let order = row.children(matching: .any).allElementsBoundByIndex.map(\.identifier)
+            .compactMap { pillIDs.contains($0) ? "address" : ["back", "forward", "tabs", "newTab", "more"].contains($0) ? $0 : nil }
+        // The Duo's outer screen: the system's vertical bar holds the buttons, the row the pill.
+        try XCTSkipIf(order == ["address"], "the system's vertical bar orders its own buttons")
+        let newTab = order.contains("newTab") ? ["newTab"] : []
+        XCTAssertEqual(order, ["back", "forward", "address", "tabs"] + newTab + ["more"], "VoiceOver's order: \(order)")
+    }
+
     /// One page tab: the slot is Tabs, and a tap opens the switcher the swipe up opens, with the
     /// page's card alone (no New Tab card); the bar's + adds the second tab.
     func testOneTabTabsButtonOpensTheSwitcher() throws {

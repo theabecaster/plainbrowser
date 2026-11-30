@@ -110,6 +110,12 @@ public final class Tab: Identifiable {
     /// The token of the document `darkPages` was reported by, so a delayed action (the
     /// suggestion) can tell it is still the same page. Nil until the page reports.
     public internal(set) var darkPagesDocument: String?
+    /// The converted page's ground while the page was converted after it first showed (Page
+    /// Appearance chosen over it, no reload), nil otherwise. WebKit keeps the color it fills the
+    /// status bar's area with from before such a conversion (white over a darkened page), so on a
+    /// phone the shell draws that area in this color itself (docs/decisions.md, "The status area
+    /// over a page darkened in place"). A page converted as it loads gets WebKit's own fill.
+    public internal(set) var statusGround: UIColor?
     /// The page's language once recognized (`PageTranslation`); nil until then, or when it can't
     /// be told.
     public internal(set) var pageLanguage: Locale.Language?
@@ -212,6 +218,14 @@ public final class Tab: Identifiable {
     /// Reloads, restoring a discarded tab first.
     public func reload() {
         pool?.reload(self)
+    }
+
+    /// Pull to refresh's reload: the page comes back at its top, where the pull started. WebKit's
+    /// reload puts a page back where it last kept its place, which after a quick drag up from
+    /// part way down is that place, not the top (docs/decisions.md, "A pull to refresh lands at
+    /// the top").
+    public func reloadAtTop() {
+        pool?.reloadAtTop(self)
     }
 
     /// Reload Without Cache (docs/decisions.md, "Reload in the pill"): WebKit's reload from the

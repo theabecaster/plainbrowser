@@ -1219,11 +1219,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// The page's insets where it runs past the side safe area (a phone on its side,
     /// `pageSideBleed`): the same as `applyPageInsets`, with the safe area's sides as obscured
     /// insets. WebKit then lays the page out between them and draws the page's own background
-    /// beside it, as Safari does (measured on an iPhone 17 on its side: 750 pt of layout in an
-    /// 874 pt web view, the content 62 pt in). Counting the sides in the scroll view's own safe
-    /// area adjustment instead does nothing here: WebKit takes the obscured insets Plain sets.
-    /// One call per change, never `applyPageInsets` first: two different values in a row would
-    /// lay the page out twice.
+    /// beside it, as Safari does (an iPhone 17 on its side: 750 pt of layout in an 874 pt web
+    /// view, the content 62 pt in on both sides). The obscured sides set the layout's width; the
+    /// scroll view takes the same sides as its own horizontal insets (`followObscuredSides`,
+    /// in the pool), or the page sits against one edge. The safe area adjustment alone does not
+    /// move it (`.automatic` leaves a vertical scroller's sides out). One call per change, never
+    /// `applyPageInsets` first: two different values in a row would lay the page out twice.
     private func applyEdgeToEdgePageInsets(obscuredBottom: CGFloat, minimumBottom: CGFloat, expandedBottom: CGFloat) {
         let top = pageStatusInset
         let safe = view.safeAreaInsets
@@ -1532,6 +1533,15 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         collapse.resetTracking()
     }
 
+    /// The system's share of the scroll view's insets changed (a page zoomed past the width
+    /// becomes horizontally scrollable, and the safe area's sides join the adjustment, or leave
+    /// it): the page's sides are set again so the two together stay the obscured sides
+    /// (`followObscuredSides`).
+    public func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {
+        guard let webView = scrollView.superview as? WKWebView else { return }
+        scrollView.followObscuredSides(of: webView.obscuredContentInsets)
+    }
+
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {
         // The whole step on the page on screen, the top bar's band and strip included.
         let signposter = Signposts.signposter
@@ -1636,9 +1646,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Not while it moves the page itself (the move calls back), and not for a page read at its
         // top: there the top hold keeps it (`PageScrollMark.holdsTop`), one owner per place.
         guard anchor.isSettling, !anchor.isRestoring, !anchor.wasAtTop, anchor.matches(scrollView) else { return false }
-        // Off once this turn of the run loop is through: WebKit's own moves for the relayout come
-        // in it; a page's later scroll is its own.
-        DispatchQueue.main.async { [weak anchor] in anchor?.isSettling = false }
+        // Off once the turn is over and this turn of the run loop is through: WebKit's own moves
+        // for the relayout come until then (a last one at the turn's end, a point or so); a
+        // page's later scroll is its own. During the turn its completion ends it
+        // (`keepTurnAnchors`).
+        if !duo.isResizing { DispatchQueue.main.async { [weak anchor] in anchor?.isSettling = false } }
         guard abs(scrollView.contentOffset.y - anchor.offsetY) > 0.01 else { return false }
         Signposts.signposter.emitEvent(Signposts.pageTurnKept)
         anchor.isRestoring = true
@@ -1662,6 +1674,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     func keepTurnAnchors() {
         for scrollView in shownPageScrollViews {
             keepTurnAnchor(of: scrollView)
+            if let anchor = turnAnchors.object(forKey: scrollView) {
+                DispatchQueue.main.async { [weak anchor] in anchor?.isSettling = false }
+            }
             // Where this turn left the page: the next turn keeps the anchor only if the page is
             // still there (nothing scrolled it or loaded another page since).
             turnAnchors.object(forKey: scrollView)?.noteTurnEnded(scrollView)

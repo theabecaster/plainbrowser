@@ -4933,6 +4933,18 @@ swapped the card's paper and mark for the live start screen at its start.
   view's new frame and of its new insets in two messages, so a width between them can show for a
   frame or two at the turn's start (Safari batches them with SPI). `RotationTests` checks the
   place to the point and that the page rests at no third width.
+- **A phone on its side: the page between the safe area's sides, both sides** (follow-up,
+  same day). The page laid out 750 pt wide (the obscured sides were right) but sat against one
+  edge, with 124 pt of background on the other, and WebKit's viewport cut 62 pt of it (the page
+  reported 688). `obscuredContentInsets` sets the layout's width; the scroll view's range still
+  started at the web view's edge, and `.automatic` adjustment leaves a vertical scroller's sides
+  out. The pool now gives the scroll view the obscured sides as its own horizontal insets with
+  every inset change (`UIScrollView.followObscuredSides`, also the reader's), keeping the page's
+  horizontal place. Checked both ways round (`RotationTests`: equal margins, page plus insets is
+  the window), on an iPhone 17, SE and 17 Pro Max. The passing width at a turn's start stays
+  (278 pt on an iPhone 17 turning upright, sometimes): WebKit hears of a web view's new frame and
+  of its new insets in two calls, and either order leaves one width between them (the new frame
+  with the old sides, or the old frame with the new); public API has no way to hand it both.
 - **AppearanceTests closes the search with `closeSearchSheet()`**: the Duo inner failure was
   the test's tap, not the app (the chrome lane owns the app side of Appearance).
 - **CI shards accept PlainTests as the bare target.** A hosted runner listed the target, not its

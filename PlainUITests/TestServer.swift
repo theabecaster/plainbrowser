@@ -298,7 +298,8 @@ final class TestServer: @unchecked Sendable {
             loads += 1
             return ("200 OK", html("Plain Counter", "<h1>Load \(loads)</h1>"))
         case "/turn":
-            // A long page that says where it is: `turn` shows its scroll position and width once
+            // A long page that says where it is: `Turn band` spans the page's content box (its
+            // frame on screen gives the margins either side), `turn` shows its scroll position and width once
             // it rests, `widths` every width it stayed at for 100 ms or more since it loaded (a
             // turn of the phone must rest only at the two the screen has, and bring the reader
             // back exactly), `every` each width a resize brought, however briefly.
@@ -311,7 +312,7 @@ final class TestServer: @unchecked Sendable {
                 const every = document.getElementById('every');
                 const seen = [innerWidth], brief = [];
                 let rest, held;
-                const note = () => { turn.textContent = 'Turn scroll ' + Math.round(scrollY) + ' width ' + innerWidth; };
+                const note = () => { turn.textContent = 'Turn scroll ' + scrollY.toFixed(2) + ' width ' + innerWidth; };
                 const later = () => { clearTimeout(rest); rest = setTimeout(note, 400); };
                 const show = () => {
                   widths.textContent = 'Widths ' + seen.join(' ');
@@ -336,7 +337,7 @@ final class TestServer: @unchecked Sendable {
                 note();
                 </script>
                 """
-            return ("200 OK", html("Plain Turn", "<h1>Turn</h1><p id=\"turn\">Turn</p><p id=\"widths\">Widths</p><p id=\"every\">Every</p>"
+            return ("200 OK", html("Plain Turn", "<h1>Turn</h1><div role=\"img\" aria-label=\"Turn band\" style=\"height:12px;background:#2973FF\"></div><p id=\"turn\">Turn</p><p id=\"widths\">Widths</p><p id=\"every\">Every</p>"
                 + paragraphs.joined() + script))
         case "/long":
             let paragraphs = (1...80).map {

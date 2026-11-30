@@ -43,7 +43,7 @@ final class DarkPagesUITests: XCTestCase {
     private func openSettings(_ app: XCUIApplication) {
         let field = app.textFields["searchField"]
         if field.exists && field.hasKeyboardFocus {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.12)).tap()
+            app.closeSearchSheet()
         }
         let settings = app.buttons["menu.settings"]
         // The page sheet can already be up: a tap outside Site Settings closes only that menu, and

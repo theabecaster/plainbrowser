@@ -72,7 +72,7 @@ final class FocusCaptureTests: XCTestCase {
         let close = app.buttons["search.close"]
         let cancel = app.buttons["search.cancel"]
         if close.exists, close.isHittable { close.tap() } else if cancel.exists { cancel.tap() } else {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+            app.tapOutsideOverlay()
         }
         pause(1.2)
         shot("5b-closed")
@@ -216,12 +216,14 @@ final class FocusCaptureTests: XCTestCase {
         closed("2-after-cancel")
         open("page")
         // The dimmed page beside the card, at the window's leading edge.
-        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 40, dy: 320)).tap()
+        app.windowPoint(.zero).withOffset(CGVector(dx: 40, dy: 320)).tap()
         closed("3-after-page-tap")
         open("swipe")
         let frame = app.otherElements["searchCard"].frame
-        let start = app.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: frame.midX * tapScale, dy: (frame.minY + 120 / tapScale) * tapScale))
+        let window = app.windowFrame
+        let start = app.windowPoint(.zero).withOffset(CGVector(
+            dx: (frame.midX - window.minX) * tapScale, dy: (frame.minY - window.minY + 120 / tapScale) * tapScale
+        ))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 260)))
         closed("4-after-swipe")
     }
@@ -286,9 +288,11 @@ final class FocusCaptureTests: XCTestCase {
     }
 
     private func point(_ element: XCUIElement, _ app: XCUIApplication) -> XCUICoordinate {
+        // Element frames are in screen points; the offset is from the window's origin.
         let frame = element.frame
-        return app.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: frame.midX * tapScale, dy: frame.midY * tapScale))
+        let window = app.windowFrame
+        return app.windowPoint(.zero)
+            .withOffset(CGVector(dx: (frame.midX - window.minX) * tapScale, dy: (frame.midY - window.minY) * tapScale))
     }
 
     private func tap(_ element: XCUIElement, _ app: XCUIApplication) {

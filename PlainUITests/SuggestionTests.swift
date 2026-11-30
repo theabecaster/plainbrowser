@@ -94,7 +94,7 @@ final class SuggestionTests: XCTestCase {
             Thread.sleep(forTimeInterval: 2)
             field.buttons.firstMatch.tap()
             Thread.sleep(forTimeInterval: 0.5)
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.12)).tap()
+            app.closeSearchSheet()
             Thread.sleep(forTimeInterval: 1)
         }
     }

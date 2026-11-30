@@ -54,20 +54,74 @@ extension XCUIApplication {
 
     /// Closes a menu, sheet or popover with a tap outside it. With the address bar at the top (the
     /// Duo's inner screen) a tap near the top would edit the address, and menus there hang from the
-    /// bar: the tap goes low on the left. With the bar at the bottom (a phone) sheets rise from
-    /// the bottom: the tap goes near the top.
+    /// bar on the right: the tap goes on the page's leading edge, halfway down (not lower: the
+    /// keyboard's window can hold the bottom third even with no keyboard showing, and swallowed a
+    /// tap there). With the bar at the bottom (a phone) sheets rise from the bottom: the tap goes
+    /// near the top.
     ///
     /// The point is taken in the window, not the app: on the Duo's inner screen XCUITest reports
     /// the app's frame in the screen's portrait axes (669 × 951) while the window and every
     /// element are in the interface's landscape ones (951 × 669), so a point from the app's frame
     /// landed off the screen and the tap closed nothing.
+    ///
+    /// Where the bar is comes from the app's rule (`DuoLayout.chromeOnTop`), not from where the
+    /// pill is: the start screen shows its search button mid-screen and the first-run field rests
+    /// up by the keyboard, so a pill above the window's middle sent the tap to the bottom-left
+    /// corner on an iPhone, onto the sheet or a key, and nothing closed.
     func tapOutsideOverlay() {
-        let pill = buttons["addressPill"].firstMatch
+        let offset = chromeOnTop ? CGVector(dx: 0.05, dy: 0.5) : CGVector(dx: 0.5, dy: 0.1)
+        tapInWindow(offset)
+    }
+
+    /// The bar is at the top: the app shows its top band (`topBand`, hidden without a top bar), or,
+    /// while the band is faded out (find, the switcher), the app's rule
+    /// (`DuoLayout.tabLayoutAvailable`): a window regular in both size classes and at least
+    /// `FixedChoices.sideTabsMinimumPageWidth` (640 pt) wide: the Duo's inner screen, an iPad.
+    /// Phones, the Duo's outer screen and narrow iPad windows keep it at the bottom.
+    var chromeOnTop: Bool {
+        if buttons["topBand"].exists { return true }
         let window = windows.firstMatch
-        let area = window.exists ? window.frame : frame
-        let barOnTop = pill.exists && pill.frame.midY < area.midY
-        let offset = barOnTop ? CGVector(dx: 0.08, dy: 0.92) : CGVector(dx: 0.5, dy: 0.1)
-        (window.exists ? window : self).coordinate(withNormalizedOffset: offset).tap()
+        guard window.exists, window.frame.width >= 640, window.verticalSizeClass != .compact else { return false }
+        // A window that reports no width class is judged by its width.
+        return window.horizontalSizeClass == .regular || window.horizontalSizeClass == .unspecified
+    }
+
+    /// Closes the focused address field's sheet (the start screen's, or the search sheet over a
+    /// page), keyboard up: its handle (the sheet rises from the bottom) or Cancel (the bar is at
+    /// the top, the Duo's inner screen), else a tap outside. A blind tap would land on the
+    /// address bar at the top, or on a key at the bottom.
+    func closeSearchSheet() {
+        let close = buttons["search.close"]
+        let cancel = buttons["search.cancel"]
+        if close.exists, close.isHittable {
+            close.tap()
+        } else if cancel.exists, cancel.isHittable {
+            cancel.tap()
+        } else {
+            tapOutsideOverlay()
+        }
+    }
+
+    /// The app's window: where every element is, and the frame taps and drags are measured in.
+    /// Never the app's own frame, which on the Duo's inner screen is in the screen's portrait axes
+    /// (669 × 951) while the window and its elements are in the interface's landscape ones
+    /// (951 × 669). On a phone and a full-screen iPad the two are the same.
+    var windowFrame: CGRect {
+        let window = windows.firstMatch
+        return window.exists ? window.frame : frame
+    }
+
+    /// A point at `offset` in the window (normalized to its size, like
+    /// `coordinate(withNormalizedOffset:)`). Every UI test taps and drags at a place in the window
+    /// through this, not through `app.coordinate`, which lands off the Duo's inner screen.
+    func windowPoint(_ offset: CGVector) -> XCUICoordinate {
+        let window = windows.firstMatch
+        return (window.exists ? window : self).coordinate(withNormalizedOffset: offset)
+    }
+
+    /// A tap at `offset` in the window (`windowPoint`).
+    func tapInWindow(_ offset: CGVector) {
+        windowPoint(offset).tap()
     }
 }
 

@@ -297,6 +297,47 @@ final class TestServer: @unchecked Sendable {
         case "/count":
             loads += 1
             return ("200 OK", html("Plain Counter", "<h1>Load \(loads)</h1>"))
+        case "/turn":
+            // A long page that says where it is: `turn` shows its scroll position and width once
+            // it rests, `widths` every width it stayed at for 100 ms or more since it loaded (a
+            // turn of the phone must rest only at the two the screen has, and bring the reader
+            // back exactly), `every` each width a resize brought, however briefly.
+            let paragraphs = (1...90).map {
+                "<p>Paragraph \($0). A turn of the phone lays the page out for the other width, and back upright it must be where the reader left it.</p>"
+            }
+            let script = """
+                <script>
+                const turn = document.getElementById('turn'), widths = document.getElementById('widths');
+                const every = document.getElementById('every');
+                const seen = [innerWidth], brief = [];
+                let rest, held;
+                const note = () => { turn.textContent = 'Turn scroll ' + Math.round(scrollY) + ' width ' + innerWidth; };
+                const later = () => { clearTimeout(rest); rest = setTimeout(note, 400); };
+                const show = () => {
+                  widths.textContent = 'Widths ' + seen.join(' ');
+                  every.textContent = 'Every ' + brief.join(' ');
+                };
+                addEventListener('scroll', later);
+                addEventListener('resize', () => {
+                  const width = innerWidth;
+                  clearTimeout(held);
+                  // Still at that width 100 ms on: it rested there (WebKit need not send another
+                  // resize when a passing width goes back, so the width is read again).
+                  held = setTimeout(() => {
+                    if (innerWidth === width && seen[seen.length - 1] !== width) seen.push(width);
+                    if (innerWidth !== width && seen[seen.length - 1] !== innerWidth) seen.push(innerWidth);
+                    show();
+                  }, 100);
+                  if (brief[brief.length - 1] !== width) brief.push(width);
+                  show();
+                  later();
+                });
+                show();
+                note();
+                </script>
+                """
+            return ("200 OK", html("Plain Turn", "<h1>Turn</h1><p id=\"turn\">Turn</p><p id=\"widths\">Widths</p><p id=\"every\">Every</p>"
+                + paragraphs.joined() + script))
         case "/long":
             let paragraphs = (1...80).map {
                 "<p>Paragraph \($0). A browser shows pages, and Plain promises nothing extra: the page gets the screen, and the chrome steps aside while you read.</p>"

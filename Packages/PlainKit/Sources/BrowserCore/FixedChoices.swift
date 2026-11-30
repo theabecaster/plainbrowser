@@ -801,6 +801,14 @@ public enum FixedChoices {
     /// (`PaperPopoverBackground`): the system's glass arrow and rim read as a grey outline around
     /// the paper (owner, Duo inner).
     public static let pageSheetPopoverArrow: (height: Double, base: Double, shoulder: Double, tip: Double) = (13, 30, 4, 3)
+    /// The page sheet's spacing in a popover too short for its rows: the space above the first
+    /// row and under the last, and the narrowest gap between rows (the gap is the widest that
+    /// fits, up to the regular 12). The tallest page menu (a readerable page in another language,
+    /// with a closed tab to reopen) needs 611 pt at the regular spacing (gaps 12, top 24, bottom
+    /// 16), and the Duo's inner screen in landscape gives the popover 565 under More: its last row
+    /// was cut at the window's edge and the card scrolled. Closer rows keep every item in view at
+    /// once (a menu that scrolls hides what it holds); 4 pt still parts the cards.
+    public static let pageSheetTightSpacing: (top: Double, bottom: Double, minimumRows: Double) = (16, 12, 4)
     /// The top bar's address pill at its widest: about Safari's address field there. Wider, an
     /// address reads as a sentence across the screen and the buttons drift from it.
     public static let topBarPillMaxWidth: Double = 560

@@ -103,6 +103,14 @@ extension BrowserViewController {
             slot.loadViewIfNeeded()
             slot.view.backgroundColor = .clear
             slot.onTouch = { [weak self] onControl in self?.paneTouched(index, onControl: onControl) }
+            // A fold or rotation: the page's insets change with its web view's frame, in the same
+            // pass, never before it (the old frame with the new insets) or after the turn's
+            // animation (the new frame with the old ones). Either lays the page out at a width
+            // no screen has, and the reader loses their place.
+            slot.onContainerResize = { [weak self] in
+                guard let self, duo.isResizing else { return }
+                applyInsetsDuringResize()
+            }
         }
         panes.show([0], primaryWidth: nil)
         // A tab dragged out of the strip or the sidebar and dropped on the pages opens in the
@@ -399,12 +407,24 @@ extension BrowserViewController {
         for (index, tab) in duo.slotTabs where tab == id { duo.slotTabs[index] = nil }
     }
 
+    /// Every shown page's insets for the panes' frames as they are now, during a fold or
+    /// rotation: called from the layout pass that resized a pane's container
+    /// (`PaneSlot.onContainerResize`).
+    func applyInsetsDuringResize() {
+        updatePageInsets(duringResize: true)
+        for index in shownPanes where index != session.tabs.focusedPane {
+            if let id = session.tabs.panes[index], let tab = session.tabs.existingTab(id) {
+                applyOtherPaneInsets(to: tab, duringResize: true)
+            }
+        }
+    }
+
     /// The other pane has no chrome over it, but it keeps the expanded bar's inset: switching focus
     /// then never relayouts either page. Under a top bar, which spans both panes, it follows the
     /// bar's insets instead, which never follow its resting state (`applyTopBarInsets(_:to:)`).
-    func applyOtherPaneInsets(to tab: Tab) {
-        // During a fold the transition's completion applies them.
-        guard view.bounds.height > 0, !duo.isResizing else { return }
+    func applyOtherPaneInsets(to tab: Tab, duringResize: Bool = false) {
+        // During a fold the window resize applies them with the new frames (`updatePageInsets`).
+        guard view.bounds.height > 0, duringResize || !duo.isResizing else { return }
         if let top = duo.topGeometry {
             applyTopBarInsets(top, to: tab)
             return
@@ -696,6 +716,8 @@ extension BrowserViewController {
         DuoUIState.logger.notice(
             "viewWillTransition to \(Int(size.width))x\(Int(size.height)) from \(Int(self.view.bounds.width))x\(Int(self.view.bounds.height))"
         )
+        // Before anything moves: where each page is read, to come back to (`PageTurnAnchor`).
+        setTurnAnchors()
         duo.isResizing = true
         duo.resizeGeneration += 1
         let generation = duo.resizeGeneration
@@ -722,6 +744,7 @@ extension BrowserViewController {
                 signposter.endInterval(Signposts.foldTransition, interval)
                 duo.resizeInterval = nil
             }
+            keepTurnAnchors()
             session.pool.panesDidChange()
         })
     }

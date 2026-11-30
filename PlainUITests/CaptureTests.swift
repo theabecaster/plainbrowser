@@ -40,10 +40,10 @@ final class CaptureTests: XCTestCase {
         field.typeText("Plain")
         pause(1.5)
         shot("4-suggestions")
-        // Clear the field (no rows left), then close the sheet with a tap on its empty top.
+        // Clear the field (no rows left), then close the sheet (its Close, or a tap outside it).
         field.buttons.firstMatch.tap()
         pause(0.5)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.12)).tap()
+        app.closeSearchSheet()
         pause(1)
 
         // Toolbar collapse.
@@ -58,7 +58,7 @@ final class CaptureTests: XCTestCase {
         app.buttons["addressPill"].press(forDuration: 0.8)
         pause(1)
         shot("6-menu")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+        app.tapOutsideOverlay()
         pause(1)
 
         // Pull to refresh, slowly, holding past the threshold.
@@ -252,9 +252,9 @@ final class CaptureTests: XCTestCase {
 
         // A slow swipe up from the bar into the gallery. A bar at the top (the Duo's inner screen)
         // has no swipe up (state rules, "Duo inner"): Tabs opens the gallery there.
-        if pill.frame.midY > app.frame.height / 2 {
+        if !app.chromeOnTop {
             pill.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
-                forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)),
+                forDuration: 0.05, thenDragTo: app.windowPoint(CGVector(dx: 0.5, dy: 0.45)),
                 withVelocity: .slow, thenHoldForDuration: 0.8
             )
             pause(1.5)
@@ -351,7 +351,7 @@ final class CaptureTests: XCTestCase {
         let pill = app.buttons["addressPill"]
         for (index, height) in [0.8, 0.7, 0.6].enumerated() {
             pill.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
-                forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: height)),
+                forDuration: 0.05, thenDragTo: app.windowPoint(CGVector(dx: 0.5, dy: height)),
                 withVelocity: .slow, thenHoldForDuration: 1.2
             )
             pause(1.5)
@@ -387,13 +387,13 @@ final class CaptureTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         pause(1)
         shot("s1-first-run")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+        app.closeSearchSheet()
         pause(1)
         shot("s2-start")
         app.buttons["more"].tap()
         pause(1)
         shot("s2b-start-more")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+        app.tapOutsideOverlay()
         pause(0.8)
 
         app.buttons["addressPill"].tap()
@@ -408,7 +408,7 @@ final class CaptureTests: XCTestCase {
         field.typeText("Plain Test")
         pause(1.5)
         shot("s7b-start-typing-after")
-        closeStartSheet(app)
+        app.closeSearchSheet()
         pause(1)
         // Back to the page: the empty tab goes away when left.
         app.buttons["addressPill"].swipeRight(velocity: .fast)
@@ -427,7 +427,7 @@ final class CaptureTests: XCTestCase {
         app.buttons["more"].tap()
         pause(1)
         shot("s4b-several-tabs-more")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+        app.tapOutsideOverlay()
         pause(0.8)
 
         app.buttons["addressPill"].tap()
@@ -446,7 +446,7 @@ final class CaptureTests: XCTestCase {
         app.buttons["tabs"].press(forDuration: 1)
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch.tap()
         pause(0.8)
-        closeStartSheet(app)
+        app.closeSearchSheet()
         pause(0.8)
         app.buttons["addressPill"].swipeRight(velocity: .fast)
         pause(1.5)
@@ -456,12 +456,12 @@ final class CaptureTests: XCTestCase {
         app.buttons["more"].tap()
         pause(1)
         shot("s8a-more-with-closed")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+        app.tapOutsideOverlay()
         pause(0.8)
         app.buttons["tabs"].press(forDuration: 1)
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch.tap()
         pause(0.8)
-        closeStartSheet(app)
+        app.closeSearchSheet()
         pause(1.2)
         shot("s8b-start-with-closed")
     }
@@ -665,17 +665,24 @@ final class CaptureTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page B"].waitForExistence(timeout: 10))
         pause(2)
         let pill = app.buttons["addressPill"]
-        pill.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
-            forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)),
-            withVelocity: .slow, thenHoldForDuration: 1.5
-        )
+        // The pill's pull with the bar at the bottom; a bar at the top (the Duo's inner screen)
+        // has no swipe up (state rules, "Duo inner"): Tabs opens the switcher there.
+        if !app.chromeOnTop {
+            pill.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+                forDuration: 0.05, thenDragTo: app.windowPoint(CGVector(dx: 0.5, dy: 0.45)),
+                withVelocity: .slow, thenHoldForDuration: 1.5
+            )
+        } else {
+            app.buttons["tabs"].tap()
+        }
+        XCTAssertTrue(app.buttons["galleryNewTab"].waitForExistence(timeout: 3), "the switcher is open")
         pause(1.5)
         shot("p7-switcher")
 
         // A new tab with others open: Tabs and More beside the pill.
         app.buttons["galleryNewTab"].tap()
         pause(1)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        app.closeSearchSheet()
         pause(1.5)
         shot("p8-start-with-tabs")
     }
@@ -845,7 +852,7 @@ final class CaptureTests: XCTestCase {
             XCTAssertTrue(app.buttons["menu.settings"].waitForExistence(timeout: 3))
             pause(1)
             shot(name)
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.1)).tap()
+            app.tapOutsideOverlay()
             pause(0.8)
         }
         open("/article", "The Quiet Page")
@@ -1039,21 +1046,6 @@ final class CaptureTests: XCTestCase {
         XCTAssertTrue(item.waitForExistence(timeout: 3))
         item.tap()
         XCTAssertTrue(app.otherElements["archiveSheet"].waitForExistence(timeout: 3))
-    }
-
-    /// Leaves the start screen's search sheet (the keyboard is up): its handle (the sheet rises
-    /// from the bottom) or Cancel (the bar is at the top, the Duo's inner screen), else a tap
-    /// outside. A blind tap would land on the address bar at the top, or on a key at the bottom.
-    private func closeStartSheet(_ app: XCUIApplication) {
-        let close = app.buttons["search.close"]
-        let cancel = app.buttons["search.cancel"]
-        if close.exists, close.isHittable {
-            close.tap()
-        } else if cancel.exists, cancel.isHittable {
-            cancel.tap()
-        } else {
-            app.tapOutsideOverlay()
-        }
     }
 
     private func pause(_ seconds: TimeInterval) {

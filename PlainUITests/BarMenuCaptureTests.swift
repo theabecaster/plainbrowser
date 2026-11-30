@@ -44,7 +44,7 @@ final class BarMenuCaptureTests: XCTestCase {
             button.press(forDuration: 1.0)
             pause(1.2)
             shot("barmenu-lift-\(kind)")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+            app.tapOutsideOverlay()
             pause(1)
         }
     }

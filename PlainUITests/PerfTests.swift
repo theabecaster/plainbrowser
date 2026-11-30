@@ -629,10 +629,10 @@ final class PerfTests: XCTestCase {
         let more = app.buttons["more"]
         more.tap()
         guard app.buttons["menu.summarize"].waitForExistence(timeout: 3) else {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+            app.tapInWindow(CGVector(dx: 0.5, dy: 0.15))
             throw XCTSkip("Apple Intelligence isn't available here")
         }
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        app.tapInWindow(CGVector(dx: 0.5, dy: 0.15))
         Thread.sleep(forTimeInterval: 0.5)
         // One summary first, unmeasured: the item can show while the model still can't write
         // (a simulator borrows the Mac's model, which may be downloading, busy or refuse), and

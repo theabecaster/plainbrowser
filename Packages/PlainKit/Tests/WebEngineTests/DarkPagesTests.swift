@@ -768,12 +768,30 @@ struct DarkPagesTests {
 
     /// A picture of the tab's page for review, when `PLAIN_CAPTURE_DIR` is set
     /// (`TEST_RUNNER_PLAIN_CAPTURE_DIR` through xcodebuild).
+    ///
+    /// The page draws itself into a PDF of its visible part (`WKWebView.pdf`), drawn into a
+    /// picture at 2x. `takeSnapshot` and `drawHierarchy` both came back empty in the package's
+    /// test host (2026-11-29, a red test page gave no red pixel): they read the composited layers,
+    /// which the test host's window never shows, while the PDF is painted by the web process
+    /// itself (the page's own colors, filters and pictures, without Plain's chrome).
     private func capture(_ name: String, _ tab: Tab, harness: Harness) async {
         guard let directory = ProcessInfo.processInfo.environment["PLAIN_CAPTURE_DIR"],
               let webView = harness.pool.existingWebView(for: tab) else { return }
         try? await Task.sleep(for: .milliseconds(300))
-        let image = try? await webView.takeSnapshot(configuration: nil)
-        try? image?.pngData()?.write(to: URL(fileURLWithPath: directory).appending(path: "\(name).png"))
+        let configuration = WKPDFConfiguration()
+        configuration.rect = CGRect(origin: .zero, size: webView.bounds.size)
+        guard let data = try? await webView.pdf(configuration: configuration),
+              let provider = CGDataProvider(data: data as CFData),
+              let page = CGPDFDocument(provider)?.page(at: 1) else { return }
+        let box = page.getBoxRect(.mediaBox)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        let image = UIGraphicsImageRenderer(size: box.size, format: format).image { context in
+            context.cgContext.translateBy(x: 0, y: box.height)
+            context.cgContext.scaleBy(x: 1, y: -1)
+            context.cgContext.drawPDFPage(page)
+        }
+        try? image.pngData()?.write(to: URL(fileURLWithPath: directory).appending(path: "\(name).png"))
     }
 
     /// Waits until `condition` (a script in the page's world) is true, or 5 s.

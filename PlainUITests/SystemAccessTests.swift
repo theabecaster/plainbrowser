@@ -194,10 +194,10 @@ final class SystemAccessTests: XCTestCase {
         siteSettings.tap()
     }
 
-    /// A tap above closes the Site Settings menu first, then the sheet under it.
+    /// A tap outside closes the Site Settings menu first, then the sheet under it.
     private func closeMenus(_ app: XCUIApplication) {
         for _ in 0..<3 {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+            app.tapOutsideOverlay()
             if app.buttons["menu.settings"].waitForNonExistence(timeout: 1.5) { return }
         }
     }

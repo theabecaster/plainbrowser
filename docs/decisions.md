@@ -4882,3 +4882,58 @@ swapped the card's paper and mark for the live start screen at its start.
   draws the missing picture before its zoom (one draw, about 14 ms on the simulator). The
   alternative, the old look's picture as a stand-in, would show the wrong size or colors on the
   card the zoom lands on.
+
+## Test and tooling gaps (2026-11-29, gaps-tests lane)
+
+- **UI tests tap in the window, never in the app's frame.** On the Duo's inner screen XCUITest
+  reports the app's frame in the screen's portrait axes (669 × 951) while the window and every
+  element are in the interface's landscape ones (951 × 669), so `app.coordinate(...)` landed off
+  the screen. Every test now goes through `windowPoint`, `tapInWindow` and `windowFrame`
+  (`PlainUITests/SmokeTests.swift`); on phones and full-screen iPads the two frames are equal, so
+  nothing moves there. Taps whose purpose is to close something use the intent, not a place:
+  `closeSearchSheet()` (the sheet's handle or Cancel, else a tap outside) and
+  `tapOutsideOverlay()`. A blind tap near the top hit the address bar under a top bar.
+- **`tapOutsideOverlay` reads where the bar is from the app's rule, not from the pill.** The app
+  puts the bar on top where Tab Layout applies (`DuoLayout.tabLayoutAvailable`: a window regular in
+  both size classes and at least 640 pt wide). The pill's place misled it: the start screen's
+  Search button sits mid-screen and the first-run field rests up by the keyboard, so on an iPhone
+  it tapped the bottom-left corner, on the sheet or a key, and closed nothing.
+- **Tests use identifiers where a label is shared.** "Reload" is the pill's button and the page
+  sheet's item: EngineTests picks `menu.reload`.
+- **History on a regular width is the side pane** in FeatureSheetTests, as in SidePaneTests; the
+  regular check reads the window's size class, not the Settings form sheet's (compact inside a
+  regular window).
+- **The page sheet's popover closes up its rows when the window is too short**
+  (`FixedChoices.pageSheetTightSpacing`, `PageSheetController.fitPopover`). On the Duo's inner
+  screen in landscape the tallest page menu needed 611 pt and got 565 under More: the last row
+  was cut at the window's edge and the card scrolled, so `testPageMenuFitsTheScreen` was right
+  and the app was wrong. Tight insets (16 above, 12 under) and the widest gap between rows that
+  fits (7 pt there, never under 4). The check reads the presentation, not the size class (a
+  popover's content is compact in a regular window), and runs before the first frame and the
+  popover's growth; the regular spacing stays wherever it fits (every iPad, shorter menus).
+- **Engine test captures draw the page's PDF** (`DarkPagesTests.capture`, `WKWebView.pdf`).
+  `takeSnapshot` and `drawHierarchy` gave empty pictures in the package's test host (they read
+  composited layers the host's window never shows); the PDF is painted by the web process. A
+  hosted test app was the other way out, at the cost of a new target.
+- **A turn keeps the reader's place** (fixed in the follow-up, same day). Two causes, both the
+  app's. (1) The page insets waited for the turn's completion, while the panes took their new
+  frames at its start: for the whole turn WebKit laid the page out at one orientation's frame
+  with the other's side insets (688 and 216 pt on an iPhone 17, 298 on the Duo's outer screen),
+  and the reflow lost the place (1,580 pt down came back at 1,200). Now each pane's insets are set
+  in the layout pass that resizes its web view (`PaneSlot.onContainerResize`,
+  `applyInsetsDuringResize`), never on a timer. (2) Even with the right widths throughout, WebKit
+  keeps the place only roughly across two layouts (1,550 came back at 1,110). At the turn's start
+  each shown page keeps where it is (`PageTurnAnchor`); back at the same size, page size and zoom
+  the layout is the same, so the same offset is the same place, and the page goes back to it to
+  the point. A move of the reader ends the anchor; a page's own scroll after the turn is left
+  alone (the anchor stops one run-loop turn after it applies); a page moved between turns (its
+  own scroll, find) or another address gets a new anchor; a page read at its top is the top
+  hold's (`PageScrollMark.holdsTop`), one owner per place. Left: WebKit hears of a web
+  view's new frame and of its new insets in two messages, so a width between them can show for a
+  frame or two at the turn's start (Safari batches them with SPI). `RotationTests` checks the
+  place to the point and that the page rests at no third width.
+- **AppearanceTests closes the search with `closeSearchSheet()`**: the Duo inner failure was
+  the test's tap, not the app (the chrome lane owns the app side of Appearance).
+- **CI shards accept PlainTests as the bare target.** A hosted runner listed the target, not its
+  tests, and the shard check stopped the third shard ("tests the shards don't know: PlainTests").
+  The shards run PlainTests whole, so it is the same unit (`scripts/lib/smoke-shards.zsh`).

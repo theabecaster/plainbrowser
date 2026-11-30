@@ -112,13 +112,23 @@ final class FeatureSheetTests: XCTestCase {
 
         // No wait for the 2 s history batch: History writes what is queued before it reads.
         pageMenu(app, pick: "History")
-        let sheet = app.otherElements["historySheet"]
+        // A sheet where the bar is at the bottom; under a top bar (the Duo's inner screen, an
+        // iPad) History opens in the side pane beside the page, the same screen without Done
+        // (the app's rule: the side pane is where the top bar is, `DuoLayout.sidePaneAvailable`).
+        let regular = app.chromeOnTop
+        let sheet = app.otherElements[regular ? "sidePane" : "historySheet"]
         XCTAssertTrue(sheet.staticTexts["Plain Test A"].waitForExistence(timeout: 5))
         XCTAssertTrue(sheet.staticTexts["Plain Test B"].exists)
 
-        // The search field, or a Search button where the sheet's toolbar folds it away.
-        if !sheet.searchFields.firstMatch.exists { sheet.buttons["Search"].tap() }
-        let search = app.searchFields.firstMatch
+        // The sheet's search field, or a Search button where its toolbar folds it away; the
+        // pane's own field.
+        let search: XCUIElement
+        if regular {
+            search = sheet.textFields["Search History"]
+        } else {
+            if !sheet.searchFields.firstMatch.exists { sheet.buttons["Search"].tap() }
+            search = app.searchFields.firstMatch
+        }
         XCTAssertTrue(search.waitForExistence(timeout: 2))
         search.tap()
         search.typeText("Test A")
@@ -176,7 +186,7 @@ final class FeatureSheetTests: XCTestCase {
         XCTAssertTrue(app.buttons["favorite.0"].waitForExistence(timeout: 3))
 
         // The page menu now offers the way back.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.12)).tap()
+        app.closeSearchSheet()
         pageMenu(app, pick: "Remove from Favorites")
         app.buttons["addressPill"].tap()
         let removed = NSPredicate { _, _ in !app.buttons["favorite.0"].exists }
@@ -192,7 +202,9 @@ final class FeatureSheetTests: XCTestCase {
         continueAfterFailure = true
         go(app, to: "/a", heading: "Page A")
         var cards: (minX: CGFloat, maxX: CGFloat)?
-        var regular = false
+        // The window's rule, not the sheet's size class: Settings is a form sheet, compact inside
+        // a regular window. History is in the side pane where the top bar is.
+        let regular = app.chromeOnTop
         for (item, identifier) in [("menu.settings", "settingsSheet"), ("History", "historySheet")] {
             pageMenu(app, pick: item)
             let sheet = app.otherElements[identifier]
@@ -207,7 +219,6 @@ final class FeatureSheetTests: XCTestCase {
             Thread.sleep(forTimeInterval: 1)
             shotEveryScreen("done-\(identifier)")
             if identifier == "settingsSheet" {
-                regular = sheet.horizontalSizeClass == .regular
                 let card = sheet.cells.firstMatch.frame
                 cards = (card.minX, card.maxX)
             }
@@ -238,9 +249,9 @@ final class FeatureSheetTests: XCTestCase {
                 clear.tap()
                 XCTAssertTrue(app.buttons["All History"].waitForExistence(timeout: 2), "Clear opens its menu")
                 // A tap outside the menu closes it without picking anything.
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
+                app.tapInWindow(CGVector(dx: 0.5, dy: 0.85))
                 if !app.buttons["All History"].waitForNonExistence(timeout: 2) {
-                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
+                    app.tapInWindow(CGVector(dx: 0.5, dy: 0.85))
                 }
                 Thread.sleep(forTimeInterval: 0.5)
             }

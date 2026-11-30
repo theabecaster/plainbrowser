@@ -49,14 +49,13 @@ final class EngineTests: XCTestCase {
         let site = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Site Settings'")).firstMatch
         if !action.waitForExistence(timeout: 1), site.exists { site.tap() }
         guard action.waitForExistence(timeout: timeout) else {
-            // Close the menu with a tap above it.
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
-            // The page sheet goes down before the next tap can reach the bar.
-            // A first tap may only close the Site Settings menu over it; a second closes the sheet.
-            if !app.buttons["menu.settings"].waitForNonExistence(timeout: 1.5) {
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
-                _ = app.buttons["menu.settings"].waitForNonExistence(timeout: 3)
+            // Close the menu with a tap outside it. A first tap may only close the Site Settings
+            // menu over it; the next closes the sheet, which goes down before the bar takes a tap.
+            for _ in 0..<3 {
+                app.tapOutsideOverlay()
+                if app.buttons["menu.settings"].waitForNonExistence(timeout: 2) { break }
             }
+            XCTAssertFalse(app.buttons["menu.settings"].exists, "the page menu did not close")
             return nil
         }
         return action
@@ -149,20 +148,26 @@ final class EngineTests: XCTestCase {
     func testDesktopSiteIsRememberedAcrossReloads() throws {
         let app = try launch()
         go(app, to: "/ua")
-        waitForPage(app, "Mobile UA")
+        // A phone-sized pane starts mobile; a wide one (the Duo's inner screen, an iPad) starts
+        // desktop, as WebKit recommends for its width. The toggle goes to the other one either way.
+        let mobile = app.webViews.staticTexts["Mobile UA"], desktop = app.webViews.staticTexts["Desktop UA"]
+        let loaded = NSPredicate { _, _ in mobile.exists || desktop.exists }
+        wait(for: [XCTNSPredicateExpectation(predicate: loaded, object: nil)], timeout: 10)
+        let first = mobile.exists ? "Mobile UA" : "Desktop UA"
+        let other = mobile.exists ? "Desktop UA" : "Mobile UA"
 
         pageMenu(app, pick: "Desktop Site")
-        waitForPage(app, "Desktop UA")
-        pageMenu(app, pick: "Reload")
-        waitForPage(app, "Desktop UA")
-        // Another page of the same site loads as desktop too.
+        waitForPage(app, other)
+        pageMenu(app, pick: "menu.reload")
+        waitForPage(app, other)
+        // Another page of the same site loads the same way too.
         go(app, to: "/ua?again")
-        waitForPage(app, "Desktop UA")
+        waitForPage(app, other)
 
         pageMenu(app, pick: "Desktop Site")
-        waitForPage(app, "Mobile UA")
-        pageMenu(app, pick: "Reload")
-        waitForPage(app, "Mobile UA")
+        waitForPage(app, first)
+        pageMenu(app, pick: "menu.reload")
+        waitForPage(app, first)
     }
 
     func testBlockingTurnsOffAndOnForTheSite() throws {
@@ -173,13 +178,13 @@ final class EngineTests: XCTestCase {
         let blocked = app.webViews.staticTexts["Ad blocked"]
         let deadline = Date().addingTimeInterval(90)
         while !blocked.waitForExistence(timeout: 3), Date() < deadline {
-            pageMenu(app, pick: "Reload")
+            pageMenu(app, pick: "menu.reload")
         }
         XCTAssertTrue(blocked.exists, "the rule lists never blocked the test ad")
 
         pageMenu(app, pick: "Content Blocking")
         waitForPage(app, "Ad loaded")
-        pageMenu(app, pick: "Reload")
+        pageMenu(app, pick: "menu.reload")
         waitForPage(app, "Ad loaded")
 
         pageMenu(app, pick: "Content Blocking")

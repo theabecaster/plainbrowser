@@ -154,6 +154,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// layout and whether it rested at its top, for `holdPageTop` and the strip
     /// (`stripReveal(_:for:)`). Weak keys: a web view's scroll view leaves with it.
     let pageMarks = NSMapTable<UIScrollView, PageScrollMark>.weakToStrongObjects()
+    /// Where each shown page was when the window started to turn (`PageTurnAnchor`).
+    let turnAnchors = NSMapTable<UIScrollView, PageTurnAnchor>.weakToStrongObjects()
     /// Counts the holds of pages at their top through a resize (`PageScrollMark.holdGeneration`),
     /// so a release meant for one never ends a newer one.
     private var pageHolds = 0
@@ -673,7 +675,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         duo.topGeometry = top
         if let top { logTopChrome(top) }
         applyCollapse(collapse.progress)
-        // During a fold or rotation the insets wait for the transition's completion.
+        // During a fold or rotation the insets go with each pane's new frame
+        // (`PaneSlot.onContainerResize`).
         if !duo.isResizing { updatePageInsets() }
     }
 
@@ -1173,9 +1176,14 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// the geometry changes (rotation, fold, bar mode), never while the bar moves, so the page
     /// never relayouts during the motion. The viewport insets span collapsed to expanded, so CSS
     /// `svh`/`lvh` stay put.
-    func updatePageInsets() {
-        // During a fold or rotation the insets wait for the transition's completion.
-        guard view.bounds.height > 0, !duo.isResizing else { return }
+    ///
+    /// During a fold or rotation other calls wait: the layout pass that resizes a pane's web view
+    /// applies the insets with its new frame (`applyInsetsDuringResize`, `duringResize`), so
+    /// WebKit never lays the page out at one orientation's frame with the other's insets (a phone
+    /// turned upright with its side insets still on laid the page out 216 pt wide and lost the
+    /// reader's place).
+    func updatePageInsets(duringResize: Bool = false) {
+        guard view.bounds.height > 0, duringResize || !duo.isResizing else { return }
         if let top = duo.topGeometry {
             applyTopBarInsets(top)
             updateSplitGutterTop()
@@ -1526,6 +1534,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // window changed size stays there through WebKit's relayout (`PageScrollMark.holdsTop`;
         // the move back calls this again). Marked under the bottom pill too, so a page scrolled
         // there is not taken for one at its top after an unfold.
+        if keepTurnAnchor(of: scrollView) { return }
         let bar = duo.topGeometry
         let mark = pageMarks.object(forKey: scrollView)
         // The mark's values from the last callback, read before it takes this one's.
@@ -1606,6 +1615,63 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// Ends hold `generation` of `scrollView`'s page at its top (`PageScrollMark.holdsTop`) after
     /// `delay` (0: once this turn of the run loop is through); a newer hold is left alone.
+    /// A page back at the size and layout it had when the window started to turn goes back to
+    /// exactly the place it was read at (`PageTurnAnchor`). A move of the reader ends the anchor.
+    /// Returns true when it moved the page (the move calls this callback again).
+    @discardableResult
+    func keepTurnAnchor(of scrollView: UIScrollView) -> Bool {
+        guard let anchor = turnAnchors.object(forKey: scrollView) else { return false }
+        if scrollView.isMovedByReader {
+            turnAnchors.removeObject(forKey: scrollView)
+            return false
+        }
+        // Not while it moves the page itself (the move calls back), and not for a page read at its
+        // top: there the top hold keeps it (`PageScrollMark.holdsTop`), one owner per place.
+        guard anchor.isSettling, !anchor.isRestoring, !anchor.wasAtTop, anchor.matches(scrollView) else { return false }
+        // Off once this turn of the run loop is through: WebKit's own moves for the relayout come
+        // in it; a page's later scroll is its own.
+        DispatchQueue.main.async { [weak anchor] in anchor?.isSettling = false }
+        guard abs(scrollView.contentOffset.y - anchor.offsetY) > 0.01 else { return false }
+        Signposts.signposter.emitEvent(Signposts.pageTurnKept)
+        anchor.isRestoring = true
+        scrollView.contentOffset.y = anchor.offsetY
+        anchor.isRestoring = false
+        return true
+    }
+
+    /// The pages on screen: each shown pane's, and the reader's while it shows.
+    private var shownPageScrollViews: [UIScrollView] {
+        var scrollViews = shownPanes.compactMap { index in
+            session.tabs.panes[index].flatMap { session.tabs.existingTab($0) }.flatMap { session.pool.scrollView(for: $0) }
+        }
+        if let reader = engineUI.reader.webView?.scrollView { scrollViews.append(reader) }
+        return scrollViews
+    }
+
+    /// A fold or rotation ended: a page already laid out as when the turn started goes back to
+    /// its place now (WebKit's last move for the relayout may have come before, with no callback
+    /// after it).
+    func keepTurnAnchors() {
+        for scrollView in shownPageScrollViews {
+            keepTurnAnchor(of: scrollView)
+            // Where this turn left the page: the next turn keeps the anchor only if the page is
+            // still there (nothing scrolled it or loaded another page since).
+            turnAnchors.object(forKey: scrollView)?.noteTurnEnded(scrollView)
+        }
+    }
+
+    /// A fold or rotation starts: each shown page keeps where it is now, unless it is still where
+    /// the last turn left it (then the place read before that turn stands).
+    func setTurnAnchors() {
+        for scrollView in shownPageScrollViews {
+            if let anchor = turnAnchors.object(forKey: scrollView), anchor.isUntouchedSinceTurn(scrollView) {
+                anchor.isSettling = true
+            } else {
+                turnAnchors.setObject(PageTurnAnchor(scrollView), forKey: scrollView)
+            }
+        }
+    }
+
     private func endPageHold(_ generation: Int, of scrollView: UIScrollView, after delay: TimeInterval) {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak scrollView] in
             guard let self, let scrollView, let mark = pageMarks.object(forKey: scrollView),

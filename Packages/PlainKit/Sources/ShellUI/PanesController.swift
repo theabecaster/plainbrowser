@@ -31,6 +31,10 @@ final class PaneSlot: UIViewController {
     /// A touch went down in the pane: it becomes the focused one. `onControl`: it landed on
     /// something that handles it itself (a button, the spinnable mark).
     var onTouch: (@MainActor @Sendable (_ onControl: Bool) -> Void)?
+    /// The container (and the web view in it, which follows it by autoresizing) has a new size.
+    /// Called in the layout pass that resized it, before WebKit hears of the frame.
+    var onContainerResize: (@MainActor () -> Void)?
+    private var containerSize: CGSize = .zero
 
     /// Splits draw panes as rounded cards with a gutter; a single pane fills its area.
     private var isSplit = false
@@ -182,6 +186,13 @@ final class PaneSlot: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         updateGutterCap()
+        // The container's frame comes from the clip's layout, which follows this one: lay it out
+        // now, so its new size (and the web view's) is known in this pass.
+        clip.layoutIfNeeded()
+        let size = container.bounds.size
+        guard size != containerSize else { return }
+        containerSize = size
+        onContainerResize?()
     }
 
     /// The cap fills the gutter's half on this pane's side from the top edge to the bar's bottom.

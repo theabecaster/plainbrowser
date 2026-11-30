@@ -41,7 +41,7 @@ final class NewTabCaptureTests: XCTestCase {
         pause(0.8)
         shot("nt-2-plus-menu")
         // Close the menu without choosing: a tap on the page, far from the menu on every screen.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.55)).tap()
+        app.tapInWindow(CGVector(dx: 0.04, dy: 0.55))
         pause(0.8)
 
         // The tap, and the frames right after it, as fast as the runner takes them.

@@ -46,9 +46,9 @@ final class PrivateModeTests: XCTestCase {
         action.tap()
     }
 
-    /// Closes the search field by tapping the space above it.
+    /// Closes the search field (its sheet's Close or Cancel, or a tap outside it).
     private func closeSearch(_ app: XCUIApplication) {
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+        app.closeSearchSheet()
         XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 2))
         Thread.sleep(forTimeInterval: 0.6)
     }
@@ -608,7 +608,7 @@ final class PrivateModeTests: XCTestCase {
         app.buttons["galleryMenu"].tap()
         pause(0.8)
         shot("p6-private-switcher-menu")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+        app.tapInWindow(CGVector(dx: 0.5, dy: 0.2))
         pause(0.6)
         app.buttons["galleryRegular"].tap()
         pause(1.2)

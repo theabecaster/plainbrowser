@@ -42,7 +42,7 @@ final class ArcBarCaptureTests: XCTestCase {
         pill.tap()
         pause(2)
         mark("close-page")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.06)).tap()
+        app.tapInWindow(CGVector(dx: 0.4, dy: 0.06))
         pause(2)
 
         // 3. Tap, then a short drag that springs back, then a swipe down from the field.

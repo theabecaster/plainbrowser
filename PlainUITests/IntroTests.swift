@@ -124,7 +124,7 @@ final class IntroTests: XCTestCase {
         assertSearchFieldFocused(app)
 
         // Settings: the other rows, no App Icon.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.12)).tap()
+        app.closeSearchSheet()
         let more = app.buttons["more"]
         XCTAssertTrue(more.waitForExistence(timeout: 3))
         more.tap()
@@ -133,7 +133,7 @@ final class IntroTests: XCTestCase {
         settings.tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Appearance'")).firstMatch.waitForExistence(timeout: 5),
                       "Settings did not open")
-        XCTAssertFalse(app.buttons["settingsAppIcon"].exists, "Settings offers App Icon where the icon can't change")
+        XCTAssertFalse(settingsHasRow(app, "settingsAppIcon"), "Settings offers App Icon where the icon can't change")
     }
 
     /// Where it can change, Settings has the App Icon row (the counterpart of the test above).
@@ -143,7 +143,7 @@ final class IntroTests: XCTestCase {
         app.launch()
         let field = app.textFields["searchField"]
         if field.waitForExistence(timeout: 5), field.hasKeyboardFocus {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.12)).tap()
+            app.closeSearchSheet()
         }
         let more = app.buttons["more"]
         XCTAssertTrue(more.waitForExistence(timeout: 3))
@@ -151,7 +151,21 @@ final class IntroTests: XCTestCase {
         let settings = app.buttons["menu.settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 3))
         settings.tap()
-        XCTAssertTrue(app.buttons["settingsAppIcon"].waitForExistence(timeout: 5), "no App Icon row in Settings")
+        XCTAssertTrue(app.otherElements["settingsSheet"].waitForExistence(timeout: 5), "Settings did not open")
+        XCTAssertTrue(settingsHasRow(app, "settingsAppIcon"), "no App Icon row in Settings")
+    }
+
+    /// Settings is a lazy list: a row below the sheet's fold (the Duo's inner screen in landscape
+    /// shows five) is not in the tree until scrolled to. Scrolls down until `identifier` shows or
+    /// the list ends, so a missing row is really missing, not just out of view.
+    private func settingsHasRow(_ app: XCUIApplication, _ identifier: String) -> Bool {
+        let sheet = app.otherElements["settingsSheet"]
+        let row = app.buttons[identifier]
+        for _ in 0..<6 {
+            if row.waitForExistence(timeout: 1) { return true }
+            sheet.swipeUp(velocity: .fast)
+        }
+        return row.exists
     }
 
     func testDefaultBrowserStepWhenPromptsAreOn() {

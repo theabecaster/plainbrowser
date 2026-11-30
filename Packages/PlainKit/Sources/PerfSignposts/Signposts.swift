@@ -555,9 +555,12 @@ public enum Signposts {
     /// Event: another window was brought forward from the tabs menu.
     public static let windowSwitch: StaticString = "window.switch"
     /// Interval: a size change of the window (fold, unfold, rotation), from
-    /// `viewWillTransition(to:with:)` to its completion, when the page insets apply. The message is
-    /// the target size.
+    /// `viewWillTransition(to:with:)` to its completion. The page insets apply with each pane's
+    /// new frame within it. The message is the target size.
     public static let foldTransition: StaticString = "fold.transition"
+    /// Event: a page back at the size it was read at after a turn went back to exactly that place
+    /// (`PageTurnAnchor`).
+    public static let pageTurnKept: StaticString = "page.turnKept"
     /// Interval: the page on screen changing to desktop or mobile after its pane changed size,
     /// from the reload to the crossfade onto the new page. The message is the new mode.
     public static let contentModeSwitch: StaticString = "contentMode.switch"

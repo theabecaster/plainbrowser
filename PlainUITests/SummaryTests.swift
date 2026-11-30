@@ -102,7 +102,10 @@ final class SummaryTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 2))
         row.tap()
         XCTAssertTrue(app.staticTexts["field-notes.example"].waitForExistence(timeout: 3))
-        app.swipeDown(velocity: .fast)
+        // A swipe down on the sheet itself: in a regular window it is a card in the middle, and a
+        // swipe from the app's own frame (portrait axes on the Duo's inner screen) missed it.
+        let sheet = app.otherElements["summarySheet"]
+        (sheet.exists ? sheet : app.windows.firstMatch).swipeDown(velocity: .fast)
         XCTAssertFalse(app.staticTexts["field-notes.example"].waitForExistence(timeout: 2), "the sheet closed")
         Thread.sleep(forTimeInterval: 8)
         XCTAssertFalse(app.staticTexts["The short answer"].exists, "a cancelled run shows nothing later")
@@ -114,7 +117,7 @@ final class SummaryTests: XCTestCase {
         go(app, to: "/a", heading: "Page A")
         openPageMenu(app)
         XCTAssertFalse(app.buttons["menu.summarize"].exists, "a page with no article has nothing to summarize")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        app.tapOutsideOverlay()
         Thread.sleep(forTimeInterval: 0.5)
 
         go(app, to: "/article", heading: "The Quiet Page")

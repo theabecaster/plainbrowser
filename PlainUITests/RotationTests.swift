@@ -1,0 +1,101 @@
+import XCTest
+
+/// A turn of the phone keeps the reader's place: on its side and back upright, the page is at the
+/// same scroll position to the point, and WebKit only ever lays it out at the widths the screen
+/// has (no width from one orientation's insets on the other's frame mid-turn, which reflowed the
+/// page and lost its place). The page (`TestServer`'s `/turn`) reports both.
+///
+/// An iPhone turns through XCUIDevice. The Duo turns only with Device Hub: with
+/// `TEST_RUNNER_PLAIN_TURN_EXTERNAL=1` the test prints `TURNMARK` and waits while the job turns
+/// the simulator (`scripts/duo-fold.sh <name> "Rotate Right"`, four times, ending upright).
+@MainActor
+final class RotationTests: XCTestCase {
+    private var server: TestServer!
+
+    private func launch() throws -> XCUIApplication {
+        continueAfterFailure = false
+        server = try TestServer()
+        try server.start()
+        addTeardownBlock { [server] in server?.stop() }
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainInMemoryStore"]
+        app.launch()
+        XCTAssertTrue(app.waitForFirstScreen())
+        return app
+    }
+
+    /// The page's report: its scroll position and width once it rests.
+    private func rest(_ app: XCUIApplication) -> (scroll: Int, width: Int)? {
+        let text = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Turn scroll'")).firstMatch
+        guard text.waitForExistence(timeout: 5) else { return nil }
+        let parts = text.label.split(separator: " ")
+        guard parts.count == 5, let scroll = Int(parts[2]), let width = Int(parts[4]) else { return nil }
+        return (scroll, width)
+    }
+
+    /// The widths the page stayed at for 100 ms or more (`widths`), or every width a resize
+    /// brought however briefly (`every`), in order.
+    private func widths(_ app: XCUIApplication, _ kind: String = "Widths") -> [Int] {
+        let text = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", kind)).firstMatch
+        guard text.waitForExistence(timeout: 5) else { return [] }
+        return text.label.split(separator: " ").dropFirst().compactMap { Int($0) }
+    }
+
+    func testATurnKeepsTheReadersPlace() throws {
+        let external = ProcessInfo.processInfo.environment["PLAIN_TURN_EXTERNAL"] == "1"
+        try XCTSkipIf(XCUIScreen.screens.count > 1 && !external, "the Duo turns with Device Hub (TEST_RUNNER_PLAIN_TURN_EXTERNAL=1)")
+        let app = try launch()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText(server.address("/turn") + "\n")
+        XCTAssertTrue(app.webViews.staticTexts["Turn"].waitForExistence(timeout: 10))
+        let page = app.webViews.firstMatch
+        for _ in 0..<3 { page.swipeUp(velocity: .slow) }
+        Thread.sleep(forTimeInterval: 2)
+        let before = try XCTUnwrap(rest(app), "the page never reported where it is")
+        XCTAssertGreaterThan(before.scroll, 300, "read well into the page first")
+        attach("turn-1-before")
+        // Only widths after this point count as the turn's.
+        let earlier = widths(app, "Every").count
+
+        if external {
+            print("TURNMARK now")
+            // The job turns the simulator four times, a quarter each, ending upright.
+            Thread.sleep(forTimeInterval: 40)
+        } else {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            Thread.sleep(forTimeInterval: 2.5)
+            attach("turn-2-side")
+            XCUIDevice.shared.orientation = .portrait
+            Thread.sleep(forTimeInterval: 2.5)
+        }
+        attach("turn-3-back")
+        let after = try XCTUnwrap(rest(app))
+        let seen = widths(app)
+        print("TURNRESULT before \(before) after \(after) widths \(seen) every \(widths(app, "Every"))")
+        // The turn really happened: the page was laid out for the other side.
+        XCTAssertTrue(widths(app, "Every").dropFirst(earlier).contains { $0 != before.width }, "the page never turned")
+        XCTAssertEqual(after.width, before.width, "back upright at the width it had")
+        XCTAssertEqual(after.scroll, before.scroll, "the reader's place is kept to the point")
+        // Upright and on its side: it rests at two widths, never at a third from one orientation's
+        // insets on the other's frame (that one lasted the whole turn). WebKit hears of a web
+        // view's new frame and of its new insets in two messages, so a width between them can
+        // pass for a moment; public API has no way to hand it both at once.
+        // On the Duo the job turns it all the way round, through both sides, whose safe areas
+        // differ (the vertical bar's side): two landscape widths there, so only the end is checked.
+        if !external {
+            XCTAssertLessThanOrEqual(Set(seen).count, 2, "the page rested at widths no screen has: \(seen)")
+        }
+    }
+
+    private func attach(_ name: String) {
+        for screen in XCUIScreen.screens {
+            let shot = screen.screenshot()
+            let size = shot.image.size
+            let attachment = XCTAttachment(screenshot: shot)
+            attachment.name = "\(name)-\(Int(size.width))x\(Int(size.height))"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+}

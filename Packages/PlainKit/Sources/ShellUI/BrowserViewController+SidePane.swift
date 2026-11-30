@@ -72,6 +72,10 @@ extension BrowserViewController {
         sidePaneUI.gestures = gestures
         let pan = sidePaneUI.edgePan
         pan.edges = sidePaneEdge
+        // The edge follows the layout's direction (`sidePaneEdge`), set again if it changes.
+        registerForTraitChanges([UITraitLayoutDirection.self]) { (controller: BrowserViewController, _) in
+            controller.sidePaneUI.edgePan.edges = controller.sidePaneEdge
+        }
         pan.delegate = gestures
         pan.addTarget(gestures, action: #selector(SidePaneGestures.edgePanned(_:)))
         view.addGestureRecognizer(pan)

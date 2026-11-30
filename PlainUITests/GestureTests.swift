@@ -8,7 +8,7 @@ import XCTest
 final class GestureTests: XCTestCase {
     private var server: TestServer!
 
-    private func launch() throws -> XCUIApplication {
+    private func launch(_ arguments: [String] = []) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
             server = try TestServer()
@@ -16,6 +16,7 @@ final class GestureTests: XCTestCase {
             addTeardownBlock { [server] in server?.stop() }
         }
         let app = XCUIApplication.isolated()
+        app.launchArguments += arguments
         app.launch()
         XCTAssertTrue(app.waitForFirstScreen())
         return app
@@ -301,5 +302,54 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(gallery.waitForExistence(timeout: 3))
         let one = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1 tab"), object: gallery)
         XCTAssertEqual(XCTWaiter().wait(for: [one], timeout: 4), .completed, "the link's tab closed")
+    }
+
+    /// In a right-to-left layout the edges mirror with the reading direction: the swipe back to
+    /// the opener and WebKit's swipe back come from the right edge (the leading one, where the
+    /// system's swipe back is), and the bar swipe's previous tab is a swipe to the left. The side
+    /// pane takes the left edge (SidePaneDividerTests' right-to-left case), so none share one.
+    func testEdgesAndTheBarSwipeMirrorRightToLeft() throws {
+        let app = try launch(SidePaneDividerTests.rightToLeft)
+        let window = app.windows.firstMatch
+        let right = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -1, dy: 0))
+        let swipeFromRight = {
+            right.press(
+                forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)),
+                withVelocity: .default, thenHoldForDuration: 0.05
+            )
+        }
+        // A link-opened tab's first page: the swipe from the right returns to its opener.
+        go(app, to: "/opener", heading: "Opener Page")
+        app.webViews.links["Open B in a new tab"].tap()
+        waitForPage(app, "Page B")
+        swipeFromRight()
+        waitForPage(app, "Opener Page")
+        // A page with history: WebKit's swipe back, from the right too. WebKit's own swipe did not
+        // answer synthesized edge drags on the iPhone simulator (from either edge), as on the Duo
+        // (`testTrailingEdgeGoesForwardBeforeItOpensTheSidePane`): checked on the device.
+        go(app, to: "/a", heading: "Page A")
+        app.webViews.links["Go to B"].tap()
+        waitForPage(app, "Page B")
+        swipeFromRight()
+        if !app.webViews.staticTexts["Page A"].waitForExistence(timeout: 5) {
+            XCTExpectFailure("WebKit's swipe back ignores synthesized edge drags in the simulator", strict: false) {
+                XCTFail("WebKit's swipe back from the right edge did not go back")
+            }
+            app.buttons["back"].firstMatch.tap()
+            waitForPage(app, "Page A")
+        }
+        // Two tabs, the second on screen: the previous tab is a swipe to the left on the bar.
+        let tabs = app.buttons["tabs"].firstMatch
+        XCTAssertTrue(tabs.waitForExistence(timeout: 2))
+        tabs.press(forDuration: 1.0)
+        let newTab = app.buttons["menu.newTab"]
+        XCTAssertTrue(newTab.waitForExistence(timeout: 3))
+        newTab.tap()
+        go(app, to: "/c", heading: "Page C")
+        let pill = app.buttons["addressPill"].firstMatch
+        pill.swipeLeft(velocity: .fast)
+        waitForPage(app, "Page A")
+        pill.swipeRight(velocity: .fast)
+        waitForPage(app, "Page C")
     }
 }

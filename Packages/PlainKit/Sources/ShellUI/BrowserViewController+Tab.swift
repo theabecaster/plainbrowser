@@ -244,8 +244,10 @@ extension BrowserViewController {
     func moveOpenerUnderlay(_ underlay: OpenerUnderlay, pageOffset: CGFloat) {
         let width = max(underlay.view.bounds.width, 1)
         let p = min(max(pageOffset / width, 0), 1)
-        underlay.view.transform = CGAffineTransform(translationX: -width * Motion.backToOpenerParallax * (1 - p), y: 0)
-        underlay.shade.transform = CGAffineTransform(translationX: pageOffset, y: 0)
+        // Toward the trailing edge on screen: the left one in right-to-left, as Back's pop.
+        let direction: CGFloat = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1
+        underlay.view.transform = CGAffineTransform(translationX: -direction * width * Motion.backToOpenerParallax * (1 - p), y: 0)
+        underlay.shade.transform = CGAffineTransform(translationX: direction * pageOffset, y: 0)
     }
 
     /// The swipe committed and the page is off screen: closes `tab` the way Back does, and the

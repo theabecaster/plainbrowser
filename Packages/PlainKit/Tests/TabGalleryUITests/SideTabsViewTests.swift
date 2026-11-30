@@ -236,6 +236,10 @@ final class SideTabsViewTests: XCTestCase {
         strip.reloadTabs()
         strip.reloadTabs()
         XCTAssertEqual(strip.reloadApplies, applied + 1, "one apply per action")
+        // The tab left gets a new thumbnail: the strip draws none.
+        data.regularTabs[0].thumbnailRevision += 1
+        strip.reloadTabs()
+        XCTAssertEqual(strip.reloadApplies, applied + 1, "a thumbnail is no change for the strip")
         data.regularTabs[2].title = "Renamed"
         strip.reloadTabs()
         XCTAssertEqual(strip.reloadApplies, applied + 2, "a title change still shows")

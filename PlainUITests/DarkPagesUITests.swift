@@ -507,12 +507,13 @@ final class DarkPagesUITests: XCTestCase {
     }
 
     /// The median brightness (0 black, 1 white) of points across the status bar's band, clear of
-    /// its clock and icons: its edges and the space between them.
+    /// its clock and icons: along its top edge.
     private func statusAreaBrightness(_ app: XCUIApplication) -> CGFloat {
         let screenshot = XCUIScreen.main.screenshot()
         guard let image = screenshot.image.cgImage, let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return 1 }
         let scale = CGFloat(image.width) / app.windows.firstMatch.frame.width
-        let y = Int(8 * scale)
+        // Its top 2 pt: above the clock and icons on every phone (the SE's 20 pt bar too).
+        let y = Int(2 * scale)
         let step = image.bitsPerPixel / 8
         var values: [CGFloat] = []
         for fraction in [0.02, 0.05, 0.3, 0.35, 0.65, 0.7, 0.95, 0.98] as [CGFloat] {

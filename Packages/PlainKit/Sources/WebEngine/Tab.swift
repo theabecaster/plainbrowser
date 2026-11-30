@@ -110,7 +110,7 @@ public final class Tab: Identifiable {
     /// The token of the document `darkPages` was reported by, so a delayed action (the
     /// suggestion) can tell it is still the same page. Nil until the page reports.
     public internal(set) var darkPagesDocument: String?
-    /// The converted page's ground while the page was converted after it first showed (Page
+    /// The converted page's ground while the page was converted after it showed unconverted (Page
     /// Appearance chosen over it, no reload), nil otherwise. WebKit keeps the color it fills the
     /// status bar's area with from before such a conversion (white over a darkened page), so on a
     /// phone the shell draws that area in this color itself (docs/decisions.md, "The status area

@@ -61,6 +61,15 @@ public nonisolated enum TestIsolation {
 
     public static var isActive: Bool { mode != .off }
 
+    /// `-PlainUITestNoMenuDrag`, isolated runs only: links, strip tabs and sidebar rows can't be
+    /// dragged. A long press that opens a menu over something draggable also begins UIKit's drag
+    /// lift, which UIKit pauses while the menu is up (so the preview can be dragged out of it);
+    /// XCUITest counts that paused lift as an animation and waits 60 s before each step taken with
+    /// the menu open (docs/decisions.md, "UI test idle stalls"). UI tests that only use those menus
+    /// pass it; tests of dragging never do. Users always have drag.
+    public static let disablesMenuDrag = isActive
+        && ProcessInfo.processInfo.arguments.contains("-PlainUITestNoMenuDrag")
+
     /// `-PlainResetStore` with `-PlainTestStore`.
     public static let resetRequested = mode == .testStore
         && ProcessInfo.processInfo.arguments.contains(resetArgument)

@@ -303,6 +303,21 @@ screen's sensor regions, and `-PlainStatusRegion 807,0,144,82` (landscape; `525,
 portrait) to stand in for the status items' region the unfolded Duo reports, so the status row
 reads it as the device does. Limits in `docs/research/notes.md`.
 
+A UI test that waits 60 s per step ("App animations complete notification not received"):
+XCUITest calls the app idle only when UIKit's animation states have stopped as often as they
+started (it counts `UIViewAnimationState`'s `animationDidStart:` and `animationDidStop:finished:`;
+plain Core Animation such as the caret's blink is not in that count). Run the test with
+`TEST_RUNNER_PLAIN_MATRIX_ARGS=-PlainIdleProbe` (Debug builds): once a second the app writes
+`tmp/plain-idle-probe.log` in its data container (`xcrun simctl get_app_container <udid>
+dev.abrahamgonzalez.plainbrowser data`) with each UIKit animation state still open after 2 s (its
+animations' key paths, layers and the stacks that added them), each property animator still
+active, each layer animation older than 2 s in any window, and each display link still unpaused
+or update link still enabled (`Plain/IdleProbe.swift`). What it found so far is in `docs/decisions.md`, "UI test
+idle stalls". The two causes it found are handled for tests only: in an isolated Debug run the
+software keyboard never minimizes for XCUITest's typing (`Plain/TestKeyboard.swift`), and a UI
+test that long-presses for a menu but drags nothing passes `-PlainUITestNoMenuDrag` (isolated
+runs only: no drag lift under the menu).
+
 ## TestFlight
 
 `scripts/testflight.sh <notes-file> [--build N] [--skip-upload] [--cloud | --auto] [--dry-run]` ships the current checkout:

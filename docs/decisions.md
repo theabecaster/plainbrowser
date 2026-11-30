@@ -5026,3 +5026,78 @@ Owner: "fix all known gaps and issues now". The chrome items of docs/polish-back
   pane, under the reader and the page state). A page as it loads keeps WebKit's own fill; the
   system picks the status bar's light or dark text from what is under it (white over the dark
   ground in the captures).
+
+## UI test idle stalls: UIKit's, not Plain's (2026-11-29)
+
+XCUITest waits up to 60 s before each step for "App animations complete". XCTAutomationSupport
+decides that by counting `-[UIViewAnimationState animationDidStart:]` against
+`animationDidStop:finished:`; plain Core Animation (the caret's blink, the glass's `match-*`
+animations, layers Plain animates by hand) is not counted. A debug probe (`-PlainIdleProbe`,
+`Plain/IdleProbe.swift`, docs/development.md) logs each UIKit animation state still open after
+2 s with the stacks that added its animations. Every stall it caught on iPhone 17, iPad mini and
+iPad Pro simulators had one of two causes, both in UIKit, and none was a Plain animation:
+
+- **A context menu from a drag source keeps UIKit's drag lift open.** A long press on a link (the
+  web view's drag), a sidebar row or a strip tab (the collection view's drag) begins a drag lift
+  (`_UIDragSourceLiftEffect`) together with the menu. UIKit pauses the lift's property animator at
+  0 while the menu is up, so the preview can still be dragged out of the menu, and holds a hidden
+  view at (-500, -500) for it. The paused animator renders nothing and costs no frames, but its
+  animation state stays open until the menu closes, so each step taken with such a menu open waits
+  the full 60 s (`PrivateModeTests.testOpenLinkInPrivateTab`: 3 waits, 222 s and 234 s on an
+  iPhone 17 simulator; the sidebar test in `SplitEntryTests`: past its 240 s allowance). Menus
+  from buttons (Tabs, the pill, "+") do not wait. Kept: dragging a link or a tab out of its menu
+  is how a tab reaches another window or pane, and the only app-side cure, turning the drag off
+  while a menu shows, would take that away.
+- **The software keyboard's minimize when XCUITest's typing switches the simulator to a hardware
+  keyboard.** Mid-test, `UIKeyboardImpl hardwareKeyboardAvailabilityChanged` minimizes the
+  keyboard to the iPad's floating shortcuts bar; the bar's glass backdrop
+  (`TUISystemInputAssistantView`, `UIKBInputBackdropView`) gets `bounds` and `position` animations
+  (0.383 s, the keyboard's own) whose stops never come, and the app never idles again
+  (`FocusCaptureTests.testCaptureAddressFocus` on the iPad mini: 4 of 12 runs, 290 s with three
+  waits against 40 to 55 s). Nothing is left on any layer: the animations ended, only UIKit's stop
+  callbacks were lost. Plain has no hand in it: the call comes from a system notification, inside
+  the keyboard's own animation. `PrivateWideTests.testASplitEndsWhenTheModeChanges` on the iPad
+  Pro stalled the same way (right after typing into the field, nothing on any layer but the
+  caret) in 2 of 6 runs, both before the probe counted animation states, so that one is the same
+  cause by its pattern, not by a caught stack.
+
+Not changed for users: no app code works around either. Considered: dropping the shortcuts bar's
+groups from the address field (no bar, so nothing to minimize; it would take undo and paste away
+from iPad users for a test artifact), and turning off drag interactions while a menu is open
+(above).
+
+**The test side (same day).** UI tests run on Debug builds no longer pay the keyboard's wait, and
+the tests that pass `-PlainUITestNoMenuDrag` no longer pay the menu's; users keep drag and the
+keyboard as they were.
+
+- The keyboard: the probe's later runs caught the minimize's own stack. Each `typeText` flips
+  `_UIDeviceHardwareKeyboardAvailabilityDidChangeNotification` twice (attached, then gone), and
+  when the second flip lands inside the minimize's 0.38 s, the minimize's animation state (the
+  keyboard backdrop's opacity and glass diffuse) is freed with a start never stopped; XCUITest's
+  count never comes back to zero. The iPad Pro's `StateRulesTests` stalls
+  (`testFailedPillAndFindReplacesTheBar`, `testLastPrivateCloseReturnsToRegularWithNoReopen`)
+  start where the keyboard comes up too. Fix: in isolated runs of Debug builds the software
+  keyboard never minimizes for a hardware keyboard (`Plain/TestKeyboard.swift`: UIKit's private
+  `_shouldMinimizeForHardwareKeyboard`, `_allowMinimizeForHardwareKeyboard` and
+  `+[UIKeyboard shouldMinimizeForHardwareKeyboard]` answer NO), so there is no minimize to
+  interrupt. Release builds don't contain it, so users' keyboards are the system's. Tried first,
+  per simulator, as the lead asked: iOS's `AutomaticMinimizationEnabled` (in
+  `com.apple.Preferences`, `com.apple.keyboard.preferences` and the global domain),
+  `SoftwareKeyboardShownByTouch`, and CoreSimulator's own hardware keyboard switch
+  (`setHardwareKeyboardEnabled:keyboardType:error:`, off). The probe showed UIKit still deciding
+  to minimize after each (`shouldMinimizeForHardwareKeyboard` = 1 on every attach), and the stall
+  still came with three of them (iPad mini: `com.apple.Preferences` 1 stall in 3 runs, the
+  switch 1 in 2, `SoftwareKeyboardShownByTouch` 1 in 1), so the simulators keep their defaults. Rejected: longer test allowances (the wait stays).
+- The menu: `-PlainUITestNoMenuDrag` (`TestIsolation.disablesMenuDrag`, isolated runs only)
+  turns off the strip's and sidebar's drag and WebKit's link drag (`_setDragInteractionPolicy:`,
+  never), so a long press opens its menu with no drag lift under it. `SplitEntryTests` (no test
+  there drags) and `testOpenLinkInPrivateTab` pass it; drag tests (`TabReorderTests`,
+  `TabDragCaptureTests`, the panes' drops) never do. Rejected: closing the menu as soon as its
+  action is chosen (the wait is inside `press(forDuration:)`, before any action), and finishing
+  the paused lift from app code (it is UIKit's, with no public handle).
+- A third cause, Plain's own, found while tracing the iPad Pro's `StateRulesTests` stalls (Find
+  on Page, a new private tab): every start screen (`EmptyTabView`) fades its button and shortcuts
+  when the keyboard comes or goes, the ones off screen too (another window's, one drawn for a
+  card's picture). A fade started outside a window never reports its stop, so the app never
+  idled again. A start screen off screen, or under a hidden or clear view, now sets its alphas
+  without the fade; there was nothing to see.

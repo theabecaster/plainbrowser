@@ -30,7 +30,9 @@ final class SplitEntryTests: XCTestCase {
             addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
         }
         let app = XCUIApplication.isolated()
-        var arguments = ["-PlainTabLayout", layout] + extra
+        // No test here drags: an entry's or a row's menu opens without the drag lift under it,
+        // which XCUITest would wait 60 s on (`TestIsolation.disablesMenuDrag`).
+        var arguments = ["-PlainTabLayout", layout, "-PlainUITestNoMenuDrag"] + extra
         if !pages.isEmpty { arguments += ["-PlainOpen", pages.map(url).joined(separator: ",")] }
         if !privatePages.isEmpty { arguments += ["-PlainOpenPrivate", privatePages.map(url).joined(separator: ",")] }
         app.launchArguments += arguments

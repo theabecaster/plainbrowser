@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import DesignSystem
 import os
 import PerfSignposts
@@ -194,7 +195,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         collectionView.delegate = self
         collectionView.dragDelegate = self
         collectionView.dropDelegate = self
-        collectionView.dragInteractionEnabled = true
+        collectionView.dragInteractionEnabled = !TestIsolation.disablesMenuDrag
         collectionView.alwaysBounceVertical = true
         collectionView.showsVerticalScrollIndicator = false
         collectionView.translatesAutoresizingMaskIntoConstraints = false

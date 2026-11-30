@@ -7,6 +7,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     ) -> Bool {
         // Windows a test run opened never come back in the owner's app (`SceneState`).
         SceneState.destroyTestSessions()
+        #if DEBUG
+        IdleProbe.startIfRequested()
+        TestKeyboard.keepSoftwareKeyboardIfTesting()
+        #endif
         return true
     }
 

@@ -88,14 +88,6 @@ and the pill's halo over dark pages are under "Device pass").
 
 - **Pointer and drag reveals have no UI test.** XCUITest has no iPad hover, and a drag held over
   the band is not scriptable there; both run the band tap's path (`revealWholeBar`).
-- **An animation that sometimes never ends on iPad simulators.** `FocusCaptureTests` on the iPad
-  mini (and once on the iPad Pro) can wait 60 s per step ("App animations complete notification
-  not received") from the moment the search sheet is open over a page, then run out of time. It
-  happens with and without the strip's change (1 of 7 runs before the page-alone latch, 1 of 6
-  after "no strip, no page-alone check", and on another lane's dev build), more often on an idle
-  host than a loaded one, so it is a race in the sheet or the keyboard, not the strip. Asking
-  the page's scroll view for its state on every band update with no strip made it frequent
-  (9 of 16), which is why the band no longer asks without a strip. Find what keeps animating.
 
 ### Page sheet popover motion (2026-11-29, sheet motion lane)
 
@@ -135,23 +127,6 @@ and the pill's halo over dark pages are under "Device pass").
   the pill's and the host's text baseline and size exactly at 0.4. Also polish there: the strip's
   tabs show as fragments under the pill as it tucks (fade a little earlier), and a tab coming out
   of the band is cut by the bar's edge on its way.
-- **The link menu's idle wait on iPhones.** `PrivateModeTests.testOpenLinkInPrivateTab` waits
-  60 s three times ("App animations complete notification not received") after the long press
-  on a link, so it takes about 215 s on an iPhone 17 simulator (allowance raised to 240 s in the
-  phone bar lane's runs). The same on origin/dev b1f6a37b (213 s, three misses), so not the bar.
-  2026-11-29 (private stay lane): it also runs past a 180 s allowance on the Duo's inner screen,
-  on origin/dev 151ae4d5 too, so not the switcher's list either.
-
-### Empty tabs are tabs (2026-11-29, empty-tab lane)
-
-- **Failing on origin/dev too (b4f2ada7, simulator, 2026-11-29):**
-  `SplitEntryTests/testSidebarShowsTheSplitAsOneRow` and
-  `testMenuOfAParkedEntrySeparatesWithoutTouchingThePage` time out on the Duo's inner screen and
-  the iPad Pro 13"; `StateRulesTests/testPrivateCardCloseOffersNoReopen` stalls on "App animations
-  complete" on the iPad Pro now and then (failed on dev, passed on this lane, in one back-to-back
-  run). `PrivateWideTests/testASplitEndsWhenTheModeChanges` and `testOwnerStepsStayPrivateWide`
-  stalled the same way once in a long iPad run, and passed alone on this lane and on dev
-  (b047f07d). Not caused by the empty-tab lane.
 
 ## Wait (active lanes)
 

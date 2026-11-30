@@ -4882,3 +4882,33 @@ swapped the card's paper and mark for the live start screen at its start.
   draws the missing picture before its zoom (one draw, about 14 ms on the simulator). The
   alternative, the old look's picture as a stand-in, would show the wrong size or colors on the
   card the zoom lands on.
+
+## Test and tooling gaps (2026-11-29, gaps-tests lane)
+
+- **UI tests tap in the window, never in the app's frame.** On the Duo's inner screen XCUITest
+  reports the app's frame in the screen's portrait axes (669 × 951) while the window and every
+  element are in the interface's landscape ones (951 × 669), so `app.coordinate(...)` landed off
+  the screen. Every test now goes through `windowPoint`, `tapInWindow` and `windowFrame`
+  (`PlainUITests/SmokeTests.swift`); on phones and full-screen iPads the two frames are equal, so
+  nothing moves there. Taps whose purpose is to close something use the intent, not a place:
+  `closeSearchSheet()` (the sheet's handle or Cancel, else a tap outside) and
+  `tapOutsideOverlay()`. A blind tap near the top hit the address bar under a top bar.
+- **`tapOutsideOverlay` reads where the bar is from the app's rule, not from the pill.** The app
+  puts the bar on top where Tab Layout applies (`DuoLayout.tabLayoutAvailable`: a window regular in
+  both size classes and at least 640 pt wide). The pill's place misled it: the start screen's
+  Search button sits mid-screen and the first-run field rests up by the keyboard, so on an iPhone
+  it tapped the bottom-left corner, on the sheet or a key, and closed nothing.
+- **Tests use identifiers where a label is shared.** "Reload" is the pill's button and the page
+  sheet's item: EngineTests picks `menu.reload`.
+- **History on a regular width is the side pane** in FeatureSheetTests, as in SidePaneTests; the
+  regular check reads the window's size class, not the Settings form sheet's (compact inside a
+  regular window).
+- **The page sheet's popover closes up its rows when the window is too short**
+  (`FixedChoices.pageSheetTightSpacing`, `PageSheetController.fitPopover`). On the Duo's inner
+  screen in landscape the tallest page menu needed about 600 pt and got about 565 under More: the
+  last row was cut at the window's edge and the card scrolled, so `testPageMenuFitsTheScreen`
+  was right and the app was wrong. The check runs once, before the first frame and the popover's
+  growth; the regular spacing stays wherever it fits.
+- **CI shards accept PlainTests as the bare target.** A hosted runner listed the target, not its
+  tests, and the shard check stopped the third shard ("tests the shards don't know: PlainTests").
+  The shards run PlainTests whole, so it is the same unit (`scripts/lib/smoke-shards.zsh`).

@@ -73,20 +73,13 @@ No open items: the seven were done on 2026-11-28 (the local network prompt's dev
 "Device pass (owner)").
 
 ### B6: left over
-- [B6] **CaptureTests still stop on the Duo's inner screen** after the four menu taps were moved to
-  `tapOutsideOverlay`/`closeStartSheet`: `testCaptureStateRules` goes on to the blind taps at the
-  top of the screen near its "more" sheets (the `0.5, 0.1` taps in that test), and
-  `testCapturePolish` stops at `galleryNewTab` after the pill's pull (the switcher does not open
-  there). `tapOutsideOverlay` itself picks the bottom-left corner on an iPhone 17 in some states
-  (the first-run page, the more sheet), where it did not close the sheet; do not swap the other
-  taps until its bar-on-top check is fixed (SmokeTests, not B6's file). Two `IntroTests` icon
-  tests also fail on the Duo inner screen on dev (`testSettingsOffersAppIconWhereTheIconCanChange`,
-  `testNoIconPickerWhereTheIconCannotChange`).
+
+Done 2026-11-29 (gaps-tests lane, docs/decisions.md "Test and tooling gaps").
 
 ### Page appearance, both ways (2026-11-28) — bucket B7
 
 Seven of the eight items were fixed on 2026-11-28 (docs/decisions.md, "Page appearance: polish
-bucket B7"). Left: one of them, and one found on the way.
+bucket B7"). Left: one of them (the blank engine captures were fixed on 2026-11-29).
 
 - **The suggestion card's saturated glass and the pill's halo over dark pages** (design review):
   chrome, looked at by B7 and left. In a light Plain over a dark page the card reads gold: its
@@ -96,11 +89,6 @@ bucket B7"). Left: one of them, and one found on the way.
   every glass control, not a change inside the card. The halo is the pill's `ChromeScrim`
   (shell). Capture: `DarkPagesUITests/testCapturePageThemes`, `pt-app-light-0-suggestion`.
   Judge both on the Duo over a dark page before changing either.
-- **Engine test captures come out blank** (found by B7). `DarkPagesTests.capture`
-  (`TEST_RUNNER_PLAIN_CAPTURE_DIR`) writes a white picture for every page on the test Macs, the
-  older tests' pages too: `takeSnapshot` in the package's test host draws nothing. Not checked
-  on dev. The fixtures that exist only in the engine tests (galleries, shadows, borders) have
-  no picture to read until it is fixed (`drawHierarchy` after a frame, or a hosted test app).
 
 ## New
 
@@ -137,28 +125,21 @@ bucket B7"). Left: one of them, and one found on the way.
 
 ### Page sheet popover motion (2026-11-29, sheet motion lane)
 
-- **Wide-screen UI tests that fail on `dev` too** (iPad Pro 13" and Duo inner, origin/dev
-  b1f6a37b, same results with the motion): `FeatureSheetTests` `testAddedFavorite…` ("Remove
-  from Favorites" is not a button in the page sheet: Favorite is a captioned chip there),
-  `testHistoryShows…` and `testSheetDoneSits…` (History opens in the side pane on a regular
-  width; the tests wait for `historySheet`); on the Duo inner screen only, `PageFeatureTests`
-  `testPrintAndSaveAsPDF` and `testTranslatePageAndShowOriginal` (next item) and
-  `testPageMenuFitsTheScreen`
-  (menu.history ends 4 pt below the 669 pt window: the popover scrolls by 4 pt there).
-- **iPhone 17 tests that fail on `dev` too** (origin/dev c3d4a513, test Mac): `EngineTests`
-  `testBlockingTurnsOffAndOnForTheSite` and `testDesktopSiteIsRememberedAcrossReloads` ("Reload"
-  matches two buttons: the pill's and the page sheet's), `MediaTests`
-  `testNativePlayerRotatesToLandscapeAndBack` (the page never says "Left native player, scroll
-  kept"). On GitHub's runners 9 more Smoke tests timed out at 120 s and passed on a test Mac;
-  the runners' third shard stopped at once ("tests the shards don't know: PlainTests").
-- **Taps from the app's frame miss on the Duo's inner screen.** XCUITest reports the app's
-  frame there in the screen's portrait axes (669 × 951) while the window and its elements are
-  in the interface's landscape ones (951 × 669), so `app.coordinate(withNormalizedOffset:)`
-  lands off the screen and closes nothing; the next More tap then closes the menu instead of
-  opening it. `tapOutsideOverlay` now takes its point from the window (the "tap outside doesn't
-  close the popover on the Duo inner" report: a test bug, not the app's). About 20 other tests
-  still tap from `app.coordinate` (`PageFeatureTests.closeMenu`, `AppearanceTests`,
-  `PillReloadTests`, `SuggestionTests` and others); move them to the window too.
+- **A turn with the native player up moves the page** (`MediaTests`
+  `testNativePlayerRotatesToLandscapeAndBack`, iPhone 17; fails on dev 0a9f59cc too). Not the
+  test: the page really comes back 70 to 100 pt lower. The page's own log of its viewport through
+  the turn: 402 → 874 → 750 → 688 → 216 → 402 pt wide, while Plain's panes are only ever 750 and
+  402 (the `duo` log). The 688 and 216 come from the side insets of the phone on its side
+  (`applyEdgeToEdgePageInsets`, 62 pt a side) still set while the web view already has the other
+  orientation's frame: `updatePageInsets` waits for the transition's end. A 216 pt layout reflows
+  the page and its scroll anchor is lost; after the player closes the page also creeps 25 pt three
+  times. Fix in the shell: drop or swap the side insets with the frame at the turn's start, so
+  WebKit never lays out at a width no screen has; then check the creep. Verify: the test as is,
+  and the page's own trace (log `innerWidth` and `scrollY` on `resize` in `TestServer`'s media
+  script).
+- **GitHub's runners are slow for Smoke**: on origin/dev c3d4a513 nine Smoke tests timed out at
+  120 s there and passed on a test Mac. CI is advisory; raise the runners' allowance if it
+  matters.
 - **Hit testing during the popover's growth** (code review): taps land where the menu rests,
   not where its 0.36 s growth shows it, like every UIKit transform animation. A tap in the first
   ~0.15 s on a row near the card's far corner could hit its neighbor. Not seen; check on the

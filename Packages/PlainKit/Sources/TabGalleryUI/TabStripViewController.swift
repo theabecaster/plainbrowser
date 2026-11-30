@@ -498,6 +498,9 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell {
     var closeControl: UIView { closeButton }
     private var isInOtherPane = false
     private var isOnScreen = false
+    /// The cell shows the tab on screen: a solid card ringed in Lagoon (its lift cuts outside
+    /// the ring, `TabDragPreview.parameters(ringedPlate:)`).
+    var showsOpaquePlate: Bool { isOnScreen }
     /// The tab the cell shows: a change of its mark animates only for the same tab.
     private var shownID: UUID?
     private static let tileSize: CGFloat = 22

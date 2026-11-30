@@ -156,7 +156,11 @@ dark pages, is under "Device pass").
 - **The address handoff is a swap** (gaps-chrome lane): the pill now goes in one frame (0.39–0.4)
   above a host already whole, because a fading pill's glass hides the host under it. If the swap
   of the two glass shells shows on the Duo, draw the host's text above the pill during the
-  handoff (a label in the chrome's row, not in the band under it) and fade again.
+  handoff (a label in the chrome's row, not in the band under it) and fade again. Design review
+  round 2 (polish): at the swap the text's size and the capsule's shape change a little; match
+  the pill's and the host's text baseline and size exactly at 0.4. Also polish there: the strip's
+  tabs show as fragments under the pill as it tucks (fade a little earlier), and a tab coming out
+  of the band is cut by the bar's edge on its way.
 - **The link menu's idle wait on iPhones.** `PrivateModeTests.testOpenLinkInPrivateTab` waits
   60 s three times ("App animations complete notification not received") after the long press
   on a link, so it takes about 215 s on an iPhone 17 simulator (allowance raised to 240 s in the

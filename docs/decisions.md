@@ -4941,7 +4941,10 @@ swapped the card's paper and mark for the live start screen at its start.
   out. The pool now gives the scroll view the obscured sides as its own horizontal insets with
   every inset change (`UIScrollView.followObscuredSides`, also the reader's), keeping the page's
   horizontal place. Checked both ways round (`RotationTests`: equal margins, page plus insets is
-  the window). With the page where WebKit's viewport is, the turn showed no passing width.
+  the window), on an iPhone 17, SE and 17 Pro Max. The passing width at a turn's start stays
+  (278 pt on an iPhone 17 turning upright, sometimes): WebKit hears of a web view's new frame and
+  of its new insets in two calls, and either order leaves one width between them (the new frame
+  with the old sides, or the old frame with the new); public API has no way to hand it both.
 - **AppearanceTests closes the search with `closeSearchSheet()`**: the Duo inner failure was
   the test's tap, not the app (the chrome lane owns the app side of Appearance).
 - **CI shards accept PlainTests as the bare target.** A hosted runner listed the target, not its

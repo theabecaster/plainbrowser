@@ -101,8 +101,10 @@ and the pill's halo over dark pages are under "Device pass").
 
 - **A width between frame and insets at a turn's start.** WebKit hears of a web view's new
   frame and of its new insets in two messages; a page can show for a frame or two at the width
-  between them (278 pt on an iPhone 17 turning upright, the turn's frame strip). The place is
-  kept to the point anyway (`PageTurnAnchor`). Public API has no way to hand WebKit both at once.
+  between them (278 pt on an iPhone 17 turning upright, 298 on the Duo's outer screen; not every
+  turn). The place is kept to the point anyway (`PageTurnAnchor`). Setting the insets first only
+  moves the passing width to the other side (the old frame with the new sides); public API has no
+  way to hand WebKit both at once. Unchanged by the side-insets fix of 2026-11-29.
 - **GitHub's runners are slow for Smoke**: on origin/dev c3d4a513 nine Smoke tests timed out at
   120 s there and passed on a test Mac. CI is advisory; raise the runners' allowance if it
   matters.

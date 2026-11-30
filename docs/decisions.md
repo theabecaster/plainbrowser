@@ -5138,8 +5138,13 @@ Looked at by B7 (2026-11-28), which fixed two (a border shorthand from one varia
   Storage's delete, so an answer given in between could be written after the delete and survive.
   Storage now counts the clears that delete the permission answers (`sitePermissionClears`,
   bumped as the delete commits, on the writer). The pool reads the store's mark synchronously as
-  the answer comes (`SitePermissionStore.clearMark`) and writes the answer once for all its
+  the prompt goes up (`SitePermissionStore.clearMark`) and writes the answer once for all its
   permissions with it (`setAllowed(_:_:forSite:ifNotClearedSince:)`); the write checks the mark
-  inside its own transaction and is dropped when a clear committed since. An answer given after
-  the clear is kept, as before. Site Settings' own changes go the same way. Private answers are
-  in memory and are replaced by the pool itself, so they had no such race.
+  inside its own transaction and is dropped when a clear committed since. Read at the answer
+  instead, the mark could already be the cleared one (the answer's task resumes after the user
+  tapped, and the delete can commit in between; code review). So the rule changes: a clear while
+  a prompt shows leaves its answer unremembered, whether the user answered just before or just
+  after it; the page still gets the answer this once and the site asks again next time (the
+  2026-11-29 entry kept an answer given after the clear). A prompt that starts after the clear is
+  remembered as usual. Site Settings' own changes carry the mark too. Private answers are in
+  memory and are replaced by the pool itself, so they had no such race.

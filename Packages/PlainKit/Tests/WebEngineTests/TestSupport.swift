@@ -62,6 +62,8 @@ final class FakeHost: EngineHost {
     var resubmitAsks = 0
     var permissionAnswer = true
     var permissionAsks: [(permissions: [SitePermission], site: String)] = []
+    /// Runs while the prompt is up, before the answer comes back (a clear racing the prompt).
+    var whilePermissionAsks: (() async -> Void)?
     var startedDownloads: [Download] = []
     var endedDownloads: [Download] = []
 
@@ -114,6 +116,7 @@ final class FakeHost: EngineHost {
 
     func tab(_ tab: Tab, allow permissions: [SitePermission], forSite site: String) async -> Bool {
         permissionAsks.append((permissions, site))
+        await whilePermissionAsks?()
         return permissionAnswer
     }
 

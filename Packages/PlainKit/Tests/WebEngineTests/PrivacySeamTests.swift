@@ -150,6 +150,25 @@ struct PrivacySeamTests {
         #expect(try await database.sitePermissions(forSite: site) == ["motion": true])
     }
 
+    /// The other order: the delete commits while the prompt is up (the user answered just before
+    /// it, and the answer's task resumes after it), the pool not yet told. Not remembered.
+    @Test func anAnswerWhoseClearCommitsWhileThePromptIsUpIsNotRemembered() async throws {
+        let database = try AppDatabase.inMemory()
+        let store = ClearFirstPermissionStore(database: database)
+        store.stopClearing()
+        let harness = try await Harness(permissionStore: store)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/a", in: tab)
+        let site = "https://a.example"
+        harness.host.whilePermissionAsks = { try? await database.clearSiteSettings() }
+
+        #expect(await harness.pool.decide([.motion], site: site, for: tab))
+        #expect(database.sitePermissionClears == 1)
+        #expect(try await database.sitePermissions(forSite: site).isEmpty, "the answer went with the clear")
+    }
+
     @Test func afterTheClearAPrivateTabIsAskedAgain() async throws {
         let harness = try await Harness()
         defer { harness.cleanUp() }

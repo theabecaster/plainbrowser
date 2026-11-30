@@ -1672,21 +1672,22 @@ public final class WebViewPool {
         // A private ask belongs to its private session: a later session never shares it.
         let key = unknown.map(\.rawValue).joined(separator: ",") + " " + site + (tab.isPrivate ? " private \(session)" : "")
         if let pending = pendingPermissionAsks[key] { return await pending.value }
+        // Read as the prompt goes up, before any wait: a clear that deletes the stored answers
+        // while it shows (whether the user answered before or after it) leaves the answer
+        // unremembered; the page still gets it this once. The store's mark is checked inside its
+        // write, so a delete that lands before the pool hears of the clear drops it too.
+        let askedAt = siteSettingsGeneration
+        let store = siteChoices(for: tab).permissions
+        let mark = store.clearMark()
         let ask = Task { [weak self] in
             let allowed = await Signposts.prompt("permission") {
                 await host.tab(tab, allow: unknown, forSite: site)
             }
-            // Kept in the answers in effect when the user answered (after Clear History and Data:
-            // the ones left, private ones included), unless the private session has ended.
-            guard let self, !tab.isPrivate || session == privateSessionGeneration else { return allowed }
-            let answeredAt = siteSettingsGeneration
-            let store = siteChoices(for: tab).permissions
-            // The store's own mark, read as the answer comes: a clear whose delete lands before
-            // this write (the pool hears of it only afterwards) drops it inside the store's write.
-            let mark = store.clearMark()
+            guard let self, askedAt == siteSettingsGeneration,
+                  !tab.isPrivate || session == privateSessionGeneration else { return allowed }
             await store.setAllowed(allowed, unknown, forSite: site, ifNotClearedSince: mark)
             // A clear that came while it was written takes this answer too.
-            guard answeredAt == siteSettingsGeneration, !tab.isPrivate || session == privateSessionGeneration else {
+            guard askedAt == siteSettingsGeneration, !tab.isPrivate || session == privateSessionGeneration else {
                 return allowed
             }
             for permission in unknown { siteAnswers[Self.answersKey(site, isPrivate: tab.isPrivate), default: [:]][permission] = allowed }

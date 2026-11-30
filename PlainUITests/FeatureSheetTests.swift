@@ -112,9 +112,10 @@ final class FeatureSheetTests: XCTestCase {
 
         // No wait for the 2 s history batch: History writes what is queued before it reads.
         pageMenu(app, pick: "History")
-        // A sheet on a compact width; on a regular one (the Duo's inner screen, an iPad) History
-        // opens in the side pane beside the page, the same screen without Done.
-        let regular = app.windows.firstMatch.horizontalSizeClass == .regular
+        // A sheet where the bar is at the bottom; under a top bar (the Duo's inner screen, an
+        // iPad) History opens in the side pane beside the page, the same screen without Done
+        // (the app's rule: the side pane is where the top bar is, `DuoLayout.sidePaneAvailable`).
+        let regular = app.chromeOnTop
         let sheet = app.otherElements[regular ? "sidePane" : "historySheet"]
         XCTAssertTrue(sheet.staticTexts["Plain Test A"].waitForExistence(timeout: 5))
         XCTAssertTrue(sheet.staticTexts["Plain Test B"].exists)
@@ -201,9 +202,9 @@ final class FeatureSheetTests: XCTestCase {
         continueAfterFailure = true
         go(app, to: "/a", heading: "Page A")
         var cards: (minX: CGFloat, maxX: CGFloat)?
-        // The window's width class, not the sheet's: Settings is a form sheet, compact inside a
-        // regular window.
-        let regular = app.windows.firstMatch.horizontalSizeClass == .regular
+        // The window's rule, not the sheet's size class: Settings is a form sheet, compact inside
+        // a regular window. History is in the side pane where the top bar is.
+        let regular = app.chromeOnTop
         for (item, identifier) in [("menu.settings", "settingsSheet"), ("History", "historySheet")] {
             pageMenu(app, pick: item)
             let sheet = app.otherElements[identifier]

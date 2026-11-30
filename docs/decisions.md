@@ -4905,10 +4905,19 @@ swapped the card's paper and mark for the live start screen at its start.
   regular window).
 - **The page sheet's popover closes up its rows when the window is too short**
   (`FixedChoices.pageSheetTightSpacing`, `PageSheetController.fitPopover`). On the Duo's inner
-  screen in landscape the tallest page menu needed about 600 pt and got about 565 under More: the
-  last row was cut at the window's edge and the card scrolled, so `testPageMenuFitsTheScreen`
-  was right and the app was wrong. The check runs once, before the first frame and the popover's
-  growth; the regular spacing stays wherever it fits.
+  screen in landscape the tallest page menu needed 611 pt and got 565 under More: the last row
+  was cut at the window's edge and the card scrolled, so `testPageMenuFitsTheScreen` was right
+  and the app was wrong. Tight insets (16 above, 12 under) and the widest gap between rows that
+  fits (7 pt there, never under 4). The check reads the presentation, not the size class (a
+  popover's content is compact in a regular window), and runs before the first frame and the
+  popover's growth; the regular spacing stays wherever it fits (every iPad, shorter menus).
+- **Engine test captures draw the page's PDF** (`DarkPagesTests.capture`, `WKWebView.pdf`).
+  `takeSnapshot` and `drawHierarchy` gave empty pictures in the package's test host (they read
+  composited layers the host's window never shows); the PDF is painted by the web process. A
+  hosted test app was the other way out, at the cost of a new target.
+- **Not fixed here: a turn with the native player up moves the page** (`MediaTests`
+  `testNativePlayerRotatesToLandscapeAndBack`). The test is right; the cause is the phone's side
+  insets applied to the other orientation's frame mid-turn (docs/polish-backlog.md).
 - **CI shards accept PlainTests as the bare target.** A hosted runner listed the target, not its
   tests, and the shard check stopped the third shard ("tests the shards don't know: PlainTests").
   The shards run PlainTests whole, so it is the same unit (`scripts/lib/smoke-shards.zsh`).

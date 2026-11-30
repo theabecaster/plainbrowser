@@ -220,8 +220,10 @@ final class FocusCaptureTests: XCTestCase {
         closed("3-after-page-tap")
         open("swipe")
         let frame = app.otherElements["searchCard"].frame
-        let start = app.windowPoint(.zero)
-            .withOffset(CGVector(dx: frame.midX * tapScale, dy: (frame.minY + 120 / tapScale) * tapScale))
+        let window = app.windowFrame
+        let start = app.windowPoint(.zero).withOffset(CGVector(
+            dx: (frame.midX - window.minX) * tapScale, dy: (frame.minY - window.minY + 120 / tapScale) * tapScale
+        ))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 260)))
         closed("4-after-swipe")
     }
@@ -286,9 +288,11 @@ final class FocusCaptureTests: XCTestCase {
     }
 
     private func point(_ element: XCUIElement, _ app: XCUIApplication) -> XCUICoordinate {
+        // Element frames are in screen points; the offset is from the window's origin.
         let frame = element.frame
+        let window = app.windowFrame
         return app.windowPoint(.zero)
-            .withOffset(CGVector(dx: frame.midX * tapScale, dy: frame.midY * tapScale))
+            .withOffset(CGVector(dx: (frame.midX - window.minX) * tapScale, dy: (frame.midY - window.minY) * tapScale))
     }
 
     private func tap(_ element: XCUIElement, _ app: XCUIApplication) {

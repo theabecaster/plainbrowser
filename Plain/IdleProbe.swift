@@ -50,7 +50,7 @@ enum IdleProbe {
             let name = note.name.rawValue
             guard name.localizedCaseInsensitiveContains("hardwarekeyboard") else { return }
             let now = CACurrentMediaTime()
-            Task { @MainActor in write("t=\(fmt(now)) notification \(name)") }
+            Task { @MainActor in write("t=\(fmt(now)) notification \(name) \(keyboardMinimizing())") }
         }
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
             MainActor.assumeIsolated { sample() }
@@ -65,6 +65,22 @@ enum IdleProbe {
         lines += DisplayLinkLedger.report(now: now)
         lines += UpdateLinkLedger.report(now: now)
         if !lines.isEmpty { write("t=\(fmt(now)) " + lines.joined(separator: "\n  ")) }
+    }
+
+    /// What the keyboard makes of a hardware keyboard: the text input preference
+    /// (`TIPreferencesController.automaticMinimizationEnabled`) and UIKit's answer
+    /// (`+[UIKeyboard shouldMinimizeForHardwareKeyboard]`). Private API, Debug probe only.
+    private static func keyboardMinimizing() -> String {
+        var parts: [String] = []
+        if let type = NSClassFromString("TIPreferencesController") as? NSObject.Type,
+           type.responds(to: NSSelectorFromString("sharedPreferencesController")),
+           let shared = type.perform(NSSelectorFromString("sharedPreferencesController"))?.takeUnretainedValue() as? NSObject {
+            parts.append("preference=\(shared.value(forKey: "automaticMinimizationEnabled") ?? "-")")
+        }
+        if let keyboard = NSClassFromString("UIKeyboard") as? NSObject.Type {
+            parts.append("shouldMinimize=\((keyboard as AnyObject).value(forKey: "shouldMinimizeForHardwareKeyboard") ?? "-")")
+        }
+        return parts.joined(separator: " ")
     }
 
     /// Whether a line first seen at `first` and last reported at `reported` is due now.

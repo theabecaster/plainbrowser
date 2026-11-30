@@ -280,9 +280,9 @@ final class TabCardView: UIView {
     }
 
     private func updatePlaceholder() {
-        // A new tab has no page: its card is its start screen. The picture the shell drew of it
-        // when it left the screen (`ThumbnailService.store`), else the mark on paper (a tab
-        // restored at launch), never a blank white card.
+        // A new tab has no page: its card is its start screen, the resting picture of its look the
+        // shell draws (`startPicture(for:)`), else the mark on paper (before the start screen was
+        // ever laid out), never a blank white card.
         let drawsStart = isBlankTab && imageView.image == nil
         blankMark.isHidden = !drawsStart
         imageView.isHidden = drawsStart

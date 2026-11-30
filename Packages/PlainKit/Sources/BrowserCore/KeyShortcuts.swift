@@ -161,7 +161,9 @@ extension ControlRules {
         case .nextTab: return state.hasNext
         case .previousTab: return state.hasPrevious
         case .selectTab(let number): return number == 9 ? tabsInList > 0 : number <= tabsInList
-        case .showAllTabs: return !state.isEditing && menuShowAllTabs
+        // Over the open field too, as in Safari: the field closes into the switcher (a New Tab
+        // whose field is up has its card like any tab).
+        case .showAllTabs: return menuShowAllTabs
         case .reader: return !state.isEditing && reader != .hidden
         case .zoomIn, .zoomOut, .actualSize: return !state.isEditing && zoom
         case .history: return !state.isEditing

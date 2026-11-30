@@ -291,6 +291,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         data.observeSettings { [weak self] in self?.settingsDidChange() }
         observeAppearance()
+        observeStartLook()
 
         tabsUI.swipe.browser = self
         tabsUI.swipe.install(on: [pill, buttonBar])
@@ -666,6 +667,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             ? makeTopGeometry(stripHeight: duo.layout?.stripHeight ?? 0) : nil
         // The open sheet follows every pass: the bounds, the lane, the keyboard's layout.
         layOutSearchSheet()
+        startGeometryMayHaveChanged()
         guard next != geometry || top != duo.topGeometry else { return }
         geometry = next
         duo.topGeometry = top

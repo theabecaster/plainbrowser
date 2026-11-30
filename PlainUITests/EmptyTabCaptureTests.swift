@@ -64,6 +64,56 @@ final class EmptyTabCaptureTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
     }
 
+    /// ⌘⇧\ from a New Tab's open field: the field closes at once and the resting start screen
+    /// zooms into its card. The last motion of the recording.
+    func testCaptureShowAllTabsFromTheOpenField() throws {
+        let app = launch()
+        go(app, to: "/a", heading: "Page A")
+        app.typeKey("t", modifierFlags: .command)
+        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 2)
+        app.typeKey("\\", modifierFlags: [.command, .shift])
+        XCTAssertTrue(newTabCard(app).waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 2)
+    }
+
+    /// After a relaunch, the first tap on a New Tab card: its start screen grows out of the card.
+    /// The last motion of the recording.
+    func testCaptureFirstGrowAfterRelaunch() throws {
+        var app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainTestStore", "-PlainResetStore"]
+        app.launch()
+        XCTAssertTrue(app.waitForFirstScreen())
+        go(app, to: "/a", heading: "Page A")
+        app.buttons["tabs"].firstMatch.tap()
+        XCTAssertTrue(app.scrollViews["tabGallery"].waitForExistence(timeout: 3))
+        app.buttons["galleryNewTab"].tap()
+        app.textFields["searchField"].typeText("x")
+        closeSheet(app)
+        app.buttons["tabs"].firstMatch.tap()
+        let page = app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard")
+            .matching(NSPredicate(format: "label BEGINSWITH 'Plain Test A'")).firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 3))
+        // Mostly under the selected New Tab in the cascade: its uncovered edge.
+        page.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5)).tap()
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].firstMatch.waitForExistence(timeout: 5))
+        XCUIApplication.leaveForAnotherApp()
+        Thread.sleep(forTimeInterval: 2)
+        app.terminate()
+
+        app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainTestStore"]
+        app.launch()
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].firstMatch.waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 2)
+        app.buttons["tabs"].firstMatch.tap()
+        XCTAssertTrue(newTabCard(app).waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 2)
+        newTabCard(app).tap()
+        XCTAssertTrue(app.scrollViews["tabGallery"].waitForNonExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 2)
+    }
+
     /// Three New Tabs: three New Tab cards beside a page.
     func testCaptureThreeNewTabCards() throws {
         let app = launch()

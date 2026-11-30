@@ -15,8 +15,10 @@ protocol GalleryHost: AnyObject {
     func galleryNewTab(private isPrivate: Bool, profile: ProfileID) -> TabID
     func galleryReopen(batch: UUID?) -> TabID?
     var galleryLastClosedBatch: UUID? { get }
-    /// An empty tab's start screen picture (its own, else its mode's), for its card.
+    /// An empty tab's card picture: its mode's resting start screen.
     func startPicture(for id: TabID) -> UIImage?
+    /// The revision of that picture, which moves when the look it shows changes.
+    func startPictureRevision(for id: TabID) -> Int
     /// Presents `profile`'s archive (the list the gallery shows).
     func galleryShowArchive(of profile: ProfileID)
     /// Whether `profile`'s archive holds anything and can be shown.
@@ -50,7 +52,15 @@ final class GalleryTabs: TabGalleryDataSource {
     /// The shown list's cards: every tab, an empty one as a New Tab card (docs/state-rules.md,
     /// principle 7).
     var tabs: [TabGalleryItem] {
-        engineTabs.galleryItems(private: isShowingPrivateTabs, profile: shownProfile)
+        let items = engineTabs.galleryItems(private: isShowingPrivateTabs, profile: shownProfile)
+        guard let host else { return items }
+        // An empty tab's card is its look's start picture: it reloads when that look changes.
+        return items.map { item in
+            guard engineTabs.isEmpty(item.id) else { return item }
+            var item = item
+            item.thumbnailRevision = host.startPictureRevision(for: item.id)
+            return item
+        }
     }
 
     var selectedTabID: UUID? { engineTabs.selectedID }
@@ -73,9 +83,8 @@ final class GalleryTabs: TabGalleryDataSource {
     }
 
     func thumbnail(for id: UUID) async -> UIImage? {
-        // An empty tab restored at launch has no picture of its own yet: its mode's start screen,
-        // the same one its card grows from when it opens.
-        if engineTabs.isEmpty(id), let picture = host?.startPicture(for: id) { return picture }
+        // An empty tab: its mode's resting start screen, the same one its card grows from.
+        if engineTabs.isEmpty(id) { return host?.startPicture(for: id) }
         return await engineTabs.pool.thumbnails.thumbnail(for: id)
     }
 

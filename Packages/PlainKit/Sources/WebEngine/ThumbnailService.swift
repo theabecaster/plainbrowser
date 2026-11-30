@@ -85,16 +85,6 @@ public final class ThumbnailService {
         }
     }
 
-    /// An empty tab's picture: its start screen as it showed when the tab left the screen, drawn
-    /// by the shell (there is no page to snapshot). Memory only: after a relaunch the card draws
-    /// the start screen's paper and mark itself, in the appearance of the moment. Supersedes a
-    /// capture in flight; the card reloads through the tab's revision.
-    public func store(_ image: UIImage, for tab: Tab) {
-        generations[tab.id, default: 0] += 1
-        cache.setObject(image, forKey: tab.id as NSUUID, cost: Self.cost(of: image))
-        tab.thumbnailRevision += 1
-    }
-
     /// The tab's thumbnail if it is decoded in memory now, else nil. Never touches the disk.
     public func cachedThumbnail(for id: UUID) -> UIImage? {
         cache.object(forKey: id as NSUUID)

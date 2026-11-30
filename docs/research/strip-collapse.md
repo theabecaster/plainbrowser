@@ -236,7 +236,9 @@ exactly these:
 - Band: `bandTranslation(reading: p, strip: s)` (unchanged formula).
 - Strip: `stripTranslation(reading:strip:)` = the band's translation (glued, bottom `gap` above
   the band's). `stripClipTop = rowBandBottom`. `stripVisibleTop`, `stripVisibleFraction`
-  (1 for a geometry with no strip). `stripAlpha(visible:) = clamp(visible / 0.35)`.
+  (1 for a geometry with no strip). `stripAlpha(visible:)`: a smoothstep over
+  `FixedChoices.stripTuckFade` (1/6 to 0.6; was `clamp(visible / 0.35)`, 2026-11-30).
+  A release with the field out adds `releaseCarry` (its spring's progress): `s = max(s, carry)`.
 - Removed: `stripProgress(collapse:reveal:)`.
 
 **UIKit** (ShellUI):

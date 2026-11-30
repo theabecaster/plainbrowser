@@ -112,21 +112,9 @@ and the pill's halo over dark pages are under "Device pass").
   3): its report reconciles the choice (`reconcileDarkPages`) without marking the page changed in
   place, so WebKit's old status fill can show over it until it loads again. Mark it there once
   its load ends (a document-token check).
-- **The strip's release spring and a drag right after it** (code review): the release animates
-  the strip's transform additively; a scroll or the bar's spring in its first 0.25 s carries the
-  rest of that offset with it for those frames. Hand the release's presentation progress to the
-  drag if it shows on the device.
 - **A bar swipe toward a tab darkened in place** (code review): its live preview slides in with
   WebKit's stale white status area; the shell's ground (`updateStatusGround`) arrives at the
   handoff. Give the preview its own ground view if it shows on the device.
-- **The address handoff is a swap** (gaps-chrome lane): the pill now goes in one frame (0.39–0.4)
-  above a host already whole, because a fading pill's glass hides the host under it. If the swap
-  of the two glass shells shows on the Duo, draw the host's text above the pill during the
-  handoff (a label in the chrome's row, not in the band under it) and fade again. Design review
-  round 2 (polish): at the swap the text's size and the capsule's shape change a little; match
-  the pill's and the host's text baseline and size exactly at 0.4. Also polish there: the strip's
-  tabs show as fragments under the pill as it tucks (fade a little earlier), and a tab coming out
-  of the band is cut by the bar's edge on its way.
 
 ## Wait (active lanes)
 
@@ -151,12 +139,6 @@ and the pill's halo over dark pages are under "Device pass").
   the maximum width.
 - [WAIT private] **Pinned tabs in the rail.** No control pins a tab yet; when one does, pinned tabs
   go first as tiles.
-- [WAIT top band] **Strip in the row.** A Safari compact-style row (tabs beside the address) in
-  inner landscape would bring the chrome from 17% to about 11%.
-- [WAIT top band] **Smooth scroll to the very top** ends at offset 0, then steps 72.5 pt down. Ease
-  the last step.
-- [WAIT top band] **Bar glide at the side pane divider's rest.** The top bar's capsules fade for a
-  few frames; keep their opacity steady.
 - [WAIT appearance] **Dark pages engine limits** (looked at by B7, 2026-11-28; two fixed: a
   border shorthand from one variable, a logo whose `src` changes). Left, each for a reason:
   anonymous `@layer` twins (CSS can't add rules to an existing anonymous layer); in-place CSSOM
@@ -167,9 +149,26 @@ and the pill's halo over dark pages are under "Device pass").
   body class change, which pages do while scrolling); closed shadow roots, `about:srcdoc` and
   `about:blank` frames, non-CORS pictures (out of a user script's reach).
 
+## Needs the owner
+
+- **Strip in the row** (inner landscape): a Safari compact-style row, the tabs beside the address,
+  would bring the chrome from 17% of the screen to about 11%. A visible design change.
+  Options: (a) keep the strip under the row, as now; (b) tabs in the row in inner landscape only,
+  the strip under it everywhere else.
+
 ## Device pass (owner)
 
 On the Duo unless noted. Each is a look, a feel or a number the simulator cannot give.
+
+- **Bar glide at the side pane divider's rest** (band lane, 2026-11-30): the top bar's capsules
+  were seen fading for a few frames as the bar glides to its new lane. Not seen in 30 fps
+  simulator strips (iPad Pro 13", every rest of a divider drag: pill and buttons at steady
+  opacity). Check: drag the side pane's divider to Half and back on the inner screen, watching the
+  pill and the button capsules as the bar settles.
+- **The address handoff's swap** (band lane, 2026-11-30): the pill now goes in one frame at 0.4
+  over a host with its exact shell, text place and size. If the swap of the two glass shells
+  still shows on the Duo, draw the host's text above the pill during the handoff (a label in the
+  chrome's row) and fade again. Check: a slow scroll at the top of a page, watching the address.
 
 - **Panes and the side pane (B4):** the split's dim on the Duo's panel, by day and at night
   (`FixedChoices.paneUnfocusedDim` 0.10, `paneUnfocusedDimDark` 0.14: enough to tell, never

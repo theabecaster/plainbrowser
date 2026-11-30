@@ -453,10 +453,12 @@ final class ChromeRowView: UIView {
     override var accessibilityElements: [Any]? {
         get {
             var elements: [Any] = []
-            let pill = pill.flatMap { $0.superview === self && !$0.isHidden && !$0.accessibilityElementsHidden ? $0 : nil }
+            // The pill as it is: its own flags say whether VoiceOver reaches it (a sinking pill
+            // hides its elements, a collapsed one stays the address to tap).
+            let pill = pill.flatMap { $0.superview === self ? $0 : nil }
             guard let bar = buttonBar, bar.superview === self, !bar.isHidden else { return pill.map { [$0] } ?? [] }
             func shown(_ kinds: [PageButton]) -> [Any] {
-                kinds.map { bar.button($0) }.filter { !$0.isHidden && !$0.accessibilityElementsHidden }
+                kinds.map { bar.button($0) }.filter { !$0.isHidden }
             }
             let leading = PageButton.allCases.filter { !ButtonBar.trailingKinds.contains($0) }
             if bar.isSplit {

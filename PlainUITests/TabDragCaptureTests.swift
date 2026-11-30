@@ -7,7 +7,8 @@ import XCTest
 /// drag, so the job script shoots the simulator from outside (`simctl io screenshot`) while
 /// `PLAIN_TABDRAG_MARK` (a file on the Mac) names the phase in progress.
 /// `PLAIN_TABDRAG_LAYOUT`: `above` (the strip, the default) or `left` (the sidebar, expanded).
-/// `PLAIN_TABDRAG_PRIVATE=1`: private tabs.
+/// `PLAIN_TABDRAG_PRIVATE=1`: private tabs. `PLAIN_TABDRAG_ONLY=menu`: only the menu's lift of the
+/// tab on screen (a long press, the menu held open), not the drags.
 @MainActor
 final class TabDragCaptureTests: XCTestCase {
     func testCaptureTabDrag() throws {
@@ -55,6 +56,16 @@ final class TabDragCaptureTests: XCTestCase {
                 ? tab.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 36, dy: tab.frame.height / 2))
                 : tab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         }
+
+        // The menu's lift of the tab on screen: a long press, then the menu held open.
+        let onScreen = tabs.matching(NSPredicate(format: "value == %@", "Selected")).firstMatch
+        phase("menu") {
+            grip(onScreen).press(forDuration: 1.5)
+            Thread.sleep(forTimeInterval: 1.5)
+        }
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
+        Thread.sleep(forTimeInterval: 1)
+        if environment["PLAIN_TABDRAG_ONLY"] == "menu" { return }
 
         // Within the list, held there, let go. The sidebar's menu opens below the row, where a
         // drag down would land on its items, so the sidebar moves the last tab up to the top.

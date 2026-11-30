@@ -52,6 +52,9 @@ final class TopBarLayout {
     /// The strip's progress toward tucked, from the field's (`StripTuck`), and the last applied.
     var tuck = StripTuck()
     var stripProgress: CGFloat = 0
+    /// The release's spring (`releaseStripTuck`): 1 to 0, times the strip's progress when it
+    /// began, is `tuck.releaseCarry`.
+    let stripReleaseDriver = SpringDriver(spring: Motion.stripRelease, restDistance: 0.001)
     /// The clip the strip tucks under: from the row band's bottom (`stripClipTop`) down, the
     /// strip's parent (`StripWell`). Its top and bottom from the root view's top.
     var stripWell: StripWell?
@@ -469,10 +472,14 @@ extension BrowserViewController {
         top.stripProgress = strip
         // The host takes over from the pill where the pill is: its center (on the status row in
         // the status zone, moving to the host's row under a full-width status bar) and its size.
-        let pillCenter = geometry.rowTop + TopChromeGeometry.rowHeight / 2 + geometry.pillTransform(progress: reading).translationY
+        let pillMove = geometry.pillTransform(progress: reading)
+        let pillCenter = geometry.rowTop + TopChromeGeometry.rowHeight / 2 + pillMove.translationY
+        // The pill's text as drawn: its offset from the pill's center scales with the pill.
+        let text = pill.hostTextPlacement
         top.band.apply(
             progress: reading, translation: geometry.bandTranslation(reading: driver, strip: strip),
-            pillSize: pill.bounds.size, pillCenterOffset: pillCenter - geometry.hostCenterY
+            pillSize: pill.bounds.size, pillCenterOffset: pillCenter - geometry.hostCenterY,
+            pillText: (CGPoint(x: text.offset.x * pillMove.scale, y: text.offset.y * pillMove.scale), text.fontSize)
         )
         guard let stripView = duo.strip?.view else { return }
         stripView.transform = CGAffineTransform(translationX: 0, y: geometry.stripTranslation(reading: driver, strip: strip))
@@ -499,17 +506,43 @@ extension BrowserViewController {
     /// at it): a latched strip comes back with the bar, from where it is, arriving out with the
     /// bar's spring, never jumping (`StripTuck.release`). With the field already out there is no
     /// spring for it to ride (another tab shown under an expanded bar, the strip part way under a
-    /// page part way down): the strip comes the rest of the way out in the bar's snap instead of
-    /// in one frame.
+    /// page part way down): the strip comes the rest of the way out in its own spring instead of
+    /// in one frame. The spring is a progress (`StripTuck.releaseCarry`), run frame by frame, so
+    /// a drag or a scroll that starts during it takes over from where the strip is drawn.
     func releaseStripTuck() {
         let top = duo.top
         let from = top.stripProgress
         top.tuck.release(current: from, collapse: collapseProgress)
-        guard collapseProgress <= 0, from > 0, !isEditingAddress, let geometry = duo.topGeometry else { return }
-        Signposts.signposter.emitEvent(Signposts.stripRelease)
-        Motion.animate(Motion.stripRelease, crossfading: top.stripWell) {
-            self.applyTopBarCollapse(self.collapseProgress, geometry: geometry)
+        guard collapseProgress <= 0, from > 0, !isEditingAddress, let geometry = duo.topGeometry else {
+            endStripRelease()
+            return
         }
+        Signposts.signposter.emitEvent(Signposts.stripRelease)
+        if Motion.prefersCrossfade {
+            endStripRelease()
+            let apply = { self.applyTopBarCollapse(self.collapseProgress, geometry: geometry) }
+            if let well = top.stripWell { Motion.crossfade(well, changes: apply) } else { apply() }
+            return
+        }
+        top.tuck.releaseCarry = from
+        top.stripReleaseDriver.jump(to: 1)
+        top.stripReleaseDriver.animate(to: 0, in: view, onFrame: { [weak self] value in
+            guard let self else { return }
+            let top = self.duo.top
+            guard self.duo.strip != nil, !self.isEditingAddress, let geometry = self.duo.topGeometry else {
+                self.endStripRelease()
+                return
+            }
+            top.tuck.releaseCarry = from * value
+            self.applyTopBand(geometry, reading: min(self.collapseProgress, ChromeRest.pill.progress), reveal: self.currentStripReveal(geometry))
+        })
+    }
+
+    /// Ends a release's spring where it is: the strip follows the field and the page alone again.
+    func endStripRelease() {
+        let top = duo.top
+        top.stripReleaseDriver.stop()
+        top.tuck.releaseCarry = 0
     }
 
     /// How much of the strip the pages' scroll positions allow (`TopChromeGeometry.stripReveal`):

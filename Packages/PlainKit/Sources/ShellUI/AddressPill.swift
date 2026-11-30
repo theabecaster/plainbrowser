@@ -914,6 +914,14 @@ final class AddressPill: UIView {
         updateAccessibilityElements()
     }
 
+    /// The host text's center from the pill's center, untransformed (it shifts off center when
+    /// Page Appearance or Reload takes room), and its font size: the top band's host matches both
+    /// at the handoff (`TopBand.apply`).
+    var hostTextPlacement: (offset: CGPoint, fontSize: CGFloat) {
+        let center = hostLabel.center
+        return (CGPoint(x: center.x - bounds.midX, y: center.y - bounds.midY), hostLabel.font?.pointSize ?? 0)
+    }
+
     /// The bar's collapse (0 at rest, 1 the compact pill): the glyph fades out over the first
     /// third, so the compact pill is the host alone (it takes a tap that brings the bar back,
     /// nothing else), and touches go to the pill once it starts to go. Alpha only.

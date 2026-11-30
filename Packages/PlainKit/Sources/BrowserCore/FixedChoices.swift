@@ -1078,6 +1078,12 @@ public enum FixedChoices {
     /// over 0.25–0.4, two over 0.35–0.4). The host has the pill's place and size at every step,
     /// so the swap reads as one pill shrinking.
     public static let addressHandoffPillFade: ClosedRange<Double> = 0.39...0.4
+    /// The tab strip's fade as it goes under the row band's line, by the share of it still below
+    /// the line: gone with a sixth of it left, whole from three fifths. It faded from a third
+    /// down to nothing, so the last tabs showed as cut fragments under the pill as the strip
+    /// tucked, and a tab coming back out showed cut by the bar's edge (design review of the
+    /// address handoff, round 2). The clip still does the hiding; this only softens the edge.
+    public static let stripTuckFade: ClosedRange<Double> = (1.0 / 6)...0.6
     /// The tip shows this many times at most: it teaches one gesture, and every item in that menu
     /// is also in More, so nobody is stuck without it.
     public static let tabsTipDisplays = 1
@@ -1313,4 +1319,10 @@ public enum FixedChoices {
     /// for longer than this. Only a backstop: the hold ends on the relayout itself, the reader's
     /// move or a move past the chrome (`PageScrollMark.holdsTop`).
     public static let pageTopHoldLimit: TimeInterval = 1
+    /// Under the top bar a move that lands on WebKit's top from at most this far below (points)
+    /// is the last frame of a page's smooth scroll to its top, and goes on to the page's rest
+    /// under the bar in an animated move rather than one 72.5 pt step
+    /// (`UIScrollView.keepPageTopUnderBar`). Such a scroll's last frame moves a few points; a
+    /// load, a history restore or an anchor jump moves farther and still lands at once.
+    public static let pageTopEaseReach: Double = 120
 }

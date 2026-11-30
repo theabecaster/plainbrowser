@@ -1076,12 +1076,23 @@ extension UIScrollView {
     /// left alone, and so is a page already there (`previousY`, the offset this scroll view had
     /// at its last callback, nil for none): a horizontal scroll or a zoom's end at a top the
     /// reader left is no move to the top. Returns true when it moved the page.
+    ///
+    /// A move that came up from just below (`FixedChoices.pageTopEaseReach`) is the last frame of
+    /// a page's smooth scroll to its top (`scrollTo({top: 0, behavior: "smooth"})`, which WebKit
+    /// animates to its own top): the page goes on to the range's start in the scroll view's own
+    /// animated move, so the scroll eases into its rest instead of stepping the bar's height in
+    /// one frame. A load, a restore or a jump comes from farther, or from above, and still lands
+    /// at once, before anything is drawn.
     func keepPageTopUnderBar(webKitTop: CGFloat, previousY: CGFloat?) -> Bool {
         let start = -adjustedContentInset.top
         guard start < -webKitTop - 0.5, abs(contentOffset.y + webKitTop) < 0.01,
               previousY.map({ abs($0 - contentOffset.y) >= 0.01 }) ?? true,
               !isTracking, !isDecelerating, !isZooming, !isZoomBouncing else { return false }
-        contentOffset.y = start
+        if let previousY, previousY > contentOffset.y, previousY - contentOffset.y <= CGFloat(FixedChoices.pageTopEaseReach) {
+            setContentOffset(CGPoint(x: contentOffset.x, y: start), animated: true)
+        } else {
+            contentOffset.y = start
+        }
         return true
     }
 

@@ -499,6 +499,16 @@ struct TopChromeGeometryTests {
         let host = CGSize(width: 150, height: 29)
         #expect(TopChromeGeometry.hostShellSize(progress: 0, pill: pill, host: host) == pill)
         #expect(TopChromeGeometry.hostShellSize(progress: 1, pill: pill, host: host) == host)
+        // Until the pill is gone the capsule is exactly the pill's shell: the swap changes no shape.
+        for step in 0...40 {
+            let p = CGFloat(step) / 100
+            let shell = TopChromeGeometry.hostShellSize(progress: p, pill: pill, host: host)
+            let s = bar.pillTransform(progress: p).scale
+            #expect(abs(shell.width - pill.width * s) < 0.0001 && abs(shell.height - pill.height * s) < 0.0001)
+        }
+        // With a host font rounded off the pill's times the scale, the text still has the pill's size.
+        let ratio: CGFloat = 17 / 13.5
+        #expect(abs(TopChromeGeometry.hostScale(progress: 0.4, textRatio: ratio) * 13.5 - 17 * bar.pillTransform(progress: 0.4).scale) < 0.0001)
         for step in 0...10 {
             let p = CGFloat(step) / 10
             let pillTextScale = bar.pillTransform(progress: p).scale

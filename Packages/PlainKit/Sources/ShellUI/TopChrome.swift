@@ -406,22 +406,36 @@ struct TopChromeGeometry: Equatable {
         smoothstep(0, CGFloat(FixedChoices.addressHandoffHostWhole), progress)
     }
 
-    /// The host capsule's on-screen size at `progress`: the pill's (`pill`, as the pill itself
-    /// shrinks) at 0, its own (`host`) at 1, in between linearly.
+    /// The host capsule's on-screen size at `progress`: exactly the pill's shell (`pill`, as the
+    /// pill itself shrinks) until the pill is gone (`handoffEnd`), then from there to its own
+    /// (`host`) by 1. Blended from 0, the capsule under the pill had already left the pill's shape
+    /// when the pill went, so the swap showed as a change of shape (design review, round 2).
     static func hostShellSize(progress: CGFloat, pill: CGSize, host: CGSize) -> CGSize {
         let p = min(max(progress, 0), 1)
         let s = 1 - (1 - compactScale) * p
+        let u = hostSettle(progress: p)
         return CGSize(
-            width: pill.width * s * (1 - p) + host.width * p,
-            height: pill.height * s * (1 - p) + host.height * p
+            width: pill.width * s * (1 - u) + host.width * u,
+            height: pill.height * s * (1 - u) + host.height * u
         )
     }
 
+    /// Where the handoff is over: the pill gone (`FixedChoices.addressHandoffPillFade`).
+    static var handoffEnd: CGFloat { CGFloat(FixedChoices.addressHandoffPillFade.upperBound) }
+
+    /// How far the host has gone from the pill's place and shape to its own: 0 until the pill is
+    /// gone (`handoffEnd`), 1 at the end of the collapse, linear in between.
+    static func hostSettle(progress: CGFloat) -> CGFloat {
+        min(max((progress - handoffEnd) / (1 - handoffEnd), 0), 1)
+    }
+
     /// The host's scale at `progress`, relative to its own (collapsed) size: the pill's text
-    /// size at that moment, so the host grows out of it on the way back.
-    static func hostScale(progress: CGFloat) -> CGFloat {
+    /// size at that moment, so the host grows out of it on the way back. `textRatio`: the pill's
+    /// font size over the host's (`1 / compactScale` when the host's size is the pill's times
+    /// that exactly; the host's font is rounded to a whole point, so the views pass their own).
+    static func hostScale(progress: CGFloat, textRatio: CGFloat = 1 / compactScale) -> CGFloat {
         let p = min(max(progress, 0), 1)
-        return (1 - (1 - compactScale) * p) / compactScale
+        return (1 - (1 - compactScale) * p) * textRatio
     }
 
     private static func smoothstep(_ from: CGFloat, _ to: CGFloat, _ value: CGFloat) -> CGFloat {
@@ -463,10 +477,13 @@ struct TopChromeGeometry: Equatable {
         max(stripTop + stripTranslation(reading: reading, strip: strip), stripClipTop)
     }
 
-    /// The strip's opacity for the share of it still below the clip line: whole down to a third,
-    /// then softening to nothing as the last of it goes under.
+    /// The strip's opacity for the share of it still below the clip line: whole while most of it
+    /// shows, then softening to nothing before the last of it goes under
+    /// (`FixedChoices.stripTuckFade`), so a tab cut by the line never shows as a fragment under
+    /// the pill, on its way under or on its way out.
     static func stripAlpha(visible: CGFloat) -> CGFloat {
-        min(max(visible / 0.35, 0), 1)
+        let fade = FixedChoices.stripTuckFade
+        return smoothstep(CGFloat(fade.lowerBound), CGFloat(fade.upperBound), visible)
     }
 
     /// The share of the strip's height still below the clip line (1 all of it, 0 none: the strip
@@ -561,6 +578,12 @@ struct StripTuck: Equatable {
     /// nothing to finish.
     private var settleStrip: CGFloat = 0
     private var settleField: CGFloat = 0
+    /// While a release brings the strip out with the field already out (`release`, the strip's
+    /// own spring, `Motion.stripRelease`): the part of the strip still under, as that spring has it
+    /// on screen now. The strip is never further out than this, so a drag, a scroll or the bar's
+    /// spring that starts during the release takes over from where the strip is drawn: nothing
+    /// jumps, and the band, the clip and the fade all follow the one progress. 0 once it is out.
+    var releaseCarry: CGFloat = 0
 
     /// Feeds the field's collapse (`collapse`, 0 to 1) and how much of the strip the page's scroll
     /// position allows (`reveal`, 1 at the page's top); returns the strip's progress.
@@ -610,7 +633,7 @@ struct StripTuck: Equatable {
                 }
             }
         }
-        let strip = isLatched ? max(p, min(max(page, 0), 1)) : min(1, p * lead)
+        let strip = max(isLatched ? max(p, min(max(page, 0), 1)) : min(1, p * lead), min(max(releaseCarry, 0), 1))
         lastCollapse = p
         lastReveal = r
         lastStrip = strip

@@ -5075,12 +5075,18 @@ as they were.
   keyboard backdrop's opacity and glass diffuse) is freed with a start never stopped; XCUITest's
   count never comes back to zero. The iPad Pro's `StateRulesTests` stalls
   (`testFailedPillAndFindReplacesTheBar`, `testLastPrivateCloseReturnsToRegularWithNoReopen`)
-  start where the keyboard comes up too. Fix: every `plain-*` simulator gets iOS's keyboard
-  setting `AutomaticMinimizationEnabled` off (`com.apple.Preferences`, in the simulator's own
-  preferences, `sim_test_keyboard` and `sim_boot` in `scripts/lib/sim.zsh`): a hardware keyboard
-  no longer minimizes the software one, so there is no minimize to interrupt. Never the Mac's or
-  Simulator.app's preferences, never another simulator. Rejected: a test-only app argument for it
-  (the keyboard is the system's, not the app's), and longer test allowances (the wait stays).
+  start where the keyboard comes up too. Fix: in isolated runs of Debug builds the software
+  keyboard never minimizes for a hardware keyboard (`Plain/TestKeyboard.swift`: UIKit's private
+  `_shouldMinimizeForHardwareKeyboard`, `_allowMinimizeForHardwareKeyboard` and
+  `+[UIKeyboard shouldMinimizeForHardwareKeyboard]` answer NO), so there is no minimize to
+  interrupt. Release builds don't contain it, so users' keyboards are the system's. Tried first,
+  per simulator, as the lead asked: iOS's `AutomaticMinimizationEnabled` (in
+  `com.apple.Preferences`, `com.apple.keyboard.preferences` and the global domain),
+  `SoftwareKeyboardShownByTouch`, and CoreSimulator's own hardware keyboard switch
+  (`setHardwareKeyboardEnabled:keyboardType:error:`, off). The probe showed UIKit still deciding
+  to minimize after each (`shouldMinimizeForHardwareKeyboard` = 1 on every attach), and the stall
+  still came with three of them (iPad mini: `com.apple.Preferences` 1 stall in 3 runs, the
+  switch 1 in 2, `SoftwareKeyboardShownByTouch` 1 in 1), so the simulators keep their defaults. Rejected: longer test allowances (the wait stays).
 - The menu: `-PlainUITestNoMenuDrag` (`TestIsolation.disablesMenuDrag`, isolated runs only)
   turns off the strip's and sidebar's drag and WebKit's link drag (`_setDragInteractionPolicy:`,
   never), so a long press opens its menu with no drag lift under it. `SplitEntryTests` (no test

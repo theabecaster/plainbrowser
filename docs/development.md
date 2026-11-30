@@ -313,11 +313,10 @@ dev.abrahamgonzalez.plainbrowser data`) with each UIKit animation state still op
 animations' key paths, layers and the stacks that added them), each property animator still
 active, each layer animation older than 2 s in any window, and each display link still unpaused
 or update link still enabled (`Plain/IdleProbe.swift`). What it found so far is in `docs/decisions.md`, "UI test
-idle stalls". The two causes it found are handled on the test side: `sim_new` and `sim_boot`
-(`scripts/lib/sim.zsh`) turn off the keyboard's automatic minimization in each `plain-*`
-simulator (boot your simulators with `sim_boot`, not by xcodebuild alone), and a UI test that
-long-presses for a menu but drags nothing passes `-PlainUITestNoMenuDrag` (isolated runs only:
-no drag lift under the menu).
+idle stalls". The two causes it found are handled for tests only: in an isolated Debug run the
+software keyboard never minimizes for XCUITest's typing (`Plain/TestKeyboard.swift`), and a UI
+test that long-presses for a menu but drags nothing passes `-PlainUITestNoMenuDrag` (isolated
+runs only: no drag lift under the menu).
 
 ## TestFlight
 

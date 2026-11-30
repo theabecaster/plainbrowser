@@ -166,11 +166,11 @@ final class FakeHost: EngineHost {
 /// Records every `apply` per controller, like `ContentBlocker` would act on them.
 @MainActor
 final class RecordingRules: UserContentRules {
-    var applied: [(controller: ObjectIdentifier, url: URL?)] = []
+    var applied: [(controller: ObjectIdentifier, url: URL?, isPrivate: Bool)] = []
     var released: [ObjectIdentifier] = []
 
-    func apply(to controller: WKUserContentController, forMainFrameURL mainFrameURL: URL?) {
-        applied.append((ObjectIdentifier(controller), mainFrameURL))
+    func apply(to controller: WKUserContentController, forMainFrameURL mainFrameURL: URL?, isPrivate: Bool) {
+        applied.append((ObjectIdentifier(controller), mainFrameURL, isPrivate))
     }
 
     func release(_ controller: WKUserContentController) {

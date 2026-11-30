@@ -83,7 +83,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         if webView.customUserAgent != agent { webView.customUserAgent = agent }
         if let slot = pool.slot(for: tab) {
             pool.contentModeWillNavigate(slot, mode: mode, isBackForward: action.navigationType == .backForward)
-            pool.applyContentRules(slot, mainFrameURL: url)
+            pool.applyContentRules(slot, mainFrameURL: url, isPrivate: tab.isPrivate)
         }
         // The page appearance of the site it goes to, before its first style is resolved (a page
         // of the same site keeps it, so nothing changes under the page leaving).

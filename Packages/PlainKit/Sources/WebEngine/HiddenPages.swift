@@ -44,7 +44,8 @@ extension WebViewPool {
         configuration.defaultWebpagePreferences = page
         let controller = WKUserContentController()
         configuration.userContentController = controller
-        contentRules?.apply(to: controller, forMainFrameURL: nil)
+        // No tab's page: every list applies, and no private choice can be the page's.
+        contentRules?.apply(to: controller, forMainFrameURL: nil, isPrivate: false)
         // A phone-sized viewport, so pages lay out as they would in a tab.
         let webView = WKWebView(frame: CGRect(origin: .zero, size: defaultPaneSize), configuration: configuration)
         #if DEBUG

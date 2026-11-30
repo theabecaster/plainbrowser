@@ -33,14 +33,12 @@ Owns in WebEngine `WebViewPool.swift`, `UserScripts`, `LinkMenu`, `TabWebViewHan
 `AccessRequestWatch`, `PageFind`; in ShellUI `ReaderPresenter`, `BrowserViewController+EngineHost`,
 `PageStateView`; `PlainUITests/TestServer.swift`, `PlainUITests/SystemAccessTests.swift`, WebEngineTests.
 
-- [B2] **Privacy in the content-rules seam** (from B5). `UserContentRules.apply` carries no tab,
-  so the shell finds a private web view by scanning its private tabs (`SessionContentRules`); a
-  link preview's web view is in no tab and gets the regular choice. Add `isPrivate` to the seam
-  (the pool knows it at every call) and drop the scan. Also: after Clear History and Data the
-  pool's remembered permission answers (`siteAnswers`) show the old ones until the page commits
-  again, and the private session's own choices the pool keeps (permissions, zoom, desktop or
-  mobile, page appearance) stay until it ends; drop them on
-  `LiveBrowsingDataClearer.siteSettingsCleared`. Verify: WebEngineTests.
+- [B2] **A permission write racing Clear History and Data** (low, from the B2 privacy review).
+  `WebViewPool.decide` writes an answer one permission at a time; Clear History and Data deletes
+  the rows before it tells the pool, so an answer the user gives within those milliseconds can
+  land after the delete and be remembered. Fix at the store: one write per answer, ordered behind
+  `clearSiteSettings` (a generation the clear bumps, checked where Storage writes).
+
 ### B3: Translate and reader
 
 Owns `Reader/*` (including `reader.css`), WebEngine `PageTranslation`, `WebViewPool+Translation`,

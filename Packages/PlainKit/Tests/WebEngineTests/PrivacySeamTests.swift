@@ -1,0 +1,199 @@
+#if canImport(UIKit)
+import Foundation
+import Testing
+import UIKit
+import WebKit
+@testable import WebEngine
+
+/// What the pool tells the content rules about private web views, and what it forgets when
+/// Clear History and Data has deleted the stored site choices (`siteSettingsWereCleared()`).
+@Suite(.serialized) @MainActor
+struct PrivacySeamTests {
+    // MARK: The content-rules seam carries the web view's kind
+
+    @Test func privateTabsWebViewIsAppliedAsPrivateFromCreationToEveryPage() async throws {
+        let rules = RecordingRules()
+        let harness = try await Harness(contentRules: rules)
+        defer { harness.cleanUp() }
+        let regular = harness.pool.makeTab()
+        harness.pool.attach(regular, to: harness.container)
+        try await harness.load("/a", in: regular)
+        let secret = harness.pool.makeTab(isPrivate: true)
+        harness.pool.attach(secret, to: harness.makePane(size: CGSize(width: 390, height: 780)))
+        try await harness.load("/a", in: secret)
+        try await harness.load("/b", in: secret)
+
+        let regularController = try #require(harness.pool.existingWebView(for: regular)).configuration.userContentController
+        let privateController = try #require(harness.pool.existingWebView(for: secret)).configuration.userContentController
+        let regularApplies = rules.applied.filter { $0.controller == ObjectIdentifier(regularController) }
+        let privateApplies = rules.applied.filter { $0.controller == ObjectIdentifier(privateController) }
+        #expect(!regularApplies.isEmpty && regularApplies.allSatisfy { !$0.isPrivate })
+        // Its creation (no page yet) and both pages.
+        #expect(privateApplies.contains { $0.url == nil })
+        #expect(privateApplies.contains { $0.url == harness.server.url("/a") })
+        #expect(privateApplies.contains { $0.url == harness.server.url("/b") })
+        #expect(privateApplies.allSatisfy { $0.isPrivate })
+    }
+
+    @Test func privateOpenersPopupIsAppliedAsPrivate() async throws {
+        let rules = RecordingRules()
+        let harness = try await Harness(contentRules: rules)
+        defer { harness.cleanUp() }
+        harness.host.childContainer = harness.makePane(size: CGSize(width: 390, height: 780))
+        let opener = harness.pool.makeTab(isPrivate: true)
+        harness.pool.attach(opener, to: harness.container)
+        try await harness.load("/opener", in: opener)
+        _ = try await harness.evaluate("window.open('/child'); 0", in: opener)
+        try await waitUntil("child tab") { harness.host.opened.count == 1 }
+        let child = harness.host.opened[0].child
+        try await harness.waitForLoad(of: harness.server.url("/child"), in: child)
+        let controller = try #require(harness.pool.existingWebView(for: child)).configuration.userContentController
+        let applies = rules.applied.filter { $0.controller == ObjectIdentifier(controller) }
+        #expect(!applies.isEmpty && applies.allSatisfy { $0.isPrivate })
+        harness.pool.close(child)
+    }
+
+    @Test func linkPreviewIsAppliedAsItsTabsKind() async throws {
+        let rules = RecordingRules()
+        let harness = try await Harness(contentRules: rules)
+        defer { harness.cleanUp() }
+        let link = harness.server.url("/b")
+        for isPrivate in [true, false] {
+            var preview: UIViewController? = harness.pool.makeLinkPreview(link, isPrivate: isPrivate)
+            let webView = try #require(preview?.view as? WKWebView)
+            let controller = ObjectIdentifier(webView.configuration.userContentController)
+            let applies = rules.applied.filter { $0.controller == controller }
+            #expect(applies.count == 1)
+            #expect(applies.first?.url == link && applies.first?.isPrivate == isPrivate)
+            preview = nil
+            #expect(rules.released.contains(controller))
+        }
+    }
+
+    // MARK: Clear History and Data
+
+    @Test func clearingForgetsRememberedPermissionAnswersOfBothKinds() async throws {
+        let harness = try await Harness()
+        defer { harness.cleanUp() }
+        let regular = harness.pool.makeTab()
+        harness.pool.attach(regular, to: harness.container)
+        try await harness.load("/a", in: regular)
+        let secret = harness.pool.makeTab(isPrivate: true)
+        harness.pool.attach(secret, to: harness.makePane(size: CGSize(width: 390, height: 780)))
+        try await harness.load("/a", in: secret)
+        harness.pool.setPermission(.camera, allowed: true, for: regular)
+        harness.pool.setPermission(.microphone, allowed: false, for: secret)
+        #expect(harness.pool.rememberedPermissions(for: regular) == [.camera: true])
+        #expect(harness.pool.rememberedPermissions(for: secret) == [.microphone: false])
+
+        harness.pool.siteSettingsWereCleared()
+        #expect(harness.pool.rememberedPermissions(for: regular).isEmpty)
+        #expect(harness.pool.rememberedPermissions(for: secret).isEmpty)
+        // The private session's own answer is gone too, not only the copy Site Settings shows.
+        try await harness.load("/b", in: secret)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(harness.pool.rememberedPermissions(for: secret).isEmpty)
+    }
+
+    @Test func aPermissionReadStartedBeforeTheClearIsDropped() async throws {
+        let store = GatedPermissionStore()
+        let harness = try await Harness(permissionStore: store)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/a", in: tab)
+        let deadline = ContinuousClock.now + .seconds(15)
+        while await store.waiting == 0 {
+            if ContinuousClock.now > deadline { Issue.record("no read started"); return }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+
+        harness.pool.siteSettingsWereCleared()
+        // The read in flight answers the deleted row; every later read answers what is left.
+        await store.open(first: [.camera: true], then: [.microphone: false])
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(harness.pool.rememberedPermissions(for: tab).isEmpty)
+
+        // The next page's read is kept, and the stale one never lands over it.
+        try await harness.load("/b", in: tab)
+        try await waitUntil("next read") { harness.pool.rememberedPermissions(for: tab) == [.microphone: false] }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(harness.pool.rememberedPermissions(for: tab) == [.microphone: false])
+    }
+
+    @Test func afterTheClearAPrivateTabIsAskedAgain() async throws {
+        let harness = try await Harness()
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab(isPrivate: true)
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/a", in: tab)
+        // Motion: no iOS switch of its own, so the simulator never has it off for Plain.
+        #expect(await harness.pool.decide([.motion], site: "example.com", for: tab))
+        #expect(await harness.pool.decide([.motion], site: "example.com", for: tab))
+        #expect(harness.host.permissionAsks.count == 1, "remembered for the private session")
+
+        harness.pool.siteSettingsWereCleared()
+        harness.host.permissionAnswer = false
+        #expect(await !harness.pool.decide([.motion], site: "example.com", for: tab))
+        #expect(harness.host.permissionAsks.count == 2, "the private answer went with the clear")
+        // The new answer is kept for the rest of the session.
+        #expect(await !harness.pool.decide([.motion], site: "example.com", for: tab))
+        #expect(harness.host.permissionAsks.count == 2)
+    }
+
+    @Test func clearingForgetsThePrivateSessionsZoomAndDesktopChoices() async throws {
+        let harness = try await Harness()
+        defer { harness.cleanUp() }
+        let first = harness.pool.makeTab(isPrivate: true)
+        harness.pool.attach(first, to: harness.container)
+        try await harness.load("/a", in: first)
+        first.zoomIn()
+        #expect(first.pageZoom > 1)
+        first.setContentModeOverride(.desktop)
+        try await waitUntil("desktop", timeout: .seconds(10)) { first.contentMode == .desktop && !first.isLoading }
+
+        harness.pool.siteSettingsWereCleared()
+        let second = harness.pool.makeTab(isPrivate: true)
+        harness.pool.attach(second, to: harness.makePane(size: CGSize(width: 390, height: 780)))
+        try await harness.load("/a", in: second)
+        #expect(second.pageZoom == 1)
+        #expect(second.contentMode == .mobile)
+    }
+
+    @Test func clearingForgetsThePrivateSessionsPageAppearance() async throws {
+        let harness = try await Harness()
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab(isPrivate: true)
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/a", in: tab)
+        await tab.setPageAppearance(.off)
+        #expect(!harness.pool.pageAppearanceChoices(isPrivate: true).sites.isEmpty)
+        #expect(harness.pool.pageAppearanceChoices(isPrivate: false).sites.isEmpty)
+
+        harness.pool.siteSettingsWereCleared()
+        #expect(harness.pool.pageAppearanceChoices(isPrivate: true).sites.isEmpty)
+    }
+}
+
+/// A permission store whose site reads wait until the test opens it. The reads that waited
+/// answer `first`; every read after the opening answers `then`.
+private actor GatedPermissionStore: SitePermissionStore {
+    private var gate: [CheckedContinuation<[SitePermission: Bool], Never>] = []
+    private var later: [SitePermission: Bool]?
+    var waiting: Int { gate.count }
+
+    func isAllowed(_ permission: SitePermission, forSite site: String) -> Bool? { nil }
+    func setAllowed(_ allowed: Bool, _ permission: SitePermission, forSite site: String) {}
+
+    func answers(forSite site: String) async -> [SitePermission: Bool] {
+        if let later { return later }
+        return await withCheckedContinuation { gate.append($0) }
+    }
+
+    func open(first: [SitePermission: Bool], then: [SitePermission: Bool]) {
+        later = then
+        for waiter in gate { waiter.resume(returning: first) }
+        gate = []
+    }
+}
+#endif

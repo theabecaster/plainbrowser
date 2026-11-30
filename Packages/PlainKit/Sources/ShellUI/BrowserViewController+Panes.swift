@@ -566,6 +566,22 @@ extension BrowserViewController {
         }
         syncPanes()
         updatePageInsets()
+        pagesChangedParents()
+    }
+
+    /// The shown pages' web views changed parents (Swap Panes): a move between two slots of the
+    /// same size leaves WebKit's accessibility frames where the pages were, so VoiceOver would
+    /// find each page where the other is. Once the move has laid out (the next turn of the run
+    /// loop), the pool has each page tell its place again (`WebViewPool.webViewDidMove`).
+    private func pagesChangedParents() {
+        let tabs = shownPanes.compactMap { index -> Tab? in
+            guard session.tabs.panes.indices.contains(index), let id = session.tabs.panes[index] else { return nil }
+            return session.tabs.existingTab(id)
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            for tab in tabs { session.pool.webViewDidMove(tab) }
+        }
     }
 
     // MARK: A tab dropped on the pages

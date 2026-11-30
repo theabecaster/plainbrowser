@@ -1226,6 +1226,11 @@ public enum FixedChoices {
     public static let paneDropTint = 0.12
     /// The wash's edge in the accent (pt): the weight of the system's own drop and focus outlines.
     public static let paneDropEdge = 2.0
+    /// How far the lift of the strip's tab on screen reaches past its Lagoon ring (pt). UIKit cuts
+    /// a lifted view to its own rounding of the visible path, which at the strip's 30 pt plate is
+    /// not the layer's (measured: the ring a pixel thinner around each corner, two rings on a dark
+    /// strip). One point clears that difference; the room is clear, so nothing shows in it.
+    public static let liftedTabRingRoom = 1.0
 
     // MARK: B4: the side pane's measures
 

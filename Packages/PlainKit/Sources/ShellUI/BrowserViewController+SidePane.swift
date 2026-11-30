@@ -50,12 +50,28 @@ extension BrowserViewController {
     /// The side pane is open and on screen.
     var isSidePaneShown: Bool { sidePaneUI.isRequested && duo.layout?.sidePaneColumn != nil }
 
+    /// The side pane works in the layout's x, measured from the leading edge: `DuoLayout`'s frames
+    /// reach the pane, the pages and the bar through leading and trailing constraints, so in a
+    /// right-to-left layout the pane sits at the left and mirrors as a whole, header and seam
+    /// included. What the pane sets by hand (transforms, frames, touches, the edge it slides from)
+    /// goes through these: 1 or -1 for a distance along x, and a frame on the screen.
+    var sidePaneDirection: CGFloat { view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1 }
+
+    /// `rect`, in the layout's leading-based x, where it is on the screen (the root view).
+    func sidePaneScreenRect(_ rect: CGRect) -> CGRect {
+        guard sidePaneDirection < 0, !rect.isNull else { return rect }
+        return CGRect(x: view.bounds.width - rect.maxX, y: rect.minY, width: rect.width, height: rect.height)
+    }
+
+    /// The pane's trailing edge on the screen: where it slides in from and where its swipe goes.
+    var sidePaneEdge: UIRectEdge { sidePaneDirection < 0 ? .left : .right }
+
     /// Sets up the edge swipe. Called once from `viewDidLoad`.
     func installSidePane() {
         let gestures = SidePaneGestures(browser: self)
         sidePaneUI.gestures = gestures
         let pan = sidePaneUI.edgePan
-        pan.edges = .right
+        pan.edges = sidePaneEdge
         pan.delegate = gestures
         pan.addTarget(gestures, action: #selector(SidePaneGestures.edgePanned(_:)))
         view.addGestureRecognizer(pan)
@@ -175,7 +191,7 @@ extension BrowserViewController {
             // content are frozen, so no frame inside it changes per frame.
             setConstant(sidePaneUI.leading, span.lowerBound)
             setConstant(sidePaneUI.width, span.upperBound - span.lowerBound)
-            controller.view.transform = CGAffineTransform(translationX: column.minX - span.lowerBound, y: 0)
+            controller.view.transform = CGAffineTransform(translationX: sidePaneDirection * (column.minX - span.lowerBound), y: 0)
         } else {
             if !sidePaneUI.isAnimating, controller.view.transform != .identity, sidePaneUI.dragColumn == nil {
                 controller.view.transform = .identity
@@ -209,7 +225,7 @@ extension BrowserViewController {
         let geometry = makeTopGeometry(stripHeight: 0)
         let laneEnd = duo.laneLeading.constant + duo.laneWidth.constant
         if layout.chromeOnTop, laneEnd > column.minX + 1 { return geometry.rowBottom + TopChromeGeometry.gap }
-        if let corner = geometry.corner, corner.maxX > column.minX, corner.minX < column.maxX {
+        if let corner = geometry.corner, case let shown = sidePaneScreenRect(column), corner.maxX > shown.minX, corner.minX < shown.maxX {
             return max(geometry.rowBottom, corner.maxY) + TopChromeGeometry.gap
         }
         return geometry.rowTop
@@ -252,7 +268,7 @@ extension BrowserViewController {
         controller.didMove(toParent: self)
         controller.view.isHidden = true
         let swipe = UISwipeGestureRecognizer(target: sidePaneUI.gestures, action: #selector(SidePaneGestures.paneSwiped(_:)))
-        swipe.direction = .right
+        swipe.direction = sidePaneDirection < 0 ? .left : .right
         swipe.delegate = sidePaneUI.gestures
         controller.view.addGestureRecognizer(swipe)
         sidePaneUI.controller = controller
@@ -274,14 +290,14 @@ extension BrowserViewController {
         let offset = (open ? sidePaneColumnIfOpened().map { sidePaneTravel($0) } : nil) ?? (sidePaneUI.width?.constant ?? 0) + Spacing.s
         if open {
             controller.view.isHidden = false
-            if sidePaneUI.dragColumn == nil { controller.view.transform = CGAffineTransform(translationX: offset, y: 0) }
+            if sidePaneUI.dragColumn == nil { controller.view.transform = CGAffineTransform(translationX: sidePaneDirection * offset, y: 0) }
         }
         sidePaneUI.dragColumn = nil
         let changes = { [self] in
             updateDuoLayout()
             view.layoutIfNeeded()
             let width = sidePaneUI.width?.constant ?? offset
-            controller.view.transform = open ? .identity : CGAffineTransform(translationX: width + Spacing.s, y: 0)
+            controller.view.transform = open ? .identity : CGAffineTransform(translationX: sidePaneDirection * (width + Spacing.s), y: 0)
         }
         let done = { [weak self] in
             guard let self else { return }
@@ -397,7 +413,7 @@ extension BrowserViewController {
     }
 
     func sidePaneEdgePanChanged(_ pan: UIScreenEdgePanGestureRecognizer) {
-        let travel = max(0, -pan.translation(in: view).x)
+        let travel = max(0, -sidePaneDirection * pan.translation(in: view).x)
         switch pan.state {
         case .began:
             sidePaneUI.divider?.cancel()
@@ -408,16 +424,16 @@ extension BrowserViewController {
             sidePaneUI.dragColumn = column
             if let layout = duo.layout { applySidePaneLayout(layout) }
             view.layoutIfNeeded()
-            controller.view.transform = CGAffineTransform(translationX: sidePaneTravel(column) - travel, y: 0)
+            controller.view.transform = CGAffineTransform(translationX: sidePaneDirection * (sidePaneTravel(column) - travel), y: 0)
         case .changed:
             guard let column = sidePaneUI.dragColumn, let controller = sidePaneUI.controller else { return }
             // Past the column it moves at a quarter of the finger's speed.
             let reach = sidePaneTravel(column)
             let moved = travel <= reach ? travel : reach + (travel - reach) * CGFloat(FixedChoices.sidePaneOverdragFactor)
-            controller.view.transform = CGAffineTransform(translationX: reach - moved, y: 0)
+            controller.view.transform = CGAffineTransform(translationX: sidePaneDirection * (reach - moved), y: 0)
         case .ended, .cancelled, .failed:
             guard let column = sidePaneUI.dragColumn, let controller = sidePaneUI.controller else { return }
-            let velocity = -pan.velocity(in: view).x
+            let velocity = -sidePaneDirection * pan.velocity(in: view).x
             let flick = CGFloat(FixedChoices.sidePaneFlickVelocity)
             let opens = pan.state == .ended && velocity > -flick / 2
                 && (travel > column.width * CGFloat(FixedChoices.sidePaneOpenFraction) || velocity > flick)
@@ -431,7 +447,9 @@ extension BrowserViewController {
             } else {
                 sidePaneUI.isAnimating = true
                 Motion.animate(Motion.sidebarSettle(flicked: false), changes: {
-                    controller.view.transform = CGAffineTransform(translationX: self.sidePaneTravel(column), y: 0)
+                    controller.view.transform = CGAffineTransform(
+                        translationX: self.sidePaneDirection * self.sidePaneTravel(column), y: 0
+                    )
                 }, completion: { [weak self] in
                     guard let self else { return }
                     sidePaneUI.isAnimating = false
@@ -489,7 +507,7 @@ final class SidePaneGestures: NSObject, UIGestureRecognizerDelegate {
         _ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
     ) -> Bool {
         guard let browser, let edge = other as? UIScreenEdgePanGestureRecognizer, edge !== gestureRecognizer,
-              edge.edges.contains(.right), let view = edge.view else { return false }
+              edge.edges.contains(browser.sidePaneEdge), let view = edge.view else { return false }
         return view.isDescendant(of: browser.view)
     }
 }

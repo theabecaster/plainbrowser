@@ -657,6 +657,19 @@ public final class WebViewPool {
         signposter.endInterval(Signposts.tabAttach, interval)
     }
 
+    /// `tab`'s web view moved to another parent of the same size (two panes trading places):
+    /// WebKit tells accessibility where the page is only when the web view's own geometry
+    /// changes, which such a move never does, so VoiceOver would find the page where it was.
+    /// A half-point change of its height and back, in one layout pass, makes WebKit tell it again;
+    /// the width stays, so the page does not reflow. Call once the move has laid out.
+    public func webViewDidMove(_ tab: Tab) {
+        guard let webView = slots[tab.id]?.webView, webView.superview != nil else { return }
+        let frame = webView.frame
+        webView.frame = frame.insetBy(dx: 0, dy: 0.5)
+        webView.layoutIfNeeded()
+        webView.frame = frame
+    }
+
     /// Takes `tab` off screen: stores a thumbnail and applies the tier limits. It stays live until
     /// newer tabs push it down.
     public func detach(_ tab: Tab) {

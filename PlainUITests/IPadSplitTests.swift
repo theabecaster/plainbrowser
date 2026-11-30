@@ -193,6 +193,85 @@ final class IPadSplitTests: XCTestCase {
         wait("the touched pane has the focus") { (pill.value as? String)?.hasSuffix(aFocused ? "/b" : "/a") == true }
     }
 
+    /// The split's focus cue as drawn: the pane without the focus is a step darker than the one
+    /// with it (`FixedChoices.paneUnfocusedDim`, a white page keeps about 90%), the dim follows a
+    /// touch to the other pane, and a lone page after Close Pane has none.
+    func testTheDimShowsOnThePaneWithoutTheFocusOnly() throws {
+        let app = try launch(.landscapeLeft)
+        openTwoTabs(app)
+        pageMenu(app, pick: "menu.otherPane")
+        let a = app.webViews.staticTexts["Page A"]
+        let b = app.webViews.staticTexts["Page B"]
+        wait("pages A and B side by side", timeout: 10) { a.exists && b.exists && a.frame.maxX <= b.frame.minX }
+        let pill = app.buttons["addressPill"]
+        // B's pane (the new one, on the right) has the focus: A's is dim.
+        wait("the second pane has the focus") { (pill.value as? String)?.hasSuffix("/b") == true }
+        var (dim, lit) = (brightness(app, page: "Page A"), brightness(app, page: "Page B"))
+        XCTAssertGreaterThan(lit, 0.9, "the focused page is drawn at full strength (\(lit))")
+        XCTAssertEqual(dim / lit, 0.9, accuracy: 0.05, "the pane without the focus is dim, a little (\(dim) beside \(lit))")
+        // A touch on A's pane moves the focus there, and the dim to B's.
+        a.tap()
+        wait("the touched pane has the focus") { (pill.value as? String)?.hasSuffix("/a") == true }
+        (dim, lit) = (brightness(app, page: "Page B"), brightness(app, page: "Page A"))
+        XCTAssertGreaterThan(lit, 0.9, "the focused page is drawn at full strength (\(lit))")
+        XCTAssertEqual(dim / lit, 0.9, accuracy: 0.05, "the dim moved to the other pane (\(dim) beside \(lit))")
+        // Close Pane closes the focused pane, A's: B, dim until now, is alone and has no veil.
+        pageMenu(app, pick: "menu.closePane")
+        XCTAssertTrue(a.waitForNonExistence(timeout: 5), "the closed pane's page left the screen")
+        let lone = brightness(app, page: "Page B")
+        XCTAssertEqual(lone, lit, accuracy: 0.02, "the lone page is drawn as the focused one was (\(lone), \(lit))")
+    }
+
+    /// Swap Panes trades the pages' places, and what accessibility reports trades with them: the
+    /// pages' frames (VoiceOver's and the test's) follow the web views to their new panes.
+    func testSwapPanesTradesThePagesAndTheirFrames() throws {
+        let app = try launch(.landscapeLeft)
+        openTwoTabs(app)
+        pageMenu(app, pick: "menu.otherPane")
+        let a = app.webViews.staticTexts["Page A"]
+        let b = app.webViews.staticTexts["Page B"]
+        wait("pages A and B side by side", timeout: 10) { a.exists && b.exists && a.frame.maxX <= b.frame.minX }
+        pageMenu(app, pick: "menu.swapPanes")
+        let half = app.windows.firstMatch.frame.midX
+        wait("B and A traded places", timeout: 10) { a.exists && b.exists && b.frame.maxX <= a.frame.minX }
+        XCTAssertLessThan(b.frame.maxX, half, "B's page is in the first pane: \(b.frame)")
+        XCTAssertGreaterThan(a.frame.minX, half - 40, "A's page is in the second pane: \(a.frame)")
+        attachEveryScreen("split-swapped")
+        // Its link answers where it shows: A's page, now on the right.
+        app.webViews.links["Go to B"].tap()
+        let headings = app.webViews.staticTexts.matching(identifier: "Page B")
+        wait("the link on the right followed", timeout: 10) { headings.count == 2 && !a.exists }
+    }
+
+    /// The mean brightness (0 to 1) of the page whose heading is `page`, veil and all, from a
+    /// screenshot of its web view, after the focus fade has ended. Its pixels' order does not
+    /// matter, so neither does the orientation the screenshot comes in.
+    private func brightness(_ app: XCUIApplication, page: String, file: StaticString = #filePath, line: UInt = #line) -> CGFloat {
+        Thread.sleep(forTimeInterval: 0.8)
+        let webView = app.webViews.containing(.staticText, identifier: page).firstMatch
+        XCTAssertTrue(webView.exists, "\(page) is on screen", file: file, line: line)
+        guard let cgImage = webView.screenshot().image.cgImage else {
+            XCTFail("no picture of \(page)", file: file, line: line)
+            return 0
+        }
+        let width = cgImage.width, height = cgImage.height
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        XCTAssertTrue(drawn, "\(page)'s picture is readable", file: file, line: line)
+        var sum: Double = 0
+        for pixel in stride(from: 0, to: bytes.count, by: 4) {
+            sum += 0.2126 * Double(bytes[pixel]) + 0.7152 * Double(bytes[pixel + 1]) + 0.0722 * Double(bytes[pixel + 2])
+        }
+        return CGFloat(sum / Double(max(1, width * height)) / 255)
+    }
+
     /// Portrait: two 375 pt panes fit in a window at least 750 pt wide (the iPad Pro 13" and the
     /// current mini both are), and the split shows there with narrower panes than in landscape.
     /// A narrower window never offers Open in Other Pane.

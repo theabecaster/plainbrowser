@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import DesignSystem
 import UIKit
 
@@ -27,6 +28,20 @@ enum TabDragPreview {
         // The plates' own corner (`Radius.large`, continuous): UIKit's rounded rect is continuous too.
         parameters.visiblePath = UIBezierPath(roundedRect: plate, cornerRadius: Radius.large)
         parameters.backgroundColor = ground.resolvedColor(with: traits)
+        return parameters
+    }
+
+    /// The preview of an opaque plate with a ring (the strip's tab on screen): cut a little past
+    /// the ring (`FixedChoices.liftedTabRingRoom`) on a clear ground. UIKit cuts a lifted view to
+    /// its own rounding of the visible path, not the layer's, so a cut on the ring's outer edge
+    /// thinned the ring around each corner into a second edge (two rings on a dark strip). Cut
+    /// outside it, the ring is the plate's edge as drawn, and the clear room shows nothing; the
+    /// plate is opaque, so it needs no ground.
+    static func parameters(ringedPlate plate: CGRect) -> UIDragPreviewParameters {
+        let parameters = UIDragPreviewParameters()
+        let room = CGFloat(FixedChoices.liftedTabRingRoom)
+        parameters.visiblePath = UIBezierPath(roundedRect: plate.insetBy(dx: -room, dy: -room), cornerRadius: Radius.large + room)
+        parameters.backgroundColor = .clear
         return parameters
     }
 
@@ -106,6 +121,9 @@ extension TabStripViewController {
     private func liftedTab(at indexPath: IndexPath) -> UIDragPreviewParameters? {
         guard let (bounds, traits) = TabDragPreview.cell(collectionView, indexPath) else { return nil }
         let plate = bounds.insetBy(dx: 0, dy: max(0, (bounds.height - Self.tabHeight) / 2))
+        if (collectionView.cellForItem(at: indexPath) as? TabStripCell)?.showsOpaquePlate == true {
+            return TabDragPreview.parameters(ringedPlate: plate)
+        }
         let ground = view.overrideUserInterfaceStyle == .dark ? Palette.night : Palette.background
         return TabDragPreview.parameters(plate: plate, ground: ground, traits: traits)
     }

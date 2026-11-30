@@ -58,23 +58,7 @@ Owns ShellUI `PanesController`, `BrowserViewController+Panes`, `BrowserViewContr
 `PlainUITests/DuoTests`, `SidePaneTests`, `SidePaneDividerTests`, `IPadSplitTests`. Not `DuoLayout`
 (B1).
 
-- [B4] **The split's dim has no pixel assertion.** DuoTests and IPadSplitTests check focus and
-  attach screenshots; none fails if the veil stops showing or stays on a lone pane. Sample each
-  pane's brightness from the screenshot (or a debug probe). Verify: a new IPadSplitTests case.
-
-- [B4] **The side pane's header in a right-to-left layout while the divider moves.** The pane's
-  code works in physical x throughout (`SidePaneDivider`, `setVisibleWidthWhileMoving`); mirrored,
-  the header would follow the wrong edge mid-move. Mirror the pane as a whole, not the header
-  alone. Verify: SidePaneDividerTests with a right-to-left launch argument.
-- [B4] **A tab drag's end comes from the drag item's release** (`TabDrag.EndMark`), which can
-  trail the drop by a moment. The strip and the side tabs know the end at once
-  (`dragSessionDidEnd`); have them post `TabDrag.didEnd` (their files belong to the strip's lane).
-  Verify: IPadSplitTests' drop case.
-
-- [B4] **After two panes trade places the simulator's accessibility frames for the pages stay
-  where they were** (Swap Panes and a drop on the other pane; the screen is right). Check with
-  VoiceOver on a device; if real, nudge WebKit after the web views change parents. Verify:
-  IPadSplitTests' drop case reading the pages' frames again instead of the pane probe.
+No open items (done 2026-11-29, gaps-panes lane; docs/decisions.md, "Panes and side pane: the last gaps").
 
 ### B5: Blocking, privacy, permissions and widgets
 
@@ -210,10 +194,6 @@ bucket B7"). Left: one of them, and one found on the way.
 
 ### The held tab without its × (2026-11-29)
 
-- **The dark strip's menu lift draws two rings** around the tab on screen: its own Lagoon ring and,
-  just inside, a second edge (iPad captures, before and after this change). Seen on Night and
-  Deep Lagoon; light looks right. Check whether the lifted cell's border and the preview's
-  visible path disagree by a hairline.
 - **The × goes once the tab moves, not at the lift.** The lift and the menu's lift are the same
   moment, so the × shows there and UIKit crossfades to the held picture when the drag begins. On
   purpose; a device pass should confirm the crossfade does not read as a flicker.
@@ -297,7 +277,9 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
   wash over the pane it would take, the drop) and the same drag ending back on the strip; the
   side pane's header while the divider moves at 120 Hz (the picker lays out each frame: no
   hitch); a phone on its side: the page's own background beside the camera, a fixed header and a
-  full-bleed page (`viewport-fit=cover`) at the edges.
+  full-bleed page (`viewport-fit=cover`) at the edges. VoiceOver after Swap Panes: swipe through
+  both pages and check the cursor's box lands on each page where it shows (the simulator's frames
+  needed a nudge, `WebViewPool.webViewDidMove`).
 
 - **Local network (B5):** load a LAN address (a router's page) in a regular tab: does iOS ask for
   local network access (Plain now has `NSLocalNetworkUsageDescription`), and what does the page

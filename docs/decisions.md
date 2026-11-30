@@ -4785,3 +4785,53 @@ answer written in the milliseconds between Storage's delete and the pool hearing
 Kept: the permissions a site asked for while iOS had them off (`askedWhileOff`). They are no
 answer the user gave; the row says Off in Settings, which stays true after the clear.
 
+## Panes and side pane: the last gaps (2026-11-29, gaps-panes lane)
+
+The four B4 items left in docs/polish-backlog.md, and the dark strip's two rings.
+
+- **A tab drag ends when its session ends.** The strip and the sidebar post `TabDrag.didEnd` from
+  `collectionView(_:dragSessionDidEnd:)` (`TabDrag.sessionDidEnd`), so the page area's drop
+  target lets go at once. The drag item's release (`EndMark`) stays as the fallback for an end
+  no list sees; a second end of the same drag finds nothing armed and does nothing.
+- **Swap Panes: the pages tell accessibility where they are.** Reproduced in the simulator: after
+  the two web views trade parents (slots of the same size) WebKit keeps reporting each page's
+  old frame until the web view's own geometry changes. Posting `layoutChanged` and taking the
+  web view out and back did not help. Chosen: on the next turn of the run loop the pool changes
+  each moved web view's height by half a point and back in one layout pass
+  (`WebViewPool.webViewDidMove`); the width stays, so the page does not reflow. The pool owns the
+  web views, so the nudge is its method, and the shell only says which tabs moved. On the
+  device, VoiceOver should confirm it (Device pass).
+- **The split's dim is measured.** `IPadSplitTests.testTheDimShowsOnThePaneWithoutTheFocusOnly`
+  reads each page's mean brightness from a screenshot of its web view (veil included, whatever
+  orientation the picture comes in): the pane without the focus at 0.9 of the focused one
+  (± 0.05), the dim moving with a tap, and the lone page after Close Pane as bright as a focused
+  one. A whole-app screenshot comes back in the device's portrait axes in landscape, so it was
+  not used.
+- **The side pane mirrors as a whole in right-to-left.** `DuoLayout`'s x is measured from the
+  leading edge: its frames reach the pane, the pages and the bar through leading and trailing
+  constraints, so in right-to-left the pane already rested at the left with its header mirrored.
+  What the pane sets by hand did not mirror: the divider's transform, its mask, the page's fill
+  and veil, the strip and the handle, the touches and their direction, the open and close slides,
+  the edge it slides from and its swipe. Mid-move the card jumped to the right and its header
+  slid under the top bar. They now go through `sidePaneDirection` (1 or -1) and
+  `sidePaneScreenRect` (+SidePane). Rejected: pinning the pane's inside to physical left and
+  right (the first try): it fixed the header alone and left the pane on the wrong side mid-move.
+  The design review of the captures found the header sliding under the bar's More, New Tab and
+  Tabs while the divider widened the pane (both directions: the bar keeps its lane until the
+  rest). Mid-move the header now steps under the bar's row once the column passes the lane's
+  end, as it rests there (`sidePaneHeaderTop`, one constant; the content holds its top).
+  Not changed: `OpenerEdgeSwipe` (B1) still takes the left edge in right-to-left, where the side
+  pane's edge swipe now is; the opener swipe's own mirroring is B1's.
+- **The dark strip's lift: one ring.** Measured on the iPad's dark strip with the menu held open:
+  the lifted tab's Lagoon ring ran a pixel thinner around each corner, stepping back to full
+  width where the corner's curve ends, which read as a second edge just inside the ring. The
+  plate's continuous corner (`Radius.large` on a 30 pt plate) is not the shape UIKit cuts a
+  lifted view to: a circular path, a 9 or 9.5 pt radius for both, and no shadow all left the cut
+  as it was, while a path one point wider cleared the ring. Chosen: the tab on screen, the one
+  opaque plate with a ring, lifts cut `FixedChoices.liftedTabRingRoom` (1 pt) outside its ring on
+  a clear ground (`TabDragPreview.parameters(ringedPlate:)`); the ring is then the plate's edge as
+  the cell draws it, and the clear room shows nothing. The other tabs keep the plate's path on
+  the list's ground, as before: their veil needs the solid ground, and their hairline loses
+  nothing a pixel can show. Rejected: the ground under the wider cut (it drew a dark line outside
+  the ring) and a smaller radius for the strip's plates (a change of the resting look that did
+  not fix the cut).

@@ -321,8 +321,11 @@ final class TestServer: @unchecked Sendable {
                 addEventListener('resize', () => {
                   const width = innerWidth;
                   clearTimeout(held);
+                  // Still at that width 100 ms on: it rested there (WebKit need not send another
+                  // resize when a passing width goes back, so the width is read again).
                   held = setTimeout(() => {
-                    if (seen[seen.length - 1] !== width) seen.push(width);
+                    if (innerWidth === width && seen[seen.length - 1] !== width) seen.push(width);
+                    if (innerWidth !== width && seen[seen.length - 1] !== innerWidth) seen.push(innerWidth);
                     show();
                   }, 100);
                   if (brief[brief.length - 1] !== width) brief.push(width);

@@ -1160,6 +1160,9 @@ final class PageScrollMark {
     /// The offset at the callback before the last: with `offsetY`, the page's last step, which
     /// tells a move already under way (a smooth scroll) from a page at rest.
     private(set) var previousOffsetY: CGFloat = 0
+    /// When the last callback came (`CACurrentMediaTime`): a step is part of a move under way only
+    /// if the next callback follows within a few frames.
+    private(set) var time: CFTimeInterval = 0
     private(set) var layout: Layout
     /// At its rest under the chrome (`-adjustedContentInset.top`), or pulled above it.
     private(set) var atTop: Bool
@@ -1194,6 +1197,7 @@ final class PageScrollMark {
     func update(_ scrollView: UIScrollView, layout: Layout, stripReveal: CGFloat?, hold: (generation: Int, fitted: Bool)?) {
         previousOffsetY = offsetY
         offsetY = scrollView.contentOffset.y
+        time = CACurrentMediaTime()
         self.layout = layout
         atTop = offsetY <= -scrollView.adjustedContentInset.top + 0.5
         self.stripReveal = stripReveal

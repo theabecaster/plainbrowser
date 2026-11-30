@@ -1556,7 +1556,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         let bar = duo.topGeometry
         let mark = pageMarks.object(forKey: scrollView)
         // The mark's values from the last callback, read before it takes this one's.
-        let last = mark.map { (offsetY: $0.offsetY, previousOffsetY: $0.previousOffsetY, layout: $0.layout, stripReveal: $0.stripReveal) }
+        let last = mark.map { (offsetY: $0.offsetY, previousOffsetY: $0.previousOffsetY, time: $0.time, layout: $0.layout, stripReveal: $0.stripReveal) }
         let layout = PageScrollMark.Layout(scrollView)
         var hold: (generation: Int, fitted: Bool)?
         // Only a page at its top or held has anything to check: one comparison per callback while
@@ -1587,7 +1587,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         if let bar {
             if scrollView.keepPageTopUnderBar(
-                webKitTop: bar.obscuredInset, previousY: last?.offsetY, stepBefore: last.map { $0.offsetY - $0.previousOffsetY }
+                webKitTop: bar.obscuredInset, previousY: last?.offsetY, stepBefore: last.flatMap { last in
+                    // Only a step of a move still under way: the last callback a few frames ago at most.
+                    CACurrentMediaTime() - last.time <= FixedChoices.pageTopEaseFrameGap ? last.offsetY - last.previousOffsetY : nil
+                }
             ) { return }
             if hold != nil, scrollView.holdPageTop() { return }
             topBarPageDidScroll(bar)

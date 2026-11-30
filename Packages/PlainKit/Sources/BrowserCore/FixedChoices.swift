@@ -1325,4 +1325,9 @@ public enum FixedChoices {
     /// (`UIScrollView.keepPageTopUnderBar`). Such a scroll's last frame moves a few points; a
     /// load, a history restore or an anchor jump moves farther and still lands at once.
     public static let pageTopEaseReach: Double = 120
+    /// The longest gap (seconds) between two scroll callbacks for the earlier one's step to count
+    /// as the same move under way (`pageTopEaseReach`): a smooth scroll reports every frame, about
+    /// 8 to 17 ms apart, so 0.1 s leaves room for a dropped frame or two, and a page that rested
+    /// and then jumped to its top is never taken for one (code review, round 2).
+    public static let pageTopEaseFrameGap: Double = 0.1
 }

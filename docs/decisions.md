@@ -5112,12 +5112,14 @@ The top band's polish items (docs/polish-backlog.md, "Wait" and "Phone bar").
   (`scrollTo({top: 0, behavior: "smooth"})`, a "back to top" button) is animated by WebKit and
   lands on WebKit's top, so its last frame was followed by a 72.5 pt step. Now a move that comes
   up from at most `FixedChoices.pageTopEaseReach` (120 pt) below, while the page was already
-  moving up at the callback before (`PageScrollMark.previousOffsetY`), is taken as that last
+  moving up at the callback before, at most `FixedChoices.pageTopEaseFrameGap` (0.1 s) earlier
+  (`PageScrollMark.previousOffsetY`, `time`), is taken as that last
   frame, and the page goes on to its rest in the scroll view's own animated move
   (`setContentOffset(_:animated:)`, which reports every frame, so the strip follows the page's
   top as it does under a finger). A load's first commit comes from above or nowhere, a history
   restore and an anchor jump from farther, and a short `scrollTo(0, 0)` from a page at rest has
-  no move under way (code review): they still land at once, before anything is drawn, as does
+  no move under way, nor does one that rested after a short scroll (code review, rounds 1 and
+  2): they still land at once, before anything is drawn, as does
   every move under Reduce Motion. Measured: 30 fps strips on an iPad Pro 13" simulator, before
   the page and the strip stepped down in one frame, after they ease in over about 10 frames.
   Rejected: steering WebKit's own animation to the rest (no public hook into its target), and

@@ -4877,4 +4877,8 @@ swapped the card's paper and mark for the live start screen at its start.
   Other sheets and alerts still take every key (`presentedViewController`); the search sheet is
   not a presented controller, so it never was what refused the key (the editing rule was).
 - **Cost.** One off-screen draw per new look (regular and private at most), at idle. Nothing added
-  to the switcher's open; the live draw when an empty tab leaves the screen is as before.
+  to the switcher's open; the live draw when an empty tab leaves the screen is as before. Known and
+  kept: a switcher opened within the idle second after a look change (a rotation, a theme flip)
+  draws the missing picture before its zoom (one draw, about 14 ms on the simulator). The
+  alternative, the old look's picture as a stand-in, would show the wrong size or colors on the
+  card the zoom lands on.

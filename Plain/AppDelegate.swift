@@ -9,6 +9,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         SceneState.destroyTestSessions()
         #if DEBUG
         IdleProbe.startIfRequested()
+        TestKeyboard.keepSoftwareKeyboardIfTesting()
         #endif
         return true
     }

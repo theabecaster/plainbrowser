@@ -351,11 +351,27 @@ public final class EmptyTabView: UIView {
         shortcutRow.isUserInteractionEnabled = !aside
         shortcutRow.accessibilityElementsHidden = aside
         guard button.alpha != (hidden ? 0 : 1) || shortcutRow.alpha != (aside ? 0 : 1) else { return }
-        Motion.animate(Motion.quick) {
+        let changes = {
             self.button.alpha = hidden ? 0 : 1
             self.shortcutRow.alpha = aside ? 0 : 1
         }
+        // Every start screen hears the keyboard, the ones off screen too (another window's, one
+        // drawn for a card's picture). Off screen a fade has nothing to show and never ends:
+        // UIKit's animation, started outside a window, never reports its stop, and XCUITest
+        // waits for that stop before every step (docs/decisions.md, "UI test idle stalls").
+        if isOnScreen { Motion.animate(Motion.quick, changes: changes) } else { changes() }
         button.isUserInteractionEnabled = !hidden
+    }
+
+    /// In a window, with nothing above it hidden or clear.
+    private var isOnScreen: Bool {
+        guard window != nil else { return false }
+        var view: UIView? = self
+        while let current = view {
+            if current.isHidden || current.alpha == 0 { return false }
+            view = current.superview
+        }
+        return true
     }
 }
 #endif

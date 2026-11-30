@@ -279,7 +279,9 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
   hitch); a phone on its side: the page's own background beside the camera, a fixed header and a
   full-bleed page (`viewport-fit=cover`) at the edges. VoiceOver after Swap Panes: swipe through
   both pages and check the cursor's box lands on each page where it shows (the simulator's frames
-  needed a nudge, `WebViewPool.webViewDidMove`).
+  needed a nudge, `WebViewPool.webViewDidMove`). In a right-to-left language: WebKit's swipe back
+  comes from the right edge, as Plain's swipe back to an opener does (synthesized edge drags never
+  reach WebKit's swipe in the simulator), and the side pane opens from the left edge.
 
 - **Local network (B5):** load a LAN address (a router's page) in a regular tab: does iOS ask for
   local network access (Plain now has `NSLocalNetworkUsageDescription`), and what does the page

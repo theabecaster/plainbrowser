@@ -4820,8 +4820,13 @@ The four B4 items left in docs/polish-backlog.md, and the dark strip's two rings
   Tabs while the divider widened the pane (both directions: the bar keeps its lane until the
   rest). Mid-move the header now steps under the bar's row once the column passes the lane's
   end, as it rests there (`sidePaneHeaderTop`, one constant; the content holds its top).
-  Not changed: `OpenerEdgeSwipe` (B1) still takes the left edge in right-to-left, where the side
-  pane's edge swipe now is; the opener swipe's own mirroring is B1's.
+  Follow-up (lead): the edges in right-to-left. The swipe back to the opener takes the leading
+  edge, the right one, where the system's and WebKit's swipe back are (`OpenerEdgeSwipe`), and
+  its page, the opener under it and the pop's shadow move toward the left; the side pane keeps
+  the trailing edge, the left one, so no two share an edge. The bar swipe keeps its offsets
+  along the reading direction and mirrors them on screen: the next tab comes from the left, as
+  the strip lists it, and the previous one is a swipe to the left. Both edges follow a change of
+  direction (`registerForTraitChanges`). `GestureTests.testEdgesAndTheBarSwipeMirrorRightToLeft`.
 - **The dark strip's lift: one ring.** Measured on the iPad's dark strip with the menu held open:
   the lifted tab's Lagoon ring ran a pixel thinner around each corner, stepping back to full
   width where the corner's curve ends, which read as a second edge just inside the ring. The

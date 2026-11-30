@@ -71,15 +71,41 @@ sim_new() {
   if [[ ${PLAIN_SIM_TEMPLATES:-1} != 0 ]] && template=$(sim_template $type $runtime) && [[ -n $template ]]; then
     # Clone under the template lock: the template is never read while it is being remade.
     if udid=$(/usr/bin/lockf -k -t 900 /tmp/plain-sim-template.lock xcrun simctl clone $template $name 2>/dev/null) && [[ -n $udid ]]; then
+      sim_test_keyboard $udid
       print -r -- $udid
       return 0
     fi
   fi
-  xcrun simctl create $name $type $runtime
+  udid=$(xcrun simctl create $name $type $runtime) || return 1
+  sim_test_keyboard $udid
+  print -r -- $udid
 }
 
-# Boots <udid> and waits until it has finished booting (at most 10 minutes).
+# The keyboard a UI test types on stays the software keyboard. XCUITest's typing reaches a
+# simulator as hardware key events, and iOS then minimizes the software keyboard to the iPad's
+# shortcuts bar; that bar's glass animations can lose their UIKit stop callbacks, and XCUITest
+# then waits 60 s before every later step (docs/decisions.md, "UI test idle stalls"). This turns
+# off the keyboard setting that minimizes it (com.apple.Preferences AutomaticMinimizationEnabled)
+# in this simulator's own preferences only, never the Mac's or Simulator.app's; only plain-*
+# simulators come through sim_new and sim_boot. Before the first boot it goes into the plist,
+# which a clone of a template that finished its setup keeps; a simulator whose first boot still
+# sets itself up loses that copy, so sim_boot writes it again from inside once booted.
+sim_test_keyboard() {
+  # plutil, not `defaults write <path>`: the Mac's preferences daemon writes nothing at a path
+  # inside a simulator.
+  local file=~/Library/Developer/CoreSimulator/Devices/$1/data/Library/Preferences/com.apple.Preferences.plist
+  mkdir -p ${file:h} || return 1
+  [[ -f $file ]] || plutil -create binary1 $file || return 1
+  plutil -replace AutomaticMinimizationEnabled -bool NO $file
+}
+
+# Boots <udid> and waits until it has finished booting (at most 10 minutes). A plain-*
+# simulator gets the UI tests' keyboard setting (sim_test_keyboard) from inside, too.
 sim_boot() {
   xcrun simctl boot $1 2>/dev/null || true
-  with_timeout 600 xcrun simctl bootstatus $1 >/dev/null
+  with_timeout 600 xcrun simctl bootstatus $1 >/dev/null || return 1
+  local name=$(xcrun simctl list devices -j | jq -r --arg u $1 '[.devices[][] | select(.udid == $u)][0].name // empty')
+  if [[ $name == plain-* && $name != plain-template-* ]]; then
+    xcrun simctl spawn $1 defaults write com.apple.Preferences AutomaticMinimizationEnabled -bool false
+  fi
 }

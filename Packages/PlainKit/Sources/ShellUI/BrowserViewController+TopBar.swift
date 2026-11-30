@@ -52,8 +52,8 @@ final class TopBarLayout {
     /// The strip's progress toward tucked, from the field's (`StripTuck`), and the last applied.
     var tuck = StripTuck()
     var stripProgress: CGFloat = 0
-    /// The release's spring (`releaseStripTuck`): 1 to 0, times the strip's progress when it
-    /// began, is `tuck.releaseCarry`.
+    /// The release's spring (`releaseStripTuck`): the strip's progress from where it was to 0,
+    /// `tuck.releaseCarry`.
     let stripReleaseDriver = SpringDriver(spring: Motion.stripRelease, restDistance: 0.001)
     /// The clip the strip tucks under: from the row band's bottom (`stripClipTop`) down, the
     /// strip's parent (`StripWell`). Its top and bottom from the root view's top.
@@ -524,16 +524,19 @@ extension BrowserViewController {
             if let well = top.stripWell { Motion.crossfade(well, changes: apply) } else { apply() }
             return
         }
+        // The spring runs the strip's own progress: a release during one already running from
+        // where the strip is keeps its velocity.
+        let driver = top.stripReleaseDriver
+        if !(driver.isRunning && abs(driver.value - from) < 0.001) { driver.jump(to: from) }
         top.tuck.releaseCarry = from
-        top.stripReleaseDriver.jump(to: 1)
-        top.stripReleaseDriver.animate(to: 0, in: view, onFrame: { [weak self] value in
+        driver.animate(to: 0, in: view, onFrame: { [weak self] value in
             guard let self else { return }
             let top = self.duo.top
             guard self.duo.strip != nil, !self.isEditingAddress, let geometry = self.duo.topGeometry else {
                 self.endStripRelease()
                 return
             }
-            top.tuck.releaseCarry = from * value
+            top.tuck.releaseCarry = value
             self.applyTopBand(geometry, reading: min(self.collapseProgress, ChromeRest.pill.progress), reveal: self.currentStripReveal(geometry))
         })
     }

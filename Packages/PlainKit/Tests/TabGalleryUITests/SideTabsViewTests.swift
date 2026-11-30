@@ -239,9 +239,13 @@ final class SideTabsViewTests: XCTestCase {
         data.regularTabs[2].title = "Renamed"
         strip.reloadTabs()
         XCTAssertEqual(strip.reloadApplies, applied + 2, "a title change still shows")
+        data.otherPaneTabID = data.regularTabs[0].id
+        strip.reloadTabs()
+        strip.reloadTabs()
+        XCTAssertEqual(strip.reloadApplies, applied + 3, "the other pane's tab still shows, once")
         data.showsPrivate = true
         strip.reloadTabs()
-        XCTAssertEqual(strip.reloadApplies, applied + 3, "a mode change still shows")
+        XCTAssertEqual(strip.reloadApplies, applied + 4, "a mode change still shows")
     }
 
     /// On a wide window the tabs grow to fit their titles before the strip fills its lane, up to

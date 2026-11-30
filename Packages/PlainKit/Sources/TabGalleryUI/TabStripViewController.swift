@@ -88,6 +88,9 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     private let moreLeading = UILabel()
     private let moreTrailing = UILabel()
     private(set) var hiddenCounts = (leading: 0, trailing: 0)
+    /// Tabs before each entry, the last one the total: `tabPrefix[i]` tabs come before entry `i`
+    /// (a split counts two).
+    private var tabPrefix: [Int] = [0]
 
     /// The strip's width with its tabs at their resting width (`restingItemWidth`): the host
     /// makes the strip this wide, up to its lane, so the strip grows with its tabs. New Tab is the top bar's "+", not the strip's.
@@ -168,9 +171,6 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         view.addSubview(fade)
         fade.addSubview(collectionView)
         for label in [moreLeading, moreTrailing] {
-            label.font = UIFont.monospacedDigitSystemFont(
-                ofSize: UIFont.preferredFont(forTextStyle: .caption2).pointSize, weight: .semibold
-            )
             label.textColor = Palette.textSecondary
             label.textAlignment = .center
             label.alpha = 0
@@ -179,13 +179,14 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             label.isAccessibilityElement = false
             view.addSubview(label)
         }
+        applyCountFont()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (strip: TabStripViewController, _) in
-            // Titles measure differently at the new text size.
+            // The new text size: the counts' font, the titles measured again, and every tab
+            // configured again (a reload of the same tabs would otherwise skip it).
+            strip.applyCountFont()
             strip.titleWidths = [:]
-            if strip.updateRestingItemWidth() {
-                strip.onPreferredWidthChange?()
-                strip.view.setNeedsLayout()
-            }
+            strip.hasShownTabs = false
+            strip.reloadTabs()
         }
 
         // No Private | Tabs switch here (owner, 2026-11-28: keep the main interface plain): the
@@ -355,24 +356,32 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     /// its two). Shown as "+N" in that edge's fade, which fades in and out with the count.
     private func updateOverflowCue() {
         // Only while the tabs scroll: otherwise every tab is in view.
-        guard collectionView.bounds.width > 0, !shownOrder.isEmpty,
+        guard collectionView.bounds.width > 0, tabPrefix.count > 1,
               collectionView.contentSize.width > collectionView.bounds.width + 1 else { return setHiddenCounts((0, 0)) }
+        // Per scroll frame: only the few entries on screen are looked at; the ones before and
+        // after them come from the running tab counts (`tabPrefix`).
+        // From the layout, not the cells: during a scroll callback the cells are a frame behind.
         let visible = collectionView.bounds
-        var counts = (leading: 0, trailing: 0)
-        for (index, id) in shownOrder.enumerated() {
-            let indexPath = IndexPath(item: index, section: Self.regularSection)
-            guard let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { continue }
-            let tabs = items[id]?.tabs.count ?? 1
-            if frame.minX < visible.minX - 0.5 {
-                counts.leading += tabs
-            } else if frame.maxX > visible.maxX + 0.5 {
-                counts.trailing += tabs
-            }
+        let rows = (flow.layoutAttributesForElements(in: visible) ?? [])
+            .filter { $0.representedElementCategory == .cell && $0.indexPath.item < tabPrefix.count - 1 }.map(\.indexPath.item)
+        guard let first = rows.min(), let last = rows.max() else { return }
+        func isCut(_ index: Int) -> Bool {
+            guard let frame = collectionView.layoutAttributesForItem(at: IndexPath(item: index, section: Self.regularSection))?.frame
+            else { return false }
+            return frame.minX < visible.minX - 0.5 || frame.maxX > visible.maxX + 0.5
         }
-        // In right to left the first tab is at the physical right: the counts are by content
-        // offset, physical left and right, so they swap there.
-        if view.effectiveUserInterfaceLayoutDirection == .rightToLeft { counts = (counts.trailing, counts.leading) }
+        func tabs(_ index: Int) -> Int { tabPrefix[index + 1] - tabPrefix[index] }
+        // By the entries' order: the content's leading edge, which is the physical right in right
+        // to left, where the leading count sits too (`layoutOverflowCue`).
+        var counts = (leading: tabPrefix[first], trailing: tabPrefix[tabPrefix.count - 1] - tabPrefix[last + 1])
+        if isCut(first) { counts.leading += tabs(first) }
+        if last != first, isCut(last) { counts.trailing += tabs(last) }
         setHiddenCounts(counts)
+    }
+
+    private func applyCountFont() {
+        let size = UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traitCollection).pointSize
+        for label in [moreLeading, moreTrailing] { label.font = UIFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold) }
     }
 
     private func setHiddenCounts(_ counts: (leading: Int, trailing: Int)) {
@@ -480,6 +489,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         reloadApplies += 1
         hasShownTabs = true
         shownOrder = order
+        tabPrefix = shown.reduce(into: [0]) { $0.append($0[$0.count - 1] + $1.tabs.count) }
         showsPrivate = dataSource.showsPrivate
         var snapshot = NSDiffableDataSourceSnapshot<Int, UUID>()
         snapshot.appendSections([Self.regularSection])

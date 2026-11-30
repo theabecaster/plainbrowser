@@ -100,11 +100,6 @@ and the pill's halo over dark pages are under "Device pass").
 - **GitHub's runners are slow for Smoke**: on origin/dev c3d4a513 nine Smoke tests timed out at
   120 s there and passed on a test Mac. CI is advisory; raise the runners' allowance if it
   matters.
-- **Share from the page sheet on iPad crashed** ("UIPopoverPresentationController should have a
-  non-nil sourceView or barButtonItem"): Share pointed from the More toolbar item, which is not
-  on screen under the wide top bar. It now points from the view the sheet hung from, and
-  `testPrintAndSaveAsPDF` passes on iPad (on `dev` it failed: no share sheet cells; why `dev`
-  didn't raise is not known).
 
 ### Phone bar (2026-11-29)
 

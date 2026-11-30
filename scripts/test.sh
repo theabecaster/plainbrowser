@@ -48,9 +48,6 @@ for name in $PREFIX-duo $PREFIX-17; do
     udid=$(sim_new $name ${=SIMS[$name]})
     created+=$name
   fi
-  # Booted here rather than by xcodebuild, so it gets the UI tests' keyboard setting
-  # (sim_test_keyboard in scripts/lib/sim.zsh).
-  sim_boot $udid
   echo "== UI smoke on $name"
   rm -rf build/test/$name.xcresult
   if xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan Smoke -destination "id=$udid" \

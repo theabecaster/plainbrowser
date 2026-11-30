@@ -55,6 +55,8 @@ final class RotationTests: XCTestCase {
         let before = try XCTUnwrap(rest(app), "the page never reported where it is")
         XCTAssertGreaterThan(before.scroll, 300, "read well into the page first")
         attach("turn-1-before")
+        // Only widths after this point count as the turn's.
+        let earlier = widths(app, "Every").count
 
         if external {
             print("TURNMARK now")
@@ -72,7 +74,7 @@ final class RotationTests: XCTestCase {
         let seen = widths(app)
         print("TURNRESULT before \(before) after \(after) widths \(seen) every \(widths(app, "Every"))")
         // The turn really happened: the page was laid out for the other side.
-        XCTAssertTrue(widths(app, "Every").contains { $0 != before.width }, "the page never turned")
+        XCTAssertTrue(widths(app, "Every").dropFirst(earlier).contains { $0 != before.width }, "the page never turned")
         XCTAssertEqual(after.width, before.width, "back upright at the width it had")
         XCTAssertEqual(after.scroll, before.scroll, "the reader's place is kept to the point")
         // Upright and on its side: it rests at two widths, never at a third from one orientation's

@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import UIKit
+import WebKit
 
 /// Where a page was when the window started to turn (a phone on its side, a fold), kept so the
 /// page comes back to exactly that place when the window turns back to the same size.
@@ -22,6 +23,8 @@ final class PageTurnAnchor {
     let zoomScale: CGFloat
     let insetTop: CGFloat
     let offsetY: CGFloat
+    /// The page's address: another page (or another route of the same app) is another place.
+    let url: URL?
     /// The page rested at its top: the top hold keeps it there, not the anchor.
     let wasAtTop: Bool
     /// The anchor is moving the page now (the move calls the scroll callback again).
@@ -39,6 +42,7 @@ final class PageTurnAnchor {
         zoomScale = scrollView.zoomScale
         insetTop = scrollView.adjustedContentInset.top
         offsetY = scrollView.contentOffset.y
+        url = (scrollView.superview as? WKWebView)?.url
         wasAtTop = offsetY <= -insetTop + 0.5
     }
 
@@ -50,14 +54,15 @@ final class PageTurnAnchor {
     /// Nothing moved the page since the last turn ended: no scroll of its own, no find, no other
     /// page loaded in its place.
     func isUntouchedSinceTurn(_ scrollView: UIScrollView) -> Bool {
-        guard let leftAt else { return false }
+        guard let leftAt, (scrollView.superview as? WKWebView)?.url == url else { return false }
         return abs(scrollView.contentOffset.y - leftAt.offsetY) <= 0.5 && scrollView.contentSize == leftAt.contentSize
     }
 
     /// The page is laid out as it was when the anchor was set: same scroll view size, same page
     /// size, same zoom. Only then is the offset the same place.
     func matches(_ scrollView: UIScrollView) -> Bool {
-        scrollView.bounds.size == size && scrollView.contentSize == contentSize
+        (scrollView.superview as? WKWebView)?.url == url
+            && scrollView.bounds.size == size && scrollView.contentSize == contentSize
             && abs(scrollView.zoomScale - zoomScale) < 0.001
             && abs(scrollView.adjustedContentInset.top - insetTop) < 0.5
     }

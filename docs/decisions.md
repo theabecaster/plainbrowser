@@ -5026,3 +5026,42 @@ Owner: "fix all known gaps and issues now". The chrome items of docs/polish-back
   pane, under the reader and the page state). A page as it loads keeps WebKit's own fill; the
   system picks the status bar's light or dark text from what is under it (white over the dark
   ground in the captures).
+
+## UI test idle stalls: UIKit's, not Plain's (2026-11-29)
+
+XCUITest waits up to 60 s before each step for "App animations complete". XCTAutomationSupport
+decides that by counting `-[UIViewAnimationState animationDidStart:]` against
+`animationDidStop:finished:`; plain Core Animation (the caret's blink, the glass's `match-*`
+animations, layers Plain animates by hand) is not counted. A debug probe (`-PlainIdleProbe`,
+`Plain/IdleProbe.swift`, docs/development.md) logs each UIKit animation state still open after
+2 s with the stacks that added its animations. Every stall it caught on iPhone 17, iPad mini and
+iPad Pro simulators had one of two causes, both in UIKit, and none was a Plain animation:
+
+- **A context menu from a drag source keeps UIKit's drag lift open.** A long press on a link (the
+  web view's drag), a sidebar row or a strip tab (the collection view's drag) begins a drag lift
+  (`_UIDragSourceLiftEffect`) together with the menu. UIKit pauses the lift's property animator at
+  0 while the menu is up, so the preview can still be dragged out of the menu, and holds a hidden
+  view at (-500, -500) for it. The paused animator renders nothing and costs no frames, but its
+  animation state stays open until the menu closes, so each step taken with such a menu open waits
+  the full 60 s (`PrivateModeTests.testOpenLinkInPrivateTab`: 3 waits, 222 s and 234 s on an
+  iPhone 17 simulator; the sidebar test in `SplitEntryTests`: past its 240 s allowance). Menus
+  from buttons (Tabs, the pill, "+") do not wait. Kept: dragging a link or a tab out of its menu
+  is how a tab reaches another window or pane, and the only app-side cure, turning the drag off
+  while a menu shows, would take that away.
+- **The software keyboard's minimize when XCUITest's typing switches the simulator to a hardware
+  keyboard.** Mid-test, `UIKeyboardImpl hardwareKeyboardAvailabilityChanged` minimizes the
+  keyboard to the iPad's floating shortcuts bar; the bar's glass backdrop
+  (`TUISystemInputAssistantView`, `UIKBInputBackdropView`) gets `bounds` and `position` animations
+  (0.383 s, the keyboard's own) whose stops never come, and the app never idles again
+  (`FocusCaptureTests.testCaptureAddressFocus` on the iPad mini: 4 of 12 runs, 290 s with three
+  waits against 40 to 55 s). Nothing is left on any layer: the animations ended, only UIKit's stop
+  callbacks were lost. Plain has no hand in it: the call comes from a system notification, inside
+  the keyboard's own animation. `PrivateWideTests.testASplitEndsWhenTheModeChanges` on the iPad
+  Pro stalled the same way (right after typing into the field, nothing on any layer but the
+  caret) in 2 of 6 runs, both before the probe counted animation states, so that one is the same
+  cause by its pattern, not by a caught stack.
+
+Not changed: no app code works around either, and no test wait was changed. Considered: dropping
+the shortcuts bar's groups from the address field (no bar, so nothing to minimize; it would take
+undo and paste away from iPad users for a test artifact), and turning off drag interactions while
+a menu is open (above).

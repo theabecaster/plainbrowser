@@ -5111,11 +5111,15 @@ The top band's polish items (docs/polish-backlog.md, "Wait" and "Phone bar").
   a move to WebKit's top on to the rest in the same pass. A page's own smooth scroll to its top
   (`scrollTo({top: 0, behavior: "smooth"})`, a "back to top" button) is animated by WebKit and
   lands on WebKit's top, so its last frame was followed by a 72.5 pt step. Now a move that comes
-  up from at most `FixedChoices.pageTopEaseReach` (120 pt) below is taken as that last frame,
-  and the page goes on to its rest in the scroll view's own animated move
+  up from at most `FixedChoices.pageTopEaseReach` (120 pt) below, while the page was already
+  moving up at the callback before (`PageScrollMark.previousOffsetY`), is taken as that last
+  frame, and the page goes on to its rest in the scroll view's own animated move
   (`setContentOffset(_:animated:)`, which reports every frame, so the strip follows the page's
   top as it does under a finger). A load's first commit comes from above or nowhere, a history
-  restore and an anchor jump from farther: they still land at once, before anything is drawn.
+  restore and an anchor jump from farther, and a short `scrollTo(0, 0)` from a page at rest has
+  no move under way (code review): they still land at once, before anything is drawn, as does
+  every move under Reduce Motion. Measured: 30 fps strips on an iPad Pro 13" simulator, before
+  the page and the strip stepped down in one frame, after they ease in over about 10 frames.
   Rejected: steering WebKit's own animation to the rest (no public hook into its target), and
   a UIView animation of the offset (it reports only the end, so the strip would jump).
 - **The strip's release runs frame by frame, so a drag can take it over.** With the bar out,
@@ -5127,7 +5131,8 @@ The top band's polish items (docs/polish-backlog.md, "Wait" and "Phone bar").
   0.35 s and no bounce): the strip is never further out than it, so whatever starts during the
   release takes over from where the strip is drawn, and the band, the clip and the fade all
   follow the one value. This reverses the 2026-11-29 rejection of "a frame-driven settle" (that
-  move then never needed grabbing; it does now). Reduce Motion keeps the crossfade.
+  move then never needed grabbing; it does now). The driver runs the strip's own progress, so a
+  second release during one keeps its velocity. Reduce Motion keeps the crossfade.
 - **The address handoff matches exactly at the swap.** The host's capsule blended from the
   pill's shell toward its own size from the collapse's start, so at 0.4, when the pill goes, the
   capsule under it already had another shape. It is now exactly the pill's shell until the pill
@@ -5142,5 +5147,13 @@ The top band's polish items (docs/polish-backlog.md, "Wait" and "Phone bar").
   coming back out showed cut by the bar's edge. It now fades over `FixedChoices.stripTuckFade`
   (whole from three fifths showing, gone with a sixth left, a smoothstep). The clip still does
   the hiding.
+- **The bar's glide at the side pane divider's rest** (capsules seen fading for a few frames) did
+  not show in 30 fps strips of every rest of a divider drag on an iPad Pro 13" simulator; it goes
+  to the owner's device pass.
+- Design review (Codex, round 1) logged, not changed here: the strip's tabs still show as clipped
+  remnants under the line for a few frames as it tucks (the clip is the tuck's design; the fade
+  only softens it), the slim capsule keeps a page's lead ("Not Secure —", by design since the
+  gaps-chrome lane), and the strip comes out as the page nearly rests after a smooth scroll to
+  the top (it follows the page's top, rule 3 of docs/research/strip-collapse.md).
 - **Strip in the row** (a Safari compact-style row in inner landscape) is a visible design change
   and waits for the owner (polish backlog, "Needs the owner").

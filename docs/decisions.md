@@ -4816,6 +4816,10 @@ The four B4 items left in docs/polish-backlog.md, and the dark strip's two rings
   slid under the top bar. They now go through `sidePaneDirection` (1 or -1) and
   `sidePaneScreenRect` (+SidePane). Rejected: pinning the pane's inside to physical left and
   right (the first try): it fixed the header alone and left the pane on the wrong side mid-move.
+  The design review of the captures found the header sliding under the bar's More, New Tab and
+  Tabs while the divider widened the pane (both directions: the bar keeps its lane until the
+  rest). Mid-move the header now steps under the bar's row once the column passes the lane's
+  end, as it rests there (`sidePaneHeaderTop`, one constant; the content holds its top).
   Not changed: `OpenerEdgeSwipe` (B1) still takes the left edge in right-to-left, where the side
   pane's edge swipe now is; the opener swipe's own mirroring is B1's.
 - **The dark strip's lift: one ring.** Measured on the iPad's dark strip with the menu held open:

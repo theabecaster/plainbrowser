@@ -192,17 +192,6 @@ bucket B7"). Left: one of them, and one found on the way.
   so it likely reads Back, Forward, the address, Tabs, More, but only VoiceOver on a device can
   say. If it reads the address first, order the row in a plain container view of its own.
 
-### Panes and side pane gaps (2026-11-29, gaps-panes lane)
-
-- **The side pane's header runs under the top bar's buttons while the divider widens it**
-  (design review of the right-to-left captures; the code is the same mirrored, so left-to-right
-  too). The bar keeps its lane until the divider rests (no bar layout per frame), so the pane
-  widening past the lane's end slides its picker under the bar's More, New Tab and Tabs for the
-  move's length; at rest the header steps under the row. Either step the header under the row
-  as soon as the column passes the lane's end mid-move (one constant, `setHeaderTop`), or clip
-  the header there. Capture: `SidePaneDividerTests.testCaptureHeaderWhileTheDividerMoves`
-  (`TEST_RUNNER_PLAIN_CAPTURE=1`, `TEST_RUNNER_PLAIN_RTL=1` for right-to-left).
-
 ### The held tab without its × (2026-11-29)
 
 - **The × goes once the tab moves, not at the lift.** The lift and the menu's lift are the same

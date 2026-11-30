@@ -5115,8 +5115,9 @@ keyboard as they were.
   takes) and coalescing reloads to the next turn (a tap would show its focus a
   frame late).
 - **"+N" at an edge the tabs continue past.** With many tabs the fade alone did not say there
-  were more. A small count in secondary ink (caption 2, semibold, monospaced digits) sits in the
-  faded edge: how many tabs are out of view that way, a tab the edge cuts included and a split
+  were more. A small count in secondary ink (caption 2, semibold, monospaced digits) on a small
+  chip of the card color with the plates' hairline edge sits just inside
+  the faded edge (bare digits read as a smudge on the faded tab's tile): how many tabs are out of view that way, a tab the edge cuts included and a split
   counting two. It fades in and out with `Motion.quick`; it takes no touches (a touch there goes
   to the tab under it) and VoiceOver does not read it (the strip scrolls for VoiceOver). Rejected:
   a scroll indicator (it shows only while scrolling), a chevron button (a control that duplicates

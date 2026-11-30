@@ -91,7 +91,7 @@ final class StripCaptureTests: XCTestCase {
         waitForTabs(app, count: 14, timeout: 60)
         pause(2)
         shot("strip-2-overflow-start")
-        strip(app).swipeLeft(velocity: 600)
+        strip(app).swipeRight(velocity: 600)
         pause(2)
         shot("strip-3-overflow-middle")
 

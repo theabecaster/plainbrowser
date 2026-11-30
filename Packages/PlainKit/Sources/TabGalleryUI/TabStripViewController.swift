@@ -174,6 +174,10 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         fade.addSubview(collectionView)
         for label in [moreLeading, moreTrailing] {
             label.textColor = Palette.textSecondary
+            label.backgroundColor = Palette.surface
+            label.layer.cornerCurve = .continuous
+            label.layer.masksToBounds = true
+            label.layer.borderWidth = TabPlateEdge.hairline
             label.textAlignment = .center
             label.alpha = 0
             label.isUserInteractionEnabled = false
@@ -182,6 +186,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             view.addSubview(label)
         }
         applyCountFont()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (strip: TabStripViewController, _) in strip.applyCountFont() }
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (strip: TabStripViewController, _) in
             // The new text size: the counts' font, the titles measured again, and every tab
             // configured again (a reload of the same tabs would otherwise skip it).
@@ -347,13 +352,18 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
 
     /// The two counts sit in the faded edges, centered in the strip's height.
     private func layoutOverflowCue() {
-        let width = Self.fadeLength
-        let height = view.bounds.height
-        let leading = CGRect(x: 0, y: 0, width: width, height: height)
-        let trailing = CGRect(x: view.bounds.width - width, y: 0, width: width, height: height)
         let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
-        moreLeading.frame = rtl ? trailing : leading
-        moreTrailing.frame = rtl ? leading : trailing
+        for (label, atLeading) in [(moreLeading, true), (moreTrailing, false)] {
+            // A small chip as tall as the caption and a little wider than its digits, just inside
+            // the edge: on the faded tab's tile it reads as its own thing, not a smudge on it.
+            let text = label.intrinsicContentSize
+            let height = ceil(text.height) + Spacing.xxs * 2
+            let width = max(height, ceil(text.width) + Spacing.s)
+            let atLeft = atLeading != rtl
+            let x = atLeft ? Spacing.xs : view.bounds.width - Spacing.xs - width
+            label.frame = CGRect(x: x, y: ((view.bounds.height - height) / 2).rounded(), width: width, height: height)
+            label.layer.cornerRadius = height / 2
+        }
     }
 
     /// How many tabs are out of view past each edge, a tab the edge cuts included (a split counts
@@ -385,7 +395,10 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
 
     private func applyCountFont() {
         let size = UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traitCollection).pointSize
-        for label in [moreLeading, moreTrailing] { label.font = UIFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold) }
+        for label in [moreLeading, moreTrailing] {
+            label.font = UIFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold)
+            label.layer.borderColor = Palette.tabPlateEdge.resolvedColor(with: traitCollection).cgColor
+        }
     }
 
     private func setHiddenCounts(_ counts: (leading: Int, trailing: Int)) {
@@ -393,7 +406,10 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         let old = hiddenCounts
         hiddenCounts = counts
         for (label, count, was) in [(moreLeading, counts.leading, old.leading), (moreTrailing, counts.trailing, old.trailing)] {
-            if count > 0 { label.text = "+\(count)" }
+            if count > 0, label.text != "+\(count)" {
+                label.text = "+\(count)"
+                layoutOverflowCue()
+            }
             guard (count > 0) != (was > 0) else { continue }
             let changes = { label.alpha = count > 0 ? 1 : 0 }
             if view.window != nil { Motion.animate(Motion.quick, changes: changes) } else { changes() }
@@ -476,7 +492,9 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         guard isViewLoaded else { return }
         reloadRequests += 1
         let modeChanged = dataSource.showsPrivate != showsPrivate
-        let shown = dataSource.entries
+        // As the strip draws them: it shows no thumbnails, so a new one (taken of the tab just
+        // left, at every switch) is no change here.
+        let shown = dataSource.entries.map(Self.asDrawn)
         var next: [UUID: TabListEntry] = [:]
         for entry in shown { next[entry.id] = entry }
         let focusedTab = dataSource.focusedTabID
@@ -536,6 +554,19 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             Motion.crossfadeMode(fade, changes: apply)
         } else {
             apply()
+        }
+    }
+
+    /// `entry` without what the strip never draws (the thumbnail's revision).
+    private static func asDrawn(_ entry: TabListEntry) -> TabListEntry {
+        func drawn(_ item: TabGalleryItem) -> TabGalleryItem {
+            var item = item
+            item.thumbnailRevision = 0
+            return item
+        }
+        switch entry {
+        case .tab(let item): return .tab(drawn(item))
+        case .split(let split, let left, let right): return .split(split, left: drawn(left), right: drawn(right))
         }
     }
 

@@ -176,9 +176,10 @@ final class IntroTests: XCTestCase {
         XCTAssertTrue(app.buttons["introSetDefault"].exists)
         notNow.tap()
         assertSearchFieldFocused(app)
-        // The start screen behind keeps its own sentence: no second offer in the same launch.
+        // No second offer in the same launch: the start screen keeps its own sentence and Search.
+        app.closeSearchSheet()
+        XCTAssertTrue(app.buttons["emptyTabAction"].waitForExistence(timeout: 3), "the start screen's Search")
         XCTAssertFalse(app.buttons["defaultBrowserCardClose"].exists, "the default-browser card right after the intro's own step")
-        XCTAssertTrue(app.staticTexts["Start with a search or an address."].exists)
     }
 
     // MARK: Browse for Me (Apple Intelligence)

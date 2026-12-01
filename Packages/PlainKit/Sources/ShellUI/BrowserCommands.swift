@@ -142,7 +142,8 @@ public final class BrowserWindow: UIWindow {
     public static var keyEventReached: (@MainActor () -> Void)?
 
     override public func sendEvent(_ event: UIEvent) {
-        if event.type == .presses, let reached = Self.keyEventReached { reached() }
+        // A hardware key comes as a `UIPressesEvent` whose `type` is not always `.presses`.
+        if event is UIPressesEvent, let reached = Self.keyEventReached { reached() }
         super.sendEvent(event)
     }
     #endif

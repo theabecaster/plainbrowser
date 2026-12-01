@@ -296,7 +296,8 @@ extension XCUIApplication {
         let arrived = NSPredicate { [unowned self] _, _ in (keyEventsReached ?? 0) > before }
         let result = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: arrived, object: nil)], timeout: 3)
         if result != .completed {
-            throw XCTSkip("the simulator delivered no key event to Plain (docs/decisions.md, \"⌘-key UI tests on the Duo simulator\")")
+            throw XCTSkip("the simulator delivered no key event to Plain (keys:\(before) before and after; "
+                + "docs/decisions.md, \"⌘-key UI tests on the Duo simulator\")")
         }
     }
 }

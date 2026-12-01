@@ -401,9 +401,12 @@ extension BrowserViewController {
     /// The switcher, up and at rest, says what archive passes moved since it last did (any
     /// window's pass: the count is the app's `TabStore`'s). Called when a pass ends, when the
     /// tabs change from elsewhere, when a sheet over it closes and when its open motion ends;
-    /// otherwise it says so as it next opens. The count is taken only where the notice shows.
+    /// otherwise it says so as it next opens. The count is taken only where the notice shows: a
+    /// window in the background leaves it for one on screen (its own return runs a pass, which
+    /// offers it again).
     func offerArchiveNotice() {
-        guard let gallery = tabsUI.gallery, tabsUI.galleryTransition == nil, presentedViewController == nil else { return }
+        guard let gallery = tabsUI.gallery, tabsUI.galleryTransition == nil, presentedViewController == nil,
+              view.window?.windowScene?.activationState == .foregroundActive else { return }
         gallery.showArchiveNotice(animated: true)
     }
 

@@ -78,17 +78,6 @@ and the pill's halo over dark pages are under "Device pass").
 
 ## New
 
-### Skinny bar and full sidebar (2026-12-01, sidebar lane)
-
-- **Right's New Tab row sits under the status items**, a row below the bar, while Left's is on the
-  bar's row (`setFirstRowCenter` keeps clear of the status corner). Align both (Codex design r3).
-- **The private host fit measures at the body size** on the compact pill: "Private" keeps its
-  headline size there and may truncate the host early (Codex code r2).
-- **The footer rows keep 44 pt at accessibility text sizes**, titles truncating on one line, as
-  the tab rows do (Codex design r2).
-- **The edge swipe and the drawer's footer actions have no RTL or portrait UI test**, and the
-  `testSidebarPerf` hitch metric reports nothing on the simulator (clock and signposts only).
-
 ### Strip collapse (2026-11-28)
 
 - **Pointer and drag reveals have no UI test.** XCUITest has no iPad hover, and a drag held over
@@ -106,15 +95,6 @@ and the pill's halo over dark pages are under "Device pass").
   120 s there and passed on a test Mac. CI is advisory; raise the runners' allowance if it
   matters.
 
-### Start screen (2026-11-30, start lane design review)
-
-- **Duo outer, private start screen:** the system column's Night veil (`Palette.privateBarGround`
-  at partial alpha) meets the private start screen's Night in a visible vertical seam; the wash
-  under it is continuous. Soften the column's edge on the start screen (a short ramp, as the
-  page seam does).
-- **Dark pill placeholder** ("Search or enter address") reads faint on the dark pill; a stronger
-  ink step would help.
-
 ### Switcher site cards and archive notice (2026-12-01, cards-archive lane design review)
 
 - **Cascade, a never-shown card's title:** the next card covers most of the focused one, so a
@@ -128,14 +108,13 @@ and the pill's halo over dark pages are under "Device pass").
   tab on screen behind the fresh search showed a black thumbnail in the switcher. Seen in the
   test's relaunch only; not checked on origin/dev.
 
-### Downloads sheet and toast (2026-12-01, downloads lane design review)
-
-- **Show in Files row:** its folder and words start a little left of the file rows' icon column
-  and names; use the rows' icon column and text inset.
-- **Failed toast wrapping:** "flaky.zip didn't download" breaks inside "didn't download". Name on
-  the first line, the outcome on the second, for both toasts.
-
 ## Needs the owner
+
+- **Right's New Tab row under the status items** (Duo inner, 2026-12-01, polish lane): Left's
+  first row sits on the bar's row; Right's can't, since the status items stand over Right's
+  column (the 52 pt rail lies wholly under them). Options: (a) keep each where it is clear of
+  the status items, as now; (b) start Left's under the status zone too, leaving an 80 pt band of
+  empty paper above its New Tab.
 
 - **Strip in the row** (inner landscape): a Safari compact-style row, the tabs beside the address,
   would bring the chrome from 17% of the screen to about 11%. A visible design change.
@@ -143,6 +122,9 @@ and the pill's halo over dark pages are under "Device pass").
   the strip under it everywhere else.
 
 ## Device pass (owner)
+
+- **Sidebar perf hitches (2026-12-01):** run `SidebarBarTests/testSidebarPerf` with
+  `PLAIN_PERF=1` on the Duo: the simulator reports no hitch metric (clock and signposts only).
 
 - **Downloads (2026-12-01):** on the Duo, download a large file (a few hundred MB) and leave Plain
   for a minute: it finishes, its toast shows on return, and Files shows no partial file meanwhile.

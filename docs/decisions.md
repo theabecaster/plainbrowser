@@ -5824,3 +5824,39 @@ tabs are." Design reviewed by Codex in two rounds before building.
 - **Kept from round 2 as polish:** All Tabs stays a row (More is the page sheet, which has no
   switcher); footer rows keep 44 pt and truncate titles on one line at the largest text sizes, as
   the tab rows do.
+
+## Sidebar, start screen and downloads polish (2026-12-01, polish lane)
+
+From the polish backlog (sidebar, start and downloads lanes' reviews).
+
+- **The compact pill's private text follows the host's size.** The private mark and the word
+  Private were drawn at the body size (the word at the headline style) whatever the pill, so on
+  the skinny bar's subheadline pill the word stood a size larger than the host and took its room.
+  Both now take the host's style (`AddressPill.hostStyle`: subheadline on the compact pill, the
+  word its semibold), and `setCompact` redraws the text and the field's mark at the new size.
+  Closes the sidebar entry's known gap.
+- **Footer rows at accessibility sizes.** The rows' titles already stopped at the largest
+  standard size on one line; their glyphs did not, and at the accessibility sizes ran out of the
+  32 pt tile. The glyph now stops with the title (`maximumContentSizeCategory`), as a tab's row;
+  the Large Content Viewer shows both big on a long press.
+- **Right's first row stays under the status items.** Left's New Tab sits on the bar's row
+  because the status items are in the other corner. On Right they stand over the sidebar's own
+  column, and the 52 pt rail lies wholly under them, so its row can't rise there; aligning both
+  would mean an empty band above Left's. Left to the owner (polish backlog, "Needs the owner").
+- **The private start screen meets the Duo outer column through a full ramp.** Its Night (drawn
+  dark) and the column's lifted Night veil met in a hard vertical line. The column now takes the
+  start screen's Night as the color beside it, as it takes a page's edge color, and its seam
+  starts at all of it (`FixedChoices.verticalBarStartSeamBleed` = 1, a page's stays 0.12) and
+  eases into the column over the seam's 16 pt. A flat ground reads as one surface turning into
+  the column, not as the shadow a strong bleed made beside a page.
+- **A firmer placeholder on dark glass** (`Palette.placeholderInk`): Paper at 76% (the
+  `inkSecondary` step) in the dark app and in private, the system's secondary label by day. The
+  system's 60% read faint on the dark pill. Private's field placeholder (white at 60%) takes it
+  too, so the resting pill and the open field say it in one ink.
+- **Show in Files on the rows' columns.** Its folder and words sit in the file rows' 32 pt symbol
+  column and 12 pt gap (`DownloadRowLayout`), not `Label`'s own spacing, which started both a
+  little left of the rows.
+- **Download toasts break between the name and the outcome** (`ShellToast.show(name:outcome:)`):
+  one line where it fits; else the file's name on the first line, cut in its middle if it must be
+  (its extension kept), and "downloaded" or "didn't download" on the second, never a break inside
+  either. VoiceOver hears the one sentence.

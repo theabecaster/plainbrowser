@@ -128,6 +128,15 @@ and the pill's halo over dark pages are under "Device pass").
   tabs show as fragments under the pill as it tucks (fade a little earlier), and a tab coming out
   of the band is cut by the bar's edge on its way.
 
+### Start screen (2026-11-30, start lane design review)
+
+- **Duo outer, private start screen:** the system column's Night veil (`Palette.privateBarGround`
+  at partial alpha) meets the private start screen's Night in a visible vertical seam; the wash
+  under it is continuous. Soften the column's edge on the start screen (a short ramp, as the
+  page seam does).
+- **Dark pill placeholder** ("Search or enter address") reads faint on the dark pill; a stronger
+  ink step would help.
+
 ## Wait (active lanes)
 
 - [WAIT private] **Bar over a dense grid.** In the inner-landscape grid, titles and close buttons

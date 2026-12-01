@@ -137,7 +137,9 @@ struct AddressPillPrivateFitTests {
         // Back to a regular tab: ink, the system's own states.
         pill.isPrivateTint = false
         pill.setPrivate(false)
-        button.updateConfiguration()
+        // The configuration updates in the next layout pass, as the next frame does in the app.
+        button.layoutIfNeeded()
+        pill.layoutIfNeeded()
         let light = UITraitCollection(userInterfaceStyle: .light)
         let ink = try #require(button.configuration?.baseForegroundColor).resolvedColor(with: light)
         #expect(ink == Palette.textPrimary.resolvedColor(with: light))

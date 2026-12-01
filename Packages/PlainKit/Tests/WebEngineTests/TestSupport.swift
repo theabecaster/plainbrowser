@@ -203,10 +203,13 @@ final class Harness {
         pageScripts: (any PageScripts)? = nil,
         translator: (any PageTranslator)? = nil,
         syntheticPresses: Bool = true,
+        downloadStore: (any DownloadListStore)? = nil,
+        directory: URL? = nil,
         route: @escaping @Sendable (TestServer.Request) -> TestServer.Response = Pages.route
     ) async throws {
         server = try await TestServer(route: route)
-        directory = FileManager.default.temporaryDirectory.appending(path: "plain-c-\(UUID().uuidString)")
+        let directory = directory ?? FileManager.default.temporaryDirectory.appending(path: "plain-c-\(UUID().uuidString)")
+        self.directory = directory
         pool = WebViewPool(
             dataStore: .nonPersistent(),
             tabStates: tabStates ? TabStateStore(directory: directory.appending(path: "TabStates")) : nil,
@@ -215,6 +218,10 @@ final class Harness {
             pageScripts: pageScripts,
             thumbnailDirectory: directory.appending(path: "Thumbnails"),
             downloadDirectory: directory.appending(path: "Downloads"),
+            downloads: DownloadCoordinator(
+                directory: directory.appending(path: "Downloads"), stagingDirectory: directory.appending(path: "Partial"),
+                store: downloadStore
+            ),
             pageZooms: pageZooms,
             passkeysEnabled: passkeysEnabled,
             darkPages: darkPages,

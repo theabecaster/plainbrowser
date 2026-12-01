@@ -124,11 +124,11 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        pool?.downloads.adopt(download, from: tab)
+        pool?.downloads.adopt(download, from: tab, in: pool)
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-        pool?.downloads.adopt(download, from: tab)
+        pool?.downloads.adopt(download, from: tab, in: pool)
     }
 
     // MARK: - Navigation progress

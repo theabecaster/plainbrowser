@@ -2,6 +2,7 @@
 import BrowserCore
 import Foundation
 import PerfSignposts
+import Storage
 import UIKit
 import WebKit
 
@@ -240,6 +241,16 @@ public protocol SystemAccessPresenter: AnyObject {
 extension SystemAccessPresenter {
     public func tab(_ tab: Tab, wasDenied features: [SystemFeature], forSite site: String) {}
     public func pool(_ pool: WebViewPool, systemAccessDidChange features: Set<SystemFeature>) {}
+}
+
+/// Where the Downloads list is kept across launches (the shell's database). Finished downloads
+/// from regular tabs only; `DownloadCoordinator` never hands it a private one.
+nonisolated public protocol DownloadListStore: Sendable {
+    /// Oldest first.
+    func entries() async -> [DownloadEntry]
+    func save(_ entry: DownloadEntry) async
+    func remove(_ ids: [UUID]) async
+    func removeAll() async
 }
 
 /// Download progress for the shell's downloads list.

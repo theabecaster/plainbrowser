@@ -5663,3 +5663,49 @@ reopened menu lost Summarize. It now closes with `tapOutsideOverlay` and waits f
 go, and skips (after checking the menu did reopen on the same article) only when the model went
 away between two menus. `testBarSwipe` passed on every later device run and on the simulator:
 not reproduced, no change.
+
+## Downloads list: kept, findable, files only when finished (2026-12-01, downloads lane)
+
+Owner (2026-12-01): "do we have a place where users can see downloads? can we handle them
+properly?" Audited end to end in the simulator (`DownloadsTests`, the test server's `/downloads`
+page) and fixed at the root.
+
+- **One coordinator for the app.** `DownloadCoordinator` was per window (one per `WebViewPool`),
+  so each window listed only its own downloads and a second window showed none. `AppStores` now
+  owns one and hands it to every pool; each `Download` keeps the pool that started it, so the
+  toast still shows in that window.
+- **Files only once finished.** WebKit wrote straight into Documents/Downloads, so a running,
+  failed or cancelled download showed in Files as a partial file. WebKit now writes into
+  Caches/PartialDownloads/<id>/ and a finished file moves into the folder under a free name
+  (`name 2.ext`, picked at the move, so two finishing together never collide). A failure or
+  cancel deletes its partial file; launch empties what a killed app left. The row and the toast
+  name the file as saved ("notes 2.txt"), not as suggested.
+- **The list survives a relaunch** (`v14.downloads`, `DownloadEntry`): finished downloads from
+  regular tabs only (file name, source address, size, finish time), read once after the first
+  frame beside the session restore, off the main thread. A row whose file is gone (deleted in
+  Files) is dropped at launch and when the sheet opens. Running, failed and cancelled rows are
+  this launch's only.
+- **Private downloads:** the file goes to the same Downloads folder (the user asked for the file;
+  Safari does the same). The row is listed until the app's last private tab closes, never
+  written to the database. A private download still running then leaves the list as it ends.
+- **Clear History and Data empties the Downloads list** (it is history: names and addresses) and
+  leaves the files, which are the user's documents in Files. The confirmation says so.
+- **Clear List and Delete File.** Clear (the header's leading slot, as History's Clear) removes
+  the rows that ended; running ones stay; files stay. Delete File (a finished row's menu and swipe
+  left) deletes the file and its row after a confirmation naming the file: it is permanent, not
+  the Files app's Recently Deleted.
+- **Retry restarts, it does not resume.** A failed or cancelled row whose tab is still open has
+  Retry (trailing button and menu item): the same address downloads again through that tab (its
+  cookies and profile) and takes the row's place. WebKit's resume data needs the server's range
+  support and the partial file kept; restarting is right for every server, and the partial file
+  never lingers. Blob addresses can't retry (the page that made them may be gone). A closed tab's
+  failed row has no Retry: no tab, no cookies to download with.
+- **Where Downloads is reachable:** the page sheet's Downloads row while the list has a row (kept
+  ones included, not just this launch), the toast's Show, and `showDownloads()`, the single entry
+  point any later place calls (the sidebar lane's footer may; it is not added here). Not on the
+  start screen or the tabs menu: those are about tabs, and an always-there row with nothing in it
+  would not earn its place.
+- **Unchanged after the audit:** attachments and types WebKit can't show (zip, dmg, pkg) download;
+  a PDF shows as a page and Save PDF to Files saves it; `<a download>`, `blob:` and `data:` links
+  save under their own names; Download File in the link menu; downloads from a split pane; a
+  download goes on while the app is away (`beginBackgroundTask`).

@@ -480,6 +480,12 @@ public enum Signposts {
     public static let downloadShowInFiles: StaticString = "download.showInFiles"
     /// Event: a finished download opened in Quick Look.
     public static let downloadPreview: StaticString = "download.preview"
+    /// Event: Retry on a failed or cancelled download.
+    public static let downloadRetry: StaticString = "download.retry"
+    /// Event: Delete File on a finished download (the file and its row go).
+    public static let downloadDelete: StaticString = "download.delete"
+    /// Event: Clear List in the Downloads sheet (the rows go, the files stay).
+    public static let downloadsClear: StaticString = "downloads.clear"
     /// Event: a tab's web content process terminated.
     public static let tabCrash: StaticString = "tab.crash"
     /// Event: a page's passkey request failed because Plain can't use passkeys yet (no

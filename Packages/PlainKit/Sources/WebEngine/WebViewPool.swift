@@ -202,8 +202,10 @@ public final class WebViewPool {
     ///   - pageScripts: user scripts added to each tab's own controller (Reader's check).
     ///   - thumbnailDirectory: where thumbnails are written. Defaults to Caches/Thumbnails, or a
     ///     temporary folder in an isolated test run (its pruning must never reach the owner's).
-    ///   - downloadDirectory: where downloads go. Defaults to Documents/Downloads (Files-visible),
-    ///     or a temporary folder in an isolated test run.
+    ///   - downloadDirectory: where downloads go when `downloads` is nil. Defaults to
+    ///     Documents/Downloads (Files-visible), or a temporary folder in an isolated test run.
+    ///   - downloads: the app's one coordinator, shared by every window's pool, so each window's
+    ///     Downloads lists the same files; nil makes one for this pool.
     ///   - pageZooms: remembered page zoom per site.
     ///   - passkeysEnabled: whether the app has the web-browser entitlement, so WebKit can use
     ///     passkeys. Tests pass both.
@@ -226,6 +228,7 @@ public final class WebViewPool {
         pageScripts: (any PageScripts)? = nil,
         thumbnailDirectory: URL? = nil,
         downloadDirectory: URL? = nil,
+        downloads: DownloadCoordinator? = nil,
         pageZooms: any SitePageZoomStore = InMemorySitePageZoomStore(),
         passkeysEnabled: Bool = FixedChoices.passkeysEnabled,
         darkPages: any PageAppearanceStore = InMemoryPageAppearanceStore(),
@@ -251,12 +254,14 @@ public final class WebViewPool {
         thumbnails = ThumbnailService(
             directory: thumbnailDirectory ?? TestIsolation.folder("Thumbnails") ?? caches.appending(path: "Thumbnails")
         )
-        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        downloads = DownloadCoordinator(
-            directory: downloadDirectory ?? TestIsolation.folder(EngineChoices.downloadsFolderName)
-                ?? documents.appending(path: EngineChoices.downloadsFolderName)
-        )
-        downloads.pool = self
+        if let downloads {
+            self.downloads = downloads
+        } else if let downloadDirectory {
+            self.downloads = DownloadCoordinator(directory: downloadDirectory)
+        } else {
+            let folders = DownloadCoordinator.appFolders()
+            self.downloads = DownloadCoordinator(directory: folders.directory, stagingDirectory: folders.staging)
+        }
         let center = NotificationCenter.default
         let observe: (Notification.Name, @escaping @Sendable @MainActor (WebViewPool) -> Void) -> any NSObjectProtocol = { name, act in
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -1103,7 +1108,7 @@ public final class WebViewPool {
     func startDownload(_ url: URL, from tab: Tab) {
         perform(in: tab) { [weak self, weak tab] webView in
             webView.startDownload(using: URLRequest(url: url)) { download in
-                self?.downloads.adopt(download, from: tab)
+                self?.downloads.adopt(download, from: tab, in: self)
             }
         }
     }

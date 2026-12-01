@@ -66,6 +66,7 @@ public final class BrowserSession {
             contentRules: contentRules,
             pageScripts: ShellPageScripts([readerScripts, cookieBanners]),
             thumbnailDirectory: thumbnailDirectory,
+            downloads: stores.downloads,
             pageZooms: stores.pageZooms,
             darkPages: stores.darkPages,
             translator: translator,
@@ -92,6 +93,8 @@ public final class BrowserSession {
             // The blocker is the app's: its private choices go with the app's last private tab.
             if let self, !self.tabs.store.tabs.values.contains(where: \.isPrivate) {
                 self.stores.blocker.endPrivateSession()
+                // Private downloads are listed only while the private session lasts.
+                self.stores.downloads.endPrivateSession()
             }
             self?.privateSessionDidEnd?()
         }
@@ -102,6 +105,8 @@ public final class BrowserSession {
             self?.stores.blocker.removeAllSiteChoices()
             cookieBanners.endPrivateSession()
             self?.pool.siteSettingsWereCleared()
+            // The Downloads list is history too: its rows go, the files stay in Files.
+            self?.stores.downloads.forgetEnded()
         }
     }
 
@@ -129,9 +134,11 @@ public final class BrowserSession {
         // Lookups take about 1 ms when the lists are compiled; a first launch compiles them in the
         // background for several seconds, and pages load meanwhile without them.
         stores.prepareBlocker()
+        // The kept Downloads list, read once for the app, beside the session's restore.
+        async let downloads: Void = stores.downloads.load()
         let restored = await tabs.restoreSession()
         let anyDarkSites = await darkSites
-        _ = await (scripts, cookieEngine)
+        _ = await (scripts, cookieEngine, downloads)
         cookieBanners.storedSitesDidLoad()
         // The stored policy differed from the launch copy: the observers already told every pool.
         _ = anyDarkSites

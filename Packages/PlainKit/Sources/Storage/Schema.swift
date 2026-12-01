@@ -30,6 +30,7 @@ enum Schema {
     static let readingListCopy = "readingListCopy"
     static let readingListSearch = "readingListSearch"
     static let profile = "profile"
+    static let downloadEntry = "downloadEntry"
 
     static func register(in migrator: inout DatabaseMigrator) {
         migrator.registerMigration("v1.history") { db in
@@ -317,6 +318,20 @@ enum Schema {
             try db.alter(table: closedTab) { t in
                 t.add(column: "splitID", .text)
                 t.add(column: "splitSide", .integer)
+            }
+        }
+
+        // The Downloads list across launches (docs/decisions.md, "Downloads list"): finished
+        // downloads from regular tabs only, never private ones. The file itself is in the
+        // downloads folder; a row whose file is gone is dropped when the list is read.
+        migrator.registerMigration("v14.downloads") { db in
+            try db.create(table: downloadEntry) { t in
+                t.primaryKey("id", .text)
+                // The file's name in the downloads folder.
+                t.column("fileName", .text).notNull()
+                t.column("sourceURL", .text)
+                t.column("bytes", .integer).notNull()
+                t.column("finishedAt", .datetime).notNull().indexed()
             }
         }
     }

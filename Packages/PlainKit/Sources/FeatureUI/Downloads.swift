@@ -12,7 +12,13 @@ public protocol DownloadListItem: AnyObject {
     var fileURL: URL? { get }
     var isInProgress: Bool { get }
     var isCancelled: Bool { get }
+    /// Failed or cancelled, and it can download again (its tab is still open).
+    var canRetry: Bool { get }
     func cancel()
+    /// Downloads it again; the new download takes this row's place.
+    func retry()
+    /// Deletes the finished file and its row.
+    func deleteFile()
 }
 
 /// Where the list comes from. WebEngine's `DownloadCoordinator` has these members
@@ -24,6 +30,10 @@ public protocol DownloadListSource: AnyObject {
     var downloads: [Item] { get }
     /// The downloads folder, for "Show in Files".
     var directory: URL { get }
+    /// Clear List: the rows that ended go, the files stay.
+    func clearList()
+    /// Drops the rows whose file is gone (deleted in Files), off the main thread.
+    func refreshFiles() async
 }
 
 /// What a row says under the file name.
@@ -62,6 +72,8 @@ public struct DownloadsView<Source: DownloadListSource>: View {
     private let source: Source
     private let onDone: (() -> Void)?
     @State private var preview: URL?
+    /// The finished row whose file Delete File asked about.
+    @State private var pendingDelete: Source.Item?
     @Environment(\.openURL) private var openURL
 
     public init(source: Source, onDone: (() -> Void)? = nil) {
@@ -75,7 +87,13 @@ public struct DownloadsView<Source: DownloadListSource>: View {
             List {
                 Section {
                     ForEach(items, id: \.id) { item in
-                        DownloadRow(item: item, open: open, showInFiles: showInFiles)
+                        DownloadRow(item: item, open: open, showInFiles: showInFiles) { pendingDelete = item }
+                            .swipeActions {
+                                if item.fileURL != nil {
+                                    Button("Delete File", role: .destructive) { pendingDelete = item }
+                                        .tint(Style.destructive)
+                                }
+                            }
                     }
                     .paperRows()
                 }
@@ -101,11 +119,32 @@ public struct DownloadsView<Source: DownloadListSource>: View {
                     PaperEmptyState(message: "Files you download show up here.", systemImage: "arrow.down.circle")
                 }
             }
-            .sheetTitle("Downloads", onDone: onDone)
+            .sheetTitle("Downloads", onDone: onDone) {
+                // Only rows that ended can go; a running one keeps its row until it ends.
+                if items.contains(where: { !$0.isInProgress }) {
+                    Button("Clear") { source.clearList() }
+                        .buttonStyle(SheetHeaderButtonStyle(alignment: .leading))
+                        .accessibilityLabel("Clear List")
+                        .accessibilityHint("Removes the rows. The files stay in Files.")
+                        .accessibilityIdentifier("downloads.clear")
+                }
+            }
             .quickLookPreview($preview, in: items.compactMap(\.fileURL))
         }
         .tint(Style.accent)
+        .confirmationDialog(
+            "Delete \u{201C}\(pendingDelete?.filename ?? "")\u{201D}?",
+            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+            titleVisibility: .visible,
+            presenting: pendingDelete
+        ) { item in
+            Button("Delete File", role: .destructive) { item.deleteFile() }
+        } message: { _ in
+            Text("The file is removed from Files.")
+        }
         .onAppear { Signposts.signposter.emitEvent(Signposts.downloadsShow) }
+        // A file deleted in Files leaves the list.
+        .task { await source.refreshFiles() }
     }
 
     private func open(_ url: URL) {
@@ -124,6 +163,8 @@ struct DownloadRow<Item: DownloadListItem>: View {
     let item: Item
     let open: (URL) -> Void
     let showInFiles: (URL) -> Void
+    /// Delete File, which the list confirms.
+    let delete: () -> Void
     /// The row's place on screen, where the share sheet presents from (its popover's anchor on
     /// a wide screen).
     @State private var anchor = ShareAnchor()
@@ -150,6 +191,15 @@ struct DownloadRow<Item: DownloadListItem>: View {
                     .foregroundStyle(.secondary)
                     .buttonStyle(.borderless)
                     .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityIdentifier("downloads.cancel")
+            } else if item.canRetry {
+                Button("Retry Download", systemImage: "arrow.clockwise.circle.fill") { item.retry() }
+                    .labelStyle(.iconOnly)
+                    .font(.title2)
+                    .foregroundStyle(Style.accent)
+                    .buttonStyle(.borderless)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityIdentifier("downloads.retry")
             }
         }
         .background(ShareAnchorView(anchor: anchor))
@@ -159,9 +209,15 @@ struct DownloadRow<Item: DownloadListItem>: View {
                 Button("Show in Files", systemImage: "folder") { showInFiles(file) }
                 // A button, not `ShareLink`: ShareLink gives no hook for the share signpost.
                 Button("Share", systemImage: "square.and.arrow.up") { anchor.share(file) }
+                Section {
+                    Button("Delete File", systemImage: "trash", role: .destructive) { delete() }
+                }
             }
             if item.isInProgress {
                 Button("Cancel Download", systemImage: "xmark", role: .destructive) { item.cancel() }
+            }
+            if item.canRetry {
+                Button("Retry", systemImage: "arrow.clockwise") { item.retry() }
             }
         }
     }

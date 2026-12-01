@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import UIKit
 
 /// A tiny HTTP server on localhost for the UI tests, so they never depend on the network.
 /// The simulator shares the Mac's loopback, so the app reaches it at `localhost:<port>`.
@@ -40,6 +41,10 @@ import Network
 ///   does; a muted video that autoplays inline. Their heading says what happened.
 /// - `/held`: a page whose answer waits until the test calls `releaseHeld()` (at most
 ///   `heldLimit`): it stays loading for as long as the test needs, however slow the steps before.
+/// - `/downloads`: links to every kind of download (`serveDownload`): an attachment, files WebKit
+///   can't show (zip, dmg, pkg), a PDF shown and one as an attachment, an `<a download>` link, a
+///   `blob:` and a `data:` link made by the page's script, a large slow file, one that fails half
+///   way the first time, and one slow enough to cancel or leave the app during.
 /// - `/big`: a large light-only page (3,000 paragraphs, 4,000 style rules, 300 background
 ///   pictures; the same as WebEngineTests' `DarkPagesTests.bigPage`), for the heavy scroll test.
 final class TestServer: @unchecked Sendable {
@@ -98,6 +103,10 @@ final class TestServer: @unchecked Sendable {
             let path = request.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
             if path.hasPrefix("/media-clip.mp4") {
                 self.serveClip(connection, request: request)
+                return
+            }
+            if path.hasPrefix("/dl/") {
+                self.serveDownload(connection, path: path)
                 return
             }
             let agent = request.split(separator: "\r\n")
@@ -188,6 +197,82 @@ final class TestServer: @unchecked Sendable {
         connection.send(content: Data(header.utf8) + clip.subdata(in: range), completion: .contentProcessed { _ in
             connection.cancel()
         })
+    }
+
+    /// Requests for `/dl/flaky.zip` so far: the first stops half way, later ones finish.
+    private var flakyLoads = 0
+
+    /// A minimal one-page PDF.
+    private static let pdf: Data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 300, height: 300)).pdfData { context in
+        context.beginPage()
+        ("A PDF from the Plain test server" as NSString).draw(at: CGPoint(x: 20, y: 20), withAttributes: nil)
+    }
+
+    /// `/dl/...`: the downloads page's files. Bodies go in chunks with pauses, so a large file
+    /// shows progress for a while; `flaky.zip` closes its first answer half way.
+    private func serveDownload(_ connection: NWConnection, path: String) {
+        let name = String(path.dropFirst("/dl/".count).split(separator: "?").first ?? "")
+        let query = path.split(separator: "?", maxSplits: 1).dropFirst().first.map(String.init) ?? ""
+        var type = "application/octet-stream"
+        var disposition = ""
+        var body = Data("Plain test file \(name)\n".utf8)
+        var chunks = 1
+        var pause = 0.0
+        var stopAfter: Int?
+        switch name {
+        case "attachment.txt":
+            type = "text/plain"
+            disposition = "attachment; filename=\"plain-attachment.txt\""
+        case "page.txt":
+            type = "text/plain"
+        case "archive.zip": type = "application/zip"
+        case "installer.dmg": type = "application/x-apple-diskimage"
+        case "package.pkg": type = "application/octet-stream"
+        case "report.pdf":
+            type = "application/pdf"
+            body = Self.pdf
+            if query.contains("attachment") { disposition = "attachment; filename=\"plain-report.pdf\"" }
+        case "big.zip":
+            type = "application/zip"
+            body = Data(count: 6_000_000)
+            chunks = 60
+            pause = 0.1
+        case "slow.zip":
+            type = "application/zip"
+            body = Data(count: 6_000_000)
+            chunks = 120
+            pause = 0.25
+        case "flaky.zip":
+            type = "application/zip"
+            body = Data(count: 2_000_000)
+            chunks = 20
+            pause = 0.1
+            flakyLoads += 1
+            if flakyLoads == 1 { stopAfter = 6 }
+        default:
+            let header = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            connection.send(content: Data(header.utf8), completion: .contentProcessed { _ in connection.cancel() })
+            return
+        }
+        let dispositionLine = disposition.isEmpty ? "" : "Content-Disposition: \(disposition)\r\n"
+        let header = "HTTP/1.1 200 OK\r\nContent-Type: \(type)\r\n\(dispositionLine)"
+            + "Content-Length: \(body.count)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+        connection.send(content: Data(header.utf8), completion: .idempotent)
+        let (body, chunks, stopAfter) = (body, chunks, stopAfter)
+        let size = (body.count + chunks - 1) / chunks
+        for index in 0..<chunks {
+            queue.asyncAfter(deadline: .now() + pause * Double(index)) {
+                if let stopAfter, index >= stopAfter {
+                    if index == stopAfter { connection.cancel() }
+                    return
+                }
+                let range = (index * size)..<min(body.count, (index + 1) * size)
+                let last = index == chunks - 1
+                connection.send(content: body.subdata(in: range), completion: .contentProcessed { _ in
+                    if last { connection.cancel() }
+                })
+            }
+        }
     }
 
     /// The media pages' shared script. `log(text)` sets the `state` heading. It reports which
@@ -316,6 +401,25 @@ final class TestServer: @unchecked Sendable {
             // (the launch tests: the last tab's picture must be on the very first screen).
             return ("200 OK", html("Plain Launch", "<style>html,body{background:#2973FF;color:#fff;min-height:100%}</style>"
                 + "<h1>Launch Page</h1><p>The last tab, back from the first frame.</p>"))
+        case "/downloads":
+            let links: [(String, String)] = [
+                ("/dl/attachment.txt", "Attachment"), ("/dl/archive.zip", "Zip archive"),
+                ("/dl/installer.dmg", "Disk image"), ("/dl/package.pkg", "Installer package"),
+                ("/dl/report.pdf", "PDF to read"), ("/dl/report.pdf?attachment", "PDF to save"),
+                ("/dl/big.zip", "Big file"), ("/dl/slow.zip", "Slow file"), ("/dl/flaky.zip", "Flaky file"),
+            ]
+            let list = links.map { "<p><a href=\"\($0.0)\">\($0.1)</a></p>" }.joined()
+            let script = """
+                <script>
+                const blob = new Blob(['Made by the page.'], {type: 'text/plain'});
+                document.getElementById('blob').href = URL.createObjectURL(blob);
+                </script>
+                """
+            return ("200 OK", html("Plain Downloads", "<h1>Downloads</h1>" + list
+                + "<p><a download href=\"/dl/page.txt\">Download attribute</a></p>"
+                + "<p><a id=\"blob\" download=\"blob-notes.txt\" href=\"#\">Blob link</a></p>"
+                + "<p><a download=\"data-notes.txt\" href=\"data:text/plain;charset=utf-8,Made%20from%20a%20data%20URL.\">Data link</a></p>"
+                + script))
         case "/files":
             return ("200 OK", html("Plain Files", "<h1>Files</h1><p><a href=\"/file.txt\">Download notes</a></p>"))
         case "/file.txt":

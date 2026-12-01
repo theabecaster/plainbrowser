@@ -156,12 +156,18 @@ final class CardsArchiveTests: XCTestCase {
 
         // A week later: a fresh search over Page C, and A and B archived.
         app = try launch(["-PlainTestStore"] + Self.weekAway)
-        let card = app.otherElements["searchCard"]
-        if card.waitForExistence(timeout: 3) {
-            card.swipeDown()
-        } else if app.keyboards.firstMatch.exists {
-            app.typeText(XCUIKeyboardKey.escape.rawValue)
+        // The search closes by its grabber or Cancel, as EmptyTabCardTests' `closeSheet`. On the
+        // top bar (the Duo's inner screen, an iPad) the open field covers Tabs, its card doesn't
+        // close on a swipe down, and the simulator's typed Escape never reaches a focused field.
+        let grabber = app.buttons["search.close"], cancel = app.buttons["search.cancel"]
+        let ready = NSPredicate { _, _ in (grabber.exists && grabber.isHittable) || cancel.exists }
+        if XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 3) == .completed {
+            (grabber.exists && grabber.isHittable ? grabber : cancel).tap()
         }
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(XCTWaiter().wait(for: [XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in !(field.exists && field.hasKeyboardFocus) }, object: nil)], timeout: 3) == .completed,
+                      "the fresh search closed")
         XCTAssertTrue(app.webViews.staticTexts["Page C"].waitForExistence(timeout: 10))
         // The pass runs once the settings are in.
         Thread.sleep(forTimeInterval: 2)

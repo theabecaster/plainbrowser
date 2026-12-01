@@ -100,6 +100,11 @@ final class HapticsTests: XCTestCase {
     func testSwipeUpArmsOnceAndOpensTheGallerySilently() throws {
         let app = try launch()
         twoTabs(app)
+        // A top bar has no swipe up (docs/state-rules.md, "A top bar has no swipe up": the Duo's
+        // inner screen and iPad-size windows); Tabs is the way to the switcher there.
+        let pill = app.buttons["addressPill"].firstMatch
+        XCTAssertTrue(pill.waitForExistence(timeout: 2))
+        try XCTSkipIf(pill.frame.midY < app.windowFrame.midY, "the bar is on top here, and a top bar has no swipe up (docs/state-rules.md)")
         let height = app.windowFrame.height
         app.expectHaptics(["threshold"]) {
             drag(from: pillPoint(app), by: CGVector(dx: 0, dy: -height * 0.3), speed: 400, hold: 0.4)

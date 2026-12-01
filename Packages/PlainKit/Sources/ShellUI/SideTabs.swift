@@ -50,13 +50,13 @@ final class SideTabs: SideTabsDataSource {
         host?.sideTabsClose(id)
     }
 
-    func closeOthersCount(keeping id: UUID) -> Int {
-        engineTabs.closeOthersCount(keeping: id)
+    func closeOthersTargets(keeping id: UUID) -> [UUID] {
+        engineTabs.closeOthersTargets(keeping: id)
     }
 
-    func closeOtherTabs(keeping id: UUID) {
+    func closeOtherTabs(keeping id: UUID, targets: [UUID]) {
         guard let host, engineTabs.entry(id) != nil else { return }
-        host.closeOtherTabs(besides: engineTabs.tab(id), offer: .toast, source: "list")
+        host.closeOtherTabs(besides: engineTabs.tab(id), confirmed: targets, offer: .toast, source: "list")
     }
 
     func moveTab(_ id: UUID, to index: Int) {

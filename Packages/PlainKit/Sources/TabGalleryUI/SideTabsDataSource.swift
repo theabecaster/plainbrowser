@@ -36,11 +36,12 @@ public protocol SideTabsDataSource: AnyObject {
 
     func selectTab(_ id: UUID)
     func closeTab(_ id: UUID)
-    /// How many tabs Close Other Tabs on `id` would close (the rest of its list; a split's
-    /// partner and pinned tabs stay). 0: the menu has no Close Other Tabs.
-    func closeOthersCount(keeping id: UUID) -> Int
-    /// Close Other Tabs on `id`, already confirmed (`CloseOthersPrompt`).
-    func closeOtherTabs(keeping id: UUID)
+    /// The tabs Close Other Tabs on `id` would close now (the rest of its list; a split's partner
+    /// and pinned tabs stay). Empty: the menu has no Close Other Tabs.
+    func closeOthersTargets(keeping id: UUID) -> [UUID]
+    /// Close Other Tabs on `id`, already confirmed (`CloseOthersPrompt`): only `targets`, the tabs
+    /// the menu counted, never one opened since.
+    func closeOtherTabs(keeping id: UUID, targets: [UUID])
     /// Moves a tab to `index` within the shown list.
     func moveTab(_ id: UUID, to index: Int)
     func newTab(private isPrivate: Bool)
@@ -67,8 +68,8 @@ public extension SideTabsDataSource {
     var splits: [TabListSplit] { [] }
     func moveEntry(_ id: UUID, to index: Int) { moveTab(id, to: index) }
     func separateSplit(_ id: UUID) {}
-    func closeOthersCount(keeping id: UUID) -> Int { 0 }
-    func closeOtherTabs(keeping id: UUID) {}
+    func closeOthersTargets(keeping id: UUID) -> [UUID] { [] }
+    func closeOtherTabs(keeping id: UUID, targets: [UUID]) {}
     func swapSplit(_ id: UUID) {}
     /// The list's entries: tabs, with each split's two as one.
     var entries: [TabListEntry] { TabListEntries.make(tabs: tabs, splits: splits) }

@@ -99,6 +99,42 @@ import Testing
         #expect(store.windows[0].panes == [ids[0], ids[1]], "the kept split takes the window")
     }
 
+    @Test func closesOnlyWhatWasConfirmed() {
+        let store = makeStore()
+        let ids = ["a", "b", "c"].map { store.open(url($0)) }
+        let named = store.otherTabs(closedByCloseOthersOn: ids[0])
+        // A tab opened while the question was up is not one the user agreed to close.
+        let late = store.open(url("late"))
+        store.closeOtherTabs(keeping: ids[0], confirmed: named)
+        #expect(store.tabs[ids[1]] == nil && store.tabs[ids[2]] == nil)
+        #expect(store.tabs[late] != nil)
+    }
+
+    @Test func anotherSplitAroundAPinnedHalfEndsAndThePinnedHalfStays() {
+        let store = makeStore()
+        let window = store.windows[0].id
+        let ids = ["a", "b", "c"].map { store.open(url($0)) }
+        store.select(ids[1])
+        store.split(window, showing: ids[2])
+        store.setPinned(true, for: ids[1])
+        store.closeOtherTabs(keeping: ids[0])
+        #expect(store.tabs[ids[2]] == nil)
+        #expect(store.windows[0].panes == [ids[1]], "the pinned half on screen stays and takes the window")
+        #expect(store.windows[0].splits.isEmpty)
+    }
+
+    @Test func neverTouchesAnotherWindow() {
+        let store = makeStore()
+        let first = store.windows[0].id
+        let second = store.addWindow()
+        let a = store.open(url("a"), in: first)
+        _ = store.open(url("b"), in: first)
+        let c = store.open(url("c"), in: second)
+        store.closeOtherTabs(keeping: a)
+        #expect(store.tabs(in: first).map(\.id) == [a])
+        #expect(store.tabs(in: second).map(\.id) == [c])
+    }
+
     @Test func nothingToCloseDoesNothing() {
         let store = makeStore()
         let a = store.open(url("a"))

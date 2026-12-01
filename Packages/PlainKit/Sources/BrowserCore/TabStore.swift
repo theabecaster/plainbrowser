@@ -356,13 +356,18 @@ public final class TabStore {
     }
 
     /// Close Other Tabs: closes `otherTabs(closedByCloseOthersOn: id)` as one batch that Reopen
-    /// Closed Tab brings back whole (private tabs never come back). When the window showed only
-    /// tabs that closed, the kept tab takes it (with its split); a tab on screen that stays (the
-    /// other mode's, a pinned one) stays. Returns the closed ids.
+    /// Closed Tab brings back whole (private tabs never come back). With `confirmed`, only those of
+    /// them: what the menu counted and the question named, never a tab opened since. When the
+    /// window showed only tabs that closed, the kept tab takes it (with its split); a tab on
+    /// screen that stays (the other mode's, a pinned one) stays. Returns the closed ids.
     @discardableResult
-    public func closeOtherTabs(keeping id: TabID) -> [TabID] {
+    public func closeOtherTabs(keeping id: TabID, confirmed: [TabID]? = nil) -> [TabID] {
         guard let windowID = windowOfTab[id], let index = windowIndex(windowID) else { return [] }
-        let ids = otherTabs(closedByCloseOthersOn: id)
+        var ids = otherTabs(closedByCloseOthersOn: id)
+        if let confirmed {
+            let named = Set(confirmed)
+            ids.removeAll { !named.contains($0) }
+        }
         guard !ids.isEmpty else { return [] }
         let before = Set(windows[index].panes.compactMap { $0 })
         let closed = closeTabs(ids)

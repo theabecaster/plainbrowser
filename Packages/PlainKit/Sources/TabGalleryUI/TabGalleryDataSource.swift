@@ -112,12 +112,12 @@ public protocol TabGalleryDataSource: AnyObject {
     func selectTab(_ id: UUID)
     func closeTab(_ id: UUID)
     func closeAllTabs()
-    /// How many tabs Close Other Tabs on `id` would close (the rest of its list; a split's
-    /// partner and pinned tabs stay). 0: the card's menu has no Close Other Tabs.
-    func closeOthersCount(keeping id: UUID) -> Int
-    /// Close Other Tabs on `id`, already confirmed (`CloseOthersPrompt`). Returns the tabs the
-    /// Reopen offer brings back (0: nothing to offer).
-    @discardableResult func closeOtherTabs(keeping id: UUID) -> Int
+    /// The tabs Close Other Tabs on `id` would close now (the rest of its list; a split's partner
+    /// and pinned tabs stay). Empty: the card's menu has no Close Other Tabs.
+    func closeOthersTargets(keeping id: UUID) -> [UUID]
+    /// Close Other Tabs on `id`, already confirmed (`CloseOthersPrompt`): only `targets`, the tabs
+    /// the menu counted. Returns the tabs the Reopen offer brings back (0: nothing to offer).
+    @discardableResult func closeOtherTabs(keeping id: UUID, targets: [UUID]) -> Int
     /// Moves `id` so it sits at `index` in `tabs` after the move.
     func moveTab(_ id: UUID, to index: Int)
     /// Opens a new tab at once and returns its id. The shell shows the search field for it.
@@ -177,8 +177,8 @@ extension TabGalleryDataSource {
     }
     public var canOpenInOtherPane: Bool { false }
     public func openInOtherPane(_ id: UUID) {}
-    public func closeOthersCount(keeping id: UUID) -> Int { 0 }
-    @discardableResult public func closeOtherTabs(keeping id: UUID) -> Int { 0 }
+    public func closeOthersTargets(keeping id: UUID) -> [UUID] { [] }
+    @discardableResult public func closeOtherTabs(keeping id: UUID, targets: [UUID]) -> Int { 0 }
     public var supportsPrivateTabs: Bool { false }
     public var isShowingPrivateTabs: Bool { false }
     public func setShowingPrivateTabs(_ isPrivate: Bool) {}

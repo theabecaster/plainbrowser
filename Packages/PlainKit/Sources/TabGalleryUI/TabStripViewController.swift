@@ -775,7 +775,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     /// first from the tab when it would close more than one.
     private func closeOthersAction(keeping id: UUID, at indexPath: IndexPath) -> UIAction? {
         let kept = items[id].map { $0.primaryTabID } ?? id
-        let count = dataSource.closeOthersCount(keeping: kept)
+        let targets = dataSource.closeOthersTargets(keeping: kept)
+        let count = targets.count
         return CloseOthersPrompt.action(count: count, isPrivate: dataSource.showsPrivate) { [weak self] in
             guard let self else { return }
             CloseOthersPrompt.confirm(
@@ -783,7 +784,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
                 source: collectionView.cellForItem(at: indexPath)
             ) { [weak self] in
                 self?.releaseHold(animated: false)
-                self?.dataSource.closeOtherTabs(keeping: kept)
+                self?.dataSource.closeOtherTabs(keeping: kept, targets: targets)
                 self?.reloadTabs()
             }
         }

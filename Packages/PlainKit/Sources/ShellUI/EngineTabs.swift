@@ -432,18 +432,19 @@ final class EngineTabs {
     /// split partner and pinned tabs stay (`TabStore.closeOtherTabs(keeping:)`). Returns the
     /// closed ids.
     @discardableResult
-    func closeOthers(keeping id: TabID, source: String) -> [TabID] {
+    func closeOthers(keeping id: TabID, confirmed: [TabID], source: String) -> [TabID] {
         let isPrivate = store.tabs[id]?.isPrivate == true
         Signposts.signposter.emitEvent(Signposts.tabCloseOthers, "\(source, privacy: .public) \(isPrivate ? "private" : "regular")")
-        let closed = store.closeOtherTabs(keeping: id)
+        let closed = store.closeOtherTabs(keeping: id, confirmed: confirmed)
         for closedID in closed { drop(closedID) }
         checkProfile()
         return closed
     }
 
-    /// How many tabs Close Other Tabs on `id` would close: 0 hides it.
-    func closeOthersCount(keeping id: TabID) -> Int {
-        store.otherTabs(closedByCloseOthersOn: id).count
+    /// The tabs Close Other Tabs on `id` would close now (empty hides it): the menus count them
+    /// and the close takes exactly these.
+    func closeOthersTargets(keeping id: TabID) -> [TabID] {
+        store.otherTabs(closedByCloseOthersOn: id)
     }
 
     /// Reopens the window's profile's last closed batch, the one closed in this window first;

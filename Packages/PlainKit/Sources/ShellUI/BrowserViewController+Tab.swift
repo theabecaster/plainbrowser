@@ -548,9 +548,12 @@ extension BrowserViewController {
     /// - The tab on screen changes only when it closed: the kept tab (with its split) takes it.
     /// - A batch (regular tabs with pages) is one undo: ⌘Z and shake bring all of it back, and
     ///   `offer` offers it once ("Reopen 7 Tabs"). Private leaves no batch, so nothing to offer.
-    func closeOtherTabs(besides tab: Tab, offer: CloseOffer, source: String) {
-        let closing = Set(session.tabs.store.otherTabs(closedByCloseOthersOn: tab.id))
+    /// `confirmed`: the tabs the menu counted and the question named; a tab opened since stays.
+    func closeOtherTabs(besides tab: Tab, confirmed: [TabID], offer: CloseOffer, source: String) {
+        let closing = Set(session.tabs.store.otherTabs(closedByCloseOthersOn: tab.id)).intersection(confirmed)
         guard !closing.isEmpty else { return }
+        // A split on screen whose half closes collapses as for one close (a pinned half stays).
+        let collapse = beginPaneCollapse()
         let closesShown = currentTab.map { closing.contains($0.id) } ?? false
         // The field belongs to the page that goes: its text must never load into the kept tab.
         if closesShown {
@@ -562,7 +565,7 @@ extension BrowserViewController {
             engineUI.typedVisitTabs.remove(id)
         }
         let batchBefore = session.tabs.lastClosedBatchID
-        session.tabs.closeOthers(keeping: tab.id, source: source)
+        session.tabs.closeOthers(keeping: tab.id, confirmed: Array(closing), source: source)
         let batch = session.tabs.lastClosedBatchID.flatMap { $0 != batchBefore ? $0 : nil }
         if let batch { registerUndoClose(batch) }
         let count = batch.flatMap { id in session.tabs.store.recentlyClosed.last { $0.id == id }?.tabs.count } ?? 0
@@ -579,7 +582,10 @@ extension BrowserViewController {
         case .gallery:
             tabsUI.galleryCloseBatch = batch
         }
-        defer { settlePanesWithStore() }
+        defer {
+            settlePanesWithStore()
+            collapse?()
+        }
         guard closesShown else { return updateButtons() }
         show(session.tabs.selected ?? tab)
     }

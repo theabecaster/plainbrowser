@@ -1,5 +1,6 @@
 import BrowserCore
 import Foundation
+import os
 
 /// Whether the first-run intro shows on this launch, and the flag that remembers it was seen.
 ///
@@ -29,7 +30,12 @@ public nonisolated enum IntroGate {
     /// Records that the intro was finished or skipped, so it never shows again.
     public static func markSeen(defaults: UserDefaults = TestIsolation.defaults) {
         defaults.set(true, forKey: seenKey)
+        seenThisLaunch.withLock { $0 = true }
     }
+
+    /// The intro was finished or skipped in this process: the launch the user just met Plain in.
+    public static var wasSeenThisLaunch: Bool { seenThisLaunch.withLock { $0 } }
+    private static let seenThisLaunch = OSAllocatedUnfairLock(initialState: false)
 }
 
 /// The intro's default-browser step and the empty-tab card share one switch:
@@ -46,14 +52,22 @@ public nonisolated enum DefaultBrowserPrompts {
         return FixedChoices.defaultBrowserPromptsEnabled
     }
 
-    /// Whether the empty start screen should show the card: prompts on, and not dismissed before.
+    /// Whether the empty start screen should show the card: prompts on, not dismissed before,
+    /// and not in the launch that showed the intro, whose last step was the same offer (two
+    /// default-browser prompts back to back).
     public static func showsEmptyTabCard(
-        arguments: [String] = ProcessInfo.processInfo.arguments, defaults: UserDefaults = TestIsolation.defaults
+        arguments: [String] = ProcessInfo.processInfo.arguments, defaults: UserDefaults = TestIsolation.defaults,
+        introSeenThisLaunch: Bool = IntroGate.wasSeenThisLaunch
     ) -> Bool {
-        isEnabled(arguments: arguments) && !defaults.bool(forKey: cardDismissedKey)
+        isEnabled(arguments: arguments) && !introSeenThisLaunch && !defaults.bool(forKey: cardDismissedKey)
     }
 
+    /// Remembers the card was closed, and tells every window's start screen.
     public static func dismissEmptyTabCard(defaults: UserDefaults = TestIsolation.defaults) {
         defaults.set(true, forKey: cardDismissedKey)
+        NotificationCenter.default.post(name: cardDismissed, object: nil)
     }
+
+    /// Posted when the card was closed.
+    public static let cardDismissed = Notification.Name("PlainDefaultBrowserCardDismissed")
 }

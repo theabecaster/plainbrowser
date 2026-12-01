@@ -171,14 +171,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let arguments = ProcessInfo.processInfo.arguments
         #if DEBUG
         Self.debugWindowSize(windowScene, arguments: arguments)
-        if arguments.contains("-PlainPreviewEmptyTabCard") {
-            let window = UIWindow(windowScene: windowScene)
-            window.rootViewController = DefaultBrowserCardPreviewController()
-            window.makeKeyAndVisible()
-            TestIsolationMarker.install(in: window)
-            self.window = window
-            return
-        }
         #endif
         pendingCommands = Self.commands(urls: options.urlContexts.map(\.url), activities: Array(options.userActivities))
         // App Intents run in this process; their commands come to the window that connected or

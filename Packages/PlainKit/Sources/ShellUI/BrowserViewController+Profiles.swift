@@ -44,6 +44,8 @@ extension BrowserViewController {
     func updateStartScreenMessage() {
         let message = startScreenMessage
         if tabsUI.start.message != message { tabsUI.start.message = message }
+        // A named profile takes the default-browser card's place.
+        updateStartOffer(animated: false)
     }
 
     /// The window's profile's name while there are two or more profiles; nil with Personal alone,
@@ -66,7 +68,7 @@ extension BrowserViewController {
         if isPrivate { return String(localized: "Plain keeps no history of private tabs.") }
         let tabs = session.tabs
         guard tabs.profiles.count > 1, let name = tabs.store.profile(profile)?.name else {
-            return String(localized: "Start with a search or an address.")
+            return EmptyTabView.defaultMessage
         }
         return String(localized: "Start with a search or an address in \(name).")
     }

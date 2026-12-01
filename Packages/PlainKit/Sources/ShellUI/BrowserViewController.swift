@@ -706,6 +706,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         verticalBarGround.place(column: CGRect(
             x: onRight ? bounds.width - width : 0, y: 0, width: width, height: bounds.height
         ), pageOnLeft: onRight)
+        updateVerticalBarWash()
     }
 
     /// How far the pages run past the safe area on each side. A phone on its side (compact

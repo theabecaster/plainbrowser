@@ -95,19 +95,19 @@ and the pill's halo over dark pages are under "Device pass").
   120 s there and passed on a test Mac. CI is advisory; raise the runners' allowance if it
   matters.
 
+### Start screen (2026-11-30, start lane design review)
+
+- **Duo outer, private start screen:** the system column's Night veil (`Palette.privateBarGround`
+  at partial alpha) meets the private start screen's Night in a visible vertical seam; the wash
+  under it is continuous. Soften the column's edge on the start screen (a short ramp, as the
+  page seam does).
+- **Dark pill placeholder** ("Search or enter address") reads faint on the dark pill; a stronger
+  ink step would help.
+
 ## Wait (active lanes)
 
 - [WAIT private] **Bar over a dense grid.** In the inner-landscape grid, titles and close buttons
   show through the gallery's bar; give it a paper ground like the shell's (`GalleryChrome`).
-- [WAIT private] **Hosting the empty-tab default-browser card** on the start screen
-  (`EmptyTabView`), replacing its mark and sentence, behind `showsEmptyTabCard()`.
-- [WAIT private] **Default-browser prompts back to back.** Once hosted, skip the card in the first
-  session after the intro.
-- [WAIT private] **Start screen recede values** (94 % scale, drift in `EmptyTabView.setReceded`) to
-  `Motion`.
-- [WAIT private] **Duo start screen wash** ends in a hard line at the vertical bar's lane. Extend it
-  under the lane or fade it before the edge.
-- [WAIT private] **Start screen captions** read lighter than their symbols; use ink secondary.
 - [WAIT private] **Tab strip reloads twice per action.** Skip the reload when items, focus and mode
   are unchanged.
 - [WAIT private] **Strip overflow cue.** With many tabs the edge fade is the only sign of more.

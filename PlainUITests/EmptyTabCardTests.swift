@@ -238,6 +238,49 @@ final class EmptyTabCardTests: XCTestCase {
         XCTAssertLessThan(diff, 6, "the restored card is its start screen (difference \(diff))")
     }
 
+    /// The default-browser card (forced on: its entitlement is not decided) takes the start
+    /// screen's sentence and Search button, and is in the empty tab's card, drawn at rest as it
+    /// shows; closed, it leaves the screen and the card.
+    func testDefaultBrowserCardIsInTheNewTabCard() throws {
+        let app = try launch(["-PlainInMemoryStore", "-PlainForceDefaultBrowserPrompts"])
+        go(app, to: "/a", heading: "Page A")
+        app.typeKey("t", modifierFlags: .command)
+        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3))
+        showAllTabsKey(app)
+        XCTAssertTrue(gallery(app).waitForExistence(timeout: 3))
+        // Drawn by the resting copy: the start screen has not been at rest yet.
+        let drawn = cardImage(app)
+        newTabCard(app).tap()
+        XCTAssertTrue(gallery(app).waitForNonExistence(timeout: 3))
+        let offer = app.buttons["defaultBrowserCardButton"]
+        XCTAssertTrue(offer.waitForExistence(timeout: 3), "the card on the start screen")
+        XCTAssertTrue(app.buttons["defaultBrowserCardClose"].exists)
+        XCTAssertFalse(app.buttons["emptyTabAction"].exists, "the card's button in place of Search")
+        Thread.sleep(forTimeInterval: 1)
+        app.buttons["tabs"].firstMatch.tap()
+        let live = cardImage(app)
+        let diff = difference(inset(drawn), inset(live))
+        XCTAssertLessThan(diff, 6, "the drawn card shows the default-browser card as the screen does (difference \(diff))")
+
+        newTabCard(app).tap()
+        XCTAssertTrue(gallery(app).waitForNonExistence(timeout: 3))
+        app.buttons["defaultBrowserCardClose"].tap()
+        XCTAssertTrue(offer.waitForNonExistence(timeout: 2), "closed, the card goes")
+        XCTAssertTrue(app.buttons["emptyTabAction"].waitForExistence(timeout: 2), "Search is back")
+        Thread.sleep(forTimeInterval: 1.5)
+        app.buttons["tabs"].firstMatch.tap()
+        XCTAssertTrue(gallery(app).waitForExistence(timeout: 3))
+        let closed = cardImage(app)
+        newTabCard(app).tap()
+        XCTAssertTrue(gallery(app).waitForNonExistence(timeout: 3))
+        XCTAssertFalse(offer.waitForExistence(timeout: 1), "the card stays closed")
+        Thread.sleep(forTimeInterval: 1)
+        app.buttons["tabs"].firstMatch.tap()
+        let plain = cardImage(app)
+        let after = difference(inset(closed), inset(plain))
+        XCTAssertLessThan(after, 6, "closed, the empty tab's card is drawn without it (difference \(after))")
+    }
+
     /// The middle of a card's picture, without its ring and title.
     private func inset(_ image: UIImage) -> UIImage {
         guard let cg = image.cgImage else { return image }

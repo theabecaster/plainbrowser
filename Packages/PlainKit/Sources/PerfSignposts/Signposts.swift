@@ -513,6 +513,8 @@ public enum Signposts {
     public static let appIconChange: StaticString = "appIcon.change"
     /// Event: Set as Default Browser was tapped (intro step or the empty-tab card).
     public static let defaultBrowserPrompt: StaticString = "defaultBrowser.open"
+    /// The start screen's default-browser card was closed.
+    public static let defaultBrowserCardClose: StaticString = "defaultBrowser.cardClose"
 
     // MARK: Duo layouts (M3)
 

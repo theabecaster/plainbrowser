@@ -15,6 +15,7 @@ import Testing
         #expect(IntroGate.shouldShow(arguments: [], defaults: defaults))
         IntroGate.markSeen(defaults: defaults)
         #expect(!IntroGate.shouldShow(arguments: [], defaults: defaults))
+        #expect(IntroGate.wasSeenThisLaunch)
     }
 
     /// Isolated runs (any build, Release perf runs included) skip the intro.
@@ -38,9 +39,13 @@ import Testing
         let defaults = freshDefaults()
         #expect(!DefaultBrowserPrompts.isEnabled(arguments: []))
         #expect(DefaultBrowserPrompts.isEnabled(arguments: ["-PlainForceDefaultBrowserPrompts"]))
-        #expect(DefaultBrowserPrompts.showsEmptyTabCard(arguments: ["-PlainForceDefaultBrowserPrompts"], defaults: defaults))
+        let forced = ["-PlainForceDefaultBrowserPrompts"]
+        #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: [], defaults: defaults, introSeenThisLaunch: false))
+        #expect(DefaultBrowserPrompts.showsEmptyTabCard(arguments: forced, defaults: defaults, introSeenThisLaunch: false))
+        // Not in the launch whose intro ended on the same offer.
+        #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: forced, defaults: defaults, introSeenThisLaunch: true))
         DefaultBrowserPrompts.dismissEmptyTabCard(defaults: defaults)
-        #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: ["-PlainForceDefaultBrowserPrompts"], defaults: defaults))
+        #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: forced, defaults: defaults, introSeenThisLaunch: false))
     }
     #endif
 

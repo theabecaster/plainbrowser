@@ -80,7 +80,7 @@ final class ClarityCaptureTests: XCTestCase {
         }
         app.terminate()
 
-        app = launch(["-PlainPreviewEmptyTabCard"])
+        app = launch(["-PlainForceDefaultBrowserPrompts"])
         closeField(app)
         shot("start-09-default-browser-card")
     }

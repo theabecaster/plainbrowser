@@ -563,10 +563,8 @@ Each entry: what was chosen, and why. Newest last.
   without Apple's default-browser entitlement Plain cannot be picked as the default, so the prompts
   would point at a choice that is not there. Both prompts are built and tested
   (`-PlainForceDefaultBrowserPrompts` in Debug). The button opens the Default Apps settings
-  (`openDefaultApplicationsSettingsURLString`). The empty-tab card is `DefaultBrowserCard` in
-  FeatureUI for the start screen to host: ShellUI installs the start screen (`EmptyTabView`) and
-  already imports FeatureUI, so it can place `makeDefaultBrowserCard` there when
-  `DefaultBrowserPrompts.showsEmptyTabCard()` says so. No module dependency changes.
+  (`openDefaultApplicationsSettingsURLString`). The empty-tab card is hosted by the start screen
+  itself since 2026-11-30 ("The default-browser card on the start screen").
 - **Brand art colors** (`DesignSystem.BrandArt`): the mark's and the dawn's colors live in
   DesignSystem, used only by the mark and the intro. The demo page's fake ads keep their own loud
   colors on purpose.
@@ -5206,3 +5204,37 @@ Looked at by B7 (2026-11-28), which fixed two (a border shorthand from one varia
   2026-11-29 entry kept an answer given after the clear). A prompt that starts after the clear is
   remembered as usual. Site Settings' own changes carry the mark too. Private answers are in
   memory and are replaced by the pool itself, so they had no such race.
+
+## The default-browser card on the start screen (2026-11-30)
+
+- **The start screen draws the card itself, in UIKit** (`EmptyTabView.Offer`): the card's
+  sentence and button take the place of the start screen's sentence and Search button, beside the
+  start screen's own mark, with a close button at the column's top trailing corner, level with the
+  mark. It replaces FeatureUI's SwiftUI `DefaultBrowserCard` and its Debug preview window
+  (`-PlainPreviewEmptyTabCard`, gone). Why UIKit: the start screen is a hot path (AGENTS.md), and an
+  empty tab's card is a picture of the start screen drawn off screen with Core Animation's
+  renderer (`layer.render(in:)`), which leaves out SwiftUI's drawing and a hosting view outside a
+  window does not lay out. Drawn by the same view, the resting copy shows the card exactly as the
+  live screen does (`EmptyTabCardTests.testDefaultBrowserCardIsInTheNewTabCard`). The start
+  screen's spinnable mark stays: it is the same Stem mark the card showed, and one mark per screen.
+- **The card's button is the one main button.** Search would have been a second filled capsule
+  under it (ui-reference: one sentence, one main button); the field below is the search.
+- **When it shows does not change**: `DefaultBrowserPrompts.showsEmptyTabCard()`, off until the
+  owner decides on the default-browser entitlement. The shell reads it once per window and adds
+  two conditions of its own: a regular start screen (private keeps its own title and sentence),
+  and one whose sentence names no profile (that sentence keeps a search out of the wrong profile).
+  Closing it posts `DefaultBrowserPrompts.cardDismissed`, so every window drops it and the empty
+  tabs' pictures are drawn again without it (the card is part of `startPictureKey`).
+- **Not in the launch that showed the intro.** The intro's last step is the same offer, so the
+  card right after it was two prompts back to back. `IntroGate.markSeen` notes it for the process
+  (`IntroGate.wasSeenThisLaunch`), and `showsEmptyTabCard` says no for the rest of that launch;
+  the next launch shows it.
+- **Captured by forcing it**: `-PlainForceDefaultBrowserPrompts` (Debug) on the real start screen,
+  in `IntroCaptureTests.testCaptureEmptyTabCard` and `ClarityCaptureTests`.
+- **Start screen polish.** The recede values are `Motion.startRecedeScale` (0.94) and
+  `Motion.startRecedeDrift` (16 pt). The shortcuts' captions use the ink's secondary
+  (`Palette.inkSecondary`), as the sentence does: the system's secondary label read lighter than
+  the accent symbols over them. On the Duo the start screen's wash (its glow toward the bottom)
+  continues under the system's vertical bar (`VerticalBarGround.setStartWash`, the same
+  colors and stops from `EmptyTabView.glowColors`), over the start screen's height, instead of
+  ending in a hard line at the page's edge; it goes with the start screen (a page, the switcher).

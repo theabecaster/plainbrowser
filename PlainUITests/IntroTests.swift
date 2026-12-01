@@ -176,6 +176,10 @@ final class IntroTests: XCTestCase {
         XCTAssertTrue(app.buttons["introSetDefault"].exists)
         notNow.tap()
         assertSearchFieldFocused(app)
+        // No second offer in the same launch: the start screen keeps its own sentence and Search.
+        app.closeSearchSheet()
+        XCTAssertTrue(app.buttons["emptyTabAction"].waitForExistence(timeout: 3), "the start screen's Search")
+        XCTAssertFalse(app.buttons["defaultBrowserCardClose"].exists, "the default-browser card right after the intro's own step")
     }
 
     // MARK: Browse for Me (Apple Intelligence)
@@ -267,25 +271,23 @@ final class IntroTests: XCTestCase {
         XCTAssertTrue(app.buttons["introSetDefault"].waitForExistence(timeout: 5))
     }
 
-    func testDefaultBrowserCardPreview() {
-        let app = XCUIApplication.isolated()
-        app.launchArguments += ["-PlainInMemoryStore", "-PlainPreviewEmptyTabCard"]
-        app.launch()
-        XCTAssertTrue(app.buttons["defaultBrowserCardButton"].waitForExistence(timeout: 5))
-        app.buttons["defaultBrowserCardClose"].tap()
-        XCTAssertFalse(app.buttons["defaultBrowserCardButton"].waitForExistence(timeout: 1))
-    }
 }
 
 /// Walks the intro slowly for screen recordings and design review, attaching a screenshot of each
 /// step. Runs only when `PLAIN_CAPTURE=1` reaches the runner (see CaptureTests).
 @MainActor
 final class IntroCaptureTests: XCTestCase {
+    /// Every screen (the Duo's inner one shows only while open), named by size when there are two.
     private func shot(_ name: String, _ app: XCUIApplication) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        for screen in XCUIScreen.screens {
+            let image = screen.screenshot()
+            let size = image.image.size
+            let suffix = XCUIScreen.screens.count > 1 ? "-\(Int(size.width))x\(Int(size.height))" : ""
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = name + suffix
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
     }
 
     private func pause(_ seconds: Double) {
@@ -371,13 +373,41 @@ final class IntroCaptureTests: XCTestCase {
         }
     }
 
+    /// The start screen with the default-browser card (forced on), its card in the switcher, the
+    /// start screen once the card is closed, and the private start screen.
     func testCaptureEmptyTabCard() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = XCUIApplication.isolated()
-        app.launchArguments += ["-PlainInMemoryStore", "-PlainPreviewEmptyTabCard"]
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainForceDefaultBrowserPrompts"]
         app.launch()
+        XCTAssertTrue(app.waitForFirstScreen())
+        let field = app.textFields["searchField"]
+        if field.exists, field.hasKeyboardFocus { app.closeSearchSheet() }
         XCTAssertTrue(app.buttons["defaultBrowserCardButton"].waitForExistence(timeout: 5))
+        pause(1.2)
+        shot("start-card-1", app)
+        // A New Tab, so there is a tab to show as a card (no tab, no switcher).
+        app.typeKey("t", modifierFlags: .command)
         pause(1.0)
-        shot("empty-tab-card", app)
+        if field.exists, field.hasKeyboardFocus { app.closeSearchSheet() }
+        pause(1.0)
+        guard app.buttons["tabs"].firstMatch.waitForExistence(timeout: 3) else { return }
+        app.buttons["tabs"].firstMatch.tap()
+        pause(1.5)
+        shot("start-card-2-switcher", app)
+        let card = app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch
+        if card.exists { card.tap() }
+        pause(1.2)
+        app.buttons["defaultBrowserCardClose"].tap()
+        pause(1.2)
+        shot("start-card-3-closed", app)
+        let privateTab = app.buttons["start.privateTab"]
+        if privateTab.waitForExistence(timeout: 2) {
+            privateTab.tap()
+            pause(0.8)
+            if field.exists, field.hasKeyboardFocus { app.closeSearchSheet() }
+            pause(1.2)
+            shot("start-card-4-private", app)
+        }
     }
 }

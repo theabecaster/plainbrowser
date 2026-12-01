@@ -123,4 +123,6 @@ nonisolated public enum EngineChoices {
 
     /// The folder in Documents that downloads go to, visible in the Files app.
     public static let downloadsFolderName = "Downloads"
+    /// The folder in Caches where running downloads are written, outside Files.
+    public static let partialDownloadsFolderName = "PartialDownloads"
 }

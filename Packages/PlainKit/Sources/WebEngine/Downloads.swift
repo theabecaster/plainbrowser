@@ -161,21 +161,6 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         self.store = store
     }
 
-    /// The downloads folder the app uses: Documents/Downloads, or a test run's own; with its
-    /// staging folder in Caches.
-    public static func appFolders() -> (directory: URL, staging: URL) {
-        if let directory = TestIsolation.folder(EngineChoices.downloadsFolderName),
-           let staging = TestIsolation.folder("PartialDownloads") {
-            return (directory, staging)
-        }
-        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        return (
-            documents.appending(path: EngineChoices.downloadsFolderName, directoryHint: .isDirectory),
-            caches.appending(path: "PartialDownloads", directoryHint: .isDirectory)
-        )
-    }
-
     // MARK: The kept list
 
     /// Reads the kept list once (later calls wait for the same read), drops rows whose file is

@@ -39,7 +39,8 @@ public final class AppStores {
         darkPages = StoragePageAppearanceStore(database: database)
         cookieBannerSites = StorageSiteCookieBannersStore(database: database)
         blocker = ContentBlocker(allowListStore: StorageSiteAllowListStore(database: database))
-        let folders = DownloadCoordinator.appFolders()
+        // The pool decides the folders, each through TestIsolation (scripts/lib/check-isolation.zsh).
+        let folders = WebViewPool.downloadFolders()
         downloads = DownloadCoordinator(
             directory: folders.directory, stagingDirectory: folders.staging, store: StorageDownloadStore(database: database)
         )

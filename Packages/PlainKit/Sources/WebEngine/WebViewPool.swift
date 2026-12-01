@@ -259,7 +259,7 @@ public final class WebViewPool {
         } else if let downloadDirectory {
             self.downloads = DownloadCoordinator(directory: downloadDirectory)
         } else {
-            let folders = DownloadCoordinator.appFolders()
+            let folders = Self.downloadFolders()
             self.downloads = DownloadCoordinator(directory: folders.directory, stagingDirectory: folders.staging)
         }
         let center = NotificationCenter.default
@@ -278,6 +278,21 @@ public final class WebViewPool {
             observe(UIResponder.keyboardDidShowNotification) { $0.isKeyboardMoving = false },
             observe(UIResponder.keyboardDidHideNotification) { $0.isKeyboardMoving = false },
         ]
+    }
+
+    /// The folders the app's downloads use: Documents/Downloads (visible in Files) and its staging
+    /// folder in Caches, each a test run's own in an isolated run (TestIsolation), so a test or
+    /// perf run never writes into the owner's Downloads. The shell's one coordinator takes them
+    /// from here too (`AppStores`).
+    public static func downloadFolders() -> (directory: URL, staging: URL) {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        return (
+            TestIsolation.folder(EngineChoices.downloadsFolderName)
+                ?? documents.appending(path: EngineChoices.downloadsFolderName, directoryHint: .isDirectory),
+            TestIsolation.folder(EngineChoices.partialDownloadsFolderName)
+                ?? caches.appending(path: EngineChoices.partialDownloadsFolderName, directoryHint: .isDirectory)
+        )
     }
 
     isolated deinit {

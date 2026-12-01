@@ -116,7 +116,8 @@ final class SidebarBarTests: XCTestCase {
         wait("the sheet closed") { !app.otherElements["pageSheet"].exists }
 
         // Private: into private (a new private tab, field up), then back to page B, which stayed.
-        let privateSwitch = app.buttons["sideTabs.private"]
+        // A toggle button for VoiceOver (`.toggleButton`): XCUITest types it a switch.
+        let privateSwitch = app.descendants(matching: .any)["sideTabs.private"].firstMatch
         XCTAssertFalse(privateSwitch.isSelected)
         privateSwitch.tap()
         go(app, to: "/c", heading: "Page C")

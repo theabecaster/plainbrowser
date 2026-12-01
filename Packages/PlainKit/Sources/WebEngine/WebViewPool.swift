@@ -1107,9 +1107,10 @@ public final class WebViewPool {
     /// served it as an attachment. "Download Linked File" and "Save PDF to Files".
     func startDownload(_ url: URL, from tab: Tab) {
         let isPrivate = tab.isPrivate
+        let session = downloads.privateSession
         perform(in: tab) { [weak self, weak tab] webView in
             webView.startDownload(using: URLRequest(url: url)) { download in
-                self?.downloads.adopt(download, from: tab, isPrivate: isPrivate, in: self)
+                self?.downloads.adopt(download, from: tab, isPrivate: isPrivate, privateSession: session, in: self)
             }
         }
     }

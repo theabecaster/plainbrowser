@@ -187,6 +187,9 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
             let running = Set(downloads.map(\.id.uuidString))
             await Self.removeStaging(in: stagingDirectory, keeping: running)
             guard let store else { return }
+            // After every write queued before it (a clear among them), so it never reads rows a
+            // clear already asked to remove.
+            await persisting?.value
             let entries = await store.entries()
             let existing = await Self.existing(entries.map { directory.appending(path: $0.fileName) })
             var kept: [Download] = []
@@ -270,9 +273,12 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
 
     // MARK: Starting
 
-    /// - Parameter isPrivate: read from the tab before WebKit's answer: the tab may have closed
-    ///   by then, and a private download must never be taken for a regular one.
-    func adopt(_ download: WKDownload, from tab: Tab?, isPrivate: Bool, in pool: WebViewPool?) {
+    /// - Parameters:
+    ///   - isPrivate: read from the tab before WebKit's answer: the tab may have closed by then,
+    ///     and a private download must never be taken for a regular one.
+    ///   - privateSession: the private session it started in, read at the same time, so a
+    ///     session that ended meanwhile still takes its row with it.
+    func adopt(_ download: WKDownload, from tab: Tab?, isPrivate: Bool, privateSession: Int, in pool: WebViewPool?) {
         download.delegate = self
         let item = Download(
             sourceURL: download.originalRequest?.url, tabID: tab?.id, isPrivate: isPrivate,

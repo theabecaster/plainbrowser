@@ -54,6 +54,8 @@ final class DownloadsTests: XCTestCase {
             toast.exists && (toast.label.contains(contains) || toast.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", contains)).count > 0)
         }
         let found = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: nil)], timeout: timeout)
+        // Kept for diagnosis: what was on screen when no toast came.
+        if found != .completed { shot("no-toast") }
         XCTAssertEqual(found, .completed, "a toast saying \"\(contains)\"", file: file, line: line)
         return toast
     }
@@ -82,7 +84,8 @@ final class DownloadsTests: XCTestCase {
             Thread.sleep(forTimeInterval: 2)
             openPageSheet(app, file: file, line: line)
         }
-        XCTAssertTrue(row.waitForExistence(timeout: 3), "Downloads is in the page sheet", file: file, line: line)
+        if !row.waitForExistence(timeout: 3) { shot("no-downloads-row") }
+        XCTAssertTrue(row.exists, "Downloads is in the page sheet", file: file, line: line)
         row.tap()
         let sheet = app.otherElements["downloadsSheet"]
         XCTAssertTrue(sheet.waitForExistence(timeout: 3), "the Downloads sheet", file: file, line: line)

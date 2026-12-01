@@ -261,6 +261,9 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
 - The status items fade with the system's own status bar fade, a little slower than the band:
   in the Duo strips the clock is still faint for a frame or two as the band passes it. A shorter
   `FixedChoices.topBarStatusItemsHideAt` or a custom fade if the device shows it.
+
+## Split tab entry (2026-11-29, docs/research/split-tab-entry.md)
+
 - A parked split reopened from a closed batch (Close All Tabs, a closed window) comes back with
   its left half focused, not the half that had the focus: the batch records the window's focus,
   not each split's.

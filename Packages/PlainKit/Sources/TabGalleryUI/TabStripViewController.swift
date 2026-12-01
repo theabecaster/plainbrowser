@@ -383,24 +383,32 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         // Only while the tabs scroll: otherwise every tab is in view.
         guard collectionView.bounds.width > 0, tabPrefix.count > 1,
               collectionView.contentSize.width > collectionView.bounds.width + 1 else { return setHiddenCounts((0, 0)) }
-        // Per scroll frame: only the few entries on screen are looked at; the ones before and
-        // after them come from the running tab counts (`tabPrefix`).
-        // From the layout, not the cells: during a scroll callback the cells are a frame behind.
-        let visible = collectionView.bounds
-        let rows = (flow.layoutAttributesForElements(in: visible) ?? [])
-            .filter { $0.representedElementCategory == .cell && $0.indexPath.item < tabPrefix.count - 1 }.map(\.indexPath.item)
-        guard let first = rows.min(), let last = rows.max() else { return }
-        func isCut(_ index: Int) -> Bool {
-            guard let frame = collectionView.layoutAttributesForItem(at: IndexPath(item: index, section: Self.regularSection))?.frame
-            else { return false }
-            return frame.minX < visible.minX - 0.5 || frame.maxX > visible.maxX + 0.5
+        // Arithmetic, not the layout: it runs per scroll frame and in scrolls the collection view
+        // makes inside its own layout pass, where asking the layout held the tabs at their old
+        // widths. Every tab is one width and a split two and the gap between them, so entry `i`
+        // starts `tabPrefix[i]` steps in.
+        let step = flow.itemSize.width + Self.tabGap
+        guard step > 0 else { return }
+        let start = Self.sectionInset.left
+        // The visible range from the content's leading edge (the physical right in right to
+        // left, where the leading count sits too, `layoutOverflowCue`).
+        let bounds = collectionView.bounds
+        let content = collectionView.contentSize.width
+        let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let low = (rtl ? content - bounds.maxX : bounds.minX) - 0.5
+        let high = (rtl ? content - bounds.minX : bounds.maxX) + 0.5
+        let total = tabPrefix[tabPrefix.count - 1]
+        var counts = (leading: 0, trailing: 0)
+        for index in 0..<(tabPrefix.count - 1) {
+            let minX = start + CGFloat(tabPrefix[index]) * step
+            let maxX = start + CGFloat(tabPrefix[index + 1]) * step - Self.tabGap
+            if minX < low {
+                counts.leading = tabPrefix[index + 1]
+            } else if maxX > high {
+                counts.trailing = total - tabPrefix[index]
+                break
+            }
         }
-        func tabs(_ index: Int) -> Int { tabPrefix[index + 1] - tabPrefix[index] }
-        // By the entries' order: the content's leading edge, which is the physical right in right
-        // to left, where the leading count sits too (`layoutOverflowCue`).
-        var counts = (leading: tabPrefix[first], trailing: tabPrefix[tabPrefix.count - 1] - tabPrefix[last + 1])
-        if isCut(first) { counts.leading += tabs(first) }
-        if last != first, isCut(last) { counts.trailing += tabs(last) }
         setHiddenCounts(counts)
     }
 

@@ -67,6 +67,9 @@ final class TopBarLayout {
     /// The collapse's progress the pages were last pushed for (`pushPagesUnderGrowingBand`); nil
     /// before the first, so a new bar never pushes for a change it did not draw.
     var pushReading: CGFloat?
+    /// The bar is pushing the pages (`pushPagesUnderGrowingBand`): their scroll callbacks are the
+    /// bar's move, not a page's own.
+    var isPushingPages = false
     /// The status items were asked back and their region may not have returned yet: the bar
     /// keeps the latched corner and does not hide them again until it has (`endStatusRestore`).
     var statusRestoring = false
@@ -465,6 +468,8 @@ extension BrowserViewController {
         let editing = isEditingAddress
         let reading = min(progress, ChromeRest.pill.progress)
         if editing {
+            // The sheet owns the band; when it closes the push starts fresh from what is drawn.
+            duo.top.pushReading = nil
             // The pill is the open sheet's field, in place: only the bar's buttons stay hidden.
             pill.transform = .identity
             pill.isCompact = false
@@ -475,7 +480,10 @@ extension BrowserViewController {
             pill.isCompact = progress > 0
             // The slim band shows the host alone: Reload fades out with the pill.
             pill.setCollapse(reading)
-            pushPagesUnderGrowingBand(to: reading, geometry: geometry)
+            // The band's own driver: under Reduce Motion it follows the bar's rest, not the finger.
+            pushPagesUnderGrowingBand(
+                to: Motion.prefersCrossfade ? min(chromeRestProgress, ChromeRest.pill.progress) : reading, geometry: geometry
+            )
         }
         applyTopBand(geometry, reading: editing ? 0 : reading, reveal: editing ? 1 : currentStripReveal(geometry), editing: editing)
         pill.alpha = editing ? 1 : TopChromeGeometry.pillAlpha(progress: reading)
@@ -502,6 +510,10 @@ extension BrowserViewController {
         guard let last else { return }
         let growth = geometry.bandGrowth(from: last, to: reading)
         guard growth > 0.01 else { return }
+        // The move is the bar's, not the page's: `keepPageTopUnderBar` leaves it alone even where
+        // it lands on WebKit's top.
+        top.isPushingPages = true
+        defer { top.isPushingPages = false }
         for scrollView in pagesUnderTheBar() where !scrollView.isTracking && !scrollView.isZooming {
             let start = -scrollView.adjustedContentInset.top
             let y = TopChromeGeometry.pushedOffset(scrollView.contentOffset.y, start: start, growth: growth)

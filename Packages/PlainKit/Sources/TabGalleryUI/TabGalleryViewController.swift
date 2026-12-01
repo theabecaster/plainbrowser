@@ -748,6 +748,9 @@ public final class TabGalleryViewController: UIViewController {
     /// A card's site icon for the pipeline, its style kept beside it (the pipeline holds images).
     private func loadIcon(_ key: ThumbnailPipeline.Key, for id: UUID, from source: any TabGalleryDataSource) async -> UIImage? {
         guard let icon = await source.siteIcon(for: id, pixelSize: key.pixelWidth) else { return nil }
+        // Bounded like the pipeline's own cache: past it the table starts over (a style is only
+        // read with an image the pipeline still holds; a missing one draws no plate).
+        if iconStyles.count >= FixedChoices.galleryIconStyleLimit { iconStyles.removeAll(keepingCapacity: true) }
         iconStyles[key] = icon.style
         return icon.image
     }

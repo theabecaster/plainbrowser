@@ -174,8 +174,8 @@ final class StripCollapseTests: XCTestCase {
         drag(app, from: 0.7, to: 0.35)
         pause(1.5)
         waitForBar(app, collapsed: true, "reading")
-        let band = app.buttons["topBand"].firstMatch
-        let collapsedBottom = band.exists ? band.frame.maxY : 0
+        // The collapsed host's capsule ends just above the slim band's bottom.
+        let collapsedBottom = barBottom(app)
         let before = paragraphTops(app)
         // The first line under the slim band: where the reader is.
         guard let first = before.filter({ $0.value >= collapsedBottom - 1 }).min(by: { $0.value < $1.value }) else {

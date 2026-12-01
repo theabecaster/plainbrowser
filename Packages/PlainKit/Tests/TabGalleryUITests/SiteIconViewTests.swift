@@ -1,3 +1,4 @@
+#if canImport(UIKit)
 import DesignSystem
 import UIKit
 import WebEngine
@@ -38,3 +39,4 @@ final class SiteIconViewTests: XCTestCase {
         XCTAssertNil(icon(nil, dark: false, host: nil).debugPlateColor, "the globe or magnifier stands alone")
     }
 }
+#endif

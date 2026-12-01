@@ -167,6 +167,21 @@ moves when the bar collapses or comes back. Mid-page with the bar expanded, a fi
 under the expanded band's lower 28 pt, as it does on iPad. iPad keeps its status bar (it spans the
 width; the band already shrinks 74 to 54 there).
 
+### The bar coming back mid-page pushes the page (owner, 2026-12-01)
+
+"When I am down on a page and I start scrolling up, the page goes under the tab bar, when it
+regrows." With the status items gone the slim band is 45 pt on the Duo (54 on iPad) and the row
+band 73 (74): mid-page the row's part grew back over a page that stood still, in the bar's
+spring, so the reader's lines slid under it. Now each frame of that growth moves the shown pages
+down by the same amount (`TopChromeGeometry.bandGrowth`, `pushedOffset`,
+`pushPagesUnderGrowingBand`): the first visible line stays just under the band and moves with
+the bar's own spring. Under the finger nothing is pushed (the page outruns the band's edge, 1
+against 0.5), nor past the page's top, nor when the band goes away (it only uncovers). The insets,
+the latch and the table above are unchanged: the strip stays tucked mid-page and the push never
+reaches it. `StripCollapseTests.testRegrowMidPageKeepsTheFirstVisibleLine` holds it;
+`testCaptureRegrowMidPage` records a slow drag, a short move, a flick, a tab switch mid-spring
+and the way back to the top.
+
 ## Plan review (Codex, round 1) and what changed
 
 1. *The request may mean the band, not the strip.* Both readings lead to the same code: the band

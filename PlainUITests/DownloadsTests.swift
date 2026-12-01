@@ -177,14 +177,18 @@ final class DownloadsTests: XCTestCase {
     func testLargeDownloadShowsProgressThenFinishes() throws {
         let app = try launch()
         downloadsPage(app)
-        tapLink(app, "Big file")
+        // The slow file (6 MB over about 30 s), so it is still running when the sheet is up.
+        tapLink(app, "Slow file")
         // The row appears once WebKit hands the download over; the page sheet lists it from then.
         Thread.sleep(forTimeInterval: 1.5)
         let sheet = openDownloads(app)
-        XCTAssertTrue(sheet.progressIndicators.firstMatch.waitForExistence(timeout: 5), "the running row shows its progress")
-        XCTAssertTrue(sheet.buttons["downloads.cancel"].exists, "Cancel while it runs")
+        XCTAssertTrue(sheet.buttons["downloads.cancel"].waitForExistence(timeout: 5), "Cancel while it runs")
+        wait("bytes so far of the total") {
+            sheet.staticTexts.matching(NSPredicate(format: "label CONTAINS ' of '")).count > 0
+                || sheet.progressIndicators.count > 0
+        }
         shot("downloads-progress")
-        XCTAssertTrue(finishedRow(sheet, "big.zip").waitForExistence(timeout: 30), "the finished row")
+        XCTAssertTrue(finishedRow(sheet, "slow.zip").waitForExistence(timeout: 60), "the finished row")
         XCTAssertFalse(sheet.buttons["downloads.cancel"].exists)
     }
 

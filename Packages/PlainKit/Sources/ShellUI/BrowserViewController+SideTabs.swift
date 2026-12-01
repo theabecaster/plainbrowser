@@ -273,33 +273,6 @@ extension BrowserViewController {
         }
     }
 
-    /// A split shows one mode (docs/decisions.md, "Private as a clear mode on wide screens"): a
-    /// tab of the other kind coming into the focused pane first closes the other pane. Its tab
-    /// stays open in its own list; the window shows the one pane. Nothing happens outside a
-    /// split, or when the other pane is empty or of `tab`'s kind.
-    func endSplitOfOtherMode(before tab: Tab) {
-        let panes = session.tabs.panes
-        guard panes.count > 1 else { return }
-        let focused = session.tabs.focusedPane
-        // Two pages on screen are a split the store keeps: it goes off screen whole for `tab`
-        // (`TabStore.select`), and stays an entry in its own mode's list.
-        guard panes[focused] == nil else { return }
-        guard let other = panes.indices.first(where: { $0 != focused }), let otherID = panes[other], otherID != tab.id,
-              let entry = session.tabs.store.tabs[otherID], entry.isPrivate != tab.isPrivate else { return }
-        Signposts.signposter.emitEvent(Signposts.privateMode, "split ended")
-        // Its page leaves the screen: the pool may reclaim it.
-        if otherID != currentTab?.id, let otherTab = session.tabs.existingTab(otherID) {
-            session.pool.detach(otherTab)
-            forgetAttachment(of: otherID)
-        }
-        session.tabs.closePane(other, touching: false)
-        // Only the panes' layout here: the `show` this runs in puts `tab` on screen once. The
-        // outgoing tab leaves the screen there too, so it is not moved to the remaining slot.
-        updateDuoLayout()
-        syncPanes()
-        if session.tabs.focusedPane != focused { focusDidChange() }
-    }
-
     /// A row tapped: the tab shows in the focused pane (or its pane gets the focus). A floating
     /// sidebar steps back to the rail so the page is in view.
     func sideTabsSelect(_ id: TabID) {

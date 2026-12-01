@@ -357,8 +357,8 @@ extension BrowserViewController {
         guard self.currentTab !== tab else { return }
         tabsUI.swipe.cancel()
         // The tab left stays, an empty one too: it is a tab (state rules, principle 7).
-        // One window, one mode: a tab of the other kind ends a split first.
-        endSplitOfOtherMode(before: tab)
+        // One window, one mode: a tab of the other kind shows alone and the split stays an entry
+        // of its own mode, both halves open, an empty half too (F17; `TabStore.select`).
         let focusBefore = session.tabs.focusedPane
         // A strip on screen stays there for the new tab, wherever its page is (a tab picked from
         // the strip must not slip under the band); a tucked one stays tucked.

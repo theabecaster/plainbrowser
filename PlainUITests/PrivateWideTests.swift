@@ -221,6 +221,38 @@ final class PrivateWideTests: XCTestCase {
         XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "2 tabs", "A and B are still open")
     }
 
+    /// F17 (docs/research/tab-model-2026-11-30.md): an empty pane never closes its partner. From
+    /// a split of a page and an empty pane, a private tab shows alone; back in regular, the page
+    /// and its empty half come back side by side.
+    func testAnEmptyPaneNeverClosesItsPartner() throws {
+        let app = try launch()
+        try requireWide(app, landscape: true)
+        go(app, to: "/a", heading: "Page A")
+        pageMenu(app, pick: "menu.otherPane")
+        let a = app.webViews.staticTexts["Page A"]
+        let width = app.windows.firstMatch.frame.width
+        wait("page A in the right pane, the left one empty", timeout: 10) { a.exists && a.frame.minX > width / 3 }
+
+        // The empty pane: a touch on its paper focuses it and opens its field.
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.6)).tap()
+        closeSearch(app)
+        tabsMenu(app, pick: "New Private Tab")
+        go(app, to: "/c", heading: "Page C")
+        wait("in private, one pane") { self.isPrivate(app) && !a.exists }
+
+        app.buttons["tabs"].firstMatch.tap()
+        let regular = app.buttons["galleryRegular"]
+        XCTAssertTrue(regular.waitForExistence(timeout: 3))
+        regular.tap()
+        let card = app.descendants(matching: .any).matching(identifier: "tabCard")
+            .matching(NSPredicate(format: "label CONTAINS %@", "Plain Test A")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5), "A is still open")
+        card.tap()
+        wait("the split comes back: A in its pane beside the empty half", timeout: 10) {
+            a.exists && a.frame.minX > width / 3 && !self.isPrivate(app)
+        }
+    }
+
     // MARK: Closing the field never changes the mode (docs/research/private-mode-edges.md)
 
     /// The private start screen with the private chrome, the regular page gone.

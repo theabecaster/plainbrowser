@@ -571,12 +571,13 @@ final class TabCloseTests: XCTestCase {
         waitForPage(app, "Page A")
         let gallery = openSwitcher(app)
         XCTAssertTrue(waitForTabCount(gallery, 3))
-        // Page C's card: last in the list, so whole in front of the cascade.
-        let cardC = gallery.descendants(matching: .any).matching(identifier: "tabCard")
-            .matching(NSPredicate(format: "label CONTAINS 'Plain Test C'")).firstMatch
-        XCTAssertTrue(cardC.waitForExistence(timeout: 3), "Page C's card")
+        // Page B's card: beside Page A's (on screen) and in front of it in the cascade, which
+        // opens on Page A's card (Page C's may be past the edge).
+        let cardB = gallery.descendants(matching: .any).matching(identifier: "tabCard")
+            .matching(NSPredicate(format: "label CONTAINS 'Plain Test B'")).firstMatch
+        XCTAssertTrue(cardB.waitForExistence(timeout: 3), "Page B's card")
         Thread.sleep(forTimeInterval: 0.8)
-        cardC.press(forDuration: 1.0)
+        cardB.press(forDuration: 1.0)
         XCTAssertTrue(app.buttons["menu.closeOtherTabs"].waitForExistence(timeout: 3))
         Thread.sleep(forTimeInterval: 0.6)
         shot("closeothers-card-menu")
@@ -587,7 +588,8 @@ final class TabCloseTests: XCTestCase {
         XCTAssertEqual(reopen.label, "Reopen 2 Tabs")
         app.buttons["galleryDone"].tap()
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
-        waitForPage(app, "Page C")
+        // Page A, on screen, closed: the card kept takes the screen.
+        waitForPage(app, "Page B")
     }
 
     /// Private: only the private list, it asks the same way, and nothing comes back (tab undo is

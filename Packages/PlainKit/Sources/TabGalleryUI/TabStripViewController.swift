@@ -187,10 +187,13 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         }
         applyCountFont()
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (strip: TabStripViewController, _) in strip.applyCountFont() }
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (strip: TabStripViewController, _) in
-            // The new text size: the counts' font, the titles measured again, and every tab
-            // configured again (a reload of the same tabs would otherwise skip it).
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (strip: TabStripViewController, previous) in
             strip.applyCountFont()
+            // The first text size the strip learns (it joined a window) is no change: the tabs
+            // were configured at it already, and a reload in that layout pass held their widths.
+            guard previous.preferredContentSizeCategory != .unspecified else { return }
+            // The new text size: the titles measured again, and every tab configured again (a
+            // reload of the same tabs would otherwise skip it).
             strip.titleWidths = [:]
             strip.hasShownTabs = false
             strip.reconfiguresAll = true

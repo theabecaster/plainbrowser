@@ -440,8 +440,10 @@ final class TabCloseTests: XCTestCase {
         go(app, to: "/b")
         waitForPage(app, "Page B")
         tabsMenu(app, pick: "Close Tab")
-        waitForPage(app, "Page A")
+        // The toast lives `FixedChoices.toastDuration` (4 s) from the close: looked for first, as
+        // Page A's restore on a loaded host can take longer than that.
         XCTAssertTrue(app.buttons["toastButton"].waitForExistence(timeout: 3.5), "a regular close offers Reopen")
+        waitForPage(app, "Page A")
         XCTAssertTrue(tabsMenuHas(app, "menu.reopenClosedTab"), "a regular tab offers Reopen Closed Tab")
 
         tabsMenu(app, pick: "New Private Tab")

@@ -2,8 +2,8 @@ import XCTest
 
 /// The focused address bar (docs/decisions.md, "Address focus and the page sheet" and "The page's
 /// address in the field"): never empty, the page's address opens selected with Copy inside the
-/// field, typing over it opens a new tab, editing part of it stays in its tab, Copy copies, a
-/// copied link is offered, and private tabs show no history.
+/// field, editing part of it stays in its tab, Copy copies, a copied link is offered, and private
+/// tabs show no history. Typing over it loads in the same tab too: TypeInPlaceTests.
 @MainActor
 final class AddressFocusTests: XCTestCase {
     private var server: TestServer!
@@ -90,24 +90,6 @@ final class AddressFocusTests: XCTestCase {
         XCTAssertFalse(app.buttons["field.copy"].exists)
     }
 
-    /// Typing over the selected address is a new query: it opens a new tab and keeps the page.
-    func testReplacingTheAddressOpensANewTabAndKeepsThePage() throws {
-        let app = try launch()
-        go(app, to: "/a", heading: "Page A")
-        let field = focus(app)
-        XCTAssertEqual(field.value as? String, "http://" + server.address("/a"))
-        go(app, to: "/b", heading: "Page B")
-        // Page A is still there: Back on the new tab's first page closes it and returns to it.
-        let back = app.buttons["back"]
-        XCTAssertTrue(back.waitForExistence(timeout: 2))
-        XCTAssertTrue(back.isEnabled)
-        back.tap()
-        waitForPage(app, "Page A")
-        // Forward shows only where there is somewhere to go (a phone's bar leaves it out).
-        let forward = app.buttons["forward"]
-        XCTAssertFalse(forward.exists && forward.isEnabled, "Page A's own tab never went to B")
-    }
-
     /// The caret put in the address and part of it changed: an edit of this page, in its tab.
     func testEditingTheAddressLoadsInTheSameTab() throws {
         let app = try launch()
@@ -167,23 +149,6 @@ final class AddressFocusTests: XCTestCase {
         XCTAssertTrue(copied.waitForExistence(timeout: 2), "Open Copied Link")
         XCTAssertTrue((copied.value as? String ?? "").contains("/a"), "Plain knows the address it copied")
         copied.tap()
-        waitForPage(app, "Page A")
-    }
-
-    /// A favorite picked from the untouched address goes somewhere new: a new tab, the page kept.
-    func testAFavoriteFromThePageOpensANewTab() throws {
-        let app = try launch(["-PlainSeedFavorites"])
-        go(app, to: "/a", heading: "Page A")
-        _ = focus(app)
-        let favorite = app.buttons["favorite.0"]
-        XCTAssertTrue(favorite.waitForExistence(timeout: 2))
-        favorite.tap()
-        XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 5))
-        Thread.sleep(forTimeInterval: 1)
-        let back = app.buttons["back"]
-        XCTAssertTrue(back.waitForExistence(timeout: 2))
-        XCTAssertTrue(back.isEnabled, "the new tab's first page goes back to the page")
-        back.tap()
         waitForPage(app, "Page A")
     }
 

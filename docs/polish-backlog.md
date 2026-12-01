@@ -115,6 +115,8 @@ and the pill's halo over dark pages are under "Device pass").
 
 On the Duo unless noted. Each is a look, a feel or a number the simulator cannot give.
 
+- **New Tab on a phone without the pill** (2026-11-30, type-in-place lane): typing over a page now loads in the same tab, so the pill no longer opens a new tab. Check on the outer screen that New Tab feels close enough from the page sheet's chip, the tabs menu and the card past the last tab, with no "+" in the bar.
+
 - **⌘⇧\ with a hardware keyboard** (2026-11-30, switcher lane): on the Duo or an iPad with a keyboard attached, ⌘⇧\ opens the switcher from a page, from an empty tab and from a private tab. The macdesk simulator drops key events after the first test, so the tests can't prove it there.
 
 - **Bar glide at the side pane divider's rest** (band lane, 2026-11-30): the top bar's capsules

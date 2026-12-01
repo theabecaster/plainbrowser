@@ -14,9 +14,10 @@ final class AddressFocusState {
     var loadTask: Task<Void, Never>?
     let copiedLink = CopiedLinkWatcher()
     /// What the field means while it opened on the page's address (docs/decisions.md, "The page's
-    /// address in the field"): untouched (Copy inside it), a new query (a submit opens a new tab,
-    /// `LaunchUIState.isFreshSearch`) or an edit of this page (same tab). Nil for a field that
-    /// opened without the page's address: a new tab, the start screen, a results page's query.
+    /// address in the field"): untouched (Copy inside it), a new query or an edit of this page.
+    /// Every one loads in the same tab (docs/decisions.md, "Typing loads in the same tab"). Nil
+    /// for a field that opened without the page's address: a new tab, the start screen, a results
+    /// page's query.
     var intent: AddressFieldIntent?
     /// The address the field opened with, which the intent compares against.
     var openedAddress: String?
@@ -160,7 +161,6 @@ extension BrowserViewController {
                 return true
             }
             focusUI.copiedLink.markUsed()
-            goingSomewhereNew()
             load(url, kind: .typed)
         case .reopen(let batch):
             signposter.emitEvent(Signposts.focusAction, "closed")
@@ -184,26 +184,18 @@ extension BrowserViewController {
 
     // MARK: The page's address in the field
 
-    /// The field's intent changed: a new query over a page opens a new tab; an edit, or the
-    /// address untouched, loads in this one.
+    /// The field's intent changed: Copy and the hint follow it. What is submitted loads in this
+    /// tab whatever the intent (owner, 2026-11-30: "Same tab").
     func setFieldIntent(_ next: AddressFieldIntent) {
         guard next != focusUI.intent else { return }
         let decided = focusUI.intent == .pageAddress
         focusUI.intent = next
-        let overPage = currentTab.map { !session.tabs.isEmpty($0.id) } ?? false
-        launchUI.isFreshSearch = overPage && next.opensNewTab
         if decided {
             let kind = next == .newQuery ? "replace" : "edit"
             Signposts.signposter.emitEvent(Signposts.focusAction, "\(kind, privacy: .public)")
         }
         // The hint and Copy follow the untouched address.
         updateFieldAccessory()
-    }
-
-    /// A row or a favorite picked while the field still shows the page's address untouched:
-    /// somewhere new, so a new tab, as a typed query would be.
-    func goingSomewhereNew() {
-        if focusUI.intent == .pageAddress { setFieldIntent(.newQuery) }
     }
 
     /// The field's Copy: the address it shows.

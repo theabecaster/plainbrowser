@@ -10,7 +10,6 @@ import Testing
     @Test func typingOverTheSelectionIsANewQuery() {
         let next = AddressFieldIntent.pageAddress.after(replacing: 0..<length, of: length, result: "w", pageAddress: page)
         #expect(next == .newQuery)
-        #expect(next.opensNewTab)
     }
 
     @Test func pastingOverTheSelectionIsANewQuery() {
@@ -31,7 +30,6 @@ import Testing
             replacing: length..<length, of: length, result: page + "s", pageAddress: page
         )
         #expect(end == .editAddress)
-        #expect(!end.opensNewTab)
         let middle = AddressFieldIntent.pageAddress.after(
             replacing: 20..<20, of: length, result: "https://example.com/xnews/today", pageAddress: page
         )

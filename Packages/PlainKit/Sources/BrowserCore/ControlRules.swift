@@ -259,9 +259,9 @@ public struct ControlRules: Sendable, Equatable {
     /// New Tab in the Duo's bars (docs/research/new-tab.md): in every state with the bar, regular
     /// or private, loaded or not, and on Start too: New Tab always adds a tab, so there is always
     /// one to add (owner, 2026-11-29: "we should be able to open many new tabs as we want"). Never
-    /// in the phone bar (owner, 2026-11-29): there New Tab is the pill (a new query opens in a new
-    /// tab), the tabs menu's first item, the page sheet's chip (`moreNewTab`), the swipe past the
-    /// last tab and Command-T. With no tab at all (first run) the start screen's Search button and
+    /// in the phone bar (owner, 2026-11-29): there New Tab is the tabs menu's first item, the page
+    /// sheet's chip (`moreNewTab`), the swipe past the last tab, the switcher's "+" and Command-T
+    /// (the pill searches in the tab on screen since 2026-11-30, owner: "Same tab"). With no tab at all (first run) the start screen's Search button and
     /// the pill are the new tab: a "+" beside them would only repeat them.
     public var newTab: ControlVisibility { usesPhoneBar || !state.hasTab ? .hidden : .shown }
 

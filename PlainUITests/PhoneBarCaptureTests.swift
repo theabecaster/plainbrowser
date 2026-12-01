@@ -29,7 +29,7 @@ final class PhoneBarCaptureTests: XCTestCase {
         return app
     }
 
-    /// A new query over the page's address: it opens in a new tab whose Back returns to the page.
+    /// A new query over the page's address: it loads in the same tab, so Back returns to the page.
     private func go(_ app: XCUIApplication, _ address: String) {
         app.buttons["addressPill"].tap()
         let field = app.textFields["searchField"]

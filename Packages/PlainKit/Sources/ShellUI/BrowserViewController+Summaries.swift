@@ -21,6 +21,10 @@ final class SummaryUIState {
     /// page brings the summary back.
     var keepsRun = false
     weak var returnTab: WebEngine.Tab?
+    /// The page Browse for Me started over from the fresh search after time away: Search Instead
+    /// opens a new tab over it, as a search from that field would (the one exception to typing in
+    /// place). Nil from the pill or a new tab: Search Instead loads in the tab on screen.
+    weak var freshSearchPage: WebEngine.Tab?
 }
 
 // MARK: - Browse for Me and Summarize Page
@@ -79,11 +83,14 @@ extension BrowserViewController {
     func browseForMe(_ query: String) {
         Haptic.tap.play()
         let isPrivate = currentTab?.isPrivate ?? false
+        // Read before the field closes: closing it ends the fresh search.
+        let freshSearchPage = launchUI.isFreshSearch ? currentTab.flatMap { session.tabs.isEmpty($0.id) ? nil : $0 } : nil
         endAddressEditing()
         let input = SummaryRun.Input.search(query, engine: data.searchEngine)
         guard let screen = presentSummary(
             SummaryProgress(subject: .search(query), stage: .searching(engine: data.searchEngine.name)), isPrivate: isPrivate
         ) else { return }
+        summaryUI.freshSearchPage = freshSearchPage
         summaryUI.input = input
         startRun(input, on: screen)
     }
@@ -119,21 +126,22 @@ extension BrowserViewController {
             summaryUI.run?.cancel()
             startRun(input, on: screen)
         }
-        // A search from a page opens a new tab (the address bar's second door), so the page stays
-        // and Back returns to it; from no page it loads where the search would have.
+        // Search Instead is the query the user typed, searched: it loads where a typed search
+        // does, in the tab on screen (owner, 2026-11-30: "Same tab"), or in a new tab over the
+        // page from the fresh search after time away, as that field's search does.
         screen.onSearchInstead = { [weak self] query in
             guard let self, let url = data.searchEngine.resultsURL(for: query) else { return }
-            let opener = currentTab.flatMap { session.tabs.isEmpty($0.id) ? nil : $0 }
-            let isPrivate = summaryUI.isPrivate
+            let page = summaryUI.freshSearchPage
             closeSheet { [weak self] in
                 guard let self else { return }
-                guard let opener, opener === currentTab else { return load(url, kind: .typed) }
-                let tab = session.tabs.newTab(isPrivate: isPrivate, opener: opener)
+                guard let page, page === currentTab else { return load(url, kind: .typed) }
+                let tab = session.tabs.newTab(isPrivate: page.isPrivate, opener: page)
                 engineUI.typedVisitTabs.insert(tab.id)
                 tab.load(url)
                 show(tab)
             }
         }
+        summaryUI.freshSearchPage = nil
         summaryUI.screen = screen
         summaryUI.isPrivate = isPrivate
         showSummarySheet(screen, signpost: Signposts.summaryShow)

@@ -3368,6 +3368,10 @@ second tab) landed together, reconciled with New Tab in the bar and private mode
 
 ## The page's address in the field (2026-11-27)
 
+*Superseded in part by "Typing loads in the same tab" (2026-11-30): a new query, a pasted or
+dictated one, and a row or favorite picked from the field now load in the same tab. The field,
+Copy and the replace-or-edit rule stay.*
+
 Owner: "I don't like how the copy address is still a cell that looks like a suggestion, if we
 keep the bar with text and the copy icon within the text field." Supersedes the field opening
 empty on a page and the page's row under it ("Address focus and the page sheet", door 1 and
@@ -5345,3 +5349,32 @@ root and the uneven closes.
   last private tab did not fall back to the regular tab seen last. They now take `closeTab(_:
   offerReopen: true)` (`sideTabsClose`), the path of ⌘W and the tabs menu, so every surface lands
   the same way. The switcher keeps its own close, which offers its own Reopen in its own bar.
+
+## Typing loads in the same tab (2026-11-30, type-in-place lane)
+
+Owner, D4 of docs/research/tab-model-2026-11-30.md: "Same tab". Typing over a page's address
+loads in the tab on screen, as in Safari and Chrome. Until now it opened a new tab whose Back
+returned to the page (Arc Search's way, "The page's address in the field", 2026-11-27); tabs piled
+up from ordinary navigation and Back silently closed them (F4).
+
+- **Every way into the field, one rule:** typed, pasted, dictated, cleared then typed, a
+  suggestion row, a favorite or Open Copied Link picked from the field; on the phone bar, the
+  Duo's outer and inner screens and iPad; regular and private. `tabForSubmittedAddress` returns
+  the tab on screen. `AddressFieldIntent` still tells a replace from an edit, but only for Copy,
+  the VoiceOver hint and the signpost; `opensNewTab` and `goingSomewhereNew` are gone.
+- **Kept:** the results page's query refines in the same tab (as before); New Tab's empty field
+  searches in that new tab (it is the tab on screen); the fresh search after four hours away
+  still opens a new tab, the one named exception (the tab model's principle 4), so the page the
+  user came back to stays as it was.
+- **Browse for Me and search results, by the same rule:** Browse for Me's Search Instead searches
+  in the tab on screen, as a typed search does (it opened a new tab with the page as opener);
+  from the fresh search after time away it opens a new tab over the page, as that field does. A
+  summary's source still opens in a new tab with the summary kept behind it: it is a link the
+  summary opens, not a query, and Back on its first page brings the summary back.
+- **The VoiceOver hint** on the untouched address: "Type to search or go to another address;
+  edit to change this one" (was "Type to search in a new tab; edit to change this page"); from the
+  page sheet's host, "Edit to change this page's address".
+- **The phone's ways to a new tab** stay without a "+" in the bar (owner): the page sheet's first
+  tab chip (New Tab first on a phone), the first item of the long press on Tabs, the card past the
+  last tab, the switcher's "+" and ⌘T. The pill is no longer one of them. The bar's room against
+  a "+" is the trade-off the D4 note leaves to the device (polish backlog, Device pass).

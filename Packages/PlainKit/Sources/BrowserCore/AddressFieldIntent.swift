@@ -3,14 +3,16 @@ import Foundation
 /// What the focused field means while it opened on a page's address (docs/decisions.md, "The
 /// page's address in the field"). The field opens with the address, all selected, and the first
 /// change decides: one that replaces the whole address (typing over the selection, a paste over
-/// it, dictation, or clearing) is a new query, which opens a new tab; one that changes part of it
-/// (the caret was put in the address first) edits this page, which loads in the same tab. Later,
-/// a change over the whole text counts as clearing it: a new query again.
+/// it, dictation, or clearing) is a new query; one that changes part of it (the caret was put in
+/// the address first) edits this page. Both load in the same tab, as in Safari and Chrome
+/// (docs/decisions.md, "Typing loads in the same tab"); the intent decides only whether Copy and
+/// the field's hint still stand for the page. Later, a change over the whole text counts as
+/// clearing it: a new query again.
 public enum AddressFieldIntent: Equatable, Sendable {
     /// The field holds the page's address as it opened. Copy shows inside it; Return loads it
     /// again in the same tab.
     case pageAddress
-    /// A new query replaced the address: a submit searches or opens in a new tab.
+    /// A new query replaced the address: a submit searches or goes there, in the same tab.
     case newQuery
     /// Part of the address changed: a submit loads in the same tab.
     case editAddress
@@ -33,7 +35,4 @@ public enum AddressFieldIntent: Equatable, Sendable {
         // edit; a query or an edit stays what it is.
         return self == .pageAddress ? .editAddress : self
     }
-
-    /// Whether a submit opens a new tab (the page stays as it was).
-    public var opensNewTab: Bool { self == .newQuery }
 }

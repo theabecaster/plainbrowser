@@ -401,8 +401,8 @@ extension BrowserViewController {
             && text == focusUI.openedAddress
         // VoiceOver reads the address as the field's value, then what typing does.
         pill.textField.accessibilityHint = !untouched ? nil : focusUI.selectsAllOnOpen
-            ? String(localized: "Type to search in a new tab; edit to change this page")
-            : String(localized: "Edit to change this page; clear it to search in a new tab")
+            ? String(localized: "Type to search or go to another address; edit to change this one")
+            : String(localized: "Edit to change this page's address")
         guard isEditingAddress else { return pill.setAccessory(.none) }
         if untouched { return pill.setAccessory(.copy) }
         let dictation = focusUI.dictation

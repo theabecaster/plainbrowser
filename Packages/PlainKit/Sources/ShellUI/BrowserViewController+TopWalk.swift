@@ -13,7 +13,9 @@ extension BrowserViewController {
     /// bar's spring to the slim band, as a release mid-page), `expand` (its spring back, as a move
     /// up), `tap` (a tap on the collapsed band), `top` (the page's top, the bar back, as a status
     /// bar tap), `find`, `reader`, `readerclose`, `back`, `forward`, `split`, `load:<url>`,
-    /// `private:<url>` (a new private tab), `scroll` (4,000 pt in 2 s, frame by frame), `wait`.
+    /// `private:<url>` (a new private tab), `scroll` (4,000 pt in 2 s, frame by frame), `sidebar`
+    /// (the sidebar's toggle), `titles` (Rail and Expanded), `focus` and `unfocus` (the address field),
+    /// `wait`.
     /// Each step is logged (`duo` category, notice level: `top walk: <n> <step>`), so a recording's
     /// frames can be matched to it. Not saved, not shipped.
     public func debugTopWalk(_ steps: String?, step: Double?) {
@@ -70,6 +72,17 @@ extension BrowserViewController {
             if let scrollView { TopWalkScroller.run(scrollView, by: 4000, duration: 2) }
         case "split":
             if let current = currentTab { openInOtherPane(current) }
+        case "focus":
+            beginAddressEditing()
+        case "unfocus":
+            endAddressEditing()
+        case "sidebar":
+            // The sidebar's toggle: hides it, or brings it back.
+            _ = toggleSidebar()
+        case "titles":
+            if let layout = duo.layout, layout.showsSidebar {
+                setSidebar(layout.sidebar == .expanded ? .rail : .expanded, flicked: false)
+            }
         case let load where load.hasPrefix("load:"):
             if let url = URL(string: String(load.dropFirst(5))) { currentTab?.load(url) }
         case let open where open.hasPrefix("private:"):

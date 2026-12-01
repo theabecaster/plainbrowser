@@ -250,7 +250,10 @@ extension BrowserViewController {
         if previous?.splitShown != layout.splitShown || previous == nil { syncPanes() }
         // The Tabs button and the swipe up follow whether the sidebar is on screen (one tab: it
         // is not), so the rules are read again once the layout says so.
-        if let previous, previous.showsSidebar != layout.showsSidebar { updateButtons() }
+        // The skinny bar's toggle follows the sidebar's side too (Left and Right swapped live).
+        if let previous, previous.showsSidebar != layout.showsSidebar || previous.sidebarOnRight != layout.sidebarOnRight {
+            updateButtons()
+        }
         // The side pane left the screen with the layout (a fold to the outer screen).
         if previous?.sidePaneColumn != nil, layout.sidePaneColumn == nil { sidePaneUI.controller?.paneWillHide() }
     }

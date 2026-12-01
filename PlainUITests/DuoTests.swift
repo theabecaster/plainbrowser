@@ -236,7 +236,9 @@ final class DuoTests: XCTestCase {
 
     /// Settings > Tab Layout > `choice`, then Done.
     private func chooseTabLayout(_ app: XCUIApplication, _ choice: String, file: StaticString = #filePath, line: UInt = #line) {
-        app.buttons["more"].tap()
+        // Beside the sidebar the bar has no More: the sidebar's footer has it (2026-12-01).
+        let more = app.buttons["more"]
+        (more.exists ? more : app.buttons["sideTabs.more"]).tap()
         let settings = app.buttons["menu.settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 3), file: file, line: line)
         settings.tap()
@@ -273,9 +275,10 @@ final class DuoTests: XCTestCase {
         XCTAssertTrue(sidebar.waitForExistence(timeout: 3), "Left: the sidebar shows")
         XCTAssertLessThan(sidebar.frame.minX, window.midX)
         XCTAssertFalse(strip.exists)
-        // One New Tab button: the bar's "+" on a page, so the sidebar shows none of its own.
-        XCTAssertFalse(app.buttons["sideTabs.newTab"].exists)
-        XCTAssertTrue(app.buttons["newTab"].firstMatch.exists)
+        // One New Tab button: beside the sidebar the bar is skinny (2026-12-01), so it is the
+        // sidebar's, and the bar has no "+".
+        XCTAssertTrue(app.buttons["sideTabs.newTab"].exists)
+        XCTAssertFalse(app.buttons["newTab"].exists)
 
         // The Tabs button hides the sidebar and brings it back.
         app.buttons["tabs"].tap()
@@ -353,29 +356,28 @@ final class DuoTests: XCTestCase {
         wait("the drawer closed") { sidebar.frame.width < 60 }
     }
 
-    /// One tab has nothing to switch to: no sidebar and no strip until the second tab, and the
-    /// page has the whole width. Once shown the list stays: closing down to one tab never takes
-    /// it away under the finger (`FixedChoices.tabListStaysOnceShown`).
-    func testTabListShowsFromTheSecondTab() throws {
+    /// The sidebar holds New Tab and the tab controls the skinny bar gave up (owner, 2026-12-01),
+    /// so with Left it shows from the first tab, and the second moves nothing
+    /// (`FixedChoices.sidebarShowsWithOneTab`). Its toggle on the bar hides it: the page then has
+    /// the whole width.
+    func testSidebarShowsFromTheFirstTab() throws {
         let app = try launch(["-PlainInMemoryStore", "-PlainTabLayout", "left"])
         try requireInnerLandscape(app)
         go(app, to: "/a", heading: "Page A")
         let sidebar = app.otherElements["sideTabs"]
         let window = app.windows.firstMatch
-        let page = app.webViews.firstMatch
-        XCTAssertFalse(sidebar.exists, "one tab: no sidebar")
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 5), "one tab: the sidebar shows")
         XCTAssertFalse(app.otherElements["tabStrip"].exists, "one tab: no strip")
-        XCTAssertEqual(page.frame.width, window.frame.width, accuracy: 1, "the page has the whole width")
-        tabsMenu(app, pick: "New Tab")
-        go(app, to: "/b", heading: "Page B")
-        XCTAssertTrue(sidebar.waitForExistence(timeout: 5), "the second tab brings the sidebar in")
         wait("the page sits beside the rail") { abs(app.webViews.firstMatch.frame.minX - sidebar.frame.maxX) < 2 }
-        tabsMenu(app, pick: "Close Tab")
+        let pageMinX = app.webViews.firstMatch.frame.minX
+        app.buttons["sideTabs.newTab"].tap()
+        go(app, to: "/b", heading: "Page B")
         let rows = sidebar.descendants(matching: .any).matching(identifier: "sideTab")
-        wait("back to one tab: the sidebar lists it") { rows.count == 1 }
-        Thread.sleep(forTimeInterval: 1)
-        XCTAssertTrue(sidebar.exists, "the list stays once shown")
-        XCTAssertEqual(app.webViews.firstMatch.frame.minX, sidebar.frame.maxX, accuracy: 2, "the page keeps its place beside the rail")
+        wait("two rows") { rows.count == 2 }
+        XCTAssertEqual(app.webViews.firstMatch.frame.minX, pageMinX, accuracy: 2, "the second tab moves nothing")
+        app.buttons["tabs"].tap()
+        wait("the toggle hid it") { !sidebar.exists }
+        wait("the page has the whole width") { abs(app.webViews.firstMatch.frame.width - window.frame.width) < 2 }
     }
 
     func testSidebarAndStripListTheTabsAndSwitchThem() throws {

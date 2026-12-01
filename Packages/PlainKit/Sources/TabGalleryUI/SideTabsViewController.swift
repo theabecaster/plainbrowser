@@ -40,8 +40,26 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     private let newTabButton = SideActionRow(symbolName: "plus", title: String(localized: "New Tab"), prominent: true)
     private let titlesButton = SideActionRow(symbolName: "sidebar.left", title: String(localized: "Show Titles"), prominent: false)
     private let separator = UIView()
+    /// The footer (owner, 2026-12-01: "the side menus can be used for all tab management"): the
+    /// mode switch, the switcher and the page sheet, which left the skinny bar. Under a hairline,
+    /// above Show Titles.
+    private let footer = UIStackView()
+    private let footerRule = UIView()
+    private let privateButton = SideActionRow(symbolName: "hand.raised", title: String(localized: "Private"), prominent: false)
+    private let allTabsButton = SideActionRow(symbolName: "square.on.square", title: String(localized: "All Tabs"), prominent: false)
+    private let moreButton = SideActionRow(symbolName: "ellipsis", title: String(localized: "More"), prominent: false)
     /// Show Titles (or Hide Titles) was tapped: the host widens the rail or brings it back.
     public var onToggleTitles: (() -> Void)?
+    /// The Private switch was tapped: the host shows the other mode (the switcher's other side).
+    public var onTogglePrivate: (() -> Void)?
+    /// All Tabs was tapped: the host opens the switcher.
+    public var onShowAllTabs: (() -> Void)?
+    /// More was tapped: the host opens the page sheet from this row.
+    public var onMore: ((UIView) -> Void)?
+    /// All Tabs' long press: the tabs menu, as the tabs button's.
+    public var allTabsMenu: UIMenu? {
+        didSet { allTabsButton.menu = allTabsMenu }
+    }
     /// The rows shown, by id: a tab's id, or a split's (one row two tabs tall).
     private var items: [UUID: TabListEntry] = [:]
     /// The row holding the focused pane's tab.
@@ -85,6 +103,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         for case let cell as any SideRowWidthFollowing in collectionView.visibleCells { cell.setVisibleWidth(width) }
         newTabButton.setVisibleWidth(width)
         titlesButton.setVisibleWidth(width)
+        for row in [privateButton, allTabsButton, moreButton] { row.setVisibleWidth(width) }
     }
 
     private func updateTitlesButton() {
@@ -183,8 +202,28 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         titlesButton.addAction(UIAction { [weak self] _ in self?.onToggleTitles?() }, for: .primaryActionTriggered)
         titlesButton.translatesAutoresizingMaskIntoConstraints = false
         titlesButton.isHidden = !canShowTitles
-        content.addSubview(titlesButton)
         updateTitlesButton()
+        privateButton.accessibilityIdentifier = "sideTabs.private"
+        privateButton.addAction(UIAction { [weak self] _ in self?.onTogglePrivate?() }, for: .primaryActionTriggered)
+        allTabsButton.accessibilityIdentifier = "sideTabs.allTabs"
+        allTabsButton.addAction(UIAction { [weak self] _ in self?.onShowAllTabs?() }, for: .primaryActionTriggered)
+        moreButton.accessibilityIdentifier = "sideTabs.more"
+        moreButton.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            onMore?(moreButton.anchor)
+        }, for: .primaryActionTriggered)
+        footer.axis = .vertical
+        footer.translatesAutoresizingMaskIntoConstraints = false
+        // Show Titles last, under the three: the stack closes its room while it is hidden.
+        for row in [privateButton, allTabsButton, moreButton, titlesButton] {
+            row.translatesAutoresizingMaskIntoConstraints = false
+            row.heightAnchor.constraint(equalToConstant: SideTabMetrics.rowHeight).withPriority(.required - 1).isActive = true
+            footer.addArrangedSubview(row)
+        }
+        content.addSubview(footer)
+        footerRule.backgroundColor = Palette.paperHairline
+        footerRule.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(footerRule)
         header.axis = .vertical
         header.translatesAutoresizingMaskIntoConstraints = false
         header.addArrangedSubview(newTabButton)
@@ -224,12 +263,15 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
             // Below required: the stack collapses the row to zero while it is hidden.
             newTabButton.heightAnchor.constraint(equalToConstant: SideTabMetrics.rowHeight).withPriority(.required - 1),
             collectionView.topAnchor.constraint(equalTo: header.bottomAnchor, constant: Spacing.xs),
-            collectionView.bottomAnchor.constraint(equalTo: titlesButton.topAnchor),
+            collectionView.bottomAnchor.constraint(equalTo: footerRule.topAnchor, constant: -Spacing.xs),
+            footerRule.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -Spacing.xs),
+            footerRule.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: Spacing.s),
+            footerRule.widthAnchor.constraint(equalToConstant: width - 2 * Spacing.s),
+            footerRule.heightAnchor.constraint(equalToConstant: 1 / max(1, traitCollection.displayScale)),
+            footer.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            footer.widthAnchor.constraint(equalToConstant: width),
             // The bottom row stands clear of the home indicator.
-            titlesButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -Spacing.xs),
-            titlesButton.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            titlesButton.widthAnchor.constraint(equalToConstant: width),
-            titlesButton.heightAnchor.constraint(equalToConstant: SideTabMetrics.rowHeight),
+            footer.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -Spacing.xs),
             collectionView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             collectionView.widthAnchor.constraint(equalToConstant: width),
             separator.topAnchor.constraint(equalTo: view.topAnchor),
@@ -327,6 +369,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         newTabButton.set(
             symbolName: "plus", title: showsPrivate ? String(localized: "New Private Tab") : String(localized: "New Tab")
         )
+        privateButton.setOn(showsPrivate, symbolName: "hand.raised", onSymbolName: "hand.raised.fill")
 
         var snapshot = NSDiffableDataSourceSnapshot<Int, UUID>()
         snapshot.appendSections([Self.regularSection])

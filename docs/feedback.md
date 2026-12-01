@@ -13,6 +13,17 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   downloads are listed until the last private tab closes and never kept; Clear History and Data
   empties the list. (Downloads lane.)
 
+- **The sidebar layouts: a skinny bar and a sidebar that holds the tabs (2026-12-01):** built, to
+  check on the device. Owner: "we need to improve the sidebar design of the address bar, the
+  sidebar is empty and the address bar pretty much takes up the same space as in tab on top mode
+  ... leave back and forward and reload on the address bar but settings (dots), new tab and tab
+  switcher can be removed. swiping from the side the tabs pane is on should show it. and there
+  should be a toggle ... also private mode can be toggled from the side menu". With Left or Right
+  the bar now holds the sidebar's toggle, Back, Forward and the address with Reload. The sidebar
+  shows from the first tab with New Tab on top, then the tabs, then Private (a switch), All Tabs
+  and More (the page menu, Settings inside). A swipe in from the sidebar's edge shows it while it
+  is hidden. (Sidebar lane; docs/decisions.md, "The skinny bar and the full sidebar".)
+
 - **New Tab from a New Tab opened out of the switcher acts funny (2026-11-30, build
   2611302134):** fixed, to check on the device. Owner: "if i tap new tab button in a new tab out
   of the switcher it acts funny check all scenarios so it works properly everywhere". Every way

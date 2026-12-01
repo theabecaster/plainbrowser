@@ -268,7 +268,7 @@ public struct ControlRules: Sendable, Equatable {
     /// sheet's chip (`moreNewTab`), the swipe past the last tab, the switcher's "+" and Command-T
     /// (the pill searches in the tab on screen since 2026-11-30, owner: "Same tab"). With no tab at all (first run) the start screen's Search button and
     /// the pill are the new tab: a "+" beside them would only repeat them.
-    public var newTab: ControlVisibility { usesPhoneBar || standsForNoTab ? .hidden : .shown }
+    public var newTab: ControlVisibility { usesPhoneBar || standsForNoTab || usesSkinnyBar ? .hidden : .shown }
 
     /// No tab of the user's on screen: none at all (before the saved tabs are in), or a lone
     /// fallback tab (docs/state-rules.md, principle 1). The window always shows a tab, but a
@@ -276,8 +276,16 @@ public struct ControlRules: Sendable, Equatable {
     /// card and no Close Tab, which would each only make another one like it.
     public var standsForNoTab: Bool { !state.hasTab || (state.isFallback && state.others == 0) }
 
-    /// History, Settings and Edit Favorites apply everywhere.
-    public var more: ControlVisibility { .shown }
+    /// The wide top bar beside the sidebar (Tab Layout Left or Right): Back, Forward, the pill and
+    /// the sidebar's toggle only (owner, 2026-12-01: "leave back and forward and reload on the
+    /// address bar but settings (dots), new tab and tab switcher can be removed"). New Tab lives in
+    /// the sidebar's header; the mode, All Tabs and More (the page sheet) in its footer; the pill's
+    /// long press still opens the page sheet.
+    public var usesSkinnyBar: Bool { state.usesTopBar && state.sideTabs }
+
+    /// History, Settings and Edit Favorites apply everywhere: in the bar's More, or in the
+    /// sidebar's More beside the skinny bar.
+    public var more: ControlVisibility { usesSkinnyBar ? .hidden : .shown }
 
     /// Tabs whenever the switcher has a card, the swipe up's predicate: with one page tab the tap
     /// opens its card, as dragging the bar up does (owner, 2026-11-27). With

@@ -809,6 +809,22 @@ public enum FixedChoices {
     /// The sidebar layouts keep `tabListStaysOnceShown`. Confirm on device: that Safari 27 shows
     /// its row with one tab (the recording, 1.5); false brings back the second-tab rule.
     public static let tabRowShowsWithOneTab = true
+    /// Tab Layout Left or Right: the sidebar shows from the first tab (owner, 2026-12-01: "the
+    /// side menus can be used for all tab management so remove that from the main address bar").
+    /// The bar there holds no New Tab, Tabs or More, so the sidebar is the bar's tab half: New
+    /// Tab, the private toggle, All Tabs and the tabs menu live in it, and it never comes or goes
+    /// as tabs open and close, as the row does for Above (D7 A). Its toggle on the bar hides it.
+    /// False brings back the second-tab rule (`tabListStaysOnceShown`).
+    public static let sidebarShowsWithOneTab = true
+    /// The skinny bar's pill, drawn (owner, 2026-12-01: "the address bar and text field become
+    /// more compact, not just the space where the address bar lives"): 36 pt of glass centered in
+    /// the row's 44 pt, which stays the pill's frame and touch target. 36 is iPadOS Safari's
+    /// compact field and leaves the subheadline host at the largest non-accessibility sizes a
+    /// line with room above and below.
+    public static let compactPillHeight: Double = 36
+    /// The compact pill's host inset at each end (16 pt on the full pill): the capsule's radius
+    /// is 18, so 12 keeps the text inside its straight run.
+    public static let compactPillEndInset: Double = 12
     /// Between the status items' bottom and the strip under them (owner, on the Duo: "The tabs
     /// bar should be below the status indicators; right now it's slightly under them"). The
     /// items' backing reaches about 6 pt below the region the system reports for them, so the

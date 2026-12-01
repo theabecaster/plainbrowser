@@ -300,18 +300,19 @@ final class PrivateWideTests: XCTestCase {
             go(app, to: "/b", heading: "Page B")
             let list = layout == "above" ? stripTabs(app) : sideRows(app)
             wait("\(layout): two regular tabs listed") { list.count == 2 }
-            for id in ["tabStrip.private", "tabStrip.regular", "sideTabs.private", "sideTabs.regular"] {
+            // The sidebar's footer has its Private switch since 2026-12-01 (owner: "private mode
+            // can be toggled from the side menu"); the strip still has none.
+            for id in ["tabStrip.private", "tabStrip.regular", "sideTabs.regular"] {
                 XCTAssertFalse(app.descendants(matching: .any)[id].exists, "\(layout): no \(id)")
             }
             tabsMenu(app, pick: "New Private Tab")
             go(app, to: "/c", heading: "Page C")
-            // Above, the row is part of the bar (D7 A) and lists the one private page; the sidebar
-            // still comes with the second.
-            let one = layout == "above" ? 1 : 0
-            wait("\(layout): one private page, \(one) listed") { self.isPrivate(app) && list.count == one }
-            app.buttons["newTab"].firstMatch.tap()
+            // The row is part of the bar (D7 A) and the sidebar its tab half (2026-12-01): both
+            // list the one private page.
+            wait("\(layout): one private page, listed") { self.isPrivate(app) && list.count == 1 }
+            app.buttons[layout == "above" ? "newTab" : "sideTabs.newTab"].firstMatch.tap()
             go(app, to: "/long", heading: "Long Read")
-            wait("\(layout): the second private page brings the list") { list.count == 2 }
+            wait("\(layout): the second private page is listed") { list.count == 2 }
             app.terminate()
         }
     }

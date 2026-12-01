@@ -5765,3 +5765,62 @@ page) and fixed at the root.
   a PDF shows as a page and Save PDF to Files saves it; `<a download>`, `blob:` and `data:` links
   save under their own names; Download File in the link menu; downloads from a split pane; a
   download goes on while the app is away (`beginBackgroundTask`).
+
+## The skinny bar and the full sidebar (2026-12-01, sidebar lane)
+
+Owner, 2026-12-01: "we need to improve the sidebar design of the address bar, the sidebar is empty
+and the address bar pretty much takes up the same space as in tab on top mode. in left or right
+tabs mode the side menus can be used for all tab management so remove that from the main address
+bar. The address bar should become skinnier leave back and forward and reload on the address bar
+but settings (dots), new tab and tab switcher can be removed. swiping from the side the tabs pane
+is on should show it. and there should be a toggle that shows on the address bar to toggle it too
+same as the tab switcher does now, also private mode can be toggled from the side menu where the
+tabs are." Design reviewed by Codex in two rounds before building.
+
+- **The skinny bar** (`ControlRules.usesSkinnyBar`: the top bar with Left or Right in effect): the
+  sidebar's toggle, Back, Forward, the pill with Reload. Tabs, "+" and More leave the bar. The
+  toggle is the tabs slot with the sidebar's glyph (`sidebar.leading` before Back for Left,
+  `sidebar.trailing` after the pill for Right; both mirror with the layout), so D6 B holds: a tap
+  hides the sidebar or brings it back at the width it last rested at, clamped to what fits; its
+  long press is still the tabs menu; its identifier is still `tabs`. Height and collapse are every
+  top bar's: the band is the status row's and cannot be shorter than the items it shares, so
+  "skinnier" is three 44 pt slots fewer, not a shorter band.
+- **The compact pill** (owner, 2026-12-01, through the lead: "the address bar and text field become
+  more compact, not just the space where the address bar lives"): on the skinny bar the pill's
+  glass is 36 pt (`FixedChoices.compactPillHeight`, iPadOS Safari's compact field) centered in
+  the row's 44 pt frame, which stays the touch target; host and field use the subheadline style
+  (Dynamic Type still scales it); the host's ends are 12 pt (`compactPillEndInset`, inside the
+  18 pt radius's straight run); Reload is the small scale of the subheadline glyph. The focused
+  field keeps the same metrics where it opens in the bar. One switch, `AddressPill.setCompact`,
+  set with the toggle's face. Known gap: the private host fit still measures at the body size.
+- **The page menu** goes to the sidebar footer's More (the same sheet, pointing from the row),
+  and the pill's long press keeps it. Rejected: an "…" inside the pill (Codex round 1: the owner
+  asked for the dots gone from the bar, and the pill is the bar).
+- **The sidebar is the bar's tab half.** New Tab on its first row (always: the bar has no "+",
+  principle 8 holds); a footer under a hairline: **Private** (a switch, on while private: a filled
+  hand on a Horizon tile, `.selected` for VoiceOver), **All Tabs** (the switcher; its long press
+  the tabs menu, where Reopen, Archived, New Window and Close All are), **More** (the page sheet,
+  Settings inside), then Show Titles where Expanded can rest. A footer action closes a drawer
+  first. Rejected: Settings and a tabs menu as rows of their own (Codex: five rows crowd the rail).
+- **The Private switch** does what the switcher's other side does (tab model §5, "Private ⇄
+  regular"): the other mode's entry seen last, else a new empty tab of it with the field up;
+  nothing in the mode left changes. It supersedes "No mode switch on the strip or in the sidebar"
+  (2026-11-28) for the sidebar only; the strip keeps none (D2 B).
+- **From the first tab** (`FixedChoices.sidebarShowsWithOneTab`): New Tab lives in the sidebar,
+  so a one-tab window needs it, and it never comes or goes as tabs open and close (as D7 A for
+  the row). Supersedes the second-tab rule for the sidebar (2026-11-27, 2026-11-29).
+- **The edge swipe** (`SidebarEdgeSwipe`): history first. Owner, asked whether Back or the
+  sidebar wins the left edge while the sidebar is hidden: "Go back". So with the sidebar hidden
+  its screen edge (leading for Left, trailing for Right, mirrored in right-to-left) goes back (or
+  to the opener on a child's first page) or forward whenever the page has history that way,
+  exactly as without the sidebar; only where that way is empty does the same swipe show the
+  sidebar, following the finger through the sidebar's own drag (Hidden, Rail, Expanded) and its
+  spring. Kept the reveal rather than the toggle alone: it only ever takes a swipe that would do
+  nothing, the side pane's trailing-edge rule works the same way, and the toggle stays the
+  always-there way. Where it begins, the side pane's swipe on that edge waits for it to fail. A
+  swipe on the sidebar toward its edge hides it. Built first (same day) with the sidebar winning
+  its edge whenever hidden; replaced by the owner's answer. Signpost `sidebar.footer` ("edge
+  swipe", "all tabs", "more"); the switch is `private.mode` ("sidebar in", "sidebar out").
+- **Kept from round 2 as polish:** All Tabs stays a row (More is the page sheet, which has no
+  switcher); footer rows keep 44 pt and truncate titles on one line at the largest text sizes, as
+  the tab rows do.

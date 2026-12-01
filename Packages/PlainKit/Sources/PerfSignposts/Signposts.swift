@@ -598,6 +598,9 @@ public enum Signposts {
     /// Interval: the sidebar moving between Hidden, Rail and Expanded, until it rests. The message
     /// is the state it rests in.
     public static let sidebarState: StaticString = "sidebar.state"
+    /// Event: a control of the sidebar's footer or its edge swipe was used ("all tabs", "more",
+    /// "edge swipe"); the Private switch is `privateMode` ("sidebar in", "sidebar out").
+    public static let sidebarFooter: StaticString = "sidebar.footer"
     /// The tab list (the strip or the sidebar) came in with the second tab, or left with the
     /// last but one ("shown" or "hidden").
     public static let tabListPresence: StaticString = "tabList.presence"

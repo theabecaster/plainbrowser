@@ -308,6 +308,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         tabsUI.swipe.browser = self
         tabsUI.swipe.install(on: [pill, buttonBar])
         tabsUI.openerSwipe.install(on: view, browser: self)
+        tabsUI.sidebarSwipe.install(on: view, browser: self)
         session.tabs.onChange = { [weak self] in self?.tabsDidChange() }
         // A site's icon arrived: the lists that show it read their tabs again (once per turn).
         session.pool.favicons.onChange = { [weak self] _ in self?.siteIconsDidChange() }
@@ -1874,6 +1875,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// Where the sheet points from on a wide screen: More in the bar, or the pill.
     private var moreSource: any UIPopoverPresentationControllerSourceItem {
+        // The skinny bar has no More: the pill, whose long press opens the same sheet.
+        if rules.usesSkinnyBar { return pill }
         if usesVerticalBar || chromeOnTop, let item = barItems[.more] { return item }
         let button = buttonBar.button(.more)
         return button.window == nil ? pill : button

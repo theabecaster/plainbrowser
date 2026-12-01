@@ -129,19 +129,27 @@ struct DuoLayoutTests {
         }
     }
 
-    @Test func theSidebarShowsFromTheSecondTab() {
+    /// The sidebar holds New Tab and the tab controls the skinny bar gave up (owner, 2026-12-01),
+    /// so it shows from the first tab and nothing moves when the second opens
+    /// (`FixedChoices.sidebarShowsWithOneTab`).
+    @Test func theSidebarShowsFromTheFirstTab() {
         for side in [TabLayout.left, .right] {
             for area in [Self.innerLandscape, Self.innerPortrait] {
-                let one = inner(layout: side, sidebar: .expanded, tabs: 1, area: area)
-                #expect(one.tabLayout == side, "the layout in effect is still the setting")
-                #expect(!one.showsSidebar && !one.showsStrip, "one tab has nothing to switch to")
-                #expect(one.sidebar == .hidden && one.sidebarDockWidth == 0)
-                #expect(!one.sidebarFloats && !one.expandedSidebarCoversChrome)
-                #expect(one.paneFrames == [area], "the page has the whole width")
-                #expect(one.chromeLane == area.minX...area.maxX)
+                let one = inner(layout: side, sidebar: .rail, tabs: 1, area: area)
                 let two = inner(layout: side, sidebar: .rail, tabs: 2, area: area)
+                #expect(one.tabLayout == side)
+                #expect(one.showsSidebar == FixedChoices.sidebarShowsWithOneTab)
                 #expect(two.showsSidebar)
+                if FixedChoices.sidebarShowsWithOneTab {
+                    #expect(one.paneFrames == two.paneFrames, "the second tab moves nothing")
+                    #expect(one.chromeLane == two.chromeLane)
+                }
                 #expect(two.paneFrames[0].width == area.width - SidebarState.rail.width)
+                // Hidden by its toggle: the page has the whole width.
+                let hidden = inner(layout: side, sidebar: .hidden, tabs: 1, area: area)
+                #expect(hidden.showsSidebar == FixedChoices.sidebarShowsWithOneTab)
+                #expect(hidden.sidebar == .hidden && hidden.sidebarDockWidth == 0)
+                #expect(hidden.paneFrames == [area])
             }
         }
     }
@@ -152,7 +160,7 @@ struct DuoLayoutTests {
         let width = 2 * CGFloat(FixedChoices.splitMinimumPaneWidth) + Self.rail - 10
         let area = CGRect(x: 0, y: 24, width: width, height: 900)
         let one = inner(layout: .left, tabs: 1, area: area)
-        #expect(!one.showsSidebar)
+        #expect(one.showsSidebar == FixedChoices.sidebarShowsWithOneTab)
         #expect(!one.splitAvailable)
         #expect(one.splitAvailable == inner(layout: .left, tabs: 2, area: area).splitAvailable)
         #expect(inner(layout: .above, tabs: 1, area: area).splitAvailable)

@@ -340,19 +340,22 @@ extension SideTabsViewTests {
         return nil
     }
 
-    /// Private is a mode on wide screens: the sidebar lists one mode's tabs, never both, and has
-    /// no switch of its own (owner, 2026-11-28: the tab switcher's Private | Tabs is the control).
-    func testTheSidebarShowsOneModeWithoutASwitch() throws {
+    /// Private is a mode on wide screens: the sidebar lists one mode's tabs, never both. Its
+    /// footer's Private switch is the mode control there (owner, 2026-12-01: "private mode can be
+    /// toggled from the side menu"), on while private; no Tabs row.
+    func testTheSidebarShowsOneModeWithItsPrivateSwitch() throws {
         let data = FakeSideTabs(count: 3, cached: true)
         data.privateTabs = (0..<2).map { TabGalleryItem(id: UUID(), title: "Private \($0)", url: URL(string: "https://p\($0).example"), isPrivate: true) }
         let sidebar = showSidebar(data, width: SidebarState.expanded.width)
         XCTAssertEqual(cells(sidebar).count, 3, "the regular tabs only")
-        XCTAssertNil(control("sideTabs.private", in: sidebar.view), "no Private row")
+        let privateSwitch = try XCTUnwrap(control("sideTabs.private", in: sidebar.view), "the Private switch")
+        XCTAssertFalse(privateSwitch.accessibilityTraits.contains(.selected), "off while regular")
         XCTAssertNil(control("sideTabs.regular", in: sidebar.view), "no Tabs row")
         data.showsPrivate = true
         sidebar.reloadTabs()
         sidebar.collectionView.layoutIfNeeded()
         XCTAssertEqual(cells(sidebar).count, 2, "the private tabs only")
+        XCTAssertTrue(privateSwitch.accessibilityTraits.contains(.selected), "on while private")
         data.showsPrivate = false
         sidebar.reloadTabs()
         sidebar.collectionView.layoutIfNeeded()

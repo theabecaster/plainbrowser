@@ -59,6 +59,8 @@ final class TabsUIState {
     let tip = TabsTipPresenter()
     /// The edge swipe back that closes a link-opened tab on its first page.
     let openerSwipe = OpenerEdgeSwipe()
+    /// The swipe in from the sidebar's edge while it is hidden (`SidebarEdgeSwipe`).
+    let sidebarSwipe = SidebarEdgeSwipe()
     /// The resting start screen of each look an empty tab has (`startPictureKey`): every empty tab
     /// of a mode and profile shows the same card (`+StartPicture`).
     var startPictures: [String: UIImage] = [:]

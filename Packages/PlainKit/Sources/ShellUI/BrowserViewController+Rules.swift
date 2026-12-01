@@ -147,6 +147,7 @@ extension BrowserViewController {
             updateSingleRowPillInsets()
         }
         applyTabsFace()
+        applySidebarToggle()
         updateGestureMenus()
         updateVerticalBarGround()
         // One New Tab button on screen (principle 8): the sidebar's only while the bar has none.

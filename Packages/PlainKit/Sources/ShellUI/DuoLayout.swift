@@ -88,7 +88,7 @@ struct DuoLayout: Equatable {
     /// page too narrow (`FixedChoices.sidebarRailMinimumPageWidth`); nil where Tab Layout does not
     /// apply. The Duo's inner screen keeps Left and Right in both orientations.
     var tabLayout: TabLayout?
-    /// The sidebar is on screen (Left or Right in effect, two or more tabs).
+    /// The sidebar is in effect (Left or Right, from the first tab); it may rest Hidden.
     var showsSidebar: Bool
     /// The sidebar is on the trailing side (Right).
     var sidebarOnRight: Bool
@@ -169,12 +169,12 @@ struct DuoLayout: Equatable {
             tabLayout = input.tabLayout
         }
         chromeOnTop = tabLayoutAvailable
-        // One tab has nothing to switch to: the sidebar earns its place from the second, and the
-        // page has the room until then. New Tab stays in the top bar (the Tabs button's menu,
-        // More, and typing in the address). The tab row under a top bar is part of the bar and
-        // shows with one tab too (D7 A, below).
+        // The tab row under a top bar is part of the bar and shows with one tab too (D7 A, below);
+        // so does the sidebar, the skinny bar's tab half (it holds New Tab).
         let listsTabs = input.tabCount > 1
-        showsSidebar = (tabLayout?.isSidebar ?? false) && listsTabs
+        // The sidebar is the skinny bar's tab half (New Tab lives there): from the first tab
+        // (owner, 2026-12-01; `FixedChoices.sidebarShowsWithOneTab`).
+        showsSidebar = (tabLayout?.isSidebar ?? false) && (FixedChoices.sidebarShowsWithOneTab || listsTabs)
         sidebarOnRight = tabLayout == .right
         // D7 A (owner, 2026-11-30): the row is part of the bar, so it shows with one tab too.
         showsStrip = tabLayout == .above && (FixedChoices.tabRowShowsWithOneTab || listsTabs)

@@ -78,6 +78,17 @@ and the pill's halo over dark pages are under "Device pass").
 
 ## New
 
+### Skinny bar and full sidebar (2026-12-01, sidebar lane)
+
+- **Right's New Tab row sits under the status items**, a row below the bar, while Left's is on the
+  bar's row (`setFirstRowCenter` keeps clear of the status corner). Align both (Codex design r3).
+- **The private host fit measures at the body size** on the compact pill: "Private" keeps its
+  headline size there and may truncate the host early (Codex code r2).
+- **The footer rows keep 44 pt at accessibility text sizes**, titles truncating on one line, as
+  the tab rows do (Codex design r2).
+- **The edge swipe and the drawer's footer actions have no RTL or portrait UI test**, and the
+  `testSidebarPerf` hitch metric reports nothing on the simulator (clock and signposts only).
+
 ### Strip collapse (2026-11-28)
 
 - **Pointer and drag reveals have no UI test.** XCUITest has no iPad hover, and a drag held over
@@ -136,6 +147,11 @@ and the pill's halo over dark pages are under "Device pass").
 - **Downloads (2026-12-01):** on the Duo, download a large file (a few hundred MB) and leave Plain
   for a minute: it finishes, its toast shows on return, and Files shows no partial file meanwhile.
   Relaunch: the Downloads row is in the page sheet and lists it.
+
+- **Sidebar layouts (2026-12-01):** Left and Right on the inner screen: the compact pill reads
+  well and Reload is easy to hit; with the sidebar hidden the left edge still goes back,
+  and shows the sidebar once there is nothing back; the footer (Private, All Tabs, More) feels complete.
+
 - **Tabs on the bar (2026-11-30):** on the Duo's inner screen and an iPad, with Safari 27 beside
   it (the 10-minute recording, tab-model doc 1.5): one tab shows the row; the hairline between
   flat tabs; the plate's fill; shrink then scroll at about 140 pt; × three times in a row keeps

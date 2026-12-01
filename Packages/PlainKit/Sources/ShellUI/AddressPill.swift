@@ -153,6 +153,9 @@ final class AddressPill: UIView {
     /// A private page's text without the private mark, for the phone bar's narrow pill: see
     /// `fitPrivateHost`.
     private var privateUnmarked: NSAttributedString?
+    /// A private page that is not secure: its short form ("⚠ host") without the private mark,
+    /// for the same fit (`fitPrivateHost`).
+    private var privateCompactUnmarked: NSAttributedString?
     /// The least of the text the phone bar's narrow pill keeps beside the Page Appearance glyph:
     /// the host cut at its head down to its last `FixedChoices.privatePillKeepsHostCharacters`
     /// characters ("…apple.com"), with a private page's mark. The glyph yields only when not even
@@ -166,7 +169,7 @@ final class AddressPill: UIView {
     var fitsNarrowRow = false {
         didSet {
             guard fitsNarrowRow != oldValue else { return }
-            if !fitsNarrowRow, privateUnmarked != nil, !notSecure, let text = restingText {
+            if !fitsNarrowRow, privateUnmarked != nil, let text = restingText {
                 // Back to the whole text, cut in the middle as a private pill's always was.
                 hostLabel.attributedText = text
             }
@@ -182,6 +185,10 @@ final class AddressPill: UIView {
     private(set) var incomingHost: UILabel?
     /// The resting host's frame in the glass, for the tests that land a swipe's host on it.
     var restingHostFrame: CGRect { hostLabel.frame }
+    /// The resting host's text, and whether all of it shows (no truncation by the label), for the
+    /// tests of the narrow pill's fit.
+    var restingHostText: NSAttributedString? { hostLabel.attributedText }
+    var restingHostFits: Bool { ceil(hostLabel.intrinsicContentSize.width) <= ceil(hostLabel.bounds.width) + 0.5 }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -322,8 +329,8 @@ final class AddressPill: UIView {
     /// "Not Secure — host": cut at the head it read "…ure — localhost". There the warning
     /// becomes its symbol and the host stays whole.
     private func fitHostText() {
-        if fitsNarrowRow, !notSecure, let plain = privateUnmarked, bounds.width > 0 {
-            return fitPrivateHost(plain)
+        if fitsNarrowRow, let plain = privateUnmarked, bounds.width > 0 {
+            return fitPrivateHost(plain, compact: privateCompactUnmarked)
         }
         guard notSecure, let full = restingText, let compact = compactText, bounds.width > 0 else { return }
         var wanted = full
@@ -342,12 +349,15 @@ final class AddressPill: UIView {
 
     /// The phone bar's narrow pill: a private page keeps its mark and the word Private whole and
     /// cuts the host at its head ("…per.apple.com"), so the end of the address, the part that
-    /// names the site, stays (docs/research/phone-bar.md, design review round 1).
-    private func fitPrivateHost(_ plain: NSAttributedString) {
+    /// names the site, stays (docs/research/phone-bar.md, design review round 1). A page that is
+    /// not secure keeps "Not Secure —" while all of it fits; otherwise the warning becomes its
+    /// symbol (`compact`, "⚠ host"), which stays whole ahead of the cut, as Private does. Before
+    /// 2026-12-01 such a page was left to the label's own middle cut: "Priva….1.nip.io".
+    private func fitPrivateHost(_ whole: NSAttributedString, compact: NSAttributedString?) {
         let room = hostRoom
         // Fitted once per text and width: layout passes in between reuse the answer (and the
         // same attachment, so the label sees an equal text and does not lay out again).
-        if let fit = privateFit, fit.room == room, fit.font == hostLabel.font, fit.plain.isEqual(to: plain) {
+        if let fit = privateFit, fit.room == room, fit.font == hostLabel.font, fit.plain.isEqual(to: whole) {
             if hostLabel.attributedText != fit.result { hostLabel.attributedText = fit.result }
             return
         }
@@ -359,6 +369,19 @@ final class AddressPill: UIView {
             }
             return ceil(measured.size().width)
         }
+        // "Not Secure —" in words only while all of it fits beside the word Private.
+        if compact != nil {
+            let wholeMarked = Self.privateMarked(whole, onPage: true)
+            if width(wholeMarked) <= room {
+                privateFit = (whole, room, hostLabel.font, wholeMarked)
+                if hostLabel.attributedText != wholeMarked { hostLabel.attributedText = wholeMarked }
+                return
+            }
+        }
+        let plain = compact ?? whole
+        // The warning's symbol and its space lead the short form and are never cut.
+        let keep = compact.map { Self.warningPrefixLength($0) } ?? 0
+        let hostLength = plain.length - keep
         // With the word, the host cut at its head; when that leaves fewer than ten of its
         // characters, the word gives its room to the host (the mark and the Night glass still say
         // private; design review, round 3).
@@ -367,29 +390,36 @@ final class AddressPill: UIView {
             func text(cut: Int) -> NSAttributedString {
                 // Whole characters only: never half an emoji or a letter without its accent. The
                 // last character stays whole too, even where nothing more fits.
-                guard cut > 0, cut <= plain.length else { return Self.privateMarked(plain, onPage: word) }
-                let last = characters.rangeOfComposedCharacterSequence(at: cut - 1)
-                let cut = NSMaxRange(last) < plain.length ? NSMaxRange(last) : last.location
-                guard cut > 0 else { return Self.privateMarked(plain, onPage: word) }
-                let rest = NSMutableAttributedString(attributedString: plain.attributedSubstring(from: NSRange(location: cut, length: plain.length - cut)))
+                guard cut > 0, cut <= hostLength else { return Self.privateMarked(plain, onPage: word) }
+                let last = characters.rangeOfComposedCharacterSequence(at: keep + cut - 1)
+                let end = NSMaxRange(last) < plain.length ? NSMaxRange(last) : last.location
+                guard end > keep else { return Self.privateMarked(plain, onPage: word) }
+                let rest = NSMutableAttributedString(attributedString: plain.attributedSubstring(from: NSRange(location: end, length: plain.length - end)))
                 rest.insert(NSAttributedString(string: "…", attributes: rest.attributes(at: 0, effectiveRange: nil)), at: 0)
+                if keep > 0 { rest.insert(plain.attributedSubstring(from: NSRange(location: 0, length: keep)), at: 0) }
                 return Self.privateMarked(rest, onPage: word)
             }
             // The smallest cut that fits (a longer cut is never wider), found by halving: a long
             // private search query is a few measurements, not one per character.
-            var low = 0, high = max(0, plain.length - 4)
-            guard width(text(cut: 0)) > room, high > 0 else { return (text(cut: 0), plain.length) }
+            var low = 0, high = max(0, hostLength - 4)
+            guard width(text(cut: 0)) > room, high > 0 else { return (text(cut: 0), hostLength) }
             while low < high {
                 let middle = (low + high) / 2
                 if width(text(cut: middle)) > room { low = middle + 1 } else { high = middle }
             }
-            return (text(cut: low), plain.length - low)
+            return (text(cut: low), hostLength - low)
         }
         var result = fitted(word: true)
-        if result.1 < min(FixedChoices.privatePillKeepsHostCharacters, plain.length) { result = fitted(word: false) }
+        if result.1 < min(FixedChoices.privatePillKeepsHostCharacters, hostLength) { result = fitted(word: false) }
         let wanted = result.0
-        privateFit = (plain, room, hostLabel.font, wanted)
+        privateFit = (whole, room, hostLabel.font, wanted)
         if hostLabel.attributedText != wanted { hostLabel.attributedText = wanted }
+    }
+
+    /// The length of the short warning's lead ("⚠ "): its symbol and the space after it.
+    static func warningPrefixLength(_ compact: NSAttributedString) -> Int {
+        let space = (compact.string as NSString).range(of: " ")
+        return space.location == NSNotFound ? 0 : NSMaxRange(space)
     }
 
     /// The last private fit (`fitPrivateHost`): what was fitted, into which room, and the answer.
@@ -469,16 +499,18 @@ final class AddressPill: UIView {
     /// `text` cut at its head to its last `FixedChoices.privatePillKeepsHostCharacters` whole
     /// characters behind an ellipsis, the way the label truncates it; whole when that is no
     /// shorter.
-    static func headCut(_ text: NSAttributedString) -> NSAttributedString {
+    /// The first `keep` characters (a warning's symbol and its space) stay whole ahead of the cut.
+    static func headCut(_ text: NSAttributedString, keeping keep: Int = 0) -> NSAttributedString {
         let string = text.string as NSString
         var start = string.length
         for _ in 0..<FixedChoices.privatePillKeepsHostCharacters {
-            guard start > 0 else { return text }
+            guard start > keep else { return text }
             start = string.rangeOfComposedCharacterSequence(at: start - 1).location
         }
-        guard start > 1 else { return text }
+        guard start > keep + 1 else { return text }
         let rest = NSMutableAttributedString(attributedString: text.attributedSubstring(from: NSRange(location: start, length: string.length - start)))
         rest.insert(NSAttributedString(string: "…", attributes: rest.attributes(at: 0, effectiveRange: nil)), at: 0)
+        if keep > 0 { rest.insert(text.attributedSubstring(from: NSRange(location: 0, length: keep)), at: 0) }
         return rest
     }
 
@@ -570,8 +602,16 @@ final class AddressPill: UIView {
         compactText = lead == .notSecure
             ? Self.compactNotSecureText(for: url, font: hostLabel.font).map { isPrivateTint ? Self.privateMarked($0, onPage: true) : $0 }
             : nil
-        shortestKept = notSecure ? nil : privateUnmarked.map { Self.privateMarked(Self.headCut($0), onPage: false) }
-            ?? Self.headCut(text)
+        privateCompactUnmarked = privateUnmarked != nil && lead == .notSecure
+            ? Self.compactNotSecureText(for: url, font: hostLabel.font)
+            : nil
+        if let compact = privateCompactUnmarked {
+            // A private page that is not secure: its short form, the host cut behind the symbol.
+            shortestKept = Self.privateMarked(Self.headCut(compact, keeping: Self.warningPrefixLength(compact)), onPage: false)
+        } else {
+            shortestKept = notSecure ? nil : privateUnmarked.map { Self.privateMarked(Self.headCut($0), onPage: false) }
+                ?? Self.headCut(text)
+        }
         hostLabel.attributedText = text
         updateAppearanceYield()
         // The full text's truncation (`fitHostText` changes it for the short form).
@@ -735,7 +775,7 @@ final class AddressPill: UIView {
             string: textField.placeholder ?? "",
             attributes: [.foregroundColor: isPrivate ? UIColor(white: 1, alpha: 0.6) : Palette.textSecondary]
         )
-        reloadButton?.configuration?.baseForegroundColor = reloadTint
+        reloadButton?.setNeedsUpdateConfiguration()
         if isPrivate, textField.leftView == nil { textField.leftView = makeFieldMark() }
         textField.leftViewMode = isPrivate ? .always : .never
         // iOS has no "don't learn" flag for the keyboard (docs/research/private-mode.md). The field
@@ -943,9 +983,10 @@ final class AddressPill: UIView {
         return bounds.width - leading + hostTrailing.constant
     }
 
-    /// Ink, or fixed white on the always-dark private glass (the glass picks its content's style
-    /// from the page behind it, which drew the glyph dark on the violet).
-    private var reloadTint: UIColor { isPrivateTint ? .white : Palette.textPrimary }
+    /// Ink, or `Palette.privateGlyph` on the always-dark private glass, as the bar's glyphs (the
+    /// glass picks its content's style from the page behind it, which drew the glyph dark on the
+    /// violet).
+    private var reloadTint: UIColor { isPrivateTint ? Palette.privateGlyph : Palette.textPrimary }
 
     /// The room the host keeps at the trailing end while the glyph shows: its 44 pt target, 2 pt
     /// in from the capsule's end, and a 4 pt gap.
@@ -962,11 +1003,22 @@ final class AddressPill: UIView {
 
     private func makeReloadButton() -> UIButton {
         var configuration = UIButton.Configuration.plain()
+        // Semibold at the text size: the bar's glyphs are medium at 19 pt, and a medium stroke at
+        // the body size read thinner, so dimmer, than theirs beside it, most on Night (design
+        // review 2026-12-01). One stroke weight across the row.
         configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body, scale: .medium)
-            .applying(UIImage.SymbolConfiguration(weight: .medium))
+            .applying(UIImage.SymbolConfiguration(weight: .semibold))
         configuration.baseForegroundColor = reloadTint
         configuration.contentInsets = .zero
         let button = ReloadButton(configuration: configuration)
+        // The tint has the last word in every state, as the bar's private glyphs: nothing the
+        // glass or the button would dim it to (the bar's `configurationUpdateHandler`).
+        button.configurationUpdateHandler = { [weak self] button in
+            guard let self else { return }
+            let color = self.reloadTint
+            button.configuration?.baseForegroundColor = color
+            button.configuration?.imageColorTransformer = self.isPrivateTint ? UIConfigurationColorTransformer { _ in color } : nil
+        }
         // Inside its 44 pt target at the accessibility sizes too, as the field's options.
         button.maximumContentSizeCategory = .extraExtraExtraLarge
         button.showsMenuAsPrimaryAction = false

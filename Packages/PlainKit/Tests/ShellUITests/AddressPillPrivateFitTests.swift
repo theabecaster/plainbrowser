@@ -1,0 +1,113 @@
+#if canImport(UIKit)
+import BrowserCore
+import DesignSystem
+@testable import ShellUI
+import Testing
+import UIKit
+
+/// The phone bar's narrow pill in a private tab (state rules §3, "A host too long for the pill";
+/// design review 2026-12-01): the mark and the whole word "Private" lead, the host is cut at its
+/// head, and the word gives way only when fewer than `privatePillKeepsHostCharacters` host
+/// characters would be left. Never "Private…" or "Priva…". Reload is `Palette.privateGlyph`.
+@MainActor
+struct AddressPillPrivateFitTests {
+    private func pill(width: CGFloat, url: URL, notSecure: Bool = false) -> AddressPill {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width + 40, height: 200))
+        let pill = AddressPill(frame: CGRect(x: 20, y: 80, width: width, height: ChromeGeometry.pillHeight))
+        window.addSubview(pill)
+        pill.isPrivateTint = true
+        pill.setPrivate(true)
+        pill.fitsNarrowRow = true
+        pill.display(url: url, notSecure: notSecure)
+        pill.setReload(.reload)
+        pill.setNeedsLayout()
+        pill.layoutIfNeeded()
+        return pill
+    }
+
+    /// What follows the word (or the mark), without the ellipsis: the host's kept end.
+    private func keptHost(_ text: String, host: String) -> Int {
+        guard let cut = text.range(of: "…") else { return host.count }
+        return text[cut.upperBound...].count
+    }
+
+    private static let hosts = [
+        "https://developer.apple.com/design",
+        "https://developer.mozilla.org/en-US/docs/Web/HTML",
+        "https://a-very-long-subdomain.of-an-even-longer-host-name.example.com/path",
+        "https://example.com",
+    ]
+
+    /// Every width from the SE's pill to the Pro Max's: the text the pill shows always fits whole
+    /// (the label never cuts it), Private is whole or gone, and gone only below the floor.
+    @Test(arguments: hosts)
+    func privateIsWholeOrGivesWay(address: String) throws {
+        let url = try #require(URL(string: address))
+        let host = try #require(url.host())
+        for width in stride(from: CGFloat(160), through: 360, by: 10) {
+            let pill = pill(width: width, url: url)
+            let text = try #require(pill.restingHostText).string
+            #expect(pill.restingHostFits, "cut by the label at \(width): \(text)")
+            #expect(text.contains("Private") || !text.contains("Priv"), "a cut word at \(width): \(text)")
+            #expect(text.hasSuffix(host.hasPrefix("www.") ? String(host.dropFirst(4)).suffix(4) : host.suffix(4)), "the host's end at \(width): \(text)")
+            if text.contains("Private") {
+                #expect(keptHost(text, host: host) >= min(FixedChoices.privatePillKeepsHostCharacters, host.count), "too little host beside the word at \(width): \(text)")
+            }
+        }
+    }
+
+    /// A page that is not secure: the warning becomes its symbol, the word stays, and the host is
+    /// cut at its head behind the symbol, never in the middle of the word ("Priva….1.nip.io").
+    @Test func notSecureKeepsTheWordAndTheSymbol() throws {
+        let url = try #require(URL(string: "http://www.a-rather-long-host-name-for-plain.127.0.0.1.nip.io:8080/a"))
+        for width in stride(from: CGFloat(160), through: 360, by: 10) {
+            let pill = pill(width: width, url: url, notSecure: true)
+            let text = try #require(pill.restingHostText).string
+            #expect(pill.restingHostFits, "cut by the label at \(width): \(text)")
+            #expect(text.contains("Private") || !text.contains("Priv"), "a cut word at \(width): \(text)")
+            #expect(text.hasSuffix("nip.io"), "the host's end at \(width): \(text)")
+            // The private mark and the warning's symbol are both attachments.
+            #expect(text.filter { $0 == "\u{FFFC}" }.count == 2, "mark and warning at \(width): \(text)")
+        }
+        // Wide enough: "Not Secure —" in words.
+        let wide = pill(width: 900, url: url, notSecure: true)
+        #expect(try #require(wide.restingHostText).string.contains("Not Secure"))
+    }
+
+    /// The short local host the design review saw as "Pr…lhost".
+    @Test func aShortNotSecureHostKeepsTheWord() throws {
+        let url = try #require(URL(string: "http://localhost:8080/a"))
+        let pill = pill(width: 250, url: url, notSecure: true)
+        let text = try #require(pill.restingHostText).string
+        #expect(text.contains("Private"), text)
+        #expect(text.hasSuffix("localhost"), text)
+        #expect(pill.restingHostFits)
+    }
+
+    /// Reload on Night is the bar's live glyph colour in every state the button can be in.
+    @Test func reloadIsThePrivateGlyph() throws {
+        let url = try #require(URL(string: "https://example.com"))
+        let pill = pill(width: 300, url: url)
+        let button = try #require(pill.firstSubview { $0.accessibilityIdentifier == "pill.reload" } as? UIButton)
+        button.updateConfiguration()
+        let transformer = try #require(button.configuration?.imageColorTransformer)
+        #expect(transformer(.red) == Palette.privateGlyph)
+        #expect(button.configuration?.baseForegroundColor == Palette.privateGlyph)
+        // Back to a regular tab: ink, the system's own states.
+        pill.isPrivateTint = false
+        pill.setPrivate(false)
+        button.updateConfiguration()
+        #expect(button.configuration?.imageColorTransformer == nil)
+    }
+}
+
+private extension UIView {
+    func firstSubview(where match: (UIView) -> Bool) -> UIView? {
+        for view in subviews {
+            if match(view) { return view }
+            if let found = view.firstSubview(where: match) { return found }
+        }
+        return nil
+    }
+}
+#endif

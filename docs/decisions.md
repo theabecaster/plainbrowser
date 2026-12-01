@@ -5968,5 +5968,19 @@ docs/research/tab-model-2026-11-30.md, F5, F17, section 4, section 6.1, lanes 7 
   Built from the two tab cards the switcher already draws, side by side, so thumbnails, swipe and
   close motion stay the cards' own. Replaces "Not chosen: one card in the switcher" (2026-11-29).
   Phones and the outer screen keep two cards (principle 6).
-- **Left for later:** a split card does not drag (Separate Tabs first); the strip's and the
-  sidebar's menus keep Close for each half without a Close Split of their own.
+- **Close Split everywhere a split is one entry:** the strip's and the sidebar's split menus have
+  it too, through the same batch close (one Reopen, with the toast).
+- **A blank snapshot is no picture.** A page that leaves the screen before WebKit draws it
+  snapshots as its bare background (white or the theme's): a blank slab of a card, and a black
+  half on a split card. Reproduced the same on dev (Duo inner, light and dark). A snapshot of one
+  flat color (`ThumbnailService.isFlat`, an 8 × 8 reduction off the main thread,
+  `EngineChoices.blankThumbnailTolerance`) is dropped, and the card draws the tab's site as for a
+  tab never shown (F10). With a split on screen the switcher also takes a fresh picture of the
+  other pane as it opens, so both halves show their pages as they are. Rejected: waiting for
+  WebKit's first paint before every snapshot (no public signal; the flat check catches every
+  cause, a crashed page too).
+- **Perf, an A/B against dev** (`SplitPerfTests`, iPad Pro 13-inch simulator, Debug, 20 tabs with
+  3 splits, 5 iterations, 3 interleaved rounds): `gallery.show` 0.452 / 0.453 / 0.452 s against
+  dev's 0.453 / 0.452 / 0.452; `gallery.openTab` 0.442 / 0.444 / 0.441 s against 0.444 / 0.442 /
+  0.438. No change.
+- **Left for later:** a split card does not drag (Separate Tabs first).

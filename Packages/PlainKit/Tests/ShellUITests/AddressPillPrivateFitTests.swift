@@ -138,7 +138,10 @@ struct AddressPillPrivateFitTests {
         pill.isPrivateTint = false
         pill.setPrivate(false)
         button.updateConfiguration()
-        #expect(button.configuration?.baseForegroundColor == Palette.textPrimary)
+        let light = UITraitCollection(userInterfaceStyle: .light)
+        let ink = try #require(button.configuration?.baseForegroundColor).resolvedColor(with: light)
+        #expect(ink == Palette.textPrimary.resolvedColor(with: light))
+        #expect(button.configuration?.imageColorTransformer?(.red) != Palette.privateGlyph, "no private transformer left")
     }
 }
 

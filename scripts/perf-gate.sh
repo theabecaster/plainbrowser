@@ -92,7 +92,10 @@ if [[ $MODE == device ]]; then
   os_build=$(xcrun devicectl device info details --device "$PLAIN_DEVICE" --timeout 30 -q -j - 2>/dev/null \
     | jq -r '.result.deviceProperties | select(.osVersionNumber != null) | "iOS \(.osVersionNumber) (\(.osBuildUpdate // "?"))"' 2>/dev/null || true)
 else
-  os_build=$(xcrun simctl list runtimes -j | jq -r --arg id $SIM_RUNTIME \
+  # The runtime of the simulator this run uses (an existing one may have another than SIM_RUNTIME).
+  runtime=$(xcrun simctl list devices -j | jq -r --arg u $udid \
+    '[.devices | to_entries[] | select(any(.value[]; .udid == $u)) | .key][0] // empty' 2>/dev/null || true)
+  os_build=$(xcrun simctl list runtimes -j | jq -r --arg id ${runtime:-$SIM_RUNTIME} \
     '.runtimes[] | select(.identifier == $id) | "iOS \(.version) (\(.buildversion))"' 2>/dev/null || true)
 fi
 [[ -n $os_build ]] || os_build="iOS unknown"

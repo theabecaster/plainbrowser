@@ -60,6 +60,12 @@ final class TopBarLayout {
     var stripWell: StripWell?
     var stripWellTop: NSLayoutConstraint?
     var stripWellBottom: NSLayoutConstraint?
+    /// The status items are faded out with the collapse (`updateStatusItems`).
+    var statusItemsHidden = false
+    /// What the bar was laid out from while the status items showed: the system's safe area top,
+    /// the status corner and the view's size. Kept while they are hidden, so the hidden status bar
+    /// (a shorter safe area, no status region) moves nothing (`holdSafeAreaWhileStatusHidden`).
+    var statusLatch: (safeTop: CGFloat, corner: CGRect?, size: CGSize)?
 }
 
 /// The strip's parent under a top bar: a plain rectangle that clips at the row band's bottom
@@ -218,6 +224,9 @@ extension BrowserViewController {
     /// each layout pass where a top bar may show; never from the device or the screen.
     func readStatusCorner() -> CGRect? {
         guard wantsHorizontalBars else { return nil }
+        // Hidden with the collapse, the status items report no region: the bar keeps the corner
+        // it was laid out with until they show again (`updateStatusItems`).
+        if duo.top.statusItemsHidden, let latch = duo.top.statusLatch { return latch.corner }
         #if DEBUG
         // Captures on the simulator, whose status bar spans the width: the device's corner.
         if let forced = Self.debugStatusCorner {
@@ -441,6 +450,53 @@ extension BrowserViewController {
         let alpha = ChromeGeometry.barAlpha(progress: reading)
         buttonBar.transform = CGAffineTransform(translationX: 0, y: geometry.buttonsTranslation(progress: reading))
         if !editing { buttonBar.alpha = alpha }
+        updateStatusItems(reading: editing ? 0 : reading, geometry: geometry)
+    }
+
+    /// Where the status items keep to a corner of the bar's own row (the Duo's inner screen), they
+    /// fade out as the collapse begins and come back as it ends, on the collapse's own progress
+    /// (`FixedChoices.topBarStatusItemsHideAt`), as Safari's do (owner, 2026-12-01). Gone, they
+    /// let the band shrink to Safari's slim band (`TopChromeGeometry.collapsedBandBottom`). The
+    /// system's status bar fade carries them; the bar's layout keeps what it was laid out from
+    /// (`statusLatch`), so nothing on screen moves when they go.
+    func updateStatusItems(reading: CGFloat, geometry: TopChromeGeometry) {
+        let top = duo.top
+        // A new size (a fold, a rotation) is laid out with the status items showing.
+        let resized = top.statusLatch.map { $0.size != view.bounds.size } ?? false
+        let hide = geometry.hidesStatusItemsWhileReading && !resized
+            && reading > CGFloat(FixedChoices.topBarStatusItemsHideAt)
+        guard hide != top.statusItemsHidden else { return }
+        if hide {
+            top.statusLatch = (view.safeAreaInsets.top - additionalSafeAreaInsets.top, duo.statusCorner, view.bounds.size)
+        } else {
+            top.statusLatch = nil
+        }
+        top.statusItemsHidden = hide
+        Signposts.signposter.emitEvent(Signposts.statusItems, "\(hide ? "hidden" : "shown")")
+        let update = {
+            self.setNeedsStatusBarAppearanceUpdate()
+            self.navigationController?.setNeedsStatusBarAppearanceUpdate()
+        }
+        if Motion.prefersCrossfade || view.window == nil {
+            update()
+        } else {
+            UIView.animate(withDuration: Motion.statusItemsFade, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: update)
+        }
+    }
+
+    /// While the status items are hidden the system's safe area top may shrink (a status bar
+    /// gone): the difference goes back as an additional inset, so the root view's safe area, and
+    /// every frame, inset and lane laid out from it, stays as it was. Back to none once they show.
+    func holdSafeAreaWhileStatusHidden() {
+        let held: CGFloat
+        if duo.top.statusItemsHidden, let latch = duo.top.statusLatch {
+            let system = view.safeAreaInsets.top - additionalSafeAreaInsets.top
+            held = max(0, latch.safeTop - system)
+        } else {
+            held = 0
+        }
+        guard abs(additionalSafeAreaInsets.top - held) > 0.5 else { return }
+        additionalSafeAreaInsets.top = held
     }
 
     /// The band and the strip for the bar's collapse (`reading`, 0 to 1) and the strip's share

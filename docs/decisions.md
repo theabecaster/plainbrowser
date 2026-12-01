@@ -5472,3 +5472,24 @@ the glass draws a true capsule (ends half its height, rim its own width). Frame 
 pass; the text still follows the pill's text by transform (`hostTextPlacement`). Rejected: a
 uniform scale (the pill and the host have different aspect ratios) and hiding the capsule until
 the pill is gone (the handoff's gap the 2026-11-29 review removed).
+
+## Duo inner screen: the status items go with the collapse (2026-12-01, strip-on-band lane)
+
+Owner, 2026-12-01, answering "Collapsed bar on the Duo's inner screen" (polish backlog): hide the
+status bar while the bar is collapsed, as Safari does, with the clock and battery fading out with
+the collapse and back as it expands, the band shrinking in the same motion. Before, the collapsed
+band stopped at the status row (73 pt) because the items share the bar's row there.
+
+- **Chosen:** where the status corner is in the bar's row (`TopChromeGeometry.hidesStatusItemsWhileReading`),
+  the items fade out once the collapse passes `FixedChoices.topBarStatusItemsHideAt` (0.06) and
+  back below it, through `prefersStatusBarHidden` and the system's fade. The collapsed band is
+  Safari's 45 pt (`topBandCollapsedWithoutStatus`, confirm on device) and the band's bottom moves
+  there on the collapse's progress (`bandTranslation`), one motion with the pill. Signpost
+  `toolbar.statusItems`.
+- **No jump:** the bar keeps the safe area top and status corner it was laid out with while the
+  items are hidden, and gives any shrink of the system's safe area back as
+  `additionalSafeAreaInsets`. The page's obscured top is 45 in every state, as iPad's is 54.
+- **Not chosen:** scrubbing the status bar's opacity with the finger (the system offers no such
+  control); hiding it only once fully collapsed (the band would rise past the clock while it
+  still showed).
+- iPad keeps its status bar: it spans the width, and the band already shrinks 74 to 54 under it.

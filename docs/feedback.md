@@ -41,15 +41,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   now drawn at its true size at every frame (`TopBand.placeHostCapsule`): one capsule, its ends
   half its height, nothing outside it. (strip-on-band lane.)
 
-- **The collapsed bar should take less room at the top:** looked at, needs the owner's call.
-  Owner (2026-11-30): "the whole address bar should reduce once the address bar is collapsed into
-  the little version. it just seems like a lot of wasted space up top." And: "have the bar reduce
-  animated along with the whole collapse animation of the address bar". On iPad the band already
-  shrinks with the collapse, on the same progress as the pill (74 to 54 pt, 1:1 with the finger).
-  On the Duo's inner screen it cannot: the clock and battery sit in the bar's own row (24 to
-  69 pt), and the collapsed band must stay behind them (73 pt), the same height as the expanded
-  row. Safari gets to 45 pt there by hiding the status bar while collapsed
-  (docs/research/safari-duo-top.md). Options in polish-backlog, "Needs the owner".
+- **The collapsed bar should take less room at the top:** built, to check on the device. Owner
+  (2026-11-30): "the whole address bar should reduce once the address bar is collapsed into the
+  little version. it just seems like a lot of wasted space up top." And: "have the bar reduce
+  animated along with the whole collapse animation of the address bar". Owner's call
+  (2026-12-01): hide the status bar while collapsed, as Safari does. On the Duo's inner screen the
+  clock and battery now fade out as the collapse begins and back as it ends, and the band shrinks
+  from 73 to Safari's 45 pt with the collapse, one motion with the pill, following the finger.
+  iPad keeps its status bar (its band already shrinks 74 to 54). (docs/decisions.md, "Duo inner
+  screen: the status items go with the collapse"; strip-on-band lane.)
 
 - **A new tab should be a real tab: in the switcher as a New Tab card, with the proper motion, and
   as many new tabs as I want:** built, to check on the device. Owner (2026-11-29): "if I am in a

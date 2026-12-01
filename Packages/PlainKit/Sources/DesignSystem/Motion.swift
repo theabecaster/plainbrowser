@@ -159,6 +159,9 @@ public enum Motion {
     /// the whole screen, at the top of the motion table's 0.15–0.3 s range so the colors visibly
     /// settle rather than blink.
     public static let appearanceCrossfadeDuration: TimeInterval = 0.3
+    /// The status items fading out with the top bar's collapse and back as it expands (the Duo's
+    /// inner screen): short, so they are gone before the band's bottom rises past them.
+    public static let statusItemsFade: TimeInterval = 0.2
     /// The Reduce Motion replacement for any movement.
     public static let crossfadeDuration: TimeInterval = 0.2
 

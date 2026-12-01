@@ -845,6 +845,18 @@ public enum FixedChoices {
     /// the simulator's window): the host's row. Safari's collapsed band on the inner screen is
     /// 45 pt with the status bar hidden, its host 23 pt high at 15 to 38 (owner's recording).
     public static let topBandHostRow: Double = 30
+    /// Where the status items keep to a corner of the bar's own row (the Duo's inner screen), they
+    /// fade out as the bar collapses and come back as it expands, so the collapsed band can shrink
+    /// to the host alone, as Safari's does (owner, 2026-12-01: "hide the status bar while the bar
+    /// is collapsed, as Safari does"). Under a status bar that spans the width (iPad) they stay.
+    public static let topBarHidesStatusItemsWhileReading = true
+    /// The collapsed band's bottom with the status items hidden: Safari's 45 pt on the inner
+    /// screen, its host centered at about 26 (docs/research/safari-duo-top.md). Confirm on device.
+    public static let topBandCollapsedWithoutStatus: Double = 45
+    /// The collapse's progress at which the status items fade out (and back in below it): early,
+    /// so they are gone before the band's bottom rises past them (it passes their 69 pt bottom at
+    /// about 0.14). The system's own status bar fade carries it.
+    public static let topBarStatusItemsHideAt: Double = 0.06
     /// The room Plain leaves for the status bar's time beside a camera the status items wrap, used
     /// only where the system reports the camera (an occlusion region inside the top safe area) but
     /// no corner-adaptive guide says how far the items reach. It is an allowance for the time's

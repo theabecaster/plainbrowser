@@ -119,12 +119,6 @@ and the pill's halo over dark pages are under "Device pass").
 
 ## Needs the owner
 
-- **Collapsed bar on the Duo's inner screen** (owner, 2026-11-30: "a lot of wasted space up
-  top"): the band stays 73 pt because the status items share its row. (a) Hide the status bar
-  while collapsed, as Safari does (45 pt band; the clock fades out with the buttons, back on
-  expand; needs a device check of the safe area and the status region when hidden, since a
-  change there relayouts the page); (b) keep the status bar and the 73 pt band (today).
-
 - **Strip in the row** (inner landscape): a Safari compact-style row, the tabs beside the address,
   would bring the chrome from 17% of the screen to about 11%. A visible design change.
   Options: (a) keep the strip under the row, as now; (b) tabs in the row in inner landscape only,

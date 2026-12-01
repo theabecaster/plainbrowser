@@ -143,9 +143,29 @@ nothing of it is drawn while reading.**
 
 | Screen | Chrome at a page's top | Reading | Pocket the strip gives back |
 |---|---|---|---|
-| Duo inner, landscape (device geometry) | 117 | 73 | 44 |
-| Duo inner, portrait | 117 | 73 | 44 |
+| Duo inner, landscape (device geometry) | 117 | 45 (73 before 2026-12-01) | 44 (+28 from the row) |
+| Duo inner, portrait | 117 | 45 (73 before 2026-12-01) | 44 (+28 from the row) |
 | iPad Pro 13", landscape | 112 | 54 | 38 (+20 from the row) |
+
+### The status items go with the collapse (owner, 2026-12-01)
+
+On the Duo's inner screen the clock and battery share the bar's row, so the collapsed band could
+not rise above them (73 pt): the owner found it "a lot of wasted space up top" and asked that "the
+bar reduce animated along with the whole collapse animation". Safari hides its status bar there
+and keeps a 45 pt band. Now, as the collapse begins (`FixedChoices.topBarStatusItemsHideAt`, 0.06
+of the field's progress) the status items fade out (`prefersStatusBarHidden`, the system's fade,
+`Motion.statusItemsFade`), and the band's bottom rises from the status row's 73 to 45 on the
+collapse's own progress, the same drive as the pill, the buttons and the strip: 1:1 with the
+finger, the same spring on release and reveal, and the reverse on the way back, where the items
+fade in once the band is back past them. The host settles in the slim band (center 26).
+
+Nothing laid out from the safe area moves: while the items are hidden the bar keeps the safe area
+top and the status corner it was laid out with (`statusLatch`), and any shrink of the system's
+safe area is given back as an additional inset (`holdSafeAreaWhileStatusHidden`). The page's
+obscured top is the slim band's bottom (45) in every state, as iPad's is its 54: the page never
+moves when the bar collapses or comes back. Mid-page with the bar expanded, a fixed header rests
+under the expanded band's lower 28 pt, as it does on iPad. iPad keeps its status bar (it spans the
+width; the band already shrinks 74 to 54 there).
 
 ## Plan review (Codex, round 1) and what changed
 

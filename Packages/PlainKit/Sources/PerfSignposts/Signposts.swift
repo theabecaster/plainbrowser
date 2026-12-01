@@ -139,6 +139,9 @@ public enum Signposts {
     /// Event: the tab strip, part way under the top bar's band with the bar already out, comes the
     /// rest of the way out in its own spring (another tab shown, the reader asking for the tabs).
     public static let stripRelease: StaticString = "toolbar.stripRelease"
+    /// Event: the status items fade out with the top bar's collapse, or back in as it expands
+    /// ("hidden", "shown"; the Duo's inner screen).
+    public static let statusItems: StaticString = "toolbar.statusItems"
     /// Interval: the shell's work in one page scroll callback (the toolbar's tracking, pull to
     /// refresh). Emitted only while a signpost recorder listens; the main-thread cost per scroll
     /// frame.

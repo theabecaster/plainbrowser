@@ -251,7 +251,7 @@ base URL, and that sets a boundary there"; docs/research/safari-duo-top.md).
 | State | On screen | Page's top |
 |---|---|---|
 | Expanded | a glass band across the pages from the top edge to under the row and the tab row (Tab Layout Above, one tab too), with both on it: Back and Forward as bare glyphs, the pill in its glass, Tabs, New Tab and More as bare glyphs | a fresh page's first line starts under the band (`contentInset.top`, the expanded band's bottom); it scrolls under the glass |
-| Pill (reading) | the band's bottom rises to the status row's (73 pt on the device); the pill's text shrinks into the site's host ("apple.com", no "www.") on the status row, clear of the status items; the buttons rise and fade; the strip rides up on the band's bottom edge and goes under the row band's line, then is hidden | the band's bottom |
+| Pill (reading) | the status items fade out as the collapse begins (the Duo's inner screen, owner 2026-12-01, as Safari; they come back as it ends), and the band's bottom rises to Safari's slim band (45 pt on the device; 54 on iPad, under its status bar), 1:1 with the collapse; the pill's text shrinks into the site's host ("apple.com", no "www.") in that band; the buttons rise and fade; the strip rides up on the band's bottom edge and goes under the row band's line, then is hidden | the band's bottom |
 
 - The page's obscured top (`obscuredContentInsets.top`) is the collapsed band's bottom in both
   states: a fixed or sticky header rests under the band mid-page and never moves when the bar

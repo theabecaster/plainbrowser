@@ -652,6 +652,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     override public func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
+        // The status items hidden with the collapse change nothing laid out from the safe area.
+        holdSafeAreaWhileStatusHidden()
         // A pane's width follows the safe area: say so before the web views hear of it.
         notePaneSizes()
     }
@@ -744,6 +746,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     override public var preferredStatusBarStyle: UIStatusBarStyle {
         tabsUI.prefersLightStatusBar ? .lightContent : .default
     }
+
+    /// Hidden while the top bar is collapsed where the status items share its row (the Duo's
+    /// inner screen, `updateStatusItems`), as Safari's are.
+    override public var prefersStatusBarHidden: Bool { duo.top.statusItemsHidden }
+
+    override public var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
 
     /// Every sheet, menu and alert the browser presents: the suggestion gives way to it.
     override public func present(_ viewController: UIViewController, animated: Bool, completion: (() -> Void)? = nil) {

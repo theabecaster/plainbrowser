@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
 import DesignSystem
+import PerfSignposts
 import UIKit
 
 /// The gallery's floating bar: the gallery menu, the Private | Tabs switch, New Tab and Done, on
@@ -521,6 +522,128 @@ final class ReopenToast: UIView {
             self.alpha = 0
             if !Motion.prefersCrossfade { self.transform = CGAffineTransform(translationX: 0, y: 8) }
         }, completion: finish)
+    }
+}
+
+/// "3 tabs archived · Show", once after an archive pass moved tabs of the shown list (D5 of
+/// docs/research/tab-model-2026-11-30.md; docs/state-rules.md, "Toasts"). The Reopen toast's
+/// capsule and place; it goes by itself after `FixedChoices.archiveNoticeDuration`, with Show,
+/// a swipe down on it, or any action in the switcher but a scroll.
+final class ArchiveNotice: UIView {
+    let button = UIButton(type: .system)
+    private let label = UILabel()
+    private let glass = Glass.makeView(shape: .capsule, interactive: true, tint: Palette.glassTintOnPaper)
+    private var hideTask: Task<Void, Never>?
+    private(set) var isShowing = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        addSubview(glass)
+        label.font = UIFont.preferredFont(forTextStyle: .subheadline)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = Palette.textPrimary
+        label.lineBreakMode = .byTruncatingTail
+        glass.contentView.addSubview(label)
+        var configuration = UIButton.Configuration.plain()
+        configuration.title = String(localized: "Show")
+        configuration.baseForegroundColor = Palette.accentOnGlass
+        configuration.contentInsets = .init(top: 0, leading: Spacing.s, bottom: 0, trailing: Spacing.s)
+        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var attributes = attributes
+            attributes.font = UIFont.preferredFont(forTextStyle: .subheadline).withWeight(.semibold)
+            return attributes
+        }
+        button.configuration = configuration
+        button.accessibilityIdentifier = "archiveNotice.show"
+        button.accessibilityLabel = String(localized: "Show Archived Tabs")
+        glass.contentView.addSubview(button)
+        let swipe = UISwipeGestureRecognizer(target: self, action: #selector(swipedDown))
+        swipe.direction = .down
+        addGestureRecognizer(swipe)
+        accessibilityIdentifier = "archiveNotice"
+        label.accessibilityIdentifier = "archiveNotice.text"
+        alpha = 0
+        isHidden = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// The message for `count` archived tabs.
+    static func message(count: Int) -> String {
+        count == 1 ? String(localized: "1 tab archived") : String(localized: "\(count) tabs archived")
+    }
+
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+        let text = label.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: Metrics.tapTarget))
+        let width = Spacing.l + ceil(text.width) + Spacing.xs + ceil(button.sizeThatFits(size).width) + Spacing.xs
+        return CGSize(width: min(width, size.width), height: Metrics.tapTarget)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        glass.frame = bounds
+        let buttonWidth = ceil(button.sizeThatFits(bounds.size).width)
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let buttonX = rtl ? Spacing.xs : bounds.width - Spacing.xs - buttonWidth
+        button.frame = CGRect(x: buttonX, y: 0, width: buttonWidth, height: bounds.height)
+        let labelWidth = max(0, bounds.width - Spacing.l - Spacing.xs * 2 - buttonWidth)
+        label.frame = CGRect(x: rtl ? bounds.width - Spacing.l - labelWidth : Spacing.l, y: 0, width: labelWidth, height: bounds.height)
+    }
+
+    /// Shows "`count` tabs archived". Not animated as the switcher opens: it arrives with the bar.
+    func show(count: Int, animated: Bool) {
+        label.text = Self.message(count: count)
+        setNeedsLayout()
+        hideTask?.cancel()
+        hideTask = Task { [weak self] in
+            try? await Task.sleep(for: FixedChoices.archiveNoticeDuration)
+            guard !Task.isCancelled else { return }
+            self?.hide(animated: true)
+        }
+        guard !isShowing else { return }
+        isShowing = true
+        isHidden = false
+        UIAccessibility.post(notification: .announcement, argument: label.text)
+        guard animated else {
+            alpha = 1
+            transform = .identity
+            return
+        }
+        if !Motion.prefersCrossfade { transform = CGAffineTransform(translationX: 0, y: 12) }
+        Motion.animate(Motion.reflow) {
+            self.alpha = 1
+            self.transform = .identity
+        }
+    }
+
+    func hide(animated: Bool) {
+        hideTask?.cancel()
+        hideTask = nil
+        let wasShowing = isShowing
+        isShowing = false
+        let finish = { [weak self] in
+            guard let self, !isShowing else { return }
+            isHidden = true
+        }
+        // Not animated: gone now, even mid-way through an animated hide (the switcher opening
+        // again must never find one half gone).
+        guard animated else {
+            layer.removeAllAnimations()
+            alpha = 0
+            finish()
+            return
+        }
+        guard wasShowing else { return }
+        Motion.animate(Motion.quick, changes: {
+            self.alpha = 0
+            if !Motion.prefersCrossfade { self.transform = CGAffineTransform(translationX: 0, y: 8) }
+        }, completion: finish)
+    }
+
+    @objc private func swipedDown() {
+        Signposts.signposter.emitEvent(Signposts.archiveNotice, "dismissed")
+        hide(animated: true)
     }
 }
 

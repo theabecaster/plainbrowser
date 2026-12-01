@@ -131,6 +131,8 @@ extension BrowserViewController: GalleryHost {
         view.insertSubview(gallery.view, aboveSubview: pageAreaTopView)
         gallery.pageTopInset = currentTab.map { session.pool.obscuredTop(for: $0) } ?? 0
         gallery.prepareToShow()
+        // Tabs an archive pass moved since the switcher last said so: once, with the bar.
+        gallery.showArchiveNotice(animated: false)
         gallery.view.isHidden = false
         tabsUI.gallery = gallery
         // The gallery has its own bar: the system's vertical bar (Duo) empties rather than hides,
@@ -306,6 +308,8 @@ extension BrowserViewController: GalleryHost {
             setChromeHiddenForGallery(true, animated: false)
             // Turned back to the gallery mid-way: the page's buttons leave again.
             applyToolbarItems()
+            // A pass that ended during the motion.
+            offerArchiveNotice()
         case .page:
             removeGallery()
         }
@@ -738,6 +742,8 @@ extension BrowserViewController: GalleryHost {
         scheduleStartLookRefresh()
         updatePageTabCount()
         tabsUI.gallery?.reloadTabs(animated: false)
+        // Another window's archive pass moved tabs of the list shown here.
+        offerArchiveNotice()
         duo.sidebar?.reloadTabs()
         duo.strip?.reloadTabs()
         // A tab closed or archived elsewhere may have left the other pane, or ended a split.

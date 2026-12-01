@@ -29,7 +29,9 @@ final class AppServices {
         }
     }()
     private(set) lazy var stores: AppStores = {
-        let stores = AppStores(database: { [database] in await database.value }, profileData: options.profileData)
+        let stores = AppStores(
+            database: { [database] in await database.value }, profileData: options.profileData, now: { [options] in options.now }
+        )
         // Windows whose scene is gone for good join a window that has one (`AppTabs`).
         stores.tabs.sessionWindowIDs = {
             Set(SceneState.valuesOfOpenSessions(forKey: Windows.windowIDKey).compactMap(UUID.init(uuidString:)))
@@ -361,6 +363,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = scene as? UIWindowScene else { return }
         takeCommandInbox(in: windowScene)
         launchSplash?.sceneDidBecomeActive()
+        browser?.sceneDidBecomeActive()
     }
 
     private func takeCommandInbox(in windowScene: UIWindowScene) {
@@ -548,8 +551,9 @@ nonisolated struct LaunchOptions: Sendable {
     /// tests start each launch from an empty session this way, on disk like the real store. The
     /// reset only ever touches that temporary folder.
     let resetStore: Bool
-    /// `-PlainAwayOffset <seconds>`: the clock the launch and return rules read runs this far
-    /// ahead, so UI tests reach "a long time away" without waiting. Debug builds only.
+    /// `-PlainAwayOffset <seconds>`: the clock the launch and return rules and the tabs read
+    /// (their last use, the archive's week) runs this far ahead, so UI tests reach "a long time
+    /// away" and an archive pass without waiting. Debug builds only.
     var awayOffset: TimeInterval = 0
 
     init(arguments: [String]) {

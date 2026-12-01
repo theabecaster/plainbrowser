@@ -74,6 +74,8 @@ public final class TabGalleryViewController: UIViewController {
     /// The grid's pages, as dots between the cards and the bar.
     private let pageDots = GalleryPageDots()
     private let toast = ReopenToast()
+    /// "3 tabs archived · Show", once after an archive pass (`showArchiveNotice()`).
+    private let archiveNotice = ArchiveNotice()
     private let emptyView = GalleryEmptyView()
     /// The profile switcher over the cards, with a second profile.
     private let profileButton = GalleryProfileButton()
@@ -164,6 +166,8 @@ public final class TabGalleryViewController: UIViewController {
 
         toast.button.addAction(UIAction { [weak self] _ in self?.reopenClosedTab(offered: true) }, for: .primaryActionTriggered)
         root.addSubview(toast)
+        archiveNotice.button.addAction(UIAction { [weak self] _ in self?.showArchiveFromNotice() }, for: .primaryActionTriggered)
+        root.addSubview(archiveNotice)
 
         profileButton.isHidden = true
         profileButton.button.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
@@ -195,6 +199,7 @@ public final class TabGalleryViewController: UIViewController {
         loadViewIfNeeded()
         if reorder != nil { cancelReorder() }
         toast.hide(animated: false)
+        archiveNotice.hide(animated: false)
         isLeavingEmpty = false
         motion.reset()
         view.alpha = 1
@@ -252,6 +257,10 @@ public final class TabGalleryViewController: UIViewController {
             x: (midX - toastSize.width / 2).rounded(), y: bottomBar.frame.minY - Spacing.m - toastSize.height,
             width: toastSize.width, height: toastSize.height
         )
+        // The notice takes the toast's place (they never show together).
+        let noticeSize = archiveNotice.sizeThatFits(CGSize(width: bounds.width - safe.left - safe.right - Spacing.l * 2, height: bounds.height))
+        archiveNotice.bounds.size = noticeSize
+        archiveNotice.center = CGPoint(x: midX.rounded(), y: (bottomBar.frame.minY - Spacing.m - noticeSize.height / 2).rounded())
         let profileSize = profileButton.sizeThatFits(CGSize(width: min(bounds.width - Spacing.xl * 2, 280), height: bounds.height))
         profileButton.frame = CGRect(
             x: (midX - profileSize.width / 2).rounded(), y: safe.top + Spacing.s,
@@ -468,7 +477,8 @@ public final class TabGalleryViewController: UIViewController {
             let id = order[index]
             guard let item = items[id] else { continue }
             pipeline.warm(thumbnailKey(for: item)) { [dataSource] in await dataSource.thumbnail(for: id) }
-            pipeline.warm(faviconKey(for: item)) { [dataSource] in await dataSource.favicon(for: id) }
+            let iconKey = faviconKey(for: item)
+            pipeline.warm(iconKey) { [dataSource] in await dataSource.favicon(for: id, pixelSize: iconKey.pixelWidth) }
         }
     }
 
@@ -662,7 +672,10 @@ public final class TabGalleryViewController: UIViewController {
         }
         if !isPrivate, emptyView.setText(dataSource.emptyListText) { view.setNeedsLayout() }
         if (dataSource.profileCount > 1 ? GalleryProfileButton.reserve : 0) != metrics.topChrome { view.setNeedsLayout() }
-        if isEmpty { toast.hide(animated: false) }
+        if isEmpty {
+            toast.hide(animated: false)
+            archiveNotice.hide(animated: false)
+        }
     }
 
     /// A finger is on the gallery: scrolling, lifting a card or dragging one to a new place.
@@ -718,7 +731,9 @@ public final class TabGalleryViewController: UIViewController {
                 card.setFavicon(nil)
                 Task { [weak self, weak card] in
                     guard let self else { return }
-                    let image = await pipeline.image(for: iconKey) { [dataSource] in await dataSource.favicon(for: id) }
+                    let image = await pipeline.image(for: iconKey) { [dataSource] in
+                        await dataSource.favicon(for: id, pixelSize: iconKey.pixelWidth)
+                    }
                     guard let card, card.faviconKey == iconKey else { return }
                     if image == nil { card.faviconKey = nil }
                     card.setFavicon(image)
@@ -743,7 +758,8 @@ public final class TabGalleryViewController: UIViewController {
         hasher.combine(item.host)
         hasher.combine(item.faviconRevision)
         return .init(
-            id: item.id, revision: hasher.finalize(), pixelWidth: Int(TabGalleryMetrics.faviconSize * scale),
+            // At the site card's icon size: the title row shows the same image smaller.
+            id: item.id, revision: hasher.finalize(), pixelWidth: Int(TabGalleryMetrics.siteIconSide * scale),
             maxAspectPermille: 0, kind: .favicon
         )
     }
@@ -752,6 +768,7 @@ public final class TabGalleryViewController: UIViewController {
 
     private func open(_ id: UUID) {
         toast.hide(animated: true)
+        archiveNotice.hide(animated: true)
         dataSource.selectTab(id)
         // Move the selection ring now; the shell has already hidden the card it zooms.
         reloadTabs(animated: false)
@@ -766,6 +783,7 @@ public final class TabGalleryViewController: UIViewController {
     private func newTab() {
         Signposts.signposter.emitEvent(Signposts.galleryNewTab)
         toast.hide(animated: false)
+        archiveNotice.hide(animated: false)
         dataSource.newTab()
     }
 
@@ -776,8 +794,11 @@ public final class TabGalleryViewController: UIViewController {
         Signposts.signposter.emitEvent(Signposts.privateMode, "\(isPrivate ? "on" : "off")")
         Haptic.selection.play()
         toast.hide(animated: true)
+        archiveNotice.hide(animated: true)
         dataSource.setShowingPrivateTabs(isPrivate)
         crossfadeToList()
+        // Back on the regular list: a pass that ran while the private one showed says so now.
+        showArchiveNotice(animated: true)
     }
 
     /// The shell changed which list the data source shows (another profile's, from the
@@ -786,7 +807,10 @@ public final class TabGalleryViewController: UIViewController {
     public func showList(tick: Bool = true) {
         if tick { Haptic.selection.play() }
         toast.hide(animated: true)
+        archiveNotice.hide(animated: true)
         crossfadeToList()
+        // Another profile's list: its own archive pass, if one is unsaid.
+        showArchiveNotice(animated: true)
     }
 
     private func crossfadeToList() {
@@ -826,12 +850,33 @@ public final class TabGalleryViewController: UIViewController {
         reloadTabs(animated: true) {
             Signposts.signposter.endInterval(Signposts.galleryCardClose, state)
         }
+        archiveNotice.hide(animated: !offersReopen)
         if offersReopen { toast.show(animated: true) } else { toast.hide(animated: true) }
+    }
+
+    /// Says "N tabs archived · Show" when archive passes moved tabs of the shown list since the
+    /// switcher last said so (`TabGalleryDataSource.takeArchiveNotice()`): once per pass. The
+    /// shell calls it as the switcher opens (after `prepareToShow()`, so the notice arrives with
+    /// the bar) and when a pass ends while the switcher is up (`animated`).
+    public func showArchiveNotice(animated: Bool) {
+        let count = dataSource.takeArchiveNotice()
+        guard count > 0 else { return }
+        Signposts.signposter.emitEvent(Signposts.archiveNotice, "\(count)")
+        toast.hide(animated: false)
+        archiveNotice.show(count: count, animated: animated)
+        view.setNeedsLayout()
+    }
+
+    /// Show on the notice: Archived Tabs, over the switcher (as from its More menu).
+    private func showArchiveFromNotice() {
+        archiveNotice.hide(animated: true)
+        dataSource.showArchive()
     }
 
     /// The shell switched lists after the last card of the other one closed: the Reopen offer
     /// moves with it.
     public func showReopenToast() {
+        archiveNotice.hide(animated: false)
         toast.show(animated: true)
     }
 
@@ -847,6 +892,7 @@ public final class TabGalleryViewController: UIViewController {
     private func reopenClosedTab(offered: Bool = false) {
         Signposts.signposter.emitEvent(Signposts.galleryReopen)
         toast.hide(animated: true)
+        archiveNotice.hide(animated: true)
         guard let id = offered ? dataSource.reopenOfferedTab() : dataSource.reopenClosedTab() else { return }
         reloadTabs(animated: true)
         // A light tap as the card comes back: it may land off to one side, and a toast button has
@@ -875,6 +921,7 @@ public final class TabGalleryViewController: UIViewController {
             if dataSource.tabs.isEmpty {
                 leaveEmpty()
             } else if offersReopen {
+                archiveNotice.hide(animated: false)
                 toast.show(animated: true)
             }
         })
@@ -895,6 +942,7 @@ public final class TabGalleryViewController: UIViewController {
         if rules.archivedTabs {
             let archive = UIAction(title: "Archived Tabs", image: UIImage(systemName: "archivebox")) { [weak self] _ in
                 self?.toast.hide(animated: false)
+                self?.archiveNotice.hide(animated: false)
                 self?.dataSource.showArchive()
             }
             archive.accessibilityIdentifier = "gallery.archive"
@@ -904,6 +952,7 @@ public final class TabGalleryViewController: UIViewController {
             let profile = UIAction(title: String(localized: "New Profile…"), image: UIImage(systemName: "person.crop.circle.badge.plus")) {
                 [weak self] _ in
                 self?.toast.hide(animated: false)
+                self?.archiveNotice.hide(animated: false)
                 self?.dataSource.newProfile()
             }
             profile.accessibilityIdentifier = "gallery.newProfile"
@@ -990,7 +1039,7 @@ public final class TabGalleryViewController: UIViewController {
     }
 
     /// The views a transition zooms and fades: the cards, then the floating controls.
-    var transitionContent: [UIView] { [scrollView, bottomBar, toast, profileButton, pageDots] }
+    var transitionContent: [UIView] { [scrollView, bottomBar, toast, archiveNotice, profileButton, pageDots] }
 
     /// The cards' scroll view: the stack a transition zooms.
     var transitionHost: UIView { scrollView }
@@ -1108,6 +1157,7 @@ public final class TabGalleryViewController: UIViewController {
 
     func dismissToastForReorder() {
         toast.hide(animated: true)
+        archiveNotice.hide(animated: true)
     }
 
     // MARK: VoiceOver
@@ -1242,6 +1292,7 @@ extension TabGalleryViewController: UIContextMenuInteractionDelegate {
     ) -> UIContextMenuConfiguration? {
         guard let (id, _) = card(for: interaction), let item = items[id] else { return nil }
         Signposts.signposter.emitEvent(Signposts.galleryMenu)
+        archiveNotice.hide(animated: true)
         revealForMenu(id)
         return UIContextMenuConfiguration(identifier: id as NSUUID, previewProvider: nil) { [weak self] _ in
             self?.cardMenu(for: item)

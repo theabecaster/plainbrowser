@@ -28,6 +28,11 @@ public final class TabStore {
     /// fullscreen, capturing camera or microphone, or downloading. Such tabs are never archived.
     @ObservationIgnored public var isTabInUse: ((TabID) -> Bool)?
 
+    /// Tabs the archive passes moved since the switcher last said so, by profile (D5 of
+    /// docs/research/tab-model-2026-11-30.md): the switcher says "3 tabs archived" once, then the
+    /// count clears (`takeArchiveNotice(for:)`). In memory only: a relaunch never repeats it.
+    @ObservationIgnored public private(set) var unannouncedArchived: [ProfileID: Int] = [:]
+
     @ObservationIgnored private let persistence: (any TabPersistence)?
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private var windowOfTab: [TabID: WindowID] = [:]
@@ -773,10 +778,17 @@ public final class TabStore {
             archived.append(entry)
         }
         guard !archived.isEmpty else { return [] }
+        for entry in archived { unannouncedArchived[entry.profileID, default: 0] += 1 }
         clearOpeners(of: Set(archived.map(\.id)))
         persistence?.enqueue(.archive(archived, at: date))
         saveSession()
         return archived.map(\.id)
+    }
+
+    /// How many of `profile`'s tabs the archive passes moved since the switcher last said so, and
+    /// clears it: the switcher's notice shows once per pass, however often it opens after.
+    public func takeArchiveNotice(for profile: ProfileID) -> Int {
+        unannouncedArchived.removeValue(forKey: profile) ?? 0
     }
 
     /// Brings an archived tab (from `AppDatabase.archivedTabs` or its search) back as an open tab

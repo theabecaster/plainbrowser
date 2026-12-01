@@ -30,7 +30,13 @@ final class TabCardView: UIView {
     private let headerMask = CALayer()
     private let shadowView = UIView()
     private let imageView = UIImageView()
-    private let placeholderIcon = UIImageView()
+    /// A tab with a page but no picture yet (never shown since launch): its site drawn on the
+    /// mode's paper, the icon over the title and the host (`siteCard`).
+    private let siteCard = UIView()
+    private let siteIcon = UIImageView()
+    private let siteLetter = UILabel()
+    private let siteTitle = UILabel()
+    private let siteHost = UILabel()
     private let faviconView = UIImageView()
     private let privateIcon = UIImageView(image: UIImage(systemName: "hand.raised.fill"))
     private let titleLabel = UILabel()
@@ -89,9 +95,29 @@ final class TabCardView: UIView {
         imageView.contentMode = .scaleToFill
         thumbnailContainer.addSubview(imageView)
 
-        placeholderIcon.contentMode = .scaleAspectFit
-        placeholderIcon.tintColor = Palette.textSecondary
-        thumbnailContainer.addSubview(placeholderIcon)
+        siteCard.isHidden = true
+        siteCard.isUserInteractionEnabled = false
+        thumbnailContainer.addSubview(siteCard)
+        siteIcon.contentMode = .scaleAspectFill
+        siteIcon.layer.cornerRadius = Radius.medium
+        siteIcon.layer.cornerCurve = .continuous
+        siteIcon.layer.borderWidth = 1 / max(1, traitCollection.displayScale)
+        siteIcon.clipsToBounds = true
+        siteCard.addSubview(siteIcon)
+        siteLetter.textAlignment = .center
+        siteLetter.textColor = Palette.inkSecondary
+        siteIcon.addSubview(siteLetter)
+        // The letter's tile edge is resolved in the paper's appearance, which the card changes.
+        siteIcon.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { [weak self] (_: UIImageView, _) in
+            self?.applySiteTile()
+        }
+        siteTitle.textColor = Palette.ink
+        siteTitle.numberOfLines = TabGalleryMetrics.siteTitleLines
+        siteTitle.lineBreakMode = .byTruncatingTail
+        siteCard.addSubview(siteTitle)
+        siteHost.textColor = Palette.inkSecondary
+        siteHost.lineBreakMode = .byTruncatingMiddle
+        siteCard.addSubview(siteHost)
         blankMark.isHidden = true
         thumbnailContainer.addSubview(blankMark)
 
@@ -166,6 +192,7 @@ final class TabCardView: UIView {
         isSelectedTab = isSelected
         isBlankTab = item.url == nil
         titleLabel.text = item.displayTitle
+        setSite(of: item)
         let font = Self.titleFont(for: traitCollection)
         let fontChanged = titleLabel.font != font
         if fontChanged { titleLabel.font = font }
@@ -202,7 +229,35 @@ final class TabCardView: UIView {
     func setFavicon(_ image: UIImage?) {
         // A New Tab has no site: the magnifier, as its row in the strip and the sidebar.
         faviconView.image = image ?? UIImage(systemName: isBlankTab ? "magnifyingglass" : "globe")
+        // The site card's icon is the same image, larger; with none, the site's letter on a tile.
+        siteIcon.image = image
+        siteLetter.isHidden = image != nil
+        applySiteTile()
         updatePlaceholder()
+    }
+
+    /// The site card's words: the page's title over its host (the host alone when the page has no
+    /// title yet), and the letter its tile shows until the icon arrives.
+    private func setSite(of item: TabGalleryItem) {
+        let title = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let host = item.host ?? item.url?.absoluteString ?? ""
+        let shownTitle = title.isEmpty ? host : title
+        let shownHost = title.isEmpty ? "" : host
+        let letter = (TabGalleryItem.siteName(of: item.host)?.first ?? item.host?.first).map { String($0).uppercased() } ?? ""
+        guard siteTitle.text != shownTitle || siteHost.text != shownHost || siteLetter.text != letter else { return }
+        siteTitle.text = shownTitle
+        siteHost.text = shownHost
+        siteHost.isHidden = shownHost.isEmpty
+        siteLetter.text = letter
+        layoutSiteCard()
+    }
+
+    /// The letter's tile: the quiet lifted square of the strip and the sidebar (`SiteIconView`);
+    /// an icon brings its own ground (it is plated).
+    private func applySiteTile() {
+        siteIcon.backgroundColor = siteIcon.image == nil ? (isPrivateTab ? Palette.privateBackground : Palette.surface) : .clear
+        siteIcon.layer.borderColor = siteIcon.image == nil
+            ? Palette.iconTileEdge.resolvedColor(with: siteIcon.traitCollection).cgColor : UIColor.clear.cgColor
     }
 
     /// Hides the preview while the open/close transition stands in for it.
@@ -283,19 +338,23 @@ final class TabCardView: UIView {
         // A new tab has no page: its card is its start screen, the resting picture of its look the
         // shell draws (`startPicture(for:)`), else the mark on paper (before the start screen was
         // ever laid out), never a blank white card.
-        let drawsStart = isBlankTab && imageView.image == nil
+        let drawsPaper = imageView.image == nil
+        let drawsStart = isBlankTab && drawsPaper
         blankMark.isHidden = !drawsStart
-        imageView.isHidden = drawsStart
+        siteCard.isHidden = isBlankTab || !drawsPaper
+        imageView.isHidden = drawsPaper
         // A new tab's card shows its start screen as the tab shows it: in the window's own
         // appearance (the Appearance setting's override, else the system's), not the gallery's
         // always-dark one; a private one on Night, drawn dark, as the private start screen.
         let windowStyle = window?.overrideUserInterfaceStyle ?? .unspecified
         let pageStyle = windowStyle != .unspecified
             ? windowStyle : (window?.windowScene?.traitCollection ?? traitCollection).userInterfaceStyle
-        if drawsStart, isPrivateTab {
+        // A tab with a page and no picture yet draws its site on the same paper (F10 of
+        // docs/research/tab-model-2026-11-30.md): the mode's look, never a dark slab.
+        if drawsPaper, isPrivateTab {
             thumbnailContainer.overrideUserInterfaceStyle = .dark
             thumbnailContainer.backgroundColor = Palette.privateBackground
-        } else if drawsStart {
+        } else if drawsPaper {
             // Paper follows the page's appearance through the override, and stays current
             // (the tile arriving, Increase Contrast) like every other Paper surface.
             thumbnailContainer.overrideUserInterfaceStyle = pageStyle
@@ -304,10 +363,7 @@ final class TabCardView: UIView {
             thumbnailContainer.overrideUserInterfaceStyle = .unspecified
             thumbnailContainer.backgroundColor = Palette.surface
         }
-        placeholderIcon.isHidden = isBlankTab || imageView.image != nil
-        if imageView.image == nil {
-            placeholderIcon.image = faviconView.image ?? UIImage(systemName: "globe")
-        }
+        if drawsPaper, !isBlankTab { applySiteTile() }
     }
 
     private func applyColors() {
@@ -352,14 +408,47 @@ final class TabCardView: UIView {
         shadowView.frame = thumbFrame
         shadowView.layer.shadowPath = UIBezierPath(roundedRect: CGRect(origin: .zero, size: thumbFrame.size), cornerRadius: Radius.large).cgPath
         layoutImage()
-        let iconSide = min(48, thumbHeight * 0.3)
-        placeholderIcon.frame = CGRect(x: (size.width - iconSide) / 2, y: (thumbHeight - iconSide) / 2, width: iconSide, height: iconSide)
+        layoutSiteCard()
         // A new tab's card shows the start screen in small: the mark a little above the middle.
         let markSide = (size.width * 0.42).rounded()
         blankMark.frame = CGRect(x: ((size.width - markSide) / 2).rounded(), y: (thumbHeight * 0.4 - markSide / 2).rounded(), width: markSide, height: markSide)
         layoutHeader()
         visibleWidth = -1
         setHeader(titleAlpha: titleAlpha, visibleWidth: size.width)
+    }
+
+    /// The site card: the icon, then the title and the host under it, from the top leading
+    /// corner with a margin that grows with the card, as a page's top in miniature. Text sizes
+    /// follow the card's width, not Dynamic Type: the card is a picture of a page (the title row
+    /// above it carries the title at the reader's size).
+    private func layoutSiteCard() {
+        let width = size.width
+        let height = size.height - headerHeight
+        guard width > 0, height > 0 else { return }
+        siteCard.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        let titleSize = (width * TabGalleryMetrics.siteTitleWidthShare).rounded().clamped(to: TabGalleryMetrics.siteTitleSize)
+        let serif = UIFont.systemFont(ofSize: titleSize, weight: .semibold)
+        let titleFont = serif.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: titleSize) } ?? serif
+        if siteTitle.font != titleFont { siteTitle.font = titleFont }
+        let hostFont = UIFont.systemFont(ofSize: (titleSize * TabGalleryMetrics.siteHostScale).rounded(), weight: .regular)
+        if siteHost.font != hostFont { siteHost.font = hostFont }
+        let side = TabGalleryMetrics.siteIconSide
+        let letterSize = (side * TabGalleryMetrics.siteLetterScale).rounded()
+        let letterBase = UIFont.systemFont(ofSize: letterSize, weight: .semibold)
+        siteLetter.font = letterBase.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: letterSize) } ?? letterBase
+        let inset = (width * TabGalleryMetrics.siteInsetWidthShare).rounded().clamped(to: TabGalleryMetrics.siteInset)
+        let top = (height * TabGalleryMetrics.siteTopHeightShare).rounded().clamped(to: inset...(inset * 2))
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let iconX = rtl ? width - inset - side : inset
+        siteIcon.frame = CGRect(x: iconX, y: top, width: side, height: side)
+        siteLetter.frame = siteIcon.bounds
+        let textWidth = max(0, width - inset * 2)
+        let titleHeight = ceil(siteTitle.sizeThatFits(CGSize(width: textWidth, height: .greatestFiniteMagnitude)).height)
+        siteTitle.textAlignment = rtl ? .right : .left
+        siteHost.textAlignment = rtl ? .right : .left
+        siteTitle.frame = CGRect(x: inset, y: top + side + Spacing.m, width: textWidth, height: min(titleHeight, height))
+        let hostHeight = ceil(hostFont.lineHeight)
+        siteHost.frame = CGRect(x: inset, y: siteTitle.frame.maxY + Spacing.xs, width: textWidth, height: hostHeight)
     }
 
     private func layoutHeader() {
@@ -422,11 +511,11 @@ final class TabCardView: UIView {
         if let window, windowStyleWatch == nil {
             watchedWindow = window
             windowStyleWatch = window.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { [weak self] (_: UIWindow, _) in
-                guard let self, isBlankTab else { return }
+                guard let self, imageView.image == nil else { return }
                 updatePlaceholder()
             }
         }
-        if window != nil, isBlankTab { updatePlaceholder() }
+        if window != nil, imageView.image == nil { updatePlaceholder() }
     }
 
     /// Ready for another tab: no motion, no handlers.

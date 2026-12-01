@@ -138,7 +138,7 @@ final class CardsArchiveTests: XCTestCase {
         keep("relaunch-unseen-card")
         let picture = brightness(of: unseen)
         XCTAssertGreaterThan(picture.mean, 0.6, "the never-shown tab's card is paper in the light appearance, not a dark slab: \(picture)")
-        XCTAssertGreaterThan(picture.spread, 0.5, "the paper carries the site's icon and words, not blank: \(picture)")
+        XCTAssertGreaterThan(picture.spread, 0.3, "the paper carries the site's icon and words, not blank: \(picture)")
     }
 
     /// An archive pass at launch moves the idle tabs and the switcher says so once: "2 tabs

@@ -60,6 +60,12 @@ extension BrowserViewController {
         // What the tabs menu's Close All Tabs would close (TabStore.closeAllTabs).
         state.closableInList = tab.isPrivate
             ? list.count : list.count { !(FixedChoices.closeAllKeepsPinnedTabs && $0.isPinned) }
+        // What Close Other Tabs would close (`TabStore.otherTabs(closedByCloseOthersOn:)`): the
+        // rest of this list, besides the tabs it keeps and pinned tabs. A count over `list`.
+        let kept = tabs.store.tabsKept(byCloseOthersOn: tab.id)
+        state.closableOthers = list.count {
+            !kept.contains($0.id) && !(FixedChoices.closeAllKeepsPinnedTabs && $0.isPinned)
+        }
         let neighbours = tabs.neighbours(of: tab.id)
         state.hasPrevious = neighbours.previous != nil
         state.hasNext = neighbours.next != nil

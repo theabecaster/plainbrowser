@@ -338,6 +338,8 @@ public enum Signposts {
     public static let tabReopen: StaticString = "tab.reopen"
     /// Event: Close All Tabs.
     public static let tabCloseAll: StaticString = "tab.closeAll"
+    /// Event: Close Other Tabs (the surface it came from).
+    public static let tabCloseOthers: StaticString = "tab.closeOthers"
     /// Interval: the tab session read at launch, off the main thread (Storage emits it).
     public static let tabSessionLoad: StaticString = "tab.sessionLoad"
     /// Interval: one batched tab write, off the main thread (Storage emits it).

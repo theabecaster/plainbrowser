@@ -1374,7 +1374,33 @@ extension TabGalleryViewController: UIContextMenuInteractionDelegate {
         ) { [weak self] _ in
             self?.closeTab(id)
         }
-        return UIMenu(children: top + [UIMenu(options: .displayInline, children: [close])])
+        let targets = dataSource.closeOthersTargets(keeping: id)
+        let count = targets.count
+        let others = CloseOthersPrompt.action(count: count, isPrivate: dataSource.isShowingPrivateTabs) { [weak self] in
+            guard let self else { return }
+            CloseOthersPrompt.confirm(count: count, isPrivate: dataSource.isShowingPrivateTabs, from: self, source: cards[id]) {
+                [weak self] in self?.closeOtherTabs(keeping: id, targets: targets)
+            }
+        }
+        return UIMenu(children: top + [UIMenu(options: .displayInline, children: [close] + [others].compactMap { $0 })])
+    }
+
+    /// Close Other Tabs from a card's menu: every other card of the list (a split partner's and a
+    /// pinned tab's stay) rises away at once, the cards left slide together, and one Reopen offer
+    /// names the count ("Reopen 7 Tabs"). Private: no offer, nothing comes back.
+    private func closeOtherTabs(keeping id: UUID, targets: [UUID]) {
+        let before = Set(items.keys)
+        let reopens = dataSource.closeOtherTabs(keeping: id, targets: targets)
+        let gone = before.subtracting(dataSource.tabs.map(\.id))
+        for closed in gone {
+            guard let card = cards[closed] else { continue }
+            cards[closed] = nil
+            motion.forget(closed)
+            depart(card, animated: true)
+        }
+        reloadTabs(animated: true)
+        archiveNotice.hide(animated: reopens == 0)
+        if reopens > 0 { toast.show(animated: true, count: reopens) } else { toast.hide(animated: true) }
     }
 }
 

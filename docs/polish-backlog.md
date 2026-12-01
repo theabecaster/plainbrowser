@@ -89,6 +89,14 @@ and the pill's halo over dark pages are under "Device pass").
 - **The edge swipe and the drawer's footer actions have no RTL or portrait UI test**, and the
   `testSidebarPerf` hitch metric reports nothing on the simulator (clock and signposts only).
 
+### Tab menus (2026-12-01, tab-menus lane design review)
+
+- The close question's button (the system action sheet; Close All's too) reads pale on the
+  private dark ground in the capture. Check on the device; restyle only if it is.
+- The phone's tabs menu is tall: the three gesture hints wrap to two lines each. Shorter hints?
+- The Page Appearance offer stayed up behind a sidebar row's menu (iPad, dark): defer it while a
+  menu is open.
+
 ### Strip collapse (2026-11-28)
 
 - **Pointer and drag reveals have no UI test.** XCUITest has no iPad hover, and a drag held over
@@ -143,6 +151,10 @@ and the pill's halo over dark pages are under "Device pass").
   the strip under it everywhere else.
 
 ## Device pass (owner)
+
+- **⌥⌘W on an iPhone (2026-12-01, tab-menus lane):** with a hardware keyboard on the Duo, three
+  tabs open, ⌥⌘W asks "Close 2 Other Tabs". The iPad simulator passes; XCUITest's typed ⌥⌘W
+  reached no key command on the iPhone simulator.
 
 - **Downloads (2026-12-01):** on the Duo, download a large file (a few hundred MB) and leave Plain
   for a minute: it finishes, its toast shows on return, and Files shows no partial file meanwhile.

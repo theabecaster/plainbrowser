@@ -107,6 +107,8 @@ extension BrowserViewController {
             close.accessibilityIdentifier = "menu.closeTab"
             closes.append(close)
         }
+        // Close Other Tabs between them, as in Safari's tab menus: the rest of this list.
+        if rules.menuCloseOtherTabs, let others = closeOtherTabsAction(rules) { closes.append(others) }
         // Safari's tabs button holds Close All too, under Close Tab, in both modes (`+Gestures`).
         if let closeAll = closeAllTabsAction(rules) { closes.append(closeAll) }
         if !closes.isEmpty { sections.append(UIMenu(options: .displayInline, children: closes)) }
@@ -418,10 +420,10 @@ extension BrowserViewController {
     /// Offers Reopen after a close outside the gallery, or one that left it (the gallery has its
     /// own toast). Reopen brings back exactly `batch`, the close it was made for, and follows the
     /// user: it shows over the page or the search field.
-    func offerReopen(_ batch: UUID, message: String = String(localized: "Tab closed")) {
+    func offerReopen(_ batch: UUID, message: String = String(localized: "Tab closed"), button: String = String(localized: "Reopen")) {
         // Shake, the three-finger swipe and ⌘Z undo the same close (`+KeyCommands`).
         registerUndoClose(batch)
-        tabsUI.toast.show(message, button: "Reopen") { [weak self] in
+        tabsUI.toast.show(message, button: button) { [weak self] in
             guard let self else { return }
             Signposts.signposter.emitEvent(Signposts.tabReopen, "toast")
             // Tab undo is off in private (`ControlRules.offersTabUndo`): the window went private

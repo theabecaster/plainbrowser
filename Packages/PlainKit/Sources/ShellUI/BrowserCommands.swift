@@ -31,7 +31,7 @@ public enum BrowserCommands {
             command(.openLocation),
         ]), atStartOfMenu: .file)
         // Close Tab takes ⌘W, as in Safari. The system's Close Window had it: it moves to ⇧⌘W.
-        let tabCommands: [UIMenuElement] = [command(.closeTab), command(.reopenClosedTab)]
+        let tabCommands: [UIMenuElement] = [command(.closeTab), command(.closeOtherTabs), command(.reopenClosedTab)]
         var placed = false
         builder.replaceChildren(ofMenu: .close) { children in
             placed = true

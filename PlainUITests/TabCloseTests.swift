@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// docs/state-rules.md, "Closing a tab": one close for every surface (×, swipe, ⌘W, menus, Back on
@@ -453,5 +454,223 @@ final class TabCloseTests: XCTestCase {
         app.buttons["more"].tap()
         XCTAssertTrue(app.buttons["more.newPrivateTab"].waitForExistence(timeout: 3) || app.buttons["more.leavePrivate"].exists)
         XCTAssertFalse(app.buttons["more.reopenClosedTab"].exists, "More has no Reopen Closed Tab in private")
+    }
+
+    // MARK: Lane 10: Close Other Tabs
+
+    /// Launches with `pages` open (the last on screen), then `privatePages`, in Tab Layout `layout`
+    /// when given; `split` puts the last two side by side (wide windows, landscape on an iPad).
+    private func launchOpen(
+        _ pages: [String], privatePages: [String] = [], layout: String? = nil, split: Bool = false
+    ) throws -> XCUIApplication {
+        continueAfterFailure = false
+        server = try TestServer()
+        try server.start()
+        addTeardownBlock { [server] in server?.stop() }
+        if split, UIDevice.current.userInterfaceIdiom == .pad {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        }
+        let app = XCUIApplication.isolated()
+        // A list's menu opens without the drag lift under it (`TestIsolation.disablesMenuDrag`).
+        var arguments = ["-PlainInMemoryStore", "-PlainUITestNoMenuDrag"]
+        if let layout { arguments += ["-PlainTabLayout", layout] }
+        let url = { (path: String) in "http://" + self.server.address(path) }
+        if !pages.isEmpty { arguments += ["-PlainOpen", pages.map(url).joined(separator: ",")] }
+        if !privatePages.isEmpty { arguments += ["-PlainOpenPrivate", privatePages.map(url).joined(separator: ",")] }
+        if split { arguments.append("-PlainSplit") }
+        app.launchArguments += arguments
+        app.launch()
+        XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 8))
+        return app
+    }
+
+    private func waitUntil(
+        _ what: String, timeout: TimeInterval = 6, file: StaticString = #filePath, line: UInt = #line, _ condition: @escaping () -> Bool
+    ) {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
+        if XCTWaiter().wait(for: [expectation], timeout: timeout) != .completed {
+            shot("failed-\(line)")
+            XCTFail(what, file: file, line: line)
+        }
+    }
+
+    /// Picks Close Other Tabs in the menu open now and answers its question (`count` > 1).
+    private func closeOthers(_ app: XCUIApplication, count: Int, private isPrivate: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
+        let item = app.buttons["menu.closeOtherTabs"]
+        XCTAssertTrue(item.waitForExistence(timeout: 3), "Close Other Tabs is not in the menu", file: file, line: line)
+        let words = count == 1 ? "Close 1 Other \(isPrivate ? "Private Tab" : "Tab")" : "Close \(count) Other \(isPrivate ? "Private Tabs" : "Tabs")"
+        XCTAssertEqual(item.label, words, file: file, line: line)
+        item.tap()
+        let confirm = app.buttons["confirm.closeOtherTabs"].firstMatch
+        if count > 1 {
+            XCTAssertTrue(confirm.waitForExistence(timeout: 3), "more than one: it asks", file: file, line: line)
+            XCTAssertEqual(confirm.label, words, file: file, line: line)
+            Thread.sleep(forTimeInterval: 0.6)
+            shot("closeothers-question")
+            confirm.tap()
+        } else {
+            // One goes at once: callers look for its result first (the toast lives 4 s), then check
+            // that no question came (`noQuestion`).
+        }
+    }
+
+    private func noQuestion(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertFalse(app.buttons["confirm.closeOtherTabs"].exists, "one: it never asks", file: file, line: line)
+    }
+
+    /// The tabs menu: Close Other Tabs between Close Tab and Close All, asks with the count, and
+    /// the batch is one Reopen ("Reopen 2 Tabs") that brings all of it back.
+    func testCloseOtherTabsFromTheTabsMenuAsksAndIsOneUndo() throws {
+        let app = try launchOpen(["/a", "/b", "/c"])
+        waitForPage(app, "Page C")
+        app.buttons["tabs"].press(forDuration: 1.0)
+        let item = app.buttons["menu.closeOtherTabs"]
+        XCTAssertTrue(item.waitForExistence(timeout: 3))
+        let close = app.buttons["menu.closeTab"], closeAll = app.buttons["menu.closeAllTabs"]
+        XCTAssertTrue(close.exists && closeAll.exists)
+        // One order wherever the menu opens: Close Tab, Close Other Tabs, Close All, top to bottom
+        // or bottom to top as UIKit puts it next to the finger.
+        let ys = [close, item, closeAll].map(\.frame.midY)
+        XCTAssertTrue(ys == ys.sorted() || ys == ys.sorted().reversed(), "Close Other Tabs sits between Close Tab and Close All: \(ys)")
+        Thread.sleep(forTimeInterval: 0.6)
+        shot("closeothers-tabs-menu")
+        closeOthers(app, count: 2)
+        let reopen = app.buttons["toastButton"]
+        XCTAssertTrue(reopen.waitForExistence(timeout: 3), "one Reopen for the batch")
+        XCTAssertEqual(reopen.label, "Reopen 2 Tabs")
+        shot("closeothers-toast")
+        waitForPage(app, "Page C")
+        reopen.tap()
+        expectTabCount(app, 3)
+    }
+
+    /// With one other tab it closes at once, offering that one back; with none it is not offered.
+    func testCloseOtherTabsWithOneOtherDoesNotAsk() throws {
+        let app = try launchOpen(["/a", "/b"])
+        waitForPage(app, "Page B")
+        app.buttons["tabs"].press(forDuration: 1.0)
+        closeOthers(app, count: 1)
+        let reopen = app.buttons["toastButton"]
+        waitUntil("the Reopen toast", timeout: 3) { reopen.exists }
+        XCTAssertEqual(reopen.label, "Reopen Tab")
+        noQuestion(app)
+        waitForPage(app, "Page B")
+        XCTAssertFalse(tabsMenuHas(app, "menu.closeOtherTabs"), "nothing else to close: no item")
+    }
+
+    /// A card's menu in the switcher: the card kept takes the screen when the tab on screen
+    /// closed, and the switcher's own Reopen names the count.
+    func testCloseOtherTabsFromASwitcherCard() throws {
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        tabsMenu(app, pick: "New Tab")
+        go(app, to: "/b")
+        waitForPage(app, "Page B")
+        tabsMenu(app, pick: "New Tab")
+        go(app, to: "/c")
+        waitForPage(app, "Page C")
+        tabsMenu(app, pick: "Previous Tab")
+        waitForPage(app, "Page B")
+        tabsMenu(app, pick: "Previous Tab")
+        waitForPage(app, "Page A")
+        let gallery = openSwitcher(app)
+        XCTAssertTrue(waitForTabCount(gallery, 3))
+        // Page B's card: beside Page A's (on screen) and in front of it in the cascade, which
+        // opens on Page A's card (Page C's may be past the edge).
+        let cardB = gallery.descendants(matching: .any).matching(identifier: "tabCard")
+            .matching(NSPredicate(format: "label CONTAINS 'Plain Test B'")).firstMatch
+        XCTAssertTrue(cardB.waitForExistence(timeout: 3), "Page B's card")
+        Thread.sleep(forTimeInterval: 0.8)
+        cardB.press(forDuration: 1.0)
+        XCTAssertTrue(app.buttons["menu.closeOtherTabs"].waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 0.6)
+        shot("closeothers-card-menu")
+        closeOthers(app, count: 2)
+        XCTAssertTrue(waitForTabCount(gallery, 1))
+        let reopen = app.buttons["reopenTab"]
+        XCTAssertTrue(reopen.waitForExistence(timeout: 3), "the switcher offers its Reopen")
+        XCTAssertEqual(reopen.label, "Reopen 2 Tabs")
+        app.buttons["galleryDone"].tap()
+        XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
+        // Page A, on screen, closed: the card kept takes the screen.
+        waitForPage(app, "Page B")
+    }
+
+    /// Private: only the private list, it asks the same way, and nothing comes back (tab undo is
+    /// off in private). The regular tab is untouched and the window stays private.
+    func testCloseOtherPrivateTabsKeepsTheRegularOnesAndOffersNoUndo() throws {
+        let app = try launchOpen(["/a"], privatePages: ["/b", "/c", "/opener"])
+        waitForPage(app, "Opener Page")
+        XCTAssertEqual(app.buttons["addressPill"].label, "Private Address")
+        app.buttons["tabs"].press(forDuration: 1.0)
+        closeOthers(app, count: 2, private: true)
+        waitForPage(app, "Opener Page")
+        XCTAssertFalse(app.buttons["toastButton"].waitForExistence(timeout: 1.5), "no Reopen in private")
+        XCTAssertEqual(app.buttons["addressPill"].label, "Private Address", "still private")
+        let gallery = openSwitcher(app)
+        XCTAssertTrue(waitForTabCount(gallery, 1), "one private tab left")
+        XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "1 tab", "the regular tab is untouched")
+        app.buttons["galleryDone"].tap()
+        XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
+    }
+
+    private func stripTabs(_ app: XCUIApplication) -> XCUIElementQuery {
+        app.otherElements["tabStrip"].descendants(matching: .any).matching(identifier: "stripTab")
+    }
+
+    /// A strip tab's menu (Tab Layout Above, wide screens): the tab kept off screen takes the window.
+    func testCloseOtherTabsFromAStripTab() throws {
+        let app = try launchOpen(["/a", "/b", "/c"], layout: "above")
+        waitForPage(app, "Page C")
+        try XCTSkipUnless(app.otherElements["tabStrip"].waitForExistence(timeout: 3), "no strip on this screen")
+        let tabs = stripTabs(app)
+        waitUntil("three tabs in the strip") { tabs.count == 3 }
+        tabs.element(boundBy: 0).press(forDuration: 1.0)
+        XCTAssertTrue(app.buttons["menu.closeOtherTabs"].waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 0.6)
+        shot("closeothers-strip-menu")
+        closeOthers(app, count: 2)
+        waitUntil("one tab left in the strip") { tabs.count == 1 }
+        waitForPage(app, "Page A")
+        XCTAssertEqual(app.buttons["toastButton"].label, "Reopen 2 Tabs")
+    }
+
+    /// A sidebar row's menu (Tab Layout Left).
+    func testCloseOtherTabsFromASidebarRow() throws {
+        let app = try launchOpen(["/a", "/b", "/c"], layout: "left")
+        waitForPage(app, "Page C")
+        let sidebar = app.otherElements["sideTabs"]
+        try XCTSkipUnless(sidebar.waitForExistence(timeout: 3), "no sidebar on this screen")
+        let rows = sidebar.descendants(matching: .any).matching(identifier: "sideTab")
+        waitUntil("three rows") { rows.count == 3 }
+        rows.element(boundBy: 1).press(forDuration: 1.0)
+        XCTAssertTrue(app.buttons["menu.closeOtherTabs"].waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 0.6)
+        shot("closeothers-sidebar-menu")
+        closeOthers(app, count: 2)
+        waitUntil("one row left") { rows.count == 1 }
+        waitForPage(app, "Page B")
+    }
+
+    /// A split keeps its partner: Close Other Tabs on the split's entry closes only the tab
+    /// outside it, at once (one to close), and both pages stay side by side.
+    func testCloseOtherTabsKeepsTheSplitPartner() throws {
+        let app = try launchOpen(["/a", "/b", "/c"], layout: "above", split: true)
+        let width = app.windows.firstMatch.frame.width
+        try XCTSkipUnless(width >= 900, "needs a window a split fits in (window is \(Int(width)) pt wide)")
+        let strip = app.otherElements["tabStrip"]
+        let splits = strip.descendants(matching: .any).matching(identifier: "stripSplit")
+        waitUntil("the split's entry beside one tab", timeout: 20) { splits.count == 1 && self.stripTabs(app).count == 1 }
+        splits.firstMatch.press(forDuration: 1.0)
+        XCTAssertTrue(app.buttons["menu.closeOtherTabs"].waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 0.6)
+        shot("closeothers-split-menu")
+        closeOthers(app, count: 1)
+        waitUntil("only the split is left") { splits.count == 1 && self.stripTabs(app).count == 0 }
+        noQuestion(app)
+        let b = app.webViews.staticTexts["Page B"], c = app.webViews.staticTexts["Page C"]
+        waitUntil("both halves still on screen") { b.exists && c.exists }
     }
 }

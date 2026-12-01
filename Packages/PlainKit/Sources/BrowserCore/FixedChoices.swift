@@ -684,6 +684,12 @@ public enum FixedChoices {
     public static let newTabsOpenAtEnd = true
     /// Pinned means kept: Close All Tabs leaves pinned tabs open.
     public static let closeAllKeepsPinnedTabs = true
+    /// Close Other Tabs on a split's half keeps the other half: the split is one thing to the
+    /// user (tab model principle 6), and its partner is a pane the user did not pick out.
+    public static let closeOthersKeepsSplitPartner = true
+    /// Close Other Tabs asks first from this many tabs, in Close All's style: a single close never
+    /// asks (docs/ui-reference.md, "Confirmations"), and two or more is a lot to lose to a mis-tap.
+    public static let closeOthersAsksFrom = 2
     /// A closed private tab leaves no trace, not even in Reopen Closed Tab.
     public static let privateTabsSkipRecentlyClosed = true
     /// Tab changes are written this long after the last one, so a drag or a page's title changes

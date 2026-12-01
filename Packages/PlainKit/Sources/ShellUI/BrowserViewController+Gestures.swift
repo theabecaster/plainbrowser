@@ -2,6 +2,7 @@
 import BrowserCore
 import DesignSystem
 import PerfSignposts
+import TabGalleryUI
 import UIKit
 import WebEngine
 
@@ -92,6 +93,29 @@ extension BrowserViewController {
         }
         action.accessibilityIdentifier = isPrivate ? "menu.closeAllPrivateTabs" : "menu.closeAllTabs"
         return action
+    }
+
+    /// The tabs menu's Close Other Tabs on the tab on screen ("Close 4 Other Tabs"); it asks
+    /// first when it closes more than one (`CloseOthersPrompt`, the same question as a card's).
+    func closeOtherTabsAction(_ rules: ControlRules) -> UIAction? {
+        guard let tab = currentTab else { return nil }
+        // What the item counts is what it closes (`closeOtherTabs(besides:confirmed:...)`).
+        let targets = session.tabs.closeOthersTargets(keeping: tab.id)
+        return CloseOthersPrompt.action(count: targets.count, isPrivate: tab.isPrivate) { [weak self, weak tab] in
+            guard let tab else { return }
+            self?.confirmCloseOtherTabs(tab, targets: targets, source: "menu")
+        }
+    }
+
+    /// Close Other Tabs on the tab on screen, from the tabs menu or ⌥⌘W: asks first with more than
+    /// one to close, from the tabs button.
+    func confirmCloseOtherTabs(_ tab: Tab, targets: [TabID], source: String) {
+        let item: (any UIPopoverPresentationControllerSourceItem)? = usesVerticalBar ? barItems[.tabs] : buttonBar.button(.tabs)
+        CloseOthersPrompt.confirm(count: targets.count, isPrivate: tab.isPrivate, from: self, source: nil, sourceItem: item) {
+            [weak self, weak tab] in
+            guard let self, let tab else { return }
+            closeOtherTabs(besides: tab, confirmed: targets, offer: .toast, source: source)
+        }
     }
 
     private func confirmCloseAllTabs(count: Int) {

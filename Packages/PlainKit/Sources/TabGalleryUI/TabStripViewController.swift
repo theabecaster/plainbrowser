@@ -753,8 +753,9 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         else { return nil }
         return UIContextMenuConfiguration(identifier: id as NSUUID, previewProvider: nil) { [weak self] _ in
             guard let self else { return nil }
+            let others = closeOthersAction(keeping: id, at: indexPath)
             if case .split(let split, let left, let right) = items[id] {
-                return SplitEntryLook.menu(left: left, right: right, actions: splitActions(split))
+                return SplitEntryLook.menu(left: left, right: right, actions: splitActions(split), closeOthers: others)
             }
             var top: [UIMenuElement] = []
             if dataSource.canOpenInOtherPane, id != focusedTabID || otherID != nil {
@@ -766,7 +767,26 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             let close = UIAction(title: "Close Tab", image: UIImage(systemName: "xmark"), attributes: .destructive) { [weak self] _ in
                 self?.close(id)
             }
-            return UIMenu(children: top + [UIMenu(options: .displayInline, children: [close])])
+            return UIMenu(children: top + [UIMenu(options: .displayInline, children: [close] + [others].compactMap { $0 })])
+        }
+    }
+
+    /// Close Other Tabs for the tab or split at `indexPath` (a split's: both halves stay), asking
+    /// first from the tab when it would close more than one.
+    private func closeOthersAction(keeping id: UUID, at indexPath: IndexPath) -> UIAction? {
+        let kept = items[id].map { $0.primaryTabID } ?? id
+        let targets = dataSource.closeOthersTargets(keeping: kept)
+        let count = targets.count
+        return CloseOthersPrompt.action(count: count, isPrivate: dataSource.showsPrivate) { [weak self] in
+            guard let self else { return }
+            CloseOthersPrompt.confirm(
+                count: count, isPrivate: dataSource.showsPrivate, from: self,
+                source: collectionView.cellForItem(at: indexPath)
+            ) { [weak self] in
+                self?.releaseHold(animated: false)
+                self?.dataSource.closeOtherTabs(keeping: kept, targets: targets)
+                self?.reloadTabs()
+            }
         }
     }
 

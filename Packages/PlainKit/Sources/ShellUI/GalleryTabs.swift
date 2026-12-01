@@ -12,6 +12,8 @@ protocol GalleryHost: AnyObject {
     func galleryOpenTab(_ id: TabID)
     func galleryCloseTab(_ id: TabID)
     func galleryCloseAll(private isPrivate: Bool, profile: ProfileID)
+    /// Close Other Tabs from a card's menu (`closeOtherTabs(besides:offer:source:)`).
+    func galleryCloseOthers(keeping id: TabID, confirmed: [TabID])
     func galleryNewTab(private isPrivate: Bool, profile: ProfileID) -> TabID
     func galleryReopen(batch: UUID?) -> TabID?
     var galleryLastClosedBatch: UUID? { get }
@@ -114,6 +116,23 @@ final class GalleryTabs: TabGalleryDataSource {
     func closeTab(_ id: UUID) {
         host?.galleryCloseTab(id)
         offeredBatch = isShowingPrivateTabs ? nil : host?.galleryLastClosedBatch
+    }
+
+    func closeOthersTargets(keeping id: UUID) -> [UUID] {
+        engineTabs.closeOthersTargets(keeping: id)
+    }
+
+    /// The Reopen offer is for exactly this batch, and names its count.
+    @discardableResult
+    func closeOtherTabs(keeping id: UUID, targets: [UUID]) -> Int {
+        let before = engineTabs.lastClosedBatchID
+        host?.galleryCloseOthers(keeping: id, confirmed: targets)
+        guard !isShowingPrivateTabs, let batch = engineTabs.lastClosedBatchID, batch != before else {
+            offeredBatch = nil
+            return 0
+        }
+        offeredBatch = batch
+        return engineTabs.store.recentlyClosed.last { $0.id == batch }?.tabs.count ?? 0
     }
 
     func closeAllTabs() {

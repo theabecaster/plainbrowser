@@ -34,12 +34,13 @@ Plain follows the interface style of Pteron, the owner's iOS remote for Rex: few
   wanted is blocked (Spotlight, Handoff, Siri, Low Power Mode). Site Settings lists the
   permissions a site asked for with their value, "Off in Settings" included.
 - **Context menus on links, tabs and favorites:** Open in New Tab, Open in Private Tab (web links on a regular page), Open in Other Pane, Copy Link, Share, Close, Pin, Rename favorite.
+- **The close items, in one order on every tab menu:** Close Tab (or a split's Close for each half), then Close N Other Tabs, then (the tabs button only) Close All N Tabs, in the menu's last section, destructive. Close Other Tabs is on the tabs menu, a switcher card's, a strip tab's, a sidebar row's and a split entry's menu, and ⌥⌘W; it closes the rest of that tab's list (its mode and profile; a split partner and pinned tabs stay).
 - **The pill's lead word:** the resting pill says one quiet word before the host, in the
   security word's place and style: Private, then Reader or Translated, then Not Secure
   (`PillLead`; docs/decisions.md). The page sheet's host still says Not Secure under any of them.
 - **Profiles live in the tab switcher, not Settings:** with a second profile a capsule over the cards names the profile shown, and its menu switches, makes, renames and deletes profiles. While Personal is the only one, New Profile is in the switcher's More menu. Clear History and Data clears every profile.
 - **Swipe actions:** quick actions with no confirmation, for example close a tab or delete a history row.
-- **Confirmations:** only for destructive actions that affect a lot, for example Clear History and Data or Close All Tabs. Close All asks once in both modes, with the same words on every surface (the tabs menu, the switcher's More): "Close All 5 Tabs", "Close All 3 Private Tabs" (`CloseAllWording`; owner D8 = A, 2026-11-30). It closes only the mode and the profile on screen (private: every private tab of the window) and never changes the mode.
+- **Confirmations:** only for destructive actions that affect a lot, for example Clear History and Data or Close All Tabs. Close All asks once in both modes, with the same words on every surface (the tabs menu, the switcher's More): "Close All 5 Tabs", "Close All 3 Private Tabs" (`CloseAllWording`; owner D8 = A, 2026-11-30). It closes only the mode and the profile on screen (private: every private tab of the window) and never changes the mode. Close Other Tabs asks the same way when it closes more than one: "Close 7 Other Tabs", "Close 3 Other Private Tabs" (`CloseOthersWording`); one other tab goes at once.
 - **Gestures are shortcuts, never the only way.** Every gesture has a menu equivalent, and menus name the gesture where it helps ("Next Tab — or swipe the address bar").
 
 ## Gestures and keys
@@ -60,13 +61,14 @@ principle 3); with nothing to do a gesture bumps, a key does nothing.
 | Tap the status bar | Top of the page; with the bar hidden, the bar first | Every page | — |
 | Tap the bottom edge | The hidden bar back | While the bar is hidden | — |
 | Long press Back / Forward | The pages it can reach, nearest first | Where the page has history that way | — |
-| Long press Tabs | New Tab, New Private Tab, Previous / Next, Show All, Reopen Closed Tab (not in private), Archived Tabs, windows, Close Tab, Close All N Tabs or Close All N Private Tabs (asks first, both modes) | Always | More, the gallery's More |
+| Long press Tabs | New Tab, New Private Tab, Previous / Next, Show All, Reopen Closed Tab (not in private), Archived Tabs, windows, Close Tab, Close N Other Tabs (asks with more than one), Close All N Tabs or Close All N Private Tabs (asks first, both modes) | Always | More, the gallery's More |
 | Long press the pill | The page sheet | A page | More |
 | Long press a link or image | Preview and its menu | Every page | — |
 | Swipe a card up | Close the tab (Reopen toast) | The gallery | The card's menu |
 | Shake, three-finger swipe left, ⌘Z | Undo Close Tab: the last hand close | After a close, outside a field | The Reopen toast; Reopen Closed Tab |
 | ⌘T / ⌘⇧N | New Tab (of the list on screen) / New Private Tab | Always | Tabs menu |
 | ⌘W / ⌘⇧T | Close Tab / Reopen Closed Tab | Where the menu offers them | Tabs menu |
+| ⌥⌘W | Close Other Tabs (asks with more than one) | Where the tabs menu offers it | Tabs menu, a tab's menu |
 | ⌘L | The search field | Where the pill can open it | A tap on the pill |
 | ⌘R / ⌘. | Reload / Stop | A page | More |
 | ⌘[ / ⌘] | Back / Forward | Where the button is enabled | Back, Forward |
@@ -340,8 +342,8 @@ and the two-finger scrub closes the search field or the overview.
   (`Pointer`): buttons and rows highlight in their own outline, cards and tiles lift. Right-click
   opens the same context menus a long press does.
 - **Keyboard:** the browser's shortcuts (Safari's, `KeyShortcut`) are also the menu bar's items:
-  File (New Tab ⌘T, New Private Tab ⇧⌘N, New Window ⌘N, Open Location ⌘L, Close Tab ⌘W, Reopen
-  Closed Tab ⇧⌘T), Edit (Find ⌘F, ⌘G, ⇧⌘G), View (Reload ⌘R, Stop ⌘., Reader ⇧⌘R, Show All Tabs
+  File (New Tab ⌘T, New Private Tab ⇧⌘N, New Window ⌘N, Open Location ⌘L, Close Tab ⌘W, Close Other
+  Tabs ⌥⌘W, Reopen Closed Tab ⇧⌘T), Edit (Find ⌘F, ⌘G, ⇧⌘G), View (Reload ⌘R, Stop ⌘., Reader ⇧⌘R, Show All Tabs
   ⇧⌘\\, Show Side Pane ⌃⌘S, Wider and Narrower Side Pane ⌃⌘] ⌃⌘[, Zoom ⌘+ ⌘− ⌘0), History (Back ⌘[, Forward ⌘], History ⌘Y), Bookmarks (Add to Favorites
   ⌘D, Read Later ⇧⌘D), Window (Previous and Next Tab ⌃⇧Tab and ⌃Tab, Tab 1 to 8 and Last Tab
   ⌘1 to ⌘9), Settings ⌘,. Each item is greyed where its key would do nothing.

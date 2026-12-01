@@ -540,6 +540,59 @@ extension BrowserViewController {
         }
     }
 
+    /// Close Other Tabs on `tab` (docs/state-rules.md, "Closing a tab"), from every surface: the
+    /// tabs menu, a card's, a strip tab's or a sidebar row's menu, a split entry's, ⌥⌘W. The rest
+    /// of `tab`'s list (its mode and profile) closes as one batch; its split partner and pinned
+    /// tabs stay (`TabStore.tabsKept(byCloseOthersOn:)`). Asking first is the surface's
+    /// (`CloseOthersPrompt`). The same result as `closeTab` for each tab, once:
+    /// - The tab on screen changes only when it closed: the kept tab (with its split) takes it.
+    /// - A batch (regular tabs with pages) is one undo: ⌘Z and shake bring all of it back, and
+    ///   `offer` offers it once ("Reopen 7 Tabs"). Private leaves no batch, so nothing to offer.
+    /// `confirmed`: the tabs the menu counted and the question named; a tab opened since stays.
+    func closeOtherTabs(besides tab: Tab, confirmed: [TabID], offer: CloseOffer, source: String) {
+        let closing = Set(session.tabs.store.otherTabs(closedByCloseOthersOn: tab.id)).intersection(confirmed)
+        guard !closing.isEmpty else { return }
+        // A split on screen whose half closes collapses as for one close (a pinned half stays).
+        let collapse = beginPaneCollapse()
+        let closesShown = currentTab.map { closing.contains($0.id) } ?? false
+        // The field belongs to the page that goes: its text must never load into the kept tab.
+        if closesShown {
+            if isEditingAddress { endAddressEditing() }
+            clearPage()
+        }
+        for id in closing {
+            engineUI.crashedTabs.remove(id)
+            engineUI.typedVisitTabs.remove(id)
+        }
+        let batchBefore = session.tabs.lastClosedBatchID
+        session.tabs.closeOthers(keeping: tab.id, confirmed: Array(closing), source: source)
+        let batch = session.tabs.lastClosedBatchID.flatMap { $0 != batchBefore ? $0 : nil }
+        if let batch { registerUndoClose(batch) }
+        let count = batch.flatMap { id in session.tabs.store.recentlyClosed.last { $0.id == id }?.tabs.count } ?? 0
+        switch offer {
+        case .toast:
+            if let batch {
+                offerReopen(
+                    batch, message: count == 1 ? String(localized: "Tab closed") : String(localized: "Tabs closed"),
+                    button: CloseOthersWording.reopen(count: count)
+                )
+            } else {
+                // An earlier offer must not read as this close's undo.
+                tabsUI.toast.hide(animated: true)
+            }
+        case .undoOnly:
+            break
+        case .gallery:
+            tabsUI.galleryCloseBatch = batch
+        }
+        defer {
+            settlePanesWithStore()
+            collapse?()
+        }
+        guard closesShown else { return updateButtons() }
+        show(session.tabs.selected ?? tab)
+    }
+
     /// Shows a list's fallback tab (`TabStore.fallbackTabIDs`): a new empty tab of that mode (and
     /// profile) where its last tab closed, or at launch with none (docs/state-rules.md,
     /// principle 1). Alone, it shows the start screen "with nothing open"

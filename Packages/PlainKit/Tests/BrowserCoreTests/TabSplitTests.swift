@@ -73,15 +73,17 @@ import Testing
         #expect(store.windows[0].splits.map(\.tabs) == [[t[0], t[1]]])
     }
 
-    @Test func aParkedSplitComesWholeIntoAWindowWithAStartPagePane() {
+    @Test func aParkedSplitComesWholeIntoAWindowWithAStartPagePane() throws {
         let (store, window, t) = splitStore()
         store.select(t[2])
         store.split(window, showing: nil)
-        #expect(store.windows[0].panes == [t[2], nil])
+        let empty = try #require(store.windows[0].panes[1])
+        #expect(store.windows[0].panes == [t[2], empty])
+        #expect(store.tabs[empty]?.url == nil, "a split's empty pane is an empty tab (section 4)")
         // The focused pane is the empty one: the half does not pair with c, it brings its split.
         store.select(t[1])
         #expect(store.windows[0].panes == [t[0], t[1]])
-        #expect(store.windows[0].splits.count == 1)
+        #expect(store.windows[0].splits.count == 2, "c and its empty half stay an entry")
     }
 
     @Test func aTabChosenIntoAStartPagePaneMakesASplit() {
@@ -106,14 +108,15 @@ import Testing
         #expect(store.windows[0].splits.count == 2)
     }
 
-    @Test func splittingACurrentTabNeverTakesAHalfOfAnotherSplit() {
+    @Test func splittingACurrentTabNeverTakesAHalfOfAnotherSplit() throws {
         let (store, window, t) = splitStore()
         store.select(t[2])
         // c moves to the new pane; pane 0 takes d, not a or b (they are a split).
         store.close(t[3])
         store.split(window, showing: t[2])
-        #expect(store.windows[0].panes == [nil, t[2]])
-        #expect(store.windows[0].splits.map(\.tabs) == [[t[0], t[1]]])
+        let empty = try #require(store.windows[0].panes[0])
+        #expect(store.windows[0].panes == [empty, t[2]], "an empty half, not a half of a or b's split")
+        #expect(store.windows[0].splits.map(\.tabs) == [[t[0], t[1]], [empty, t[2]]])
     }
 
     // MARK: Replacing a half
@@ -201,24 +204,27 @@ import Testing
         #expect(store.windows[0].panes == [t[0], t[1]])
     }
 
-    @Test func aCloseNeverLeavesTwoStartPages() {
+    @Test func aCloseNeverLeavesTwoStartPages() throws {
         let store = makeStore()
         let window = store.windows[0].id
         let a = store.open(url("a"))
         store.split(window, showing: nil)
-        #expect(store.windows[0].panes == [a, nil])
+        let empty = try #require(store.windows[0].panes[1])
         store.close(a)
-        #expect(store.windows[0].panes == [nil])
+        #expect(store.windows[0].panes == [empty], "the empty half fills the window")
         #expect(store.windows[0].focusedPane == 0)
+        #expect(store.windows[0].splits.isEmpty)
     }
 
-    @Test func anEmptyTabLeavingASplitTakesItsPaneToo() {
+    @Test func anEmptyTabLeavingASplitTakesItsPaneToo() throws {
         let store = makeStore()
         let window = store.windows[0].id
         let a = store.open(url("a"))
         store.split(window, showing: nil)
+        let half = try #require(store.windows[0].panes[1])
         let empty = store.open()
         #expect(store.windows[0].panes == [a, empty])
+        #expect(store.tabs[half] == nil, "the untouched empty half went, as the empty pane did")
         store.discard(empty)
         #expect(store.windows[0].panes == [a], "no empty pane where the tab was")
     }
@@ -294,15 +300,16 @@ import Testing
 
     // MARK: Modes and profiles
 
-    @Test func aSplitIsOneMode() {
+    @Test func aSplitIsOneMode() throws {
         let store = makeStore()
         let window = store.windows[0].id
         let a = store.open(url("a"))
         let p = store.open(url("p"), isPrivate: true)
         store.split(window, showing: nil)
+        let empty = try #require(store.windows[0].panes[1])
         store.select(a)
         #expect(store.windows[0].panes == [a], "a private and a regular page never share the screen")
-        #expect(store.windows[0].splits.isEmpty)
+        #expect(store.windows[0].splits.map(\.tabs) == [[p, empty]], "the private split stays a private entry")
         #expect(store.tabs[p] != nil)
     }
 
@@ -322,15 +329,17 @@ import Testing
         #expect(store.windows[0].panes == [p, q])
     }
 
-    @Test func aSplitOfTwoProfilesIsKeptAndItsTabsStayInPlace() throws {
+    @Test func aSplitPairsTabsOfOneProfileOnly() throws {
         let store = makeStore()
         let window = store.windows[0].id
         let work = try #require(store.addProfile(named: "Work"))
         let a = store.open(url("a")), b = store.open(url("b"), inBackground: true)
         let w = store.open(url("w"), inBackground: true, profile: work)
+        #expect(!store.canPairWithShown(w, in: window), "D9: Open in Other Pane is not offered")
+        #expect(store.canPairWithShown(b, in: window))
         store.split(window, showing: w)
-        #expect(store.windows[0].panes == [a, w])
-        #expect(store.windows[0].splits.map(\.tabs) == [[a, w]])
+        #expect(store.windows[0].panes == [w], "D9: the other profile's tab shows alone")
+        #expect(store.windows[0].splits.isEmpty)
         #expect(store.windows[0].tabIDs == [a, b, w], "tabs of two profiles are not moved together")
     }
 
@@ -381,17 +390,17 @@ import Testing
         #expect(store.windows[0].splits.map(\.tabs) == [[ids[0], ids[1]]])
     }
 
-    @Test func aReopenedTabNeverFillsAStartPagePaneBesideAPage() {
+    @Test func aReopenedTabNeverFillsAStartPagePaneBesideAPage() throws {
         let store = makeStore()
         let window = store.windows[0].id
         let a = store.open(url("a")), b = store.open(url("b"))
         store.close(b)
         store.select(a)
         store.split(window, showing: nil)
-        #expect(store.windows[0].panes == [a, nil])
+        let empty = try #require(store.windows[0].panes[1])
         #expect(store.reopenLastClosed() == [b])
         #expect(store.windows[0].panes == [b], "alone, not beside a")
-        #expect(store.windows[0].splits.isEmpty)
+        #expect(store.windows[0].splits.map(\.tabs) == [[a, empty]], "a and its empty half stay an entry")
     }
 
     @Test func mergingAWindowKeepsItsSplits() {

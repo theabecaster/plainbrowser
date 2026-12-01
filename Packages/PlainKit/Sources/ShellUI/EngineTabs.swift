@@ -38,6 +38,7 @@ final class EngineTabs {
     /// thumbnail changed (the gallery reloads).
     var onChange: (() -> Void)?
     private var changeScheduled = false
+    private var dropScheduled = false
     /// The saved session is in the store (after `restoreSession()`).
     private(set) var isSessionLoaded = false
     /// The saved profile list was read (not a failed read standing in as empty), so data of
@@ -625,6 +626,18 @@ final class EngineTabs {
         privateSessionDidEnd?()
     }
 
+    /// A split's empty half the store let go when a tab took its pane (`TabStore.emptyHalfTabIDs`)
+    /// leaves the engine too, on the next turn, once the shell has moved it off screen.
+    private func dropTabsTheStoreLetGo() {
+        guard !dropScheduled, engineTabs.keys.contains(where: { store.tabs[$0] == nil }) else { return }
+        dropScheduled = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            dropScheduled = false
+            for id in engineTabs.keys where store.tabs[id] == nil { drop(id) }
+        }
+    }
+
     private func scheduleChange() {
         guard !changeScheduled else { return }
         changeScheduled = true
@@ -638,6 +651,7 @@ final class EngineTabs {
     /// Tells the shell when the window's profile changed. Called after every change that shows a
     /// tab (only showing a tab, or deleting a profile, changes it), so it costs one comparison.
     private func checkProfile() {
+        dropTabsTheStoreLetGo()
         let profile = activeProfile
         guard profile != reportedProfile else { return }
         reportedProfile = profile

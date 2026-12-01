@@ -43,6 +43,29 @@ import Testing
         #expect(restored.windows[0].tabIDs == [b, a, child, closed])
     }
 
+    /// Splits are list entries with their id and focus (docs/research/tab-model-2026-11-30.md,
+    /// section 4): one on screen with an empty half and one parked come back as the same entries.
+    @Test func splitEntriesRoundTripThroughTheDatabase() async throws {
+        let database = try AppDatabase.inMemory()
+        let store = try await makeStore(database)
+        let window = store.windows[0].id
+        let a = store.open(url("a")), b = store.open(url("b")), c = store.open(url("c"))
+        store.select(a)
+        store.split(window, showing: b)
+        store.focusPane(0, in: window)
+        store.select(c)
+        store.split(window, showing: nil)
+        let empty = try #require(store.windows[0].panes[1])
+        await store.flush()
+
+        let restored = try await makeStore(database)
+        #expect(restored.entries(in: window) == store.entries(in: window))
+        #expect(restored.entries(in: window).map(\.tabIDs) == [[a, b], [c, empty]])
+        #expect(restored.windows[0].splits.first { $0.tabs == [a, b] }?.focused == 0, "the parked split keeps its focus")
+        #expect(restored.windows[0].panes == [c, empty])
+        #expect(restored.emptyHalfTabIDs == [empty])
+    }
+
     @Test func laterChangesUpdateAndRemoveRows() async throws {
         let database = try AppDatabase.inMemory()
         let store = try await makeStore(database)

@@ -462,7 +462,11 @@ extension BrowserViewController {
         guard !isShowingGallery, presentedViewController == nil, shownPanes.contains(index) else { return }
         collapseFloatingSidebar()
         if index != session.tabs.focusedPane { focusPane(index) }
-        if !onControl, session.tabs.panes.indices.contains(index), session.tabs.panes[index] == nil, !isEditingAddress {
+        // A split's empty half is the empty pane it replaced (an empty tab Plain made): its
+        // paper opens the field the same way.
+        guard !onControl, session.tabs.panes.indices.contains(index), !isEditingAddress else { return }
+        let paneTab = session.tabs.panes[index]
+        if paneTab.map({ session.tabs.store.emptyHalfTabIDs.contains($0) && session.tabs.isEmpty($0) }) ?? true {
             beginAddressEditing()
         }
     }

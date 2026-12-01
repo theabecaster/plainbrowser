@@ -278,14 +278,16 @@ extension BrowserViewController {
         // (`ControlRules.offersTabUndo`). The system's own undo menu can still ask.
         guard !showsPrivateMode else { return Haptic.nothingThere.play(in: view) }
         if isShowingGallery { dismissGalleryFading() }
-        guard !session.tabs.reopenClosed(batch).isEmpty, let tab = session.tabs.selected else {
-            // The bump is for shake and the three-finger swipe; ⌘Z runs inside
-            // `Haptic.withoutFeedback` and stays silent.
-            return Haptic.nothingThere.play(in: view)
+        fillingFallback {
+            guard !session.tabs.reopenClosed(batch).isEmpty, let tab = session.tabs.selected else {
+                // The bump is for shake and the three-finger swipe; ⌘Z runs inside
+                // `Haptic.withoutFeedback` and stays silent.
+                return Haptic.nothingThere.play(in: view)
+            }
+            tabsUI.toast.hide(animated: true)
+            endAddressEditing()
+            show(tab)
         }
-        tabsUI.toast.hide(animated: true)
-        endAddressEditing()
-        show(tab)
     }
 }
 

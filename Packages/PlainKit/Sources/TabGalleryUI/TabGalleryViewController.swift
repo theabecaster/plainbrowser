@@ -841,7 +841,7 @@ public final class TabGalleryViewController: UIViewController {
         // bring back, so neither gets a Reopen offer.
         let offersReopen = GalleryRules(galleryState).reopenToastAfterClose(cardHasPage: items[id]?.url != nil)
         dataSource.closeTab(id)
-        if dataSource.tabs.isEmpty {
+        if dataSource.tabs.isEmpty || dataSource.listHoldsOnlyFallback {
             reloadTabs(animated: false)
             Signposts.signposter.endInterval(Signposts.galleryCardClose, state)
             leaveEmpty()
@@ -918,7 +918,7 @@ public final class TabGalleryViewController: UIViewController {
             Haptic.close.play(in: view)
             dataSource.closeAllTabs()
             reloadTabs(animated: false)
-            if dataSource.tabs.isEmpty {
+            if dataSource.tabs.isEmpty || dataSource.listHoldsOnlyFallback {
                 leaveEmpty()
             } else if offersReopen {
                 archiveNotice.hide(animated: false)

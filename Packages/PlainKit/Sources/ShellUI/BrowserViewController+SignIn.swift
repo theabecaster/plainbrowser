@@ -44,7 +44,8 @@ extension BrowserViewController {
         if root.presentedViewController != nil { root.dismiss(animated: true) }
         if isShowingGallery { dismissGalleryFading() }
         endAddressEditing()
-        let tab = openNewTab()
+        // The window's fallback takes it when it is on screen (principle 1).
+        let tab = tabForArrivingContent(private: false)
         tab.load(url)
     }
 }

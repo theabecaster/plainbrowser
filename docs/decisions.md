@@ -5514,3 +5514,31 @@ docs/research/tab-model-2026-11-30.md, F3, F13, principles 3 and 8, lane 2.
   menus and the start screen, ⌘Z and shake do nothing, and a Reopen toast from an earlier regular
   close bumps instead of reopening. A private close keeps nothing, and bringing back a regular
   tab would leave private as a side effect (principle 5).
+
+## Always a tab: the fallback empty tab (2026-12-01, always-a-tab lane)
+
+docs/research/tab-model-2026-11-30.md, F2, principle 1, section 4 (`fallback`), lane 3.
+
+- **A window always shows a tab.** Closing a list's last tab (any surface, Close All, a deleted
+  profile), a launch with no tabs and a relaunch with nothing to show all end on the list's
+  fallback: an empty tab of the same mode and profile that Plain made
+  (`TabStore.openFallback`, `fallbackTabIDs`). Before, the pane was nil: a start screen that was
+  no tab (no card, not counted, no Done in the switcher).
+- **The fallback is marked, in memory only.** Reopen (toast, ⌘Z, menus, the switcher) and content
+  arriving from outside (a link from another app, a widget, a system search, a dropped link, a
+  new window's page) fill it while it is on screen (`fillingFallback`,
+  `tabForArrivingContent`); an empty tab the user opened is never filled (F11: before, a dropped
+  link reused any empty tab and a system search any regular one). It stops being one once
+  something loads in it or another tab of its list shows. A relaunch restores it as an ordinary
+  empty tab; a lone empty tab at launch is marked again, since it stands where "no tab" stood.
+- **Alone, it looks like "nothing open".** `ControlRules.standsForNoTab`: a lone fallback shows no
+  Tabs slot, no "+", no New Tab card and no Close Tab, as the start screen with no tab did, since
+  each would only make another empty tab. So first run and "everything closed" look as before;
+  only the model changed. Rejected: showing the full bar on a lone fallback (Tabs opening a
+  switcher with one New Tab card, "+" adding a second empty tab: controls that do nothing useful,
+  state rules principle 1).
+- **The search field still opens after the last close**, over the fallback, as it did over "no
+  tab". The switcher leaves for it the same way when its list holds only the fallback
+  (`listHoldsOnlyFallback`).
+- **Relaunch after private** shows the regular tab seen last (else the fallback), through the
+  launch's search frost, instead of a start screen in front of restored tabs.

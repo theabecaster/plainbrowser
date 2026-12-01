@@ -69,6 +69,118 @@ final class TabCloseTests: XCTestCase {
         return XCTWaiter.wait(for: [expectation], timeout: 4) == .completed
     }
 
+    /// Closes the search sheet by hand: its grabber, or Cancel where the field sits in a top bar.
+    private func closeSearch(_ app: XCUIApplication) {
+        let grabber = app.buttons["search.close"]
+        let cancel = app.buttons["search.cancel"]
+        let ready = NSPredicate { _, _ in (grabber.exists && grabber.isHittable) || cancel.exists }
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 3), .completed)
+        (grabber.exists && grabber.isHittable ? grabber : cancel).tap()
+        let field = app.textFields["searchField"]
+        let closed = NSPredicate { _, _ in !(field.exists && field.hasKeyboardFocus) }
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: closed, object: nil)], timeout: 3), .completed)
+        Thread.sleep(forTimeInterval: 0.5)
+    }
+
+    /// The app under test's link scheme (`plainbrowser`, or `plainbrowser.dev`): `open?url=` is
+    /// the way a link from another app or a widget arrives (`perform(.open)`).
+    private static let scheme: String = {
+        guard let scheme = Bundle(for: TabCloseTests.self).object(forInfoDictionaryKey: "PlainLinkScheme") as? String,
+              scheme.hasPrefix("plainbrowser") else { preconditionFailure("PlainUITests/Info.plist has no PlainLinkScheme") }
+        return scheme
+    }()
+
+    /// Opens `path` in Plain as a link from another app does, and waits for its page.
+    private func arrive(_ app: XCUIApplication, _ path: String, heading: String) {
+        var components = URLComponents(string: "\(Self.scheme)://open")!
+        components.queryItems = [URLQueryItem(name: "url", value: "http://" + server.address(path))]
+        XCUIDevice.shared.system.open(components.url!)
+        let confirm = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
+        if confirm.waitForExistence(timeout: 3) { confirm.tap() }
+        waitForPage(app, heading)
+    }
+
+    /// The switcher's count for the list on screen, then back to the page.
+    private func expectTabCount(_ app: XCUIApplication, _ count: Int, file: StaticString = #filePath, line: UInt = #line) {
+        let gallery = openSwitcher(app)
+        XCTAssertTrue(waitForTabCount(gallery, count), "expected \(count); found \(String(describing: gallery.value))", file: file, line: line)
+        app.buttons["galleryDone"].tap()
+        XCTAssertTrue(gallery.waitForNonExistence(timeout: 3), file: file, line: line)
+    }
+
+    // MARK: Lane 3: always a tab
+
+    /// Closing the last tab leaves an empty tab, never "no tab": its start screen with the
+    /// search field, as before, and Reopen fills it instead of adding a tab beside it.
+    func testTheLastCloseLeavesAnEmptyTabThatReopenFills() throws {
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        tabsMenu(app, pick: "Close Tab")
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 3) && field.hasKeyboardFocus, "the start screen's field")
+        closeSearch(app)
+        XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3), "an empty tab, not nothing")
+        // Alone, it is the start screen with nothing open: no Tabs, no +.
+        XCTAssertFalse(app.buttons["tabs"].exists)
+        let reopen = app.buttons["start.reopenClosedTab"]
+        XCTAssertTrue(reopen.waitForExistence(timeout: 3))
+        reopen.tap()
+        waitForPage(app, "Page A")
+        expectTabCount(app, 1)
+    }
+
+    /// Content arriving from another app fills the window's fallback, but never an empty tab the
+    /// user opened.
+    func testALinkFromAnotherAppFillsOnlyTheFallback() throws {
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        tabsMenu(app, pick: "Close Tab")
+        closeSearch(app)
+        XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3))
+        arrive(app, "/b", heading: "Page B")
+        expectTabCount(app, 1)
+
+        // A New Tab the user opened stays theirs: the link opens beside it.
+        app.tapNewTab()
+        closeSearch(app)
+        XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3))
+        arrive(app, "/c", heading: "Page C")
+        expectTabCount(app, 3)
+    }
+
+    /// A relaunch after private shows the regular tab seen last, never a start screen over
+    /// restored tabs (F2).
+    func testRelaunchAfterPrivateShowsTheRegularTabSeenLast() throws {
+        continueAfterFailure = false
+        server = try TestServer()
+        try server.start()
+        addTeardownBlock { [server] in server?.stop() }
+        var app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainTestStore", "-PlainResetStore"]
+        app.launch()
+        XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 5))
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        tabsMenu(app, pick: "New Private Tab")
+        go(app, to: "/b")
+        waitForPage(app, "Page B")
+        XCUIApplication.leaveForAnotherApp()
+        Thread.sleep(forTimeInterval: 2)
+        app.terminate()
+
+        app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainTestStore"]
+        app.launch()
+        XCTAssertTrue(app.waitForFirstScreen())
+        let field = app.textFields["searchField"]
+        if field.waitForExistence(timeout: 2), field.hasKeyboardFocus { closeSearch(app) }
+        waitForPage(app, "Page A")
+        XCTAssertFalse(app.otherElements["emptyTab"].exists, "not a start screen over the restored tab")
+        XCTAssertEqual(app.buttons["addressPill"].label, "Address", "a relaunch is never private")
+    }
+
     // MARK: Lane 2: one close
 
     /// Back on a link-opened tab's first page closes it like any close: no toast (it is

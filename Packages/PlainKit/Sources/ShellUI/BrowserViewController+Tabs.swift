@@ -140,6 +140,8 @@ extension BrowserViewController {
         } else if let next = session.tabs.selected, !next.isPrivate {
             show(next)
         } else {
+            // A window always shows a tab (principle 1).
+            showFallbackTab(private: false, profile: session.tabs.activeProfile)
             beginAddressEditing()
         }
     }
@@ -195,11 +197,13 @@ extension BrowserViewController {
     /// Reopen Closed Tab from a menu or the start screen: the last closed batch, on screen, with a
     /// light tap (haptics plan, §4.11). ⌘⇧T comes here inside `Haptic.withoutFeedback`: silent.
     func reopenLastClosed(source: StaticString) {
-        let ids = session.tabs.reopenLastClosed()
-        guard !ids.isEmpty, let tab = session.tabs.selected else { return Haptic.nothingThere.play() }
-        Haptic.tap.play(in: view)
-        endAddressEditing()
-        show(tab)
+        fillingFallback {
+            let ids = session.tabs.reopenLastClosed()
+            guard !ids.isEmpty, let tab = session.tabs.selected else { return Haptic.nothingThere.play() }
+            Haptic.tap.play(in: view)
+            endAddressEditing()
+            show(tab)
+        }
     }
 
     /// New Tab and New Private Tab: a new empty tab, straight to the search field. Always a new
@@ -435,13 +439,16 @@ extension BrowserViewController {
             Signposts.signposter.emitEvent(Signposts.tabReopen, "toast")
             // Tab undo is off in private (`ControlRules.offersTabUndo`): the window went private
             // since this regular close.
-            guard !showsPrivateMode, !session.tabs.reopenClosed(batch).isEmpty, let tab = session.tabs.selected else {
-                return Haptic.nothingThere.play()
+            guard !showsPrivateMode else { return Haptic.nothingThere.play() }
+            fillingFallback {
+                guard !session.tabs.reopenClosed(batch).isEmpty, let tab = session.tabs.selected else {
+                    return Haptic.nothingThere.play()
+                }
+                // The toast's button has no other answer than the page coming back (haptics plan, §4.7).
+                Haptic.tap.play(in: view)
+                endAddressEditing()
+                show(tab)
             }
-            // The toast's button has no other answer than the page coming back (haptics plan, §4.7).
-            Haptic.tap.play(in: view)
-            endAddressEditing()
-            show(tab)
         }
     }
 }

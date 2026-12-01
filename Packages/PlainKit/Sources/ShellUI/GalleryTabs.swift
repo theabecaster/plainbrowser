@@ -119,6 +119,11 @@ final class GalleryTabs: TabGalleryDataSource {
         offeredBatch = isShowingPrivateTabs ? nil : host?.galleryLastClosedBatch
     }
 
+    var listHoldsOnlyFallback: Bool {
+        let entries = engineTabs.entries(private: isShowingPrivateTabs, profile: shownProfile)
+        return entries.count == 1 && engineTabs.isFallback(entries[0].id)
+    }
+
     /// The Reopen toast: exactly the close it was offered for.
     func reopenOfferedTab() -> UUID? {
         guard let batch = offeredBatch else { return nil }

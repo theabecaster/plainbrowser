@@ -36,6 +36,7 @@ extension BrowserViewController {
             return state
         }
         state.hasTab = true
+        state.isFallback = tabs.isFallback(tab.id)
         state.isPrivate = tab.isPrivate
         state.hasPage = !tabs.isEmpty(tab.id)
         if engineUI.crashedTabs.contains(tab.id) {

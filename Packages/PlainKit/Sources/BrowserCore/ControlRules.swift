@@ -98,6 +98,10 @@ public enum CookieBannersItem: Sendable, Equatable {
 public struct ChromeState: Sendable, Equatable {
     /// A tab is on screen. An empty tab counts; no tab at all (first run) does not.
     public var hasTab = false
+    /// The tab on screen is its list's fallback (`TabStore.fallbackTabIDs`): the empty tab Plain
+    /// made where the last tab closed, or at launch with none. Alone, it stands where "no tab"
+    /// stood, and the bar looks as it did then (`standsForNoTab`).
+    public var isFallback = false
     /// The tab on screen has an address: loaded, loading, failed or crashed. False is Start.
     public var hasPage = false
     public var condition = PageCondition.loaded
@@ -263,7 +267,13 @@ public struct ControlRules: Sendable, Equatable {
     /// sheet's chip (`moreNewTab`), the swipe past the last tab, the switcher's "+" and Command-T
     /// (the pill searches in the tab on screen since 2026-11-30, owner: "Same tab"). With no tab at all (first run) the start screen's Search button and
     /// the pill are the new tab: a "+" beside them would only repeat them.
-    public var newTab: ControlVisibility { usesPhoneBar || !state.hasTab ? .hidden : .shown }
+    public var newTab: ControlVisibility { usesPhoneBar || standsForNoTab ? .hidden : .shown }
+
+    /// No tab of the user's on screen: none at all (before the saved tabs are in), or a lone
+    /// fallback tab (docs/state-rules.md, principle 1). The window always shows a tab, but a
+    /// lone fallback is the start screen "with nothing open": no Tabs slot, no "+", no New Tab
+    /// card and no Close Tab, which would each only make another one like it.
+    public var standsForNoTab: Bool { !state.hasTab || (state.isFallback && state.others == 0) }
 
     /// History, Settings and Edit Favorites apply everywhere.
     public var more: ControlVisibility { .shown }
@@ -279,7 +289,7 @@ public struct ControlRules: Sendable, Equatable {
     /// tab shows its card alone, with New Tab in the bar under it). An empty tab is a tab with a
     /// New Tab card (owner, 2026-11-29), as one page tab has its card (owner, 2026-11-27). Only
     /// with no tab at all (first run, everything closed) is there nothing to show.
-    public var galleryHasCards: Bool { state.others >= 1 || state.hasTab }
+    public var galleryHasCards: Bool { state.others >= 1 || !standsForNoTab }
 
     /// The swipe up from the bar opens the gallery whenever it has a card, so the gesture always
     /// means the switcher; otherwise it bumps ("nothing there"). Off with side tabs: the sidebar
@@ -290,10 +300,10 @@ public struct ControlRules: Sendable, Equatable {
     public var acceptsBarGestures: Bool { !state.isFindOpen && barShown }
 
     /// A sideways bar swipe moves between tabs. With no tab at all it only bumps.
-    public var barSwipeSwitchesTabs: Bool { state.hasTab }
+    public var barSwipeSwitchesTabs: Bool { !standsForNoTab }
 
     /// The New Tab card past the last tab: from any tab, an empty one too (New Tab always adds).
-    public var offersNewTabCard: Bool { state.hasTab && !state.hasNext }
+    public var offersNewTabCard: Bool { !standsForNoTab && !state.hasNext }
 
     /// Off on Start, in the reader, and on failed, crashed or resend pages (their button owns it).
     public var pullToRefresh: Bool { isPageShowing && !state.isReaderOpen }
@@ -343,7 +353,7 @@ public struct ControlRules: Sendable, Equatable {
     public var menuReopenClosedTab: Bool { offersTabUndo }
     public var menuArchivedTabs: Bool { state.hasArchived }
     /// Any tab on screen, an empty one too: it is a tab (its close offers no Reopen).
-    public var menuCloseTab: Bool { state.hasTab }
+    public var menuCloseTab: Bool { !standsForNoTab }
     /// On a private tab with another private page open: ends private browsing in one step, as
     /// Safari's and Chrome's Close All. With one, Close Tab already does it.
     public var menuCloseAllPrivateTabs: Bool { state.isPrivate && state.listCount >= 2 }
@@ -510,7 +520,7 @@ public struct ControlRules: Sendable, Equatable {
     /// New Tab among the page sheet's tab chips, first: where the bar has no "+" (the phone bar),
     /// on a page and on Start alike (New Tab always adds a tab). Not where the bar holds "+"
     /// (principle 8), and not with no tab at all (the start screen's Search is the new tab).
-    public var moreNewTab: Bool { usesPhoneBar && state.hasTab }
+    public var moreNewTab: Bool { usesPhoneBar && !standsForNoTab }
 
     public var moreReopenClosedTab: Bool { offersTabUndo }
     public var moreArchivedTabs: Bool { state.hasArchived }

@@ -307,7 +307,10 @@ extension BrowserViewController {
             let restored = await session.start()
             guard let self else { return }
             if let restored, self.currentTab == nil { self.show(restored) }
-            self.launchSessionRestored(restored)
+            // A window always shows a tab (principle 1), never a start screen over restored tabs.
+            let landed = self.currentTab == nil ? self.showTabAfterRestore() : nil
+            self.markLoneEmptyTabAsFallback()
+            self.launchSessionRestored(restored ?? landed)
             // From here a spare gallery may be built at idle: never inside the launch.
             self.tabsUI.isLaunchDone = true
             self.tabsDidChange()
@@ -316,6 +319,27 @@ extension BrowserViewController {
             // Idle tabs move to the archive once both the saved tabs and the settings are in.
             self.archiveIdleTabs()
         }
+    }
+
+    /// The saved session put no tab on screen here: the last screen was private (its tabs are
+    /// gone), or nothing was ever open. The regular tab seen last shows, else the window's
+    /// fallback (docs/state-rules.md, "Launch and return"). Returns the regular tab it showed; nil
+    /// for a fallback. A lone empty tab, restored or made, is the window's fallback: the start
+    /// screen "with nothing open" (`ControlRules.standsForNoTab`).
+    private func showTabAfterRestore() -> Tab? {
+        if let id = session.tabs.mostRecent(private: false) {
+            let tab = session.tabs.tab(id)
+            show(tab)
+            return tab
+        }
+        showFallbackTab(private: false, profile: session.tabs.activeProfile)
+        return nil
+    }
+
+    /// A lone empty tab after launch stands where "no tab" stood, as the fallback Plain makes.
+    func markLoneEmptyTabAsFallback() {
+        guard let tab = currentTab, session.tabs.isEmpty(tab.id), session.tabs.otherTabCount(besides: tab.id) == 0 else { return }
+        session.tabs.store.markFallback(tab.id)
     }
 
     /// A new tab from the store, on screen.
@@ -503,15 +527,48 @@ extension BrowserViewController {
         guard wasShown else { return updateButtons() }
         if let next = session.tabs.selected {
             show(next)
-        } else if offer == .gallery {
-            // The switcher's list lost its last card: it decides where to land
-            // (`galleryLastTabClosed`).
-            return
         } else if tab.isPrivate, let regular = session.tabs.mostRecent(private: false) {
             show(session.tabs.tab(regular))
         } else {
-            beginAddressEditing()
+            // A window always shows a tab (principle 1): the list's fallback takes the screen,
+            // with the search field, as the start screen after the last tab always had. The
+            // switcher opens it as it leaves (`galleryLastTabClosed`).
+            showFallbackTab(private: tab.isPrivate, profile: tab.profileID)
+            if offer != .gallery { beginAddressEditing() }
         }
+    }
+
+    /// Shows a list's fallback tab (`TabStore.fallbackTabIDs`): a new empty tab of that mode (and
+    /// profile) where its last tab closed, or at launch with none (docs/state-rules.md,
+    /// principle 1). Alone, it shows the start screen "with nothing open"
+    /// (`ControlRules.standsForNoTab`).
+    @discardableResult
+    func showFallbackTab(private isPrivate: Bool, profile: ProfileID?) -> Tab {
+        let tab = session.tabs.newFallbackTab(isPrivate: isPrivate, profile: isPrivate ? nil : profile)
+        show(tab)
+        return tab
+    }
+
+    /// The tab arriving content lands in (a link from another app, a widget, a system search, a
+    /// dropped link, a new window's page): the list's fallback when it is on screen, filled in
+    /// place, else a new tab of `isPrivate`'s mode, shown (docs/state-rules.md, principle 1). An
+    /// empty tab the user opened is never filled.
+    func tabForArrivingContent(private isPrivate: Bool) -> Tab {
+        if let current = currentTab, current.isPrivate == isPrivate, session.tabs.isFallback(current.id) {
+            return current
+        }
+        let tab = session.tabs.newTab(isPrivate: isPrivate)
+        show(tab)
+        return tab
+    }
+
+    /// Runs `reopen`, which shows the tabs it brings back; a fallback that was on screen goes
+    /// with no trace, filled by them (docs/state-rules.md, principle 1: Reopen fills the fallback
+    /// instead of adding beside it).
+    func fillingFallback(_ reopen: () -> Void) {
+        let fallback = currentTab.flatMap { session.tabs.isFallback($0.id) ? $0 : nil }
+        reopen()
+        if let fallback { dropEmptyTab(fallback) }
     }
 
     /// How a close offers itself back, besides ⌘Z and shake, which every close that made a batch

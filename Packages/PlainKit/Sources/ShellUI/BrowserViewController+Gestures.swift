@@ -119,17 +119,8 @@ extension BrowserViewController {
         Haptic.close.play(in: view)
         let before = session.tabs.lastClosedBatchID
         galleryCloseAll(private: isPrivate, profile: session.tabs.activeProfile)
-        if currentTab == nil {
-            // Pinned tabs stay: the first of them takes the page, then the regular tabs after
-            // the private ones, else the search field.
-            if let pinned = session.tabs.entries(private: isPrivate).first {
-                show(session.tabs.tab(pinned.id))
-            } else if isPrivate, let regular = session.tabs.mostRecent(private: false) {
-                show(session.tabs.tab(regular))
-            } else {
-                beginAddressEditing()
-            }
-        }
+        // Nothing left of the list but its fallback: its search field, as after the last tab.
+        if let current = currentTab, session.tabs.isFallback(current.id) { beginAddressEditing() }
         if let batch = session.tabs.lastClosedBatchID, batch != before {
             offerReopen(batch, message: String(localized: "Tabs closed"))
         }

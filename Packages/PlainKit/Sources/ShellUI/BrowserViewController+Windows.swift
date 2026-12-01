@@ -55,13 +55,8 @@ extension BrowserViewController {
     public func openInThisWindow(_ url: URL, isPrivate: Bool) {
         if isShowingGallery { dismissGalleryFading() }
         endAddressEditing()
-        let tab: Tab
-        if let current = currentTab, current.isPrivate == isPrivate, session.tabs.isEmpty(current.id) {
-            tab = current
-        } else {
-            tab = session.tabs.newTab(isPrivate: isPrivate)
-            show(tab)
-        }
+        // The window's fallback of that mode takes it when it is on screen (principle 1).
+        let tab = tabForArrivingContent(private: isPrivate)
         tab.load(url)
     }
 

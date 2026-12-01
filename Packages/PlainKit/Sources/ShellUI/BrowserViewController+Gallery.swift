@@ -438,7 +438,18 @@ extension BrowserViewController: GalleryHost {
         session.tabs.closeAll(private: isPrivate, profile: profile)
         // Empty tabs alone make no batch: then there is nothing to offer.
         tabsUI.galleryCloseBatch = session.tabs.lastClosedBatchID.flatMap { $0 != before ? $0 : nil }
-        if closesShown, let next = session.tabs.selected { show(next) }
+        guard closesShown else { return }
+        if let next = session.tabs.selected {
+            show(next)
+        } else if let pinned = session.tabs.entries(private: isPrivate, profile: profile).first {
+            // Pinned tabs stay: the first of them takes the page.
+            show(session.tabs.tab(pinned.id))
+        } else if isPrivate, let regular = session.tabs.mostRecent(private: false) {
+            show(session.tabs.tab(regular))
+        } else {
+            // A window always shows a tab (principle 1).
+            showFallbackTab(private: isPrivate, profile: profile)
+        }
     }
 
     func galleryNewTab(private isPrivate: Bool, profile: ProfileID) -> TabID {
@@ -454,12 +465,15 @@ extension BrowserViewController: GalleryHost {
     /// Reopen Closed Tab from the gallery's menu (`batch` nil: the last close) or its toast (the
     /// close it was offered for). Reopened tabs are regular: the gallery shows that list.
     func galleryReopen(batch: UUID?) -> TabID? {
-        let ids = batch.map { session.tabs.reopenClosed($0) } ?? session.tabs.reopenLastClosed()
+        var ids: [TabID] = []
+        fillingFallback {
+            ids = batch.map { session.tabs.reopenClosed($0) } ?? session.tabs.reopenLastClosed()
+            if !ids.isEmpty, let selected = session.tabs.selected { show(selected) }
+        }
         guard !ids.isEmpty else {
             Haptic.nothingThere.play()
             return nil
         }
-        if let selected = session.tabs.selected { show(selected) }
         tabsUI.galleryTabs?.setShowingProfile(session.tabs.activeProfile)
         return ids.first
     }
@@ -498,6 +512,14 @@ extension BrowserViewController: GalleryHost {
         let batch = wasPrivate ? nil : tabsUI.galleryCloseBatch
         let screenTabOpen = currentTab.map { session.tabs.entry($0.id) != nil } ?? false
         let otherCount = session.tabs.entries(private: !wasPrivate).count
+        // The close left the list's fallback on screen (principle 1): the start screen with its
+        // search field, as the last close anywhere else.
+        if let current = currentTab, session.tabs.isFallback(current.id), current.isPrivate == wasPrivate {
+            dismissGalleryFading()
+            beginAddressEditing()
+            if let batch { offerReopen(batch) }
+            return
+        }
         switch GalleryRules.afterLastCard(screenTabStillOpen: screenTabOpen, otherListCount: otherCount) {
         case .openScreenTab:
             if let current = currentTab {

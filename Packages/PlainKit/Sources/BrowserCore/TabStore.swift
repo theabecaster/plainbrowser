@@ -23,6 +23,12 @@ public final class TabStore {
     public private(set) var recentlyClosed: [ClosedTabBatch]
     /// Profiles in the switcher's order, Personal first. There is always at least Personal.
     public private(set) var profiles: [Profile]
+    /// Fallback tabs: the empty tab Plain made where a list's last tab closed, or at launch with
+    /// none (docs/state-rules.md, principle 1: a window always shows a tab). Reopen and content
+    /// arriving from outside fill it instead of adding a tab; an empty tab the user opened is
+    /// never filled. A tab stops being one once something loads in it or another tab of its list
+    /// shows. Memory only: a relaunch brings it back as an ordinary empty tab.
+    public private(set) var fallbackTabIDs: Set<TabID> = []
 
     /// The engine's answer to "must this tab stay open?": playing media, in picture in picture or
     /// fullscreen, capturing camera or microphone, or downloading. Such tabs are never archived.
@@ -175,6 +181,7 @@ public final class TabStore {
         for tab in window.tabIDs + window.privateTabIDs {
             tabs[tab] = nil
             windowOfTab[tab] = nil
+            fallbackTabIDs.remove(tab)
         }
         clearOpeners(of: Set(window.tabIDs + window.privateTabIDs))
         if windows.count == 1 {
@@ -240,6 +247,27 @@ public final class TabStore {
         }
         if !isPrivate || !inBackground { saveSession() }
         return entry.id
+    }
+
+    /// Opens a list's fallback tab (`fallbackTabIDs`): an empty tab of that mode (and, for a
+    /// regular one, that profile) at the end of the list, shown in the focused pane.
+    @discardableResult
+    public func openFallback(in window: WindowID, private isPrivate: Bool, profile: ProfileID? = nil) -> TabID {
+        let id = open(in: window, isPrivate: isPrivate, profile: profile)
+        fallbackTabIDs.insert(id)
+        return id
+    }
+
+    /// Marks an empty tab as its list's fallback (a lone empty tab restored at launch stands where
+    /// "no tab" stood, as the one Plain makes).
+    public func markFallback(_ id: TabID) {
+        guard let entry = tabs[id], entry.url == nil else { return }
+        fallbackTabIDs.insert(id)
+    }
+
+    /// The tab is its list's fallback: an empty tab Plain made, still untouched.
+    public func isFallback(_ id: TabID) -> Bool {
+        fallbackTabIDs.contains(id)
     }
 
     /// Shows a tab in a pane of its window and focuses that pane. Without `pane`, a tab already on
@@ -452,6 +480,8 @@ public final class TabStore {
     /// archive can find them.
     public func updatePage(_ id: TabID, url: URL?, title: String?) {
         guard var entry = tabs[id], entry.url != url || entry.title != title else { return }
+        // Something loads in it: a tab of the user's now, never filled by Plain.
+        if url != nil { fallbackTabIDs.remove(id) }
         entry.url = url
         entry.title = title
         tabs[id] = entry
@@ -905,6 +935,7 @@ public final class TabStore {
         _ id: TabID, inPane pane: Int?, windowIndex index: Int, refillVacated: Bool = false, alone: Bool = false
     ) {
         defer { settleSplits(index) }
+        endFallbacks(besides: id, windowIndex: index)
         var window = windows[index]
         // An ordinary choice of a tab that is not on screen: a tab with a split brings its split;
         // any other tab shows alone while a split is on screen (the split stays a pair).
@@ -957,9 +988,20 @@ public final class TabStore {
         touch(id)
     }
 
+    /// Another tab of a fallback's list shows: the fallback is an ordinary empty tab from then on
+    /// (`fallbackTabIDs`).
+    private func endFallbacks(besides id: TabID, windowIndex index: Int) {
+        guard !fallbackTabIDs.isEmpty, let entry = tabs[id] else { return }
+        let list = entry.isPrivate ? windows[index].privateTabIDs : windows[index].tabIDs
+        for other in list where other != id && fallbackTabIDs.contains(other) {
+            if entry.isPrivate || tabs[other]?.profileID == entry.profileID { fallbackTabIDs.remove(other) }
+        }
+    }
+
     /// Removes a tab from window `index` and from every pane, filling those panes per `close`.
     private func remove(_ id: TabID, windowIndex index: Int) {
         guard let entry = tabs[id] else { return }
+        fallbackTabIDs.remove(id)
         var window = windows[index]
         let list = entry.isPrivate ? window.privateTabIDs : window.tabIDs
         let position = list.firstIndex(of: id)

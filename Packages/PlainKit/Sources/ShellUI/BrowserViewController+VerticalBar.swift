@@ -46,8 +46,14 @@ extension BrowserViewController {
         return engineUI.reader.webView ?? session.pool.webView(for: tab)
     }
 
+    /// The page's edge color, else the private start screen's Night where it shows beside the
+    /// column: the column meets either through the same short ramp, so the start screen's Night
+    /// and the column's lifted Night meet without a hard vertical seam.
     private func applyVerticalBarPageColor() {
+        let start = tabsUI.start
+        let startBeside = !isShowingGallery && !start.isHidden && start.window != nil
         let color = verticalBarPage.map { $0.underPageBackgroundColor ?? $0.backgroundColor ?? Palette.background }
+            ?? (startBeside ? start.groundColor : nil)
         guard view.window != nil, UIView.inheritedAnimationDuration == 0 else {
             return verticalBarGround.setPageColor(color)
         }

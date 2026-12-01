@@ -73,6 +73,13 @@ public final class EmptyTabView: UIView {
         applyGlow()
     }
 
+    /// The screen's flat ground for what continues beside it (the Duo outer screen's system
+    /// column, `VerticalBarGround`): the private Night, drawn dark. Nil on Paper, whose texture
+    /// the column's own veil already is.
+    public var groundColor: UIColor? {
+        isPrivate ? Palette.privateBackground.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)) : nil
+    }
+
     /// The main button's title; nil hides it.
     public var buttonTitle: String? {
         didSet { applyButton() }

@@ -642,6 +642,7 @@ final class PerfTests: XCTestCase {
         guard probe.waitForExistence(timeout: 3) else {
             // The item follows the model's answer, which can change between two menus (a phone's
             // model loading or busy). On the same article (checked) that is not a regression.
+            XCTAssertTrue(app.buttons["menu.settings"].exists, "More did not open the page menu again")
             XCTAssertTrue(app.webViews.staticTexts["The Quiet Page"].exists, "the menu's close left the article")
             app.tapOutsideOverlay()
             throw XCTSkip("the on-device model went away between two menus")

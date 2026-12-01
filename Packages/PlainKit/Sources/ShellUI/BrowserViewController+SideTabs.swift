@@ -369,12 +369,24 @@ extension BrowserViewController {
         return layout.sidebarOnRight != rightToLeft ? .right : .left
     }
 
-    /// The swipe in from the sidebar's edge may begin: the sidebar is hidden and nothing else holds
-    /// the screen (`SidebarEdgeSwipe`).
+    /// The swipe in from the sidebar's edge may begin: the sidebar is hidden, nothing else holds
+    /// the screen, and the page has no history that way (owner, 2026-12-01: "Go back"). The edge is
+    /// the page's history first, as without the sidebar: Left's (leading) edge goes back, or to
+    /// the opener on a child's first page; Right's (trailing) edge goes forward. Only where that
+    /// edge has nothing does it show the sidebar (`SidebarEdgeSwipe`).
     var sidebarEdgeSwipeMayBegin: Bool {
         guard let layout = duo.layout, layout.showsSidebar, layout.sidebar == .hidden else { return false }
-        return !isEditingAddress && !isShowingGallery && presentedViewController == nil && !duo.isDraggingSidebar
-            && !sidePaneUI.isAnimating
+        guard !isEditingAddress, !isShowingGallery, presentedViewController == nil, !duo.isDraggingSidebar,
+              !sidePaneUI.isAnimating else { return false }
+        return !sidebarEdgeHasHistory(onRight: layout.sidebarOnRight)
+    }
+
+    /// The page's own swipe owns the sidebar's edge now: Back (or the opener) on the leading
+    /// edge, Forward on the trailing one (the side pane's rule, `edgeSwipeGoesForward`).
+    private func sidebarEdgeHasHistory(onRight: Bool) -> Bool {
+        guard let tab = currentTab else { return false }
+        if onRight { return tab.canGoForward && !isShowingReader }
+        return tab.canGoBack || returnsToOpener(tab) || summaryUI.returnTab === tab
     }
 
     /// The edge swipe drives the sidebar's own drag from Hidden: `widening` is the finger's travel

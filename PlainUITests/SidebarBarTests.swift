@@ -4,7 +4,8 @@ import XCTest
 /// The skinny bar and the full sidebar (owner, 2026-12-01; docs/decisions.md, "The skinny bar and
 /// the full sidebar"): with Tab Layout Left or Right the top bar keeps Back, Forward, the pill and
 /// the sidebar's toggle on the sidebar's side; New Tab, the mode, All Tabs and More live in the
-/// sidebar; a swipe in from the sidebar's edge shows it while hidden.
+/// sidebar; with the sidebar hidden its edge goes through the page's history first and shows the
+/// sidebar where that way is empty (owner: "Go back").
 ///
 /// They need a regular-width window: the Duo's inner screen unfolded (`scripts/duo-fold.sh <sim>
 /// Open`) or an iPad. Elsewhere they skip.
@@ -169,6 +170,41 @@ final class SidebarBarTests: XCTestCase {
             page.swipeUp(velocity: .fast)
             page.swipeDown(velocity: .fast)
             Thread.sleep(forTimeInterval: 0.5)
+        }
+    }
+
+    /// History first (owner, 2026-12-01: "Go back"): with the sidebar hidden its edge goes back
+    /// (Left) or forward (Right) while the page has history that way, exactly as without the
+    /// sidebar; only once that way is empty does the same swipe show the sidebar.
+    func testTheEdgeGoesThroughHistoryBeforeItShowsTheSidebar() throws {
+        for layout in ["left", "right"] {
+            let app = try launch(layout)
+            go(app, to: "/a", heading: "Page A")
+            go(app, to: "/b", heading: "Page B")
+            let fromLeft = layout == "left"
+            if !fromLeft {
+                app.buttons["back"].tap()
+                XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 5), "right: back on A, B forward")
+            }
+            let sidebar = sidebar(app)
+            XCTAssertTrue(sidebar.waitForExistence(timeout: 3))
+            app.buttons["tabs"].tap()
+            wait("\(layout): hidden") { !sidebar.exists }
+            let window = app.windows.firstMatch
+            let edge = window.coordinate(withNormalizedOffset: CGVector(dx: fromLeft ? 0 : 1, dy: 0.55))
+                .withOffset(CGVector(dx: fromLeft ? 1 : -1, dy: 0))
+            let swipe = { edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: fromLeft ? 400 : -400, dy: 0)),
+                                     withVelocity: .fast, thenHoldForDuration: 0) }
+            swipe()
+            let target = fromLeft ? "Page A" : "Page B"
+            XCTAssertTrue(app.webViews.staticTexts[target].waitForExistence(timeout: 5), "\(layout): the edge went through history")
+            Thread.sleep(forTimeInterval: 1)
+            XCTAssertFalse(sidebar.exists, "\(layout): the sidebar stays hidden while the edge has history")
+            // Nothing more that way: the same swipe shows the sidebar.
+            swipe()
+            wait("\(layout): no history left, the swipe showed the sidebar") { sidebar.exists && sidebar.frame.width > 40 }
+            XCTAssertTrue(app.webViews.staticTexts[target].exists, "\(layout): still on \(target)")
+            app.terminate()
         }
     }
 

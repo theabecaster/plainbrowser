@@ -138,8 +138,8 @@ and the pill's halo over dark pages are under "Device pass").
 ## Device pass (owner)
 
 - **Sidebar layouts (2026-12-01):** Left and Right on the inner screen: the compact pill reads
-  well and Reload is easy to hit; the left-edge swipe shows a hidden sidebar (Back is then the
-  button only while it is hidden); the footer (Private, All Tabs, More) feels complete.
+  well and Reload is easy to hit; with the sidebar hidden the left edge still goes back,
+  and shows the sidebar once there is nothing back; the footer (Private, All Tabs, More) feels complete.
 
 - **Tabs on the bar (2026-11-30):** on the Duo's inner screen and an iPad, with Safari 27 beside
   it (the 10-minute recording, tab-model doc 1.5): one tab shows the row; the hairline between

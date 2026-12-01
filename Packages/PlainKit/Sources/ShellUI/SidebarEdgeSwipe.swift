@@ -2,13 +2,14 @@
 import BrowserCore
 import UIKit
 
-/// The swipe in from the sidebar's edge shows a hidden sidebar (owner, 2026-12-01: "swiping from
-/// the side the tabs pane is on should show it"): Tab Layout Left takes the leading edge, Right
-/// the trailing one (mirrored in right-to-left, as the column is). While the sidebar is hidden its
-/// edge is the sidebar's: WebKit's swipe back (or forward) and the side pane's swipe wait for this
-/// one to fail, so they run only where it does not begin. Shown, the sidebar's own drag hides it
-/// again, and the page's edge beside it is the page's. The edge follows the finger 1:1 through the
-/// sidebar's drag (Hidden, Rail, Expanded) and springs to rest with it
+/// The swipe in from the sidebar's edge shows a hidden sidebar where the page has no history
+/// that way (owner, 2026-12-01: "swiping from the side the tabs pane is on should show it", then
+/// "Go back"): Tab Layout Left takes the leading edge, Right the trailing one (mirrored in
+/// right-to-left, as the column is). With history that way the edge is the page's, as without
+/// the sidebar: WebKit's swipe back (or the opener swipe) or forward runs, and this one does not
+/// begin. Where it begins, WebKit's swipes and the side pane's on the same edge wait for it to
+/// fail. Shown, the sidebar's own drag hides it again. The edge follows the finger 1:1 through
+/// the sidebar's drag (Hidden, Rail, Expanded) and springs to rest with it
 /// (docs/state-rules.md, "The sidebar"; docs/decisions.md, "The skinny bar and the full sidebar").
 final class SidebarEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
     weak var browser: BrowserViewController?

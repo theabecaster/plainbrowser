@@ -5706,16 +5706,18 @@ tabs are." Design reviewed by Codex in two rounds before building.
 - **From the first tab** (`FixedChoices.sidebarShowsWithOneTab`): New Tab lives in the sidebar,
   so a one-tab window needs it, and it never comes or goes as tabs open and close (as D7 A for
   the row). Supersedes the second-tab rule for the sidebar (2026-11-27, 2026-11-29).
-- **The edge swipe** (`SidebarEdgeSwipe`): while the sidebar is hidden its screen edge (leading
-  for Left, trailing for Right, mirrored in right-to-left) shows it, following the finger through
-  the sidebar's own drag (Hidden, Rail, Expanded) and its spring. WebKit's back or forward swipe,
-  the opener swipe and the side pane's swipe on that edge wait for it to fail. Chosen over
-  "history first" (the side pane's rule), which Codex rounds 1 and 2 found defeats the request:
-  with Left most pages have Back history, so the swipe would almost never show the sidebar. The
-  cost: with the sidebar hidden on the left, Back is the button (and ⌘[), not the edge; shown, the
-  page's edge beside it is WebKit's Back again. A swipe on the sidebar toward its edge hides it.
-  Owner to confirm on the device. Signpost `sidebar.footer` ("edge swipe", "all tabs", "more");
-  the switch is `private.mode` ("sidebar in", "sidebar out").
+- **The edge swipe** (`SidebarEdgeSwipe`): history first. Owner, asked whether Back or the
+  sidebar wins the left edge while the sidebar is hidden: "Go back". So with the sidebar hidden
+  its screen edge (leading for Left, trailing for Right, mirrored in right-to-left) goes back (or
+  to the opener on a child's first page) or forward whenever the page has history that way,
+  exactly as without the sidebar; only where that way is empty does the same swipe show the
+  sidebar, following the finger through the sidebar's own drag (Hidden, Rail, Expanded) and its
+  spring. Kept the reveal rather than the toggle alone: it only ever takes a swipe that would do
+  nothing, the side pane's trailing-edge rule works the same way, and the toggle stays the
+  always-there way. Where it begins, the side pane's swipe on that edge waits for it to fail. A
+  swipe on the sidebar toward its edge hides it. Built first (same day) with the sidebar winning
+  its edge whenever hidden; replaced by the owner's answer. Signpost `sidebar.footer` ("edge
+  swipe", "all tabs", "more"); the switch is `private.mode` ("sidebar in", "sidebar out").
 - **Kept from round 2 as polish:** All Tabs stays a row (More is the page sheet, which has no
   switcher); footer rows keep 44 pt and truncate titles on one line at the largest text sizes, as
   the tab rows do.

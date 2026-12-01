@@ -91,9 +91,14 @@ final class GalleryTabs: TabGalleryDataSource {
     /// The site's icon on a tile of its own (a dark mark shows on any card); nil until the site
     /// has one, and the card shows its placeholder.
     func favicon(for id: UUID) async -> UIImage? {
+        await favicon(for: id, pixelSize: FixedChoices.faviconPixelSize)
+    }
+
+    /// At `pixelSize`: a card's site icon (a tab with no picture yet) shows it larger.
+    func favicon(for id: UUID, pixelSize: Int) async -> UIImage? {
         guard let site = FaviconService.site(of: engineTabs.existingTab(id)?.url ?? engineTabs.entry(id)?.url) else { return nil }
         return await engineTabs.pool.favicons.icon(
-            site: site, scope: engineTabs.iconScope(of: id), pixelSize: FixedChoices.faviconPixelSize, plated: true
+            site: site, scope: engineTabs.iconScope(of: id), pixelSize: pixelSize, plated: true
         )?.image
     }
 
@@ -180,6 +185,12 @@ final class GalleryTabs: TabGalleryDataSource {
 
     func showArchive() {
         host?.galleryShowArchive(of: shownProfile)
+    }
+
+    /// The shown profile's tabs archived since the switcher last said so; private tabs are never
+    /// archived, so the private list has nothing to say (and the count waits for the regular one).
+    func takeArchiveNotice() -> Int {
+        isShowingPrivateTabs ? 0 : engineTabs.store.takeArchiveNotice(for: shownProfile)
     }
 
     func returnToPage() {

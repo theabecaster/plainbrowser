@@ -1,0 +1,196 @@
+import XCTest
+
+/// The switcher's cards for tabs never shown since launch (F10 of
+/// docs/research/tab-model-2026-11-30.md: the site on paper, never a dark slab) and the
+/// "N tabs archived · Show" notice after an archive pass (D5). Pages come from the local
+/// TestServer; relaunches use the test store.
+@MainActor
+final class CardsArchiveTests: XCTestCase {
+    private var server: TestServer!
+    /// Eight days: past the default archive interval (a week). The tabs' clock runs this far ahead.
+    private static let weekAway = ["-PlainAwayOffset", "691200"]
+
+    private func launch(_ arguments: [String]) throws -> XCUIApplication {
+        continueAfterFailure = false
+        if server == nil {
+            server = try TestServer()
+            try server.start()
+            addTeardownBlock { [server] in server?.stop() }
+        }
+        let app = XCUIApplication.isolated()
+        app.launchArguments += arguments
+        app.launch()
+        XCTAssertTrue(app.waitForFirstScreen())
+        return app
+    }
+
+    private func go(_ app: XCUIApplication, to path: String, heading: String) {
+        let field = app.textFields["searchField"]
+        if !(field.exists && field.hasKeyboardFocus) {
+            app.buttons["addressPill"].tap()
+            XCTAssertTrue(field.waitForExistence(timeout: 2))
+        }
+        field.typeText(server.address(path) + "\n")
+        XCTAssertTrue(app.webViews.staticTexts[heading].waitForExistence(timeout: 10), "page \"\(heading)\" did not show")
+    }
+
+    /// Picks `item` from the tabs button's menu (a long press).
+    private func tabsMenu(_ app: XCUIApplication, pick item: String) {
+        let tabs = app.buttons["tabs"]
+        XCTAssertTrue(tabs.waitForExistence(timeout: 2))
+        tabs.press(forDuration: 1.0)
+        let inMenu = NSPredicate(
+            format: "label BEGINSWITH %@ AND NOT (identifier IN %@)", item, ["tabStrip.newTab", "sideTabs.newTab"]
+        )
+        let action = app.buttons.matching(inMenu).firstMatch
+        XCTAssertTrue(action.waitForExistence(timeout: 3), "\"\(item)\" is not in the tabs menu")
+        action.tap()
+    }
+
+    /// Page A's "Go to B" link, opened in the background: a tab that is never shown.
+    private func openBInBackground(_ app: XCUIApplication) {
+        let link = app.webViews.links["Go to B"]
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.press(forDuration: 1.2)
+        let item = app.buttons["linkMenu.openInBackground"]
+        XCTAssertTrue(item.waitForExistence(timeout: 4), "the link menu offers Open in Background")
+        item.tap()
+        // Its page loads behind (the title the card shows).
+        Thread.sleep(forTimeInterval: 2)
+    }
+
+    private func openGallery(_ app: XCUIApplication) -> XCUIElement {
+        let tabs = app.buttons["tabs"]
+        XCTAssertTrue(tabs.waitForExistence(timeout: 3))
+        tabs.tap()
+        let gallery = app.scrollViews["tabGallery"]
+        XCTAssertTrue(gallery.waitForExistence(timeout: 3))
+        return gallery
+    }
+
+    private func card(_ app: XCUIApplication, _ title: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "tabCard")
+            .matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+    }
+
+    /// The mean brightness (0...1) of the lower half of `element` on screen: a card's picture,
+    /// below its title row.
+    private func brightness(of element: XCUIElement) -> CGFloat {
+        let shot = XCUIScreen.main.screenshot()
+        let image = shot.image
+        guard let cg = image.cgImage else { return 0 }
+        let scale = CGFloat(cg.width) / image.size.width
+        let frame = element.frame.intersection(CGRect(origin: .zero, size: image.size))
+        let lower = CGRect(x: frame.minX + frame.width * 0.15, y: frame.midY, width: frame.width * 0.7, height: frame.height * 0.4)
+        let pixels = CGRect(x: lower.minX * scale, y: lower.minY * scale, width: lower.width * scale, height: lower.height * scale)
+        guard pixels.width >= 1, pixels.height >= 1, let crop = cg.cropping(to: pixels.integral) else { return 0 }
+        let side = 16
+        var rgba = [UInt8](repeating: 0, count: side * side * 4)
+        let context = CGContext(
+            data: &rgba, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )
+        context?.draw(crop, in: CGRect(x: 0, y: 0, width: side, height: side))
+        var sum = 0
+        for i in stride(from: 0, to: rgba.count, by: 4) { sum += Int(rgba[i]) + Int(rgba[i + 1]) + Int(rgba[i + 2]) }
+        return CGFloat(sum) / CGFloat(side * side * 3 * 255)
+    }
+
+    private func keep(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    /// A tab never shown since launch draws its site on paper in the light appearance, where the
+    /// switcher used to show a dark slab: its card is bright, and names the page.
+    func testRelaunchedTabsNeverShownDrawTheirSiteOnPaper() throws {
+        var app = try launch(["-PlainTestStore", "-PlainResetStore"])
+        go(app, to: "/a", heading: "Page A")
+        openBInBackground(app)
+        XCUIApplication.leaveForAnotherApp()
+        Thread.sleep(forTimeInterval: 2)
+        app.terminate()
+
+        app = try launch(["-PlainTestStore"])
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 10))
+        _ = openGallery(app)
+        let unseen = card(app, "Plain Test B")
+        XCTAssertTrue(unseen.waitForExistence(timeout: 3), "the background tab came back as a card with its title")
+        // Pictures decode off the main thread: give the card a moment to settle.
+        Thread.sleep(forTimeInterval: 1)
+        keep("relaunch-unseen-card")
+        let light = brightness(of: unseen)
+        XCTAssertGreaterThan(light, 0.6, "the never-shown tab's card is paper in the light appearance, not a dark slab")
+    }
+
+    /// An archive pass at launch moves the idle tabs and the switcher says so once: "2 tabs
+    /// archived · Show". Show opens Archived Tabs; the next open of the switcher says nothing.
+    func testArchivePassSaysSoOnceAndShowOpensArchivedTabs() throws {
+        var app = try launch(["-PlainTestStore", "-PlainResetStore"])
+        go(app, to: "/a", heading: "Page A")
+        tabsMenu(app, pick: "New Tab")
+        go(app, to: "/b", heading: "Page B")
+        tabsMenu(app, pick: "New Tab")
+        go(app, to: "/c", heading: "Page C")
+        XCUIApplication.leaveForAnotherApp()
+        Thread.sleep(forTimeInterval: 2)
+        app.terminate()
+
+        // A week later: a fresh search over Page C, and A and B archived.
+        app = try launch(["-PlainTestStore"] + Self.weekAway)
+        let card = app.otherElements["searchCard"]
+        if card.waitForExistence(timeout: 3) {
+            card.swipeDown()
+        } else if app.keyboards.firstMatch.exists {
+            app.typeText(XCUIKeyboardKey.escape.rawValue)
+        }
+        XCTAssertTrue(app.webViews.staticTexts["Page C"].waitForExistence(timeout: 10))
+        // The pass runs once the settings are in.
+        Thread.sleep(forTimeInterval: 2)
+        _ = openGallery(app)
+        let notice = app.otherElements["archiveNotice"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 3), "the switcher says the pass archived tabs")
+        XCTAssertTrue(app.staticTexts["2 tabs archived"].exists, "it counts the two idle tabs")
+        keep("archive-notice")
+        let show = app.buttons["archiveNotice.show"]
+        XCTAssertTrue(show.isHittable)
+        show.tap()
+        let sheet = app.otherElements["archiveSheet"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 4), "Show opens Archived Tabs")
+        XCTAssertEqual(sheet.buttons.matching(identifier: "archiveRow").count, 2)
+        keep("archive-from-notice")
+        sheet.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 4))
+
+        // Leave the switcher and open it again: said once.
+        let galleryDone = app.buttons["galleryDone"]
+        if galleryDone.waitForExistence(timeout: 2) { galleryDone.tap() }
+        XCTAssertTrue(app.scrollViews["tabGallery"].waitForNonExistence(timeout: 4))
+        _ = openGallery(app)
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertFalse(notice.exists, "the notice shows once per pass")
+    }
+
+    /// Captures for the design review (PLAIN_CAPTURE=1; PLAIN_CAPTURE_TAG names the appearance):
+    /// a never-shown regular card beside a page's, and a never-shown private one.
+    func testCaptureNeverShownCards() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let tag = ProcessInfo.processInfo.environment["PLAIN_CAPTURE_TAG"] ?? "light"
+        let app = try launch(["-PlainInMemoryStore"])
+        go(app, to: "/a", heading: "Page A")
+        openBInBackground(app)
+        _ = openGallery(app)
+        Thread.sleep(forTimeInterval: 1.5)
+        keep("cards-\(tag)-regular")
+        app.buttons["galleryDone"].tap()
+        Thread.sleep(forTimeInterval: 1)
+        tabsMenu(app, pick: "New Private Tab")
+        go(app, to: "/a", heading: "Page A")
+        openBInBackground(app)
+        _ = openGallery(app)
+        Thread.sleep(forTimeInterval: 1.5)
+        keep("cards-\(tag)-private")
+    }
+}

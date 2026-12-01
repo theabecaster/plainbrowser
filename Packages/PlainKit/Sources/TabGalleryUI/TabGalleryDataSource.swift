@@ -99,6 +99,9 @@ public protocol TabGalleryDataSource: AnyObject {
     func thumbnail(for id: UUID) async -> UIImage?
     /// The tab's site icon, if known.
     func favicon(for id: UUID) async -> UIImage?
+    /// The tab's site icon read for `pixelSize` pixels square (a card's site icon, larger than a
+    /// title row's). Defaults to `favicon(for:)`.
+    func favicon(for id: UUID, pixelSize: Int) async -> UIImage?
 
     /// The user opened `id` from the gallery. The shell runs the open transition.
     func selectTab(_ id: UUID)
@@ -126,6 +129,9 @@ public protocol TabGalleryDataSource: AnyObject {
     var canShowArchive: Bool { get }
     /// "Archived Tabs" from the gallery menu: the shell presents the archive.
     func showArchive()
+    /// How many tabs of the shown list the archive passes moved since the switcher last said so,
+    /// clearing it (the "3 tabs archived · Show" notice shows once per pass). 0: nothing to say.
+    func takeArchiveNotice() -> Int
     /// The empty space was tapped while the tab on screen is not a card in the list (an empty tab,
     /// or a tab of the other list): the shell goes back to it as it is.
     func returnToPage()
@@ -146,6 +152,7 @@ public protocol TabGalleryDataSource: AnyObject {
 }
 
 extension TabGalleryDataSource {
+    public func favicon(for id: UUID, pixelSize: Int) async -> UIImage? { await favicon(for: id) }
     public var canOpenInOtherPane: Bool { false }
     public func openInOtherPane(_ id: UUID) {}
     public var supportsPrivateTabs: Bool { false }
@@ -154,6 +161,7 @@ extension TabGalleryDataSource {
     public func cardCount(private isPrivate: Bool) -> Int { isPrivate == isShowingPrivateTabs ? tabs.count : 0 }
     public var canShowArchive: Bool { false }
     public func showArchive() {}
+    public func takeArchiveNotice() -> Int { 0 }
     public func returnToPage() {}
     @discardableResult public func reopenOfferedTab() -> UUID? { reopenClosedTab() }
     public var profileCount: Int { 0 }

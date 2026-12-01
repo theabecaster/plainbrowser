@@ -143,6 +143,8 @@ extension BrowserViewController: GalleryHost {
         view.insertSubview(gallery.view, aboveSubview: pageAreaTopView)
         gallery.pageTopInset = currentTab.map { session.pool.obscuredTop(for: $0) } ?? 0
         gallery.prepareToShow()
+        // Tabs an archive pass moved since the switcher last said so: once, with the bar.
+        gallery.showArchiveNotice(animated: false)
         gallery.view.isHidden = false
         tabsUI.gallery = gallery
         // The gallery has its own bar: the system's vertical bar (Duo) empties rather than hides,

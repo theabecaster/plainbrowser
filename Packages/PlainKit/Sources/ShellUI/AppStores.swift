@@ -25,8 +25,11 @@ public final class AppStores {
 
     /// - Parameter profileData: where profiles other than Personal keep their history (the app
     ///   decides it from the test isolation: in memory for an isolated in-memory run).
-    public init(database: @escaping DatabaseProvider, profileData: ProfileDataLocation) {
-        tabs = AppTabs(database: database)
+    ///   `now`: the tabs' clock (`AppTabs`).
+    public init(
+        database: @escaping DatabaseProvider, profileData: ProfileDataLocation, now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        tabs = AppTabs(database: database, now: now)
         self.profileData = ProfileDatabases(main: database, location: profileData)
         contentModes = StorageSiteContentModeStore(database: database)
         pageZooms = StorageSitePageZoomStore(database: database)

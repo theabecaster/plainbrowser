@@ -391,7 +391,12 @@ extension BrowserViewController {
         tabsUI.isArchiving = true
         Task { [weak self, session] in
             await session.tabs.archiveIdleTabs(after: setting)
-            self?.tabsUI.isArchiving = false
+            guard let self else { return }
+            tabsUI.isArchiving = false
+            // The switcher up and at rest says so now; otherwise it says so when it next opens.
+            if tabsUI.galleryTransition == nil, presentedViewController == nil {
+                tabsUI.gallery?.showArchiveNotice(animated: true)
+            }
         }
     }
 

@@ -973,6 +973,11 @@ public enum FixedChoices {
     /// read a few words and reach the button, gone before it is in the way. The gallery's Reopen
     /// toast uses it too.
     public static let toastDuration = Duration.seconds(4)
+    /// The switcher's "3 tabs archived · Show" after an archive pass (D5 of
+    /// docs/research/tab-model-2026-11-30.md) stays this long, twice a toast's: it reports
+    /// something that happened while the user was away, shows only once per pass, and is read
+    /// while the eye is still finding its tabs. A scroll keeps it; any other action ends it.
+    public static let archiveNoticeDuration = Duration.seconds(8)
     /// A bar gesture with nothing to do (a sideways swipe with one tab, a swipe up with nothing to
     /// switch to) moves the page at most this far, rubber-banded, then springs back with the
     /// "nothing there" haptic: enough to read as an answer to the finger, never as a page moving.

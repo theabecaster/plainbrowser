@@ -452,6 +452,26 @@ final class RecordingPersistence: TabPersistence {
         #expect(store.tabs[empty] != nil)
     }
 
+    /// The switcher's "N tabs archived" (D5): each pass adds its tabs to their profile's count,
+    /// and taking the count clears it, so the notice shows once per pass.
+    @Test func archivePassesCountTabsForTheSwitchersNoticeOnce() async {
+        let store = makeStore()
+        let work = store.addProfile(named: "Work")!
+        let a = store.open(url("a"), inBackground: true)
+        let b = store.open(url("b"), inBackground: true)
+        let w = store.open(url("w"), inBackground: true, profile: work)
+        store.open(url("shown"))
+        clock.advance(ArchiveAfter.oneDay.interval! + 1)
+        #expect(Set(await store.archiveIdleTabs(after: .oneDay)) == [a, b, w])
+        #expect(store.unannouncedArchived == [Profile.defaultID: 2, work: 1])
+        #expect(store.takeArchiveNotice(for: Profile.defaultID) == 2)
+        #expect(store.takeArchiveNotice(for: Profile.defaultID) == 0, "said once")
+        #expect(store.unannouncedArchived == [work: 1], "another profile's count waits for its list")
+        // A pass that moves nothing says nothing.
+        #expect(await store.archiveIdleTabs(after: .oneDay).isEmpty)
+        #expect(store.takeArchiveNotice(for: Profile.defaultID) == 0)
+    }
+
     @Test func archiveIntervalsFollowTheSetting() async {
         let store = makeStore()
         let tab = store.open(url("a"), inBackground: true)

@@ -358,6 +358,8 @@ public enum Signposts {
     public static let galleryOpen: StaticString = "gallery.open"
     /// Event: the archive screen opened from the gallery.
     public static let archiveShow: StaticString = "archive.show"
+    /// Event: the switcher said "N tabs archived · Show" after an archive pass (the count).
+    public static let archiveNotice: StaticString = "archive.notice"
     /// Interval: the Archive screen reads its tabs and puts them in their sections (open, search).
     public static let archiveLoad: StaticString = "archive.load"
     /// Event: private browsing turned on or off (the gallery, the wide tab list's switch, a split ended by it).

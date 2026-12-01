@@ -43,9 +43,15 @@ public final class AppTabs {
     /// `SceneState`); windows outside it are orphans. Nil: none are.
     public var sessionWindowIDs: (() -> Set<WindowID>)?
 
-    public init(database: @escaping DatabaseProvider) {
+    /// The store's clock (`TabStore(now:)`): the archive's idle check and every tab's last use.
+    private let now: @Sendable () -> Date
+
+    /// - Parameter now: the tabs' clock; UI tests run it ahead (`-PlainAwayOffset`) to reach an
+    ///   archive pass without waiting a week.
+    public init(database: @escaping DatabaseProvider, now: @escaping @Sendable () -> Date = { Date() }) {
         self.database = database
-        store = TabStore(session: TabSession(windows: []))
+        self.now = now
+        store = TabStore(session: TabSession(windows: []), now: now)
         // A fresh store has one empty window no scene asked for; claims replace it.
         unclaimedPlaceholder = store.windows.first?.id
         wireStore()
@@ -184,7 +190,7 @@ public final class AppTabs {
         session.tabs += current.session.tabs
         self.remapped = remapped
         claimed = Set(claimed.map { remapped[$0] ?? $0 })
-        let loaded = TabStore(session: session, persistence: database.tabSession)
+        let loaded = TabStore(session: session, persistence: database.tabSession, now: now)
         store = loaded
         wireStore()
         // Empty tabs come back like any tab (state rules, principle 7).

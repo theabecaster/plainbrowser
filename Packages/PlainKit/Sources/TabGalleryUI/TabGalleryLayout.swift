@@ -114,6 +114,17 @@ struct TabGalleryMetrics: Equatable {
     static let faviconSize: CGFloat = 20
     /// The gap between the title row and its card.
     static let headerGap: CGFloat = 8
+    /// A card with no picture yet (a tab not shown since launch, docs/decisions.md, "A tab never
+    /// shown draws its site"): the site's icon at this side, over its title and host on paper. The
+    /// icon is decoded once at this size and the title row's 20 pt icon shows the same image, so a
+    /// card still decodes one icon.
+    static let siteIconSide: CGFloat = 32
+    /// The title on such a card: this share of the card's width in points, kept inside the range,
+    /// so it reads as a page's title in miniature on a phone's cascade card and a small grid card.
+    static let siteTitleWidthShare: CGFloat = 0.072
+    static let siteTitleSize: ClosedRange<CGFloat> = 13...21
+    /// The most title lines such a card shows before it truncates.
+    static let siteTitleLines = 3
     /// The × on a card: a plate this wide inside a `Metrics.tapTarget` hit area, its glyph this
     /// big. Small enough to stay quiet next to the title, as Safari's.
     static let closePlateSide: CGFloat = 24

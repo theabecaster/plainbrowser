@@ -178,13 +178,14 @@ struct TierTests {
         defer { harness.cleanUp() }
         var timings: [(snapshot: Duration, write: Duration)] = []
         harness.pool.thumbnails.onStored = { _, snapshot, write in timings.append((snapshot, write)) }
+        // The test window is never drawn on screen, so its snapshots are one flat color, which
+        // the service drops as no picture (`ThumbnailService.isFlat`); this measures the cost.
+        harness.pool.thumbnails.keepsFlatSnapshots = true
         let tab = harness.pool.makeTab()
         for round in 0..<10 {
             harness.pool.attach(tab, to: harness.container)
-            // WebKit draws the page first: a snapshot of a page not drawn yet is one flat color,
-            // which is no picture (`ThumbnailService.isFlat`) and is not stored.
             if round == 0 { try await harness.load("/tall", in: tab) }
-            try await Task.sleep(for: .milliseconds(round == 0 ? 800 : 50))
+            try await Task.sleep(for: .milliseconds(50))
             harness.pool.detach(tab)
             try await waitUntil("thumbnail \(round)") { timings.count == round + 1 }
         }

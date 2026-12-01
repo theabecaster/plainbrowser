@@ -24,6 +24,9 @@ public final class ThumbnailService {
     /// Test hook: called on the main thread after a capture's file is written, with the time the
     /// main thread waited for the snapshot and the off-main encode-and-write time.
     var onStored: ((UUID, _ snapshot: Duration, _ encodeAndWrite: Duration) -> Void)?
+    /// Test hook: keep a snapshot of one flat color (a test window WebKit never draws in still
+    /// measures the capture's cost).
+    var keepsFlatSnapshots = false
 
     init(directory: URL) {
         self.directory = directory
@@ -85,7 +88,7 @@ public final class ThumbnailService {
                 // shown (docs/research/tab-model-2026-11-30.md, F10). Checked off the main thread.
                 let isBlank = await Self.isFlat(image)
                 guard let self, self.generations[id] == generation else { return }
-                if isBlank {
+                if isBlank, !self.keepsFlatSnapshots {
                     self.remove(id)
                     tab?.thumbnailRevision += 1
                     return
@@ -112,18 +115,19 @@ public final class ThumbnailService {
     }
 
     /// Whether the picture is one flat color (`EngineChoices.blankThumbnailTolerance`): drawn
-    /// into 16 × 16 pixels, no channel of any pixel strays from the first pixel's by more.
+    /// into 32 × 32 pixels (each the average of its area, so a line of text still darkens its
+    /// cells), no channel of any pixel strays from the first pixel's by more.
     @concurrent
     nonisolated static func isFlat(_ image: UIImage) async -> Bool {
         guard let cg = image.cgImage else { return false }
-        let side = 16
+        let side = 32
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
             guard let context = CGContext(
                 data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
             ) else { return false }
-            context.interpolationQuality = .low
+            context.interpolationQuality = .high
             context.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
             return true
         }

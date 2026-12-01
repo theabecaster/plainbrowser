@@ -455,9 +455,10 @@ extension BrowserViewController: GalleryHost {
     }
 
     func galleryNewTab(private isPrivate: Bool, profile: ProfileID) -> TabID {
-        // The window's fallback of that list is the new tab (principle 1 of the tab model).
-        if let current = currentTab, session.tabs.isFallback(current.id), current.isPrivate == isPrivate,
-           isPrivate || current.profileID == profile {
+        // The window's fallback of that list is the new tab; one of another list takes its place
+        // and the fallback goes with no trace (`openNewTab`, principle 1 of the tab model).
+        let fallback = currentTab.flatMap { session.tabs.isFallback($0.id) ? $0 : nil }
+        if let current = fallback, current.isPrivate == isPrivate, isPrivate || current.profileID == profile {
             session.tabs.store.endFallback(current.id)
             dismissGalleryFading()
             beginAddressEditing()
@@ -469,6 +470,7 @@ extension BrowserViewController: GalleryHost {
         // Straight to the search field: it rises over the fading gallery.
         dismissGalleryFading()
         beginAddressEditing()
+        if let fallback { dropEmptyTab(fallback) }
         return tab.id
     }
 

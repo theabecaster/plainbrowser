@@ -5860,3 +5860,9 @@ From the polish backlog (sidebar, start and downloads lanes' reviews).
   one line where it fits; else the file's name on the first line, cut in its middle if it must be
   (its extension kept), and "downloaded" or "didn't download" on the second, never a break inside
   either. VoiceOver hears the one sentence.
+- **Right-to-left on the Duo's inner screen** (found by the new RTL test): the top bar kept its
+  status-corner clearance on the leading and trailing sides, but the corner is a place on the
+  screen, so in right-to-left the bar ran under the clock and the sidebar's toggle sat beneath
+  the status items, out of reach. The clearance now holds the screen's left and right sides, and
+  the sidebar's first row goes on the bar's row by the sidebar's screen side. The sidebar's rows
+  themselves don't mirror yet (polish backlog).

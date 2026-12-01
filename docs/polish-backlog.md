@@ -85,6 +85,15 @@ and the pill's halo over dark pages are under "Device pass").
   the title (`.extraExtraExtraLarge`), as the footer rows' glyphs now are. Left alone here: the
   tab close paths belonged to the tabmenus lane.
 
+### The sidebar in right-to-left (2026-12-01, polish lane RTL captures, Duo inner)
+
+- **Its rows don't mirror.** The rows lay out in left-based frames (`SideTabCell`,
+  `SideActionRow`) inside a content view anchored to the leading edge at the expanded width. In
+  right-to-left the rail (52 pt) shows the content's far end, so the rail is empty paper; expanded
+  shows the tile on the left and the title flush right. Mirror the rows' frames (or force the
+  sidebar left-to-right with its separator and drag flipped to the screen side). Found by
+  `testTheEdgeSwipeAndTheFooterInRightToLeft`'s captures; the bar's side of it is fixed.
+
 ### Strip collapse (2026-11-28)
 
 - **Pointer and drag reveals have no UI test.** XCUITest has no iPad hover, and a drag held over

@@ -500,6 +500,8 @@ extension BrowserViewController {
         }
         engineUI.crashedTabs.remove(tab.id)
         engineUI.typedVisitTabs.remove(tab.id)
+        // The opener is Next only for a child still on its first page.
+        if tab.canGoBack { session.tabs.store.forgetOpener(of: tab.id) }
         let batchBefore = session.tabs.lastClosedBatchID
         session.tabs.close(tab.id)
         // Only a close that made a batch can be undone (a private or an empty tab never does).

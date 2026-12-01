@@ -438,6 +438,8 @@ extension BrowserViewController: GalleryHost {
         session.tabs.closeAll(private: isPrivate, profile: profile)
         // Empty tabs alone make no batch: then there is nothing to offer.
         tabsUI.galleryCloseBatch = session.tabs.lastClosedBatchID.flatMap { $0 != before ? $0 : nil }
+        // ⌘Z and shake undo it too, from every surface (docs/state-rules.md, "Closing a tab").
+        if let batch = tabsUI.galleryCloseBatch { registerUndoClose(batch) }
         guard closesShown else { return }
         if let next = session.tabs.selected {
             show(next)

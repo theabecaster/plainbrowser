@@ -258,6 +258,13 @@ public final class TabStore {
         return id
     }
 
+    /// The tab left its first page: closing it picks its neighbour, not its opener (docs/state-
+    /// rules.md, "Closing a tab": the opener is Next only for a child still on its first page).
+    public func forgetOpener(of id: TabID) {
+        guard tabs[id]?.openerID != nil else { return }
+        tabs[id]?.openerID = nil
+    }
+
     /// Marks an empty tab as its list's fallback (a lone empty tab restored at launch stands where
     /// "no tab" stood, as the one Plain makes).
     public func markFallback(_ id: TabID) {

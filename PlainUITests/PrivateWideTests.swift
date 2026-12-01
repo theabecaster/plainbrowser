@@ -186,6 +186,9 @@ final class PrivateWideTests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 3), "Close All asks first, in private too")
         XCTAssertEqual(confirm.label, "Close All 2 Private Tabs")
         confirm.tap()
+        let field = app.textFields["searchField"]
+        wait("the fresh private tab's field") { field.exists && field.hasKeyboardFocus }
+        closeSearch(app)
         wait("still private") { self.isPrivate(app) }
         XCTAssertFalse(app.webViews.staticTexts["Page B"].exists)
         XCTAssertFalse(app.webViews.staticTexts["Page C"].exists)

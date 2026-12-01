@@ -5495,3 +5495,29 @@ band stopped at the status row (73 pt) because the items share the bar's row the
   control); hiding it only once fully collapsed (the band would rise past the clock while it
   still showed).
 - iPad keeps its status bar: it spans the width, and the band already shrinks 74 to 54 under it.
+
+## The private phone bar: one glyph colour, the word kept on pages that are not secure (2026-12-01, privbar lane)
+
+A Codex design review of the iPhone phone bar in a private tab found three things; checked on
+origin/dev first (SE, 17 on its side, 17 dark, 17 with Increase Contrast).
+
+- **Reload in the pill: `Palette.privateGlyph`, semibold.** It was already pure white on Night
+  (measured on the captures), but drawn medium at the body size beside the bar's 19 pt medium
+  glyphs, so its stroke was thinner and read dimmer, most on Night. Now one token,
+  `Palette.privateGlyph` (white), for every live glyph on the private glass (the bar's buttons
+  and Reload/Stop), set with a colour transformer so neither the glass nor the button's own
+  states can dim it, and Reload is semibold at the body size on every look, so its stroke matches
+  the row's. Light and dark Plain, with and without Increase Contrast.
+- **"Private" kept whole on a page that is not secure.** The narrow pill's private fit
+  (`fitPrivateHost`) skipped pages that are not secure: those fell to the label's own middle cut,
+  which cut the word ("Priva….1.nip.io", "Pr…lhost"). Now they take the same fit: "Not Secure —"
+  in words while all of it fits, else its triangle, which stays whole ahead of the host's head
+  cut, as the word does; the word gives way below the ten-character floor as before. The Page
+  Appearance glyph's yield measures the same short form. Measured, never by device.
+- **Forward on the private phone bar: not a bug.** The review's capture was a private page opened
+  at launch with no history, so there was nowhere forward. `placeForward` and
+  `ControlRules.forwardHeld` take nothing from private; a UI test now proves Forward joins Back in
+  a private tab once there is somewhere forward
+  (`PrivateModeTests.testPrivateForwardJoinsBackWhenThereIsSomewhereForward`).
+- **Matrix rows added:** `se-land`, `mini-land`, `17-contrast`, `17-dark-contrast`
+  (`scripts/matrix.sh`; the motion column takes `contrast` for Increase Contrast).

@@ -32,6 +32,8 @@ layout.
 | `duo-outer` | iPhone Duo, closed | 466x678 outer | default | quick | The Duo as most people hold it: Plain's primary phone layout. |
 | `duo-inner` | iPhone Duo, open | 950x668 inner, landscape | default | quick | The inner screen: regular width and height, the vertical system bar, split panes and tab layouts. |
 | `mini` | iPhone 13 mini | 375x812 portrait | default | full | The narrowest screen with a notch and a Home indicator (12 mini, 13 mini, 11 Pro). |
+| `se-land` | iPhone SE (3rd generation) | 667x375 landscape | default | full | The shortest and narrowest phone on its side: the phone bar's pill at its tightest height. |
+| `mini-land` | iPhone 13 mini | 812x375 landscape | default | full | The mini on its side: the notch takes the row's leading end. |
 | `air` | iPhone Air | 420x912 portrait | default | full | The 414 to 420 class (iPhone 11, 11 Pro Max, Air), between the standard and the largest. |
 | `17-land` | iPhone 17 | landscape | default | full | iPhone landscape with compact width and height. |
 | `max-land` | iPhone 18 Pro Max | landscape | default | full | Landscape with regular width and compact height: the only iPhone with that size class pair. |
@@ -42,6 +44,8 @@ layout.
 | `duo-outer-dark` | iPhone Duo, closed | 466x678 outer | Dark appearance | full | The dark theme on Plain's primary phone layout. |
 | `duo-inner-dark` | iPhone Duo, open | inner, landscape | Dark appearance | full | The dark theme on the Duo's inner screen, where most chrome differs. |
 | `17-motion` | iPhone 17 | portrait | Reduce Motion | full | Plain's transitions crossfade instead (`Motion.prefersCrossfade`); the captures still reach every state. |
+| `17-contrast` | iPhone 17 | portrait | Increase Contrast | full | Glyphs and text on the glass, light and private, with the system's higher contrast (`simctl ui increase_contrast`). |
+| `17-dark-contrast` | iPhone 17 | portrait | Dark appearance, Increase Contrast | full | The same in the dark theme. |
 | `ipad-mini` | iPad mini (A20 Pro) | 744x1133 portrait | default | quick | The smallest iPad: the Duo inner screen's layout (top bar, strip) on its narrowest regular window. |
 | `ipad-mini-land` | iPad mini (A20 Pro) | 1133x744 landscape | default | full | The mini on its side: regular both ways, the rail and a split fit. |
 | `ipad-air` | iPad Air 11-inch (M4) | 820x1180 portrait | default | full | The common iPad size, upright. |

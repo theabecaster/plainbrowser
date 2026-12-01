@@ -1,0 +1,159 @@
+#if canImport(UIKit)
+import BrowserCore
+import DesignSystem
+@testable import ShellUI
+import Testing
+import UIKit
+
+/// The phone bar's narrow pill in a private tab (state rules §3, "A host too long for the pill";
+/// design review 2026-12-01): the mark and the whole word "Private" lead, the host is cut at its
+/// head, and the word gives way only when fewer than `privatePillKeepsHostCharacters` host
+/// characters would be left. Never "Private…" or "Priva…". Reload is `Palette.privateGlyph`.
+@MainActor
+struct AddressPillPrivateFitTests {
+    private func pill(width: CGFloat, url: URL, notSecure: Bool = false) -> AddressPill {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width + 40, height: 200))
+        let pill = AddressPill(frame: CGRect(x: 20, y: 80, width: width, height: ChromeGeometry.pillHeight))
+        window.addSubview(pill)
+        pill.isPrivateTint = true
+        pill.setPrivate(true)
+        pill.fitsNarrowRow = true
+        pill.display(url: url, notSecure: notSecure)
+        pill.setReload(.reload)
+        pill.setNeedsLayout()
+        pill.layoutIfNeeded()
+        return pill
+    }
+
+    /// What follows the word (or the mark), without the ellipsis: the host's kept end.
+    private func keptHost(_ text: String, host: String) -> Int {
+        guard let cut = text.range(of: "…") else { return host.count }
+        return text[cut.upperBound...].count
+    }
+
+    nonisolated private static let hosts = [
+        "https://developer.apple.com/design",
+        "https://developer.mozilla.org/en-US/docs/Web/HTML",
+        "https://a-very-long-subdomain.of-an-even-longer-host-name.example.com/path",
+        "https://example.com",
+    ]
+
+    /// Every width from the SE's pill to the Pro Max's: the text the pill shows always fits whole
+    /// (the label never cuts it), Private is whole or gone, and gone only below the floor.
+    @Test(arguments: hosts)
+    func privateIsWholeOrGivesWay(address: String) throws {
+        let url = try #require(URL(string: address))
+        let host = try #require(url.host())
+        for width in stride(from: CGFloat(160), through: 360, by: 10) {
+            let pill = pill(width: width, url: url)
+            let text = try #require(pill.restingHostText).string
+            #expect(pill.restingHostFits, "cut by the label at \(width): \(text)")
+            #expect(text.contains("Private") || !text.contains("Priv"), "a cut word at \(width): \(text)")
+            #expect(text.hasSuffix(host.hasPrefix("www.") ? String(host.dropFirst(4)).suffix(4) : host.suffix(4)), "the host's end at \(width): \(text)")
+            if text.contains("Private") {
+                #expect(keptHost(text, host: host) >= min(FixedChoices.privatePillKeepsHostCharacters, host.count), "too little host beside the word at \(width): \(text)")
+            }
+        }
+    }
+
+    /// A page that is not secure: the warning becomes its symbol, the word stays, and the host is
+    /// cut at its head behind the symbol, never in the middle of the word ("Priva….1.nip.io").
+    @Test func notSecureKeepsTheWordAndTheSymbol() throws {
+        let url = try #require(URL(string: "http://www.a-rather-long-host-name-for-plain.127.0.0.1.nip.io:8080/a"))
+        for width in stride(from: CGFloat(160), through: 360, by: 10) {
+            let pill = pill(width: width, url: url, notSecure: true)
+            let text = try #require(pill.restingHostText).string
+            #expect(pill.restingHostFits, "cut by the label at \(width): \(text)")
+            #expect(text.contains("Private") || !text.contains("Priv"), "a cut word at \(width): \(text)")
+            #expect(text.hasSuffix("p.io"), "the host's end at \(width): \(text)")
+            // The private mark and the warning's symbol are both attachments.
+            #expect(text.filter { $0 == "\u{FFFC}" }.count == 2, "mark and warning at \(width): \(text)")
+        }
+        // Wide enough: "Not Secure —" in words.
+        let wide = pill(width: 900, url: url, notSecure: true)
+        #expect(try #require(wide.restingHostText).string.contains("Not Secure"))
+    }
+
+    /// The short local host the design review saw as "Pr…lhost".
+    @Test func aShortNotSecureHostKeepsTheWord() throws {
+        let url = try #require(URL(string: "http://localhost:8080/a"))
+        let pill = pill(width: 250, url: url, notSecure: true)
+        let text = try #require(pill.restingHostText).string
+        #expect(text.contains("Private"), "\(text)")
+        #expect(text.hasSuffix("localhost"), "\(text)")
+        #expect(pill.restingHostFits)
+    }
+
+    /// A host too short to cut (four characters or fewer) that does not fit beside the word: the
+    /// word gives way, never cut by the label.
+    @Test func aTinyHostThatCannotFitDropsTheWord() throws {
+        let url = try #require(URL(string: "https://a.co"))
+        for width in stride(from: CGFloat(120), through: 220, by: 5) {
+            let pill = pill(width: width, url: url)
+            let text = try #require(pill.restingHostText).string
+            #expect(text.contains("Private") || !text.contains("Priv"), "a cut word at \(width): \(text)")
+            if text.contains("Private") { #expect(pill.restingHostFits, "cut by the label at \(width): \(text)") }
+        }
+    }
+
+    /// One pill resized narrower and wider, with the Page Appearance glyph at its leading end (the
+    /// moon, the narrowest case): the fit follows every width, the word once there is room stays
+    /// there for every wider width, and a wide pill shows the whole host beside the word.
+    @Test func oneResizedPillBesidePageAppearance() throws {
+        let url = try #require(URL(string: "https://developer.apple.com/design"))
+        let pill = pill(width: 360, url: url)
+        pill.setPageAppearance(.shown(.dark), isOwn: false, menu: nil, animated: false)
+        var wordFrom: CGFloat?
+        for width in Array(stride(from: CGFloat(360), through: 160, by: -10)) + Array(stride(from: CGFloat(160), through: 420, by: 10)) {
+            pill.frame.size.width = width
+            pill.setNeedsLayout()
+            pill.layoutIfNeeded()
+            let text = try #require(pill.restingHostText).string
+            #expect(text.contains("Private") || !text.contains("Priv"), "a cut word at \(width): \(text)")
+            #expect(text.hasSuffix(".com"), "the host's end at \(width): \(text)")
+            if text.contains("Private") {
+                #expect(pill.restingHostFits, "cut by the label at \(width): \(text)")
+                #expect(keptHost(text, host: "developer.apple.com") >= FixedChoices.privatePillKeepsHostCharacters, "\(width): \(text)")
+                if wordFrom == nil || width < wordFrom! { wordFrom = width }
+            } else if let from = wordFrom, width > from {
+                Issue.record("the word went at \(width) though it showed at \(from): \(text)")
+            }
+        }
+        pill.frame.size.width = 900
+        pill.setNeedsLayout()
+        pill.layoutIfNeeded()
+        #expect(try #require(pill.restingHostText).string.hasSuffix("Private  developer.apple.com"))
+    }
+
+    /// Reload on Night is the bar's live glyph colour in every state the button can be in.
+    @Test func reloadIsThePrivateGlyph() throws {
+        let url = try #require(URL(string: "https://example.com"))
+        let pill = pill(width: 300, url: url)
+        let button = try #require(pill.firstSubview { $0.accessibilityIdentifier == "pill.reload" } as? UIButton)
+        button.updateConfiguration()
+        let transformer = try #require(button.configuration?.imageColorTransformer)
+        #expect(transformer(.red) == Palette.privateGlyph)
+        #expect(button.configuration?.baseForegroundColor == Palette.privateGlyph)
+        // Back to a regular tab: ink, the system's own states.
+        pill.isPrivateTint = false
+        pill.setPrivate(false)
+        // The configuration updates in the next layout pass, as the next frame does in the app.
+        button.layoutIfNeeded()
+        pill.layoutIfNeeded()
+        let light = UITraitCollection(userInterfaceStyle: .light)
+        let ink = try #require(button.configuration?.baseForegroundColor).resolvedColor(with: light)
+        #expect(ink == Palette.textPrimary.resolvedColor(with: light))
+        #expect(button.configuration?.imageColorTransformer?(.red) != Palette.privateGlyph, "no private transformer left")
+    }
+}
+
+private extension UIView {
+    func firstSubview(where match: (UIView) -> Bool) -> UIView? {
+        for view in subviews {
+            if match(view) { return view }
+            if let found = view.firstSubview(where: match) { return found }
+        }
+        return nil
+    }
+}
+#endif

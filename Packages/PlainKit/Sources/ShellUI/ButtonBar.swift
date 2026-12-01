@@ -348,11 +348,11 @@ final class ButtonBar: UIView {
                 // Over a white page the glass still drew the glyphs dark on Night.
                 button.configurationUpdateHandler = { [weak self] button in
                     guard self?.keepsDimmedGlyphReadable == true else {
-                        button.configuration?.baseForegroundColor = button.isEnabled ? .white : UIColor(white: 1, alpha: 0.45)
+                        button.configuration?.baseForegroundColor = button.isEnabled ? Palette.privateGlyph : UIColor(white: 1, alpha: 0.45)
                         button.configuration?.imageColorTransformer = nil
                         return
                     }
-                    let color: UIColor = button.isEnabled ? .white : Palette.privateGlyphDimmed
+                    let color: UIColor = button.isEnabled ? Palette.privateGlyph : Palette.privateGlyphDimmed
                     button.configuration?.baseForegroundColor = color
                     // A disabled button dims its color again on its own: on Night that left a
                     // lone Back as an empty capsule. The transformer has the last word.

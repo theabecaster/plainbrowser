@@ -46,10 +46,13 @@ PREFIX=${PLAIN_SIM_PREFIX:-plain-matrix}
 RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2
 DUO_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4
 
-# id | device type | screen (fold state, or orientation) | text size | appearance | motion | in --quick
+# id | device type | screen (fold state, or orientation) | text size | appearance | motion
+# (normal, reduce: Reduce Motion, contrast: Increase Contrast) | in --quick
 ROWS=(
   "se|iPhone-SE-3rd-generation|portrait|large|light|normal|quick"
   "mini|iPhone-13-mini|portrait|large|light|normal|"
+  "se-land|iPhone-SE-3rd-generation|landscape|large|light|normal|"
+  "mini-land|iPhone-13-mini|landscape|large|light|normal|"
   "17|iPhone-17|portrait|large|light|normal|quick"
   "air|iPhone-Air|portrait|large|light|normal|"
   "max|iPhone-18-Pro-Max|portrait|large|light|normal|quick"
@@ -64,6 +67,8 @@ ROWS=(
   "duo-outer-dark|iPhone-Duo|Closed|large|dark|normal|"
   "duo-inner-dark|iPhone-Duo|Open|large|dark|normal|"
   "17-motion|iPhone-17|portrait|large|light|reduce|"
+  "17-contrast|iPhone-17|portrait|large|light|contrast|"
+  "17-dark-contrast|iPhone-17|portrait|large|dark|contrast|"
   # iPad: full screen in both orientations, then system windows held at a size
   # (window:<orientation>:<width>x<height>, `-PlainWindowSize`, Windowed Apps on).
   "ipad-mini|iPad-mini-A20-Pro|portrait|large|light|normal|quick"
@@ -310,6 +315,8 @@ for row in $rows; do
   xcrun simctl spawn $udid defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool true
   if [[ $motion == reduce ]]; then
     xcrun simctl spawn $udid defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
+  elif [[ $motion == contrast ]]; then
+    xcrun simctl ui $udid increase_contrast enabled
   fi
 
   orientation=portrait extra="" how="" held=""

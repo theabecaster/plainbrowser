@@ -191,14 +191,17 @@ public enum Palette {
 
     // MARK: Site icons
 
-    /// The tile under a site icon that is one dark shape on a clear ground (a black logo): white
-    /// by day, and still light at night, where the shape would be lost on Deep Lagoon.
-    public static let iconTileForDarkMark = UIColor(light: .white, dark: UIColor(rgb: 0xDCE5EC))
-    /// The tile under a site icon that is one light shape on a clear ground (a white logo): dark
-    /// by day too, where the shape would be lost on white.
+    /// The small plate behind a site icon that is one dark shape on a clear ground (a black logo),
+    /// only where it would vanish: on a dark ground (dark appearance, a private list). Light in
+    /// both appearances, since it is only ever drawn on dark.
+    public static let iconTileForDarkMark = UIColor(light: UIColor(rgb: 0xDCE5EC), dark: UIColor(rgb: 0xDCE5EC))
+    /// The small plate behind a site icon that is one light shape on a clear ground (a white logo),
+    /// only where it would vanish: on a light ground. Deep Lagoon in both appearances.
     public static let iconTileForLightMark = UIColor(light: UIColor(rgb: 0x16344A), dark: UIColor(rgb: 0x16344A))
-    /// The hairline around a site icon's tile, so a white icon keeps its edge on white.
+    /// The hairline at a square site icon's own edge, so a white square keeps its edge on white.
     public static let iconTileEdge = UIColor(light: UIColor(rgb: 0x0A2133, alpha: 0.10), dark: UIColor(rgb: 0xFFF6E6, alpha: 0.12))
+    /// The faint plate under a site's letter while it has no icon: a quiet mark, not a box.
+    public static let iconLetterFill = UIColor(light: UIColor(rgb: 0x0A2133, alpha: 0.07), dark: UIColor(rgb: 0xFFF6E6, alpha: 0.10))
 
     // MARK: Text and symbols
 

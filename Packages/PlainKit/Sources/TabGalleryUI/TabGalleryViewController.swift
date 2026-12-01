@@ -38,6 +38,9 @@ public final class TabGalleryViewController: UIViewController {
     /// The card whose preview the transition stands in for.
     private var hiddenThumbnailID: UUID?
     private let pipeline = ThumbnailPipeline()
+    /// How each site icon the pipeline holds sits on its ground (`SiteIconStyle`), by its key: a
+    /// few bytes a site, kept for the gallery's life as the pipeline's own cache is.
+    private var iconStyles: [ThumbnailPipeline.Key: SiteIconStyle] = [:]
     private(set) var metrics = TabGalleryMetrics(width: 0, height: 0, isCompactWidth: true, titleLineHeight: 20)
 
     /// Cards on screen, by tab.
@@ -478,7 +481,7 @@ public final class TabGalleryViewController: UIViewController {
             guard let item = items[id] else { continue }
             pipeline.warm(thumbnailKey(for: item)) { [dataSource] in await dataSource.thumbnail(for: id) }
             let iconKey = faviconKey(for: item)
-            pipeline.warm(iconKey) { [dataSource] in await dataSource.favicon(for: id, pixelSize: iconKey.pixelWidth) }
+            pipeline.warm(iconKey) { [weak self, dataSource] in await self?.loadIcon(iconKey, for: id, from: dataSource) }
         }
     }
 
@@ -726,20 +729,30 @@ public final class TabGalleryViewController: UIViewController {
         if card.faviconKey != iconKey {
             card.faviconKey = iconKey
             if let image = pipeline.cached(iconKey) {
-                card.setFavicon(image)
+                card.setFavicon(image, style: iconStyles[iconKey])
             } else {
-                card.setFavicon(nil)
+                card.setFavicon(nil, style: nil)
                 Task { [weak self, weak card] in
                     guard let self else { return }
-                    let image = await pipeline.image(for: iconKey) { [dataSource] in
-                        await dataSource.favicon(for: id, pixelSize: iconKey.pixelWidth)
+                    let image = await pipeline.image(for: iconKey) { [weak self, dataSource] in
+                        await self?.loadIcon(iconKey, for: id, from: dataSource)
                     }
                     guard let card, card.faviconKey == iconKey else { return }
                     if image == nil { card.faviconKey = nil }
-                    card.setFavicon(image)
+                    card.setFavicon(image, style: self.iconStyles[iconKey], animated: card.window != nil)
                 }
             }
         }
+    }
+
+    /// A card's site icon for the pipeline, its style kept beside it (the pipeline holds images).
+    private func loadIcon(_ key: ThumbnailPipeline.Key, for id: UUID, from source: any TabGalleryDataSource) async -> UIImage? {
+        guard let icon = await source.siteIcon(for: id, pixelSize: key.pixelWidth) else { return nil }
+        // Bounded like the pipeline's own cache: past it the table starts over (a style is only
+        // read with an image the pipeline still holds; a missing one draws no plate).
+        if iconStyles.count >= FixedChoices.galleryIconStyleLimit { iconStyles.removeAll(keepingCapacity: true) }
+        iconStyles[key] = icon.style
+        return icon.image
     }
 
     private func thumbnailKey(for item: TabGalleryItem) -> ThumbnailPipeline.Key {

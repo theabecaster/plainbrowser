@@ -49,7 +49,7 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
     var onClose: (() -> Void)?
 
     private let mark = UIView()
-    private let tile = SiteIconView(side: SideTabMetrics.tileSize, iconSide: SideTabMetrics.iconSize, radius: Radius.medium)
+    private let tile = SiteIconView(side: SideTabMetrics.tileSize, iconSide: SideTabMetrics.iconSize)
     private let titleLabel = UILabel()
     private let closeButton = UIButton(type: .system)
     var closeControls: [UIView] { [closeButton] }

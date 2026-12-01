@@ -97,7 +97,7 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
     private let divider = UIView()
     private let leadingDivider = StripLook.makeDivider()
     private let tiles = [0, 1].map { _ in
-        SiteIconView(side: SplitStripCell.tileSize, iconSide: SplitStripCell.iconSize, radius: Radius.small)
+        SiteIconView(side: SplitStripCell.tileSize, iconSide: SplitStripCell.iconSize)
     }
     private let titles = [UILabel(), UILabel()]
     private lazy var closeButtons = [0, 1].map { half in
@@ -270,7 +270,7 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragH
 
     private let mark = UIView()
     private let tiles = [0, 1].map { _ in
-        SiteIconView(side: SideTabMetrics.tileSize, iconSide: SideTabMetrics.iconSize, radius: Radius.medium)
+        SiteIconView(side: SideTabMetrics.tileSize, iconSide: SideTabMetrics.iconSize)
     }
     private let titles = [UILabel(), UILabel()]
     private lazy var closeButtons = [0, 1].map { half in

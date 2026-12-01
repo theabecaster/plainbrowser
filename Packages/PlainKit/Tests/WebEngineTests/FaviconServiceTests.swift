@@ -106,11 +106,7 @@ struct FaviconServiceTests {
         try await waitUntil("icon stored") { favicons.revision(site: Self.site, scope: Self.personal) > 0 }
         #expect(requests(harness, for: "/favicon.ico") == 1)
         let icon = try #require(await favicons.icon(site: Self.site, scope: Self.personal, pixelSize: 48))
-        #expect(icon.style == .darkGlyph, "a black mark on a clear ground asks for a light tile at night")
-        // For a view with no tile of its own the mark comes on one.
-        favicons.plateColors = (CGColor(gray: 1, alpha: 1), CGColor(gray: 0, alpha: 1))
-        let plated = try #require(await favicons.icon(site: Self.site, scope: Self.personal, pixelSize: 48, plated: true))
-        #expect(plated.style == .tile)
+        #expect(icon.style == .darkGlyph, "a black mark on a clear ground asks for a light plate at night")
     }
 
     @Test func aSiteWithNoIconIsAskedOnceAndShowsNone() async throws {
@@ -196,8 +192,6 @@ struct FaviconServiceTests {
         #expect(FaviconService.decodeNow(opaque, pixelSize: 60)?.style == .tile)
         let dark = try #require(FaviconService.normalized(Self.png(.darkMark)))
         #expect(FaviconService.decodeNow(dark, pixelSize: 60)?.style == .darkGlyph)
-        let white = CGColor(gray: 1, alpha: 1)
-        #expect(FaviconService.decodeNow(dark, pixelSize: 60, plate: (white, white))?.style == .tile, "on its own tile")
         let color = try #require(FaviconService.normalized(Self.png(.color)))
         #expect(FaviconService.decodeNow(color, pixelSize: 60)?.style == .glyph)
         // A tracking pixel, or anything that is no image, is no icon.

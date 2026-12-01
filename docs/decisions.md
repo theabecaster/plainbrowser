@@ -2790,7 +2790,7 @@ show theirs too, on their disc, once the site has been visited.
 - **Private tabs: memory only**, at most 64 sites, in a cache of their own, gone when the last
   private tab closes. Nothing of a private tab reaches a database, and a regular tab's row
   never shows an icon only a private tab fetched.
-- **The tile.** Every tab has the same lifted tile whatever its icon, so a rail of mixed icons
+- **(Replaced 2026-12-01 by "Site icons in their own shape": no tile.) The tile.** Every tab has the same lifted tile whatever its icon, so a rail of mixed icons
   keeps one rhythm. The icon's pixels decide the tile once, off the main thread: an opaque icon
   or a colorful shape sits on the surface color; one dark shape on a clear ground (a black
   logo) keeps a light tile at night, one light shape a dark tile by day
@@ -5663,3 +5663,59 @@ reopened menu lost Summarize. It now closes with `tapOutsideOverlay` and waits f
 go, and skips (after checking the menu did reopen on the same article) only when the model went
 away between two menus. `testBarSwipe` passed on every later device run and on the simulator:
 not reproduced, no change.
+
+## Site icons in their own shape (2026-12-01, above lane)
+
+Owner, 2026-12-01: "in tab on top mode some of the favicons have a dark box around them, we
+should just clip at the favicon shape. research how others do it and improve our design".
+
+- **Why the box:** every icon sat on a lifted tile (`SiteIconView`, 22 pt around a 16 pt icon in
+  the strip). The tile was `Palette.surface`, which is dark in dark appearance and in a private
+  list (drawn dark), so every transparent icon showed in a dark square there; a white mark
+  (`SiteIconStyle.lightGlyph`) got a Deep Lagoon tile in both appearances, so it was boxed dark
+  by day too. The switcher's cards drew a light plate into every transparent icon's pixels.
+- **How others do it:** Safari and Chrome draw a tab's icon bare. Safari puts a white tile only
+  behind an icon that fails its contrast check in dark mode (paco.me, "Safari favicon showing
+  white background"); Chrome recolors a low-contrast icon on themed pages
+  (`chrome/browser/favicon/favicon_utils.cc`, `ThemeFavicon`) and draws a letter on a colored
+  tile when a site has none. Firefox has no rule yet (bug 1094357). Arc not documented.
+- **Chosen, one rule in one view** (`SiteIconView`, used by the strip, the sidebar, the split
+  entries and now the switcher's cards, header and site card): the icon in its own shape, no
+  tile. A full square keeps soft corners (`FixedChoices.siteIconCornerShare`) and a hairline at
+  its own edge. Only a one-tone mark that would vanish on its ground gets a small plate in the
+  opposite tone, 2 pt around the mark (`SiteIconBacking`, `FixedChoices.siteIconPlateMargin`): a
+  dark mark in dark appearance or a private list, a light mark by day. The ground is the view's
+  appearance, so the always-dark switcher header and the paper of a never-shown card each get
+  the right one. A site without an icon shows its letter on a faint plate
+  (`Palette.iconLetterFill`), New Tab and private symbols stand alone.
+- **Plain's choice over Safari's:** the plate is decided from the icon's pixels once, off the main
+  thread (`SiteIconStyle`, as before), not by a contrast ratio against the bar: the bar is glass
+  over the page, so its color is not known per frame, and the one-tone classes are the icons that
+  vanish. Not chosen: recoloring marks (it changes brands), a plate behind every icon (the box).
+- The switcher no longer asks for "plated" icons; `FaviconService` lost that path. Cards get the
+  icon's style beside the image (`TabGalleryDataSource.siteIcon`).
+
+## Tabs on the bar: the bar coming back mid-page pushes the page (2026-12-01, above lane)
+
+Owner, 2026-12-01: "in tab above mode, currently when i am down on a page and i start scrolling up
+the page goes under the tab bar, this is when it regrows."
+
+- **Why:** the page's obscured top is the slim band's bottom in every state (45 pt on the Duo's
+  inner screen since the status items go with the collapse, 54 on iPad), and the page never
+  moves when the bar changes. The row's part of the band (28 pt on the Duo, 20 on iPad) grew back
+  over the page in the bar's spring while the page stood still, so the lines the reader was on
+  slid under it (30 fps strips, iPad Pro 13", before). Before the status items went with the
+  collapse the Duo's band did not grow mid-page (73 both ways), which is why it showed now.
+- **Chosen:** as the band grows, the shown pages move down by exactly its growth in the same frame
+  (`TopChromeGeometry.bandGrowth`, `pushedOffset`, `pushPagesUnderGrowingBand`): the first
+  visible line stays just under the band through the whole spring, which is the bar's own
+  (`Motion.toolbarSnap`), so there is no second motion to match. Under the finger there is
+  nothing to push (the page moves 1:1 with the finger, the band's edge at half that). Never past
+  the page's top. Going away the band uncovers lines and pulls nothing, so nothing moves under
+  the reader's eyes when the bar collapses.
+- **Unchanged:** the page's insets (a fixed header still rests at the slim band and never
+  jumps), the strip's latch (it stays tucked mid-page and rides the page's top), the reveal
+  table in docs/research/strip-collapse.md. The tab switch mid-regrow pushes the new page for
+  what is left of the spring; a resize or a fold starts fresh (`pushReading` cleared).
+- **Not chosen:** moving the obscured inset with the band (WebKit relays out fixed headers, which
+  jump); letting the band cover (the bug).

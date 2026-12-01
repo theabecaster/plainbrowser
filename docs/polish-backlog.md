@@ -131,6 +131,10 @@ and the pill's halo over dark pages are under "Device pass").
   flat tabs; the plate's fill; shrink then scroll at about 140 pt; × three times in a row keeps
   the next tab under the finger, then the row shares out after 1.5 s; titles centered in wide
   tabs. Each is one `FixedChoices` line. Flat titles over a white, a black and a busy page.
+- **Site icons and the bar coming back (2026-12-01, above lane):** in dark and private, black
+  logos (Apple, GitHub, NYT) show on a small light plate and nothing else has a box; mid-page, a
+  move up brings the bar back with the first line staying under the band, no line sliding under
+  it, the status items fading in with it.
 - **Collapse, owner's green page:** the pill shrinks into the host with round ends and nothing
   dark past them, light and dark.
 
@@ -261,6 +265,12 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
 - The status items fade with the system's own status bar fade, a little slower than the band:
   in the Duo strips the clock is still faint for a frame or two as the band passes it. A shorter
   `FixedChoices.topBarStatusItemsHideAt` or a custom fade if the device shows it.
+- Design review (2026-12-01, above lane): the "+N" chip at the strip's cut edge sits over the
+  cut tab, and with no tile under the icons a sliver of that tab's icon shows beside the chip.
+  Fade the cut tab's icon under the chip, or give the chip its own room.
+- Design review (2026-12-01, above lane): sparse marks (Google's G) read a little smaller than
+  solid squares (Stripe, Vercel) at 16 pt. An optical size step for marks with much clear
+  space, decided from the pixels with the style, if it shows on the device.
 
 ## Split tab entry (2026-11-29, docs/research/split-tab-entry.md)
 

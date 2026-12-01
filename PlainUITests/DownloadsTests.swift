@@ -346,13 +346,16 @@ final class DownloadsTests: XCTestCase {
         expectToast(app, "plain-attachment.txt downloaded")
         openPageSheet(app)
         XCTAssertTrue(app.buttons["menu.downloads"].waitForExistence(timeout: 3))
-        let settings = app.buttons.matching(NSPredicate(format: "identifier == 'menu.settings' OR label == 'Settings'")).firstMatch
+        let settings = app.buttons["menu.settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 3))
         settings.tap()
-        let clear = app.buttons["Clear History and Data"].firstMatch
-        XCTAssertTrue(clear.waitForExistence(timeout: 5))
-        clear.tap()
-        let confirm = app.buttons.matching(NSPredicate(format: "label == 'Clear History and Data'")).element(boundBy: 1)
+        // As SystemAccessTests: the row's label can carry more than its title.
+        let clear = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Clear History and Data'"))
+        XCTAssertTrue(clear.firstMatch.waitForExistence(timeout: 5))
+        clear.firstMatch.tap()
+        // The confirmation's own button, over the row of the same name.
+        let confirm = app.sheets.buttons["Clear History and Data"].exists
+            ? app.sheets.buttons["Clear History and Data"] : clear.element(boundBy: clear.count - 1)
         XCTAssertTrue(confirm.waitForExistence(timeout: 3), "the confirmation")
         confirm.tap()
         Thread.sleep(forTimeInterval: 2)

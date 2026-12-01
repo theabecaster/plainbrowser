@@ -491,19 +491,36 @@ extension BrowserViewController {
     /// - The last tab of its list leaves the list's fallback, an empty tab of the same mode, with
     ///   the search field: a private window stays private (docs/state-rules.md, principle 1).
     func closeTab(_ tab: Tab, offer: CloseOffer) {
+        closeTabs([tab], offer: offer)
+    }
+
+    /// Closes a split entry, both tabs as one close (the switcher's split card, docs/research/
+    /// tab-model-2026-11-30.md, section 5 "Close a split entry"): one batch, which Reopen and ⌘Z
+    /// bring back as the split; the toast only when it holds a regular page.
+    func closeSplit(_ id: UUID, offer: CloseOffer) {
+        guard let split = (session.tabs.splits(private: false) + session.tabs.splits(private: true)).first(where: { $0.id == id })
+        else { return }
+        closeTabs(split.tabs.map { session.tabs.tab($0) }, offer: offer)
+    }
+
+    /// `closeTab` for one tab or a split's two, as one close.
+    private func closeTabs(_ closing: [Tab], offer: CloseOffer) {
+        guard let tab = closing.first(where: { $0 === self.currentTab }) ?? closing.first else { return }
         let collapse = beginPaneCollapse()
-        let wasShown = tab === self.currentTab
+        let wasShown = closing.contains { $0 === self.currentTab }
         // The field belongs to the page that goes: its text must never load into the next tab.
         if wasShown {
             if isEditingAddress { endAddressEditing() }
             clearPage()
         }
-        engineUI.crashedTabs.remove(tab.id)
-        engineUI.typedVisitTabs.remove(tab.id)
-        // The opener is Next only for a child still on its first page.
-        if tab.canGoBack { session.tabs.store.forgetOpener(of: tab.id) }
+        for closed in closing {
+            engineUI.crashedTabs.remove(closed.id)
+            engineUI.typedVisitTabs.remove(closed.id)
+            // The opener is Next only for a child still on its first page.
+            if closed.canGoBack { session.tabs.store.forgetOpener(of: closed.id) }
+        }
         let batchBefore = session.tabs.lastClosedBatchID
-        session.tabs.close(tab.id)
+        session.tabs.close(closing.map(\.id))
         // Only a close that made a batch can be undone (a private or an empty tab never does).
         let batch = session.tabs.lastClosedBatchID.flatMap { $0 != batchBefore ? $0 : nil }
         if let batch { registerUndoClose(batch) }

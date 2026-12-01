@@ -56,6 +56,8 @@ final class TabCardView: UIView {
     private(set) var size: CGSize = .zero
     private var headerHeight: CGFloat = 0
     private var isSelectedTab = false
+    /// Half of a split card: true left, false right, nil a card of its own (`setSplitHalf`).
+    private var splitSide: Bool?
     private var marksSelection = true
     /// The tab has no page yet (a new tab).
     private var isBlankTab = false
@@ -207,6 +209,28 @@ final class TabCardView: UIView {
         ]
     }
 
+    /// Half of a split card (the wide switcher, docs/research/tab-model-2026-11-30.md, section
+    /// 6.1): `isLeft` true or false, nil for a card of its own. The left half has no ×; the
+    /// right half's × closes the split. Call after `configure`.
+    func setSplitHalf(isLeft: Bool?, partnerTitle: String) {
+        splitSide = isLeft
+        guard let isLeft else {
+            closeButton.accessibilityIdentifier = "closeTab"
+            accessibilityValue = nil
+            return
+        }
+        closeButton.accessibilityIdentifier = isLeft ? "closeTab" : "closeSplit"
+        closeButton.accessibilityLabel = String(localized: "Close Split")
+        accessibilityValue = String(localized: "Split with \(partnerTitle)")
+        accessibilityCustomActions = [
+            UIAccessibilityCustomAction(name: String(localized: "Close Split")) { [weak self] _ in
+                self?.onClose?()
+                return true
+            },
+        ]
+        if isLeft, !closeButton.isHidden { closeButton.isHidden = true }
+    }
+
     func setThumbnail(_ image: UIImage?) {
         imageView.image = image
         updatePlaceholder()
@@ -293,7 +317,8 @@ final class TabCardView: UIView {
         // of a cascade card), and goes when less than half of the card shows: a covered corner
         // offers no target. The title row stops before it.
         let shownEdge = min(width, size.width)
-        let showsClose = shownEdge >= size.width * TabGalleryMetrics.closeMinimumShownFraction
+        // A split card's one × is at its trailing end, on its right half.
+        let showsClose = shownEdge >= size.width * TabGalleryMetrics.closeMinimumShownFraction && splitSide != true
         if closeButton.isHidden == showsClose { closeButton.isHidden = !showsClose }
         if showsClose {
             let x = shownEdge - closeButton.bounds.width
@@ -494,6 +519,7 @@ final class TabCardView: UIView {
 
     /// Ready for another tab: no motion, no handlers.
     func prepareForReuse() {
+        splitSide = nil
         body.layer.removeAllAnimations()
         body.transform = .identity
         body.alpha = 1

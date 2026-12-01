@@ -306,6 +306,36 @@ struct TabGalleryMetrics: Equatable {
         return CGPoint(x: x, y: y)
     }
 
+    // MARK: Split cards (docs/research/tab-model-2026-11-30.md, section 6.1)
+
+    /// Each of `count` cards' slot in the grid: its index, except that a split's left half
+    /// (`splitStarts`, by index; its right half is the next card) never takes a row's last
+    /// column: a hole is left there, so a split's two halves share a row as one card, two units
+    /// wide. The cascade has no split cards.
+    func gridSlots(count: Int, splitStarts: Set<Int>) -> [Int] {
+        guard style == .grid, !splitStarts.isEmpty, columns > 1 else { return Array(0..<max(0, count)) }
+        var slots: [Int] = []
+        slots.reserveCapacity(count)
+        var slot = 0
+        for index in 0..<max(0, count) {
+            if splitStarts.contains(index), index + 1 < count, gridColumn(slot) == columns - 1 { slot += 1 }
+            slots.append(slot)
+            slot += 1
+        }
+        return slots
+    }
+
+    /// The column of grid slot `slot` on its page (a lone centered row counts as one row).
+    func gridColumn(_ slot: Int) -> Int {
+        (slot % max(1, cardsPerPage)) % max(1, columns)
+    }
+
+    /// How far each half of a split card moves toward the other from its slot, so the two pages
+    /// meet at a seam (`FixedChoices.switcherSplitSeam`) instead of the grid's gap.
+    var splitHalfShift: CGFloat {
+        max(0, (Self.spacing - CGFloat(FixedChoices.switcherSplitSeam)) / 2)
+    }
+
     // MARK: Scrolling
 
     /// The scroll distance between two resting positions: one card, or one grid page.

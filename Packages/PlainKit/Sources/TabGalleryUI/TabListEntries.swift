@@ -58,9 +58,10 @@ public enum TabListEntry: Hashable, Sendable, Identifiable {
 }
 
 public enum TabListEntries {
-    /// Folds a list's tabs into entries: a split whose two tabs are both listed (both pages: an
-    /// empty tab is never listed) is one entry at the place of the first of them; every other
-    /// tab is an entry of its own.
+    /// Folds a list's tabs into entries (`TabStore.entries` read for the strip and the sidebar):
+    /// a split whose two tabs are both listed (a page and an empty half too: a split's empty
+    /// pane is an empty tab) is one entry at the place of the first of them; every other tab is
+    /// an entry of its own.
     public static func make(tabs: [TabGalleryItem], splits: [TabListSplit]) -> [TabListEntry] {
         guard !splits.isEmpty else { return tabs.map(TabListEntry.tab) }
         var byID: [UUID: TabGalleryItem] = [:]

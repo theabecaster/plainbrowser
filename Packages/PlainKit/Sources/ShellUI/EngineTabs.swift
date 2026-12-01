@@ -407,6 +407,20 @@ final class EngineTabs {
         if wasPrivate { endPrivateSessionIfEmpty() }
     }
 
+    /// Closes tabs as one close: one batch, which Reopen brings back together (a split closed
+    /// whole comes back a split).
+    func close(_ ids: [TabID]) {
+        guard ids.count != 1 else { return close(ids[0]) }
+        let signposter = Signposts.signposter
+        let interval = signposter.beginInterval(Signposts.tabClose, id: signposter.makeSignpostID(), "\(ids.count)")
+        defer { signposter.endInterval(Signposts.tabClose, interval) }
+        let wasPrivate = ids.contains { store.tabs[$0]?.isPrivate == true }
+        store.close(ids)
+        for id in ids { drop(id) }
+        checkProfile()
+        if wasPrivate { endPrivateSessionIfEmpty() }
+    }
+
     /// Removes an empty tab with no Reopen: a New Tab cancelled, or replaced by Leave Private
     /// (docs/state-rules.md, principle 7).
     func discard(_ id: TabID, refillingPane: Bool = true) {

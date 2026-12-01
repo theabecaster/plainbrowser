@@ -5934,3 +5934,39 @@ From the polish backlog (sidebar, start and downloads lanes' reviews).
   the status items, out of reach. The clearance now holds the screen's left and right sides, and
   the sidebar's first row goes on the bar's row by the sidebar's screen side. The sidebar's rows
   themselves don't mirror yet (polish backlog).
+
+## Splits are list entries; one card in the wide switcher; an empty pane never closes its partner (2026-12-01, split lane)
+
+docs/research/tab-model-2026-11-30.md, F5, F17, section 4, section 6.1, lanes 7 and 8, owner answer D9.
+
+- **Entries, read from the store.** `TabStore.entries(in:private:profile:)` reads a list as
+  entries: a tab, or a split with its id and its own focus (`WindowEntry`). The store keeps its
+  flat order with a split's halves seated together (`seat`), so the entries are that order read
+  once and need no list of their own; the session format is unchanged (splits were saved with id
+  and focus since `v13.tabSplits`). Rejected: an `[Entry]` list in `TabWindow` (every open, move,
+  close and reopen rewritten for the same behaviour, and a schema change).
+- **A split's empty pane is an empty tab** (section 4: a pane is never nil). Open in Other Pane
+  with nothing to keep the first pane leaves an empty tab there, of its partner's mode and
+  profile. It is an empty half (`TabStore.emptyHalfTabIDs`, memory only, restored for a split on
+  screen at launch): a tab chosen while it has the focus takes its place and it goes with no
+  trace, as a chosen tab filled the empty pane before; something typed into it makes it the
+  user's. Sessions saved with a nil pane beside a page come back with the empty tab, so a split
+  the owner had open survives the update.
+- **One profile per split (D9 = A).** `canPair` refuses two profiles: Open in Other Pane on another
+  profile's tab shows it alone, the switcher offers Open in Other Pane only on the window's own
+  profile, and a split of two profiles saved before separates on load (the focused tab stays).
+- **F17: an empty pane never closes its partner.** A tab of the other mode shown from a split's
+  empty half shows alone; the split stays an entry of its own mode, both halves open. Replaces
+  `endSplitOfOtherMode` ("A split shows one mode", 2026-11-28), which closed the partner's pane.
+- **One card in the wide switcher (F5).** A split is one card, two units wide: its two pages at a
+  4 pt seam (`FixedChoices.switcherSplitSeam`), in one row (a hole is left rather than break it),
+  one × reading Close Split, its swipe closing the split, its menu Separate Tabs, Swap Sides,
+  Close each half, Close Split. Close Split is one close (one batch: Reopen, its toast and ⌘Z
+  bring the split back). The zoom between page and card runs over both panes at once: the split
+  shrinks whole into its card and grows whole from it, instead of the focused half alone (the
+  doc's "focused half zooms, the other fades in"; one picture is simpler and reads as one card).
+  Built from the two tab cards the switcher already draws, side by side, so thumbnails, swipe and
+  close motion stay the cards' own. Replaces "Not chosen: one card in the switcher" (2026-11-29).
+  Phones and the outer screen keep two cards (principle 6).
+- **Left for later:** a split card does not drag (Separate Tabs first); the strip's and the
+  sidebar's menus keep Close for each half without a Close Split of their own.

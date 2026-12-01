@@ -148,11 +148,13 @@ extension BrowserViewController: GalleryHost {
 
         // The page zooms into its card, an empty tab's start screen too (its picture, drawn above).
         // Over the side pane with the whole width the page is out of sight: the gallery fades in.
+        // A split on screen zooms whole into its one card (section 6.1): both panes, one picture.
+        let splitFrame = currentTab.flatMap { splitPageFrame(for: $0.id, in: gallery) }
         guard let tab = currentTab, !(duo.layout?.sidePaneTakesOver ?? false), tab.isPrivate == tabs.isShowingPrivateTabs,
               tab.isPrivate || tab.profileID == tabs.shownProfile,
-              let snapshot = isStart && wasEditing
+              let snapshot = splitFrame.flatMap({ splitSnapshot($0) }) ?? (isStart && wasEditing
                   ? cardPicture(for: tab.id, top: session.pool.obscuredTop(for: tab))
-                  : webContainer.snapshotView(afterScreenUpdates: false)
+                  : webContainer.snapshotView(afterScreenUpdates: false))
         else {
             // Nothing zooms: the gallery fades in.
             Signposts.signposter.endInterval(Signposts.galleryShowFirstFrame, firstFrameInterval, "none")
@@ -168,7 +170,7 @@ extension BrowserViewController: GalleryHost {
         let generation = tabsUI.galleryGeneration
         let transition = TabGalleryTransition(
             tabID: tab.id, gallery: gallery, container: view, snapshot: snapshot,
-            pageFrame: pageClip.convert(pageClip.bounds, to: view), contentTop: session.pool.obscuredTop(for: tab),
+            pageFrame: splitFrame ?? pageClip.convert(pageClip.bounds, to: view), contentTop: session.pool.obscuredTop(for: tab),
             from: .page, interval: showInterval, firstFrameInterval: firstFrameInterval
         ) { [weak self] end in
             self?.galleryTransitionEnded(at: end, generation: generation)
@@ -381,9 +383,13 @@ extension BrowserViewController: GalleryHost {
         let generation = tabsUI.galleryGeneration
         // After `show`: the tab's web view is attached and carries the page's insets.
         let top = session.pool.obscuredTop(for: tab)
+        // A split card opens into the whole split: both pages grow from it together.
+        if gallery.isSplitCard(id) { view.layoutIfNeeded() }
+        let splitFrame = splitPageFrame(for: id, in: gallery)
         let transition = TabGalleryTransition(
-            tabID: id, gallery: gallery, container: view, snapshot: cardPicture(for: id, top: top),
-            pageFrame: pageClip.convert(pageClip.bounds, to: view), contentTop: top, from: .gallery,
+            tabID: id, gallery: gallery, container: view,
+            snapshot: splitFrame.map { splitCardPicture(frame: $0, top: top) } ?? cardPicture(for: id, top: top),
+            pageFrame: splitFrame ?? pageClip.convert(pageClip.bounds, to: view), contentTop: top, from: .gallery,
             firstFrameInterval: firstFrameInterval
         ) { [weak self] end in
             self?.galleryTransitionEnded(at: end, generation: generation)
@@ -401,8 +407,8 @@ extension BrowserViewController: GalleryHost {
     /// The thumbnail leaves out the strip a floating bar covers (`top`): it sits that far down,
     /// where the live page shows the same content. An empty tab's is its card's own picture, the
     /// resting start screen (`startPicture(for:)`), the same one its card showed.
-    private func cardPicture(for id: TabID, top: CGFloat) -> UIView {
-        let size = webContainer.bounds.size
+    private func cardPicture(for id: TabID, top: CGFloat, size: CGSize? = nil) -> UIView {
+        let size = size ?? webContainer.bounds.size
         let view = UIView(frame: CGRect(origin: .zero, size: size))
         view.backgroundColor = Palette.surface
         view.clipsToBounds = true
@@ -426,6 +432,40 @@ extension BrowserViewController: GalleryHost {
         return view
     }
 
+    /// The split on screen's area in `view` (both panes), when `id`'s card is a split card
+    /// standing for it: the zoom between the split and its card runs over this, not one pane.
+    private func splitPageFrame(for id: TabID, in gallery: TabGalleryViewController) -> CGRect? {
+        guard gallery.isSplitCard(id), let split = session.tabs.shownSplit, split.tabs.contains(id), panes.shown.count == 2
+        else { return nil }
+        let frame = panes.shown.reduce(CGRect.null) { frame, index in
+            let clip = panes.slots[index].clip
+            return frame.union(clip.convert(clip.bounds, to: view))
+        }
+        return frame.isNull || frame.isEmpty ? nil : frame
+    }
+
+    /// Both panes as they show, for the zoom into a split card.
+    private func splitSnapshot(_ frame: CGRect) -> UIView? {
+        let host = panes.view
+        return host.resizableSnapshotView(from: host.convert(frame, from: view), afterScreenUpdates: false, withCapInsets: .zero)
+    }
+
+    /// The split as its card shows it: each pane's card picture at its pane's place.
+    private func splitCardPicture(frame: CGRect, top: CGFloat) -> UIView {
+        let picture = UIView(frame: CGRect(origin: .zero, size: frame.size))
+        picture.backgroundColor = Palette.surface
+        picture.clipsToBounds = true
+        for index in panes.shown {
+            guard session.tabs.panes.indices.contains(index), let id = session.tabs.panes[index] else { continue }
+            let clip = panes.slots[index].clip
+            let place = clip.convert(clip.bounds, to: view).offsetBy(dx: -frame.minX, dy: -frame.minY)
+            let half = cardPicture(for: id, top: top, size: place.size)
+            half.frame = place
+            picture.addSubview(half)
+        }
+        return picture
+    }
+
     /// A card's × or swipe: the same close as every other surface (`closeTab`), with the
     /// switcher's own Reopen.
     func galleryCloseTab(_ id: TabID) {
@@ -436,6 +476,12 @@ extension BrowserViewController: GalleryHost {
     func galleryCloseOthers(keeping id: TabID, confirmed: [TabID]) {
         guard session.tabs.entry(id) != nil else { return }
         closeOtherTabs(besides: session.tabs.tab(id), confirmed: confirmed, offer: .gallery, source: "card")
+    }
+
+    /// A split card's ×, swipe or Close Split: both tabs as one close, with the switcher's own
+    /// Reopen.
+    func galleryCloseSplit(_ id: UUID) {
+        closeSplit(id, offer: .gallery)
     }
 
     func galleryCloseAll(private isPrivate: Bool, profile: ProfileID) {

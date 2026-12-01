@@ -1386,6 +1386,14 @@ public enum FixedChoices {
     /// Characters of a page's title in the entry's Close "<title>" items: two fit a menu's width
     /// on the Duo's inner screen without wrapping.
     public static let splitEntryMenuTitleLimit = 24
+    /// The wide switcher shows a split as one card, two units wide (docs/research/
+    /// tab-model-2026-11-30.md, F5 and section 6.1): it is one entry everywhere else it can show,
+    /// and two cards side by side read as two tabs (Chrome's and Arc's split is one tab in every
+    /// list). Phones and the outer screen keep two cards: a split cannot show there.
+    public static let switcherSplitIsOneCard = true
+    /// The gap between the two halves of a split card, in points: a hairline seam, so the pair
+    /// reads as one card with two pages rather than two cards (the grid's gap is 16).
+    public static let switcherSplitSeam: Double = 4
     /// Closing a half of a split ends the split: the page left takes the whole window, and no
     /// empty pane or empty tab stands where the closed one was (owner, 2026-11-29: "the one left
     /// should become a single view, not give me an empty tab on the closed one").

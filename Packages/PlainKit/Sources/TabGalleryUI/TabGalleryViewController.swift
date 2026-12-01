@@ -32,8 +32,20 @@ public final class TabGalleryViewController: UIViewController {
     /// The tabs in order, as last read from the data source.
     private(set) var order: [UUID] = []
     private var items: [UUID: TabGalleryItem] = [:]
-    /// Where each tab shows: its index, or its place in a reorder that is being dragged.
+    /// Where each tab shows: its index (in the grid, past any hole a split card leaves), or its
+    /// place in a reorder that is being dragged.
     private var slots: [UUID: Int] = [:]
+    /// The tab in each slot; nil for the hole before a split card that would not fit its row.
+    private var slotOrder: [UUID?] = []
+    /// Split cards (the wide grid only): each half with its split and its partner. Two cards side
+    /// by side at a seam, one ×, one menu, one swipe: one card, two units wide (section 6.1).
+    private var pairs: [UUID: SplitHalf] = [:]
+
+    struct SplitHalf: Equatable {
+        var split: TabListSplit
+        var partner: UUID
+        var isLeft: Bool
+    }
     private var selectedID: UUID?
     /// The card whose preview the transition stands in for.
     private var hiddenThumbnailID: UUID?
@@ -344,8 +356,8 @@ public final class TabGalleryViewController: UIViewController {
         }
     }
 
-    /// Resting places: one per card.
-    private var slotCount: Int { order.count }
+    /// Resting places: one per card, and one per hole a split card leaves.
+    private var slotCount: Int { slotOrder.count }
 
     private func updateContentSize() {
         let size = CGSize(width: metrics.contentWidth(for: slotCount), height: max(1, metrics.height))
@@ -388,7 +400,11 @@ public final class TabGalleryViewController: UIViewController {
                 return
             }
             let slot = CGFloat(index) + motion.slotOffset(id)
-            let placement = metrics.placement(slot: slot, offset: offset)
+            var placement = metrics.placement(slot: slot, offset: offset)
+            // A split card's halves meet at its seam.
+            if metrics.style == .grid, let half = pairs[id] {
+                placement.center.x += half.isLeft ? metrics.splitHalfShift : -metrics.splitHalfShift
+            }
             let appear = motion.appearance(id)
             let scale = placement.scale * (0.92 + 0.08 * appear)
             let halfWidth = metrics.cardWidth * scale / 2
@@ -423,9 +439,9 @@ public final class TabGalleryViewController: UIViewController {
             }
         }
 
-        let range = metrics.candidateRange(offset: offset, count: order.count)
+        let range = metrics.candidateRange(offset: offset, count: slotCount)
         if let range {
-            for index in range { place(order[index]) }
+            for index in range { if let id = slotOrder[index] { place(id) } }
         }
         if reorder != nil || motion.hasMovingCards {
             // Cards moving between places, and every card while a reorder shuffles slots: their
@@ -474,11 +490,10 @@ public final class TabGalleryViewController: UIViewController {
     private func warm(around range: ClosedRange<Int>) {
         guard warmedRange != range else { return }
         warmedRange = range
-        let lo = max(0, range.lowerBound - 4), hi = min(order.count - 1, range.upperBound + 4)
+        let lo = max(0, range.lowerBound - 4), hi = min(slotCount - 1, range.upperBound + 4)
         guard lo <= hi else { return }
         for index in lo...hi {
-            let id = order[index]
-            guard let item = items[id] else { continue }
+            guard let id = slotOrder[index], let item = items[id] else { continue }
             pipeline.warm(thumbnailKey(for: item)) { [dataSource] in await dataSource.thumbnail(for: id) }
             let iconKey = faviconKey(for: item)
             pipeline.warm(iconKey) { [weak self, dataSource] in await self?.loadIcon(iconKey, for: id, from: dataSource) }
@@ -501,13 +516,16 @@ public final class TabGalleryViewController: UIViewController {
         let previousSlots = slots
         let oldSelection = selectedID
         order = tabs.map(\.id)
+        pairs = splitHalves(in: order)
         var nextItems: [UUID: TabGalleryItem] = [:]
         nextItems.reserveCapacity(tabs.count)
         var nextSlots: [UUID: Int] = [:]
         nextSlots.reserveCapacity(tabs.count)
+        let starts = Set(order.indices.filter { pairs[order[$0]]?.isLeft == true })
+        let gridSlots = metrics.gridSlots(count: order.count, splitStarts: starts)
         for (index, tab) in tabs.enumerated() {
             nextItems[tab.id] = tab
-            nextSlots[tab.id] = index
+            nextSlots[tab.id] = gridSlots[index]
         }
         if let current = reorder {
             if nextItems[current.id] != nil {
@@ -523,6 +541,7 @@ public final class TabGalleryViewController: UIViewController {
         }
         items = nextItems
         slots = nextSlots
+        slotOrder = Self.slotOrder(nextSlots)
         selectedID = dataSource.selectedTabID
         // A lone card sits centered (the New Tab button is under it, in the bar): in the grid,
         // going to or from it moves every card at once, so the change crossfades instead of
@@ -559,7 +578,7 @@ public final class TabGalleryViewController: UIViewController {
         if moves {
             // Each card near the screen shows where it was and springs to its new place. Cards
             // far off screen just take their place: nobody sees them move.
-            let near = metrics.candidateRange(offset: min(oldOffset, maxOffset), count: order.count)
+            let near = metrics.candidateRange(offset: min(oldOffset, maxOffset), count: slotCount)
                 .map { ($0.lowerBound - 6)...($0.upperBound + 6) }
             for (id, slot) in nextSlots {
                 if let old = previousSlots[id] {
@@ -701,13 +720,24 @@ public final class TabGalleryViewController: UIViewController {
 
     private func configure(_ card: TabCardView, id: UUID) {
         guard let item = items[id] else { return }
+        let half = pairs[id]
+        // A split on screen is marked whole: both its pages are what the window shows.
+        let hidden = hiddenThumbnailID.map { $0 == id || pairs[$0]?.partner == id } ?? false
         card.configure(
-            item: item, isSelected: id == selectedID, hidesThumbnail: id == hiddenThumbnailID,
+            item: item, isSelected: id == selectedID || half?.split.isOnScreen == true, hidesThumbnail: hidden,
             marksSelection: selectionRingWidth > 0
         )
         card.onOpen = { [weak self] in self?.open(id) }
-        card.onClose = { [weak self] in self?.closeTab(id) }
-        card.onSwipeAway = { [weak self] in self?.closeTab(id) }
+        if let half {
+            // One card: one × at its trailing end, and its swipe closes the split.
+            card.onClose = { [weak self] in self?.closeSplit(half.split.id) }
+            card.onSwipeAway = { [weak self] in self?.closeSplit(half.split.id) }
+            card.setSplitHalf(isLeft: half.isLeft, partnerTitle: items[half.partner]?.displayTitle ?? "")
+        } else {
+            card.onClose = { [weak self] in self?.closeTab(id) }
+            card.onSwipeAway = { [weak self] in self?.closeTab(id) }
+            card.setSplitHalf(isLeft: nil, partnerTitle: "")
+        }
 
         let thumbKey = thumbnailKey(for: item)
         if card.thumbnailKey != thumbKey {
@@ -867,6 +897,59 @@ public final class TabGalleryViewController: UIViewController {
         if offersReopen { toast.show(animated: true) } else { toast.hide(animated: true) }
     }
 
+    /// Closes a split card: both its tabs go as one close (one Reopen brings the split back), and
+    /// both halves rise away together.
+    func closeSplit(_ splitID: UUID) {
+        let halves = pairs.filter { $0.value.split.id == splitID }.map(\.key)
+        guard !halves.isEmpty else { return }
+        let state = Signposts.signposter.beginInterval(Signposts.galleryCardClose, "split")
+        Haptic.close.play()
+        for id in halves {
+            guard let card = cards[id] else { continue }
+            cards[id] = nil
+            motion.forget(id)
+            depart(card, animated: true)
+        }
+        let offersReopen = GalleryRules(galleryState).reopenToastAfterClose(cardHasPage: halves.contains { items[$0]?.url != nil })
+        dataSource.closeSplit(splitID)
+        if dataSource.tabs.isEmpty || dataSource.listHoldsOnlyFallback {
+            reloadTabs(animated: false)
+            Signposts.signposter.endInterval(Signposts.galleryCardClose, state)
+            leaveEmpty()
+            return
+        }
+        reloadTabs(animated: true) {
+            Signposts.signposter.endInterval(Signposts.galleryCardClose, state)
+        }
+        archiveNotice.hide(animated: !offersReopen)
+        if offersReopen { toast.show(animated: true) } else { toast.hide(animated: true) }
+    }
+
+    /// The split halves among `order`: a split the data source names whose left half is right
+    /// before its right half. Only in the grid; the cascade lists a split as two cards.
+    private func splitHalves(in order: [UUID]) -> [UUID: SplitHalf] {
+        guard metrics.style == .grid, FixedChoices.switcherSplitIsOneCard else { return [:] }
+        let splits = dataSource.splits
+        guard !splits.isEmpty else { return [:] }
+        var position: [UUID: Int] = [:]
+        for (index, id) in order.enumerated() { position[id] = index }
+        var result: [UUID: SplitHalf] = [:]
+        for split in splits {
+            guard let left = position[split.left], position[split.right] == left + 1,
+                  result[split.left] == nil, result[split.right] == nil else { continue }
+            result[split.left] = SplitHalf(split: split, partner: split.right, isLeft: true)
+            result[split.right] = SplitHalf(split: split, partner: split.left, isLeft: false)
+        }
+        return result
+    }
+
+    private static func slotOrder(_ slots: [UUID: Int]) -> [UUID?] {
+        guard let last = slots.values.max() else { return [] }
+        var result = [UUID?](repeating: nil, count: last + 1)
+        for (id, slot) in slots where slot >= 0 { result[slot] = id }
+        return result
+    }
+
     /// Says "N tabs archived · Show" when archive passes moved tabs of the shown list since the
     /// switcher last said so (`TabGalleryDataSource.takeArchiveNotice()`): once per pass. The
     /// shell calls it as the switcher opens (after `prepareToShow()`, so the notice arrives with
@@ -1018,15 +1101,22 @@ public final class TabGalleryViewController: UIViewController {
     public func thumbnailFrame(for id: UUID, in target: UIView) -> CGRect? {
         guard let card = cards[id] else { return nil }
         let preview = card.thumbnailContainer
-        return preview.convert(preview.bounds, to: target)
+        let frame = preview.convert(preview.bounds, to: target)
+        // A split card: the page (both panes) zooms to and from the whole card.
+        guard let partner = pairs[id]?.partner, let other = cards[partner] else { return frame }
+        return frame.union(other.thumbnailContainer.convert(other.thumbnailContainer.bounds, to: target))
     }
 
+    /// Whether `id`'s card is half of a split card: the shell zooms the whole split for it.
+    public func isSplitCard(_ id: UUID) -> Bool { pairs[id] != nil }
+
     /// Hides the preview of `id`'s card (and shows every other) while a transition stands in for
-    /// it. `nil` shows them all.
+    /// it; a split card's two halves together. `nil` shows them all.
     public func setThumbnailHidden(for id: UUID?) {
         hiddenThumbnailID = id
+        let partner = id.flatMap { pairs[$0]?.partner }
         for (cardID, card) in cards {
-            card.setThumbnailHidden(cardID == id)
+            card.setThumbnailHidden(cardID == id || cardID == partner)
         }
     }
 
@@ -1125,11 +1215,13 @@ public final class TabGalleryViewController: UIViewController {
     /// The tab's card shadow, 0...1: the moving page takes it on as it lands.
     func setTransitionShadowFade(_ fade: CGFloat, for id: UUID) {
         cards[id]?.setShadowFade(fade)
+        if let partner = pairs[id]?.partner { cards[partner]?.setShadowFade(fade) }
     }
 
     /// The run is over: the tab's card shadow back at rest, with no fade left in flight.
     func endTransitionShadowFade(for id: UUID) {
         cards[id]?.endShadowFade()
+        if let partner = pairs[id]?.partner { cards[partner]?.endShadowFade() }
     }
 
     /// The edge the tab's card preview draws (the selection ring, or the dark appearance's hairline),
@@ -1144,6 +1236,15 @@ public final class TabGalleryViewController: UIViewController {
     func tabItem(_ id: UUID) -> TabGalleryItem? { items[id] }
     func slotOf(_ id: UUID) -> Int? { slots[id] }
     func setSlot(_ slot: Int, for id: UUID) { slots[id] = slot }
+    func refreshSlotOrder() { slotOrder = Self.slotOrder(slots) }
+    /// Each card's resting slot, holes before split cards included.
+    func restingSlots() -> [UUID: Int] {
+        let starts = Set(order.indices.filter { pairs[order[$0]]?.isLeft == true })
+        let slots = metrics.gridSlots(count: order.count, splitStarts: starts)
+        var result: [UUID: Int] = [:]
+        for (index, id) in order.enumerated() { result[id] = slots[index] }
+        return result
+    }
 
     func hideDraggedCard(_ card: TabCardView, hidden: Bool) {
         if hidden {
@@ -1347,8 +1448,41 @@ extension TabGalleryViewController: UIContextMenuInteractionDelegate {
         return UITargetedPreview(view: card.thumbnailContainer, parameters: parameters)
     }
 
+    /// A split card's menu (section 6.1): Separate Tabs, Swap Sides, Close each half, Close Split.
+    private func splitMenu(for half: SplitHalf) -> UIMenu {
+        let split = half.split
+        let left = items[split.left], right = items[split.right]
+        let separate = UIAction(title: "Separate Tabs", image: UIImage(systemName: "rectangle.split.2x1.slash")) { [weak self] _ in
+            Signposts.signposter.emitEvent(Signposts.splitSeparate, "switcher")
+            self?.dataSource.separateSplit(split.id)
+            self?.reloadTabs(animated: true)
+        }
+        separate.accessibilityIdentifier = "splitCard.separate"
+        let swap = UIAction(title: "Swap Sides", image: UIImage(systemName: "arrow.left.arrow.right")) { [weak self] _ in
+            Signposts.signposter.emitEvent(Signposts.splitSwap, "switcher")
+            self?.dataSource.swapSplit(split.id)
+            self?.reloadTabs(animated: true)
+        }
+        swap.accessibilityIdentifier = "splitCard.swap"
+        var closes: [UIMenuElement] = []
+        for (item, name) in [(left, "left"), (right, "right")] {
+            guard let item else { continue }
+            let action = UIAction(
+                title: String(localized: "Close “\(TabListEntries.menuTitle(item))”"), image: UIImage(systemName: "xmark")
+            ) { [weak self] _ in self?.closeTab(item.id) }
+            action.accessibilityIdentifier = "splitCard.close.\(name)"
+            closes.append(action)
+        }
+        let closeSplit = UIAction(
+            title: "Close Split", subtitle: "Or swipe the card up", image: UIImage(systemName: "xmark.square"), attributes: .destructive
+        ) { [weak self] _ in self?.closeSplit(split.id) }
+        closeSplit.accessibilityIdentifier = "splitCard.close"
+        return UIMenu(children: [separate, swap, UIMenu(options: .displayInline, children: closes + [closeSplit])])
+    }
+
     private func cardMenu(for item: TabGalleryItem) -> UIMenu {
         let id = item.id
+        if let half = pairs[id] { return splitMenu(for: half) }
         var top: [UIMenuElement] = []
         if dataSource.canOpenInOtherPane {
             top.append(UIAction(title: "Open in Other Pane", image: UIImage(systemName: "rectangle.split.2x1")) { [weak self] _ in

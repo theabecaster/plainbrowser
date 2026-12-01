@@ -164,10 +164,24 @@ public protocol TabGalleryDataSource: AnyObject {
     /// closed (the fallback, docs/state-rules.md principle 1). The gallery leaves as it does for
     /// an empty list.
     var listHoldsOnlyFallback: Bool { get }
+
+    /// The shown list's splits where a split can show (the wide grid; docs/research/
+    /// tab-model-2026-11-30.md, section 6.1): each is one card, two units wide. Empty elsewhere:
+    /// a phone lists a split's two tabs as two cards.
+    var splits: [TabListSplit] { get }
+    /// The split card's ×, its swipe and its menu's Close Split: both tabs go, as one close.
+    func closeSplit(_ id: UUID)
+    /// The split card's menu: Separate Tabs, Swap Sides.
+    func separateSplit(_ id: UUID)
+    func swapSplit(_ id: UUID)
 }
 
 public extension TabGalleryDataSource {
     var listHoldsOnlyFallback: Bool { false }
+    var splits: [TabListSplit] { [] }
+    func closeSplit(_ id: UUID) {}
+    func separateSplit(_ id: UUID) {}
+    func swapSplit(_ id: UUID) {}
 }
 
 extension TabGalleryDataSource {

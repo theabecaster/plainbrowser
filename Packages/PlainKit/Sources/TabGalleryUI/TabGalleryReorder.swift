@@ -13,7 +13,8 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
     }
 
     public func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: any UIDragSession) -> [UIDragItem] {
-        guard let (id, _) = dragCard(interaction), let item = tabItem(id) else { return [] }
+        // A split card is managed from its menu (Separate Tabs first); it does not drag apart.
+        guard let (id, _) = dragCard(interaction), let item = tabItem(id), !isSplitCard(id) else { return [] }
         let provider = item.url.map { NSItemProvider(object: $0 as NSURL) } ?? NSItemProvider()
         let dragItem = UIDragItem(itemProvider: provider)
         dragItem.localObject = id as NSUUID
@@ -32,7 +33,8 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
     }
 
     public func dragInteraction(_ interaction: UIDragInteraction, sessionWillBegin session: any UIDragSession) {
-        guard let (id, card) = dragCard(interaction), let slot = slotOf(id) else { return }
+        // The drag counts places by card (a split card's hole closes while cards make room).
+        guard let (id, card) = dragCard(interaction), let slot = order.firstIndex(of: id) else { return }
         // The lifted preview stands in for the card while it moves.
         Signposts.signposter.emitEvent(Signposts.galleryReorder, "lift")
         reorder = (id, slot)
@@ -154,17 +156,24 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
         Haptic.selection.play(in: view, at: location)
     }
 
-    /// Puts every card back at its index.
+    /// Puts every card back at its resting place (a split card's hole too).
     func restoreSlots() {
-        applyArrangement(order)
+        applySlots(restingSlots())
     }
 
     private func applyArrangement(_ arranged: [UUID]) {
-        for (slot, id) in arranged.enumerated() {
+        var slots: [UUID: Int] = [:]
+        for (slot, id) in arranged.enumerated() { slots[id] = slot }
+        applySlots(slots)
+    }
+
+    private func applySlots(_ slots: [UUID: Int]) {
+        for (id, slot) in slots {
             guard let old = slotOf(id), old != slot else { continue }
             if id != reorder?.id { motion.displace(id, by: CGFloat(old - slot)) }
             setSlot(slot, for: id)
         }
+        refreshSlotOrder()
         layoutCards()
         motion.run(in: view)
     }

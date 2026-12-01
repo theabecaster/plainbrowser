@@ -68,14 +68,53 @@ final class TypeInPlaceTests: XCTestCase {
         XCTAssertTrue(forward.waitForExistence(timeout: 3) && forward.isEnabled, "the same tab holds the new page ahead", file: file, line: line)
     }
 
+    private func shot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = "tip-\(name)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     func testTypingOverTheAddressLoadsInTheSameTab() throws {
         let app = try launch()
         openPageA(app)
         let field = focus(app)
         XCTAssertEqual(field.value as? String, "http://" + server.address("/a"), "the page's address, selected")
+        shot("1-address-selected")
         field.typeText(server.address("/b") + "\n")
         waitForPage(app, "Page B")
+        Thread.sleep(forTimeInterval: 0.8)
+        shot("2-typed-same-tab")
         expectSameTab(app)
+    }
+
+    /// The phone's ways to a new tab with no "+" in the bar and the pill no longer one of them
+    /// (D4's note): the page sheet's first tab chip and the tabs menu's first item.
+    func testThePhonesWaysToANewTabStay() throws {
+        let app = try launch()
+        openPageA(app)
+        try XCTSkipUnless(app.onPhoneBar, "the phone bar only (the Duo's bars and the top bar have a \"+\")")
+        XCTAssertFalse(app.barHasNewTab, "no + in the phone bar")
+        app.buttons["more"].firstMatch.tap()
+        let chip = app.buttons["more.newTab"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 3), "the page sheet has New Tab")
+        XCTAssertTrue(chip.isHittable, "in sight without scrolling")
+        Thread.sleep(forTimeInterval: 0.6)
+        shot("3-page-sheet-new-tab")
+        app.tapOutsideOverlay()
+        XCTAssertTrue(chip.waitForNonExistence(timeout: 3))
+        app.buttons["tabs"].firstMatch.press(forDuration: 1)
+        let item = app.buttons["menu.newTab"]
+        XCTAssertTrue(item.waitForExistence(timeout: 3), "the tabs menu has New Tab")
+        Thread.sleep(forTimeInterval: 0.6)
+        shot("4-tabs-menu-new-tab")
+        item.tap()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 3) && field.hasKeyboardFocus, "a new tab with its field")
+        XCTAssertEqual(field.value as? String ?? "", field.placeholderValue ?? "", "the new tab's field is empty")
+        field.typeText(server.address("/b") + "\n")
+        waitForPage(app, "Page B")
+        expectTabs(app, "2 tabs", "New Tab's empty field searched in that new tab")
     }
 
     func testPastingOverTheAddressLoadsInTheSameTab() throws {

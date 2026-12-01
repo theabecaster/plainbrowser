@@ -13,7 +13,7 @@ public enum CloseOthersPrompt {
         guard count > 0 else { return nil }
         let action = UIAction(
             title: CloseOthersWording.title(count: count, isPrivate: isPrivate),
-            image: UIImage(systemName: "xmark.square"), attributes: .destructive
+            image: UIImage(systemName: "xmark.rectangle"), attributes: .destructive
         ) { _ in ask() }
         action.accessibilityIdentifier = "menu.closeOtherTabs"
         return action

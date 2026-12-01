@@ -344,17 +344,24 @@ extension BrowserViewController {
         safe: UIEdgeInsets, adapted: UIEdgeInsets, regions: [UIView.ReservedRegion],
         corner: (rect: CGRect, source: StatusCorner.Source)?
     ) {
+        // The values are read here; the text is made and logged off the main thread: describing
+        // the rects and insets reflects on their types, milliseconds inside the launch's first
+        // frame on the inner screen (docs/decisions.md, "Launch back under its budget").
+        let bounds = view.bounds.size
         let vertical = view.edgeInsets(for: .safeArea(cornerAdaptation: .vertical))
         let margins = view.edgeInsets(for: .margins(cornerAdaptation: .horizontal))
-        let occlusions = regions.map { "\($0.frame) margins \($0.margins)\($0.isActive ? " active" : "")" }
-            .joined(separator: ", ")
-        let found = corner.map { "\($0.rect) from \($0.source.rawValue)" } ?? "none"
-        DuoUIState.logger.notice("""
-            status zone: bounds \(String(describing: self.view.bounds.size), privacy: .public) \
-            safe \(String(describing: safe), privacy: .public) horizontal \(String(describing: adapted), privacy: .public) \
-            vertical \(String(describing: vertical), privacy: .public) margins \(String(describing: margins), privacy: .public) \
-            occlusions [\(occlusions, privacy: .public)] corner \(found, privacy: .public)
-            """)
+        let occlusions = regions.map { ($0.frame, $0.margins, $0.isActive) }
+        let found = corner.map { ($0.rect, $0.source.rawValue) }
+        Task.detached(priority: .utility) {
+            let occluded = occlusions.map { "\($0.0) margins \($0.1)\($0.2 ? " active" : "")" }.joined(separator: ", ")
+            let corner = found.map { "\($0.0) from \($0.1)" } ?? "none"
+            DuoUIState.logger.notice("""
+                status zone: bounds \(String(describing: bounds), privacy: .public) \
+                safe \(String(describing: safe), privacy: .public) horizontal \(String(describing: adapted), privacy: .public) \
+                vertical \(String(describing: vertical), privacy: .public) margins \(String(describing: margins), privacy: .public) \
+                occlusions [\(occluded, privacy: .public)] corner \(corner, privacy: .public)
+                """)
+        }
     }
 
     /// Logs where the top bar's pieces ended up (`duo` category, notice level, so it is kept on the
@@ -364,27 +371,37 @@ extension BrowserViewController {
     /// the corner. Called after a layout pass that changed the geometry (a rotation, a fold, the
     /// strip coming or going), never per frame.
     func logTopChrome(_ geometry: TopChromeGeometry) {
-        func frame(_ view: UIView?) -> String {
-            guard let view, view.superview != nil else { return "none" }
-            let rect = CGRect(
+        // The frames are read here, untransformed; the text is made and logged off the main
+        // thread, as the status zone's is.
+        func frame(_ view: UIView?) -> CGRect? {
+            guard let view, view.superview != nil else { return nil }
+            return CGRect(
                 x: view.center.x - view.bounds.width / 2, y: view.center.y - view.bounds.height / 2,
                 width: view.bounds.width, height: view.bounds.height
             )
-            return String(format: "%.1f,%.1f %.1fx%.1f", rect.minX, rect.minY, rect.width, rect.height)
         }
-        let bar = frame(buttonBar)
+        let bar = frame(buttonBar), pillFrame = frame(pill), strip = frame(duo.strip?.view)
         let leading = buttonBar.center.x - buttonBar.bounds.width / 2
         let trailing = leading + buttonBar.bounds.width
-        let toCorner = geometry.corner.map { String(format: "%.1f", $0.minX - trailing) } ?? "-"
-        DuoUIState.logger.notice("""
-            top chrome: width \(geometry.width, format: .fixed(precision: 1)) safeTop \(geometry.safeTop, format: .fixed(precision: 1)) \
-            corner \(String(describing: geometry.corner), privacy: .public) from \(self.duo.statusCornerSource, privacy: .public) \
-            row \(geometry.rowTop, format: .fixed(precision: 1))-\(geometry.rowBottom, format: .fixed(precision: 1)) \
-            buttons \(bar, privacy: .public) (capsules \(leading, format: .fixed(precision: 1))…\(trailing, format: .fixed(precision: 1)), \
-            \(toCorner, privacy: .public) pt before the corner) pill \(frame(self.pill), privacy: .public) \
-            strip \(frame(self.duo.strip?.view), privacy: .public) stripTop \(geometry.stripTop, format: .fixed(precision: 1)) \
-            pageTop \(geometry.expandedInset, format: .fixed(precision: 1))
-            """)
+        let source = duo.statusCornerSource
+        let (width, safeTop, corner) = (geometry.width, geometry.safeTop, geometry.corner)
+        let (rowTop, rowBottom, stripTop, pageTop) = (geometry.rowTop, geometry.rowBottom, geometry.stripTop, geometry.expandedInset)
+        Task.detached(priority: .utility) {
+            func text(_ rect: CGRect?) -> String {
+                guard let rect else { return "none" }
+                return String(format: "%.1f,%.1f %.1fx%.1f", rect.minX, rect.minY, rect.width, rect.height)
+            }
+            let toCorner = corner.map { String(format: "%.1f", $0.minX - trailing) } ?? "-"
+            DuoUIState.logger.notice("""
+                top chrome: width \(width, format: .fixed(precision: 1)) safeTop \(safeTop, format: .fixed(precision: 1)) \
+                corner \(String(describing: corner), privacy: .public) from \(source, privacy: .public) \
+                row \(rowTop, format: .fixed(precision: 1))-\(rowBottom, format: .fixed(precision: 1)) \
+                buttons \(text(bar), privacy: .public) (capsules \(leading, format: .fixed(precision: 1))…\(trailing, format: .fixed(precision: 1)), \
+                \(toCorner, privacy: .public) pt before the corner) pill \(text(pillFrame), privacy: .public) \
+                strip \(text(strip), privacy: .public) stripTop \(stripTop, format: .fixed(precision: 1)) \
+                pageTop \(pageTop, format: .fixed(precision: 1))
+                """)
+        }
     }
 
     /// Puts the pill and the buttons in the top bar, or gives them back to the bottom row. The

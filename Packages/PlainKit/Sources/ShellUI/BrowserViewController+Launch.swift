@@ -62,7 +62,10 @@ extension BrowserViewController {
         pill.textField.inputView = UIView()
         // An iPad draws the keyboard's shortcuts bar (undo, paste, dictation) even with no
         // keyboard: it would lie across the splash. It goes with the keyboard and comes back
-        // with it.
+        // with it. Only where that bar exists: asking for the field's assistant item makes the
+        // system's default one, which a phone's first frame paid for nothing (docs/decisions.md,
+        // "Launch back under its budget").
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
         let bar = pill.textField.inputAssistantItem
         launchUI.heldBarGroups = (bar.leadingBarButtonGroups, bar.trailingBarButtonGroups)
         bar.leadingBarButtonGroups = []

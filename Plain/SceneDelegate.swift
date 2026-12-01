@@ -258,7 +258,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             // The process's launch ends once: a later window's first screen is not a launch.
             if !LaunchFirstFrame.launchEnded {
                 LaunchFirstFrame.launchEnded = true
-                Signposts.signposter.endInterval(Signposts.launch, launchInterval, "\(String(describing: launch.opening))")
+                Signposts.signposter.endInterval(Signposts.launch, launchInterval, "\(launch.opening.name)")
             }
             // Links that launched the app open once the launch focus is done, so the search
             // field never comes up over their page. A new window's page opens the same way.

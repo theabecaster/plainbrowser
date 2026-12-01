@@ -629,18 +629,23 @@ final class PerfTests: XCTestCase {
         let more = app.buttons["more"]
         more.tap()
         guard app.buttons["menu.summarize"].waitForExistence(timeout: 3) else {
-            app.tapInWindow(CGVector(dx: 0.5, dy: 0.15))
+            app.tapOutsideOverlay()
             throw XCTSkip("Apple Intelligence isn't available here")
         }
-        app.tapInWindow(CGVector(dx: 0.5, dy: 0.15))
-        Thread.sleep(forTimeInterval: 0.5)
+        closePageMenu(app)
         // One summary first, unmeasured: the item can show while the model still can't write
         // (a simulator borrows the Mac's model, which may be downloading, busy or refuse), and
         // a run that never gets words is not a perf regression. It also loads the model, so
         // every measured run starts from the same warm state.
         more.tap()
         let probe = app.buttons["menu.summarize"]
-        XCTAssertTrue(probe.waitForExistence(timeout: 3))
+        guard probe.waitForExistence(timeout: 3) else {
+            // The item follows the model's answer, which can change between two menus (a phone's
+            // model loading or busy). On the same article (checked) that is not a regression.
+            XCTAssertTrue(app.webViews.staticTexts["The Quiet Page"].exists, "the menu's close left the article")
+            app.tapOutsideOverlay()
+            throw XCTSkip("the on-device model went away between two menus")
+        }
         probe.tap()
         let text = app.otherElements["summaryText"].firstMatch
         let failure = app.descendants(matching: .any)["summaryFailure"].firstMatch
@@ -669,6 +674,15 @@ final class PerfTests: XCTestCase {
             app.buttons["Done"].tap()
             Thread.sleep(forTimeInterval: 0.8)
         }
+    }
+
+    /// Closes the page menu with a tap where this screen's bar and menu put nothing
+    /// (`tapOutsideOverlay`; a fixed point near the top hit the top bar on the Duo's inner screen),
+    /// then waits until the menu is gone, so the next tap on More opens it again.
+    private func closePageMenu(_ app: XCUIApplication) {
+        app.tapOutsideOverlay()
+        XCTAssertTrue(app.buttons["menu.settings"].waitForNonExistence(timeout: 3), "a tap outside closes the page menu")
+        Thread.sleep(forTimeInterval: 0.3)
     }
 
     /// Scrolling a long real page. Needs the network: it loads a Wikipedia article.

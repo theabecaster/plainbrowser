@@ -5521,3 +5521,36 @@ origin/dev first (SE, 17 on its side, 17 dark, 17 with Increase Contrast).
   (`PrivateModeTests.testPrivateForwardJoinsBackWhenThereIsSomewhereForward`).
 - **Matrix rows added:** `se-land`, `mini-land`, `17-contrast`, `17-dark-contrast`
   (`scripts/matrix.sh`; the motion column takes `contrast` for Increase Contrast).
+## Launch back under its budget (2026-12-01, launch lane)
+
+The device gate of 2026-11-30 (Duo, Release) had the launch at 274.6 ms to the first frame
+(eb5ddec: 235.5; ratchet limit 247.9), the field at 238.8 and the last tab at 275.7. A rerun
+with the Duo open (2026-12-01) gave the same, so it is not the fold. The simulator's wall time
+could not show a 40 ms step (the test Macs' load put its spread at hundreds of ms), so the
+lane compared Time Profiler launch traces instead: main-thread samples inside
+`launch.firstFrame`, eb5ddec against 6667b588, 4 traces each on the closed and the open Duo.
+No one change made the regression: several small pieces of main-thread work had joined the
+first frame. Each now leaves it, with the behaviour unchanged:
+
+- **Logs built off the main thread.** The inner screen's status-zone and top-chrome logs
+  (`logStatusZone`, `logTopChrome`) described rects, insets and occlusion regions with
+  `String(describing:)`, which reflects on each type the first time: about 7 samples of the
+  open Duo's first frame. The values are still read on the main thread; the text is made and
+  logged in a detached utility task. Same text, same `duo` category, same notice level.
+- **No reflection for names.** `KeyShortcut.identifier` was `"\(self)"`, and UIKit builds the
+  app's menu (every key command) inside the first frame: about 8 samples on the open Duo.
+  The names are written out (the same strings; a test keeps them so). The launch signpost's
+  `String(describing: opening)` became `OpeningScreen.name` the same way.
+- **The splash's keyboard hold touches the shortcuts bar only on an iPad.** Asking the field
+  for its `inputAssistantItem` makes the system's default item: about 8 samples on a phone,
+  which has no such bar over the splash. On an iPad (and an iPad app on a Mac) the bar is
+  still emptied under the splash and restored after.
+- **No forced layout when the pill's Page Appearance glyph does not change.** Every
+  `setEditing` (the launch's focus included) ran `layoutIfNeeded` on the pill's glass for the
+  glyph's show or hide even when neither changed: about 7 samples, a layout pass the first
+  frame then repeated. It now returns early when the glyph's alpha and the host's room are
+  already as wanted; a running fade keeps its own completion.
+
+Kept: the top band (`TopBand`) is still made with the browser on every screen (about 5
+samples): it anchors the chrome's z-order and constraints from `viewDidLoad`, and making it
+lazily touches every place that orders views against it. Revisit if the device still misses.

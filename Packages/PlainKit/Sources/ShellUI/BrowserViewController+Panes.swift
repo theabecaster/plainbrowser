@@ -91,7 +91,7 @@ final class DuoUIState {
         pageTabCount > 1 || (pageTabCount == 1 && pageTabList.map(tabListHeld.contains) == true)
     }
 
-    static let logger = Logger(subsystem: Signposts.subsystem, category: "duo")
+    nonisolated static let logger = Logger(subsystem: Signposts.subsystem, category: "duo")
 }
 
 // MARK: - Panes and the Duo layout

@@ -510,8 +510,13 @@ final class TabCloseTests: XCTestCase {
             shot("closeothers-question")
             confirm.tap()
         } else {
-            XCTAssertFalse(confirm.waitForExistence(timeout: 1.5), "one: it never asks", file: file, line: line)
+            // One goes at once: callers look for its result first (the toast lives 4 s), then check
+            // that no question came (`noQuestion`).
         }
+    }
+
+    private func noQuestion(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertFalse(app.buttons["confirm.closeOtherTabs"].exists, "one: it never asks", file: file, line: line)
     }
 
     /// The tabs menu: Close Other Tabs between Close Tab and Close All, asks with the count, and
@@ -549,6 +554,7 @@ final class TabCloseTests: XCTestCase {
         let reopen = app.buttons["toastButton"]
         waitUntil("the Reopen toast", timeout: 3) { reopen.exists }
         XCTAssertEqual(reopen.label, "Reopen Tab")
+        noQuestion(app)
         waitForPage(app, "Page B")
         XCTAssertFalse(tabsMenuHas(app, "menu.closeOtherTabs"), "nothing else to close: no item")
     }
@@ -663,6 +669,7 @@ final class TabCloseTests: XCTestCase {
         shot("closeothers-split-menu")
         closeOthers(app, count: 1)
         waitUntil("only the split is left") { splits.count == 1 && self.stripTabs(app).count == 0 }
+        noQuestion(app)
         let b = app.webViews.staticTexts["Page B"], c = app.webViews.staticTexts["Page C"]
         waitUntil("both halves still on screen") { b.exists && c.exists }
     }

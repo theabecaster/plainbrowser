@@ -275,9 +275,10 @@ final class DuoTests: XCTestCase {
         XCTAssertTrue(sidebar.waitForExistence(timeout: 3), "Left: the sidebar shows")
         XCTAssertLessThan(sidebar.frame.minX, window.midX)
         XCTAssertFalse(strip.exists)
-        // One New Tab button: the bar's "+" on a page, so the sidebar shows none of its own.
-        XCTAssertFalse(app.buttons["sideTabs.newTab"].exists)
-        XCTAssertTrue(app.buttons["newTab"].firstMatch.exists)
+        // One New Tab button: beside the sidebar the bar is skinny (2026-12-01), so it is the
+        // sidebar's, and the bar has no "+".
+        XCTAssertTrue(app.buttons["sideTabs.newTab"].exists)
+        XCTAssertFalse(app.buttons["newTab"].exists)
 
         // The Tabs button hides the sidebar and brings it back.
         app.buttons["tabs"].tap()

@@ -348,7 +348,9 @@ final class PrivateWideTests: XCTestCase {
         go(app, to: "/b", heading: "Page B")
         app.buttons["newTab"].firstMatch.tap()
         closeSearch(app)
-        wait("the private '+' went back to Page B") { self.pillShows(app, "/b") && self.isPrivate(app) }
+        // An untouched New Tab stays (owner D1, 2026-11-30): the private "+" rests on its private
+        // start screen; it no longer goes back to Page B.
+        wait("the private '+' stays, private") { app.staticTexts["start.privateTitle"].exists && self.isPrivate(app) }
 
         app.buttons["newTab"].firstMatch.press(forDuration: 1.0)
         XCTAssertTrue(app.buttons["newTabMenu.regular"].waitForExistence(timeout: 3))

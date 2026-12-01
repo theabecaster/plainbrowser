@@ -5837,7 +5837,8 @@ app bug.
   into a focused field still worked, but by another path (no press events either). This happened on
   m6desk and on this Mac, both on the Duo. It is the macdesk iPhone 17 pattern of 2026-11-30 (above).
   So the key commands, their window and their responders are right on the inner screen.
-  **Chosen:** in isolated Debug runs `BrowserWindow` counts the key events that reach it, and the
+  **Chosen:** in isolated Debug runs `BrowserWindow` counts the key events that reach it (any
+  `UIPressesEvent`: a hardware key's event type is not always `.presses`), and the
   isolation marker's value carries the count (`keys:N`). `typeKeyReachingPlain` (SmokeTests) types a
   key and skips the test when the count does not move in 3 s. A key that arrives and does nothing
   still fails. Release builds have no counter and no `keys:`, and then the helper never skips. Rejected: skipping every key test on the Duo (that

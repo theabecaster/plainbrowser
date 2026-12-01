@@ -95,9 +95,6 @@ and the pill's halo over dark pages are under "Device pass").
   120 s there and passed on a test Mac. CI is advisory; raise the runners' allowance if it
   matters.
 
-### Phone bar (2026-11-29)
-
-
 ## Wait (active lanes)
 
 - [WAIT private] **Bar over a dense grid.** In the inner-landscape grid, titles and close buttons
@@ -121,6 +118,7 @@ and the pill's halo over dark pages are under "Device pass").
   the maximum width.
 - [WAIT private] **Pinned tabs in the rail.** No control pins a tab yet; when one does, pinned tabs
   go first as tiles.
+
 ## Needs the owner
 
 - **Strip in the row** (inner landscape): a Safari compact-style row, the tabs beside the address,

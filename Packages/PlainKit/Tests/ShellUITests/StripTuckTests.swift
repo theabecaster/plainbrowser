@@ -86,6 +86,32 @@ struct StripTuckTests {
         #expect(tuck.update(collapse: 0, reveal: 0) == 0, "out with the field")
     }
 
+    @Test func aDragDuringTheReleasesSpringTakesOverFromWhereTheStripIs() {
+        // Mid-page, the bar out and the strip latched all the way under; another tab shown
+        // releases it with the field out: its own spring (the carry) brings it out.
+        var tuck = StripTuck()
+        _ = tuck.update(collapse: 1, reveal: 0)
+        #expect(tuck.update(collapse: 0, reveal: 0) == 1)
+        tuck.release(current: 1, collapse: 0)
+        tuck.releaseCarry = 1
+        #expect(tuck.update(collapse: 0, reveal: 1) == 1, "the release starts where the strip is")
+        tuck.releaseCarry = 0.6
+        #expect(abs(tuck.update(collapse: 0, reveal: 1) - 0.6) < 0.0001, "and is the spring's on screen")
+        // A drag starts collapsing the field while the spring is still running: the strip never
+        // jumps toward the field, and once the field passes the spring it follows the field.
+        var last: CGFloat = 0.6
+        for step in 1...20 {
+            let p = CGFloat(step) / 20
+            tuck.releaseCarry = max(0, 0.6 - CGFloat(step) * 0.05)
+            let strip = tuck.update(collapse: p, reveal: 1)
+            #expect(abs(strip - last) <= 0.1 + 0.0001, "no step")
+            #expect(strip >= p - 0.0001 && strip >= tuck.releaseCarry - 0.0001)
+            last = strip
+        }
+        tuck.releaseCarry = 0
+        #expect(tuck.update(collapse: 0, reveal: 1) == 0, "out once the spring is done and the field is out")
+    }
+
     @Test func aCollapsedBarWhosePageLeavesItsTopLatches() {
         // Collapsed with the page's top still in view (a short scroll), then reading on.
         var tuck = StripTuck()
@@ -279,11 +305,20 @@ struct StripTuckTests {
         }
     }
 
-    @Test func softensOnlyAsTheLastOfItGoesUnder() {
+    @Test func softensBeforeTheLastOfItGoesUnder() {
         #expect(TopChromeGeometry.stripAlpha(visible: 1) == 1)
-        #expect(TopChromeGeometry.stripAlpha(visible: 0.5) == 1)
+        #expect(TopChromeGeometry.stripAlpha(visible: 0.6) == 1)
         #expect(TopChromeGeometry.stripAlpha(visible: 0) == 0)
-        #expect(TopChromeGeometry.stripAlpha(visible: 0.175) > 0.49 && TopChromeGeometry.stripAlpha(visible: 0.175) < 0.51)
+        // Gone while a sixth of it still shows: no cut fragment of a tab under the pill.
+        #expect(TopChromeGeometry.stripAlpha(visible: 1.0 / 6) == 0)
+        let middle = TopChromeGeometry.stripAlpha(visible: (1.0 / 6 + 0.6) / 2)
+        #expect(middle > 0.49 && middle < 0.51)
+        var last: CGFloat = 0
+        for step in 0...20 {
+            let alpha = TopChromeGeometry.stripAlpha(visible: CGFloat(step) / 20)
+            #expect(alpha >= last)
+            last = alpha
+        }
     }
 
     @Test func pageRoomGivenBackWhileReading() {

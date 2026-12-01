@@ -1076,12 +1076,27 @@ extension UIScrollView {
     /// left alone, and so is a page already there (`previousY`, the offset this scroll view had
     /// at its last callback, nil for none): a horizontal scroll or a zoom's end at a top the
     /// reader left is no move to the top. Returns true when it moved the page.
-    func keepPageTopUnderBar(webKitTop: CGFloat, previousY: CGFloat?) -> Bool {
+    ///
+    /// A move that came up from just below (`FixedChoices.pageTopEaseReach`) while the page was
+    /// already moving up (`stepBefore`, the page's step at the callback before, upward) is the
+    /// last frame of a page's smooth scroll to its top (`scrollTo({top: 0, behavior: "smooth"})`,
+    /// which WebKit animates to its own top): the page goes on to the range's start in the scroll
+    /// view's own animated move, so the scroll eases into its rest instead of stepping the bar's
+    /// height in one frame. A load, a restore or a jump comes from farther, from above, or from a
+    /// page at rest, and still lands at once, before anything is drawn; so does every move under
+    /// Reduce Motion.
+    func keepPageTopUnderBar(webKitTop: CGFloat, previousY: CGFloat?, stepBefore: CGFloat? = nil) -> Bool {
         let start = -adjustedContentInset.top
         guard start < -webKitTop - 0.5, abs(contentOffset.y + webKitTop) < 0.01,
               previousY.map({ abs($0 - contentOffset.y) >= 0.01 }) ?? true,
               !isTracking, !isDecelerating, !isZooming, !isZoomBouncing else { return false }
-        contentOffset.y = start
+        let reach = CGFloat(FixedChoices.pageTopEaseReach)
+        if !Motion.prefersCrossfade, let previousY, let stepBefore,
+           previousY > contentOffset.y, previousY - contentOffset.y <= reach, stepBefore < -0.01, -stepBefore <= reach {
+            setContentOffset(CGPoint(x: contentOffset.x, y: start), animated: true)
+        } else {
+            contentOffset.y = start
+        }
         return true
     }
 
@@ -1142,6 +1157,12 @@ final class PageScrollMark {
     }
 
     private(set) var offsetY: CGFloat
+    /// The offset at the callback before the last: with `offsetY`, the page's last step, which
+    /// tells a move already under way (a smooth scroll) from a page at rest.
+    private(set) var previousOffsetY: CGFloat = 0
+    /// When the last callback came (`CACurrentMediaTime`): a step is part of a move under way only
+    /// if the next callback follows within a few frames.
+    private(set) var time: CFTimeInterval = 0
     private(set) var layout: Layout
     /// At its rest under the chrome (`-adjustedContentInset.top`), or pulled above it.
     private(set) var atTop: Bool
@@ -1165,7 +1186,8 @@ final class PageScrollMark {
     private(set) var fittedAtResize = false
 
     init(_ scrollView: UIScrollView, layout: Layout, stripReveal: CGFloat?, hold: (generation: Int, fitted: Bool)?) {
-        offsetY = 0
+        // The first step reads as none: the page is where it was first seen.
+        offsetY = scrollView.contentOffset.y
         self.layout = layout
         atTop = false
         update(scrollView, layout: layout, stripReveal: stripReveal, hold: hold)
@@ -1173,7 +1195,9 @@ final class PageScrollMark {
 
     /// The scroll view as it is now (read the old values first).
     func update(_ scrollView: UIScrollView, layout: Layout, stripReveal: CGFloat?, hold: (generation: Int, fitted: Bool)?) {
+        previousOffsetY = offsetY
         offsetY = scrollView.contentOffset.y
+        time = CACurrentMediaTime()
         self.layout = layout
         atTop = offsetY <= -scrollView.adjustedContentInset.top + 0.5
         self.stripReveal = stripReveal

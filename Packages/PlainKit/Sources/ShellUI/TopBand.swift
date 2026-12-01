@@ -165,13 +165,25 @@ final class TopBand: UIView {
     /// (`pillCenterOffset` from the host's row, the pill's untransformed `pillSize`), the capsule
     /// shrinking from the pill's size to its own and the text from the pill's text size, while they
     /// fade in as the pill fades out. They are inside the glass, so they move back down by
-    /// `translation`.
-    func apply(progress: CGFloat, translation: CGFloat, pillSize: CGSize = .zero, pillCenterOffset: CGFloat = 0) {
+    /// `translation`. `pillText`: the pill's text center from the pill's center as drawn now and
+    /// its font size (`AddressPill.hostTextPlacement`), so until the pill is gone the host's text
+    /// has the pill's text's exact place, baseline and size, and the swap shows nothing; from there
+    /// it settles on its capsule's center (`TopChromeGeometry.hostSettle`).
+    func apply(
+        progress: CGFloat, translation: CGFloat, pillSize: CGSize = .zero, pillCenterOffset: CGFloat = 0,
+        pillText: (offset: CGPoint, fontSize: CGFloat)? = nil
+    ) {
         glass.transform = CGAffineTransform(translationX: 0, y: translation)
         let alpha = TopChromeGeometry.hostAlpha(progress: progress)
         let offset = -translation + pillCenterOffset
-        let scale = TopChromeGeometry.hostScale(progress: progress)
-        hostLabel.transform = CGAffineTransform(translationX: 0, y: offset).scaledBy(x: scale, y: scale)
+        let hostSize = hostLabel.font?.pointSize ?? 0
+        let ratio = pillText.map { $0.fontSize > 0 && hostSize > 0 ? $0.fontSize / hostSize : 1 / TopChromeGeometry.compactScale }
+            ?? 1 / TopChromeGeometry.compactScale
+        let scale = TopChromeGeometry.hostScale(progress: progress, textRatio: ratio)
+        let follow = 1 - TopChromeGeometry.hostSettle(progress: progress)
+        let textOffset = pillText?.offset ?? .zero
+        hostLabel.transform = CGAffineTransform(translationX: textOffset.x * follow, y: offset + textOffset.y * follow)
+            .scaledBy(x: scale, y: scale)
         let own = hostCapsule.bounds.size
         var shell = CGAffineTransform(translationX: 0, y: offset)
         if alpha > 0, own.width > 0, own.height > 0, pillSize.width > 0 {

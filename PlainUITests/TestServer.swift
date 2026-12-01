@@ -344,6 +344,13 @@ final class TestServer: @unchecked Sendable {
                 "<p>Paragraph \($0). A browser shows pages, and Plain promises nothing extra: the page gets the screen, and the chrome steps aside while you read.</p>"
             }
             return ("200 OK", html("Plain Long Read", "<h1>Long Read</h1>" + paragraphs.joined()))
+        case "/smooth-top":
+            // The long page with a button that scrolls back to the top smoothly, as many sites'
+            // "back to top" buttons do (StripCollapseTests: the last step under a top bar).
+            let paragraphs = (1...80).map { "<p>Paragraph \($0). A smooth scroll back to the top ends where the page rests.</p>" }
+            let button = "<button id=\"top\" style=\"position:fixed;right:20px;bottom:40px;font:600 20px -apple-system;padding:14px 20px\" "
+                + "onclick=\"window.scrollTo({top: 0, behavior: 'smooth'})\">Back to top</button>"
+            return ("200 OK", html("Plain Smooth Top", "<h1>Long Read</h1>" + paragraphs.joined() + button))
         case "/long-count":
             // The long page with a load count: a reload says it came back ("Load 2").
             loads += 1

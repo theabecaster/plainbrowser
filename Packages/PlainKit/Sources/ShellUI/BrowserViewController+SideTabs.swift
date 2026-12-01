@@ -90,6 +90,7 @@ extension BrowserViewController {
                 duo.top.stripWell = nil
                 duo.top.stripWellTop = nil
                 duo.top.stripWellBottom = nil
+                endStripRelease()
                 duo.top.tuck.reset()
                 duo.top.stripProgress = 0
             }

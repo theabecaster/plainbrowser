@@ -202,6 +202,7 @@ final class ButtonBar: UIView {
             stackLeading.constant = Spacing.s
             stackTrailing.constant = -Spacing.s
         }
+        placeTabsSlot()
         updateCapsules()
     }
 
@@ -252,6 +253,72 @@ final class ButtonBar: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     func button(_ kind: PageButton) -> UIButton { buttons[kind]! }
+
+    /// The tabs slot as the sidebar's toggle (the skinny bar beside the sidebar, Tab Layout Left
+    /// or Right; owner, 2026-12-01): its glyph is the sidebar's, and in the split shape it sits at
+    /// the row's end on the sidebar's side, before Back for Left, after the pill for Right. Nil:
+    /// the Tabs button in its usual place. `sidebar.leading` and `sidebar.trailing` mirror in
+    /// right-to-left, as Left and Right do.
+    private(set) var sidebarToggle: SidebarToggleSide?
+
+    enum SidebarToggleSide: Equatable {
+        case leading, trailing
+    }
+
+    /// Sets the tabs slot's face: Tabs, or the sidebar's toggle on `side`, named for what a tap
+    /// does ("Show Sidebar" while it is hidden). Call inside the layout's animation.
+    func setSidebarToggle(_ side: SidebarToggleSide?, sidebarShown: Bool) {
+        let button = button(.tabs)
+        let symbol = switch side {
+        case .leading: "sidebar.leading"
+        case .trailing: "sidebar.trailing"
+        case nil: PageButton.tabs.symbol
+        }
+        if button.configuration?.image != UIImage(systemName: symbol) {
+            button.configuration?.image = UIImage(systemName: symbol)
+        }
+        let label = side == nil ? PageButton.tabs.title
+            : sidebarShown ? String(localized: "Hide Sidebar") : String(localized: "Show Sidebar")
+        if button.accessibilityLabel != label { button.accessibilityLabel = label }
+        guard side != sidebarToggle else { return }
+        sidebarToggle = side
+        placeTabsSlot()
+    }
+
+    /// The tabs slot in the stack its face puts it in: the leading group's first for a leading
+    /// toggle in the split shape, else its own place among the trailing kinds.
+    private func placeTabsSlot() {
+        let tabs = button(.tabs)
+        if isSplit, sidebarToggle == .leading {
+            guard stack.arrangedSubviews.first !== tabs else { return }
+            trailingStack.removeArrangedSubview(tabs)
+            stack.insertArrangedSubview(tabs, at: 0)
+        } else if isSplit {
+            guard tabs.superview !== trailingStack else { return }
+            stack.removeArrangedSubview(tabs)
+            trailingStack.insertArrangedSubview(tabs, at: 0)
+        } else {
+            // One stack: Back, Forward, then the trailing kinds in order.
+            guard let index = stack.arrangedSubviews.firstIndex(of: tabs), index != 2 else { return }
+            stack.removeArrangedSubview(tabs)
+            stack.insertArrangedSubview(tabs, at: min(2, stack.arrangedSubviews.count))
+        }
+        updateCapsules()
+    }
+
+    /// The buttons of each group of the split shape that show, in their order on screen (the
+    /// whole bar in the leading one outside the split shape), for VoiceOver's reading order.
+    var shownLeadingButtons: [UIView] { stack.arrangedSubviews.filter { !$0.isHidden } }
+    var shownTrailingButtons: [UIView] { isSplit ? trailingStack.arrangedSubviews.filter { !$0.isHidden } : [] }
+
+    /// The room each group of the split shape takes at most, for the pill's clearance: one slot
+    /// per button that can show there (Back and Forward always; the toggle on its side; Tabs, New
+    /// Tab and More beside the pill except on the skinny bar).
+    func splitReserves(skinny: Bool) -> (leading: CGFloat, trailing: CGFloat) {
+        guard skinny else { return (Self.splitLeadingWidth, Self.splitTrailingWidth) }
+        let toggleLeading = sidebarToggle == .leading
+        return (Self.slot * (toggleLeading ? 3 : 2), Self.slot * (toggleLeading ? 0 : 1))
+    }
 
     /// Shows, dims or hides a button (docs/state-rules.md, principle 5). A hidden button leaves
     /// the accessibility tree and gives up its slot: each capsule holds what shows, growing away
@@ -459,14 +526,11 @@ final class ChromeRowView: UIView {
             // hides its elements, a collapsed one stays the address to tap).
             let pill = pill.flatMap { $0.superview === self ? $0 : nil }
             guard let bar = buttonBar, bar.superview === self, !bar.isHidden else { return pill.map { [$0] } ?? [] }
-            func shown(_ kinds: [PageButton]) -> [Any] {
-                kinds.map { bar.button($0) }.filter { !$0.isHidden }
-            }
-            let leading = PageButton.allCases.filter { !ButtonBar.trailingKinds.contains($0) }
+            // In the order on screen: the sidebar's toggle comes first on the skinny bar with Left.
             if bar.isSplit {
-                elements = shown(leading) + (pill.map { [$0] } ?? []) + shown(ButtonBar.trailingKinds)
+                elements = bar.shownLeadingButtons + (pill.map { [$0] } ?? []) + bar.shownTrailingButtons
             } else {
-                elements = (pill.map { [$0] } ?? []) + shown(PageButton.allCases)
+                elements = (pill.map { [$0] } ?? []) + bar.shownLeadingButtons
             }
             return elements
         }

@@ -141,9 +141,11 @@ and the two-finger scrub closes the search field or the overview.
   fresh empty private tab (owner D3 = A, D10 = A), and a link from another app opens in a new
   private tab (D11 = B). Leaving is always the user's choice.
 - **On wide screens private is a mode, as on the phone:** the strip and the sidebar list the
-  shown mode's tabs only, never the two mixed, and show from that mode's second page tab. The
-  mode control is the tab switcher's Private | Tabs, on every screen; the strip and the sidebar
-  have none (owner, 2026-11-28: "keep the main interface clean"). Quiet ways in: the "+" long
+  shown mode's tabs only, never the two mixed; the strip shows from that mode's second page tab
+  (one tab too with Above, D7 A), the sidebar from the first. The mode control is the tab
+  switcher's Private | Tabs, on every screen, and, beside the skinny bar, the sidebar footer's
+  Private switch (owner, 2026-12-01: "private mode can be toggled from the side menu where the
+  tabs are"); the strip has none (owner, 2026-11-28: "keep the main interface clean"). Quiet ways in: the "+" long
   press, the tabs menu and More (New Private Tab), ⇧⌘N, a link's Open in Private Tab. Ways out:
   More's Leave Private, the "+" long press (New Tab), the switcher's Tabs side.
   While private the strip, the band and the whole sidebar column are Night. A split shows one
@@ -154,9 +156,15 @@ and the two-finger scrub closes the search field or the overview.
   Layout Above adds a 34 pt row of tabs under the bar's controls, on the bar's own band (no
   surface of its own), one tab too; Left and Right show a 52 pt
   rail of site icons beside the page instead, in landscape and portrait, which widens to titles
-  (a drag, or Show Titles at its foot). With one tab the rail does not show: the page has the
-  room, and the rail comes in from its edge with the second tab; once there it stays while the
-  mode has a tab. Two tabs side by side are one entry (a capsule two tabs wide in the strip, a row two tabs
+  (a drag, or Show Titles at its foot). Beside the sidebar the bar is **skinny** (owner,
+  2026-12-01): the sidebar's toggle (`sidebar.leading` before Back with Left, `sidebar.trailing`
+  after the pill with Right, the tabs slot's place; its long press the tabs menu), Back, Forward
+  and the pill with Reload; no Tabs, "+" or More. The sidebar holds what left the bar: New Tab
+  on its first row, then the tabs, then a footer under a hairline with the Private switch (a
+  filled hand on a Horizon tile while on), All Tabs (the switcher; its long press the tabs menu),
+  More (the page sheet, Settings inside) and Show Titles. It shows from the first tab, never
+  coming or going as tabs open and close; the toggle hides it (the page takes the width back in
+  the same spring) and a swipe in from its edge shows it again. Two tabs side by side are one entry (a capsule two tabs wide in the strip, a row two tabs
   tall in the sidebar; the half without the focus dimmed), which stays while another tab is on
   screen; its menu is where a split is managed: Separate Tabs, Swap Sides, Close for each half
   (docs/research/split-tab-entry.md). The row spans the screen's width less the

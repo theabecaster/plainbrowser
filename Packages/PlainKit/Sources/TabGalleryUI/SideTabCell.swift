@@ -267,6 +267,9 @@ final class SideActionRow: UIControl {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// Where a popover from the row points: its tile, which shows in the rail too.
+    var anchor: UIView { tile }
+
     /// A long press offers this menu (New Tab: New Private Tab).
     var menu: UIMenu? {
         didSet { isContextMenuInteractionEnabled = menu != nil }
@@ -289,6 +292,18 @@ final class SideActionRow: UIControl {
 
     func setVisibleWidth(_ width: CGFloat) {
         label.alpha = SideTabMetrics.titleAlpha(visibleWidth: width)
+    }
+
+    /// A switch row (the sidebar's Private): on, its tile fills in Horizon with the glyph in ink,
+    /// as the switcher's filled Private side, and the glyph takes its filled form, so on is told by
+    /// shape too, not colour alone. VoiceOver hears a toggle button with its state.
+    func setOn(_ on: Bool, symbolName: String, onSymbolName: String) {
+        symbol.image = UIImage(systemName: on ? onSymbolName : symbolName)
+        largeContentImage = symbol.image
+        tile.backgroundColor = on ? Palette.privateSelection : .clear
+        symbol.tintColor = on ? Palette.ink.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)) : Palette.inkSecondary
+        // The toggle trait reads on or off from `.selected`.
+        accessibilityTraits = on ? [.button, .toggleButton, .selected] : [.button, .toggleButton]
     }
 
     /// Where VoiceOver, Switch Control and UI tests touch the row: its tile, which shows in the

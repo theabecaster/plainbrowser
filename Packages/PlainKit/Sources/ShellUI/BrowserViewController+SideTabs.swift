@@ -12,6 +12,7 @@ extension BrowserViewController {
     /// The sidebar follows the layout: on screen where Left or Right is in effect, on that side,
     /// at the layout's width unless a finger is resizing it.
     func applySidebarLayout(_ layout: DuoLayout) {
+        tabsUI.sidebarSwipe.updateEdge()
         guard layout.showsSidebar else {
             removeSidebar()
             return
@@ -191,6 +192,21 @@ extension BrowserViewController {
             Haptic.selection.play()
             setSidebar(layout.sidebar == .expanded ? .rail : .expanded, flicked: false)
         }
+        // The footer: what left the skinny bar (owner, 2026-12-01). Each closes a drawer first.
+        sidebar.onTogglePrivate = { [weak self] in self?.sidebarTogglePrivate() }
+        sidebar.onShowAllTabs = { [weak self] in
+            guard let self else { return }
+            Signposts.signposter.emitEvent(Signposts.sidebarFooter, "all tabs")
+            collapseFloatingSidebar()
+            presentGallery(source: "sidebar")
+        }
+        sidebar.onMore = { [weak self] anchor in
+            guard let self else { return }
+            Signposts.signposter.emitEvent(Signposts.sidebarFooter, "more")
+            collapseFloatingSidebar()
+            showPageSheet(from: anchor)
+        }
+        sidebar.allTabsMenu = tabsMenu()
         addChild(sidebar)
         sidebar.view.translatesAutoresizingMaskIntoConstraints = false
         // Over the page (Expanded may float over it), under the strip, the chrome and the search sheet.
@@ -300,6 +316,75 @@ extension BrowserViewController {
         closeTab(session.tabs.tab(id), offer: .toast)
     }
 
+    // MARK: The skinny bar and the sidebar's footer
+
+    /// The tabs slot's face: the sidebar's toggle on the skinny bar, on the sidebar's side, named
+    /// for what a tap does; the pill's clearance follows the groups it sits between.
+    func applySidebarToggle() {
+        let skinny = rules.usesSkinnyBar
+        let side: ButtonBar.SidebarToggleSide? = skinny ? (duo.layout?.sidebarOnRight == true ? .trailing : .leading) : nil
+        let shown = duo.layout.map { $0.sidebar != .hidden } ?? false
+        buttonBar.setSidebarToggle(side, sidebarShown: shown)
+        let reserves = buttonBar.splitReserves(skinny: skinny)
+        let gap = ChromeGeometry.gap
+        let between = duo.top.pillBetweenButtons
+        guard between.count == 2 else { return }
+        if between[0].constant != reserves.leading + gap { between[0].constant = reserves.leading + gap }
+        if between[1].constant != -(reserves.trailing + gap) { between[1].constant = -(reserves.trailing + gap) }
+    }
+
+    /// The Private switch in the sidebar's footer: the other mode, as the switcher's other side
+    /// (docs/research/tab-model-2026-11-30.md, section 5, "Private ⇄ regular"): its entry seen
+    /// last (a split comes back as a split), else a new empty tab of it with the field up. Nothing
+    /// in the mode left changes; an empty tab there stays.
+    func sidebarTogglePrivate() {
+        let toPrivate = !showsPrivateMode
+        if toPrivate {
+            Signposts.signposter.emitEvent(Signposts.privateMode, "sidebar in")
+        } else {
+            Signposts.signposter.emitEvent(Signposts.privateMode, "sidebar out")
+        }
+        Haptic.selection.play(in: view)
+        collapseFloatingSidebar()
+        if isEditingAddress { endAddressEditing() }
+        if let id = session.tabs.mostRecent(private: toPrivate) {
+            show(session.tabs.tab(id))
+        } else {
+            openNewTab(private: toPrivate)
+        }
+    }
+
+    // MARK: The edge swipe
+
+    /// The screen edge the sidebar sits on: Left is the leading edge, Right the trailing one, as
+    /// the column is pinned (mirrored in right-to-left). None where no sidebar shows.
+    var sidebarScreenEdge: UIRectEdge {
+        guard let layout = duo.layout, layout.showsSidebar else { return [] }
+        let rightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        return layout.sidebarOnRight != rightToLeft ? .right : .left
+    }
+
+    /// The swipe in from the sidebar's edge may begin: the sidebar is hidden and nothing else holds
+    /// the screen (`SidebarEdgeSwipe`).
+    var sidebarEdgeSwipeMayBegin: Bool {
+        guard let layout = duo.layout, layout.showsSidebar, layout.sidebar == .hidden else { return false }
+        return !isEditingAddress && !isShowingGallery && presentedViewController == nil && !duo.isDraggingSidebar
+            && !sidePaneUI.isAnimating
+    }
+
+    /// The edge swipe drives the sidebar's own drag from Hidden: `widening` is the finger's travel
+    /// toward the page.
+    func sidebarEdgeSwiped(_ phase: SideTabsViewController.ResizePhase, widening: CGFloat, velocity: CGFloat) {
+        guard let layout = duo.layout else { return }
+        if phase == .began {
+            Signposts.signposter.emitEvent(Signposts.sidebarFooter, "edge swipe")
+            duo.sidebar?.view.isHidden = false
+        }
+        // `sidebarResized` reads travel toward the trailing edge for a Right sidebar as narrowing.
+        let sign: CGFloat = layout.sidebarOnRight ? -1 : 1
+        sidebarResized(phase, travel: sign * widening, velocity: sign * velocity)
+    }
+
     // MARK: States
 
     /// The Tabs button with side tabs on: hides the sidebar, or brings it back as it was. Returns
@@ -339,6 +424,7 @@ extension BrowserViewController {
             guard let self, duo.sidebarInterval === interval else { return }
             duo.sidebarInterval = nil
             duo.sidebar?.view.isHidden = duo.layout?.sidebar == .hidden
+            applySidebarToggle()
             // At rest narrower than Expanded, it is back under the chrome.
             if duo.layout?.sidebarFloats != true { raiseSidebarOverChrome(false) }
             let rested = duo.layout?.sidebar.rawValue ?? "hidden"

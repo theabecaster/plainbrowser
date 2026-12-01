@@ -611,6 +611,31 @@ import Testing
         #expect(!ControlRules(state).swipeUpOpensGallery)
     }
 
+    /// The skinny bar (owner, 2026-12-01): beside the sidebar the top bar keeps Back, Forward, the
+    /// pill and the sidebar's toggle (the tabs slot); New Tab and More move to the sidebar.
+    @Test func theSkinnyBarKeepsNavigationOnly() {
+        for start in [false, true] {
+            var state = start ? Self.emptyTab(others: 2) : Self.page(others: 2)
+            state.usesTopBar = true
+            #expect(!ControlRules(state).usesSkinnyBar, "no sidebar, the full top bar")
+            #expect(ControlRules(state).more == .shown)
+            #expect(ControlRules(state).newTab == .shown)
+            state.sideTabs = true
+            let rules = ControlRules(state)
+            #expect(rules.usesSkinnyBar)
+            #expect(rules.newTab == .hidden, "the sidebar's New Tab")
+            #expect(rules.more == .hidden, "the sidebar's More")
+            #expect(rules.tabsSlot == .tabs, "the sidebar's toggle")
+            #expect(rules.back.isVisible && rules.forward.isVisible, "Back and Forward stay, dim when inert")
+            #expect(!rules.moreNewTab, "the sidebar's New Tab, not a chip")
+        }
+        // The bottom bars never lose them.
+        var phone = Self.page(others: 2)
+        phone.sideTabs = true
+        #expect(!ControlRules(phone).usesSkinnyBar)
+        #expect(ControlRules(phone).more == .shown)
+    }
+
     @Test func reopenAndArchiveFollowTheirStores() {
         var state = Self.page(others: 1)
         #expect(!ControlRules(state).menuReopenClosedTab)
@@ -806,7 +831,8 @@ import Testing
                         #expect(ControlRules(state).newTab == .shown, "\(condition), private \(isPrivate), next \(hasNext)")
                         #expect(!ControlRules(state).moreNewTab, "one New Tab on screen (principle 8)")
                         state.sideTabs = true
-                        #expect(ControlRules(state).newTab == .shown)
+                        // The skinny bar beside the sidebar has no "+": the sidebar's New Tab is it.
+                        #expect(ControlRules(state).newTab == (state.usesTopBar ? .hidden : .shown))
                     }
                 }
             }

@@ -257,13 +257,15 @@ final class DuoTests: XCTestCase {
         let strip = app.otherElements["tabStrip"]
         let window = app.windows.firstMatch.frame
         // Above is the default, as Safari on the inner screen: the top bar holds the buttons, and
-        // the strip shows from the second tab.
+        // the tab row is part of the bar, one tab too (D7 A, `FixedChoices.tabRowShowsWithOneTab`).
         XCTAssertLessThan(app.buttons["back"].frame.midY, window.midY, "the buttons are in the top bar")
         XCTAssertLessThan(app.buttons["addressPill"].frame.midY, window.midY, "the address is in the top bar")
-        XCTAssertFalse(strip.exists, "one tab: no strip")
+        XCTAssertTrue(strip.waitForExistence(timeout: 3), "one tab: the tab row shows")
+        let rowTop = strip.frame.minY
         tabsMenu(app, pick: "New Tab")
         go(app, to: "/b", heading: "Page B")
-        XCTAssertTrue(strip.waitForExistence(timeout: 3), "two tabs: the strip shows")
+        XCTAssertTrue(strip.waitForExistence(timeout: 3), "two tabs: the row stays")
+        XCTAssertEqual(strip.frame.minY, rowTop, accuracy: 1, "nothing moves when the second tab opens")
         XCTAssertLessThan(strip.frame.maxY, app.webViews.staticTexts["Page B"].frame.minY, "the page starts under the strip")
 
         chooseTabLayout(app, "Left")

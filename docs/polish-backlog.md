@@ -119,12 +119,26 @@ and the pill's halo over dark pages are under "Device pass").
 
 ## Needs the owner
 
+- **Collapsed bar on the Duo's inner screen** (owner, 2026-11-30: "a lot of wasted space up
+  top"): the band stays 73 pt because the status items share its row. (a) Hide the status bar
+  while collapsed, as Safari does (45 pt band; the clock fades out with the buttons, back on
+  expand; needs a device check of the safe area and the status region when hidden, since a
+  change there relayouts the page); (b) keep the status bar and the 73 pt band (today).
+
 - **Strip in the row** (inner landscape): a Safari compact-style row, the tabs beside the address,
   would bring the chrome from 17% of the screen to about 11%. A visible design change.
   Options: (a) keep the strip under the row, as now; (b) tabs in the row in inner landscape only,
   the strip under it everywhere else.
 
 ## Device pass (owner)
+
+- **Tabs on the bar (2026-11-30):** on the Duo's inner screen and an iPad, with Safari 27 beside
+  it (the 10-minute recording, tab-model doc 1.5): one tab shows the row; the hairline between
+  flat tabs; the plate's fill; shrink then scroll at about 140 pt; × three times in a row keeps
+  the next tab under the finger, then the row shares out after 1.5 s; titles centered in wide
+  tabs. Each is one `FixedChoices` line. Flat titles over a white, a black and a busy page.
+- **Collapse, owner's green page:** the pill shrinks into the host with round ends and nothing
+  dark past them, light and dark.
 
 On the Duo unless noted. Each is a look, a feel or a number the simulator cannot give.
 
@@ -235,12 +249,24 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
   synthesizes no long press); the cascade under the outer screen's camera (the cards start under
   any sensor region the system reports below the safe area: check the card right of the focus);
   a new tab's card after Settings > Appearance changes while the switcher is up.
-- **Strip glass (2026-11-29):** on the Duo's inner screen and an iPad, read with the strip tucked: no "bar under it" from the glass in its clipping parent (`StripWell`).
 - **Band blur:** big dark headings under the resting top band on the Duo: if they ghost through muddy, raise the band's material, not a surface.
 - **Page top under a collapsing bar:** no white inset under the slim band for a few frames before the page moves (the simulator shows it).
 - **Card glass and halo over dark pages (B7):** in a light Plain over a dark page (`pt-app-light-0-suggestion`), does the suggestion card read gold or the pill's halo heavy? If so it is the palette's call for every glass control.
 - **Popover growth taps:** a tap in the page sheet's first ~0.15 s on a row near its far corner lands on that row, not its neighbour.
 - **Held tab's ×:** a held strip tab shows its × at the lift and crossfades it away once it moves, with no flicker.
+
+## Tabs on the bar (2026-11-30, strip-on-band lane)
+
+- Design review (Codex, iPad captures): flat titles and the hairlines between them read faint,
+  most in dark on the grey band; a step stronger secondary ink would scan better.
+- Design review: a tab closed by × narrows to a small outlined remnant with cramped content for
+  a few frames; fade its content out earlier than its width.
+- Opening a tab grows it in the collection view's own update animation (about 0.3 s), not
+  `Motion.quick`: inside a `Motion` spring the diffable apply misbehaved (decisions, "Tabs on the
+  bar"). Try a custom layout animation if the device shows it slow.
+- The Duo's inner screen rows did not run in the simulator this lane (Device Hub and the
+  resizable window both failed on the test Mac): the tabs on the band there are judged from the
+  iPad captures and the code; check them on the device.
 
 ## Split tab entry (2026-11-29, docs/research/split-tab-entry.md)
 

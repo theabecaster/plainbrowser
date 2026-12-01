@@ -191,12 +191,12 @@ extension BrowserViewController {
         view.insertSubview(band, aboveSubview: panes.view)
         duo.top.bandHeight = band.heightAnchor.constraint(equalToConstant: 0)
         // The host sits where the pill's text was, so the address reads as one text shrinking.
-        let hostOnPill = band.hostCapsule.centerXAnchor.constraint(equalTo: pill.centerXAnchor)
+        let hostOnPill = band.hostSlot.centerXAnchor.constraint(equalTo: pill.centerXAnchor)
         hostOnPill.priority = .defaultHigh
         // Never wider than the pill, which keeps clear of the status items (a long host truncates).
         let hostInPill = [
-            band.hostCapsule.leadingAnchor.constraint(greaterThanOrEqualTo: pill.leadingAnchor),
-            band.hostCapsule.trailingAnchor.constraint(lessThanOrEqualTo: pill.trailingAnchor),
+            band.hostSlot.leadingAnchor.constraint(greaterThanOrEqualTo: pill.leadingAnchor),
+            band.hostSlot.trailingAnchor.constraint(lessThanOrEqualTo: pill.trailingAnchor),
         ]
         NSLayoutConstraint.activate([
             band.topAnchor.constraint(equalTo: view.topAnchor),
@@ -691,7 +691,9 @@ extension BrowserViewController {
             duo.tabListHeld.remove(list)
         }
         let crossed = duo.listsTabs != listed
-        guard crossed, duo.layout?.tabLayout != nil, view.window != nil else { return }
+        guard crossed, let tabLayout = duo.layout?.tabLayout, view.window != nil else { return }
+        // The row under a top bar shows with one tab too: nothing comes or goes there.
+        guard tabLayout.isSidebar || !FixedChoices.tabRowShowsWithOneTab else { return }
         animateTabListPresence(fadeInPlace: modeChanged)
     }
 

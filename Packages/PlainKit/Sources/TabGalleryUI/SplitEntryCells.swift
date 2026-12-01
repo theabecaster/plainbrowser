@@ -85,15 +85,17 @@ enum SplitEntryLook {
     }
 }
 
-/// A split in the strip: one capsule as wide as two tabs, the left pane's tile and title, a
-/// hairline, the right pane's. On screen it is the selected plate, and the half without the
-/// focus steps back; each half has its own close button, dimmed with its half.
-final class SplitStripCell: UICollectionViewCell, TabDragHeldCell {
+/// A split in the row: as wide as two tabs, the left pane's tile and title, a hairline, the right
+/// pane's. On screen it is the one lifted plate, ringed in Lagoon around both halves, and the half
+/// without the focus steps back; each half has its own close button, dimmed with its half. Parked,
+/// it is flat on the band like any tab not on screen (docs/research/tab-model-2026-11-30.md, 1.3.6).
+final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
     static let reuseID = "SplitStripCell"
     var actions: SplitEntryActions?
 
     private let highlight = UIView()
     private let divider = UIView()
+    private let leadingDivider = StripLook.makeDivider()
     private let tiles = [0, 1].map { _ in
         SiteIconView(side: SplitStripCell.tileSize, iconSide: SplitStripCell.iconSize, radius: Radius.small)
     }
@@ -103,6 +105,10 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell {
     }
     var closeControls: [UIView] { closeButtons }
     private var split: TabListSplit?
+    private var isPrivate = false
+    var showsLeadingDivider = false {
+        didSet { leadingDivider.alpha = showsLeadingDivider ? 1 : 0 }
+    }
     /// The half the last touch went down on; the strip reads it once when the entry is tapped.
     private var touchedHalf: Int?
     private static let tileSize: CGFloat = 22
@@ -110,6 +116,10 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        // The divider before the entry sits in the gap, outside the cell; the entry's own content
+        // clips to it, so an entry growing in from no width shows nothing past its edge.
+        addSubview(leadingDivider)
+        contentView.clipsToBounds = true
         highlight.layer.cornerRadius = Radius.large
         highlight.layer.cornerCurve = .continuous
         contentView.addSubview(highlight)
@@ -136,6 +146,15 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell {
         super.prepareForReuse()
         split = nil
         touchedHalf = nil
+        showsLeadingDivider = false
+    }
+
+    /// A press on a parked split shows a faint plate under both halves.
+    override var isHighlighted: Bool {
+        didSet {
+            guard isHighlighted != oldValue, split?.isOnScreen == false else { return }
+            highlight.backgroundColor = isHighlighted ? (isPrivate ? Palette.privateTabPlate : Palette.tabPlate) : .clear
+        }
     }
 
     func configure(split: TabListSplit, left: TabGalleryItem, right: TabGalleryItem, icons: any SideTabsDataSource) {
@@ -143,6 +162,7 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell {
         let wasOnScreen = self.split?.isOnScreen
         let oldFocus = self.split?.focused
         self.split = split
+        isPrivate = left.isPrivate
         let items = [left, right]
         for half in 0...1 {
             titles[half].text = items[half].compactTitle
@@ -153,9 +173,8 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell {
             tiles[half].show(items[half], from: icons)
         }
         let changes = {
-            self.highlight.backgroundColor = split.isOnScreen
-                ? Palette.surface : (left.isPrivate ? Palette.privateTabPlate : Palette.tabPlate)
-            self.highlight.layer.borderWidth = split.isOnScreen ? TabPlateEdge.onScreen : TabPlateEdge.hairline
+            self.highlight.backgroundColor = split.isOnScreen ? StripLook.plateFill(private: left.isPrivate) : .clear
+            self.highlight.layer.borderWidth = split.isOnScreen ? TabPlateEdge.onScreen : 0
             for half in 0...1 {
                 let alpha = SplitEntryLook.alpha(half: half, of: split)
                 self.tiles[half].alpha = alpha
@@ -200,9 +219,10 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell {
     override func layoutSubviews() {
         super.layoutSubviews()
         let bounds = contentView.bounds
+        let rightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        leadingDivider.frame = StripLook.dividerFrame(in: self.bounds, rightToLeft: rightToLeft)
         let visible = bounds.insetBy(dx: 0, dy: max(0, (bounds.height - TabStripViewController.tabHeight) / 2))
         highlight.frame = visible
-        let rightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
         let halfWidth = bounds.width / 2
         divider.frame = CGRect(x: bounds.midX - TabPlateEdge.hairline / 2, y: visible.minY + 7, width: 1, height: max(0, visible.height - 14))
         let size = Self.tileSize
@@ -220,6 +240,16 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell {
             let titleX = rightToLeft ? originX + trailingPad : tiles[half].frame.maxX + Spacing.s
             titles[half].frame = CGRect(x: titleX, y: 0, width: titleWidth, height: bounds.height)
             titles[half].textAlignment = rightToLeft ? .right : .left
+            if !rightToLeft {
+                // Each half's tile and title centered in it, as a tab's are (`StripTabContent`).
+                let fitted = titles[half].sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: bounds.height)).width
+                let frames = StripTabContent.frames(
+                    in: CGRect(x: originX, y: 0, width: halfWidth, height: bounds.height), closeWidth: closeWidth,
+                    titleWidth: fitted, tile: size
+                )
+                tiles[half].frame = frames.tile
+                titles[half].frame = frames.title
+            }
         }
     }
 }

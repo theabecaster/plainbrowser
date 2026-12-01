@@ -766,16 +766,37 @@ public enum FixedChoices {
     /// The tab strip under the top bar (Tab Layout: Above): 30 pt tabs, Safari's compact tab
     /// height on iPad, with 2 pt above and below. Each tab still takes a 44 pt touch.
     public static let tabStripHeight: Double = 34
-    /// Tabs in the strip share its width, as Safari's tab bar does, between these widths: at the
-    /// narrowest about 14 characters of a title show, and past it the strip scrolls; the widest
-    /// keeps two tabs from stretching across the whole screen.
-    public static let tabStripItemWidth: (minimum: Double, maximum: Double) = (140, 280)
-    /// A tab's width while the strip is narrower than its lane: the strip is as wide as its tabs
-    /// (owner, on the Duo: "The whole bar should grow with the number of tabs it has"), so two
-    /// tabs make a compact bar and each new tab widens it, to the full lane at five on the inner
-    /// screen's landscape. About 18 characters of a title; past the lane the tabs narrow to the
-    /// minimum above, then scroll.
-    public static let tabStripRestingItemWidth: Double = 180
+    /// The narrowest a tab in the row gets. The tabs share the row's whole width equally, as
+    /// Safari's Separate Tab Bar does (one tab spans the row; no widest), and shrink to this, about
+    /// 14 characters of a title; past it the row scrolls sideways
+    /// (docs/research/tab-model-2026-11-30.md, 1.3.3). Confirm on device: that Safari 27 shrinks
+    /// then scrolls on the Duo and iPad, and at about this width (the owner's recording, 1.5).
+    public static let tabStripItemWidth: Double = 140
+    /// How long the tabs keep their width after a close by × (touch), so the next tab slides under
+    /// the finger and a run of × taps closes tab after tab in place; each × starts it again, a
+    /// touch outside the row ends it, and with a pointer it lasts until the pointer leaves the row
+    /// (Safari on the Mac; 1.3.4). Confirm on device: Safari 27 on iPad (the recording, 1.5).
+    public static let tabStripCloseHold: TimeInterval = 1.5
+    /// A tab's site tile and title sit centered in the tab while the title fits, as Safari's tabs
+    /// do on the Mac and iPad, so a wide tab (one or two tabs across the row) does not read as a
+    /// left-aligned label with empty glass after it. Confirm on device: Safari 27 on the Duo's
+    /// inner screen (the recording, 1.5).
+    public static let tabStripTitlesCentered = true
+    /// A 0.5 pt hairline between two flat tabs (none beside the lifted plate), so equal shares
+    /// with no plate still read as separate tabs on the band. Confirm on device: whether Safari 27
+    /// draws one (the recording, 1.5).
+    public static let tabStripDividers = true
+    /// The tab on screen is a solid card (Paper's surface) ringed in Lagoon, not Safari's faint
+    /// glass lift, which Safari's own users find too faint to see (1.2). Confirm on device: the
+    /// plate's fill against Safari 27's (the recording, 1.5); false gives the veil the sidebar's
+    /// rows use.
+    public static let tabStripPlateSolid = true
+    /// D7 A (owner, 2026-11-30): on a wide screen with Tab Layout Above the tab row always shows,
+    /// one tab too. With no container of its own the row is part of the bar, and it never appears
+    /// or vanishes as tabs open and close (F12; the owner's "closes the tabs bar" of 2026-11-29).
+    /// The sidebar layouts keep `tabListStaysOnceShown`. Confirm on device: that Safari 27 shows
+    /// its row with one tab (the recording, 1.5); false brings back the second-tab rule.
+    public static let tabRowShowsWithOneTab = true
     /// Between the status items' bottom and the strip under them (owner, on the Duo: "The tabs
     /// bar should be below the status indicators; right now it's slightly under them"). The
     /// items' backing reaches about 6 pt below the region the system reports for them, so the

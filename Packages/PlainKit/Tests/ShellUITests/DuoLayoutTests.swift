@@ -114,14 +114,19 @@ struct DuoLayoutTests {
         #expect(narrow.showsStrip && !narrow.showsSidebar)
     }
 
-    @Test func theStripShowsFromTheSecondTab() {
+    /// D7 A (owner, 2026-11-30): the tab row is part of the bar, so it shows with one tab too,
+    /// and nothing under the bar moves when the second tab opens.
+    @Test func theTabRowShowsWithOneTab() {
         let one = inner(layout: .above, tabs: 1)
         #expect(one.tabLayout == .above)
-        #expect(!one.showsStrip, "one tab has nothing to switch to")
-        #expect(one.stripHeight == 0)
+        #expect(one.showsStrip == FixedChoices.tabRowShowsWithOneTab)
         let two = inner(layout: .above, tabs: 2)
         #expect(two.showsStrip)
         #expect(two.stripHeight == CGFloat(FixedChoices.tabStripHeight))
+        if FixedChoices.tabRowShowsWithOneTab {
+            #expect(one.stripHeight == two.stripHeight)
+            #expect(one.paneFrames == two.paneFrames && one.stripLane == two.stripLane)
+        }
     }
 
     @Test func theSidebarShowsFromTheSecondTab() {
@@ -801,17 +806,33 @@ struct DuoInnerStatusRowTests {
         }
     }
 
-    @Test(arguments: screens) func theStripIsAsWideAsItsTabsUpToItsLane(_ screen: Screen) throws {
+    /// The tab row spans its lane less the band's side insets, whatever the number of tabs: the
+    /// tabs share it (docs/research/tab-model-2026-11-30.md, 1.3.3).
+    @Test(arguments: screens) func theTabRowSpansItsLane(_ screen: Screen) throws {
         let bar = try Self.geometry(screen)
-        let lane = 0...screen.size.width
         let margin = TopChromeGeometry.edgeMargin
-        let two = bar.stripFrame(lane: lane, contentWidth: 422)
-        #expect(two.minX == margin && two.width == 422, "two tabs: a compact bar from the leading margin")
-        let three = bar.stripFrame(lane: lane, contentWidth: 608)
-        #expect(three.minX == two.minX && three.width > two.width, "it grows at its end; the tabs keep their place")
-        let many = bar.stripFrame(lane: lane, contentWidth: 4000)
-        #expect(many == bar.stripFrame(lane: lane), "at most the lane")
-        #expect(many.maxX == screen.size.width - margin)
+        let row = bar.stripFrame(lane: 0...screen.size.width)
+        #expect(row.minX == margin && row.maxX == screen.size.width - margin)
+        #expect(row.minY == bar.stripTop && row.height == bar.stripHeight)
+        let cut = bar.stripFrame(lane: 100...700)
+        #expect(cut.minX == 100 + margin && cut.maxX == 700 - margin, "a side pane or a fold cuts it")
+    }
+
+    /// Tabs on the band moved no geometry (lane `strip-on-band`, 1.6 step 4): the band's expanded
+    /// bottom, the clip line the row tucks under and the row's top are the values the strip had on
+    /// its own glass (docs/state-rules.md: the band reaches 117 pt under the strip on the device),
+    /// on the Duo's inner screen (device and simulator) and on iPad.
+    @Test func tabsOnTheBandKeepTheBandAndClipLines() {
+        let cases: [(bar: TopChromeGeometry, band: CGFloat, clip: CGFloat, row: CGFloat)] = [
+            (TopChromeGeometryTests.device(strip: Self.strip), 117, 73, 79),
+            (TopChromeGeometryTests.simulator(strip: Self.strip), 112, 74, 74),
+            (TopChromeGeometry(width: 1376, safeTop: 24, stripHeight: Self.strip), 112, 74, 74),
+        ]
+        for item in cases {
+            #expect(item.bar.expandedBandBottom == item.band)
+            #expect(item.bar.stripClipTop == item.clip)
+            #expect(item.bar.stripTop == item.row)
+        }
     }
 
     @Test func aCameraStillGivesTheCornerWhereNoStatusRegionIs() throws {

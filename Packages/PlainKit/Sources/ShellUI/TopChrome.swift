@@ -282,17 +282,12 @@ struct TopChromeGeometry: Equatable {
         )
     }
 
-    /// The strip's frame in `lane` (`DuoLayout.stripLane`), under the row (`placeStrip`): from
-    /// the lane's leading margin, as wide as its tabs (`contentWidth`,
-    /// `TabStripViewController.preferredWidth`), at most the lane's full width less its margins.
-    /// From the leading edge rather than centered under the address: a tab keeps its place when
-    /// another opens or closes, and only the bar's end (and New Tab on it) moves.
-    func stripFrame(lane: ClosedRange<CGFloat>, contentWidth: CGFloat? = nil) -> CGRect {
+    /// The tab row's frame in `lane` (`DuoLayout.stripLane`), under the controls (`placeStrip`):
+    /// the lane's whole width less its margins, the band's side insets. The tabs share it
+    /// (docs/research/tab-model-2026-11-30.md, 1.3.3).
+    func stripFrame(lane: ClosedRange<CGFloat>) -> CGRect {
         let full = max(0, lane.upperBound - lane.lowerBound - 2 * Self.edgeMargin)
-        return CGRect(
-            x: lane.lowerBound + Self.edgeMargin, y: stripTop,
-            width: min(full, contentWidth ?? full), height: stripHeight
-        )
+        return CGRect(x: lane.lowerBound + Self.edgeMargin, y: stripTop, width: full, height: stripHeight)
     }
 
     /// The strip's top: under the row, and in the status zone under the status items too, so the

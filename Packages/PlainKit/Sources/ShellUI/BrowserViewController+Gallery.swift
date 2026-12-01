@@ -10,7 +10,11 @@ import WebEngine
 /// What the browser keeps for tabs besides the tab on screen: the gallery while it shows, the bar
 /// swipe, swipe previews and the toast. One stored property on `BrowserViewController`.
 final class TabsUIState {
-    var gallery: TabGalleryViewController?
+    var gallery: TabGalleryViewController? {
+        didSet { if (gallery == nil) != (oldValue == nil) { onGalleryChange?() } }
+    }
+    /// The switcher opened or closed (`BrowserViewController.reconcileStatusItems`).
+    var onGalleryChange: (() -> Void)?
     /// The gallery kept ready while it is not up: a hidden child, laid out at the page's size with
     /// its cards built and their pictures decoded, so opening it shows them on the first frame
     /// (docs/research/perf-gallery-swipe.md). Dropped on a memory warning.

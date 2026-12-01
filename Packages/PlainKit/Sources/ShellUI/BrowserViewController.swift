@@ -208,6 +208,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         super.viewDidLoad()
         Paper.apply(to: view)
         view.tintColor = Palette.accent
+        // The switcher shows the status items whatever the bar behind it is doing.
+        tabsUI.onGalleryChange = { [weak self] in self?.reconcileStatusItems() }
         defer { updateStartScreen() }
 
         panes.install(in: self)

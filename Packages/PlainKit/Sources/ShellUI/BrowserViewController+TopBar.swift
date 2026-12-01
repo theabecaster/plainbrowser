@@ -62,6 +62,11 @@ final class TopBarLayout {
     var stripWellBottom: NSLayoutConstraint?
     /// The status items are faded out with the collapse (`updateStatusItems`).
     var statusItemsHidden = false
+    /// The collapse's progress last applied, for `reconcileStatusItems`.
+    var statusReading: CGFloat = 0
+    /// The status items were asked back and their region may not have returned yet: the bar
+    /// keeps the latched corner and does not hide them again until it has (`endStatusRestore`).
+    var statusRestoring = false
     /// What the bar was laid out from while the status items showed: the system's safe area top,
     /// the status corner and the view's size. Kept while they are hidden, so the hidden status bar
     /// (a shorter safe area, no status region) moves nothing (`holdSafeAreaWhileStatusHidden`).
@@ -226,7 +231,7 @@ extension BrowserViewController {
         guard wantsHorizontalBars else { return nil }
         // Hidden with the collapse, the status items report no region: the bar keeps the corner
         // it was laid out with until they show again (`updateStatusItems`).
-        if duo.top.statusItemsHidden, let latch = duo.top.statusLatch { return latch.corner }
+        if duo.top.statusItemsHidden || duo.top.statusRestoring, let latch = duo.top.statusLatch { return latch.corner }
         #if DEBUG
         // Captures on the simulator, whose status bar spans the width: the device's corner.
         if let forced = Self.debugStatusCorner {
@@ -271,7 +276,12 @@ extension BrowserViewController {
         let top = duo.top
         placeSidebarRows(geometry, layout: layout)
         if top.band.isHidden != (geometry == nil) { top.band.isHidden = geometry == nil }
-        guard let geometry else { return }
+        guard let geometry else {
+            // No top bar (folded to the phone's bar): the status items belong to the system again.
+            top.statusReading = 0
+            reconcileStatusItems()
+            return
+        }
         Self.set(top.bandHeight, geometry.expandedBandBottom)
         Self.set(top.band.hostCenterY, geometry.hostCenterY)
         Self.set(top.pillTop, geometry.rowTop)
@@ -460,16 +470,30 @@ extension BrowserViewController {
     /// system's status bar fade carries them; the bar's layout keeps what it was laid out from
     /// (`statusLatch`), so nothing on screen moves when they go.
     func updateStatusItems(reading: CGFloat, geometry: TopChromeGeometry) {
+        duo.top.statusReading = reading
+        reconcileStatusItems()
+    }
+
+    /// The status items' visibility from everything that decides it: the collapse's progress, a
+    /// top bar whose status items share its row, no switcher over the page, and no status corner
+    /// still on its way back from the last time they showed. Runs with each collapse step, when
+    /// the top bar comes or goes, and when the switcher opens or closes.
+    func reconcileStatusItems() {
         let top = duo.top
         // A new size (a fold, a rotation) is laid out with the status items showing.
         let resized = top.statusLatch.map { $0.size != view.bounds.size } ?? false
-        let hide = geometry.hidesStatusItemsWhileReading && !resized
-            && reading > CGFloat(FixedChoices.topBarStatusItemsHideAt)
+        let hide = duo.topGeometry?.hidesStatusItemsWhileReading == true && !resized && !isShowingGallery
+            && !top.statusRestoring && top.statusReading > CGFloat(FixedChoices.topBarStatusItemsHideAt)
         guard hide != top.statusItemsHidden else { return }
         if hide {
             top.statusLatch = (view.safeAreaInsets.top - additionalSafeAreaInsets.top, duo.statusCorner, view.bounds.size)
         } else {
-            top.statusLatch = nil
+            // The bar keeps the latched corner until the status items' region is back
+            // (`readStatusCorner`), so no layout pass in between sees a bar without its corner.
+            top.statusRestoring = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + Motion.statusItemsFade * 3) { [weak self] in
+                self?.endStatusRestore()
+            }
         }
         top.statusItemsHidden = hide
         Signposts.signposter.emitEvent(Signposts.statusItems, "\(hide ? "hidden" : "shown")")
@@ -482,6 +506,15 @@ extension BrowserViewController {
         } else {
             UIView.animate(withDuration: Motion.statusItemsFade, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: update)
         }
+    }
+
+    /// The status items are back: the bar reads the corner live again.
+    func endStatusRestore() {
+        let top = duo.top
+        guard top.statusRestoring, !top.statusItemsHidden else { return }
+        top.statusRestoring = false
+        top.statusLatch = nil
+        view.setNeedsLayout()
     }
 
     /// While the status items are hidden the system's safe area top may shrink (a status bar

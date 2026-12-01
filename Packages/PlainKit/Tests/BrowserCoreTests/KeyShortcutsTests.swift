@@ -24,6 +24,8 @@ import Testing
         for shortcut in KeyShortcut.all {
             #expect(!shortcut.title.isEmpty)
             #expect(KeyShortcut(identifier: shortcut.identifier) == shortcut)
+            // The written-out names keep the ones key commands carried before (the case's name).
+            if case .selectTab = shortcut {} else { #expect(shortcut.identifier == "\(shortcut)") }
             for key in shortcut.keys {
                 let id = "\(key.input)|\(key.modifiers.rawValue)"
                 #expect(!seen.contains(id), "\(shortcut) reuses \(key.input)")

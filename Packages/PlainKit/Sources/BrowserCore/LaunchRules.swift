@@ -49,6 +49,16 @@ public enum OpeningScreen: Equatable, Sendable {
     /// A fresh search, keyboard up, over the last tab, which shows behind it under frosted paper;
     /// swipe down or tap outside to get back to it.
     case searchOverLastTab
+
+    /// The case's name for the launch signpost. Written out: `String(describing:)` reflects on
+    /// the type the first time, a few milliseconds inside the launch's first frame.
+    public var name: String {
+        switch self {
+        case .search: "search"
+        case .lastTab: "lastTab"
+        case .searchOverLastTab: "searchOverLastTab"
+        }
+    }
 }
 
 /// When Plain opens to the last tab and when to a fresh search over it (docs/research/launch.md).

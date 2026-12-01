@@ -537,10 +537,16 @@ final class AddressPill: UIView {
     private func updateDarkPagesVisibility(animated: Bool) {
         appearanceYields = appearanceShouldYield
         let shows = showsDarkPages
+        // Nothing to move when the glyph and the host's room are already as wanted (every focus,
+        // and the launch's, on a page without the indicator): no forced layout of the pill then,
+        // which on the launch's first frame cost a whole extra pass (docs/decisions.md, "Launch:
+        // the first-frame trims"). A fade still running keeps its own completion.
+        let unchanged = (hostClearsIndicator?.isActive ?? false) == shows && darkPagesButton.alpha == (shows ? 1 : 0)
         hostClearsIndicator?.isActive = shows
         // The host's room changed: the warning may need its short form, or may have room again.
         fitHostText()
         updateAccessibilityElements()
+        guard !unchanged else { return }
         let changes = {
             self.darkPagesButton.alpha = shows ? 1 : 0
             self.glass.contentView.layoutIfNeeded()

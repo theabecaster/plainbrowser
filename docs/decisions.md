@@ -5605,3 +5605,61 @@ docs/research/tab-model-2026-11-30.md, F8, F9, F17, owner answers D2, D3, D8, D1
   the partner means parking a split with an empty half, which today is not an entry (no split
   entry has an empty half until the split-entries model, section 4). Today's behaviour is kept:
   the partner's tab stays open in its list, only its pane goes.
+
+## Launch: the first-frame trims, and a ratchet per OS build (2026-12-01, launch lane)
+
+The device gate of 2026-11-30 (Duo, Release) had the launch at 274.6 ms to the first frame
+against a ratchet limit of 247.9 (best 225.4, eb5ddec's era, 2026-11-27), the field at 238.8 and
+the last tab at 275.7. It was not the code:
+
+- **The control.** eb5ddec itself, built and run on the same Duo (open) on 2026-12-01, measured
+  271.9 / 242.8 / 266.4 ms (launch / field / last tab), against 225.4 / 198.1 / 214.3 on
+  2026-11-27. The same code is about 45 ms slower on this device today; the Duo now runs
+  iOS 27.3. Today's dev (a739111f) measured 273.2 / 253.2 / 273.1 beside it, and run-to-run
+  spread is about ±15 ms.
+- **The simulator agrees.** Time Profiler launch traces, main-thread samples inside
+  `launch.firstFrame`, eb5ddec against today's code on the open Duo: about 204 against 198
+  (search launch, 6 traces each) and 176 against 154 (last tab, 4 each). Wall time on the test
+  Macs was no help: their load spread it by hundreds of ms.
+
+**The ratchet compares rows from the same OS build only.** Each perf-log row now records the OS
+it ran on (`OS` column: the device's iOS version and build, or the simulator runtime's), and
+`perf-gate.sh --device` takes its best values only from passing device rows of the same OS
+build; the simulator's check compares with the previous row of the same runtime. An OS update
+starts a fresh baseline instead of failing every change for the system's cost; the `fail`
+budgets still hold on every OS. Rows from before the column have no OS and take no part.
+Rejected: widening the tolerance (it would hide real regressions on an unchanged OS), and
+resetting the window by hand after each update (easy to forget, and the log would not say why).
+
+**The trace work kept four clean improvements** (main-thread work inside the first frame, each
+with behaviour unchanged; about 30 samples on the open Duo's simulator; on the device d1ef7664
+measured 266.5 / 240.8 / 255.7 the day eb5ddec measured 271.9 / 242.8 / 266.4):
+
+- **Logs built off the main thread.** The inner screen's status-zone and top-chrome logs
+  (`logStatusZone`, `logTopChrome`) described rects, insets and occlusion regions with
+  `String(describing:)`, which reflects on each type the first time. The values are still read
+  on the main thread; the text is made and logged in a detached utility task. Same text, same
+  `duo` category, same notice level.
+- **No reflection for names.** `KeyShortcut.identifier` was `"\(self)"`, and UIKit builds the
+  main menu (every key command) right after the first commit. The names are written out (the
+  same strings; a test keeps them so). The launch signpost's `String(describing: opening)`
+  became `OpeningScreen.name` the same way.
+- **The splash's keyboard hold touches the shortcuts bar only on an iPad.** Asking the field for
+  its `inputAssistantItem` makes the system's default item, which a phone (no such bar over the
+  splash) paid for in its first frame. On an iPad (and an iPad app on a Mac) the bar is still
+  emptied under the splash and restored after.
+- **No forced layout when the pill's Page Appearance glyph does not change.** Every
+  `setEditing` (the launch's focus included) ran `layoutIfNeeded` on the pill's glass for the
+  glyph's show or hide even when neither changed. It now returns early when the glyph's alpha
+  and the host's room are already as wanted; a running fade keeps its own completion.
+
+Tried and dropped: adding Plain's menu commands only after the first frame (the device showed
+no gain). Kept as is: the top band (`TopBand`) is made with the browser on every screen (about
+5 samples); it anchors the chrome's z-order and constraints from `viewDidLoad`.
+
+**The two perf tests that failed on the device.** `testSummaryStart` closed the page menu with a
+tap at (0.5, 0.15) of the window, which on the open Duo (951 × 669) lands on the top bar, so the
+reopened menu lost Summarize. It now closes with `tapOutsideOverlay` and waits for the menu to
+go, and skips (after checking the menu did reopen on the same article) only when the model went
+away between two menus. `testBarSwipe` passed on every later device run and on the simulator:
+not reproduced, no change.

@@ -62,47 +62,47 @@ final class GestureTests: XCTestCase {
         settleForKeys(app)
 
         // ⌘[ and ⌘]: Back and Forward.
-        app.typeKey("[", modifierFlags: .command)
+        try app.typeKeyReachingPlain("[", modifierFlags: .command)
         waitForPage(app, "Page A")
-        app.typeKey("]", modifierFlags: .command)
+        try app.typeKeyReachingPlain("]", modifierFlags: .command)
         waitForPage(app, "Page B")
 
         // ⌘T: a new tab with the field open; Escape closes the field, back to the empty tab.
-        app.typeKey("t", modifierFlags: .command)
+        try app.typeKeyReachingPlain("t", modifierFlags: .command)
         let field = app.textFields["searchField"]
         wait({ field.exists && field.hasKeyboardFocus }, "⌘T opens the field")
         field.typeText(server.address("/c") + "\n")
         waitForPage(app, "Page C")
 
         // ⌘1 the first tab, ⌘9 the last, ⌃Tab the next, ⌃⇧Tab the previous.
-        app.typeKey("1", modifierFlags: .command)
+        try app.typeKeyReachingPlain("1", modifierFlags: .command)
         waitForPage(app, "Page B")
-        app.typeKey("9", modifierFlags: .command)
+        try app.typeKeyReachingPlain("9", modifierFlags: .command)
         waitForPage(app, "Page C")
-        app.typeKey(XCUIKeyboardKey.tab.rawValue, modifierFlags: [.control, .shift])
+        try app.typeKeyReachingPlain(XCUIKeyboardKey.tab.rawValue, modifierFlags: [.control, .shift])
         waitForPage(app, "Page B")
-        app.typeKey(XCUIKeyboardKey.tab.rawValue, modifierFlags: .control)
+        try app.typeKeyReachingPlain(XCUIKeyboardKey.tab.rawValue, modifierFlags: .control)
         waitForPage(app, "Page C")
 
         // ⌘W closes the tab; ⌘⇧T brings it back.
-        app.typeKey("w", modifierFlags: .command)
+        try app.typeKeyReachingPlain("w", modifierFlags: .command)
         waitForPage(app, "Page B")
-        app.typeKey("t", modifierFlags: [.command, .shift])
+        try app.typeKeyReachingPlain("t", modifierFlags: [.command, .shift])
         waitForPage(app, "Page C")
 
         // ⌘L: the field; ⌘. (iOS's Cancel): back to the page. Escape in the field is the search
         // sheet's own (AddressField); the simulator's typed Escape doesn't reach a focused field.
-        app.typeKey("l", modifierFlags: .command)
+        try app.typeKeyReachingPlain("l", modifierFlags: .command)
         wait({ field.exists && field.hasKeyboardFocus }, "⌘L opens the field")
-        app.typeKey(".", modifierFlags: .command)
+        try app.typeKeyReachingPlain(".", modifierFlags: .command)
         wait({ !(field.exists && field.hasKeyboardFocus) }, "⌘. closes the field")
         waitForPage(app, "Page C")
 
         // ⌘⇧\: the overview; again: back to the page.
-        app.typeKey("\\", modifierFlags: [.command, .shift])
+        try app.typeKeyReachingPlain("\\", modifierFlags: [.command, .shift])
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitForExistence(timeout: 3), "⌘⇧\\ shows all tabs")
-        app.typeKey("\\", modifierFlags: [.command, .shift])
+        try app.typeKeyReachingPlain("\\", modifierFlags: [.command, .shift])
         wait({ !gallery.exists || !gallery.isHittable }, "⌘⇧\\ again goes back to the page")
         // Escape (the overview's and the field's) isn't checked here: the simulator's typed Escape
         // never reaches a key command or a field; check it with a keyboard on the device.
@@ -111,7 +111,7 @@ final class GestureTests: XCTestCase {
     func testCommandRReloads() throws {
         let app = try launch()
         go(app, to: "/count", heading: "Load 1")
-        app.typeKey("r", modifierFlags: .command)
+        try app.typeKeyReachingPlain("r", modifierFlags: .command)
         waitForPage(app, "Load 2")
     }
 
@@ -124,9 +124,9 @@ final class GestureTests: XCTestCase {
     }
 
     /// ⌘T, then `path` in the new tab's field once it has the keys.
-    private func newTabWithKeys(_ app: XCUIApplication, to path: String, heading: String) {
+    private func newTabWithKeys(_ app: XCUIApplication, to path: String, heading: String) throws {
         settleForKeys(app)
-        app.typeKey("t", modifierFlags: .command)
+        try app.typeKeyReachingPlain("t", modifierFlags: .command)
         let field = app.textFields["searchField"]
         wait({ field.exists && field.hasKeyboardFocus }, timeout: 6, "⌘T opens the field")
         field.typeText(server.address(path) + "\n")
@@ -136,11 +136,11 @@ final class GestureTests: XCTestCase {
     func testUndoReopensTheClosedTab() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
-        newTabWithKeys(app, to: "/b", heading: "Page B")
-        app.typeKey("w", modifierFlags: .command)
+        try newTabWithKeys(app, to: "/b", heading: "Page B")
+        try app.typeKeyReachingPlain("w", modifierFlags: .command)
         waitForPage(app, "Page A")
         // The system's undo (shake, three fingers, ⌘Z): "Undo Close Tab".
-        app.typeKey("z", modifierFlags: .command)
+        try app.typeKeyReachingPlain("z", modifierFlags: .command)
         waitForPage(app, "Page B")
     }
 
@@ -169,7 +169,7 @@ final class GestureTests: XCTestCase {
     func testTabsButtonClosesAllTabsAfterAsking() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
-        newTabWithKeys(app, to: "/b", heading: "Page B")
+        try newTabWithKeys(app, to: "/b", heading: "Page B")
 
         let tabs = app.buttons["tabs"].firstMatch
         tabs.press(forDuration: 1.0)
@@ -243,8 +243,12 @@ final class GestureTests: XCTestCase {
         let newTab = app.buttons["menu.newTab"]
         XCTAssertTrue(newTab.waitForExistence(timeout: 3))
         newTab.tap()
-        go(app, to: "/long", heading: "Long Read")
-        app.webViews.firstMatch.pinch(withScale: 0.4, velocity: -1)
+        go(app, to: "/pinch", heading: "Pinch")
+        // On a block in the page's middle, not on the web view: the web view runs under the top
+        // bar, and a pinch spread over all of it put a finger on the bar, so the page saw one.
+        let area = app.webViews.images["Pinch area"]
+        XCTAssertTrue(area.waitForExistence(timeout: 3))
+        area.pinch(withScale: 0.4, velocity: -1)
         XCTAssertTrue(app.scrollViews["tabGallery"].waitForExistence(timeout: 3), "the pinch in shows all tabs")
     }
 

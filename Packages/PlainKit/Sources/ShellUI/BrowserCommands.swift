@@ -135,6 +135,18 @@ extension BrowserViewController {
 public final class BrowserWindow: UIWindow {
     private var browser: BrowserViewController? { BrowserCommands.browser(in: self) }
 
+    #if DEBUG
+    /// Isolated Debug test runs only (set by the app's test marker): called for each key event that
+    /// reaches a browser window, so a UI test can tell a key the simulator never delivered from a
+    /// key Plain got and ignored (docs/decisions.md, "⌘-key UI tests on the Duo simulator").
+    public static var keyEventReached: (@MainActor () -> Void)?
+
+    override public func sendEvent(_ event: UIEvent) {
+        if event.type == .presses, let reached = Self.keyEventReached { reached() }
+        super.sendEvent(event)
+    }
+    #endif
+
     override public func target(forAction action: Selector, withSender sender: Any?) -> Any? {
         if action == #selector(BrowserViewController.performShortcut(_:)), let browser,
            browser.canPerformAction(action, withSender: sender) {

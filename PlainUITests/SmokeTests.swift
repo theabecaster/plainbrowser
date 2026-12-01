@@ -274,6 +274,31 @@ extension XCUIApplication {
         let up = NSPredicate { _, _ in field.exists || pill.exists }
         return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: up, object: nil)], timeout: timeout) == .completed
     }
+
+    /// The key events that reached Plain's windows so far: the isolation marker's `keys:N`. Nil
+    /// when the build counts none (Release).
+    var keyEventsReached: Int? {
+        let marker = descendants(matching: .any).matching(identifier: IsolatedApplication.markerIdentifier).firstMatch
+        guard marker.exists, let value = marker.value as? String,
+              let range = value.range(of: #"keys:\d+"#, options: .regularExpression) else { return nil }
+        return Int(value[range].dropFirst(5))
+    }
+
+    /// Types a key, as `typeKey`, and skips the test when the key never reached Plain at all. The
+    /// iPhone Duo simulator on the test Macs (and macdesk's iPhone) stops delivering typed keys
+    /// outside a text field to an app launched after the first key test of a run: not one event
+    /// reaches the app's windows, so the test can't check anything there (docs/decisions.md,
+    /// "⌘-key UI tests on the Duo simulator"). A key that arrives and does nothing still fails.
+    func typeKeyReachingPlain(_ key: String, modifierFlags: XCUIElement.KeyModifierFlags) throws {
+        // A build that counts no keys: the test's own checks decide, as before.
+        guard let before = keyEventsReached else { return typeKey(key, modifierFlags: modifierFlags) }
+        typeKey(key, modifierFlags: modifierFlags)
+        let arrived = NSPredicate { [unowned self] _, _ in (keyEventsReached ?? 0) > before }
+        let result = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: arrived, object: nil)], timeout: 3)
+        if result != .completed {
+            throw XCTSkip("the simulator delivered no key event to Plain (docs/decisions.md, \"⌘-key UI tests on the Duo simulator\")")
+        }
+    }
 }
 
 @MainActor

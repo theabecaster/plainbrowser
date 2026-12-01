@@ -77,8 +77,8 @@ final class EmptyTabCardTests: XCTestCase {
         app.buttons["Done"].tap()
     }
 
-    private func showAllTabsKey(_ app: XCUIApplication) {
-        app.typeKey("\\", modifierFlags: [.command, .shift])
+    private func showAllTabsKey(_ app: XCUIApplication) throws {
+        try app.typeKeyReachingPlain("\\", modifierFlags: [.command, .shift])
     }
 
     /// The card's picture once the switcher has settled.
@@ -128,11 +128,11 @@ final class EmptyTabCardTests: XCTestCase {
     func testShowAllTabsKeyFromANewTabsOpenField() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
-        app.typeKey("t", modifierFlags: .command)
+        try app.typeKeyReachingPlain("t", modifierFlags: .command)
         let field = app.textFields["searchField"]
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)], timeout: 3), .completed)
-        showAllTabsKey(app)
+        try showAllTabsKey(app)
         XCTAssertTrue(gallery(app).waitForExistence(timeout: 3), "the switcher opens over the open field")
         let counted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '2 tabs'"), object: gallery(app))
         XCTAssertEqual(XCTWaiter().wait(for: [counted], timeout: 4), .completed, "Page A and the New Tab")
@@ -148,7 +148,7 @@ final class EmptyTabCardTests: XCTestCase {
         openPageCard(app)
         app.buttons["addressPill"].tap()
         XCTAssertTrue(field.waitForExistence(timeout: 2))
-        showAllTabsKey(app)
+        try showAllTabsKey(app)
         XCTAssertTrue(gallery(app).waitForExistence(timeout: 3), "the switcher opens over a page's open field")
     }
 
@@ -157,9 +157,9 @@ final class EmptyTabCardTests: XCTestCase {
     func testNewTabCardUnderTheOpenFieldIsTheRestingStartScreen() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
-        app.typeKey("t", modifierFlags: .command)
+        try app.typeKeyReachingPlain("t", modifierFlags: .command)
         XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3))
-        showAllTabsKey(app)
+        try showAllTabsKey(app)
         XCTAssertTrue(gallery(app).waitForExistence(timeout: 3))
         let underField = cardImage(app)
         newTabCard(app).tap()
@@ -244,9 +244,9 @@ final class EmptyTabCardTests: XCTestCase {
     func testDefaultBrowserCardIsInTheNewTabCard() throws {
         let app = try launch(["-PlainInMemoryStore", "-PlainForceDefaultBrowserPrompts"])
         go(app, to: "/a", heading: "Page A")
-        app.typeKey("t", modifierFlags: .command)
+        try app.typeKeyReachingPlain("t", modifierFlags: .command)
         XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3))
-        showAllTabsKey(app)
+        try showAllTabsKey(app)
         XCTAssertTrue(gallery(app).waitForExistence(timeout: 3))
         // Drawn by the resting copy: the start screen has not been at rest yet.
         let drawn = cardImage(app)

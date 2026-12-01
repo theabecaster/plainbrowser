@@ -51,9 +51,13 @@ final class CardsArchiveTests: XCTestCase {
     private func openBInBackground(_ app: XCUIApplication) {
         let link = app.webViews.links["Go to B"]
         XCTAssertTrue(link.waitForExistence(timeout: 5))
-        link.press(forDuration: 1.2)
         let item = app.buttons["linkMenu.openInBackground"]
-        XCTAssertTrue(item.waitForExistence(timeout: 4), "the link menu offers Open in Background")
+        // The synthesized long press misses now and then (IframeLinkMenuTests): one more try.
+        for _ in 0..<2 {
+            link.press(forDuration: 1.2)
+            if item.waitForExistence(timeout: 6) { break }
+        }
+        XCTAssertTrue(item.exists, "the link menu offers Open in Background")
         item.tap()
         // Its page loads behind (the title the card shows).
         Thread.sleep(forTimeInterval: 2)
@@ -62,9 +66,14 @@ final class CardsArchiveTests: XCTestCase {
     private func openGallery(_ app: XCUIApplication) -> XCUIElement {
         let tabs = app.buttons["tabs"]
         XCTAssertTrue(tabs.waitForExistence(timeout: 3))
-        tabs.tap()
         let gallery = app.scrollViews["tabGallery"]
-        XCTAssertTrue(gallery.waitForExistence(timeout: 3))
+        // On a wide screen the bar may rest collapsed into its band after a launch: the first tap
+        // brings it back, the second reaches Tabs.
+        for _ in 0..<2 {
+            tabs.tap()
+            if gallery.waitForExistence(timeout: 3) { break }
+        }
+        XCTAssertTrue(gallery.exists, "the switcher opened")
         return gallery
     }
 

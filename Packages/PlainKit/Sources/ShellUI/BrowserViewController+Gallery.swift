@@ -167,6 +167,11 @@ extension BrowserViewController: GalleryHost {
         }
         // A fresh card for the page being left.
         if !isStart { session.pool.captureThumbnail(of: tab) }
+        // A split's other page is on screen too: its half of the split card shows it as it is now.
+        if splitFrame != nil, let other = otherShownPaneTabID, !session.tabs.isEmpty(other),
+           let otherTab = session.tabs.existingTab(other) {
+            session.pool.captureThumbnail(of: otherTab)
+        }
         let generation = tabsUI.galleryGeneration
         let transition = TabGalleryTransition(
             tabID: tab.id, gallery: gallery, container: view, snapshot: snapshot,

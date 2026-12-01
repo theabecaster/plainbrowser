@@ -424,21 +424,11 @@ extension BrowserViewController: GalleryHost {
         return view
     }
 
+    /// A card's × or swipe: the same close as every other surface (`closeTab`), with the
+    /// switcher's own Reopen.
     func galleryCloseTab(_ id: TabID) {
-        let collapse = beginPaneCollapse()
-        let wasShown = currentTab?.id == id
-        if wasShown { clearPage() }
-        let before = session.tabs.lastClosedBatchID
-        session.tabs.close(id)
-        // The gallery offers its own Reopen; the system's undo reopens the same card. An empty or
-        // private tab makes no batch: nothing to offer.
-        let batch = session.tabs.lastClosedBatchID.flatMap { $0 != before ? $0 : nil }
-        tabsUI.galleryCloseBatch = batch
-        if let batch { registerUndoClose(batch) }
-        if wasShown, let next = session.tabs.selected { show(next) }
-        // A closed half of a split took its pane with it: the page left takes the window.
-        settlePanesWithStore()
-        collapse?()
+        guard session.tabs.entry(id) != nil else { return }
+        closeTab(session.tabs.tab(id), offer: .gallery)
     }
 
     func galleryCloseAll(private isPrivate: Bool, profile: ProfileID) {

@@ -293,14 +293,11 @@ extension BrowserViewController {
     }
 
     /// A close button in the strip or the sidebar (a tab, or one half of a split): the same close
-    /// as ⌘W and the tabs menu (`closeTab`), so every surface lands the same way: the Reopen toast
-    /// and undo when the close can be undone, the next tab, the regular tab seen last after the
-    /// last private one, the search field after the very last tab. The switcher keeps its own
-    /// close (`galleryCloseTab`), with its own Reopen.
+    /// as every surface (`closeTab`), with the Reopen toast.
     func sideTabsClose(_ id: TabID) {
         // `tab.close` (the store's close) is the signpost, as for every close.
         guard session.tabs.entry(id) != nil else { return }
-        closeTab(session.tabs.tab(id), offerReopen: true)
+        closeTab(session.tabs.tab(id), offer: .toast)
     }
 
     // MARK: States

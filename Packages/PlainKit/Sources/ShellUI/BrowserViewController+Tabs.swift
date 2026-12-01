@@ -102,7 +102,7 @@ extension BrowserViewController {
         var closes: [UIMenuElement] = []
         if rules.menuCloseTab, let tab = currentTab {
             let close = UIAction(title: "Close Tab", image: UIImage(systemName: "xmark"), attributes: .destructive) { [weak self] _ in
-                self?.closeTab(tab, offerReopen: true)
+                self?.closeTab(tab, offer: .toast)
             }
             close.accessibilityIdentifier = "menu.closeTab"
             closes.append(close)
@@ -433,7 +433,9 @@ extension BrowserViewController {
         tabsUI.toast.show(message, button: "Reopen") { [weak self] in
             guard let self else { return }
             Signposts.signposter.emitEvent(Signposts.tabReopen, "toast")
-            guard !session.tabs.reopenClosed(batch).isEmpty, let tab = session.tabs.selected else {
+            // Tab undo is off in private (`ControlRules.offersTabUndo`): the window went private
+            // since this regular close.
+            guard !showsPrivateMode, !session.tabs.reopenClosed(batch).isEmpty, let tab = session.tabs.selected else {
                 return Haptic.nothingThere.play()
             }
             // The toast's button has no other answer than the page coming back (haptics plan, §4.7).

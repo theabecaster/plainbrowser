@@ -138,7 +138,7 @@ extension BrowserViewController {
             tab.goBack()
         } else if summaryUI.returnTab === tab {
             // A source opened from a summary: Back closes it and the summary comes back.
-            closeTab(tab)
+            closeTab(tab, offer: .undoOnly)
             reopenSummary()
         } else if returnsToOpener(tab) {
             closeReturningToOpener(tab)
@@ -154,9 +154,9 @@ extension BrowserViewController {
         let clip = pageClip
         let page = webContainer
         guard view.window != nil, let cover = page.snapshotView(afterScreenUpdates: false) else {
-            return closeTab(tab)
+            return closeTab(tab, offer: .undoOnly)
         }
-        closeTab(tab)
+        closeTab(tab, offer: .undoOnly)
         // The opener (or the tab chosen in its place) holds the same pane; anything else (the
         // search field, the other pane of a split) gets no motion.
         guard currentTab != nil, !isEditingAddress, pageClip === clip, webContainer === page else { return }
@@ -258,7 +258,7 @@ extension BrowserViewController {
             // page has already left, so the close takes no motion of its own.
             let toSummary = summaryUI.returnTab === tab
             dropLaunchCover(animated: false)
-            closeTab(tab)
+            closeTab(tab, offer: .undoOnly)
             webContainer.transform = .identity
             if toSummary { reopenSummary() }
             return
@@ -267,7 +267,7 @@ extension BrowserViewController {
         dropLaunchCover(animated: false)
         let page = webContainer
         let clip = pageClip
-        closeTab(tab)
+        closeTab(tab, offer: .undoOnly)
         let landed = currentTab === underlay.opener && webContainer === page && pageClip === clip
         // Elsewhere on screen now (a split's other pane came back): it stays attached there.
         if underlay.isLive, !landed, underlay.opener !== currentTab, !isShownInOtherPane(underlay.opener.id) {
@@ -456,28 +456,44 @@ extension BrowserViewController {
         updatePageState()
     }
 
-    /// Closes `tab` and shows the next one (its opener for a popup). The last private tab gives the
-    /// screen back to the regular tab seen last. With no tab left, the search field opens, as after
-    /// the last tab closes (docs/ui-reference.md). `offerReopen` shows the Reopen toast (a close
-    /// from the tabs menu) when the close can be undone; it shows over the search field too.
-    func closeTab(_ tab: Tab, offerReopen: Bool = false) {
+    /// Closes `tab` (docs/state-rules.md, "Closing a tab"). Every surface closes through here: ×
+    /// on a card, the strip and the sidebar, a card swiped away, ⌘W, the menus, Back on a
+    /// link-opened tab's first page and a page's `window.close()`. One result everywhere:
+    /// - Next applies only to the tab on screen: its opener (a child still on its first page),
+    ///   else the right neighbour, else the left one (`TabStore`). A tab closed off screen
+    ///   changes nothing on screen.
+    /// - A close that made a batch (a regular page) can be undone: ⌘Z and shake bring back
+    ///   exactly that batch, and `offer` says how the close offers it besides.
+    /// - The last private tab gives the screen back to the regular tab seen last; with no tab
+    ///   left, the search field opens (docs/ui-reference.md).
+    func closeTab(_ tab: Tab, offer: CloseOffer) {
         let collapse = beginPaneCollapse()
         let wasShown = tab === self.currentTab
         // The field belongs to the page that goes: its text must never load into the next tab.
-        if wasShown { endAddressEditing() }
-        if wasShown { clearPage() }
+        if wasShown {
+            if isEditingAddress { endAddressEditing() }
+            clearPage()
+        }
         engineUI.crashedTabs.remove(tab.id)
         engineUI.typedVisitTabs.remove(tab.id)
         let batchBefore = session.tabs.lastClosedBatchID
         session.tabs.close(tab.id)
-        // Only a close that made a batch can be undone (a private tab never does). After the very
-        // last tab the search field takes the offer down on purpose: its own rows offer the
-        // closed tab (`openSearchSheet`).
-        if offerReopen, let batch = session.tabs.lastClosedBatchID, batch != batchBefore {
-            self.offerReopen(batch)
-        } else if offerReopen {
-            // An earlier offer must not read as this close's undo.
-            tabsUI.toast.hide(animated: true)
+        // Only a close that made a batch can be undone (a private or an empty tab never does).
+        let batch = session.tabs.lastClosedBatchID.flatMap { $0 != batchBefore ? $0 : nil }
+        if let batch { registerUndoClose(batch) }
+        switch offer {
+        case .toast:
+            if let batch {
+                offerReopen(batch)
+            } else {
+                // An earlier offer must not read as this close's undo.
+                tabsUI.toast.hide(animated: true)
+            }
+        case .undoOnly:
+            break
+        case .gallery:
+            // The switcher shows its own Reopen, for exactly this batch.
+            tabsUI.galleryCloseBatch = batch
         }
         // A closed half of a split took its pane with it: the page left takes the window.
         defer {
@@ -487,11 +503,27 @@ extension BrowserViewController {
         guard wasShown else { return updateButtons() }
         if let next = session.tabs.selected {
             show(next)
+        } else if offer == .gallery {
+            // The switcher's list lost its last card: it decides where to land
+            // (`galleryLastTabClosed`).
+            return
         } else if tab.isPrivate, let regular = session.tabs.mostRecent(private: false) {
             show(session.tabs.tab(regular))
         } else {
             beginAddressEditing()
         }
+    }
+
+    /// How a close offers itself back, besides ⌘Z and shake, which every close that made a batch
+    /// gets.
+    enum CloseOffer {
+        /// The Reopen toast: a close by hand outside the switcher.
+        case toast
+        /// No toast: Back on a child's first page and a page's `window.close()` are navigation,
+        /// and the page they land on is the answer.
+        case undoOnly
+        /// The switcher's own Reopen toast (`galleryCloseBatch`).
+        case gallery
     }
 
     /// The chrome's private tint, and private suggestions (no remote ones) in the search field.

@@ -622,6 +622,28 @@ import Testing
         #expect(ControlRules(state).moreReopenClosedTab)
     }
 
+    /// Tab undo is off in private (docs/state-rules.md, "Closing a tab"): it would leave private
+    /// to bring back a regular tab.
+    @Test func tabUndoIsOffInPrivate() {
+        var state = Self.page(others: 1)
+        state.hasClosed = true
+        state.isPrivate = true
+        let rules = ControlRules(state)
+        #expect(!rules.offersTabUndo)
+        #expect(!rules.menuReopenClosedTab)
+        #expect(!rules.moreReopenClosedTab)
+        #expect(!rules.allows(.reopenClosedTab))
+        #expect(!rules.allows(.undoCloseTab))
+        var start = Self.firstRun
+        start.hasTab = true
+        start.isPrivate = true
+        start.hasClosed = true
+        #expect(!ControlRules(start).startShortcuts.contains(.reopenClosedTab))
+        state.isPrivate = false
+        #expect(ControlRules(state).allows(.undoCloseTab))
+        #expect(ControlRules(state).allows(.reopenClosedTab))
+    }
+
     // MARK: Gallery (§6)
 
     static func gallery(count: Int, isPrivate: Bool = false, selection: Bool = true) -> GalleryState {

@@ -5495,3 +5495,22 @@ band stopped at the status row (73 pt) because the items share the bar's row the
   control); hiding it only once fully collapsed (the band would rise past the clock while it
   still showed).
 - iPad keeps its status bar: it spans the width, and the band already shrinks 74 to 54 under it.
+## One close for every surface; tab undo off in private (2026-12-01, one-close lane)
+
+docs/research/tab-model-2026-11-30.md, F3, F13, principles 3 and 8, lane 2.
+
+- **One function.** `closeTab(_:offer:)` is the close of one tab from every surface: × on a card,
+  the strip and the sidebar, a card swiped away, ⌘W, the menus, Back on a link-opened tab's first
+  page and a page's `window.close()`. The switcher's `galleryCloseTab` now calls it, so a card
+  closed there lands as a row closed in the sidebar. `offer` only picks how the close offers
+  itself back: the shell's Reopen toast (by hand), none (Back and `window.close()`, which are
+  navigation), or the switcher's own toast. Rejected: keeping a second close for the switcher
+  (that is how the two drifted apart: F3).
+- **Undo from every close.** Every close that made a batch registers ⌘Z and shake for exactly
+  that batch, Back and `window.close()` included (before, they reached only Reopen Closed Tab).
+- **Next only for the tab on screen.** A tab closed off screen changes nothing on screen besides
+  its own pane (unchanged in the store; now stated, and the switcher's path has the same rule).
+- **Tab undo is off in private** (`ControlRules.offersTabUndo`): Reopen Closed Tab leaves the
+  menus and the start screen, ⌘Z and shake do nothing, and a Reopen toast from an earlier regular
+  close bumps instead of reopening. A private close keeps nothing, and bringing back a regular
+  tab would leave private as a side effect (principle 5).

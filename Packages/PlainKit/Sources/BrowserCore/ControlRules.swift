@@ -336,7 +336,11 @@ public struct ControlRules: Sendable, Equatable {
     /// The gallery from the menu, with the swipe up's predicate. With side tabs too, as the button
     /// there toggles the sidebar; there the sidebar already lists a lone tab, so it needs another.
     public var menuShowAllTabs: Bool { state.sideTabs ? state.others >= 1 : galleryHasCards }
-    public var menuReopenClosedTab: Bool { state.hasClosed }
+    /// Tab undo (Reopen Closed Tab, ⌘Z, shake, the start screen's Reopen) is off in private
+    /// (docs/state-rules.md, "Closing a tab"): it would leave private to bring back a regular
+    /// tab, and a private close keeps nothing to bring back.
+    public var offersTabUndo: Bool { state.hasClosed && !state.isPrivate }
+    public var menuReopenClosedTab: Bool { offersTabUndo }
     public var menuArchivedTabs: Bool { state.hasArchived }
     /// Any tab on screen, an empty one too: it is a tab (its close offers no Reopen).
     public var menuCloseTab: Bool { state.hasTab }
@@ -508,7 +512,7 @@ public struct ControlRules: Sendable, Equatable {
     /// (principle 8), and not with no tab at all (the start screen's Search is the new tab).
     public var moreNewTab: Bool { usesPhoneBar && state.hasTab }
 
-    public var moreReopenClosedTab: Bool { state.hasClosed }
+    public var moreReopenClosedTab: Bool { offersTabUndo }
     public var moreArchivedTabs: Bool { state.hasArchived }
 
     // MARK: The search field (§6)
@@ -532,7 +536,7 @@ public struct ControlRules: Sendable, Equatable {
     public var startShortcuts: [StartShortcut] {
         guard isStart else { return [] }
         var shortcuts: [StartShortcut] = [moreNewTabOpensPrivate ? .privateTab : .regularTab]
-        if state.hasClosed { shortcuts.append(.reopenClosedTab) }
+        if offersTabUndo { shortcuts.append(.reopenClosedTab) }
         if state.hasArchived { shortcuts.append(.archivedTabs) }
         return shortcuts
     }

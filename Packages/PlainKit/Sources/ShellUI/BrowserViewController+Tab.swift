@@ -365,6 +365,12 @@ extension BrowserViewController {
         if chromeOnTop, duo.top.stripProgress < ChromeRest.pill.progress {
             releaseStripTuck()
         }
+        // A split going off screen for `tab`: its other page's picture now, while it still lays
+        // out in its pane (its slot widens before it leaves, and a picture then is no picture).
+        if let split = session.tabs.shownSplit, !split.tabs.contains(tab.id), let other = otherShownPaneTabID,
+           !session.tabs.isEmpty(other), let otherTab = session.tabs.existingTab(other) {
+            session.pool.captureThumbnail(of: otherTab)
+        }
         // The store decides the pane first: the outgoing tab stays attached if it is still shown.
         session.tabs.select(tab)
         if let current = self.currentTab {

@@ -181,8 +181,10 @@ struct TierTests {
         let tab = harness.pool.makeTab()
         for round in 0..<10 {
             harness.pool.attach(tab, to: harness.container)
+            // WebKit draws the page first: a snapshot of a page not drawn yet is one flat color,
+            // which is no picture (`ThumbnailService.isFlat`) and is not stored.
             if round == 0 { try await harness.load("/tall", in: tab) }
-            try await Task.sleep(for: .milliseconds(50))
+            try await Task.sleep(for: .milliseconds(round == 0 ? 800 : 50))
             harness.pool.detach(tab)
             try await waitUntil("thumbnail \(round)") { timings.count == round + 1 }
         }

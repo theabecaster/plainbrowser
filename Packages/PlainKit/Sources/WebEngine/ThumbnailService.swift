@@ -33,6 +33,11 @@ public final class ThumbnailService {
 
     func capture(_ webView: WKWebView, for tab: Tab) {
         guard webView.url != nil, webView.bounds.width > 0 else { return }
+        // A page not laid out again for its view's new width yet (a split's pane widening as the
+        // split goes off screen) would show its old, narrower layout beside a blank band: no
+        // picture of the page. The card keeps the one it has.
+        let laidOut = webView.scrollView.contentSize.width
+        guard laidOut == 0 || laidOut >= webView.bounds.width - 1 else { return }
         let configuration = WKSnapshotConfiguration()
         // WebKit multiplies `snapshotWidth` by the screen scale; aim for a fixed pixel density.
         let scale = max(1, webView.traitCollection.displayScale)

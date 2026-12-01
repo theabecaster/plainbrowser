@@ -108,7 +108,7 @@ final class PillReloadTests: XCTestCase {
         waitForPage(app, "Page A")
         XCTAssertTrue(app.buttons["pill.reload"].waitForExistence(timeout: 3))
 
-        // A search from a page opens a new tab, which loads the slow page.
+        // An address typed over the page loads the slow page in the same tab.
         go(app, to: server.address("/slow"))
         let stop = app.buttons["pill.stop"]
         XCTAssertTrue(stop.waitForExistence(timeout: 4), "Stop shows while the page loads")

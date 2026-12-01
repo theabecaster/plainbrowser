@@ -685,7 +685,7 @@ final class StateRulesTests: XCTestCase {
         app.buttons["menu.reload"].tap()
         Thread.sleep(forTimeInterval: 1)
 
-        // In the same tab: edit the page's address (a search from the pill would open a new tab).
+        // In the same tab: edit the page's address.
         // `/held` answers only when released, so the page is still loading when the menu opens,
         // however long the steps before it take (a slow host's idle waits outlasted `/slow`'s 8 s).
         addTeardownBlock { [server] in server?.releaseHeld() }

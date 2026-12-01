@@ -825,15 +825,15 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         OpenIntervals.begin(Signposts.urlBarReady, until: UIResponder.keyboardDidShowNotification)
         OpenIntervals.begin(Signposts.urlBarKeyboardStart, until: UIResponder.keyboardWillShowNotification)
         // On a page the field opens with its address, all selected, Copy inside it: typing over
-        // it goes somewhere new, in a new tab (Arc); editing part of it changes this page, in the
-        // same tab (docs/decisions.md, "The page's address in the field"). On the start screen
-        // it opens empty and loads in place.
+        // it goes somewhere new and editing part of it changes this page, both in this tab, as in
+        // Safari and Chrome (docs/decisions.md, "Typing loads in the same tab"). On the start
+        // screen it opens empty and loads in place.
         let overPage = currentTab.map { !session.tabs.isEmpty($0.id) } ?? false
         focusUI.selectsAllOnOpen = true
         launchUI.isFreshSearch = false
         if overPage, let address = pageAddress, let query = data.searchEngine.query(inResults: address) {
             // On the engine's results page the search comes back, selected, to refine in place
-            // (Safari): a new query replaces the results rather than stacking tabs of them.
+            // (Safari), as every query from the pill loads in the tab on screen.
             focusUI.intent = nil
             pill.textField.text = query
         } else if overPage, let address = pageAddress {
@@ -1037,7 +1037,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         guard let url else { return }
         let state = Signposts.signposter.beginInterval(Signposts.addressSubmit)
-        goingSomewhereNew()
         load(url, kind: .typed)
         Signposts.signposter.endInterval(Signposts.addressSubmit, state, "picked")
     }

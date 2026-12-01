@@ -279,8 +279,8 @@ extension XCUIApplication {
 @MainActor
 extension XCUIApplication {
     /// The bar holds a "+" (the Duo's vertical bar and top bar). The phone bar has none: there
-    /// New Tab is the page sheet's chip, the tabs menu's first item, the pill, the swipe past the
-    /// last tab and Command-T (docs/state-rules.md, section 3).
+    /// New Tab is the page sheet's chip, the tabs menu's first item, the swipe past the last tab
+    /// and Command-T (docs/state-rules.md, section 3).
     var barHasNewTab: Bool {
         let plus = buttons["newTab"].firstMatch
         return plus.exists && plus.isHittable

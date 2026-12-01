@@ -35,8 +35,8 @@ final class LaunchUIState {
     var cover: LaunchCoverView?
     /// When the picture went up: it stays at most `FixedChoices.launchPictureMaxHold` from here.
     var coverShownAt = ContinuousClock.now
-    /// A fresh search is open over a page (state rules, "Launch and return"): a submitted search
-    /// opens a new tab.
+    /// A fresh search after time away is open over a page (state rules, "Launch and return"): a
+    /// submitted search opens a new tab. Only this field does; the pill's loads in its tab.
     var isFreshSearch = false
     /// Between the page and the open search sheet: the page shows through, sharp and dimmed.
     let frost = FrostView()
@@ -288,9 +288,10 @@ extension BrowserViewController {
         }
     }
 
-    /// The tab a submitted address loads in: a new one from a search over a page (the pill, or a
-    /// fresh search after time away), so the page stays as it was; otherwise the tab on screen
-    /// (or a new one). Editing the page's own address loads in its tab.
+    /// The tab a submitted address loads in: the tab on screen (or a new one), as in Safari and
+    /// Chrome (owner, 2026-11-30: "Same tab"). The one exception is the fresh search after time
+    /// away (principle 4's exception, docs/research/tab-model-2026-11-30.md): a new tab, so the
+    /// page the user came back to stays as it was.
     func tabForSubmittedAddress() -> Tab {
         if launchUI.isFreshSearch, isEditingAddress, let tab = currentTab, !session.tabs.isEmpty(tab.id) {
             // Private stays private. The page is its opener: Back on the new tab's first page

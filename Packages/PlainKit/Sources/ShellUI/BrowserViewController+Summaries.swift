@@ -121,20 +121,11 @@ extension BrowserViewController {
             summaryUI.run?.cancel()
             startRun(input, on: screen)
         }
-        // A search from a page opens a new tab (the address bar's second door), so the page stays
-        // and Back returns to it; from no page it loads where the search would have.
+        // Search Instead is the query the user typed, searched: it loads where a typed search
+        // does, in the tab on screen (owner, 2026-11-30: "Same tab").
         screen.onSearchInstead = { [weak self] query in
             guard let self, let url = data.searchEngine.resultsURL(for: query) else { return }
-            let opener = currentTab.flatMap { session.tabs.isEmpty($0.id) ? nil : $0 }
-            let isPrivate = summaryUI.isPrivate
-            closeSheet { [weak self] in
-                guard let self else { return }
-                guard let opener, opener === currentTab else { return load(url, kind: .typed) }
-                let tab = session.tabs.newTab(isPrivate: isPrivate, opener: opener)
-                engineUI.typedVisitTabs.insert(tab.id)
-                tab.load(url)
-                show(tab)
-            }
+            closeSheet { [weak self] in self?.load(url, kind: .typed) }
         }
         summaryUI.screen = screen
         summaryUI.isPrivate = isPrivate

@@ -585,9 +585,10 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(cards.matching(NSPredicate(format: "label == 'New Tab'")).firstMatch.exists)
     }
 
-    /// Closing a private tab never offers a regular Reopen, and closing the last private tab goes
-    /// back to the regular tab that was open.
-    func testLastPrivateCloseReturnsToRegularWithNoReopen() throws {
+    /// Closing a private tab never offers a regular Reopen, and closing the last private tab stays
+    /// private: a fresh empty private tab with its field, never the regular tab (owner D3 = A,
+    /// 2026-11-30; until then it went back to the regular tab that was open).
+    func testLastPrivateCloseStaysPrivateWithNoReopen() throws {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
@@ -604,11 +605,14 @@ final class StateRulesTests: XCTestCase {
         waitForPage(app, "Page B")
         XCTAssertEqual(app.buttons["addressPill"].label, "Private Address")
         tabsMenu(app, pick: "Close Tab")
-        waitForPage(app, "Page A")
-        XCTAssertNotEqual(app.buttons["addressPill"].label, "Private Address")
         let field = app.textFields["searchField"]
-        XCTAssertFalse(field.exists && field.hasKeyboardFocus, "not an empty search field")
+        XCTAssertTrue(field.waitForExistence(timeout: 3) && field.hasKeyboardFocus, "a fresh private tab's field")
         XCTAssertFalse(app.buttons["toastButton"].exists, "a private close offers no Reopen")
+        closeSearch(app)
+        XCTAssertEqual(app.buttons["addressPill"].label, "Private Address", "still private")
+        XCTAssertTrue(app.otherElements["emptyTab"].exists || app.staticTexts["start.privateTitle"].exists, "its start screen")
+        XCTAssertFalse(app.webViews.staticTexts["Page A"].exists, "not back on the regular page")
+        XCTAssertFalse(app.webViews.staticTexts["Page B"].exists)
     }
 
     /// In the gallery, a private card's close shows no Reopen toast.

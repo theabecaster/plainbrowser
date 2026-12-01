@@ -168,8 +168,9 @@ final class PrivateWideTests: XCTestCase {
         wait("two private tabs in the strip") { self.stripTabs(app).count == 2 }
     }
 
-    /// Close All Private Tabs from the tabs menu: every private tab goes, the regular tab seen
-    /// last is back, nothing private is left to come back.
+    /// Close All Private Tabs from the tabs menu asks first (owner D8), then every private tab
+    /// goes and the window stays private on a fresh empty private tab (D3, D10); nothing private
+    /// is left to come back.
     func testCloseAllPrivateTabsFromTheTabsMenu() throws {
         let app = try launch()
         try requireWide(app)
@@ -180,10 +181,15 @@ final class PrivateWideTests: XCTestCase {
         app.buttons["newTab"].firstMatch.tap()
         go(app, to: "/c", heading: "Page C")
         wait("two private tabs") { self.stripTabs(app).count == 2 }
-        tabsMenu(app, pick: "Close All Private Tabs")
-        wait("back on the regular tab") { self.pillShows(app, "/a") }
-        XCTAssertFalse(isPrivate(app))
-        XCTAssertFalse(app.buttons["reopenTab"].exists, "private tabs never come back")
+        tabsMenu(app, pick: "Close All 2 Private Tabs")
+        let confirm = app.buttons["confirm.closeAllTabs"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3), "Close All asks first, in private too")
+        XCTAssertEqual(confirm.label, "Close All 2 Private Tabs")
+        confirm.tap()
+        wait("still private") { self.isPrivate(app) }
+        XCTAssertFalse(app.webViews.staticTexts["Page B"].exists)
+        XCTAssertFalse(app.webViews.staticTexts["Page C"].exists)
+        XCTAssertFalse(app.buttons["toastButton"].exists, "private tabs never come back")
     }
 
     // MARK: Split

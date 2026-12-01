@@ -5542,3 +5542,34 @@ docs/research/tab-model-2026-11-30.md, F2, principle 1, section 4 (`fallback`), 
   (`listHoldsOnlyFallback`).
 - **Relaunch after private** shows the regular tab seen last (else the fallback), through the
   launch's search frost, instead of a start screen in front of restored tabs.
+
+## Private rules: Leave Private in More, closing stays private, one Close All question (2026-12-01, private-exit lane)
+
+docs/research/tab-model-2026-11-30.md, F8, F9, F17, owner answers D2, D3, D8, D10, D11, lane 6.
+
+- **D2 = B: no Private label.** More's first item reads Leave Private on every private tab, a page
+  too (`ControlRules.moreNewTabOpensPrivate` is now just "not private"), so the way out is one
+  visible tap from any private tab on any screen (F8). Leave Private keeps the landing the owner
+  approved for the start screen's shortcut (2026-11-29): an empty regular tab with its field
+  (the regular fallback when it is the tab seen last, so leaving twice adds nothing), the empty
+  private tab left goes with no trace, and a private page stays in the private list untouched.
+  Rejected: landing on the regular tab seen last (the audit's section 5): one item would then
+  land two ways, and the owner-approved shortcut already opens a regular New Tab.
+- **D3 = A: the last private close stays private.** Closing the last private tab (any surface)
+  ends the private session, then the private list's fallback shows: a fresh empty private tab in
+  a new session, with its field. Leaving is only by choice (Leave Private, the switcher's Tabs
+  side, New Tab).
+- **D8 = A and the owner's scope rule: one Close All.** The tabs menu offers Close All N Tabs on a
+  regular tab and Close All N Private Tabs on a private one; both ask, with the same words as the
+  switcher's More (`CloseAllWording`: "Close All 5 Tabs", "Close All 3 Private Tabs", "Close 1
+  Tab" with one). Before, the tabs menu's Close All Private Tabs did not ask and then left
+  private (F9). Close All closes only the mode and the profile on screen; D10 = A: in private,
+  every private tab of the window (private has no profile), the session ends, and the window
+  stays private on its fallback.
+- **D11 = B: a link from another app in a private window** (and a system search) opens in a new
+  private tab, or the private fallback on screen, and the window stays private. Before, the
+  window switched to regular for it.
+- **F17 (an empty pane takes the other mode by closing its partner) waits for lane 7.** Keeping
+  the partner means parking a split with an empty half, which today is not an entry (no split
+  entry has an empty half until the split-entries model, section 4). Today's behaviour is kept:
+  the partner's tab stays open in its list, only its pane goes.

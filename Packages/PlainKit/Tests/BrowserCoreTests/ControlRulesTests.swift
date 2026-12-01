@@ -644,6 +644,44 @@ import Testing
         #expect(ControlRules(state).allows(.reopenClosedTab))
     }
 
+    /// Leave Private is More's first item on every private tab, a page too (owner D2 = B).
+    @Test func leavePrivateOnEveryPrivateTab() {
+        var state = Self.page(others: 1)
+        state.isPrivate = true
+        #expect(!ControlRules(state).moreNewTabOpensPrivate)
+        state.isPrivate = false
+        #expect(ControlRules(state).moreNewTabOpensPrivate)
+    }
+
+    /// Close All asks with the same words in both modes, everywhere (owner D8 = A).
+    @Test func closeAllWordsAreTheSameEverywhere() {
+        #expect(CloseAllWording.title(count: 5, isPrivate: false) == "Close All 5 Tabs")
+        #expect(CloseAllWording.title(count: 3, isPrivate: true) == "Close All 3 Private Tabs")
+        #expect(CloseAllWording.title(count: 1, isPrivate: false) == "Close 1 Tab")
+        #expect(CloseAllWording.title(count: 1, isPrivate: true) == "Close 1 Private Tab")
+    }
+
+    /// A lone fallback tab is the start screen with nothing open (principle 1 of the tab model):
+    /// no Tabs slot, no "+", no New Tab card, no Close Tab. With another tab anywhere, it is a tab
+    /// like any other.
+    @Test func aLoneFallbackStandsForNoTab() {
+        var state = Self.firstRun
+        state.hasTab = true
+        state.isFallback = true
+        state.usesVerticalBar = true
+        let rules = ControlRules(state)
+        #expect(rules.standsForNoTab)
+        #expect(rules.tabsSlot == .hidden)
+        #expect(rules.newTab == .hidden)
+        #expect(!rules.offersNewTabCard)
+        #expect(!rules.menuCloseTab)
+        state.others = 1
+        let withOthers = ControlRules(state)
+        #expect(!withOthers.standsForNoTab)
+        #expect(withOthers.tabsSlot == .tabs)
+        #expect(withOthers.menuCloseTab)
+    }
+
     // MARK: Gallery (§6)
 
     static func gallery(count: Int, isPrivate: Bool = false, selection: Bool = true) -> GalleryState {

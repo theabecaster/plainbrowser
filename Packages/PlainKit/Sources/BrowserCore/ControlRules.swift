@@ -354,12 +354,14 @@ public struct ControlRules: Sendable, Equatable {
     public var menuArchivedTabs: Bool { state.hasArchived }
     /// Any tab on screen, an empty one too: it is a tab (its close offers no Reopen).
     public var menuCloseTab: Bool { !standsForNoTab }
-    /// On a private tab with another private page open: ends private browsing in one step, as
-    /// Safari's and Chrome's Close All. With one, Close Tab already does it.
+    /// Close All N Private Tabs, on a private tab with another private tab open: every private tab
+    /// of the window goes and the private session ends, in one step, as Safari's and Chrome's
+    /// Close All; the window stays private on a fresh empty private tab (owner D3, D10). Confirmed
+    /// first, as in regular (D8). With one, Close Tab does the same.
     public var menuCloseAllPrivateTabs: Bool { state.isPrivate && state.listCount >= 2 }
     /// Close All Tabs under Close Tab, as Safari's tabs button offers it: on a regular tab, with two
     /// or more tabs it would close (one is Close Tab's job). Confirmed first, as in the gallery's
-    /// More. A private list has its own Close All Private Tabs above.
+    /// More (`CloseAllWording`, the same question in both modes).
     public var menuCloseAllTabs: Bool { !state.isPrivate && state.closableInList >= 2 }
 
     // MARK: The page menu (§4)
@@ -510,12 +512,12 @@ public struct ControlRules: Sendable, Equatable {
     // visible tap away; the long press on the tabs slot is a shortcut, never the only way (owner,
     // 2026-11-26).
 
-    /// Whether More's new-tab item opens a private tab. Always shown. Not on an empty private tab,
-    /// nor on an empty pane in a private window: there it reads Leave Private, and replaces that
-    /// empty private tab with an empty regular one (nothing is added, no private tab is left
-    /// behind). New Private Tab stays in the tabs menu, the page sheet's New Tab chip and the
-    /// private list's "+".
-    public var moreNewTabOpensPrivate: Bool { !(!state.hasPage && state.isPrivate) }
+    /// Whether More's first item opens a private tab. Always shown. In private (any private tab,
+    /// a page too, or an empty pane in a private window) it reads Leave Private: the way out
+    /// where every private tab can reach it, the strip and the sidebar having none (owner D2 = B,
+    /// 2026-11-30; until then only on an empty private tab). New Private Tab stays in the tabs
+    /// menu, the page sheet's New Tab chip, the "+" and the private list's "+".
+    public var moreNewTabOpensPrivate: Bool { !state.isPrivate }
 
     /// New Tab among the page sheet's tab chips, first: where the bar has no "+" (the phone bar),
     /// on a page and on Start alike (New Tab always adds a tab). Not where the bar holds "+"
@@ -549,6 +551,21 @@ public struct ControlRules: Sendable, Equatable {
         if offersTabUndo { shortcuts.append(.reopenClosedTab) }
         if state.hasArchived { shortcuts.append(.archivedTabs) }
         return shortcuts
+    }
+}
+
+/// Close All's words (docs/research/tab-model-2026-11-30.md, D8): one question in both modes, the
+/// same on every surface (the tabs menu, the switcher's More), naming what it closes.
+public enum CloseAllWording {
+    /// The menu item and the confirmation's button: "Close All 5 Tabs", "Close All 3 Private
+    /// Tabs"; with one, "Close 1 Tab", "Close 1 Private Tab".
+    public static func title(count: Int, isPrivate: Bool) -> String {
+        switch (count == 1, isPrivate) {
+        case (true, false): String(localized: "Close 1 Tab")
+        case (true, true): String(localized: "Close 1 Private Tab")
+        case (false, false): String(localized: "Close All \(count) Tabs")
+        case (false, true): String(localized: "Close All \(count) Private Tabs")
+        }
     }
 }
 

@@ -106,51 +106,18 @@ extension BrowserViewController {
             }
             close.accessibilityIdentifier = "menu.closeTab"
             closes.append(close)
-            if rules.menuCloseAllPrivateTabs {
-                let all = UIAction(
-                    title: "Close All Private Tabs", image: UIImage(systemName: "hand.raised.slash"), attributes: .destructive
-                ) { [weak self] _ in self?.closeAllPrivateTabs() }
-                all.accessibilityIdentifier = "menu.closeAllPrivateTabs"
-                closes.append(all)
-            }
         }
-        // Safari's tabs button holds Close All too, under Close Tab (`+Gestures`).
+        // Safari's tabs button holds Close All too, under Close Tab, in both modes (`+Gestures`).
         if let closeAll = closeAllTabsAction(rules) { closes.append(closeAll) }
         if !closes.isEmpty { sections.append(UIMenu(options: .displayInline, children: closes)) }
         return sections
-    }
-
-    /// Close All Private Tabs from the tabs menu: every private tab goes (none come back) and the
-    /// screen returns to the regular tab seen last, else the search field, as after the last
-    /// private tab's close.
-    func closeAllPrivateTabs() {
-        let wasShown = currentTab?.isPrivate == true
-        if wasShown { clearPage() }
-        session.tabs.closeAll(private: true)
-        // Things went away: one soft close, as Close All in the switcher and the bar's menu.
-        Haptic.close.play(in: view)
-        tabsUI.toast.hide(animated: true)
-        guard wasShown else {
-            // An empty pane beside a private page was private: it is not any more.
-            setPrivateChrome(showsPrivateMode)
-            return tabsDidChange()
-        }
-        if let regular = session.tabs.mostRecent(private: false) {
-            show(session.tabs.tab(regular))
-        } else if let next = session.tabs.selected, !next.isPrivate {
-            show(next)
-        } else {
-            // A window always shows a tab (principle 1).
-            showFallbackTab(private: false, profile: session.tabs.activeProfile)
-            beginAddressEditing()
-        }
     }
 
     /// The tabs menu's other items for More's top section, in every state where they apply
     /// (docs/state-rules.md §4): one visible tap away, not only behind the long press.
     func tabItemsForMore(_ rules: ControlRules) -> [UIMenuElement] {
         let opensPrivate = rules.moreNewTabOpensPrivate
-        // On an empty private tab it turns this tab regular: "Leave Private", as the start screen.
+        // On every private tab, a page too: "Leave Private" (owner D2 = B), as the start screen.
         let newTab = UIAction(
             title: opensPrivate ? "New Private Tab" : "Leave Private",
             image: UIImage(systemName: opensPrivate ? "hand.raised" : "hand.raised.slash")
@@ -220,12 +187,20 @@ extension BrowserViewController {
         beginAddressEditing()
     }
 
-    /// Leave Private on an empty private tab (the start screen's shortcut, More): an empty regular
-    /// tab takes its place, with the field open, and the empty private tab goes with no trace, so
-    /// leaving private leaves no private tab behind and adds none (state rules §3).
+    /// Leave Private (More on every private tab, the private start screen's shortcut): an empty
+    /// regular tab shows, with the field open (the regular fallback when it is the tab seen last,
+    /// else a new one). An empty private tab left behind goes with no trace, so leaving from it
+    /// adds no tab (state rules §3); a private page stays in the private list as it was.
     func leavePrivate() {
+        Signposts.signposter.emitEvent(Signposts.privateMode, "leave")
         let left = currentTab.flatMap { $0.isPrivate && session.tabs.isEmpty($0.id) ? $0 : nil }
-        openNewTab(private: false)
+        if let id = session.tabs.mostRecent(private: false), session.tabs.isFallback(id) {
+            if isShowingGallery { dismissGalleryFading() }
+            show(session.tabs.tab(id))
+            beginAddressEditing()
+        } else {
+            openNewTab(private: false)
+        }
         if let left { dropEmptyTab(left) }
     }
 

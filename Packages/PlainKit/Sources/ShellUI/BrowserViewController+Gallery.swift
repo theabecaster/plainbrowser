@@ -444,10 +444,10 @@ extension BrowserViewController: GalleryHost {
         } else if let pinned = session.tabs.entries(private: isPrivate, profile: profile).first {
             // Pinned tabs stay: the first of them takes the page.
             show(session.tabs.tab(pinned.id))
-        } else if isPrivate, let regular = session.tabs.mostRecent(private: false) {
-            show(session.tabs.tab(regular))
         } else {
-            // A window always shows a tab (principle 1).
+            // A window always shows a tab (principle 1), and Close All never leaves the mode
+            // (owner, 2026-11-30): a private one ends the private session and stays private in
+            // a fresh one (D3, D10).
             showFallbackTab(private: isPrivate, profile: profile)
         }
     }

@@ -488,8 +488,8 @@ extension BrowserViewController {
     ///   changes nothing on screen.
     /// - A close that made a batch (a regular page) can be undone: ⌘Z and shake bring back
     ///   exactly that batch, and `offer` says how the close offers it besides.
-    /// - The last private tab gives the screen back to the regular tab seen last; with no tab
-    ///   left, the search field opens (docs/ui-reference.md).
+    /// - The last tab of its list leaves the list's fallback, an empty tab of the same mode, with
+    ///   the search field: a private window stays private (docs/state-rules.md, principle 1).
     func closeTab(_ tab: Tab, offer: CloseOffer) {
         let collapse = beginPaneCollapse()
         let wasShown = tab === self.currentTab
@@ -527,12 +527,12 @@ extension BrowserViewController {
         guard wasShown else { return updateButtons() }
         if let next = session.tabs.selected {
             show(next)
-        } else if tab.isPrivate, let regular = session.tabs.mostRecent(private: false) {
-            show(session.tabs.tab(regular))
         } else {
             // A window always shows a tab (principle 1): the list's fallback takes the screen,
             // with the search field, as the start screen after the last tab always had. The
-            // switcher opens it as it leaves (`galleryLastTabClosed`).
+            // switcher opens it as it leaves (`galleryLastTabClosed`). The last private tab's is
+            // private, in a fresh private session (the old one ended with it): the window stays
+            // private until the user leaves (owner D3 = A).
             showFallbackTab(private: tab.isPrivate, profile: tab.profileID)
             if offer != .gallery { beginAddressEditing() }
         }

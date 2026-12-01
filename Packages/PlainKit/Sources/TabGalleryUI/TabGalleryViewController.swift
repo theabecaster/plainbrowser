@@ -908,9 +908,8 @@ public final class TabGalleryViewController: UIViewController {
         let closesPage = items.values.contains { $0.url != nil && !$0.isPinned }
         let offersReopen = GalleryRules(galleryState).reopenToastAfterClose(cardHasPage: closesPage)
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
-        let title = galleryState.isPrivateList
-            ? (count == 1 ? "Close Private Tab" : "Close All \(count) Private Tabs")
-            : (count == 1 ? "Close 1 Tab" : "Close All \(count) Tabs")
+        // The same question as the tabs menu's, in both modes (owner D8 = A).
+        let title = CloseAllWording.title(count: count, isPrivate: galleryState.isPrivateList)
         sheet.addAction(UIAlertAction(title: title, style: .destructive) { [weak self] _ in
             guard let self else { return }
             Signposts.signposter.emitEvent(Signposts.galleryCloseAll)

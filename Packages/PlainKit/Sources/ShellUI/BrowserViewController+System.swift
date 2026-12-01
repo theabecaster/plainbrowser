@@ -36,8 +36,9 @@ extension BrowserViewController {
         case .search(let query):
             if isShowingGallery { dismissGalleryFading() }
             guard let url = data.searchEngine.resultsURL(for: query) else { return }
-            // The window's fallback on screen takes the results (principle 1); otherwise a new tab.
-            _ = tabForArrivingContent(private: false)
+            // A tab of the window's mode, as a link from another app (owner D11 = B): the
+            // window's fallback on screen takes the results (principle 1); otherwise a new tab.
+            _ = tabForArrivingContent(private: showsPrivateMode)
             load(url, kind: .typed)
         case .showTabs:
             // On a cold launch the saved tabs come in after the first frame; the switcher waits.

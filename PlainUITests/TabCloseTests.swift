@@ -181,6 +181,158 @@ final class TabCloseTests: XCTestCase {
         XCTAssertEqual(app.buttons["addressPill"].label, "Address", "a relaunch is never private")
     }
 
+    // MARK: Lane 6: private rules (owner answers D2, D3, D8, D10, D11)
+
+    /// Leave Private is in More on a private page too (D2 = B), and leaving touches nothing in
+    /// private: the private page waits in its list.
+    func testLeavePrivateIsInMoreOnEveryPrivateTab() throws {
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        tabsMenu(app, pick: "New Private Tab")
+        go(app, to: "/b")
+        waitForPage(app, "Page B")
+        XCTAssertEqual(app.buttons["addressPill"].label, "Private Address")
+        app.buttons["more"].tap()
+        let leave = app.buttons["more.leavePrivate"]
+        XCTAssertTrue(leave.waitForExistence(timeout: 3), "Leave Private on a private page")
+        XCTAssertFalse(app.buttons["more.newPrivateTab"].exists)
+        leave.tap()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 3) && field.hasKeyboardFocus, "a regular tab's field")
+        closeSearch(app)
+        XCTAssertEqual(app.buttons["addressPill"].label, "Address", "out of private")
+        let gallery = openSwitcher(app)
+        XCTAssertEqual(app.buttons["galleryPrivate"].value as? String, "1 tab", "the private page waits")
+        app.buttons["galleryDone"].tap()
+        XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
+    }
+
+    /// Closing the last private tab stays private (D3 = A): a fresh empty private tab.
+    func testClosingTheLastPrivateTabStaysPrivate() throws {
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        tabsMenu(app, pick: "New Private Tab")
+        go(app, to: "/b")
+        waitForPage(app, "Page B")
+        tabsMenu(app, pick: "Close Tab")
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 3) && field.hasKeyboardFocus)
+        closeSearch(app)
+        XCTAssertEqual(app.buttons["addressPill"].label, "Private Address", "still private")
+        XCTAssertTrue(app.staticTexts["start.privateTitle"].waitForExistence(timeout: 2), "the private start screen")
+        XCTAssertFalse(app.webViews.staticTexts["Page A"].exists)
+    }
+
+    /// Close All asks once in both modes with the same words (D8 = A), and acts only on the mode on
+    /// screen: in private it closes every private tab, stays private, and the regular tab waits.
+    func testCloseAllAsksTheSameInBothModesAndKeepsTheOtherMode() throws {
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        tabsMenu(app, pick: "New Tab")
+        go(app, to: "/c")
+        waitForPage(app, "Page C")
+        tabsMenu(app, pick: "Close All 2 Tabs")
+        let confirm = app.buttons["confirm.closeAllTabs"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3), "regular asks")
+        XCTAssertEqual(confirm.label, "Close All 2 Tabs")
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 3))
+        waitForPage(app, "Page C")
+
+        tabsMenu(app, pick: "New Private Tab")
+        go(app, to: "/b")
+        waitForPage(app, "Page B")
+        tabsMenu(app, pick: "New Private Tab")
+        go(app, to: "/opener")
+        waitForPage(app, "Opener Page")
+        tabsMenu(app, pick: "Close All 2 Private Tabs")
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3), "private asks the same way")
+        XCTAssertEqual(confirm.label, "Close All 2 Private Tabs")
+        confirm.tap()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 3) && field.hasKeyboardFocus)
+        closeSearch(app)
+        XCTAssertEqual(app.buttons["addressPill"].label, "Private Address", "Close All never leaves the mode")
+        let gallery = openSwitcher(app)
+        XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "2 tabs", "the regular tabs are untouched")
+        app.buttons["galleryDone"].tap()
+        XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
+    }
+
+    /// A link from another app while the window is private opens in a new private tab, and the
+    /// window stays private (D11 = B).
+    func testALinkFromAnotherAppInPrivateStaysPrivate() throws {
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        tabsMenu(app, pick: "New Private Tab")
+        go(app, to: "/b")
+        waitForPage(app, "Page B")
+        arrive(app, "/c", heading: "Page C")
+        XCTAssertEqual(app.buttons["addressPill"].label, "Private Address", "still private")
+        let gallery = openSwitcher(app)
+        XCTAssertTrue(waitForTabCount(gallery, 2), "a new private tab beside Page B")
+        XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "1 tab")
+        app.buttons["galleryDone"].tap()
+        XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
+    }
+
+    // MARK: Captures (the matrix's sheets; the design review reads them)
+
+    /// Every screen, named `<name>-<width>x<height>` when there is more than one (the Duo).
+    private func shot(_ name: String) {
+        let screens = XCUIScreen.screens
+        for screen in screens {
+            let image = screen.screenshot()
+            let size = image.image.size
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = screens.count > 1 ? "\(name)-\(Int(size.width))x\(Int(size.height))" : name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
+    /// The visible changes: More's Leave Private on a private page, Close All's question in
+    /// private, the private start screen after the last private tab closed, and the start screen
+    /// with nothing open after the last regular tab closed.
+    func testCaptureTabModel() throws {
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        tabsMenu(app, pick: "Close Tab")
+        closeSearch(app)
+        shot("tabmodel-1-last-close-start")
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        tabsMenu(app, pick: "New Private Tab")
+        go(app, to: "/b")
+        waitForPage(app, "Page B")
+        app.buttons["more"].tap()
+        XCTAssertTrue(app.buttons["more.leavePrivate"].waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 0.8)
+        shot("tabmodel-2-private-page-more")
+        app.tapOutsideOverlay()
+        XCTAssertTrue(app.buttons["more.leavePrivate"].waitForNonExistence(timeout: 3))
+        tabsMenu(app, pick: "New Private Tab")
+        go(app, to: "/c")
+        waitForPage(app, "Page C")
+        app.buttons["tabs"].press(forDuration: 1.0)
+        XCTAssertTrue(app.buttons["menu.closeAllPrivateTabs"].waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 0.6)
+        shot("tabmodel-3-private-tabs-menu")
+        app.buttons["menu.closeAllPrivateTabs"].tap()
+        let confirm = app.buttons["confirm.closeAllTabs"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 0.8)
+        shot("tabmodel-4-private-close-all-question")
+        confirm.tap()
+        closeSearch(app)
+        shot("tabmodel-5-private-after-close-all")
+    }
+
     // MARK: Lane 2: one close
 
     /// Back on a link-opened tab's first page closes it like any close: no toast (it is

@@ -209,6 +209,15 @@ public enum Palette {
     public static let textPrimary = UIColor.label
     /// Supporting text: a suggestion's address, a placeholder.
     public static let textSecondary = UIColor.secondaryLabel
+    /// The address pill's placeholder ("Search or enter address"). By day the system's secondary
+    /// label. On the dark glass (the dark app, a private tab) a firmer step, Paper at 76% as
+    /// `inkSecondary`: the system's 60% read faint there (start lane design review, 2026-11-30).
+    /// Increase Contrast takes `inkSecondary`'s firmer step too.
+    public static let placeholderInk = UIColor.anyThread { traits in
+        traits.userInterfaceStyle == .dark
+            ? inkSecondary.resolvedColor(with: traits)
+            : UIColor.secondaryLabel.resolvedColor(with: traits)
+    }
 
     // MARK: Paper sheets
 

@@ -217,7 +217,7 @@ final class AddressPill: UIView {
         textField.placeholder = "Search or enter address"
         // Darker than the system placeholder, which washes out on paper glass.
         textField.attributedPlaceholder = NSAttributedString(
-            string: "Search or enter address", attributes: [.foregroundColor: Palette.textSecondary]
+            string: "Search or enter address", attributes: [.foregroundColor: Palette.placeholderInk]
         )
         textField.font = .preferredFont(forTextStyle: .body)
         textField.adjustsFontForContentSizeCategory = true
@@ -374,7 +374,7 @@ final class AddressPill: UIView {
         }
         // "Not Secure —" in words only while all of it fits beside the word Private.
         if compact != nil {
-            let wholeMarked = Self.privateMarked(whole, onPage: true)
+            let wholeMarked = Self.privateMarked(whole, onPage: true, style: hostStyle)
             if width(wholeMarked) <= room {
                 privateFit = (whole, room, hostLabel.font, wholeMarked)
                 if hostLabel.attributedText != wholeMarked { hostLabel.attributedText = wholeMarked }
@@ -401,11 +401,11 @@ final class AddressPill: UIView {
                 return max(keep, NSMaxRange(last) < plain.length ? NSMaxRange(last) : last.location)
             }
             func text(end: Int) -> NSAttributedString {
-                guard end > keep else { return Self.privateMarked(plain, onPage: word) }
+                guard end > keep else { return Self.privateMarked(plain, onPage: word, style: hostStyle) }
                 let rest = NSMutableAttributedString(attributedString: plain.attributedSubstring(from: NSRange(location: end, length: plain.length - end)))
                 rest.insert(NSAttributedString(string: "…", attributes: rest.attributes(at: 0, effectiveRange: nil)), at: 0)
                 if keep > 0 { rest.insert(plain.attributedSubstring(from: NSRange(location: 0, length: keep)), at: 0) }
-                return Self.privateMarked(rest, onPage: word)
+                return Self.privateMarked(rest, onPage: word, style: hostStyle)
             }
             func fit(end: Int) -> (text: NSAttributedString, kept: Int, fits: Bool) {
                 let shown = text(end: end)
@@ -614,23 +614,23 @@ final class AddressPill: UIView {
         self.notSecure = notSecure
         let text = Self.hostText(
             for: url, query: url.flatMap(searchQuery), lead: lead, placeholder: "Search or enter address",
-            isPrivate: isPrivateTint
+            isPrivate: isPrivateTint, style: hostStyle
         )
         restingText = text
         privateUnmarked = isPrivateTint && url != nil
             ? Self.hostText(for: url, query: url.flatMap(searchQuery), lead: lead, placeholder: "Search or enter address")
             : nil
         compactText = lead == .notSecure
-            ? Self.compactNotSecureText(for: url, font: hostLabel.font, onNight: isPrivateTint).map { isPrivateTint ? Self.privateMarked($0, onPage: true) : $0 }
+            ? Self.compactNotSecureText(for: url, font: hostLabel.font, onNight: isPrivateTint).map { isPrivateTint ? Self.privateMarked($0, onPage: true, style: hostStyle) : $0 }
             : nil
         privateCompactUnmarked = privateUnmarked != nil && lead == .notSecure
             ? Self.compactNotSecureText(for: url, font: hostLabel.font, onNight: isPrivateTint)
             : nil
         if let compact = privateCompactUnmarked {
             // A private page that is not secure: its short form, the host cut behind the symbol.
-            shortestKept = Self.privateMarked(Self.headCut(compact, keeping: Self.warningPrefixLength(compact)), onPage: false)
+            shortestKept = Self.privateMarked(Self.headCut(compact, keeping: Self.warningPrefixLength(compact)), onPage: false, style: hostStyle)
         } else {
-            shortestKept = notSecure ? nil : privateUnmarked.map { Self.privateMarked(Self.headCut($0), onPage: false) }
+            shortestKept = notSecure ? nil : privateUnmarked.map { Self.privateMarked(Self.headCut($0), onPage: false, style: hostStyle) }
                 ?? Self.headCut(text)
         }
         hostLabel.attributedText = text
@@ -676,24 +676,25 @@ final class AddressPill: UIView {
     /// its host without `www.`, after the lead word ("Not Secure —", "Reader —") when there is
     /// one; the placeholder without a page. Private, the private mark and word lead, whatever follows.
     private static func hostText(
-        for url: URL?, query: String? = nil, lead: PillLead?, placeholder: String, isPrivate: Bool
+        for url: URL?, query: String? = nil, lead: PillLead?, placeholder: String, isPrivate: Bool, style: UIFont.TextStyle
     ) -> NSAttributedString {
         let text = hostText(for: url, query: query, lead: lead, placeholder: placeholder)
         guard isPrivate else { return text }
-        return privateMarked(text, onPage: url != nil)
+        return privateMarked(text, onPage: url != nil, style: style)
     }
 
-    /// `text` after the private mark (and the word Private on a page), in the night's colors.
-    private static func privateMarked(_ text: NSAttributedString, onPage: Bool) -> NSAttributedString {
-        let marked = NSMutableAttributedString(attachment: privateMark())
+    /// `text` after the private mark (and the word Private on a page), in the night's colors, at
+    /// the host's text style (`hostStyle`): the compact pill's subheadline, else the body.
+    private static func privateMarked(_ text: NSAttributedString, onPage: Bool, style: UIFont.TextStyle) -> NSAttributedString {
+        let marked = NSMutableAttributedString(attachment: privateMark(style: style))
         marked.append(NSAttributedString(string: " "))
         // On a page the word says it too (design review: the mark alone asked people to guess).
         // Not over the placeholder: the empty private tab's screen says Private already.
         if onPage {
-            // Headline: the body size, semibold.
+            // The host's size, semibold (the body's is the headline style).
             marked.append(NSAttributedString(
                 string: String(localized: "Private"),
-                attributes: [.foregroundColor: Palette.privateAccent, .font: UIFont.preferredFont(forTextStyle: .headline, compatibleWith: cappedTraits)]
+                attributes: [.foregroundColor: Palette.privateAccent, .font: wordFont(style: style)]
             ))
             marked.append(NSAttributedString(string: "  ", attributes: [.foregroundColor: Palette.privateAccent]))
         }
@@ -714,9 +715,17 @@ final class AddressPill: UIView {
         return UITraitCollection(preferredContentSizeCategory: min(size, .extraExtraExtraLarge))
     }
 
+    /// The word Private: `style`'s size, semibold. Body is the headline style itself.
+    private static func wordFont(style: UIFont.TextStyle) -> UIFont {
+        if style == .body { return UIFont.preferredFont(forTextStyle: .headline, compatibleWith: cappedTraits) }
+        let base = UIFont.preferredFont(forTextStyle: style, compatibleWith: cappedTraits)
+        let descriptor = base.fontDescriptor.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.semibold]])
+        return UIFont(descriptor: descriptor, size: base.pointSize)
+    }
+
     /// The private mark at the pill's text size, in the private accent, centered on the capitals.
-    private static func privateMark() -> NSTextAttachment {
-        let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: cappedTraits)
+    private static func privateMark(style: UIFont.TextStyle) -> NSTextAttachment {
+        let font = UIFont.preferredFont(forTextStyle: style, compatibleWith: cappedTraits)
         let configuration = UIImage.SymbolConfiguration(font: font, scale: .small)
         guard let symbol = UIImage(systemName: "hand.raised.fill", withConfiguration: configuration)?
             .withTintColor(Palette.privateAccent, renderingMode: .alwaysOriginal) else { return NSTextAttachment() }
@@ -744,7 +753,7 @@ final class AddressPill: UIView {
         } else if let url {
             return NSAttributedString(string: url.absoluteString, attributes: [.foregroundColor: Palette.textPrimary])
         }
-        return NSAttributedString(string: placeholder, attributes: [.foregroundColor: Palette.textSecondary])
+        return NSAttributedString(string: placeholder, attributes: [.foregroundColor: Palette.placeholderInk])
     }
 
     /// "Not Secure — host" for a pill too narrow for the words: the warning's symbol, then the host.
@@ -799,7 +808,7 @@ final class AddressPill: UIView {
         textField.textColor = isPrivate ? .white : Palette.textPrimary
         textField.attributedPlaceholder = NSAttributedString(
             string: textField.placeholder ?? "",
-            attributes: [.foregroundColor: isPrivate ? UIColor(white: 1, alpha: 0.6) : Palette.textSecondary]
+            attributes: [.foregroundColor: Palette.placeholderInk]
         )
         // At once, with the glass, not at the button's next configuration update.
         if let reloadButton { applyReloadTint(reloadButton) }
@@ -836,7 +845,7 @@ final class AddressPill: UIView {
     /// The private mark at the field's leading edge while it edits in a private tab.
     private func makeFieldMark() -> UIView {
         let mark = UIImageView(image: UIImage(systemName: "hand.raised.fill"))
-        mark.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body, scale: .small)
+        mark.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: hostStyle, scale: .small)
         mark.tintColor = Palette.privateAccent
         mark.contentMode = .center
         mark.isAccessibilityElement = false
@@ -871,7 +880,7 @@ final class AddressPill: UIView {
         label.textAlignment = .center
         label.lineBreakMode = hostLabel.lineBreakMode
         label.attributedText = Self.hostText(
-            for: url, query: url.flatMap(searchQuery), lead: nil, placeholder: "New Tab", isPrivate: isPrivateTint
+            for: url, query: url.flatMap(searchQuery), lead: nil, placeholder: "New Tab", isPrivate: isPrivateTint, style: hostStyle
         )
         label.alpha = 0
         label.isAccessibilityElement = false
@@ -966,9 +975,8 @@ final class AddressPill: UIView {
         drawnInsets[1].constant = -inset
         drawnInsets[2].constant = inset
         drawnInsets[3].constant = -inset
-        let style: UIFont.TextStyle = compact ? .subheadline : .body
-        hostLabel.font = .preferredFont(forTextStyle: style)
-        textField.font = .preferredFont(forTextStyle: style)
+        hostLabel.font = .preferredFont(forTextStyle: hostStyle)
+        textField.font = .preferredFont(forTextStyle: hostStyle)
         let end = compact ? CGFloat(FixedChoices.compactPillEndInset) : Spacing.l
         if hostLeading.constant != end { hostLeading.constant = end }
         if reloadFace == .hidden { hostTrailing.constant = -end }
@@ -976,8 +984,14 @@ final class AddressPill: UIView {
             reloadButton.configuration?.preferredSymbolConfigurationForImage = Self.reloadSymbol(compact: compact)
         }
         privateFit = nil
+        // The texts were drawn at the other size: the private mark and word, the warning's symbol.
+        display(url: url, notSecure: notSecure)
+        if textField.leftView != nil { textField.leftView = makeFieldMark() }
         setNeedsLayout()
     }
+
+    /// The host's and the field's text style: the compact pill's subheadline, else the body.
+    private var hostStyle: UIFont.TextStyle { isSkinny ? .subheadline : .body }
 
     /// The size the glass is drawn at: the frame, less the skinny bar's insets.
     var drawnSize: CGSize { glass.bounds.size == .zero ? bounds.size : glass.bounds.size }
@@ -1180,7 +1194,7 @@ final class AddressPill: UIView {
         let placeholder = armed ? String(localized: "Ask Browse for Me") : "Search or enter address"
         if textField.placeholder != placeholder {
             textField.attributedPlaceholder = NSAttributedString(
-                string: placeholder, attributes: [.foregroundColor: Palette.textSecondary]
+                string: placeholder, attributes: [.foregroundColor: Palette.placeholderInk]
             )
         }
     }

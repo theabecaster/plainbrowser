@@ -185,7 +185,10 @@ extension BrowserViewController {
         source.host = self
         let sidebar = SideTabsViewController(dataSource: source)
         sidebar.onResize = { [weak self] phase, travel, velocity in
-            self?.sidebarResized(phase, travel: travel, velocity: velocity)
+            guard let self else { return }
+            // `sidebarResized` reads travel left to right; in right-to-left the column is mirrored.
+            let flip: CGFloat = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1
+            sidebarResized(phase, travel: flip * travel, velocity: flip * velocity)
         }
         sidebar.onToggleTitles = { [weak self] in
             guard let self, let layout = duo.layout else { return }
@@ -325,6 +328,8 @@ extension BrowserViewController {
         let side: ButtonBar.SidebarToggleSide? = skinny ? (duo.layout?.sidebarOnRight == true ? .trailing : .leading) : nil
         let shown = duo.layout.map { $0.sidebar != .hidden } ?? false
         buttonBar.setSidebarToggle(side, sidebarShown: shown)
+        // The skinny bar's pill and field are compact too (owner, 2026-12-01).
+        pill.setCompact(skinny)
         let reserves = buttonBar.splitReserves(skinny: skinny)
         let gap = ChromeGeometry.gap
         let between = duo.top.pillBetweenButtons

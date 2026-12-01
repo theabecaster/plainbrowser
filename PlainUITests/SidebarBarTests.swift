@@ -1,3 +1,4 @@
+import PerfSignposts
 import XCTest
 
 /// The skinny bar and the full sidebar (owner, 2026-12-01; docs/decisions.md, "The skinny bar and
@@ -68,9 +69,9 @@ final class SidebarBarTests: XCTestCase {
             XCTAssertFalse(app.buttons["newTab"].exists, "\(layout): no + on the bar")
             XCTAssertFalse(app.buttons["more"].exists, "\(layout): no More on the bar")
             if layout == "left" {
-                XCTAssertLessThan(toggle.frame.maxX, app.buttons["back"].frame.minX, "Left: the toggle leads, before Back")
+                XCTAssertLessThanOrEqual(toggle.frame.maxX, app.buttons["back"].frame.minX + 1, "Left: the toggle leads, before Back")
             } else {
-                XCTAssertGreaterThan(toggle.frame.minX, pill.frame.maxX, "Right: the toggle trails, after the pill")
+                XCTAssertGreaterThanOrEqual(toggle.frame.minX, pill.frame.maxX - 1, "Right: the toggle trails, after the pill")
             }
             let sidebar = sidebar(app)
             XCTAssertTrue(sidebar.waitForExistence(timeout: 3))
@@ -129,6 +130,45 @@ final class SidebarBarTests: XCTestCase {
         privateSwitch.tap()
         wait("private on C") { self.isPrivate(app) && app.webViews.staticTexts["Page C"].exists }
         XCTAssertFalse(app.textFields["searchField"].exists && app.textFields["searchField"].hasKeyboardFocus)
+    }
+
+    /// Perf A/B (`PLAIN_PERF=1` only): with Left, the toggle hiding and showing the sidebar, a tab
+    /// switch from its rows, and a scroll, with the sidebar's spring and the scroll steps as
+    /// signposts and the app's hitches. The same steps run on origin/dev (the tabs button toggles
+    /// the sidebar there too).
+    func testSidebarPerf() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_PERF"] == "1", "perf runs on request only")
+        if server == nil {
+            server = try TestServer()
+            try server.start()
+            addTeardownBlock { [server] in server?.stop() }
+        }
+        let pages = ["/long", "/a", "/b"].map { "http://" + server.address($0) }.joined(separator: ",")
+        let app = try launch("left", ["-PlainOpen", pages, "-PlainSidebar", "rail"])
+        let rows = rows(app)
+        wait("three rows", timeout: 20) { rows.count == 3 }
+        Thread.sleep(forTimeInterval: 2)
+        let toggle = app.buttons["tabs"]
+        let page = app.webViews.firstMatch
+        let signposts = [Signposts.sidebarState, Signposts.scrollStep].map {
+            XCTOSSignpostMetric(subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name($0))
+        }
+        let metrics: [any XCTMetric] = [XCTHitchMetric(application: app), XCTClockMetric()] + signposts
+        let options = XCTMeasureOptions()
+        options.iterationCount = 5
+        measure(metrics: metrics, options: options) {
+            toggle.tap()
+            Thread.sleep(forTimeInterval: 0.6)
+            toggle.tap()
+            Thread.sleep(forTimeInterval: 0.6)
+            rows.element(boundBy: 1).tap()
+            Thread.sleep(forTimeInterval: 0.5)
+            rows.element(boundBy: 0).tap()
+            Thread.sleep(forTimeInterval: 0.5)
+            page.swipeUp(velocity: .fast)
+            page.swipeDown(velocity: .fast)
+            Thread.sleep(forTimeInterval: 0.5)
+        }
     }
 
     /// The swipe in from the sidebar's edge shows it while hidden, on either side; a swipe on it

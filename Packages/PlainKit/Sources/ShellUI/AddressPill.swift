@@ -257,13 +257,15 @@ final class AddressPill: UIView {
         let radius = ChromeGeometry.pillHeight / 2
         hostLeading = hostLabel.leadingAnchor.constraint(greaterThanOrEqualTo: glass.contentView.leadingAnchor, constant: Spacing.l)
         hostTrailing = hostLabel.trailingAnchor.constraint(lessThanOrEqualTo: glass.contentView.trailingAnchor, constant: -Spacing.l)
-        NSLayoutConstraint.activate([
+        drawnInsets = [
             glass.topAnchor.constraint(equalTo: topAnchor),
             glass.bottomAnchor.constraint(equalTo: bottomAnchor),
-            glass.leadingAnchor.constraint(equalTo: leadingAnchor),
-            glass.trailingAnchor.constraint(equalTo: trailingAnchor),
             rim.topAnchor.constraint(equalTo: topAnchor),
             rim.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ]
+        NSLayoutConstraint.activate(drawnInsets + [
+            glass.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glass.trailingAnchor.constraint(equalTo: trailingAnchor),
             rim.leadingAnchor.constraint(equalTo: leadingAnchor),
             rim.trailingAnchor.constraint(equalTo: trailingAnchor),
 
@@ -945,6 +947,42 @@ final class AddressPill: UIView {
         updateDarkPagesVisibility(animated: false)
     }
 
+    // MARK: Compact (the skinny bar)
+
+    /// The glass's and the rim's top and bottom: inset from the pill's frame while compact.
+    private var drawnInsets: [NSLayoutConstraint] = []
+    /// The skinny bar's pill (Tab Layout Left or Right; owner, 2026-12-01: "the address bar and
+    /// text field become more compact"): drawn `FixedChoices.compactPillHeight` tall inside the
+    /// row's 44 pt frame, which still takes the touches, with the subheadline style for the host
+    /// and the field (Dynamic Type still scales it), tighter ends and a smaller Reload.
+    private(set) var isCompact = false
+
+    func setCompact(_ compact: Bool) {
+        guard compact != isCompact else { return }
+        isCompact = compact
+        let inset = compact ? max(0, (CGFloat(FixedChoices.topBarHeight) - CGFloat(FixedChoices.compactPillHeight)) / 2) : 0
+        drawnInsets[0].constant = inset
+        drawnInsets[1].constant = -inset
+        drawnInsets[2].constant = inset
+        drawnInsets[3].constant = -inset
+        let style: UIFont.TextStyle = compact ? .subheadline : .body
+        hostLabel.font = .preferredFont(forTextStyle: style)
+        textField.font = .preferredFont(forTextStyle: style)
+        let end = compact ? CGFloat(FixedChoices.compactPillEndInset) : Spacing.l
+        if hostLeading.constant != end { hostLeading.constant = end }
+        if reloadFace == .hidden { hostTrailing.constant = -end }
+        if let reloadButton {
+            reloadButton.configuration?.preferredSymbolConfigurationForImage = Self.reloadSymbol(compact: compact)
+        }
+        privateFit = nil
+        setNeedsLayout()
+    }
+
+    private static func reloadSymbol(compact: Bool) -> UIImage.SymbolConfiguration {
+        UIImage.SymbolConfiguration(textStyle: compact ? .subheadline : .body, scale: compact ? .small : .medium)
+            .applying(UIImage.SymbolConfiguration(weight: .semibold))
+    }
+
     // MARK: Reload
 
     /// The glyph shows: a page (`reloadFace`), the pill resting and not collapsing.
@@ -973,7 +1011,8 @@ final class AddressPill: UIView {
         }
         // The host's room changes only between a page and none; Reload and Stop share the slot.
         if wasHidden != (face == .hidden) {
-            hostTrailing.constant = face == .hidden ? -Spacing.l : -Self.reloadReserve
+            let end = isCompact ? CGFloat(FixedChoices.compactPillEndInset) : Spacing.l
+            hostTrailing.constant = face == .hidden ? -end : -Self.reloadReserve
             fitHostText()
         }
         applyReloadShown()
@@ -1037,8 +1076,7 @@ final class AddressPill: UIView {
         // Semibold at the text size: the bar's glyphs are medium at 19 pt, and a medium stroke at
         // the body size read thinner, so dimmer, than theirs beside it, most on Night (design
         // review 2026-12-01). One stroke weight across the row.
-        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body, scale: .medium)
-            .applying(UIImage.SymbolConfiguration(weight: .semibold))
+        configuration.preferredSymbolConfigurationForImage = Self.reloadSymbol(compact: isCompact)
         configuration.baseForegroundColor = reloadTint
         configuration.contentInsets = .zero
         let button = ReloadButton(configuration: configuration)

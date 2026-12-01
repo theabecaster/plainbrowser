@@ -510,7 +510,9 @@ final class SidePaneGestures: NSObject, UIGestureRecognizerDelegate {
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
     ) -> Bool {
+        // The hidden sidebar's own edge swipe goes first (`SidebarEdgeSwipe`): never the reverse.
         guard let browser, let edge = other as? UIScreenEdgePanGestureRecognizer, edge !== gestureRecognizer,
+              edge !== browser.tabsUI.sidebarSwipe.pan,
               edge.edges.contains(browser.sidePaneEdge), let view = edge.view else { return false }
         return view.isDescendant(of: browser.view)
     }

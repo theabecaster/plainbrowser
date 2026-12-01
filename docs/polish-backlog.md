@@ -258,12 +258,9 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
 - Opening a tab grows it in the collection view's own update animation (about 0.3 s), not
   `Motion.quick`: inside a `Motion` spring the diffable apply misbehaved (decisions, "Tabs on the
   bar"). Try a custom layout animation if the device shows it slow.
-- The Duo's inner screen rows did not run in the simulator this lane (Device Hub and the
-  resizable window both failed on the test Mac): the tabs on the band there are judged from the
-  iPad captures and the code; check them on the device.
-
-## Split tab entry (2026-11-29, docs/research/split-tab-entry.md)
-
+- The status items fade with the system's own status bar fade, a little slower than the band:
+  in the Duo strips the clock is still faint for a frame or two as the band passes it. A shorter
+  `FixedChoices.topBarStatusItemsHideAt` or a custom fade if the device shows it.
 - A parked split reopened from a closed batch (Close All Tabs, a closed window) comes back with
   its left half focused, not the half that had the focus: the batch records the window's focus,
   not each split's.

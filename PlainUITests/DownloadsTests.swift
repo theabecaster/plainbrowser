@@ -269,6 +269,13 @@ final class DownloadsTests: XCTestCase {
         let marker = app.descendants(matching: .any).matching(identifier: IsolatedApplication.markerIdentifier).firstMatch
         wait("the store is open", timeout: 10) { (marker.value as? String)?.contains(IsolatedApplication.storeReadyValue) == true }
         Thread.sleep(forTimeInterval: 1)
+        // A relaunch opens with the search field up: close it first, as PrivateModeTests does.
+        let field = app.textFields["searchField"]
+        if field.exists, field.hasKeyboardFocus {
+            app.closeSearchSheet()
+            XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 3))
+            Thread.sleep(forTimeInterval: 0.6)
+        }
         let sheet = openDownloads(app)
         XCTAssertTrue(finishedRow(sheet, "plain-attachment.txt").waitForExistence(timeout: 5), "kept across the relaunch")
         let clear = sheet.buttons["downloads.clear"]

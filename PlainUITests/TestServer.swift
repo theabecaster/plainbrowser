@@ -138,7 +138,7 @@ final class TestServer: @unchecked Sendable {
                 self.heldCount += 1
                 let id = self.heldCount
                 self.held[id] = send
-                self.queue.asyncAfter(deadline: .now() + Self.heldLimit) { self.held.removeValue(forKey: id)?() }
+                self.queue.asyncAfter(deadline: .now() + Self.heldLimit) { [weak self] in self?.held.removeValue(forKey: id)?() }
                 return
             }
             self.queue.asyncAfter(deadline: .now() + delay, execute: send)

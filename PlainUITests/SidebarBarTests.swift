@@ -193,8 +193,9 @@ final class SidebarBarTests: XCTestCase {
             let window = app.windows.firstMatch
             let edge = window.coordinate(withNormalizedOffset: CGVector(dx: fromLeft ? 0 : 1, dy: 0.55))
                 .withOffset(CGVector(dx: fromLeft ? 1 : -1, dy: 0))
-            let swipe = { edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: fromLeft ? 400 : -400, dy: 0)),
-                                     withVelocity: .fast, thenHoldForDuration: 0) }
+            // As GestureTests drives WebKit's edge swipes: from the very edge, at the default speed.
+            let end = window.coordinate(withNormalizedOffset: CGVector(dx: fromLeft ? 0.6 : 0.4, dy: 0.55))
+            let swipe = { edge.press(forDuration: 0.05, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 0.05) }
             swipe()
             let target = fromLeft ? "Page A" : "Page B"
             XCTAssertTrue(app.webViews.staticTexts[target].waitForExistence(timeout: 5), "\(layout): the edge went through history")

@@ -33,11 +33,13 @@ final class SidebarEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
         browser?.sidebarEdgeSwipeMayBegin ?? false
     }
 
-    /// WebKit's own edge swipes and the side pane's on the same edge wait for this one to fail.
+    /// WebKit's own edge swipes and the side pane's on the same edge wait for this one to fail,
+    /// only while it may begin: with history that way the page's swipe never waits for it.
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer
     ) -> Bool {
-        guard let browser, let edge = other as? UIScreenEdgePanGestureRecognizer, edge !== pan,
+        guard let browser, browser.sidebarEdgeSwipeMayBegin,
+              let edge = other as? UIScreenEdgePanGestureRecognizer, edge !== pan,
               !pan.edges.isEmpty, !edge.edges.isDisjoint(with: pan.edges), let view = edge.view else { return false }
         return view.isDescendant(of: browser.view)
     }

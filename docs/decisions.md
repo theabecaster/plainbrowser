@@ -5278,3 +5278,27 @@ Looked at by B7 (2026-11-28), which fixed two (a border shorthand from one varia
   under the shell's bar and pill) moved to DesignSystem, its values passed in from
   `FixedChoices.chromeGlow*`, and `GalleryBottomBar` draws one under its capsule (Night's ground
   over the private list).
+
+## ⌘-key UI tests on some test Macs: the simulator's, not Plain's (2026-11-30)
+
+`testEveryWayIntoTheSwitcherStaysPrivate`, `testSwitcherFromPrivateStartComesBackPrivate` and
+`testEmptyTabsAreTabs` failed on macdesk's iPhone 17 simulator at their ⌘⇧\ (8 of 9 runs) and
+passed on m6desk (9 of 9). On macdesk only the first test of each `xcodebuild` run passes; every
+later one, the same test included, fails. An in-app log showed why: in the first test the ⌘⇧\
+reaches `BrowserViewController` (`canPerformAction` allows `showAllTabs`, `performShortcut` opens
+the switcher); in later tests no key event reaches the app while no text field is focused (not
+even GameController's raw ⌘ and ⇧), though typing into a focused field still works. So the app's
+rule and key path are right, and Release has the same path. Ruled out, each by a macdesk run:
+`TestKeyboard` (the same failures without it), the Simulator app's `ConnectHardwareKeyboard`
+(global and per simulator), the template clone (a fresh simulator fails the same), a pause or
+Home and reactivate between the app's termination and its next launch, and the key's mapping
+(`\`, `|` and ⌘-less keys arrive right in every run). Not proven: the failing Macs (macdesk, and
+this Mac per another lane) have a keyboard attached and m6desk has none. Until that is settled,
+runs with ⌘ keys outside a field are trusted on m6desk; nothing changed in the app.
+
+## The Stop test holds its page open (2026-11-30)
+
+`testStopReplacesReloadWhileLoading` loaded `/slow` (8 s) and then opened the menu; on a loaded
+iPad simulator XCUITest's idle waits in between outlasted the load, so Stop had gone. It now loads
+`/held`, which `TestServer` answers only when the test calls `releaseHeld()` (at its teardown, or
+after 600 s), so the page is still loading whenever the menu opens.

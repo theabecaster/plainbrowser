@@ -60,14 +60,14 @@ enum TabDragPreview {
     /// inside one transaction, so the screen never shows it gone.
     static func held(_ cell: UICollectionViewCell?, _ parameters: UIDragPreviewParameters?) -> (() -> UIDragPreview?)? {
         guard let cell, let parameters, cell.bounds.width > 0, cell.bounds.height > 0 else { return nil }
-        let close = (cell as? TabDragHeldCell)?.closeControl
-        let wasHidden = close?.layer.isHidden ?? true
+        let closes = (cell as? TabDragHeldCell)?.closeControls ?? []
+        let wasHidden = closes.map(\.layer.isHidden)
         let format = UIGraphicsImageRendererFormat(for: cell.traitCollection)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        close?.layer.isHidden = true
+        for close in closes { close.layer.isHidden = true }
         let image = UIGraphicsImageRenderer(bounds: cell.bounds, format: format).image { cell.layer.render(in: $0.cgContext) }
-        close?.layer.isHidden = wasHidden
+        for (close, hidden) in zip(closes, wasHidden) { close.layer.isHidden = hidden }
         CATransaction.commit()
         return { UIDragPreview(view: UIImageView(image: image), parameters: parameters) }
     }
@@ -79,9 +79,10 @@ enum TabDragPreview {
     }
 }
 
-/// A strip or sidebar cell with a close button, which the tab held in a drag leaves out.
+/// A strip or sidebar cell with close buttons (a split's entry has one per half), which the tab
+/// held in a drag leaves out.
 protocol TabDragHeldCell: UICollectionViewCell {
-    var closeControl: UIView { get }
+    var closeControls: [UIView] { get }
 }
 
 extension TabStripViewController {

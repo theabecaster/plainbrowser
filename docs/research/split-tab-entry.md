@@ -13,7 +13,8 @@ into one tab with options to split them and turn them into single view each."
   focused pane's page, and the pair was lost.) New Tab from a split is a tab of its own too.
 - The entry's menu (long press, right click): **Separate Tabs**, **Swap Sides**,
   **Close “<left title>”**, **Close “<right title>”**. Closing a half ends the split: the other
-  page takes the window. The focused half keeps its close button.
+  page takes the window. Each half has its own close button (owner, 2026-11-30: "I cant even
+  close the other pane, only one is closable"; until then only the focused half had one).
 - Open in Other Pane on another tab while a split shows replaces the other pane's page, as today;
   the page it replaces becomes a tab of its own again.
 - Several splits can be open, each its own entry (Chrome and Arc do the same). Making a second
@@ -102,8 +103,8 @@ becoming two.
   and whole-tab snapping all count tabs, not entries, so merging two neighbours and separating
   never move the other tabs (forming a split from tabs that were apart does move the one that
   joins).
-- Each half: tile, title; the focused half also the close button (closes that half). A hairline
-  stands between the halves.
+- Each half: tile, title and its own close button while on screen (closes that half, focused or
+  not; the unfocused half's is dimmed with it). A hairline stands between the halves.
 - On screen: the capsule is the solid selected plate, as any tab on screen. The focused half has
   primary ink, semibold; the other half is dimmed (tile and title at
   `FixedChoices.splitEntryUnfocusedAlpha`), the same language as the pane dim replacing the focus
@@ -116,8 +117,8 @@ becoming two.
 ### Sidebar
 
 - One row two tabs tall (88 pt): the left pane's tab above, the right one's below, one mark
-  around both. Expanded shows both titles; the focused half has the close button; the other half
-  is dimmed while the split is on screen. Same menu, same taps. The list became a flow layout so
+  around both. Expanded shows both titles, each with its close button, as every row has one; the
+  half without the focus is dimmed while the split is on screen. Same menu, same taps. The list became a flow layout so
   a row's height comes from the row, also while it is dragged.
 
 ### Tab switcher

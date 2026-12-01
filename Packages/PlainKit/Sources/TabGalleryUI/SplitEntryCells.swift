@@ -13,10 +13,31 @@ struct SplitEntryActions {
 
 /// The two halves of a split's entry share these rules, whichever list draws them.
 enum SplitEntryLook {
+    /// A half's own close button: each half closes its own tab, focused or not (owner,
+    /// 2026-11-30: "I cant even close the other pane, only one is closable").
+    static func closeButton(textStyle: UIFont.TextStyle, action: @escaping () -> Void) -> UIButton {
+        let button = UIButton(type: .system)
+        button.setImage(
+            UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(textStyle: textStyle, scale: .small)),
+            for: .normal
+        )
+        button.tintColor = Palette.textSecondary
+        button.accessibilityLabel = String(localized: "Close Tab")
+        button.addAction(UIAction { _ in action() }, for: .primaryActionTriggered)
+        Pointer.highlight(button, .circle)
+        return button
+    }
+
     /// A half's opacity: the half without the focus steps back while the split is on screen, the
     /// same language as the dim over the unfocused pane. Off screen neither half is ahead.
     static func alpha(half: Int, of split: TabListSplit) -> CGFloat {
         split.isOnScreen && split.focused != half ? FixedChoices.splitEntryUnfocusedAlpha : 1
+    }
+
+    /// A half's close button: the unfocused half's a step stronger than its tile and title, so it
+    /// reads as working.
+    static func closeAlpha(half: Int, of split: TabListSplit) -> CGFloat {
+        split.isOnScreen && split.focused != half ? FixedChoices.splitEntryUnfocusedCloseAlpha : 1
     }
 
     static func customActions(
@@ -66,7 +87,7 @@ enum SplitEntryLook {
 
 /// A split in the strip: one capsule as wide as two tabs, the left pane's tile and title, a
 /// hairline, the right pane's. On screen it is the selected plate, and the half without the
-/// focus steps back; the focused half has the close button.
+/// focus steps back; each half has its own close button, dimmed with its half.
 final class SplitStripCell: UICollectionViewCell, TabDragHeldCell {
     static let reuseID = "SplitStripCell"
     var actions: SplitEntryActions?
@@ -77,8 +98,10 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell {
         SiteIconView(side: SplitStripCell.tileSize, iconSide: SplitStripCell.iconSize, radius: Radius.small)
     }
     private let titles = [UILabel(), UILabel()]
-    private let closeButton = UIButton(type: .system)
-    var closeControl: UIView { closeButton }
+    private lazy var closeButtons = [0, 1].map { half in
+        SplitEntryLook.closeButton(textStyle: .caption2) { [weak self] in self?.actions?.closeHalf(half) }
+    }
+    var closeControls: [UIView] { closeButtons }
     private var split: TabListSplit?
     /// The half the last touch went down on; the strip reads it once when the entry is tapped.
     private var touchedHalf: Int?
@@ -99,18 +122,7 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell {
             titles[half].lineBreakMode = .byTruncatingTail
             contentView.addSubview(titles[half])
         }
-        closeButton.setImage(
-            UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(textStyle: .caption2, scale: .small)),
-            for: .normal
-        )
-        closeButton.tintColor = Palette.textSecondary
-        closeButton.accessibilityLabel = String(localized: "Close Tab")
-        closeButton.addAction(UIAction { [weak self] _ in
-            guard let self, let split else { return }
-            actions?.closeHalf(split.focused)
-        }, for: .primaryActionTriggered)
-        Pointer.highlight(closeButton, .circle)
-        contentView.addSubview(closeButton)
+        for button in closeButtons { contentView.addSubview(button) }
         Pointer.highlight(self, .rounded(Radius.large))
         isAccessibilityElement = true
         accessibilityIdentifier = "stripSplit"
@@ -148,8 +160,8 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell {
                 let alpha = SplitEntryLook.alpha(half: half, of: split)
                 self.tiles[half].alpha = alpha
                 self.titles[half].alpha = alpha
+                self.closeButtons[half].alpha = split.isOnScreen ? SplitEntryLook.closeAlpha(half: half, of: split) : 0
             }
-            self.closeButton.alpha = split.isOnScreen ? 1 : 0
             self.divider.alpha = split.isOnScreen ? 1 : 0.6
         }
         // The emphasis fades from one half to the other; nothing moves.
@@ -159,7 +171,7 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell {
             UIView.performWithoutAnimation(changes)
         }
         resolveBorder()
-        closeButton.isHidden = !split.isOnScreen
+        for button in closeButtons { button.isHidden = !split.isOnScreen }
         accessibilityLabel = TabListEntries.accessibilityLabel(left: left, right: right, isPrivate: left.isPrivate)
         accessibilityValue = TabListEntries.accessibilityValue(split, left: left, right: right)
         accessibilityTraits = split.isOnScreen ? [.button, .selected] : .button
@@ -197,15 +209,12 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell {
         for half in 0...1 {
             // The left pane's half is on the left in either writing direction: it mirrors the panes.
             let originX = half == 0 ? 0 : halfWidth
-            let leads = split?.isOnScreen == true && split?.focused == half
-            let closeWidth: CGFloat = leads ? Metrics.tapTarget : 0
+            let closeWidth: CGFloat = split?.isOnScreen == true ? Metrics.tapTarget : 0
             let tileX = rightToLeft ? originX + halfWidth - Spacing.s - size : originX + Spacing.s
             tiles[half].frame = CGRect(x: tileX, y: (bounds.height - size) / 2, width: size, height: size)
-            if leads {
-                closeButton.frame = CGRect(
-                    x: rightToLeft ? originX : originX + halfWidth - closeWidth, y: 0, width: closeWidth, height: bounds.height
-                )
-            }
+            closeButtons[half].frame = CGRect(
+                x: rightToLeft ? originX : originX + halfWidth - closeWidth, y: 0, width: closeWidth, height: bounds.height
+            )
             let trailingPad = max(closeWidth, Spacing.s)
             let titleWidth = max(0, halfWidth - Spacing.s - size - Spacing.s - trailingPad)
             let titleX = rightToLeft ? originX + trailingPad : tiles[half].frame.maxX + Spacing.s
@@ -234,8 +243,10 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragH
         SiteIconView(side: SideTabMetrics.tileSize, iconSide: SideTabMetrics.iconSize, radius: Radius.medium)
     }
     private let titles = [UILabel(), UILabel()]
-    private let closeButton = UIButton(type: .system)
-    var closeControl: UIView { closeButton }
+    private lazy var closeButtons = [0, 1].map { half in
+        SplitEntryLook.closeButton(textStyle: .footnote) { [weak self] in self?.actions?.closeHalf(half) }
+    }
+    var closeControls: [UIView] { closeButtons }
     private var split: TabListSplit?
     private var isPrivate = false
     private var visibleWidth = SideTabMetrics.rail
@@ -255,19 +266,8 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragH
             titles[half].lineBreakMode = .byTruncatingTail
             contentView.addSubview(titles[half])
         }
-        closeButton.setImage(
-            UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(textStyle: .footnote, scale: .small)),
-            for: .normal
-        )
-        closeButton.tintColor = Palette.textSecondary
-        closeButton.accessibilityLabel = String(localized: "Close Tab")
-        closeButton.addAction(UIAction { [weak self] _ in
-            guard let self, let split else { return }
-            actions?.closeHalf(split.focused)
-        }, for: .primaryActionTriggered)
-        Pointer.highlight(closeButton, .circle)
         Pointer.highlight(self, .rounded(Radius.large))
-        contentView.addSubview(closeButton)
+        for button in closeButtons { contentView.addSubview(button) }
         isAccessibilityElement = true
         accessibilityIdentifier = "sideSplit"
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (cell: SplitSideCell, _) in cell.resolveBorder() }
@@ -307,7 +307,6 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragH
         } else {
             UIView.performWithoutAnimation(changes)
         }
-        closeButton.isHidden = !split.isOnScreen
         accessibilityLabel = TabListEntries.accessibilityLabel(left: left, right: right, isPrivate: left.isPrivate)
         accessibilityValue = TabListEntries.accessibilityValue(split, left: left, right: right)
         accessibilityTraits = split.isOnScreen ? [.button, .selected] : .button
@@ -339,10 +338,12 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragH
         mark.frame = SideTabMetrics.markFrame(rowHeight: contentView.bounds.height, visibleWidth: width)
         let alpha = SideTabMetrics.titleAlpha(visibleWidth: width)
         for half in 0...1 {
-            titles[half].alpha = alpha * (split.map { SplitEntryLook.alpha(half: half, of: $0) } ?? 1)
+            let halfAlpha = alpha * (split.map { SplitEntryLook.alpha(half: half, of: $0) } ?? 1)
+            titles[half].alpha = halfAlpha
+            // Each half has its close, as every row has one (`SideTabCell`), stepped back with its half.
+            closeButtons[half].alpha = alpha * (split.map { SplitEntryLook.closeAlpha(half: half, of: $0) } ?? 1)
+            closeButtons[half].isUserInteractionEnabled = alpha > 0.5
         }
-        closeButton.alpha = alpha
-        closeButton.isUserInteractionEnabled = alpha > 0.5
     }
 
     func takeTouchedHalf() -> Int? {
@@ -374,12 +375,10 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragH
             // The two tiles lean toward each other, so the pair reads as one thing in the rail.
             let lean: CGFloat = half == 0 ? Spacing.xxs : -Spacing.xxs
             tiles[half].frame = SideTabMetrics.tileFrame(rowHeight: rowHeight).offsetBy(dx: 0, dy: top + lean)
-            let leads = split?.isOnScreen == true && split?.focused == half
-            if leads {
-                closeButton.frame = CGRect(x: closeX, y: top + lean + (rowHeight - closeSize) / 2, width: closeSize, height: closeSize)
-            }
+            // Each close keeps to its own half of the row (no lean), so the two targets never overlap.
+            closeButtons[half].frame = CGRect(x: closeX, y: top + (rowHeight - closeSize) / 2, width: closeSize, height: closeSize)
             let titleX = SideTabMetrics.rail
-            let titleEnd = leads ? closeX : bounds.width - SideTabMetrics.markInset.width - Spacing.s
+            let titleEnd = closeX
             titles[half].frame = CGRect(x: titleX, y: top + lean, width: max(0, titleEnd - titleX), height: rowHeight)
         }
     }

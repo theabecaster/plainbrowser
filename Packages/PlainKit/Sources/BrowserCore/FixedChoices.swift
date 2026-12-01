@@ -1308,6 +1308,10 @@ public enum FixedChoices {
     /// opacity, the same language as the dim over the unfocused pane. Enough to tell the halves
     /// apart at a glance, with the title still readable.
     public static let splitEntryUnfocusedAlpha: CGFloat = 0.55
+    /// The unfocused half's own close button: a step stronger than its tile and title, so it reads
+    /// as a control that works (design review, 2026-11-30: at 0.55 it looked disabled), still
+    /// quieter than the focused half's.
+    public static let splitEntryUnfocusedCloseAlpha: CGFloat = 0.75
     /// Characters of a page's title in the entry's Close "<title>" items: two fit a menu's width
     /// on the Duo's inner screen without wrapping.
     public static let splitEntryMenuTitleLimit = 24

@@ -70,19 +70,60 @@ public final class ThumbnailService {
                 return
             }
             guard let image else { return }
-            self.cache.setObject(image, forKey: id as NSUUID, cost: Self.cost(of: image))
-            tab?.thumbnailRevision += 1
-            // A private tab's page never reaches the disk; its thumbnail lives in memory only.
-            guard !isPrivate else { return }
-            let url = self.fileURL(for: id)
-            let directory = self.directory
-            self.enqueue {
-                // Skip a capture a newer one or a removal already superseded.
-                guard self.generations[id] == generation else { return }
-                let encodeAndWrite = await Self.write(image, to: url, directory: directory)
-                self.onStored?(id, snapshotTime, encodeAndWrite)
+            Task { [weak self, weak tab] in
+                // A page that left the screen before WebKit drew it snapshots as its bare
+                // background: one flat color, white or the theme's (a blank slab of a card). It is
+                // no picture of the page: the card draws the tab's site instead, as for a tab never
+                // shown (docs/research/tab-model-2026-11-30.md, F10). Checked off the main thread.
+                let isBlank = await Self.isFlat(image)
+                guard let self, self.generations[id] == generation else { return }
+                if isBlank {
+                    self.remove(id)
+                    tab?.thumbnailRevision += 1
+                    return
+                }
+                self.store(image, for: id, generation: generation, isPrivate: isPrivate, snapshotTime: snapshotTime)
+                tab?.thumbnailRevision += 1
             }
         }
+    }
+
+    private func store(_ image: UIImage, for id: UUID, generation: Int, isPrivate: Bool, snapshotTime: Duration) {
+        cache.setObject(image, forKey: id as NSUUID, cost: Self.cost(of: image))
+        // A private tab's page never reaches the disk; its thumbnail lives in memory only.
+        guard !isPrivate else { return }
+        let url = fileURL(for: id)
+        let directory = directory
+        enqueue {
+            // Skip a capture a newer one or a removal already superseded.
+            guard self.generations[id] == generation else { return }
+            let encodeAndWrite = await Self.write(image, to: url, directory: directory)
+            self.onStored?(id, snapshotTime, encodeAndWrite)
+        }
+    }
+
+    /// Whether the picture is one flat color (`EngineChoices.blankThumbnailTolerance`): drawn
+    /// into 8 × 8 pixels, no channel of any pixel strays from the first pixel's by more.
+    @concurrent
+    nonisolated static func isFlat(_ image: UIImage) async -> Bool {
+        guard let cg = image.cgImage else { return false }
+        let side = 8
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.interpolationQuality = .low
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        guard drawn else { return false }
+        let tolerance = EngineChoices.blankThumbnailTolerance
+        for index in stride(from: 0, to: pixels.count, by: 4) {
+            for channel in 0..<3 where abs(Int(pixels[index + channel]) - Int(pixels[channel])) > tolerance { return false }
+        }
+        return true
     }
 
     /// The tab's thumbnail if it is decoded in memory now, else nil. Never touches the disk.

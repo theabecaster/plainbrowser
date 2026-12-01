@@ -33,12 +33,6 @@ Owns in WebEngine `WebViewPool.swift`, `UserScripts`, `LinkMenu`, `TabWebViewHan
 `AccessRequestWatch`, `PageFind`; in ShellUI `ReaderPresenter`, `BrowserViewController+EngineHost`,
 `PageStateView`; `PlainUITests/TestServer.swift`, `PlainUITests/SystemAccessTests.swift`, WebEngineTests.
 
-- [B2] **A permission write racing Clear History and Data** (low, from the B2 privacy review).
-  `WebViewPool.decide` writes an answer one permission at a time; Clear History and Data deletes
-  the rows before it tells the pool, so an answer the user gives within those milliseconds can
-  land after the delete and be remembered. Fix at the store: one write per answer, ordered behind
-  `clearSiteSettings` (a generation the clear bumps, checked where Storage writes).
-
 ### B3: Translate and reader
 
 Owns `Reader/*` (including `reader.css`), WebEngine `PageTranslation`, `WebViewPool+Translation`,
@@ -103,13 +97,6 @@ and the pill's halo over dark pages are under "Device pass").
 
 ### Phone bar (2026-11-29)
 
-- **A page back from the back-forward cache with a changed Page Appearance** (code review round
-  3): its report reconciles the choice (`reconcileDarkPages`) without marking the page changed in
-  place, so WebKit's old status fill can show over it until it loads again. Mark it there once
-  its load ends (a document-token check).
-- **A bar swipe toward a tab darkened in place** (code review): its live preview slides in with
-  WebKit's stale white status area; the shell's ground (`updateStatusGround`) arrives at the
-  handoff. Give the preview its own ground view if it shows on the device.
 
 ## Wait (active lanes)
 
@@ -134,16 +121,6 @@ and the pill's halo over dark pages are under "Device pass").
   the maximum width.
 - [WAIT private] **Pinned tabs in the rail.** No control pins a tab yet; when one does, pinned tabs
   go first as tiles.
-- [WAIT appearance] **Dark pages engine limits** (looked at by B7, 2026-11-28; two fixed: a
-  border shorthand from one variable, a logo whose `src` changes). Left, each for a reason:
-  anonymous `@layer` twins (CSS can't add rules to an existing anonymous layer); in-place CSSOM
-  edits (no event, and reading every rule to notice costs more than it saves); one late large
-  sheet rewritten in one go (slicing it leaves new content unconverted for longer, the worse
-  trade); a grey `fill` from CSS in a colored SVG logo (kept dark, a grey wordmark in the logo
-  would vanish); a theme class on a large subtree (taking fixes off one by one restyles on every
-  body class change, which pages do while scrolling); closed shadow roots, `about:srcdoc` and
-  `about:blank` frames, non-CORS pictures (out of a user script's reach).
-
 ## Needs the owner
 
 - **Strip in the row** (inner landscape): a Safari compact-style row, the tabs beside the address,

@@ -105,4 +105,24 @@ import Testing
         try await database.setCookieBannersOff(true, forSite: "b.example")
         #expect(try await database.cookieBannersOffSites() == ["b.example"])
     }
+
+    /// The race: the user answers (the mark is read), Clear History and Data deletes the rows,
+    /// then the answer's write arrives. It is dropped inside the write; an answer given after the
+    /// clear is kept. A partial clear without permissions moves no mark.
+    @Test func anAnswerGivenBeforeAClearNeverLandsAfterItsDelete() async throws {
+        let database = try AppDatabase.inMemory()
+        let site = "https://a.example"
+        let answered = database.sitePermissionClears
+        try await database.clearSiteSettings()
+        try await database.setSitePermissions(true, ["camera", "microphone"], forSite: site, ifNotClearedSince: answered)
+        #expect(try await database.sitePermissions(forSite: site).isEmpty, "the answer from before the clear is gone")
+
+        let after = database.sitePermissionClears
+        #expect(after == answered + 1)
+        try await database.setSitePermissions(false, ["camera", "microphone"], forSite: site, ifNotClearedSince: after)
+        #expect(try await database.sitePermissions(forSite: site) == ["camera": false, "microphone": false])
+
+        try await database.clearSiteSettings([.pageZooms])
+        #expect(database.sitePermissionClears == after, "a clear that keeps the answers moves no mark")
+    }
 }

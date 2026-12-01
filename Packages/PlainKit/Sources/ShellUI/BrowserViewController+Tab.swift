@@ -675,6 +675,19 @@ extension BrowserViewController {
         if cover.isHidden { cover.isHidden = false }
     }
 
+    /// The same ground for `tab`'s live page outside the page container (the bar swipe's
+    /// neighbour, `TabSwipe`), so a page darkened in place slides in without WebKit's stale fill
+    /// above it; nil where none shows. Drawn once: the preview lives for one gesture.
+    func statusGround(for tab: Tab, width: CGFloat) -> UIView? {
+        let height = pageStatusInset
+        guard !chromeOnTop, let color = tab.statusGround, height > 0 else { return nil }
+        let ground = UIView(frame: CGRect(x: 0, y: 0, width: width, height: height))
+        ground.isUserInteractionEnabled = false
+        ground.autoresizingMask = [.flexibleWidth, .flexibleBottomMargin]
+        ground.backgroundColor = color
+        return ground
+    }
+
     /// Under a bottom bar (phones, the Duo's outer screen) the page runs under the status bar, as
     /// in Safari, and its obscured top inset is the status bar: a fixed header rests just under
     /// the clock, and WebKit extends its color up behind the status bar the way Safari's does. The

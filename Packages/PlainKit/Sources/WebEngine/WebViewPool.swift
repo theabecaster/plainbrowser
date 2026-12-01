@@ -1038,11 +1038,16 @@ public final class WebViewPool {
 
     /// A page reports the choice its script holds. A page kept from before a change (the
     /// back-forward cache, or one that loaded while the change was on its way) gets the current one.
-    func reconcileDarkPages(appearance: PageAppearance?, isOwn: Bool, in tab: Tab) {
+    /// Its colors then change in place, under the status area WebKit filled from it as it showed:
+    /// the page `document` is marked so (`Slot.appearanceChangedWhileShown`) once its load ends.
+    func reconcileDarkPages(appearance: PageAppearance?, isOwn: Bool, document: String?, in tab: Tab) {
         guard let site = NavigationRules.siteKey(for: tab.url), let slot = slots[tab.id] else { return }
         let choices = pageAppearanceChoices(isPrivate: tab.isPrivate)
-        guard choices.appearance(for: site) != appearance || choices.hasOwnChoice(site) != isOwn else { return }
+        let wanted = choices.appearance(for: site)
+        guard wanted != appearance || choices.hasOwnChoice(site) != isOwn else { return }
         Task { await applyDarkPagesChoice(to: slot, waiting: false) }
+        // Only a change of the appearance itself recolors the page (not one of who chose it).
+        if wanted != appearance { slot.appearanceChangedOnReport(document: document) }
     }
 
     /// The page's address changed without a new document (a single-page app): a page Plain
@@ -1478,7 +1483,8 @@ public final class WebViewPool {
         guard let url = tab.url, let site = Self.site(of: url) else { return }
         siteAnswers[Self.answersKey(site, isPrivate: tab.isPrivate), default: [:]][permission] = allowed
         let store = siteChoices(for: tab).permissions
-        Task { await store.setAllowed(allowed, permission, forSite: site) }
+        let mark = store.clearMark()
+        Task { await store.setAllowed(allowed, [permission], forSite: site, ifNotClearedSince: mark) }
     }
 
     // MARK: - Switched-off features (docs/research/permissions-states.md)
@@ -1666,20 +1672,24 @@ public final class WebViewPool {
         // A private ask belongs to its private session: a later session never shares it.
         let key = unknown.map(\.rawValue).joined(separator: ",") + " " + site + (tab.isPrivate ? " private \(session)" : "")
         if let pending = pendingPermissionAsks[key] { return await pending.value }
+        // Read as the prompt goes up, before any wait: a clear that deletes the stored answers
+        // while it shows (whether the user answered before or after it) leaves the answer
+        // unremembered; the page still gets it this once. The store's mark is checked inside its
+        // write, so a delete that lands before the pool hears of the clear drops it too.
+        let askedAt = siteSettingsGeneration
+        let store = siteChoices(for: tab).permissions
+        let mark = store.clearMark()
         let ask = Task { [weak self] in
             let allowed = await Signposts.prompt("permission") {
                 await host.tab(tab, allow: unknown, forSite: site)
             }
-            // Kept in the answers in effect when the user answered (after Clear History and Data:
-            // the ones left, private ones included), unless the private session has ended.
-            guard let self, !tab.isPrivate || session == privateSessionGeneration else { return allowed }
-            let answeredAt = siteSettingsGeneration
-            let store = siteChoices(for: tab).permissions
-            for permission in unknown where answeredAt == siteSettingsGeneration {
-                await store.setAllowed(allowed, permission, forSite: site)
-            }
-            // A clear that came while it was written takes this answer too.
-            guard answeredAt == siteSettingsGeneration, !tab.isPrivate || session == privateSessionGeneration else {
+            guard let self, askedAt == siteSettingsGeneration,
+                  !tab.isPrivate || session == privateSessionGeneration else { return allowed }
+            await store.setAllowed(allowed, unknown, forSite: site, ifNotClearedSince: mark)
+            // A clear that came while it was written takes this answer too, including one whose
+            // delete the store saw before the pool heard of it.
+            guard askedAt == siteSettingsGeneration, store.clearMark() == mark,
+                  !tab.isPrivate || session == privateSessionGeneration else {
                 return allowed
             }
             for permission in unknown { siteAnswers[Self.answersKey(site, isPrivate: tab.isPrivate), default: [:]][permission] = allowed }
@@ -1874,7 +1884,30 @@ extension WebViewPool {
             refreshStatusGround()
         }
 
+        /// The pool gave a page that reported an old choice (`reconcileDarkPages`) the current
+        /// one: it changes in place. A page still loading (one back from the back-forward cache
+        /// reports as it comes back) is marked once its load ends, if it is still that document.
+        func appearanceChangedOnReport(document: String?) {
+            guard let tab, let document, tab.darkPagesDocument == document else { return }
+            if tab.isLoading {
+                changedWhileLoading = document
+            } else {
+                appearanceChangedWhileShown()
+            }
+        }
+
+        /// The load ended: a page whose colors changed while it loaded is marked now.
+        func loadDidEnd() {
+            guard let document = changedWhileLoading else { return }
+            changedWhileLoading = nil
+            if tab?.darkPagesDocument == document { appearanceChangedWhileShown() }
+        }
+
+        /// The document `appearanceChangedOnReport` saw changed while it loaded.
+        private var changedWhileLoading: String?
+
         private func endAppearanceChangeWhileShown() {
+            changedWhileLoading = nil
             isAppearanceChangedWhileShown = false
             pageGroundWatch?.invalidate()
             pageGroundWatch = nil
@@ -1944,7 +1977,10 @@ extension WebViewPool {
                 webView.observe(\.isLoading, options: .new) { [weak self] webView, _ in
                     MainActor.assumeIsolated {
                         self?.tab?.set(\.isLoading, webView.isLoading)
-                        if !webView.isLoading { self?.reportVisit() }
+                        if !webView.isLoading {
+                            self?.reportVisit()
+                            self?.loadDidEnd()
+                        }
                     }
                 },
                 webView.observe(\.canGoBack, options: .new) { [weak self] webView, _ in
@@ -2112,7 +2148,9 @@ extension WebViewPool {
                     ground: ground
                 )
                 if let tab = slot?.tab, let mode = body["mode"] as? String, let isOwn = body["own"] as? Bool {
-                    tab.pool?.reconcileDarkPages(appearance: PageAppearance(rawValue: mode), isOwn: isOwn, in: tab)
+                    tab.pool?.reconcileDarkPages(
+                        appearance: PageAppearance(rawValue: mode), isOwn: isOwn, document: body["doc"] as? String, in: tab
+                    )
                 }
                 return
             }

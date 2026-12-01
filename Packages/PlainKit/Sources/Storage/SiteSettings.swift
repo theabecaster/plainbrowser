@@ -39,16 +39,31 @@ extension AppDatabase {
     }
 
     public func setSitePermission(_ allowed: Bool, _ permission: String, forSite site: String) async throws {
-        try await writer.write { db in
-            try db.execute(
-                sql: """
+        try await setSitePermissions(allowed, [permission], forSite: site)
+    }
+
+    /// Remembers one answer for `permissions` on `site`, in one transaction. `ifNotClearedSince`:
+    /// the `sitePermissionClears` count read as the prompt went up. Checked inside the write, so
+    /// an answer given before Clear History and Data deleted the rows is dropped even when its
+    /// write reaches the database after the delete (it is never remembered past the clear).
+    public func setSitePermissions(
+        _ allowed: Bool, _ permissions: [String], forSite site: String, ifNotClearedSince clears: Int? = nil
+    ) async throws {
+        try await writer.write { [self] db in
+            if let clears, self.permissionClears.withLock({ $0 }) != clears { return }
+            let insert = try db.cachedStatement(sql: """
                 INSERT INTO \(Schema.sitePermission) (site, permission, allowed) VALUES (?, ?, ?)
                 ON CONFLICT(site, permission) DO UPDATE SET allowed = excluded.allowed
-                """,
-                arguments: [site, permission, allowed]
-            )
+                """)
+            for permission in permissions {
+                try insert.execute(arguments: [site, permission, allowed])
+            }
         }
     }
+
+    /// How many times the stored permission answers were cleared since the database opened. Read
+    /// as a permission prompt goes up, and handed to `setSitePermissions(_:_:forSite:ifNotClearedSince:)`.
+    public var sitePermissionClears: Int { permissionClears.withLock { $0 } }
 
     // MARK: Desktop or mobile site
 
@@ -193,9 +208,14 @@ extension AppDatabase {
     /// clears them all; docs/privacy.md). The default page appearance is a setting, not a site's
     /// choice, and stays.
     public func clearSiteSettings(_ kinds: [SiteSetting] = SiteSetting.allCases) async throws {
-        try await writer.write { db in
+        try await writer.write { [self] db in
             for kind in kinds {
                 try db.execute(sql: "DELETE FROM \(kind.table)")
+            }
+            // Counted as the delete commits, on the writer: every permission write after it in
+            // the writer's order sees the new count.
+            if kinds.contains(.permissions) {
+                db.afterNextTransaction { _ in self.permissionClears.withLock { $0 += 1 } }
             }
         }
     }

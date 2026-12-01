@@ -1056,6 +1056,35 @@ struct DarkPagesTests {
         try await waitUntil("corrected") { tab.darkPages == .offForSite }
     }
 
+    /// A light page left in the back-forward cache while its site was set to Dark comes back
+    /// with its old choice and is darkened in place as it reports: WebKit's status fill is from
+    /// the page as it first showed (white), so the page is marked changed in place once its load
+    /// ends (`Tab.statusGround`), as a page darkened while it shows is.
+    @Test func aPageBackFromTheCacheDarkenedOnItsReportGetsTheStatusGround() async throws {
+        let store = InMemoryPageAppearanceStore(defaultAppearance: .off)
+        let harness = try await makeHarness(style: .light, darkPages: store)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/light", in: tab)
+        try await waitUntil("reported") { tab.darkPagesDocument != nil }
+        let document = tab.darkPagesDocument
+        try await harness.load("/light?next", in: tab)
+        try await waitUntil("next reported") { tab.darkPagesDocument != nil && tab.darkPagesDocument != document }
+        #expect(await harness.pool.setPageAppearance(.dark, forSite: "127.0.0.1", isPrivate: false, source: "test"))
+        try await waitUntil("next darkened") { tab.darkPages == .converted }
+
+        tab.goBack()
+        try await waitUntil("back from the cache, darkened", timeout: .seconds(10)) {
+            tab.darkPagesDocument == document && tab.darkPages == .converted && !tab.isLoading
+        }
+        try await waitUntil("its status ground") { tab.statusGround != nil }
+        #expect(tab.darkPagesDocument == document, "the same document: it came from the back-forward cache")
+        var white: CGFloat = 1
+        tab.statusGround?.getWhite(&white, alpha: nil)
+        #expect(white < 0.3, "the ground is the darkened page's (\(white))")
+    }
+
     @Test func turningItOffForASiteIsRememberedAndAppliesAtOnce() async throws {
         let store = InMemoryPageAppearanceStore(defaultAppearance: .dark)
         let harness = try await makeHarness(style: .dark, darkPages: store)

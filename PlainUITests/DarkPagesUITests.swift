@@ -506,6 +506,78 @@ final class DarkPagesUITests: XCTestCase {
         }
     }
 
+    /// A light page left for another on its site, Dark chosen there, then Back: the page comes
+    /// from the back-forward cache with its old choice and is darkened in place as it reports.
+    /// WebKit's fill above it is the page as it first showed (white); the shell draws the area
+    /// once its load ends (`reconcileDarkPages`).
+    func testStatusAreaOverAPageBackFromTheCacheDarkenedOnReturn() throws {
+        let app = try launch()
+        try XCTSkipIf(app.windows.firstMatch.frame.width >= 600, "the top bar covers the status area here")
+        continueAfterFailure = true
+        chooseAppearance(app, "Light")
+        choosePageDefault(app, "Off")
+        go(app, to: server.address("/light-sticky-glass"), heading: "Sticky Nav")
+        Thread.sleep(forTimeInterval: 1)
+        print("status-area: bfcache first \(statusAreaBrightness(app))")
+        go(app, to: server.address("/light-sticky"), heading: "Sticky Nav")
+        // The same heading as the first page: give the second time to replace it.
+        Thread.sleep(forTimeInterval: 2)
+        choosePageDefault(app, "Dark")
+        Thread.sleep(forTimeInterval: 2.5)
+        shot("status-bfcache-next-dark")
+        app.buttons["back"].firstMatch.tap()
+        Thread.sleep(forTimeInterval: 3)
+        shot("status-bfcache-back")
+        let back = statusAreaBrightness(app)
+        print("status-area: bfcache back \(back)")
+        XCTAssertLessThan(back, 0.35, "the status area over the page back from the cache, darkened, is dark (\(back))")
+        chooseAppearance(app, "Light")
+    }
+
+    /// A bar swipe toward a tab whose page was darkened in place: its live preview slides in with
+    /// the shell's ground over its status area, not WebKit's stale white. The motion itself is
+    /// read from a screen recording made beside this test (`simctl io recordVideo`); the test
+    /// holds the preview a third of the way for it and checks the end state.
+    func testBarSwipeTowardAPageDarkenedInPlace() throws {
+        let app = try launch()
+        let window = app.windows.firstMatch
+        try XCTSkipIf(window.frame.width >= 600, "the top bar covers the status area here")
+        continueAfterFailure = true
+        chooseAppearance(app, "Light")
+        choosePageDefault(app, "Off")
+        go(app, to: server.address("/light-sticky-glass"), heading: "Sticky Nav")
+        Thread.sleep(forTimeInterval: 1)
+        choosePageDefault(app, "Dark")
+        Thread.sleep(forTimeInterval: 2.5)
+        // A second tab, a dark page of its own.
+        let tabs = app.buttons["tabs"].firstMatch
+        XCTAssertTrue(tabs.waitForExistence(timeout: 2))
+        tabs.press(forDuration: 1.0)
+        let newTab = app.buttons["menu.newTab"]
+        XCTAssertTrue(newTab.waitForExistence(timeout: 3))
+        newTab.tap()
+        go(app, to: server.address("/dark-header"), heading: "Dark Header Page")
+        Thread.sleep(forTimeInterval: 2)
+        shot("status-swipe-0-second")
+        // Toward the first tab (a finger moving right), held a third of the way, then let go:
+        // it springs back.
+        let pill = app.buttons["addressPill"].firstMatch
+        let start = pill.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+        start.press(
+            forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: window.frame.width * 0.35, dy: 0)),
+            withVelocity: XCUIGestureVelocity(800), thenHoldForDuration: 1.5
+        )
+        Thread.sleep(forTimeInterval: 1)
+        // All the way over.
+        pill.swipeRight(velocity: .slow)
+        Thread.sleep(forTimeInterval: 1.5)
+        shot("status-swipe-1-first")
+        let landed = statusAreaBrightness(app)
+        print("status-area: swipe landed \(landed)")
+        XCTAssertLessThan(landed, 0.35, "the status area over the first tab, darkened in place, is dark (\(landed))")
+        chooseAppearance(app, "Light")
+    }
+
     /// The median brightness (0 black, 1 white) of points across the status bar's band, clear of
     /// its clock and icons: along its top edge.
     private func statusAreaBrightness(_ app: XCUIApplication) -> CGFloat {

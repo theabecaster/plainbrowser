@@ -326,6 +326,10 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
                 // Live: the real page, re-parented into the preview (no reload).
                 browser.session.pool.attach(tab, to: swipe.preview)
                 swipe.attachedLive = true
+                // A page darkened in place: the shell's ground over its status area, as on screen.
+                if let ground = browser.statusGround(for: tab, width: swipe.preview.bounds.width) {
+                    swipe.preview.addSubview(ground)
+                }
             } else {
                 swipe.preview.addSubview(browser.tabPicture(for: id, size: swipe.preview.bounds.size))
             }

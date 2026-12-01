@@ -357,8 +357,11 @@ public final class TabGalleryViewController: UIViewController {
         motion.reset()
         updateContentSize()
         if let anchor { scroll(to: metrics.restingOffset(for: anchor), animated: false) }
-        for card in Array(cards.values) + pool {
+        for card in pool {
             card.setSize(metrics.cardSize, headerHeight: metrics.headerHeight)
+        }
+        for (id, card) in cards {
+            card.setSize(cardSize(for: id), headerHeight: metrics.headerHeight)
         }
         if oldThumbnail != CGSize(width: metrics.cardWidth, height: metrics.thumbnailHeight) {
             for (id, card) in cards { configure(card, id: id) }
@@ -412,7 +415,7 @@ public final class TabGalleryViewController: UIViewController {
             var placement = metrics.placement(slot: slot, offset: offset)
             // A split card's halves meet at its seam.
             if metrics.style == .grid, let half = pairs[id] {
-                placement.center.x += half.isLeft ? metrics.splitHalfShift : -metrics.splitHalfShift
+                placement.center.x += (half.isLeft ? metrics.splitHalfShift : -metrics.splitHalfShift) / 2
             }
             let appear = motion.appearance(id)
             let scale = placement.scale * (0.92 + 0.08 * appear)
@@ -481,7 +484,7 @@ public final class TabGalleryViewController: UIViewController {
             card.body.addInteraction(drag)
             scrollView.addSubview(card)
         }
-        card.setSize(metrics.cardSize, headerHeight: metrics.headerHeight)
+        card.setSize(cardSize(for: id), headerHeight: metrics.headerHeight)
         card.setHeaderFade(headerFade)
         cards[id] = card
         configure(card, id: id)
@@ -732,9 +735,17 @@ public final class TabGalleryViewController: UIViewController {
         return state
     }
 
+    /// A card's size: a split card's halves are each wider by the grid gap they close, so the
+    /// split's outer edges stay on the columns' edges (design review, round 2).
+    private func cardSize(for id: UUID) -> CGSize {
+        guard metrics.style == .grid, pairs[id] != nil else { return metrics.cardSize }
+        return CGSize(width: metrics.cardSize.width + metrics.splitHalfShift, height: metrics.cardSize.height)
+    }
+
     private func configure(_ card: TabCardView, id: UUID) {
         guard let item = items[id] else { return }
         let half = pairs[id]
+        card.setSize(cardSize(for: id), headerHeight: metrics.headerHeight)
         // A split on screen is marked whole: both its pages are what the window shows.
         let hidden = hiddenThumbnailID.map { $0 == id || pairs[$0]?.partner == id } ?? false
         card.configure(

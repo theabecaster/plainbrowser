@@ -187,7 +187,9 @@ final class CardsArchiveTests: XCTestCase {
         _ = openGallery(app)
         Thread.sleep(forTimeInterval: 1)
         keep("archive-second-open")
-        XCTAssertFalse(app.staticTexts["archiveNotice.text"].exists, "the notice shows once per pass")
+        // A faded view can stay in the accessibility tree: what counts is that none shows.
+        let text = app.staticTexts["archiveNotice.text"]
+        XCTAssertFalse(text.exists && text.isHittable, "the notice shows once per pass")
     }
 
     /// Captures for the design review (PLAIN_CAPTURE=1; PLAIN_CAPTURE_TAG names the appearance):
@@ -207,6 +209,7 @@ final class CardsArchiveTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let tag = ProcessInfo.processInfo.environment["PLAIN_CAPTURE_TAG"] ?? "light"
         let app = try launch(["-PlainInMemoryStore"])
+        go(app, to: "/b", heading: "Page B")
         tabsMenu(app, pick: "New Private Tab")
         go(app, to: "/a", heading: "Page A")
         openBInBackground(app)

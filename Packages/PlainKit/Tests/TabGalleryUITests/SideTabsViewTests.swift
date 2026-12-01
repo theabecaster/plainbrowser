@@ -362,6 +362,28 @@ extension SideTabsViewTests {
         XCTAssertEqual(cells(sidebar).count, 3)
     }
 
+    /// The footer rows at the largest accessibility size: 44 pt each, the glyph inside its 32 pt
+    /// tile and the title on one line, as a tab's row (sidebar lane, Codex design round 2).
+    func testTheFooterRowsKeepTheirLineAtAccessibilitySizes() throws {
+        let data = FakeSideTabs(count: 3, cached: true)
+        let sidebar = showSidebar(data, width: SidebarState.expanded.width)
+        sidebar.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        sidebar.view.setNeedsLayout()
+        sidebar.view.layoutIfNeeded()
+        for id in ["sideTabs.private", "sideTabs.allTabs", "sideTabs.more", "sideTabs.newTab"] {
+            let row = try XCTUnwrap(control(id, in: sidebar.view), id)
+            row.layoutIfNeeded()
+            XCTAssertEqual(row.bounds.height, SideTabMetrics.rowHeight, accuracy: 0.5, "\(id): one 44 pt line")
+            let glyph = try XCTUnwrap(subview(UIImageView.self, in: row), id)
+            let size = glyph.intrinsicContentSize
+            XCTAssertLessThanOrEqual(size.width, SideTabMetrics.tileSize, "\(id): the glyph fits its tile (\(size))")
+            XCTAssertLessThanOrEqual(size.height, SideTabMetrics.tileSize, "\(id): the glyph fits its tile (\(size))")
+            let label = try XCTUnwrap(subview(UILabel.self, in: row), id)
+            XCTAssertEqual(label.numberOfLines, 1, "\(id): one line")
+            XCTAssertLessThanOrEqual(label.font.lineHeight, SideTabMetrics.rowHeight, "\(id): the title fits the row")
+        }
+    }
+
     /// The strip: one mode's tabs, no switch at its end.
     func testTheStripShowsOneModeWithoutASwitch() throws {
         let data = FakeSideTabs(count: 3, cached: true)

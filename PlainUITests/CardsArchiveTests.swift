@@ -185,8 +185,9 @@ final class CardsArchiveTests: XCTestCase {
         if galleryDone.waitForExistence(timeout: 2) { galleryDone.tap() }
         XCTAssertTrue(app.scrollViews["tabGallery"].waitForNonExistence(timeout: 4))
         _ = openGallery(app)
-        Thread.sleep(forTimeInterval: 0.5)
-        XCTAssertFalse(notice.exists, "the notice shows once per pass")
+        Thread.sleep(forTimeInterval: 1)
+        keep("archive-second-open")
+        XCTAssertFalse(app.staticTexts["archiveNotice.text"].exists, "the notice shows once per pass")
     }
 
     /// Captures for the design review (PLAIN_CAPTURE=1; PLAIN_CAPTURE_TAG names the appearance):
@@ -200,8 +201,12 @@ final class CardsArchiveTests: XCTestCase {
         _ = openGallery(app)
         Thread.sleep(forTimeInterval: 1.5)
         keep("cards-\(tag)-regular")
-        app.buttons["galleryDone"].tap()
-        Thread.sleep(forTimeInterval: 1)
+    }
+
+    func testCaptureNeverShownPrivateCards() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let tag = ProcessInfo.processInfo.environment["PLAIN_CAPTURE_TAG"] ?? "light"
+        let app = try launch(["-PlainInMemoryStore"])
         tabsMenu(app, pick: "New Private Tab")
         go(app, to: "/a", heading: "Page A")
         openBInBackground(app)

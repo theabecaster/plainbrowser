@@ -620,17 +620,21 @@ final class ArchiveNotice: UIView {
     func hide(animated: Bool) {
         hideTask?.cancel()
         hideTask = nil
-        guard isShowing else { return }
+        let wasShowing = isShowing
         isShowing = false
         let finish = { [weak self] in
             guard let self, !isShowing else { return }
             isHidden = true
         }
+        // Not animated: gone now, even mid-way through an animated hide (the switcher opening
+        // again must never find one half gone).
         guard animated else {
+            layer.removeAllAnimations()
             alpha = 0
             finish()
             return
         }
+        guard wasShowing else { return }
         Motion.animate(Motion.quick, changes: {
             self.alpha = 0
             if !Motion.prefersCrossfade { self.transform = CGAffineTransform(translationX: 0, y: 8) }

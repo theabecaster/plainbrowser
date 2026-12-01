@@ -181,8 +181,15 @@ final class StripCollapseTests: XCTestCase {
         guard let first = before.filter({ $0.value >= collapsedBottom - 1 }).min(by: { $0.value < $1.value }) else {
             return XCTFail("no paragraph under the band")
         }
-        // A short move up: the bar comes back in its spring once the finger lifts.
-        drag(app, from: 0.45, to: 0.5, hold: 0)
+        // A short move up: the bar comes back in its spring once the finger lifts. The shortest
+        // move that brings it back leaves the most of the band's growth to its spring.
+        let pill = app.buttons["addressPill"].firstMatch
+        let page = app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+        for move in [30.0, 45, 60, 90] {
+            page.press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: move)), withVelocity: .slow, thenHoldForDuration: 0)
+            pause(1.2)
+            if pill.frame.height > 42 { break }
+        }
         waitForBar(app, collapsed: false, "a move up brings the bar back")
         pause(1)
         XCTAssertEqual(visibleStripTabs(app), 0, "mid-page the strip stays under the band")

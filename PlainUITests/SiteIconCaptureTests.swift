@@ -33,7 +33,7 @@ final class SiteIconCaptureTests: XCTestCase {
         var app = launch(["-PlainTabLayout", "above"])
         shot("i1-strip")
         // The switcher's cards.
-        app.typeKey("\\", modifierFlags: [.command, .shift])
+        app.buttons["tabs"].firstMatch.tap()
         Thread.sleep(forTimeInterval: 2)
         shot("i2-switcher")
         app.terminate()

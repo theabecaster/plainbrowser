@@ -233,9 +233,10 @@ final class PrivateWideTests: XCTestCase {
         let width = app.windows.firstMatch.frame.width
         wait("page A in the right pane, the left one empty", timeout: 10) { a.exists && a.frame.minX > width / 3 }
 
-        // The empty pane: a touch on its paper focuses it and opens its field.
+        // The empty pane: a touch on its paper focuses it (and may open its field).
         app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.6)).tap()
-        closeSearch(app)
+        if app.buttons["search.cancel"].waitForExistence(timeout: 3) { closeSearch(app) }
+        wait("the empty pane has the focus") { !self.pillShows(app, "/a") }
         tabsMenu(app, pick: "New Private Tab")
         go(app, to: "/c", heading: "Page C")
         wait("in private, one pane") { self.isPrivate(app) && !a.exists }

@@ -67,8 +67,13 @@ final class PrivateBarCaptureTests: XCTestCase {
                 row.tap()
                 if app.buttons["Dark"].waitForExistence(timeout: 2) { app.buttons["Dark"].tap() }
                 pause(0.6)
-                app.buttons["settings.pageAppearance"].tap()
-                if app.buttons["Dark"].waitForExistence(timeout: 2) { app.buttons["Dark"].tap() }
+                // On a short screen (a phone on its side) the row may be below the fold.
+                let pageAppearance = app.buttons["settings.pageAppearance"]
+                if !pageAppearance.waitForExistence(timeout: 2) { app.swipeUp() }
+                if pageAppearance.waitForExistence(timeout: 2) {
+                    pageAppearance.tap()
+                    if app.buttons["Dark"].waitForExistence(timeout: 2) { app.buttons["Dark"].tap() }
+                }
                 pause(0.6)
             }
             app.buttons["Done"].tap()

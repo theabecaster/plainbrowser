@@ -612,10 +612,10 @@ final class AddressPill: UIView {
             ? Self.hostText(for: url, query: url.flatMap(searchQuery), lead: lead, placeholder: "Search or enter address")
             : nil
         compactText = lead == .notSecure
-            ? Self.compactNotSecureText(for: url, font: hostLabel.font).map { isPrivateTint ? Self.privateMarked($0, onPage: true) : $0 }
+            ? Self.compactNotSecureText(for: url, font: hostLabel.font, onNight: isPrivateTint).map { isPrivateTint ? Self.privateMarked($0, onPage: true) : $0 }
             : nil
         privateCompactUnmarked = privateUnmarked != nil && lead == .notSecure
-            ? Self.compactNotSecureText(for: url, font: hostLabel.font)
+            ? Self.compactNotSecureText(for: url, font: hostLabel.font, onNight: isPrivateTint)
             : nil
         if let compact = privateCompactUnmarked {
             // A private page that is not secure: its short form, the host cut behind the symbol.
@@ -739,12 +739,17 @@ final class AddressPill: UIView {
     }
 
     /// "Not Secure — host" for a pill too narrow for the words: the warning's symbol, then the host.
-    private static func compactNotSecureText(for url: URL?, font: UIFont) -> NSAttributedString? {
+    /// `onNight`: the symbol in the night's secondary colour, as `privateMarked` gives the text (an image
+    /// keeps the colour it was drawn in, so the light one read dark on the private glass).
+    private static func compactNotSecureText(for url: URL?, font: UIFont, onNight: Bool = false) -> NSAttributedString? {
         guard let host = url?.host(), !host.isEmpty else { return nil }
         let name = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         let symbol = UIImage(
             systemName: "exclamationmark.triangle", withConfiguration: UIImage.SymbolConfiguration(font: font, scale: .small)
-        )?.withTintColor(Palette.textSecondary, renderingMode: .alwaysOriginal)
+        )?.withTintColor(
+            onNight ? Palette.textSecondary.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)) : Palette.textSecondary,
+            renderingMode: .alwaysOriginal
+        )
         let text = NSMutableAttributedString()
         if let symbol { text.append(NSAttributedString(attachment: NSTextAttachment(image: symbol))) }
         text.append(NSAttributedString(string: " " + name, attributes: [.foregroundColor: Palette.textPrimary]))

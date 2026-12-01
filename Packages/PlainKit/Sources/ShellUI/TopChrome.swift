@@ -380,6 +380,25 @@ struct TopChromeGeometry: Equatable {
         return -(expandedBandBottom - rowBandBottom) * s - (rowBandBottom - collapsedBandBottom) * r
     }
 
+    /// How far the band's bottom comes down over the page as the bar goes from collapse `from` to
+    /// `to` (0 expanded, 1 collapsed; the row's part only, `rowBandBottom` above
+    /// `collapsedBandBottom`): 0 when it rises. Mid-page the page's obscured top stays the slim
+    /// band's bottom (`obscuredInset`), so without a push the growing band would cover the lines
+    /// the reader was on (owner, 2026-12-01). The strip's part needs none: mid-page it stays
+    /// tucked, and at the page's top it rides on the page's own top (`stripReveal`).
+    func bandGrowth(from: CGFloat, to: CGFloat) -> CGFloat {
+        let a = min(max(from, 0), 1), b = min(max(to, 0), 1)
+        return max(0, a - b) * (rowBandBottom - collapsedBandBottom)
+    }
+
+    /// Where a page at `offset` goes as the band grows by `growth` over it (`bandGrowth`): down by
+    /// as much, so its first visible line stays just under the band, never past its top
+    /// (`start`, its rest under the expanded bar). A page at its top is already clear of the band.
+    static func pushedOffset(_ offset: CGFloat, start: CGFloat, growth: CGFloat) -> CGFloat {
+        guard growth > 0, offset > start else { return offset }
+        return max(start, offset - growth)
+    }
+
     /// How much of the strip a page scrolled to `offset` (its scroll view's `contentOffset.y`)
     /// allows: 1 while the page's top is in view (it starts under the strip, at `expandedInset`),
     /// 0 once it has scrolled the strip's height and its top is at the slim band's bottom

@@ -64,6 +64,9 @@ final class TopBarLayout {
     var statusItemsHidden = false
     /// The collapse's progress last applied, for `reconcileStatusItems`.
     var statusReading: CGFloat = 0
+    /// The collapse's progress the pages were last pushed for (`pushPagesUnderGrowingBand`); nil
+    /// before the first, so a new bar never pushes for a change it did not draw.
+    var pushReading: CGFloat?
     /// The status items were asked back and their region may not have returned yet: the bar
     /// keeps the latched corner and does not hide them again until it has (`endStatusRestore`).
     var statusRestoring = false
@@ -281,6 +284,8 @@ extension BrowserViewController {
         guard let geometry else {
             // No top bar (folded to the phone's bar): the status items belong to the system again.
             top.statusReading = 0
+            // Nothing to push from: the bar that comes back starts fresh.
+            top.pushReading = nil
             reconcileStatusItems()
             return
         }
@@ -470,6 +475,7 @@ extension BrowserViewController {
             pill.isCompact = progress > 0
             // The slim band shows the host alone: Reload fades out with the pill.
             pill.setCollapse(reading)
+            pushPagesUnderGrowingBand(to: reading, geometry: geometry)
         }
         applyTopBand(geometry, reading: editing ? 0 : reading, reveal: editing ? 1 : currentStripReveal(geometry), editing: editing)
         pill.alpha = editing ? 1 : TopChromeGeometry.pillAlpha(progress: reading)
@@ -480,6 +486,41 @@ extension BrowserViewController {
         buttonBar.transform = CGAffineTransform(translationX: 0, y: geometry.buttonsTranslation(progress: reading))
         if !editing { buttonBar.alpha = alpha }
         updateStatusItems(reading: editing ? 0 : reading, geometry: geometry)
+    }
+
+    /// The bar coming back mid-page pushes the shown pages down by what its band grows over them
+    /// (`TopChromeGeometry.bandGrowth`), in the same frame, so the lines the reader was on stay
+    /// just under the band through the whole spring instead of sliding under it (owner,
+    /// 2026-12-01). The page's insets stay as they are (`obscuredInset`): only its offset moves,
+    /// by the band's own motion, so the push has the bar's spring. Under the finger there is
+    /// nothing to push: the page moves with the finger, faster than the band's edge (the row's
+    /// 28 pt over the field's 56). Going away the band uncovers lines and pulls nothing.
+    func pushPagesUnderGrowingBand(to reading: CGFloat, geometry: TopChromeGeometry) {
+        let top = duo.top
+        let last = top.pushReading
+        top.pushReading = reading
+        guard let last else { return }
+        let growth = geometry.bandGrowth(from: last, to: reading)
+        guard growth > 0.01 else { return }
+        for scrollView in pagesUnderTheBar() where !scrollView.isTracking && !scrollView.isZooming {
+            let start = -scrollView.adjustedContentInset.top
+            let y = TopChromeGeometry.pushedOffset(scrollView.contentOffset.y, start: start, growth: growth)
+            if y != scrollView.contentOffset.y { scrollView.contentOffset.y = y }
+        }
+    }
+
+    /// The scroll views of the pages on screen under the bar: the focused one (or the reader's)
+    /// and a split's other pane, unless the side pane covers it.
+    func pagesUnderTheBar() -> [UIScrollView] {
+        var views: [UIScrollView] = pageScrollView.map { [$0] } ?? []
+        let panes = session.tabs.panes
+        let covered = duo.layout?.sidePaneCoversSecondPane == true
+        for index in shownPanes where index != session.tabs.focusedPane && !(covered && index == 1) {
+            guard let id = panes[index], let tab = session.tabs.existingTab(id),
+                  let scrollView = session.pool.scrollView(for: tab), !views.contains(scrollView) else { continue }
+            views.append(scrollView)
+        }
+        return views
     }
 
     /// Where the status items keep to a corner of the bar's own row (the Duo's inner screen), they

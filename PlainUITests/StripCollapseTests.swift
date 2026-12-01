@@ -22,6 +22,9 @@ final class StripCollapseTests: XCTestCase {
         if let corner = ProcessInfo.processInfo.environment["PLAIN_STATUS_CORNER"] {
             app.launchArguments += ["-PlainStatusCorner", corner]
         }
+        if ProcessInfo.processInfo.environment["PLAIN_MATRIX_ORIENTATION"] == "landscape" {
+            XCUIDevice.shared.orientation = .landscapeLeft
+        }
         app.launch()
         XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitForExistence(timeout: 20), "the long page did not load")
         let strip = app.otherElements["tabStrip"]
@@ -144,6 +147,99 @@ final class StripCollapseTests: XCTestCase {
         pause(2.5)
         shot("7-top")
         if let line = topOfReadablePage(app) { print("strip-collapse: first paragraph at \(line)") }
+    }
+
+    /// The paragraphs on screen as (label, top), for following lines through a regrow.
+    private func paragraphTops(_ app: XCUIApplication) -> [String: CGFloat] {
+        var tops: [String: CGFloat] = [:]
+        for element in app.webViews.firstMatch.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Paragraph'"))
+            .allElementsBoundByIndex.prefix(40) {
+            let frame = element.frame
+            guard frame.minY > 0 else { continue }
+            tops[String(element.label.prefix(14))] = frame.minY
+        }
+        return tops
+    }
+
+    /// The bar's bottom as drawn: the pill's, plus the band's gap under it.
+    private func barBottom(_ app: XCUIApplication) -> CGFloat {
+        app.buttons["addressPill"].firstMatch.frame.maxY
+    }
+
+    /// The bar comes back mid-page (the strip latched under it): the lines that showed under the
+    /// slim band still show under the grown band. None of them goes under it, and none jumps up.
+    func testRegrowMidPageKeepsTheFirstVisibleLine() throws {
+        let app = try launch()
+        drag(app, from: 0.7, to: 0.35)
+        drag(app, from: 0.7, to: 0.35)
+        pause(1.5)
+        waitForBar(app, collapsed: true, "reading")
+        let band = app.buttons["topBand"].firstMatch
+        let collapsedBottom = band.exists ? band.frame.maxY : 0
+        let before = paragraphTops(app)
+        // The first line under the slim band: where the reader is.
+        guard let first = before.filter({ $0.value >= collapsedBottom - 1 }).min(by: { $0.value < $1.value }) else {
+            return XCTFail("no paragraph under the band")
+        }
+        // A short move up: the bar comes back in its spring once the finger lifts.
+        drag(app, from: 0.45, to: 0.5, hold: 0)
+        waitForBar(app, collapsed: false, "a move up brings the bar back")
+        pause(1)
+        XCTAssertEqual(visibleStripTabs(app), 0, "mid-page the strip stays under the band")
+        let after = paragraphTops(app)
+        let bottom = barBottom(app)
+        print("regrow: \(first.key) \(first.value) -> \(after[first.key] ?? -1), band \(collapsedBottom) -> bar \(bottom)")
+        let top = try XCTUnwrap(after[first.key], "the first line is still on screen")
+        XCTAssertGreaterThanOrEqual(top, first.value - 1, "the first line never moves up as the bar comes back")
+        XCTAssertGreaterThanOrEqual(top, bottom, "the first line is not under the bar")
+    }
+
+    /// Frames of the bar coming back mid-page: a slow drag up, a short flick up, a move up with a
+    /// tab switch during the bar's spring, then flicks to the page's top. `PLAIN_CAPTURE=1` only.
+    func testCaptureRegrowMidPage() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = try launch(paths: ["/long", "/b", "/long"])
+        func readDeeper() {
+            drag(app, from: 0.7, to: 0.35)
+            drag(app, from: 0.7, to: 0.35)
+            pause(1.5)
+        }
+        func log(_ step: String) {
+            let tops = paragraphTops(app).sorted { $0.value < $1.value }.prefix(2)
+            print("regrow-cap \(step) t=\(Date().timeIntervalSince1970) bar=\(barBottom(app)) \(tops.map { "\($0.key)@\($0.value)" })")
+        }
+        readDeeper()
+        log("1-read")
+        shot("g1-read")
+        print("regrow-cap mark slow t=\(Date().timeIntervalSince1970)")
+        drag(app, from: 0.45, to: 0.6, velocity: 60, hold: 1)
+        pause(1.5)
+        log("2-slow")
+        shot("g2-slow")
+        readDeeper()
+        print("regrow-cap mark short t=\(Date().timeIntervalSince1970)")
+        drag(app, from: 0.45, to: 0.5, hold: 0)
+        pause(1.5)
+        log("3-short")
+        shot("g3-short")
+        readDeeper()
+        print("regrow-cap mark flick t=\(Date().timeIntervalSince1970)")
+        drag(app, from: 0.4, to: 0.55, velocity: .fast, hold: 0)
+        pause(2)
+        log("4-flick")
+        shot("g4-flick")
+        readDeeper()
+        print("regrow-cap mark switch t=\(Date().timeIntervalSince1970)")
+        drag(app, from: 0.45, to: 0.5, hold: 0)
+        app.typeKey("3", modifierFlags: .command)
+        pause(2)
+        log("5-switch")
+        shot("g5-switch")
+        print("regrow-cap mark top t=\(Date().timeIntervalSince1970)")
+        backToTop(app)
+        pause(2)
+        log("6-top")
+        shot("g6-top")
     }
 
     /// The address handed from the pill to the slim band's host, slowly (about 40 pt/s, so the

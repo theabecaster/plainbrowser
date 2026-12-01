@@ -332,4 +332,35 @@ struct StripTuckTests {
         #expect(iPad.expandedInset == 112 && iPad.obscuredInset == 54)
         #expect(iPad.stripClipTop == 74, "under the row")
     }
+
+    /// The bar coming back mid-page pushes the page down by what the band grows over it, frame by
+    /// frame, so the first visible line stays just under the band; nothing moves when it goes.
+    @Test(arguments: screens) func theBandComingBackPushesThePageByItsGrowth(_ screen: String) {
+        let bar = Self.geometry(screen)
+        let row = bar.rowBandBottom - bar.collapsedBandBottom
+        // Frame by frame over a reveal: the pushes add up to the row's part of the band.
+        var total: CGFloat = 0
+        var last: CGFloat = 1
+        for step in stride(from: 1.0, through: 0, by: -0.05) {
+            total += bar.bandGrowth(from: last, to: step)
+            last = step
+        }
+        #expect(abs(total - row) < 0.001)
+        // The first line under the band stays under it: its distance below the band's bottom
+        // never shrinks at any frame.
+        let bandBottom = { (p: CGFloat) in bar.expandedBandBottom + bar.bandTranslation(reading: p, strip: 1) }
+        var offset: CGFloat = 900
+        let start = -bar.expandedInset
+        let line: CGFloat = 1000 // the line's place in the page
+        last = 1
+        for step in stride(from: 1.0, through: 0, by: -0.1) {
+            offset = TopChromeGeometry.pushedOffset(offset, start: start, growth: bar.bandGrowth(from: last, to: step))
+            last = step
+            #expect((line - offset) - bandBottom(step) >= (line - 900) - bandBottom(1) - 0.001)
+        }
+        // Going away it never pulls the page; nor past the page's top; nor a page at its top.
+        #expect(bar.bandGrowth(from: 0, to: 1) == 0)
+        #expect(TopChromeGeometry.pushedOffset(start + 5, start: start, growth: 20) == start)
+        #expect(TopChromeGeometry.pushedOffset(start, start: start, growth: 20) == start)
+    }
 }

@@ -64,7 +64,7 @@ extension BrowserViewController {
         // keyboard: it would lie across the splash. It goes with the keyboard and comes back
         // with it. Only where that bar exists: asking for the field's assistant item makes the
         // system's default one, which a phone's first frame paid for nothing (docs/decisions.md,
-        // "Launch back under its budget").
+        // "Launch: the first-frame trims").
         guard UIDevice.current.userInterfaceIdiom == .pad else { return }
         let bar = pill.textField.inputAssistantItem
         launchUI.heldBarGroups = (bar.leadingBarButtonGroups, bar.trailingBarButtonGroups)

@@ -28,6 +28,13 @@ dark pages (ms/s, device only). Older rows have the result where these columns b
 reads columns by header name, and its ratchet compares device rows against the best of the last 5
 passing device rows (perf/budgets.json, docs/research/perf-goals.md).
 
+Since 2026-12-01: os = the iOS version and build the row ran on (the device's, or the simulator
+runtime's). The ratchet and the simulator check compare only rows of the same build, so an OS
+update starts a fresh baseline; rows from before the column take no part. Why: eb5ddec measured
+225.4 ms launch on 2026-11-27 and 271.9 ms on the same Duo on 2026-12-01 (iOS 27.3), and every
+change failed the ratchet for the OS's cost (docs/decisions.md, "Launch: the first-frame trims,
+and a ratchet per OS build").
+
 Note, M2 shell wiring rows (2026-11-26 15:12–15:23): machine load average 70–130 on 14 cores (other
 lanes building), so these are noise. Launch reported no measurement in two of three runs; the bar
 swipe (`tab.swipe`) recorded no XCTOSSignpostMetric value in any run (the swipe UI tests pass), to
@@ -44,7 +51,7 @@ Note, perf program row (2026-11-27 14:11): the first with every new column, at l
 since, and it passes alone). Gallery tab reads ~1.5 s against ~0.6 s for the gallery's open:
 `gallery.openTab` seems to end at Core Animation's completion rather than the visual settle.
 
-| Date | SHA | Target | Launch ms | Field ms | Hitch ms/s | Gallery ms | Swipe ms | Last tab ms | Focus ms | Suggest ms | Link paint ms | Gallery tab ms | New tab ms | Memory MB | Heavy hitch ms/s | Result |
+| Date | SHA | Target | Launch ms | Field ms | Hitch ms/s | Gallery ms | Swipe ms | Last tab ms | Focus ms | Suggest ms | Link paint ms | Gallery tab ms | New tab ms | Memory MB | Heavy hitch ms/s | OS | Result |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 2026-11-26 05:23 | 9b9ba4e | sim | 3353.9 | 2064.4 | n/a | pass |
 | 2026-11-26 06:16 | 6ba5947 | sim | 3578.5 | 2035.5 | n/a | pass |

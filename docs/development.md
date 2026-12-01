@@ -185,7 +185,9 @@ Simulator builds sign without a team, and the group works there too. Tests:
 
 `scripts/perf-gate.sh` runs `PlainUITests/PerfTests` through `Perf.xctestplan` in a Release build,
 reads the metrics with `xcrun xcresulttool get test-results metrics`, and appends one row to
-`docs/perf-log.md` with the date, the git SHA and the target.
+`docs/perf-log.md` with the date, the git SHA, the target and the OS build it ran on. The ratchet
+(device) and the regression check (simulator) compare only with rows of the same OS build, so an
+iOS update starts a fresh baseline.
 
 Budgets (target, fail, ratchet slack) and the reason for each are in `perf/budgets.json`; the
 sources are in `docs/research/perf-goals.md`. The gate reads the metrics, their tests and their

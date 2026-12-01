@@ -118,7 +118,7 @@ public enum KeyShortcut: Sendable, Hashable {
 
     /// The key that names it, for `UIKeyCommand.propertyList`. Written out, not `"\(self)"`:
     /// describing an enum reflects on it, and the app's menu builds every command at launch
-    /// (docs/decisions.md, "Launch back under its budget").
+    /// (docs/decisions.md, "Launch: the first-frame trims").
     public var identifier: String {
         switch self {
         case .selectTab(let number): "selectTab\(number)"

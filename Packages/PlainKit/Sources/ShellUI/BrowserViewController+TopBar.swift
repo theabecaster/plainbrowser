@@ -346,7 +346,7 @@ extension BrowserViewController {
     ) {
         // The values are read here; the text is made and logged off the main thread: describing
         // the rects and insets reflects on their types, milliseconds inside the launch's first
-        // frame on the inner screen (docs/decisions.md, "Launch back under its budget").
+        // frame on the inner screen (docs/decisions.md, "Launch: the first-frame trims").
         let bounds = view.bounds.size
         let vertical = view.edgeInsets(for: .safeArea(cornerAdaptation: .vertical))
         let margins = view.edgeInsets(for: .margins(cornerAdaptation: .horizontal))

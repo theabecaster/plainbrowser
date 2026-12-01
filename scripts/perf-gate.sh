@@ -18,8 +18,11 @@
 #                    A metric whose iterations spread more than ratchet.rsdLimit (relative standard
 #                    deviation) has its test rerun once, and the rerun's numbers count.
 #
+# Both compare only with rows of the same OS build (the device's iOS, or the simulator runtime's):
+# an OS update starts a fresh baseline, and the `fail` budgets hold on every OS.
+#
 # Metrics are the median of each test's iterations. Every run appends one row to
-# docs/perf-log.md with the date, git SHA and target, pass or fail. The metrics, their tests and
+# docs/perf-log.md with the date, git SHA, target and OS build, pass or fail. The metrics, their tests and
 # their log columns come from perf/budgets.json, in its order; the log's header must match.
 # Exit codes: 0 pass, 1 breach/regression/test failure, 2 device locked or unreachable.
 set -euo pipefail
@@ -52,7 +55,7 @@ budget() { jq -r --arg m $1 ".metrics[\$m].$2 // empty" $BUDGETS; }  # $1 metric
 # The log's table header, from the metrics' columns. Checked before anything runs.
 header="| Date | SHA | Target |"
 for m in $METRICS; do header+=" $(budget $m column) |"; done
-header+=" Result |"
+header+=" OS | Result |"
 if [[ "$(grep -m1 '^| Date |' $LOG)" != "$header" ]]; then
   print -u2 "$LOG's table header does not match the metrics in $BUDGETS. Expected:"
   print -u2 "$header"
@@ -81,6 +84,19 @@ else
   trap 'xcrun simctl shutdown "$udid" 2>/dev/null || true; (( created_sim )) && xcrun simctl delete "$udid" 2>/dev/null || true' EXIT
 fi
 
+# The OS build the run measures on ("iOS 27.3 (24D…)"): the device's, or the simulator runtime's.
+# Logged in each row; the ratchet and the simulator check compare only rows of the same build, so
+# an OS update starts a fresh baseline (docs/decisions.md, "Launch: the first-frame trims, and a
+# ratchet per OS build").
+if [[ $MODE == device ]]; then
+  os_build=$(xcrun devicectl device info details --device "$PLAIN_DEVICE" --timeout 30 -q -j - 2>/dev/null \
+    | jq -r '.result.deviceProperties | select(.osVersionNumber != null) | "iOS \(.osVersionNumber) (\(.osBuildUpdate // "?"))"' 2>/dev/null || true)
+else
+  os_build=$(xcrun simctl list runtimes -j | jq -r --arg id $SIM_RUNTIME \
+    '.runtimes[] | select(.identifier == $id) | "iOS \(.version) (\(.buildversion))"' 2>/dev/null || true)
+fi
+[[ -n $os_build ]] || os_build="iOS unknown"
+
 sha=$(git rev-parse --short HEAD)
 git diff --quiet HEAD -- . ':!docs/perf-log.md' || sha="$sha-dirty"
 stamp=$(date +%Y%m%d-%H%M%S)
@@ -96,7 +112,7 @@ run_tests() {  # $1 action (test | test-without-building), $2 result bundle, $3 
     -enableCodeCoverage NO $action > $log 2>&1
 }
 
-echo "== perf tests on $MODE ($destination), Release; load average $(sysctl -n vm.loadavg)"
+echo "== perf tests on $MODE ($destination, $os_build), Release; load average $(sysctl -n vm.loadavg)"
 xcodegen generate --quiet
 tests_ok=1
 run_tests test $result build/perf/$stamp.log || tests_ok=0
@@ -172,12 +188,25 @@ cell() {  # $1 row, $2 metric: the row's value for the metric, or empty
   [[ $c == <->(|.<->) ]] && print -r -- $c
   return 0
 }
-log_rows() {  # $1 target: that target's rows, oldest first
-  grep -E '^\| [0-9]{4}-' $LOG | awk -F'|' -v t=$1 '$4 == " " t " "' || true
+row_os() {  # $1 row: its OS cell ("iOS …"), found by content, or empty (rows from before the column)
+  local c
+  for c in "${(@s:|:)1}"; do
+    c=${c## }; c=${c%% }
+    [[ $c == iOS\ * ]] && { print -r -- $c; return 0; }
+  done
+  return 0
+}
+log_rows() {  # $1 target: that target's rows on this run's OS build, oldest first
+  local row
+  { grep -E '^\| [0-9]{4}-' $LOG || true; } | awk -F'|' -v t=$1 '$4 == " " t " "' | while IFS= read -r row; do
+    if [[ $(row_os "$row") == "$os_build" ]]; then print -r -- "$row"; fi
+  done
+  return 0
 }
 
 # Sim: the previous sim row. Device: the last `window` passing device rows (the result cell, the
-# row's last, starts with "pass").
+# row's last, starts with "pass"). Both on this OS build only: an unknown build ("iOS unknown")
+# compares only with rows that could not read theirs either.
 typeset -A previous best
 if [[ $MODE == sim ]]; then
   last=$(log_rows $SIM_TARGET | tail -1)
@@ -223,7 +252,7 @@ for m in $METRICS; do
       line+=$(printf ', best %s, ratchet limit %.1f' $b $limit)
       (( v > limit )) && failures+="$m $v regressed past $(printf %.1f $limit) (best of the last $window passing device rows: $b)"
     else
-      line+=", no passing device row yet"
+      line+=", no passing device row on $os_build yet"
     fi
   else
     p=${previous[$m]:-}
@@ -232,7 +261,7 @@ for m in $METRICS; do
       line+=$(printf '   previous sim %s, limit %.1f' $p $limit)
       (( v > limit )) && failures+="$m $v regressed more than $(printf %.0f $(( sim_tolerance * 100 )))% from $p"
     else
-      line+="   (no previous sim value)"
+      line+="   (no previous sim value on $os_build)"
     fi
   fi
   echo $line
@@ -252,7 +281,7 @@ verdict=pass
 (( ${#failures} == 0 )) || verdict=FAIL
 row="| $(date +%Y-%m-%d\ %H:%M) | $sha | ${${MODE:#sim}:-$SIM_TARGET} |"
 for m in $METRICS; do row+=" ${value[$m]} |"; done
-echo "$row $verdict |" >> $LOG
+echo "$row $os_build | $verdict |" >> $LOG
 echo "logged to $LOG; results: $result"
 
 if (( ${#failures} )); then

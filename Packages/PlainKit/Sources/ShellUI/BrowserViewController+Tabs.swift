@@ -208,40 +208,12 @@ extension BrowserViewController {
     func openNewTab(private isPrivate: Bool) {
         OpenIntervals.begin(Signposts.newTabReady, until: UIResponder.keyboardDidShowNotification)
         OpenIntervals.begin(Signposts.newTabKeyboardStart, until: UIResponder.keyboardWillShowNotification)
-        // From the gallery the page under it is not where the user was: no way back to it.
-        let fromGallery = isShowingGallery
-        if fromGallery { dismissGalleryFading() }
-        // From a tab of the same kind, a page or an empty tab: closing the field untouched goes
-        // back to it (`returnFromUntouchedNewTab`), a cancel of this New Tab. Never across modes:
-        // closing the sheet must not change the mode, so a private tab over a regular page stays
-        // on the private start screen.
-        let back = fromGallery ? nil : currentTab.flatMap { tab in
-            NewTabRules.keepsWayBack(newIsPrivate: isPrivate, backIsPrivate: tab.isPrivate) ? tab.id : nil
-        }
+        if isShowingGallery { dismissGalleryFading() }
+        // The new tab stays whatever its field does next: closing the field untouched leaves it on
+        // its start screen (owner, 2026-11-30: "It stays").
         let tab = session.tabs.newTab(isPrivate: isPrivate)
         show(tab)
-        // The pane after `show`: a tab of the other kind may have ended a split and moved the
-        // focus to the remaining pane.
-        let pane = session.tabs.focusedPane
-        tabsUI.newTabReturn = back.map { NewTabReturn(made: tab.id, back: $0, pane: pane) }
         beginAddressEditing()
-    }
-
-    /// The user closed the search sheet (`dismissSearchSheet`: a swipe down, a tap on the page,
-    /// the grabber, Cancel, Escape). Over a New Tab opened from a tab of its kind, with nothing
-    /// typed and nothing opened, that tab comes back and the untouched new tab goes with no Reopen:
-    /// the close cancels the New Tab, so a stray "+" or swipe costs nothing (owner, 2026-11-28).
-    /// Arc's search over a page works the same way. Typed text keeps the new tab; so does the
-    /// field closing for any other reason (backgrounding, a sheet, the switcher, a pane): there it
-    /// is a tab like any other. Called before the field ends (which clears the way back), so the
-    /// closing sheet lands on the tab.
-    func returnFromUntouchedNewTab(_ pending: NewTabReturn?, untouched: Bool) {
-        guard untouched, let pending, let made = currentTab, made.id == pending.made, session.tabs.isEmpty(pending.made),
-              session.tabs.focusedPane == pending.pane,
-              let back = session.tabs.existingTab(pending.back), !isShownInOtherPane(back.id) else { return }
-        Signposts.signposter.emitEvent(Signposts.barNewTab, "returned")
-        show(back)
-        dropEmptyTab(made)
     }
 
     /// Leave Private on an empty private tab (the start screen's shortcut, More): an empty regular
@@ -250,7 +222,6 @@ extension BrowserViewController {
     func leavePrivate() {
         let left = currentTab.flatMap { $0.isPrivate && session.tabs.isEmpty($0.id) ? $0 : nil }
         openNewTab(private: false)
-        tabsUI.newTabReturn = nil
         if let left { dropEmptyTab(left) }
     }
 

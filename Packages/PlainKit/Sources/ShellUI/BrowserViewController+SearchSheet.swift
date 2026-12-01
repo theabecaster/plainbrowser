@@ -341,9 +341,8 @@ extension BrowserViewController {
     func dismissSearchSheet(_ how: SearchSheet.Dismissal) {
         guard isEditingAddress else { return }
         Signposts.signposter.emitEvent(Signposts.searchSheetDismiss, "\(how.rawValue, privacy: .public)")
-        // An untouched New Tab goes back to its page (`+Tabs`) first, so the sheet collapses
-        // into that page's pill and bar, not the start screen's it is leaving.
-        returnFromUntouchedNewTab(tabsUI.newTabReturn, untouched: (pill.textField.text ?? "").isEmpty)
+        // Only the field closes: a New Tab stays on its start screen, untouched or not (owner,
+        // 2026-11-30, "It stays"; until then an untouched New Tab went back to its page).
         endEditing()
     }
 

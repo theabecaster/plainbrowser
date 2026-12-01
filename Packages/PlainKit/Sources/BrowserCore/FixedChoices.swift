@@ -670,12 +670,6 @@ public enum FixedChoices {
     /// New tabs without an opener go at the end of the list, like Safari, so the order reads as
     /// the order they were opened.
     public static let newTabsOpenAtEnd = true
-    /// An untouched New Tab's way back (closing its field with nothing typed shows the page it was
-    /// opened over) never crosses between regular and private: closing the search sheet must
-    /// never change the mode (owner, 2026-11-28: "you could think you are in private mode and not
-    /// be"). New Private Tab over a regular page, closed untouched, stays on the private start
-    /// screen. docs/research/private-mode-edges.md.
-    public static let newTabWayBackCrossesModes = false
     /// Pinned means kept: Close All Tabs leaves pinned tabs open.
     public static let closeAllKeepsPinnedTabs = true
     /// A closed private tab leaves no trace, not even in Reopen Closed Tab.

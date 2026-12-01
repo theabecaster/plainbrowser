@@ -4,6 +4,34 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **New Tab from a New Tab opened out of the switcher acts funny (2026-11-30, build
+  2611302134):** fixed, to check on the device. Owner: "if i tap new tab button in a new tab out
+  of the switcher it acts funny check all scenarios so it works properly everywhere". Every way
+  in was checked from every starting point on the Duo's inner screen, an iPad and an iPhone
+  (docs/state-rules.md, "New Tab: where it lands, and what closing its field does"). Two things
+  were wrong. A New Tab whose field closed with nothing typed removed itself and put you back on
+  the tab before it, so New Tab from a New Tab undid itself and three in a row left one tab. Per
+  your decision ("It stays"), a New Tab now always stays when its field closes, from a page too.
+  And on the inner screen the strip then showed the empty tab half faded out with no close button
+  (the same fade as the next item). (Tab fixes lane.)
+
+- **One tab in the strip on the Duo's inner screen shows a weird gradient (2026-11-30, build
+  2611302134):** fixed, to check on the device. Owner: "single tab in the duo inner tab the tab
+  bar looks weird like a weird gradient on the single tab bar". The strip fades an edge while tabs
+  continue past it. When tabs closed (or a cancelled New Tab went) and the rest fit again, the
+  fade stayed on: the lone tab faded out toward its end and its close button vanished under the
+  fade. The strip now checks its edges again once the tabs have settled, on every close, in
+  light, dark and private. (Tab fixes lane.)
+
+- **Only one half of a split can be closed (2026-11-30, build 2611302134):** fixed, to check on
+  the device. Owner: "I cant even close the other pane, only one is closable". The split's entry
+  in the strip and its row in the sidebar had one close button, on the focused half. Now each half
+  has its own, the unfocused one dimmed with its half: either page closes without focusing it
+  first, and the other page takes the window as a tab of its own. The entry's menu (Close for each
+  half), VoiceOver's actions, ⌘W and Close Tab on the focused pane work as before. Every close in
+  the strip and the sidebar now behaves like ⌘W: the Reopen toast, and the last private tab hands
+  back to your regular tabs. (Tab fixes lane.)
+
 - **A new tab should be a real tab: in the switcher as a New Tab card, with the proper motion, and
   as many new tabs as I want:** built, to check on the device. Owner (2026-11-29): "if I am in a
   new tab and click the app switcher the new tab should show as a new tab in the tab switcher and

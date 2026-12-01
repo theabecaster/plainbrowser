@@ -945,17 +945,3 @@ import Testing
         #expect(!ControlRules(closed).browseForMe)
     }
 }
-
-/// A dismissal never changes the mode (docs/research/private-mode-edges.md).
-@Suite struct NewTabRulesTests {
-    @Test func theWayBackStaysWithinOneMode() {
-        // A stray "+" costs nothing within a mode.
-        #expect(NewTabRules.keepsWayBack(newIsPrivate: false, backIsPrivate: false))
-        #expect(NewTabRules.keepsWayBack(newIsPrivate: true, backIsPrivate: true))
-        // The owner's bug: New Private Tab over a regular page closed back to regular.
-        #expect(!NewTabRules.keepsWayBack(newIsPrivate: true, backIsPrivate: false))
-        // And the reverse.
-        #expect(!NewTabRules.keepsWayBack(newIsPrivate: false, backIsPrivate: true))
-        #expect(!FixedChoices.newTabWayBackCrossesModes)
-    }
-}

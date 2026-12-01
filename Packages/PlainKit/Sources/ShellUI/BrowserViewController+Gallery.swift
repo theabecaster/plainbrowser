@@ -55,11 +55,6 @@ final class TabsUIState {
     let tip = TabsTipPresenter()
     /// The edge swipe back that closes a link-opened tab on its first page.
     let openerSwipe = OpenerEdgeSwipe()
-    /// A New Tab opened over a tab of its kind (`made`) and the tab it came from (`back`): if its
-    /// field closes before anything is opened, that tab comes back and the new one goes, so a
-    /// stray "+" or swipe costs nothing (docs/research/new-tab.md). Cleared by any load and by any
-    /// other end of editing (the switcher among them: there the new tab stays, a card).
-    var newTabReturn: NewTabReturn?
     /// The resting start screen of each look an empty tab has (`startPictureKey`): every empty tab
     /// of a mode and profile shows the same card (`+StartPicture`).
     var startPictures: [String: UIImage] = [:]
@@ -74,13 +69,6 @@ final class TabsUIState {
     /// The recently closed batch the gallery's last close made: nil when it made none (a private
     /// tab, an empty tab), so its Reopen offer never brings back an older close.
     var galleryCloseBatch: UUID?
-}
-
-/// A New Tab opened from a page: the tab made, the page to go back to, and the pane it was in.
-struct NewTabReturn {
-    let made: TabID
-    let back: TabID
-    let pane: Int
 }
 
 // MARK: - The tab gallery

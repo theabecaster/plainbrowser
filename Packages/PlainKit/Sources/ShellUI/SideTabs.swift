@@ -47,7 +47,7 @@ final class SideTabs: SideTabsDataSource {
     }
 
     func closeTab(_ id: UUID) {
-        host?.galleryCloseTab(id)
+        host?.sideTabsClose(id)
     }
 
     func moveTab(_ id: UUID, to index: Int) {

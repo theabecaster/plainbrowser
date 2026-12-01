@@ -625,18 +625,6 @@ public struct GalleryRules: Sendable, Equatable {
     }
 }
 
-// MARK: - New tabs and the mode
-
-/// A dismissal never changes the mode (docs/research/private-mode-edges.md): the ways back that
-/// a closed field or a closed switcher take stay in the mode the user was in.
-public enum NewTabRules {
-    /// Whether a New Tab of `newIsPrivate`'s kind, opened over a page of `backIsPrivate`'s kind,
-    /// goes back to that page when its field closes untouched. Only within one mode.
-    public static func keepsWayBack(newIsPrivate: Bool, backIsPrivate: Bool) -> Bool {
-        FixedChoices.newTabWayBackCrossesModes || newIsPrivate == backIsPrivate
-    }
-}
-
 // MARK: - First-run intro
 
 /// What the intro may promise on this screen.

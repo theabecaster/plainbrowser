@@ -463,12 +463,16 @@ extension BrowserViewController {
     func closeTab(_ tab: Tab, offerReopen: Bool = false) {
         let collapse = beginPaneCollapse()
         let wasShown = tab === self.currentTab
+        // The field belongs to the page that goes: its text must never load into the next tab.
+        if wasShown { endAddressEditing() }
         if wasShown { clearPage() }
         engineUI.crashedTabs.remove(tab.id)
         engineUI.typedVisitTabs.remove(tab.id)
         let batchBefore = session.tabs.lastClosedBatchID
         session.tabs.close(tab.id)
-        // Only a close that made a batch can be undone (a private tab never does).
+        // Only a close that made a batch can be undone (a private tab never does). After the very
+        // last tab the search field takes the offer down on purpose: its own rows offer the
+        // closed tab (`openSearchSheet`).
         if offerReopen, let batch = session.tabs.lastClosedBatchID, batch != batchBefore {
             self.offerReopen(batch)
         } else if offerReopen {

@@ -5302,3 +5302,46 @@ runs with ⌘ keys outside a field are trusted on m6desk; nothing changed in the
 iPad simulator XCUITest's idle waits in between outlasted the load, so Stop had gone. It now loads
 `/held`, which `TestServer` answers only when the test calls `releaseHeld()` (at its teardown, or
 after 600 s), so the page is still loading whenever the menu opens.
+
+## New Tab stays; the strip's fade lifts when tabs fit; each split half closes; every list close is ⌘W's (2026-11-30, tabfix lane)
+
+Owner, testing build 2611302134 on the Duo: "if i tap new tab button in a new tab out of the
+switcher it acts funny check all scenarios so it works properly everywhere"; "single tab in the duo
+inner tab the tab bar looks weird like a weird gradient on the single tab bar"; "I cant even close
+the other pane, only one is closable". The tab audit lane (lead, same day) found the same New Tab
+root and the uneven closes.
+
+- **A New Tab stays when its field closes (owner decision D1, 2026-11-30: "It stays").** Replaces
+  the rule of 2026-11-28 that an untouched New Tab's close was its cancel (the tab it came from
+  came back and the new one went, `returnFromUntouchedNewTab`, `NewTabReturn`,
+  `NewTabRules.keepsWayBack`, `FixedChoices.newTabWayBackCrossesModes`; all removed). Since "An
+  empty tab is a tab" (2026-11-29) that cancel could go back to an empty tab: New Tab on an empty
+  tab from the switcher, closed untouched, removed itself and put the user back on the first one,
+  and New Tab three times in a row left one tab. Now closing the field only closes the field, from
+  every place and on every screen (docs/state-rules.md, "New Tab: where it lands, and what closing
+  its field does"). A stray New Tab costs one close, as in Safari. The mode never changes on a
+  close, as before: there is no way back to cross modes. Considered first in this lane: keeping
+  the cancel only for a New Tab opened from a page (the audit's proposal), and chaining a second
+  New Tab onto the first's way back; the owner chose the simplest rule.
+- **The strip's fade followed a layout that was already gone.** `TabStripViewController` fades an
+  edge while tabs continue past it, checked on layout and on scroll. A close (or a cancelled New
+  Tab) shrinks the strip while the closing tab is still animating out, so the last check still
+  saw it and set the trailing fade; nothing checked again once the tabs settled. With one tab left
+  the plate faded out toward its end and its close button sat under the clear part: the "weird
+  gradient". The diffable apply's completion now checks the edges too (beside the "+N" counts,
+  which already did). Debug builds report the faded edges in the strip's value
+  (`StripEdgeTests`). Rejected: never fading with one tab (a special case; the same stale fade
+  showed with two tabs after a cancelled New Tab, on the empty tab's strip tab).
+- **Each half of a split's entry has its close.** The strip's capsule and the sidebar's row had
+  one close button, on the focused half, so the other pane could only be closed from the entry's
+  menu or by focusing it first. Each half now has its own; the unfocused half's at
+  `FixedChoices.splitEntryUnfocusedCloseAlpha` (0.75, a step above its title's 0.55, which read as
+  disabled in the design review) (a strip entry off
+  screen still has none, as a tab off screen; the sidebar's rows always have theirs). The
+  sidebar's two targets keep to their own half of the row. `TabDragHeldCell.closeControls` lists
+  both, so a held split is drawn without them.
+- **The strip's and the sidebar's close is ⌘W's.** They used the switcher's close
+  (`galleryCloseTab`): no Reopen toast, the very last tab left no tab and no search field, and the
+  last private tab did not fall back to the regular tab seen last. They now take `closeTab(_:
+  offerReopen: true)` (`sideTabsClose`), the path of ⌘W and the tabs menu, so every surface lands
+  the same way. The switcher keeps its own close, which offers its own Reopen in its own bar.

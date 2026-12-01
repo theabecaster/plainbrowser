@@ -73,27 +73,33 @@ final class CardsArchiveTests: XCTestCase {
             .matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
     }
 
-    /// The mean brightness (0...1) of the lower half of `element` on screen: a card's picture,
-    /// below its title row.
-    private func brightness(of element: XCUIElement) -> CGFloat {
+    /// The mean brightness (0...1) of `element`'s picture on screen (below its title row), and
+    /// the spread between its darkest and brightest samples: drawn words on paper spread wide,
+    /// blank paper or a slab does not.
+    private func brightness(of element: XCUIElement) -> (mean: CGFloat, spread: CGFloat) {
         let shot = XCUIScreen.main.screenshot()
         let image = shot.image
-        guard let cg = image.cgImage else { return 0 }
+        guard let cg = image.cgImage else { return (0, 0) }
         let scale = CGFloat(cg.width) / image.size.width
         let frame = element.frame.intersection(CGRect(origin: .zero, size: image.size))
-        let lower = CGRect(x: frame.minX + frame.width * 0.15, y: frame.midY, width: frame.width * 0.7, height: frame.height * 0.4)
+        let lower = CGRect(x: frame.minX, y: frame.minY + frame.height * 0.12, width: frame.width * 0.8, height: frame.height * 0.6)
         let pixels = CGRect(x: lower.minX * scale, y: lower.minY * scale, width: lower.width * scale, height: lower.height * scale)
-        guard pixels.width >= 1, pixels.height >= 1, let crop = cg.cropping(to: pixels.integral) else { return 0 }
-        let side = 16
+        guard pixels.width >= 1, pixels.height >= 1, let crop = cg.cropping(to: pixels.integral) else { return (0, 0) }
+        let side = 64
         var rgba = [UInt8](repeating: 0, count: side * side * 4)
         let context = CGContext(
             data: &rgba, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )
         context?.draw(crop, in: CGRect(x: 0, y: 0, width: side, height: side))
-        var sum = 0
-        for i in stride(from: 0, to: rgba.count, by: 4) { sum += Int(rgba[i]) + Int(rgba[i + 1]) + Int(rgba[i + 2]) }
-        return CGFloat(sum) / CGFloat(side * side * 3 * 255)
+        var sum = 0, darkest = 765, brightest = 0
+        for i in stride(from: 0, to: rgba.count, by: 4) {
+            let value = Int(rgba[i]) + Int(rgba[i + 1]) + Int(rgba[i + 2])
+            sum += value
+            darkest = min(darkest, value)
+            brightest = max(brightest, value)
+        }
+        return (CGFloat(sum) / CGFloat(side * side * 765), CGFloat(brightest - darkest) / 765)
     }
 
     private func keep(_ name: String) {
@@ -121,8 +127,9 @@ final class CardsArchiveTests: XCTestCase {
         // Pictures decode off the main thread: give the card a moment to settle.
         Thread.sleep(forTimeInterval: 1)
         keep("relaunch-unseen-card")
-        let light = brightness(of: unseen)
-        XCTAssertGreaterThan(light, 0.6, "the never-shown tab's card is paper in the light appearance, not a dark slab")
+        let picture = brightness(of: unseen)
+        XCTAssertGreaterThan(picture.mean, 0.6, "the never-shown tab's card is paper in the light appearance, not a dark slab: \(picture)")
+        XCTAssertGreaterThan(picture.spread, 0.5, "the paper carries the site's icon and words, not blank: \(picture)")
     }
 
     /// An archive pass at launch moves the idle tabs and the switcher says so once: "2 tabs

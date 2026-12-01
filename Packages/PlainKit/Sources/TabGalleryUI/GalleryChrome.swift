@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
 import DesignSystem
+import PerfSignposts
 import UIKit
 
 /// The gallery's floating bar: the gallery menu, the Private | Tabs switch, New Tab and Done, on
@@ -637,6 +638,7 @@ final class ArchiveNotice: UIView {
     }
 
     @objc private func swipedDown() {
+        Signposts.signposter.emitEvent(Signposts.archiveNotice, "dismissed")
         hide(animated: true)
     }
 }

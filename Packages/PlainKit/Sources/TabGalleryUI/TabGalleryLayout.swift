@@ -125,6 +125,17 @@ struct TabGalleryMetrics: Equatable {
     static let siteTitleSize: ClosedRange<CGFloat> = 13...21
     /// The most title lines such a card shows before it truncates.
     static let siteTitleLines = 3
+    /// The host under the title: this share of the title's size, a caption's step down.
+    static let siteHostScale: CGFloat = 0.72
+    /// The site's letter on its tile (no icon yet): this share of the tile, as `SiteIconView`'s.
+    static let siteLetterScale: CGFloat = 0.6
+    /// The margin from the card's leading edge: this share of its width, kept inside the range
+    /// (a page's margin in miniature, never tight on a small grid card nor wide on a big one).
+    static let siteInsetWidthShare: CGFloat = 0.09
+    static let siteInset: ClosedRange<CGFloat> = 12...24
+    /// The icon's distance from the card's top: this share of its height, between one and two
+    /// margins, so the site sits in the page's upper part where a page's header would be.
+    static let siteTopHeightShare: CGFloat = 0.12
     /// The × on a card: a plate this wide inside a `Metrics.tapTarget` hit area, its glyph this
     /// big. Small enough to stay quiet next to the title, as Safari's.
     static let closePlateSide: CGFloat = 24

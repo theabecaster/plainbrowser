@@ -797,6 +797,8 @@ public final class TabGalleryViewController: UIViewController {
         archiveNotice.hide(animated: true)
         dataSource.setShowingPrivateTabs(isPrivate)
         crossfadeToList()
+        // Back on the regular list: a pass that ran while the private one showed says so now.
+        showArchiveNotice(animated: true)
     }
 
     /// The shell changed which list the data source shows (another profile's, from the
@@ -807,6 +809,8 @@ public final class TabGalleryViewController: UIViewController {
         toast.hide(animated: true)
         archiveNotice.hide(animated: true)
         crossfadeToList()
+        // Another profile's list: its own archive pass, if one is unsaid.
+        showArchiveNotice(animated: true)
     }
 
     private func crossfadeToList() {
@@ -1153,6 +1157,7 @@ public final class TabGalleryViewController: UIViewController {
 
     func dismissToastForReorder() {
         toast.hide(animated: true)
+        archiveNotice.hide(animated: true)
     }
 
     // MARK: VoiceOver
@@ -1287,6 +1292,7 @@ extension TabGalleryViewController: UIContextMenuInteractionDelegate {
     ) -> UIContextMenuConfiguration? {
         guard let (id, _) = card(for: interaction), let item = items[id] else { return nil }
         Signposts.signposter.emitEvent(Signposts.galleryMenu)
+        archiveNotice.hide(animated: true)
         revealForMenu(id)
         return UIContextMenuConfiguration(identifier: id as NSUUID, previewProvider: nil) { [weak self] _ in
             self?.cardMenu(for: item)

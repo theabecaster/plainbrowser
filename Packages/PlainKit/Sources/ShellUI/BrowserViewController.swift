@@ -2212,6 +2212,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         showPendingToast()
         tabsUI.tip.showIfPossible(in: self)
         session.tabs.refreshArchiveState()
+        // A pass that ended while the sheet covered the switcher.
+        offerArchiveNotice()
         // History may have been cleared, favorites edited: read them again.
         refreshFocusContent()
     }

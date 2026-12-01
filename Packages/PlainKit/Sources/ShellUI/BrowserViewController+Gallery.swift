@@ -320,6 +320,8 @@ extension BrowserViewController: GalleryHost {
             setChromeHiddenForGallery(true, animated: false)
             // Turned back to the gallery mid-way: the page's buttons leave again.
             applyToolbarItems()
+            // A pass that ended during the motion.
+            offerArchiveNotice()
         case .page:
             removeGallery()
         }
@@ -752,6 +754,8 @@ extension BrowserViewController: GalleryHost {
         scheduleStartLookRefresh()
         updatePageTabCount()
         tabsUI.gallery?.reloadTabs(animated: false)
+        // Another window's archive pass moved tabs of the list shown here.
+        offerArchiveNotice()
         duo.sidebar?.reloadTabs()
         duo.strip?.reloadTabs()
         // A tab closed or archived elsewhere may have left the other pane, or ended a split.

@@ -393,11 +393,18 @@ extension BrowserViewController {
             await session.tabs.archiveIdleTabs(after: setting)
             guard let self else { return }
             tabsUI.isArchiving = false
-            // The switcher up and at rest says so now; otherwise it says so when it next opens.
-            if tabsUI.galleryTransition == nil, presentedViewController == nil {
-                tabsUI.gallery?.showArchiveNotice(animated: true)
-            }
+            // This window's switcher; other windows' hear of it through `tabsDidChange`.
+            offerArchiveNotice()
         }
+    }
+
+    /// The switcher, up and at rest, says what archive passes moved since it last did (any
+    /// window's pass: the count is the app's `TabStore`'s). Called when a pass ends, when the
+    /// tabs change from elsewhere, when a sheet over it closes and when its open motion ends;
+    /// otherwise it says so as it next opens. The count is taken only where the notice shows.
+    func offerArchiveNotice() {
+        guard let gallery = tabsUI.gallery, tabsUI.galleryTransition == nil, presentedViewController == nil else { return }
+        gallery.showArchiveNotice(animated: true)
     }
 
     /// The Archive screen, from the gallery's menu, the tabs menu, More or the start screen.

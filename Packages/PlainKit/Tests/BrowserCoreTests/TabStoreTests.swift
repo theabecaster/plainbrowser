@@ -462,9 +462,13 @@ final class RecordingPersistence: TabPersistence {
         let w = store.open(url("w"), inBackground: true, profile: work)
         store.open(url("shown"))
         clock.advance(ArchiveAfter.oneDay.interval! + 1)
+        let later = store.open(url("later"), inBackground: true)
         #expect(Set(await store.archiveIdleTabs(after: .oneDay)) == [a, b, w])
         #expect(store.unannouncedArchived == [Profile.defaultID: 2, work: 1])
-        #expect(store.takeArchiveNotice(for: Profile.defaultID) == 2)
+        // A second pass before the switcher opens adds to the count.
+        clock.advance(ArchiveAfter.oneDay.interval! + 1)
+        #expect(await store.archiveIdleTabs(after: .oneDay) == [later])
+        #expect(store.takeArchiveNotice(for: Profile.defaultID) == 3)
         #expect(store.takeArchiveNotice(for: Profile.defaultID) == 0, "said once")
         #expect(store.unannouncedArchived == [work: 1], "another profile's count waits for its list")
         // A pass that moves nothing says nothing.

@@ -430,14 +430,14 @@ final class TabCardView: UIView {
         let serif = UIFont.systemFont(ofSize: titleSize, weight: .semibold)
         let titleFont = serif.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: titleSize) } ?? serif
         if siteTitle.font != titleFont { siteTitle.font = titleFont }
-        let hostFont = UIFont.systemFont(ofSize: (titleSize * 0.72).rounded(), weight: .regular)
+        let hostFont = UIFont.systemFont(ofSize: (titleSize * TabGalleryMetrics.siteHostScale).rounded(), weight: .regular)
         if siteHost.font != hostFont { siteHost.font = hostFont }
         let side = TabGalleryMetrics.siteIconSide
-        let letterSize = (side * 0.6).rounded()
+        let letterSize = (side * TabGalleryMetrics.siteLetterScale).rounded()
         let letterBase = UIFont.systemFont(ofSize: letterSize, weight: .semibold)
         siteLetter.font = letterBase.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: letterSize) } ?? letterBase
-        let inset = (width * 0.09).rounded().clamped(to: Spacing.m...Spacing.xl)
-        let top = (height * 0.12).rounded().clamped(to: inset...(inset * 2))
+        let inset = (width * TabGalleryMetrics.siteInsetWidthShare).rounded().clamped(to: TabGalleryMetrics.siteInset)
+        let top = (height * TabGalleryMetrics.siteTopHeightShare).rounded().clamped(to: inset...(inset * 2))
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
         let iconX = rtl ? width - inset - side : inset
         siteIcon.frame = CGRect(x: iconX, y: top, width: side, height: side)

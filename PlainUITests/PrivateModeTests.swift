@@ -416,6 +416,34 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertFalse(again.buttons["Open in Private Tab"].exists)
     }
 
+    /// Forward in a private tab follows the same rule as in a regular one (state rules §3): no
+    /// Forward while there is nowhere forward, then it joins Back once there is, and goes again
+    /// when it is used up (design review 2026-12-01 saw none on a private page with no history).
+    func testPrivateForwardJoinsBackWhenThereIsSomewhereForward() throws {
+        let app = try launch()
+        close(app, .grabber)
+        app.buttons["start.privateTab"].tap()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        let pill = app.buttons["addressPill"]
+        let privateNow = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Private Address"), object: pill)
+        XCTAssertEqual(XCTWaiter().wait(for: [privateNow], timeout: 3), .completed, "the page is private")
+        let back = app.buttons["back"].firstMatch, forward = app.buttons["forward"].firstMatch
+        if app.onPhoneBar { XCTAssertFalse(forward.exists, "nowhere forward: no Forward") }
+        app.webViews.links["Go to B"].tap()
+        waitForPage(app, "Page B")
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: back)
+        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 5), .completed)
+        back.tap()
+        waitForPage(app, "Page A")
+        XCTAssertTrue(forward.waitForExistence(timeout: 3), "Forward joins Back in a private tab")
+        let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: forward)
+        XCTAssertEqual(XCTWaiter().wait(for: [hittable], timeout: 3), .completed, "Forward is in the bar")
+        forward.tap()
+        waitForPage(app, "Page B")
+        XCTAssertEqual(pill.label, "Private Address", "still private")
+    }
+
     /// The app backgrounded with the new private tab's sheet up comes back private.
     func testBackgroundingStaysPrivate() throws {
         let app = try launch()

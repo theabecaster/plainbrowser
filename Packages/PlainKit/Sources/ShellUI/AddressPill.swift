@@ -317,9 +317,10 @@ final class AddressPill: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // The rim is the drawn glass's: inset from the frame on the skinny bar.
         let inset = rimMask.lineWidth / 2
-        let shape = bounds.insetBy(dx: inset, dy: inset)
-        rimMask.frame = bounds
+        let shape = rim.bounds.insetBy(dx: inset, dy: inset)
+        rimMask.frame = rim.bounds
         rimMask.path = UIBezierPath(roundedRect: shape, cornerRadius: shape.height / 2).cgPath
         scrim.shapes = [bounds]
         updateAppearanceYield()
@@ -955,11 +956,11 @@ final class AddressPill: UIView {
     /// text field become more compact"): drawn `FixedChoices.compactPillHeight` tall inside the
     /// row's 44 pt frame, which still takes the touches, with the subheadline style for the host
     /// and the field (Dynamic Type still scales it), tighter ends and a smaller Reload.
-    private(set) var isCompact = false
+    private(set) var isSkinny = false
 
     func setCompact(_ compact: Bool) {
-        guard compact != isCompact else { return }
-        isCompact = compact
+        guard compact != isSkinny else { return }
+        isSkinny = compact
         let inset = compact ? max(0, (CGFloat(FixedChoices.topBarHeight) - CGFloat(FixedChoices.compactPillHeight)) / 2) : 0
         drawnInsets[0].constant = inset
         drawnInsets[1].constant = -inset
@@ -976,6 +977,20 @@ final class AddressPill: UIView {
         }
         privateFit = nil
         setNeedsLayout()
+    }
+
+    /// The size the glass is drawn at: the frame, less the skinny bar's insets.
+    var drawnSize: CGSize { glass.bounds.size == .zero ? bounds.size : glass.bounds.size }
+
+    /// Reload keeps its 44 pt target on the skinny bar, where the glass it sits in is 36 pt tall:
+    /// a touch in the frame's margin above or below it still reaches it.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if isSkinny, let reloadButton, reloadButton.isUserInteractionEnabled, reloadButton.alpha > 0.01,
+           reloadButton.bounds.contains(reloadButton.convert(point, from: self)),
+           !glass.frame.contains(point) {
+            return reloadButton
+        }
+        return super.hitTest(point, with: event)
     }
 
     private static func reloadSymbol(compact: Bool) -> UIImage.SymbolConfiguration {
@@ -1011,7 +1026,7 @@ final class AddressPill: UIView {
         }
         // The host's room changes only between a page and none; Reload and Stop share the slot.
         if wasHidden != (face == .hidden) {
-            let end = isCompact ? CGFloat(FixedChoices.compactPillEndInset) : Spacing.l
+            let end = isSkinny ? CGFloat(FixedChoices.compactPillEndInset) : Spacing.l
             hostTrailing.constant = face == .hidden ? -end : -Self.reloadReserve
             fitHostText()
         }
@@ -1023,7 +1038,8 @@ final class AddressPill: UIView {
     /// Page Appearance or Reload takes room), and its font size: the top band's host matches both
     /// at the handoff (`TopBand.apply`).
     var hostTextPlacement: (offset: CGPoint, fontSize: CGFloat) {
-        let center = hostLabel.center
+        // In the pill's own coordinates: the glass is inset from it on the skinny bar.
+        let center = hostLabel.superview.map { convert(hostLabel.center, from: $0) } ?? hostLabel.center
         return (CGPoint(x: center.x - bounds.midX, y: center.y - bounds.midY), hostLabel.font?.pointSize ?? 0)
     }
 
@@ -1076,7 +1092,7 @@ final class AddressPill: UIView {
         // Semibold at the text size: the bar's glyphs are medium at 19 pt, and a medium stroke at
         // the body size read thinner, so dimmer, than theirs beside it, most on Night (design
         // review 2026-12-01). One stroke weight across the row.
-        configuration.preferredSymbolConfigurationForImage = Self.reloadSymbol(compact: isCompact)
+        configuration.preferredSymbolConfigurationForImage = Self.reloadSymbol(compact: isSkinny)
         configuration.baseForegroundColor = reloadTint
         configuration.contentInsets = .zero
         let button = ReloadButton(configuration: configuration)

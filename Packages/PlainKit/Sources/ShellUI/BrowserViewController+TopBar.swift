@@ -584,7 +584,7 @@ extension BrowserViewController {
         let text = pill.hostTextPlacement
         top.band.apply(
             progress: reading, translation: geometry.bandTranslation(reading: driver, strip: strip),
-            pillSize: pill.bounds.size, pillCenterOffset: pillCenter - geometry.hostCenterY,
+            pillSize: pill.drawnSize, pillCenterOffset: pillCenter - geometry.hostCenterY,
             pillText: (CGPoint(x: text.offset.x * pillMove.scale, y: text.offset.y * pillMove.scale), text.fontSize)
         )
         guard let stripView = duo.strip?.view else { return }

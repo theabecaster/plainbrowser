@@ -382,36 +382,48 @@ final class AddressPill: UIView {
         // The warning's symbol and its space lead the short form and are never cut.
         let keep = compact.map { Self.warningPrefixLength($0) } ?? 0
         let hostLength = plain.length - keep
+        let characters = plain.string as NSString
+        // The host's characters as people count them (composed: an emoji, a letter with its accent).
+        let hostCharacters = characters.substring(from: keep).count
         // With the word, the host cut at its head; when that leaves fewer than ten of its
-        // characters, the word gives its room to the host (the mark and the Night glass still say
-        // private; design review, round 3).
-        func fitted(word: Bool) -> (NSAttributedString, Int) {
-            let characters = plain.string as NSString
-            func text(cut: Int) -> NSAttributedString {
-                // Whole characters only: never half an emoji or a letter without its accent. The
-                // last character stays whole too, even where nothing more fits.
-                guard cut > 0, cut <= hostLength else { return Self.privateMarked(plain, onPage: word) }
+        // characters, or when even the shortest cut does not fit beside it, the word gives its
+        // room to the host (the mark and the Night glass still say private; design review, round 3).
+        func fitted(word: Bool) -> (text: NSAttributedString, kept: Int, fits: Bool) {
+            // Where the kept end starts for a cut of `cut` UTF-16 units: whole characters only,
+            // never half an emoji or a letter without its accent. The last character stays whole
+            // too, even where nothing more fits.
+            func end(cut: Int) -> Int {
+                guard cut > 0, cut <= hostLength else { return keep }
                 let last = characters.rangeOfComposedCharacterSequence(at: keep + cut - 1)
-                let end = NSMaxRange(last) < plain.length ? NSMaxRange(last) : last.location
+                return max(keep, NSMaxRange(last) < plain.length ? NSMaxRange(last) : last.location)
+            }
+            func text(end: Int) -> NSAttributedString {
                 guard end > keep else { return Self.privateMarked(plain, onPage: word) }
                 let rest = NSMutableAttributedString(attributedString: plain.attributedSubstring(from: NSRange(location: end, length: plain.length - end)))
                 rest.insert(NSAttributedString(string: "…", attributes: rest.attributes(at: 0, effectiveRange: nil)), at: 0)
                 if keep > 0 { rest.insert(plain.attributedSubstring(from: NSRange(location: 0, length: keep)), at: 0) }
                 return Self.privateMarked(rest, onPage: word)
             }
+            func fit(end: Int) -> (text: NSAttributedString, kept: Int, fits: Bool) {
+                let shown = text(end: end)
+                return (shown, characters.substring(from: end).count, width(shown) <= room)
+            }
+            let whole = fit(end: keep)
             // The smallest cut that fits (a longer cut is never wider), found by halving: a long
             // private search query is a few measurements, not one per character.
             var low = 0, high = max(0, hostLength - 4)
-            guard width(text(cut: 0)) > room, high > 0 else { return (text(cut: 0), hostLength) }
+            guard !whole.fits, high > 0 else { return whole }
             while low < high {
                 let middle = (low + high) / 2
-                if width(text(cut: middle)) > room { low = middle + 1 } else { high = middle }
+                if width(text(end: end(cut: middle))) > room { low = middle + 1 } else { high = middle }
             }
-            return (text(cut: low), hostLength - low)
+            return fit(end: end(cut: low))
         }
         var result = fitted(word: true)
-        if result.1 < min(FixedChoices.privatePillKeepsHostCharacters, hostLength) { result = fitted(word: false) }
-        let wanted = result.0
+        if !result.fits || result.kept < min(FixedChoices.privatePillKeepsHostCharacters, hostCharacters) {
+            result = fitted(word: false)
+        }
+        let wanted = result.text
         privateFit = (whole, room, hostLabel.font, wanted)
         if hostLabel.attributedText != wanted { hostLabel.attributedText = wanted }
     }

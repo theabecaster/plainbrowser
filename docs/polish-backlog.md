@@ -117,6 +117,13 @@ and the pill's halo over dark pages are under "Device pass").
   tab on screen behind the fresh search showed a black thumbnail in the switcher. Seen in the
   test's relaunch only; not checked on origin/dev.
 
+### Downloads sheet and toast (2026-12-01, downloads lane design review)
+
+- **Show in Files row:** its folder and words start a little left of the file rows' icon column
+  and names; use the rows' icon column and text inset.
+- **Failed toast wrapping:** "flaky.zip didn't download" breaks inside "didn't download". Name on
+  the first line, the outcome on the second, for both toasts.
+
 ## Needs the owner
 
 - **Strip in the row** (inner landscape): a Safari compact-style row, the tabs beside the address,
@@ -126,6 +133,9 @@ and the pill's halo over dark pages are under "Device pass").
 
 ## Device pass (owner)
 
+- **Downloads (2026-12-01):** on the Duo, download a large file (a few hundred MB) and leave Plain
+  for a minute: it finishes, its toast shows on return, and Files shows no partial file meanwhile.
+  Relaunch: the Downloads row is in the page sheet and lists it.
 - **Tabs on the bar (2026-11-30):** on the Duo's inner screen and an iPad, with Safari 27 beside
   it (the 10-minute recording, tab-model doc 1.5): one tab shows the row; the hairline between
   flat tabs; the plate's fill; shrink then scroll at about 140 pt; × three times in a row keeps

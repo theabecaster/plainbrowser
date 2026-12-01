@@ -142,8 +142,10 @@ extension BrowserViewController {
         // The row's top and its clearance from the status corner are constants set before each
         // layout pass (`applyTopBarPlacement`).
         top.pillTop = pill.topAnchor.constraint(equalTo: view.topAnchor)
-        let pillClearLeading = pill.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor)
-        let pillClearTrailing = pill.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor)
+        // Left and right, not leading and trailing: the status corner is a place on the screen
+        // (`TopChromeGeometry.rowClearance` is in screen x), whatever the layout direction.
+        let pillClearLeading = pill.leftAnchor.constraint(greaterThanOrEqualTo: view.leftAnchor)
+        let pillClearTrailing = pill.rightAnchor.constraint(lessThanOrEqualTo: view.rightAnchor)
         top.pill = [
             top.pillTop,
             centered,
@@ -174,8 +176,8 @@ extension BrowserViewController {
         barLeading.priority = .defaultHigh
         let barTrailing = buttonBar.trailingAnchor.constraint(equalTo: lane.trailingAnchor, constant: -margin)
         barTrailing.priority = .defaultHigh
-        let barClearLeading = buttonBar.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor)
-        let barClearTrailing = buttonBar.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor)
+        let barClearLeading = buttonBar.leftAnchor.constraint(greaterThanOrEqualTo: view.leftAnchor)
+        let barClearTrailing = buttonBar.rightAnchor.constraint(lessThanOrEqualTo: view.rightAnchor)
         top.barTop = buttonBar.topAnchor.constraint(equalTo: view.topAnchor)
         top.bar = [
             top.barTop,
@@ -314,7 +316,9 @@ extension BrowserViewController {
         var center: CGFloat?
         if let geometry, let corner = geometry.corner {
             let cornerOnTrailing = corner.midX > geometry.width / 2
-            if cornerOnTrailing != layout.sidebarOnRight { center = geometry.rowTop + TopChromeGeometry.rowHeight / 2 }
+            // Both on the screen: Left's sidebar is on the right in a right-to-left layout.
+            let sidebarOnScreenRight = layout.sidebarOnRight != (view.effectiveUserInterfaceLayoutDirection == .rightToLeft)
+            if cornerOnTrailing != sidebarOnScreenRight { center = geometry.rowTop + TopChromeGeometry.rowHeight / 2 }
         }
         sidebar.setFirstRowCenter(center)
     }

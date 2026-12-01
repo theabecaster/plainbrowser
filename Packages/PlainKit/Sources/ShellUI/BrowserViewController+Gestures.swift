@@ -2,6 +2,7 @@
 import BrowserCore
 import DesignSystem
 import PerfSignposts
+import TabGalleryUI
 import UIKit
 import WebEngine
 

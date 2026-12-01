@@ -159,7 +159,7 @@ and the two-finger scrub closes the search field or the overview.
   (a drag, or Show Titles at its foot). Beside the sidebar the bar is **skinny** (owner,
   2026-12-01): the sidebar's toggle (`sidebar.leading` before Back with Left, `sidebar.trailing`
   after the pill with Right, the tabs slot's place; its long press the tabs menu), Back, Forward
-  and the pill with Reload; no Tabs, "+" or More. The sidebar holds what left the bar: New Tab
+  and a compact pill (36 pt of glass in the 44 pt row, subheadline text, a small Reload); no Tabs, "+" or More. The sidebar holds what left the bar: New Tab
   on its first row, then the tabs, then a footer under a hairline with the Private switch (a
   filled hand on a Horizon tile while on), All Tabs (the switcher; its long press the tabs menu),
   More (the page sheet, Settings inside) and Show Titles. It shows from the first tab, never

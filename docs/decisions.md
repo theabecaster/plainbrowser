@@ -5682,6 +5682,14 @@ tabs are." Design reviewed by Codex in two rounds before building.
   long press is still the tabs menu; its identifier is still `tabs`. Height and collapse are every
   top bar's: the band is the status row's and cannot be shorter than the items it shares, so
   "skinnier" is three 44 pt slots fewer, not a shorter band.
+- **The compact pill** (owner, 2026-12-01, through the lead: "the address bar and text field become
+  more compact, not just the space where the address bar lives"): on the skinny bar the pill's
+  glass is 36 pt (`FixedChoices.compactPillHeight`, iPadOS Safari's compact field) centered in
+  the row's 44 pt frame, which stays the touch target; host and field use the subheadline style
+  (Dynamic Type still scales it); the host's ends are 12 pt (`compactPillEndInset`, inside the
+  18 pt radius's straight run); Reload is the small scale of the subheadline glyph. The focused
+  field keeps the same metrics where it opens in the bar. One switch, `AddressPill.setCompact`,
+  set with the toggle's face. Known gap: the private host fit still measures at the body size.
 - **The page menu** goes to the sidebar footer's More (the same sheet, pointing from the row),
   and the pill's long press keeps it. Rejected: an "…" inside the pill (Codex round 1: the owner
   asked for the dots gone from the bar, and the pill is the bar).

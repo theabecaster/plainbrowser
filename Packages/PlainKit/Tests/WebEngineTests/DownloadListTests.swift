@@ -1,0 +1,221 @@
+#if canImport(UIKit)
+import Foundation
+import Storage
+import Testing
+import UIKit
+@testable import WebEngine
+
+/// The Downloads list: files land in the folder only once finished (staging outside Files),
+/// finished regular downloads are kept across launches while their file exists, private ones are
+/// never kept and leave with the private session, Clear List keeps the files, Delete File removes
+/// them, a failure leaves no file, and Retry downloads again.
+@MainActor
+@Suite(.serialized) struct DownloadListTests {
+    /// A store in memory standing in for the database.
+    final class MemoryStore: DownloadListStore, @unchecked Sendable {
+        private let lock = NSLock()
+        private var rows: [UUID: DownloadEntry] = [:]
+        /// A save that takes this long, as a database still opening does.
+        var saveDelay: Duration = .zero
+
+        var all: [DownloadEntry] { lock.withLock { Array(rows.values) } }
+
+        func entries() async -> [DownloadEntry] { lock.withLock { rows.values.sorted { $0.finishedAt < $1.finishedAt } } }
+        func save(_ entry: DownloadEntry) async {
+            if saveDelay > .zero { try? await Task.sleep(for: saveDelay) }
+            lock.withLock { rows[entry.id] = entry }
+        }
+        func remove(_ ids: [UUID]) async { lock.withLock { for id in ids { rows[id] = nil } } }
+        func removeAll() async { lock.withLock { rows = [:] } }
+    }
+
+    /// `/flaky.zip` stops half way the first time it is asked for (its connection closes before
+    /// its declared length), then answers in full.
+    final class Flaky: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        func next() -> Int { lock.withLock { count += 1; return count } }
+    }
+
+    static func route(flaky: Flaky) -> @Sendable (TestServer.Request) -> TestServer.Response {
+        { request in
+            switch request.path {
+            case "/notes.txt":
+                return .data(Data("notes".utf8), type: "text/plain", headers: ["Content-Disposition": "attachment; filename=\"notes.txt\""])
+            case "/archive.zip":
+                return .data(Data(count: 4096), type: "application/zip")
+            case "/flaky.zip":
+                if flaky.next() == 1 {
+                    // A declared length the body never reaches: the connection closes short.
+                    return .data(Data(count: 1000), type: "application/zip", headers: ["X-Declared-Length": "500000"])
+                }
+                return .data(Data(count: 1000), type: "application/zip")
+            default:
+                return Pages.route(request)
+            }
+        }
+    }
+
+    private func download(_ path: String, in harness: Harness, tab: Tab, count: Int) async throws -> Download {
+        tab.load(harness.server.url(path))
+        try await waitUntil("download \(path)") { harness.host.endedDownloads.count >= count }
+        return harness.host.endedDownloads[count - 1]
+    }
+
+    @Test func finishedFileMovesIntoTheFolderAndIsKept() async throws {
+        let store = MemoryStore()
+        let harness = try await Harness(downloadStore: store, route: Self.route(flaky: Flaky()))
+        defer { harness.cleanUp() }
+        let tab = try await harness.loadedTab("/a")
+        let item = try await download("/notes.txt", in: harness, tab: tab, count: 1)
+        let file = try #require(item.fileURL)
+        #expect(file.deletingLastPathComponent().standardizedFileURL == harness.pool.downloads.directory.standardizedFileURL)
+        #expect(try String(contentsOf: file, encoding: .utf8) == "notes")
+        // The staging folder is left empty.
+        let staging = (try? FileManager.default.contentsOfDirectory(atPath: harness.directory.appending(path: "Partial").path)) ?? []
+        #expect(staging.isEmpty)
+        try await waitUntil("kept") { store.all.count == 1 }
+        #expect(store.all.first?.fileName == "notes.txt")
+        #expect(store.all.first?.bytes == 5)
+    }
+
+    @Test func keptListComesBackWhileItsFileExists() async throws {
+        let store = MemoryStore()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-dl-\(UUID().uuidString)")
+        let folder = directory.appending(path: "Downloads")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("kept".utf8).write(to: folder.appending(path: "kept.txt"))
+        let keptID = UUID(), goneID = UUID()
+        await store.save(DownloadEntry(id: keptID, fileName: "kept.txt", sourceURL: nil, bytes: 4, finishedAt: Date()))
+        await store.save(DownloadEntry(id: goneID, fileName: "gone.txt", sourceURL: nil, bytes: 4, finishedAt: Date()))
+        // A partial file an earlier launch left.
+        let leftover = directory.appending(path: "Partial/\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: leftover, withIntermediateDirectories: true)
+
+        let harness = try await Harness(downloadStore: store, directory: directory)
+        defer { harness.cleanUp() }
+        let coordinator = harness.pool.downloads
+        await coordinator.load()
+        #expect(coordinator.downloads.map(\.id) == [keptID])
+        #expect(coordinator.downloads.first?.fileURL?.lastPathComponent == "kept.txt")
+        #expect(store.all.map(\.id) == [keptID], "a row whose file is gone is dropped")
+        #expect(!FileManager.default.fileExists(atPath: leftover.path), "leftover partial files go")
+
+        // Deleted in Files: the list drops it when it opens.
+        try FileManager.default.removeItem(at: folder.appending(path: "kept.txt"))
+        await coordinator.refreshFiles()
+        #expect(coordinator.downloads.isEmpty)
+        try await waitUntil("forgotten") { store.all.isEmpty }
+    }
+
+    @Test func clearListKeepsFilesAndDeleteFileRemovesIt() async throws {
+        let store = MemoryStore()
+        let harness = try await Harness(downloadStore: store, route: Self.route(flaky: Flaky()))
+        defer { harness.cleanUp() }
+        let tab = try await harness.loadedTab("/a")
+        let first = try await download("/notes.txt", in: harness, tab: tab, count: 1)
+        let second = try await download("/archive.zip", in: harness, tab: tab, count: 2)
+        let firstFile = try #require(first.fileURL), secondFile = try #require(second.fileURL)
+
+        second.deleteFile()
+        try await waitUntil("row and file gone") {
+            !harness.pool.downloads.downloads.contains { $0 === second } && !FileManager.default.fileExists(atPath: secondFile.path)
+        }
+
+        harness.pool.downloads.clearList()
+        #expect(harness.pool.downloads.downloads.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: firstFile.path), "Clear List keeps the files")
+        try await waitUntil("rows forgotten") { store.all.isEmpty }
+    }
+
+    /// A clear right after a finish is not undone by the finish's save still on its way.
+    @Test func clearIsNotUndoneByASlowSave() async throws {
+        let store = MemoryStore()
+        store.saveDelay = .milliseconds(400)
+        let harness = try await Harness(downloadStore: store, route: Self.route(flaky: Flaky()))
+        defer { harness.cleanUp() }
+        let tab = try await harness.loadedTab("/a")
+        _ = try await download("/notes.txt", in: harness, tab: tab, count: 1)
+        harness.pool.downloads.clearList()
+        try await Task.sleep(for: .milliseconds(900))
+        #expect(store.all.isEmpty)
+    }
+
+    /// Retry needs the tab open: a closed tab's failed row offers none.
+    @Test func retryNeedsTheTabOpen() async throws {
+        let harness = try await Harness(route: Self.route(flaky: Flaky()))
+        defer { harness.cleanUp() }
+        let tab = try await harness.loadedTab("/a")
+        let failed = try await download("/flaky.zip", in: harness, tab: tab, count: 1)
+        #expect(failed.canRetry)
+        harness.pool.close(tab)
+        #expect(!failed.canRetry)
+        failed.retry()
+        #expect(harness.pool.downloads.downloads.contains { $0 === failed }, "the row stays")
+    }
+
+    @Test func duplicateNamesGetANumber() async throws {
+        let harness = try await Harness(route: Self.route(flaky: Flaky()))
+        defer { harness.cleanUp() }
+        let tab = try await harness.loadedTab("/a")
+        let first = try await download("/notes.txt", in: harness, tab: tab, count: 1)
+        let second = try await download("/notes.txt", in: harness, tab: tab, count: 2)
+        #expect(first.fileURL?.lastPathComponent == "notes.txt")
+        #expect(second.fileURL?.lastPathComponent == "notes 2.txt")
+        #expect(second.filename == "notes 2.txt", "the row and the toast say the saved name")
+    }
+
+    @Test func failureLeavesNoFileAndRetryDownloadsAgain() async throws {
+        let harness = try await Harness(route: Self.route(flaky: Flaky()))
+        defer { harness.cleanUp() }
+        let tab = try await harness.loadedTab("/a")
+        let failed = try await download("/flaky.zip", in: harness, tab: tab, count: 1)
+        guard case .failed = failed.state else {
+            Issue.record("expected a failure: \(failed.state)")
+            return
+        }
+        let folder = harness.pool.downloads.directory
+        #expect(((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).isEmpty, "no partial file in Files")
+        let staging = (try? FileManager.default.contentsOfDirectory(atPath: harness.directory.appending(path: "Partial").path)) ?? []
+        #expect(staging.isEmpty, "the partial file is gone")
+        #expect(failed.canRetry)
+
+        failed.retry()
+        #expect(!harness.pool.downloads.downloads.contains { $0 === failed }, "the retry takes the row's place")
+        try await waitUntil("retried") { harness.host.endedDownloads.count >= 2 }
+        let retried = harness.host.endedDownloads[1]
+        #expect(retried.fileURL?.lastPathComponent == "flaky.zip")
+    }
+
+    @Test func privateDownloadsAreNeverKeptAndLeaveWithTheSession() async throws {
+        let store = MemoryStore()
+        let harness = try await Harness(downloadStore: store, route: Self.route(flaky: Flaky()))
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab(isPrivate: true)
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/a", in: tab)
+        let item = try await download("/notes.txt", in: harness, tab: tab, count: 1)
+        #expect(item.isPrivate)
+        #expect(item.fileURL != nil, "saved to the folder: the user asked for the file")
+        #expect(harness.pool.downloads.downloads.contains { $0 === item }, "listed in the private session")
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(store.all.isEmpty, "never kept")
+
+        harness.pool.downloads.endPrivateSession()
+        #expect(harness.pool.downloads.downloads.isEmpty)
+    }
+
+    @Test func forgetEndedEmptiesTheListAndTheStore() async throws {
+        let store = MemoryStore()
+        let harness = try await Harness(downloadStore: store, route: Self.route(flaky: Flaky()))
+        defer { harness.cleanUp() }
+        let tab = try await harness.loadedTab("/a")
+        let item = try await download("/notes.txt", in: harness, tab: tab, count: 1)
+        try await waitUntil("kept") { store.all.count == 1 }
+        harness.pool.downloads.forgetEnded()
+        #expect(harness.pool.downloads.downloads.isEmpty)
+        try await waitUntil("store empty") { store.all.isEmpty }
+        #expect(FileManager.default.fileExists(atPath: try #require(item.fileURL).path), "the file stays")
+    }
+}
+#endif

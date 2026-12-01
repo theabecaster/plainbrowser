@@ -202,8 +202,10 @@ public final class WebViewPool {
     ///   - pageScripts: user scripts added to each tab's own controller (Reader's check).
     ///   - thumbnailDirectory: where thumbnails are written. Defaults to Caches/Thumbnails, or a
     ///     temporary folder in an isolated test run (its pruning must never reach the owner's).
-    ///   - downloadDirectory: where downloads go. Defaults to Documents/Downloads (Files-visible),
-    ///     or a temporary folder in an isolated test run.
+    ///   - downloadDirectory: where downloads go when `downloads` is nil. Defaults to
+    ///     Documents/Downloads (Files-visible), or a temporary folder in an isolated test run.
+    ///   - downloads: the app's one coordinator, shared by every window's pool, so each window's
+    ///     Downloads lists the same files; nil makes one for this pool.
     ///   - pageZooms: remembered page zoom per site.
     ///   - passkeysEnabled: whether the app has the web-browser entitlement, so WebKit can use
     ///     passkeys. Tests pass both.
@@ -226,6 +228,7 @@ public final class WebViewPool {
         pageScripts: (any PageScripts)? = nil,
         thumbnailDirectory: URL? = nil,
         downloadDirectory: URL? = nil,
+        downloads: DownloadCoordinator? = nil,
         pageZooms: any SitePageZoomStore = InMemorySitePageZoomStore(),
         passkeysEnabled: Bool = FixedChoices.passkeysEnabled,
         darkPages: any PageAppearanceStore = InMemoryPageAppearanceStore(),
@@ -251,12 +254,14 @@ public final class WebViewPool {
         thumbnails = ThumbnailService(
             directory: thumbnailDirectory ?? TestIsolation.folder("Thumbnails") ?? caches.appending(path: "Thumbnails")
         )
-        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        downloads = DownloadCoordinator(
-            directory: downloadDirectory ?? TestIsolation.folder(EngineChoices.downloadsFolderName)
-                ?? documents.appending(path: EngineChoices.downloadsFolderName)
-        )
-        downloads.pool = self
+        if let downloads {
+            self.downloads = downloads
+        } else if let downloadDirectory {
+            self.downloads = DownloadCoordinator(directory: downloadDirectory)
+        } else {
+            let folders = Self.downloadFolders()
+            self.downloads = DownloadCoordinator(directory: folders.directory, stagingDirectory: folders.staging)
+        }
         let center = NotificationCenter.default
         let observe: (Notification.Name, @escaping @Sendable @MainActor (WebViewPool) -> Void) -> any NSObjectProtocol = { name, act in
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -273,6 +278,21 @@ public final class WebViewPool {
             observe(UIResponder.keyboardDidShowNotification) { $0.isKeyboardMoving = false },
             observe(UIResponder.keyboardDidHideNotification) { $0.isKeyboardMoving = false },
         ]
+    }
+
+    /// The folders the app's downloads use: Documents/Downloads (visible in Files) and its staging
+    /// folder in Caches, each a test run's own in an isolated run (TestIsolation), so a test or
+    /// perf run never writes into the owner's Downloads. The shell's one coordinator takes them
+    /// from here too (`AppStores`).
+    public static func downloadFolders() -> (directory: URL, staging: URL) {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        return (
+            TestIsolation.folder(EngineChoices.downloadsFolderName)
+                ?? documents.appending(path: EngineChoices.downloadsFolderName, directoryHint: .isDirectory),
+            TestIsolation.folder(EngineChoices.partialDownloadsFolderName)
+                ?? caches.appending(path: EngineChoices.partialDownloadsFolderName, directoryHint: .isDirectory)
+        )
     }
 
     isolated deinit {
@@ -1101,9 +1121,11 @@ public final class WebViewPool {
     /// Downloads `url` with the tab's cookies through `DownloadCoordinator`, as if the page had
     /// served it as an attachment. "Download Linked File" and "Save PDF to Files".
     func startDownload(_ url: URL, from tab: Tab) {
+        let isPrivate = tab.isPrivate
+        let session = downloads.privateSession
         perform(in: tab) { [weak self, weak tab] webView in
             webView.startDownload(using: URLRequest(url: url)) { download in
-                self?.downloads.adopt(download, from: tab)
+                self?.downloads.adopt(download, from: tab, isPrivate: isPrivate, privateSession: session, in: self)
             }
         }
     }

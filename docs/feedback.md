@@ -4,6 +4,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **A place to see downloads, and downloads handled properly (2026-12-01):** fixed, to check on
+  the device. Owner: "do we have a place where users can see downloads? can we handle them
+  properly?" Downloads (in the page sheet, and the toast's Show) now keeps finished downloads
+  across relaunches while their file is in Files, and every window lists the same ones. Clear
+  empties the list and keeps the files; Delete File removes one. A failed or cancelled download
+  has Retry. A file appears in Files only once it has finished, never as a partial file. Private
+  downloads are listed until the last private tab closes and never kept; Clear History and Data
+  empties the list. (Downloads lane.)
+
 - **New Tab from a New Tab opened out of the switcher acts funny (2026-11-30, build
   2611302134):** fixed, to check on the device. Owner: "if i tap new tab button in a new tab out
   of the switcher it acts funny check all scenarios so it works properly everywhere". Every way

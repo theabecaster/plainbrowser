@@ -242,8 +242,9 @@ extension BrowserViewController {
         }
     }
 
-    /// Downloads, in the app section while there are any this session; "1 in progress" while one
-    /// runs, so a download that started says so before it ends.
+    /// Downloads, in the app section while the list has a row (kept from earlier launches or
+    /// from this one); "1 in progress" while one runs, so a download that started says so before
+    /// it ends.
     func downloadsMenuItems() -> [UIMenuElement] {
         let downloads = session.pool.downloads.downloads
         guard currentRules().downloads else { return [] }
@@ -256,6 +257,8 @@ extension BrowserViewController {
         return [item]
     }
 
+    /// The one way in to the Downloads sheet: the page sheet's row, the download toast's Show, and
+    /// any other place that offers Downloads (a sidebar footer) call this.
     func showDownloads() {
         let sheet = sheets.downloads(source: session.pool.downloads) { [weak self] in self?.closeSheet() }
         present(sheet, signpost: Signposts.downloadsShow)

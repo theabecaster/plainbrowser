@@ -113,7 +113,8 @@ public struct ChromeState: Sendable, Equatable {
     public var isFindOpen = false
     /// The search field is open (Editing mode).
     public var isEditing = false
-    /// Downloads ran or run this session.
+    /// The Downloads list has a row: one running, or one kept (this launch's, or an earlier
+    /// launch's whose file is still there).
     public var hasDownloads = false
     /// The search field holds a query (not only spaces).
     public var hasQuery = false
@@ -484,7 +485,7 @@ public struct ControlRules: Sendable, Equatable {
         return state.isReaderOpen || (state.condition == .loaded && state.isReaderAvailable && !state.isPDF)
     }
 
-    /// Downloads: while any ran this session.
+    /// Downloads: while the list isn't empty.
     public var downloads: Bool { state.hasDownloads }
 
     /// Open in Other Pane: a page that shows, where a split can show and none does yet.

@@ -69,7 +69,14 @@ public enum PreviewData {
         init(directory: URL, downloads: [SampleDownload]) {
             self.directory = directory
             self.downloads = downloads
+            for item in downloads { item.list = self }
         }
+
+        public func clearList() {
+            downloads.removeAll { !$0.isInProgress }
+        }
+
+        public func refreshFiles() async {}
     }
 
     @Observable
@@ -80,12 +87,17 @@ public enum PreviewData {
         public private(set) var fileURL: URL?
         public private(set) var isInProgress = false
         public private(set) var isCancelled = false
+        private let isFailed: Bool
+        @ObservationIgnored weak var list: SampleDownloads?
+
+        public var canRetry: Bool { !isInProgress && fileURL == nil && (isFailed || isCancelled) }
 
         init(_ name: String, file: URL? = nil, bytes: Int64 = 0, cancelled: Bool = false, failed: Bool = false,
              running completed: Int64? = nil, of total: Int64 = 0) {
             filename = name
             fileURL = file
             isCancelled = cancelled
+            isFailed = failed
             isInProgress = completed != nil
             progress = Progress(totalUnitCount: completed == nil ? bytes : total)
             progress.completedUnitCount = completed ?? bytes
@@ -94,6 +106,15 @@ public enum PreviewData {
         public func cancel() {
             isInProgress = false
             isCancelled = true
+        }
+
+        public func retry() {
+            isCancelled = false
+            isInProgress = true
+        }
+
+        public func deleteFile() {
+            list?.downloads.removeAll { $0 === self }
         }
     }
 

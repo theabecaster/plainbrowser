@@ -2,6 +2,7 @@
 import ContentBlocking
 import Foundation
 import Storage
+import WebEngine
 
 /// What every window of the app shares (per-window browser state with app-wide stores,
 /// docs/plan.md, section 6): the tabs in every window, the per-site choices (desktop or mobile,
@@ -17,6 +18,8 @@ public final class AppStores {
     let darkPages: StoragePageAppearanceStore
     let cookieBannerSites: StorageSiteCookieBannersStore
     let blocker: ContentBlocker
+    /// Every window's downloads: one list, kept across launches in the database.
+    let downloads: DownloadCoordinator
     /// Each profile's history database (Personal's is the main one), opened once for every window.
     public let profileData: ProfileDatabases
     private var loading: Task<Bool, Never>?
@@ -36,6 +39,11 @@ public final class AppStores {
         darkPages = StoragePageAppearanceStore(database: database)
         cookieBannerSites = StorageSiteCookieBannersStore(database: database)
         blocker = ContentBlocker(allowListStore: StorageSiteAllowListStore(database: database))
+        // The pool decides the folders, each through TestIsolation (scripts/lib/check-isolation.zsh).
+        let folders = WebViewPool.downloadFolders()
+        downloads = DownloadCoordinator(
+            directory: folders.directory, stagingDirectory: folders.staging, store: StorageDownloadStore(database: database)
+        )
     }
 
     /// Loads the per-site choices once; later windows wait for the same load. Returns whether Dark

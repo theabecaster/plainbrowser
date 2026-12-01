@@ -1,7 +1,9 @@
 #if canImport(UIKit)
+import BrowserCore
 import Foundation
 import Observation
 import PerfSignposts
+import Storage
 import UIKit
 import WebKit
 
@@ -16,30 +18,82 @@ public final class Download: Identifiable {
         case cancelled
     }
 
-    public let id = UUID()
+    public let id: UUID
     public let sourceURL: URL?
     /// The tab whose page started it.
     public let tabID: UUID?
+    /// Started from a private tab: listed only while the private session lasts, never kept
+    /// (docs/privacy.md).
+    public let isPrivate: Bool
     public internal(set) var filename: String
     public internal(set) var state = State.inProgress
+    /// When it finished, for the kept list's order.
+    @ObservationIgnored var finishedAt: Date?
     /// WebKit's progress, updated many times a second, so it is not observed: bind it with
     /// `UIProgressView.observedProgress`.
     @ObservationIgnored public let progress: Progress
 
     @ObservationIgnored weak var webKitDownload: WKDownload?
-    @ObservationIgnored var destination: URL?
+    /// Where WebKit writes while it runs: a folder of its own outside Files
+    /// (`DownloadCoordinator.stagingDirectory`), so a partial file never shows in Files.
+    @ObservationIgnored var staging: URL?
     @ObservationIgnored weak var coordinator: DownloadCoordinator?
+    /// The window's pool that started it: its shell hears the end, and Retry runs there.
+    @ObservationIgnored weak var pool: WebViewPool?
+    /// The tab that started it, while it is open: Retry downloads again with its cookies.
+    @ObservationIgnored weak var tab: Tab?
+    /// The private session it started in (`DownloadCoordinator.privateSession`).
+    @ObservationIgnored var privateSession = 0
 
-    init(sourceURL: URL?, tabID: UUID?, progress: Progress) {
+    init(id: UUID = UUID(), sourceURL: URL?, tabID: UUID?, isPrivate: Bool = false, progress: Progress) {
+        self.id = id
         self.sourceURL = sourceURL
         self.tabID = tabID
+        self.isPrivate = isPrivate
         self.progress = progress
         filename = sourceURL?.lastPathComponent ?? "download"
+    }
+
+    /// A finished download kept from an earlier launch.
+    init(entry: DownloadEntry, file: URL) {
+        id = entry.id
+        sourceURL = entry.sourceURL
+        tabID = nil
+        isPrivate = false
+        progress = Progress(totalUnitCount: entry.bytes)
+        progress.completedUnitCount = entry.bytes
+        filename = entry.fileName
+        state = .finished(file)
+        finishedAt = entry.finishedAt
     }
 
     public func cancel() {
         guard state == .inProgress, let download = webKitDownload else { return }
         coordinator?.cancel(download)
+    }
+
+    /// Failed or cancelled, from a web address, and its tab still open (its cookies and profile
+    /// are what the download needs). A `blob:` address belonged to a page that may be gone.
+    public var canRetry: Bool {
+        switch state {
+        case .failed, .cancelled: break
+        case .inProgress, .finished: return false
+        }
+        guard let scheme = sourceURL?.scheme?.lowercased(), ["http", "https", "data"].contains(scheme) else { return false }
+        // A closed tab keeps no pool (`WebViewPool.close`).
+        guard let tab, let pool else { return false }
+        return tab.pool === pool
+    }
+
+    /// Downloads it again from its tab; the new download takes this row's place.
+    public func retry() {
+        guard canRetry else { return }
+        coordinator?.retry(self)
+    }
+
+    /// Deletes the finished file and its row.
+    public func deleteFile() {
+        coordinator?.deleteFile(of: self)
     }
 
     // MARK: For the downloads list and Quick Look
@@ -55,42 +109,185 @@ public final class Download: Identifiable {
     public var isCancelled: Bool { state == .cancelled }
 }
 
-/// Runs every `WKDownload` (docs/plan.md, M4): picks a unique file name in the downloads folder,
-/// reports start and end to the shell, and falls back to reading `blob:` URLs from the page when
-/// WebKit can't download them itself (a page that revokes the blob URL too early, for one).
+/// Runs every `WKDownload` (docs/plan.md, M4), for every window: one per app, so each window's
+/// Downloads lists the same files. WebKit writes into a staging folder outside Files; a finished
+/// file moves into the downloads folder under a free name (`name 2.ext`), so a partial or failed
+/// file never shows in Files. Finished downloads from regular tabs are kept (`DownloadListStore`)
+/// while their file exists; private ones are listed until the private session ends. Falls back to
+/// reading `blob:` URLs from the page when WebKit can't download them itself (a page that revokes
+/// the blob URL too early, for one).
 @Observable
 public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
     @ObservationIgnored public let directory: URL
-    /// Downloads since launch, newest last. Observed, so a downloads list updates as they start.
+    /// Where running downloads are written, outside Files.
+    @ObservationIgnored let stagingDirectory: URL
+    /// Kept downloads first (oldest first), then this launch's. Observed, so a downloads list
+    /// updates as they start and go.
     public private(set) var downloads: [Download] = []
 
-    @ObservationIgnored weak var pool: WebViewPool?
+    @ObservationIgnored private let store: (any DownloadListStore)?
     @ObservationIgnored private var active: [ObjectIdentifier: Download] = [:]
     @ObservationIgnored private var frames: [ObjectIdentifier: WKFrameInfo] = [:]
     /// Blob fallbacks in progress (they no longer have a `WKDownload`).
     /// Download id to tab id.
     @ObservationIgnored private var blobReads: [UUID: UUID?] = [:]
-    /// Destinations handed to WebKit but not written yet, so two downloads of the same name in
-    /// flight get different files.
+    /// Final names picked but not moved into yet, so two downloads of the same name finishing
+    /// together get different files.
     @ObservationIgnored private var reserved: Set<URL> = []
     /// Keeps the app running while downloads are in progress after it leaves the screen.
     @ObservationIgnored private var backgroundTask: BackgroundWork?
+    @ObservationIgnored private var loading: Task<Void, Never>?
+    /// Downloads WebKit is done with whose file is still being moved, failed or cancelled:
+    /// the background task lasts until they end.
+    @ObservationIgnored private var finishing: Set<UUID> = []
+    /// The kept list's writes, one after another, so a clear is never undone by a save that was
+    /// still on its way.
+    @ObservationIgnored private var persisting: Task<Void, Never>?
+    /// Bumped by Clear List and Clear History and Data: a launch read still on its way is
+    /// dropped (it read rows that are gone now).
+    @ObservationIgnored private var clears = 0
+    /// Bumped when the app's last private tab closes: private rows of an earlier session go.
+    @ObservationIgnored private(set) var privateSession = 0
 
-    init(directory: URL) {
+    /// - Parameters:
+    ///   - directory: the downloads folder (Documents/Downloads, visible in Files).
+    ///   - stagingDirectory: where running downloads are written; nil for a folder in Caches next
+    ///     to `directory`'s name.
+    ///   - store: where finished downloads are kept across launches; nil keeps the list in memory.
+    public init(directory: URL, stagingDirectory: URL? = nil, store: (any DownloadListStore)? = nil) {
         self.directory = directory
+        self.stagingDirectory = stagingDirectory
+            ?? directory.deletingLastPathComponent().appending(path: ".\(directory.lastPathComponent)-partial", directoryHint: .isDirectory)
+        self.store = store
     }
 
-    func adopt(_ download: WKDownload, from tab: Tab?) {
+    // MARK: The kept list
+
+    /// Reads the kept list once (later calls wait for the same read), drops rows whose file is
+    /// gone, and empties the staging folder of what an earlier launch left. Off the main thread.
+    public func load() async {
+        if let loading { return await loading.value }
+        let task = Task { [store, directory, stagingDirectory] in
+            let clearsAtStart = clears
+            let running = Set(downloads.map(\.id.uuidString))
+            await Self.removeStaging(in: stagingDirectory, keeping: running)
+            guard let store else { return }
+            // After every write queued before it (a clear among them), so it never reads rows a
+            // clear already asked to remove.
+            await persisting?.value
+            let entries = await store.entries()
+            let existing = await Self.existing(entries.map { directory.appending(path: $0.fileName) })
+            var kept: [Download] = []
+            var gone: [UUID] = []
+            for entry in entries {
+                let file = directory.appending(path: entry.fileName)
+                if existing.contains(file) { kept.append(Download(entry: entry, file: file)) } else { gone.append(entry.id) }
+            }
+            persist { [gone] in await store.remove(gone) }
+            // Cleared while reading: what was read is gone.
+            guard clears == clearsAtStart else { return }
+            let known = Set(downloads.map(\.id))
+            kept.removeAll { known.contains($0.id) }
+            for item in kept { item.coordinator = self }
+            downloads.insert(contentsOf: kept, at: 0)
+        }
+        loading = task
+        await task.value
+    }
+
+    /// The list opened: rows whose file was deleted in Files go. Off the main thread.
+    public func refreshFiles() async {
+        let finished = downloads.compactMap { item in item.fileURL.map { (item, $0) } }
+        guard !finished.isEmpty else { return }
+        let existing = await Self.existing(finished.map(\.1))
+        let gone = finished.filter { !existing.contains($0.1) }.map(\.0)
+        guard !gone.isEmpty else { return }
+        remove(gone)
+    }
+
+    /// Clear List: every row that ended goes, kept ones included; the files stay, and running
+    /// downloads keep going.
+    public func clearList() {
+        Signposts.signposter.emitEvent(Signposts.downloadsClear)
+        forgetEnded()
+    }
+
+    /// Clear History and Data: the list goes as with Clear List, and every kept row with it.
+    public func forgetEnded() {
+        clears += 1
+        downloads.removeAll { !$0.isInProgress }
+        // Only finished rows are kept, so every kept row is one that ended.
+        guard let store else { return }
+        persist { await store.removeAll() }
+    }
+
+    /// The app's last private tab closed: its downloads leave the list (their files stay in
+    /// Files, where the user saved them). One still running goes when it ends.
+    public func endPrivateSession() {
+        privateSession += 1
+        downloads.removeAll { $0.isPrivate && !$0.isInProgress }
+    }
+
+    func deleteFile(of item: Download) {
+        guard let file = item.fileURL else { return }
+        Signposts.signposter.emitEvent(Signposts.downloadDelete)
+        Task {
+            // The row goes once the file is gone, so a file that could not be deleted keeps its
+            // row (and Delete File) rather than staying in Files unlisted.
+            guard await Self.deleteFile(file) else { return }
+            remove([item])
+        }
+    }
+
+    private func remove(_ items: [Download]) {
+        let ids = Set(items.map(\.id))
+        downloads.removeAll { ids.contains($0.id) }
+        let kept = items.filter { !$0.isPrivate }.map(\.id)
+        guard let store, !kept.isEmpty else { return }
+        persist { await store.remove(kept) }
+    }
+
+    /// Runs `write` after every write queued before it.
+    private func persist(_ write: @escaping @Sendable () async -> Void) {
+        let previous = persisting
+        persisting = Task {
+            await previous?.value
+            await write()
+        }
+    }
+
+    // MARK: Starting
+
+    /// - Parameters:
+    ///   - isPrivate: read from the tab before WebKit's answer: the tab may have closed by then,
+    ///     and a private download must never be taken for a regular one.
+    ///   - privateSession: the private session it started in, read at the same time, so a
+    ///     session that ended meanwhile still takes its row with it.
+    func adopt(_ download: WKDownload, from tab: Tab?, isPrivate: Bool, privateSession: Int, in pool: WebViewPool?) {
         download.delegate = self
-        let item = Download(sourceURL: download.originalRequest?.url, tabID: tab?.id, progress: download.progress)
+        let item = Download(
+            sourceURL: download.originalRequest?.url, tabID: tab?.id, isPrivate: isPrivate,
+            progress: download.progress
+        )
         item.webKitDownload = download
         item.coordinator = self
+        item.pool = pool
+        item.tab = tab
+        item.privateSession = privateSession
         active[ObjectIdentifier(download)] = item
         frames[ObjectIdentifier(download)] = download.originatingFrame
         downloads.append(item)
         if backgroundTask == nil { backgroundTask = BackgroundWork.begin("Plain.downloads") }
         Signposts.signposter.emitEvent(Signposts.download, "started")
         pool?.host?.downloadDidStart(item)
+    }
+
+    /// Retry: the row goes and the same address downloads again from its tab.
+    func retry(_ item: Download) {
+        guard item.canRetry, let url = item.sourceURL, let tab = item.tab, let pool = item.pool else { return }
+        Signposts.signposter.emitEvent(Signposts.downloadRetry)
+        downloads.removeAll { $0.id == item.id }
+        pool.startDownload(url, from: tab)
     }
 
     // MARK: WKDownloadDelegate
@@ -101,32 +298,49 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         guard let item = active[ObjectIdentifier(download)] else { return nil }
         let name = NavigationRules.sanitizedFilename(suggestedFilename)
         item.filename = name
-        guard let destination = await reserveDestination(for: name) else { return nil }
-        // Cancelled while the name was being picked.
+        let staging = stagingDirectory.appending(path: item.id.uuidString, directoryHint: .isDirectory).appending(path: name)
+        guard (try? await Self.makeFolder(staging.deletingLastPathComponent())) != nil else { return nil }
+        // Cancelled while the folder was being made.
         guard active[ObjectIdentifier(download)] === item else {
-            reserved.remove(destination)
+            await Self.delete(staging.deletingLastPathComponent())
             return nil
         }
-        item.destination = destination
-        return destination
+        item.staging = staging
+        return staging
     }
 
     public func downloadDidFinish(_ download: WKDownload) {
         guard let item = take(download) else { return }
-        if let destination = item.destination {
-            end(item, .finished(destination))
-        } else {
+        guard let staging = item.staging else {
             end(item, .failed("No destination"))
+            return
+        }
+        Task {
+            do {
+                let (file, bytes) = try await moveIntoDownloads(staging, named: item.filename)
+                if item.progress.completedUnitCount <= 0 { item.progress.completedUnitCount = bytes }
+                item.filename = file.lastPathComponent
+                end(item, .finished(file))
+            } catch {
+                await Self.delete(staging.deletingLastPathComponent())
+                end(item, .failed(error.localizedDescription))
+            }
         }
     }
 
     public func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
         let frame = frames[ObjectIdentifier(download)]
         guard let item = take(download) else { return }
+        // Retry starts again from the address, so the partial file has no use.
+        let staging = item.staging?.deletingLastPathComponent()
         if let url = item.sourceURL, url.scheme == "blob", let frame, let webView = frame.webView {
+            if let staging { Task { await Self.delete(staging) } }
             readBlob(url, from: webView, frame: frame, into: item)
         } else {
-            end(item, .failed(error.localizedDescription))
+            Task {
+                if let staging { await Self.delete(staging) }
+                end(item, .failed(error.localizedDescription))
+            }
         }
     }
 
@@ -135,8 +349,8 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         download.cancel { [weak self] _ in
             guard let self, let item = self.take(download) else { return }
             Task {
-                // The partial file goes off the main thread; the name stays reserved until then.
-                if let destination = item.destination { await Self.delete(destination) }
+                // The partial file goes off the main thread.
+                if let staging = item.staging { await Self.delete(staging.deletingLastPathComponent()) }
                 self.end(item, .cancelled)
             }
         }
@@ -158,11 +372,12 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
                 guard let destination = await reserveDestination(for: item.filename) else {
                     throw URLError(.cannotCreateFile)
                 }
-                item.destination = destination
+                defer { reserved.remove(destination) }
                 let bytes = try await Self.write(base64: base64, to: destination)
                 // The list shows the size from the progress, as for WebKit's downloads.
                 item.progress.totalUnitCount = Int64(bytes)
                 item.progress.completedUnitCount = Int64(bytes)
+                item.filename = destination.lastPathComponent
                 end(item, .finished(destination))
             } catch {
                 end(item, .failed(error.localizedDescription))
@@ -172,28 +387,60 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
 
     // MARK: Helpers
 
+    /// WebKit is done with `download`: its row still runs until `end` (a move, a delete).
     private func take(_ download: WKDownload) -> Download? {
         frames[ObjectIdentifier(download)] = nil
-        return active.removeValue(forKey: ObjectIdentifier(download))
+        let item = active.removeValue(forKey: ObjectIdentifier(download))
+        if let item { finishing.insert(item.id) }
+        return item
     }
 
     func hasActiveDownload(fromTab id: UUID) -> Bool {
         active.values.contains { $0.tabID == id } || blobReads.values.contains(id)
     }
 
+    /// Whether any download is running (the background task, a test's wait).
+    var isRunning: Bool { !active.isEmpty || !blobReads.isEmpty || !finishing.isEmpty }
+
     private func end(_ item: Download, _ state: Download.State) {
-        if let destination = item.destination { reserved.remove(destination) }
         blobReads[item.id] = nil
-        if active.isEmpty, blobReads.isEmpty {
+        finishing.remove(item.id)
+        if !isRunning {
             backgroundTask?.end()
             backgroundTask = nil
         }
         item.state = state
+        if case .finished(let file) = state {
+            item.finishedAt = Date()
+            keep(item, file: file)
+        }
         Signposts.signposter.emitEvent(Signposts.download, "\(Self.label(state), privacy: .public)")
-        pool?.host?.downloadDidEnd(item)
+        item.pool?.host?.downloadDidEnd(item)
+        // A private download of a session that has ended leaves the list as it ends.
+        if item.isPrivate, item.privateSession != privateSession {
+            downloads.removeAll { $0.id == item.id }
+        }
     }
 
-    /// A free file name, reserved until the download ends. The disk check runs off the main
+    /// Writes a finished regular download to the kept list.
+    private func keep(_ item: Download, file: URL) {
+        guard !item.isPrivate, let store, downloads.contains(where: { $0 === item }) else { return }
+        let entry = DownloadEntry(
+            id: item.id, fileName: file.lastPathComponent, sourceURL: item.sourceURL,
+            bytes: item.progress.completedUnitCount, finishedAt: item.finishedAt ?? Date()
+        )
+        persist { await store.save(entry) }
+    }
+
+    /// Moves a finished staging file into the downloads folder under a free name.
+    private func moveIntoDownloads(_ staging: URL, named name: String) async throws -> (URL, Int64) {
+        guard let destination = await reserveDestination(for: name) else { throw URLError(.cannotCreateFile) }
+        defer { reserved.remove(destination) }
+        let bytes = try await Self.move(staging, to: destination)
+        return (destination, bytes)
+    }
+
+    /// A free file name, reserved until the caller writes it. The disk check runs off the main
     /// thread; the reservation is checked again after it, so concurrent picks never collide.
     private func reserveDestination(for name: String) async -> URL? {
         while true {
@@ -237,8 +484,51 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
     }
 
     @concurrent
+    nonisolated static func makeFolder(_ url: URL) async throws {
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    }
+
+    /// Moves `staging` to `destination` and removes its staging folder; returns the file's size.
+    @concurrent
+    nonisolated static func move(_ staging: URL, to destination: URL) async throws -> Int64 {
+        let files = FileManager.default
+        try files.moveItem(at: staging, to: destination)
+        try? files.removeItem(at: staging.deletingLastPathComponent())
+        let size = (try? files.attributesOfItem(atPath: destination.path)[.size] as? NSNumber)?.int64Value
+        return size ?? 0
+    }
+
+    /// The staging folders but those of running downloads (`keeping`, by id).
+    @concurrent
+    nonisolated static func removeStaging(in folder: URL, keeping running: Set<String>) async {
+        let files = FileManager.default
+        guard let names = try? files.contentsOfDirectory(atPath: folder.path) else { return }
+        for name in names where !running.contains(name) {
+            try? files.removeItem(at: folder.appending(path: name))
+        }
+    }
+
+    /// Which of `files` exist.
+    @concurrent
+    nonisolated static func existing(_ files: [URL]) async -> Set<URL> {
+        Set(files.filter { FileManager.default.fileExists(atPath: $0.path) })
+    }
+
+    @concurrent
     nonisolated static func delete(_ url: URL) async {
         try? FileManager.default.removeItem(at: url)
+    }
+
+    /// Deletes `file`; true when it is gone (already missing counts).
+    @concurrent
+    nonisolated static func deleteFile(_ file: URL) async -> Bool {
+        let files = FileManager.default
+        do {
+            try files.removeItem(at: file)
+            return true
+        } catch {
+            return !files.fileExists(atPath: file.path)
+        }
     }
 
     @concurrent

@@ -340,6 +340,15 @@ public final class TabGalleryViewController: UIViewController {
         let anchor = metrics.width > 0 ? focusedSlot() : nil
         let oldThumbnail = CGSize(width: metrics.cardWidth, height: metrics.thumbnailHeight)
         metrics = next
+        // A new width or style (a fold, a rotation, the sparse grid): split cards and their holes
+        // follow it, before anything is placed.
+        let previousPairs = pairs
+        pairs = splitHalves(in: order, style: next.style)
+        slots = restingSlots()
+        slotOrder = Self.slotOrder(slots)
+        if previousPairs != pairs {
+            for (id, card) in cards where previousPairs[id] != pairs[id] { configure(card, id: id) }
+        }
         // The cascade's flicks slow down sooner than a list's (`FixedChoices.galleryCascadeDeceleration`,
         // UIKit's `.fast`; it honors only its two rates).
         let deceleration = next.style == .cascade
@@ -516,13 +525,26 @@ public final class TabGalleryViewController: UIViewController {
         let previousSlots = slots
         let oldSelection = selectedID
         order = tabs.map(\.id)
-        pairs = splitHalves(in: order)
+        // A lone card sits centered (the New Tab button is under it, in the bar): in the grid,
+        // going to or from it moves every card at once, so the change crossfades instead of
+        // sliding from slot to slot.
+        var next = metrics
+        // What the tab count decides in the grid: a lone card centered, a few tabs on a wide
+        // screen larger and centered. A zoom under way measured the cards where they are, so
+        // these wait for its end (`setTransitionLock` reads the tabs again).
+        if !isTransitionLocked {
+            next.centeredRow = order.count == 1 ? 1 : 0
+            next.tabCount = order.count
+        }
+        // Split cards and their holes from the geometry the cards will have.
+        let previousPairs = pairs
+        pairs = splitHalves(in: order, style: next.style)
         var nextItems: [UUID: TabGalleryItem] = [:]
         nextItems.reserveCapacity(tabs.count)
         var nextSlots: [UUID: Int] = [:]
         nextSlots.reserveCapacity(tabs.count)
         let starts = Set(order.indices.filter { pairs[order[$0]]?.isLeft == true })
-        let gridSlots = metrics.gridSlots(count: order.count, splitStarts: starts)
+        let gridSlots = next.gridSlots(count: order.count, splitStarts: starts)
         for (index, tab) in tabs.enumerated() {
             nextItems[tab.id] = tab
             nextSlots[tab.id] = gridSlots[index]
@@ -543,17 +565,6 @@ public final class TabGalleryViewController: UIViewController {
         slots = nextSlots
         slotOrder = Self.slotOrder(nextSlots)
         selectedID = dataSource.selectedTabID
-        // A lone card sits centered (the New Tab button is under it, in the bar): in the grid,
-        // going to or from it moves every card at once, so the change crossfades instead of
-        // sliding from slot to slot.
-        var next = metrics
-        // What the tab count decides in the grid: a lone card centered, a few tabs on a wide
-        // screen larger and centered. A zoom under way measured the cards where they are, so
-        // these wait for its end (`setTransitionLock` reads the tabs again).
-        if !isTransitionLocked {
-            next.centeredRow = order.count == 1 ? 1 : 0
-            next.tabCount = order.count
-        }
         let centeredRow = next.centeredRow
         // The sparse grid coming, going or changing its rows moves every card as well: one
         // crossfade, with the new sizes inside it.
@@ -604,7 +615,10 @@ public final class TabGalleryViewController: UIViewController {
         // Cards whose content changed are configured again.
         for (id, card) in cards {
             guard let item = nextItems[id] else { continue }
-            if previous[id] != item || id == oldSelection || id == selectedID { configure(card, id: id) }
+            // A split made, separated or swapped changes a card's ×, swipe and menu too.
+            if previous[id] != item || id == oldSelection || id == selectedID || previousPairs[id] != pairs[id] {
+                configure(card, id: id)
+            }
         }
         let finish = {
             Signposts.signposter.endInterval(Signposts.galleryReload, state)
@@ -927,8 +941,8 @@ public final class TabGalleryViewController: UIViewController {
 
     /// The split halves among `order`: a split the data source names whose left half is right
     /// before its right half. Only in the grid; the cascade lists a split as two cards.
-    private func splitHalves(in order: [UUID]) -> [UUID: SplitHalf] {
-        guard metrics.style == .grid, FixedChoices.switcherSplitIsOneCard else { return [:] }
+    private func splitHalves(in order: [UUID], style: TabGalleryMetrics.Style) -> [UUID: SplitHalf] {
+        guard style == .grid, FixedChoices.switcherSplitIsOneCard else { return [:] }
         let splits = dataSource.splits
         guard !splits.isEmpty else { return [:] }
         var position: [UUID: Int] = [:]
@@ -1109,6 +1123,7 @@ public final class TabGalleryViewController: UIViewController {
 
     /// Whether `id`'s card is half of a split card: the shell zooms the whole split for it.
     public func isSplitCard(_ id: UUID) -> Bool { pairs[id] != nil }
+    func splitPartner(of id: UUID) -> UUID? { pairs[id]?.partner }
 
     /// Hides the preview of `id`'s card (and shows every other) while a transition stands in for
     /// it; a split card's two halves together. `nil` shows them all.

@@ -145,7 +145,14 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
     }
 
     private func moveReorder(toward location: CGPoint) {
-        guard let current = reorder, let target = slot(at: location), target != current.slot else { return }
+        guard let current = reorder, var target = slot(at: location) else { return }
+        // Never between a split card's halves: the card moves past the split whole.
+        let others = order.filter { $0 != current.id }
+        if target > 0, target < others.count, isSplitCard(others[target]), isSplitCard(others[target - 1]),
+           splitPartner(of: others[target - 1]) == others[target] {
+            target += 1
+        }
+        guard target != current.slot else { return }
         reorder = (current.id, target)
         // Everyone else keeps their order around the dragged card's new place.
         var arranged = order.filter { $0 != current.id }

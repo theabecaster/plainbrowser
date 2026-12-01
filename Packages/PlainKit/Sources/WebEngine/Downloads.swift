@@ -198,7 +198,7 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
                 let file = directory.appending(path: entry.fileName)
                 if existing.contains(file) { kept.append(Download(entry: entry, file: file)) } else { gone.append(entry.id) }
             }
-            persist { await store.remove(gone) }
+            persist { [gone] in await store.remove(gone) }
             // Cleared while reading: what was read is gone.
             guard clears == clearsAtStart else { return }
             let known = Set(downloads.map(\.id))

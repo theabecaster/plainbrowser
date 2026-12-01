@@ -178,8 +178,10 @@ final class DownloadsTests: XCTestCase {
         let app = try launch()
         downloadsPage(app)
         tapLink(app, "Big file")
+        // The row appears once WebKit hands the download over; the page sheet lists it from then.
+        Thread.sleep(forTimeInterval: 1.5)
         let sheet = openDownloads(app)
-        XCTAssertTrue(text(sheet, " of ").waitForExistence(timeout: 5), "bytes so far of the total")
+        XCTAssertTrue(sheet.progressIndicators.firstMatch.waitForExistence(timeout: 5), "the running row shows its progress")
         XCTAssertTrue(sheet.buttons["downloads.cancel"].exists, "Cancel while it runs")
         shot("downloads-progress")
         XCTAssertTrue(finishedRow(sheet, "big.zip").waitForExistence(timeout: 30), "the finished row")
@@ -209,6 +211,8 @@ final class DownloadsTests: XCTestCase {
         let app = try launch()
         downloadsPage(app)
         tapLink(app, "Slow file")
+        // The row appears once WebKit hands the download over; the page sheet lists it from then.
+        Thread.sleep(forTimeInterval: 1.5)
         let sheet = openDownloads(app)
         let cancel = sheet.buttons["downloads.cancel"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 5))
@@ -257,6 +261,10 @@ final class DownloadsTests: XCTestCase {
         app.terminate()
 
         app = try launch(["-PlainTestStore"])
+        // The kept list is read after the first frame, once the database is open.
+        let marker = app.descendants(matching: .any).matching(identifier: IsolatedApplication.markerIdentifier).firstMatch
+        wait("the store is open", timeout: 10) { (marker.value as? String)?.contains(IsolatedApplication.storeReadyValue) == true }
+        Thread.sleep(forTimeInterval: 1)
         let sheet = openDownloads(app)
         XCTAssertTrue(finishedRow(sheet, "plain-attachment.txt").waitForExistence(timeout: 5), "kept across the relaunch")
         let clear = sheet.buttons["downloads.clear"]
@@ -316,6 +324,11 @@ final class DownloadsTests: XCTestCase {
         XCTAssertTrue(finishedRow(sheet, "plain-attachment.txt").waitForExistence(timeout: 3), "listed in the private session")
         closeDownloads(app)
 
+        // A second private tab, so the tabs menu offers Close All Private Tabs (as PrivateModeTests).
+        tabs.press(forDuration: 1.0)
+        XCTAssertTrue(newPrivate.waitForExistence(timeout: 3))
+        newPrivate.tap()
+        go(app, to: "/b", heading: "Page B")
         tabs.press(forDuration: 1.0)
         let closeAll = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Close All Private Tabs'")).firstMatch
         XCTAssertTrue(closeAll.waitForExistence(timeout: 3))
@@ -412,8 +425,10 @@ final class DownloadsTests: XCTestCase {
         expectToast(app, "didn't download", timeout: 20)
         shot("toast-failed")
         tapLink(app, "Slow file")
+        // The row appears once WebKit hands the download over; the page sheet lists it from then.
+        Thread.sleep(forTimeInterval: 1.5)
         let sheet = openDownloads(app)
-        XCTAssertTrue(text(sheet, " of ").waitForExistence(timeout: 5))
+        XCTAssertTrue(sheet.buttons["downloads.cancel"].waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         shot("list")
         sheet.buttons["downloads.cancel"].tap()

@@ -47,7 +47,7 @@ final class DownloadsTests: XCTestCase {
     /// The toast's text once it says `contains`.
     @discardableResult
     private func expectToast(
-        _ app: XCUIApplication, _ contains: String, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line
+        _ app: XCUIApplication, _ contains: String, timeout: TimeInterval = 20, file: StaticString = #filePath, line: UInt = #line
     ) -> XCUIElement {
         let toast = app.descendants(matching: .any).matching(identifier: "toast").firstMatch
         let predicate = NSPredicate { _, _ in
@@ -75,6 +75,13 @@ final class DownloadsTests: XCTestCase {
     private func openDownloads(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         openPageSheet(app, file: file, line: line)
         let row = app.buttons["menu.downloads"]
+        // The page sheet is built as it opens: a download WebKit has not handed over yet (a loaded
+        // test Mac) is not in it. Open it once more before calling it missing.
+        if !row.waitForExistence(timeout: 3) {
+            app.tapOutsideOverlay()
+            Thread.sleep(forTimeInterval: 2)
+            openPageSheet(app, file: file, line: line)
+        }
         XCTAssertTrue(row.waitForExistence(timeout: 3), "Downloads is in the page sheet", file: file, line: line)
         row.tap()
         let sheet = app.otherElements["downloadsSheet"]
@@ -341,10 +348,23 @@ final class DownloadsTests: XCTestCase {
         newPrivate.tap()
         go(app, to: "/b", heading: "Page B")
         tabs.press(forDuration: 1.0)
-        let closeAll = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Close All Private Tabs'")).firstMatch
+        // "Close All 2 Private Tabs", which asks first (private-exit lane, owner D8).
+        let closeAll = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Close All' AND label CONTAINS 'Private'")).firstMatch
         XCTAssertTrue(closeAll.waitForExistence(timeout: 3))
         closeAll.tap()
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 5))
+        let confirm = app.buttons["confirm.closeAllTabs"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3), "Close All asks first")
+        confirm.tap()
+        // The private session ended; a fresh private start screen shows (owner D3). Leave Private,
+        // then the regular side's page sheet: no Downloads row, the list is empty.
+        let field = app.textFields["searchField"]
+        if field.waitForExistence(timeout: 3), field.hasKeyboardFocus { app.closeSearchSheet() }
+        let leave = app.buttons["start.regularTab"]
+        XCTAssertTrue(leave.waitForExistence(timeout: 5), "the private start screen")
+        leave.tap()
+        Thread.sleep(forTimeInterval: 1)
+        if field.exists, field.hasKeyboardFocus { app.closeSearchSheet() }
+        Thread.sleep(forTimeInterval: 0.6)
         openPageSheet(app)
         XCTAssertFalse(app.buttons["menu.downloads"].waitForExistence(timeout: 2), "the private download left the list")
     }

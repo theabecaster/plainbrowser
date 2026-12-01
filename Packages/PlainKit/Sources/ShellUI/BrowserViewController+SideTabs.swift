@@ -509,9 +509,12 @@ extension BrowserViewController {
             endAddressEditing()
             guard !pages.isEmpty || !privatePages.isEmpty else { return }
             let paced = pages.count + privatePages.count > 4
+            // The pages arrive as content from outside does: the window's fallback takes the
+            // first (principle 1 of the tab model), and one left untouched goes.
+            let fallback = currentTab.flatMap { session.tabs.isFallback($0.id) ? $0 : nil }
+            defer { if let fallback { dropEmptyTab(fallback) } }
             for (page, isPrivate) in pages.map({ ($0, false) }) + privatePages.map({ ($0, true) }) {
-                let tab = session.tabs.newTab(isPrivate: isPrivate)
-                show(tab)
+                let tab = tabForArrivingContent(private: isPrivate)
                 tab.load(page)
                 guard paced else { continue }
                 try? await Task.sleep(for: .milliseconds(400))
@@ -537,12 +540,15 @@ extension BrowserViewController {
             try? await Task.sleep(for: .seconds(1.5))
             guard let self else { return }
             endAddressEditing()
+            // The window's regular fallback stood for "nothing open": the private tabs replace it.
+            let fallback = currentTab.flatMap { session.tabs.isFallback($0.id) ? $0 : nil }
             if pages.isEmpty { show(session.tabs.newTab(isPrivate: true)) }
             for page in pages {
                 let tab = session.tabs.newTab(isPrivate: true)
                 show(tab)
                 tab.load(page)
             }
+            if let fallback { dropEmptyTab(fallback) }
         }
     }
     #endif

@@ -35,6 +35,9 @@ final class VerticalBarGround: UIView {
     private var washSpan: ClosedRange<CGFloat>?
     private var isPrivate = false
     private var pageColor: UIColor?
+    /// How much of `pageColor` the seam starts at (`FixedChoices.verticalBarSeam`, or the
+    /// start screen's full ramp, `verticalBarStartSeamBleed`).
+    private var bleed = CGFloat(FixedChoices.verticalBarSeam.bleed)
     /// The page is on the column's leading (left) side.
     private var pageOnLeft = true
 
@@ -102,10 +105,11 @@ final class VerticalBarGround: UIView {
     }
 
     /// The color at the page's edge, or nil where no page shows (the start screen, the switcher):
-    /// the ground is then the theme's alone.
-    func setPageColor(_ color: UIColor?) {
-        guard color != pageColor else { return }
+    /// the ground is then the theme's alone. `bleed`: how much of it the seam starts at.
+    func setPageColor(_ color: UIColor?, bleed: Double = FixedChoices.verticalBarSeam.bleed) {
+        guard color != pageColor || CGFloat(bleed) != self.bleed else { return }
         pageColor = color
+        self.bleed = CGFloat(bleed)
         apply()
     }
 
@@ -158,7 +162,6 @@ final class VerticalBarGround: UIView {
         if washSpan != nil { wash.colors = EmptyTabView.glowColors(private: isPrivate, traits: traitCollection) }
         guard let page else { return }
         // An eased ramp: most of the bleed is in the first few points beside the page.
-        let bleed = CGFloat(FixedChoices.verticalBarSeam.bleed)
         let colors = [1, 0.42, 0.12, 0].map { page.withAlphaComponent(bleed * $0).cgColor }
         // With the ground: inside a UIKit animation the seam's colors take its duration, so the
         // seam never shows the last page's color after the ground has changed.

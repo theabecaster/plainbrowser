@@ -47,17 +47,20 @@ extension BrowserViewController {
     }
 
     /// The page's edge color, else the private start screen's Night where it shows beside the
-    /// column: the column meets either through the same short ramp, so the start screen's Night
-    /// and the column's lifted Night meet without a hard vertical seam.
+    /// column: the column meets either through the seam's short ramp. A page's is faint; the
+    /// start screen's starts at all of its Night (`verticalBarStartSeamBleed`), so its Night and
+    /// the column's lifted Night meet without a hard vertical line.
     private func applyVerticalBarPageColor() {
         let start = tabsUI.start
         let startBeside = !isShowingGallery && !start.isHidden && start.window != nil
-        let color = verticalBarPage.map { $0.underPageBackgroundColor ?? $0.backgroundColor ?? Palette.background }
-            ?? (startBeside ? start.groundColor : nil)
+        let pageColor = verticalBarPage.map { $0.underPageBackgroundColor ?? $0.backgroundColor ?? Palette.background }
+        let startColor = pageColor == nil && startBeside ? start.groundColor : nil
+        let color = pageColor ?? startColor
+        let bleed = startColor != nil ? FixedChoices.verticalBarStartSeamBleed : FixedChoices.verticalBarSeam.bleed
         guard view.window != nil, UIView.inheritedAnimationDuration == 0 else {
-            return verticalBarGround.setPageColor(color)
+            return verticalBarGround.setPageColor(color, bleed: bleed)
         }
-        Motion.animate(Motion.quick) { self.verticalBarGround.setPageColor(color) }
+        Motion.animate(Motion.quick) { self.verticalBarGround.setPageColor(color, bleed: bleed) }
     }
 }
 #endif

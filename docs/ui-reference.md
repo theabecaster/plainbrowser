@@ -39,7 +39,7 @@ Plain follows the interface style of Pteron, the owner's iOS remote for Rex: few
   (`PillLead`; docs/decisions.md). The page sheet's host still says Not Secure under any of them.
 - **Profiles live in the tab switcher, not Settings:** with a second profile a capsule over the cards names the profile shown, and its menu switches, makes, renames and deletes profiles. While Personal is the only one, New Profile is in the switcher's More menu. Clear History and Data clears every profile.
 - **Swipe actions:** quick actions with no confirmation, for example close a tab or delete a history row.
-- **Confirmations:** only for destructive actions that affect a lot, for example Clear History and Data or Close All Tabs.
+- **Confirmations:** only for destructive actions that affect a lot, for example Clear History and Data or Close All Tabs. Close All asks once in both modes, with the same words on every surface (the tabs menu, the switcher's More): "Close All 5 Tabs", "Close All 3 Private Tabs" (`CloseAllWording`; owner D8 = A, 2026-11-30). It closes only the mode and the profile on screen (private: every private tab of the window) and never changes the mode.
 - **Gestures are shortcuts, never the only way.** Every gesture has a menu equivalent, and menus name the gesture where it helps ("Next Tab — or swipe the address bar").
 
 ## Gestures and keys
@@ -60,7 +60,7 @@ principle 3); with nothing to do a gesture bumps, a key does nothing.
 | Tap the status bar | Top of the page; with the bar hidden, the bar first | Every page | — |
 | Tap the bottom edge | The hidden bar back | While the bar is hidden | — |
 | Long press Back / Forward | The pages it can reach, nearest first | Where the page has history that way | — |
-| Long press Tabs | New Tab, New Private Tab, Previous / Next, Show All, Reopen Closed Tab, Archived Tabs, windows, Close Tab, Close All N Tabs (asks first) | Always | More, the gallery's More |
+| Long press Tabs | New Tab, New Private Tab, Previous / Next, Show All, Reopen Closed Tab (not in private), Archived Tabs, windows, Close Tab, Close All N Tabs or Close All N Private Tabs (asks first, both modes) | Always | More, the gallery's More |
 | Long press the pill | The page sheet | A page | More |
 | Long press a link or image | Preview and its menu | Every page | — |
 | Swipe a card up | Close the tab (Reopen toast) | The gallery | The card's menu |
@@ -135,13 +135,17 @@ and the two-finger scrub closes the search field or the overview.
   with a low Horizon glow and titled "Private", and the "Private | Tabs" switch with the shown side
   filled (Horizon with ink for Private). Never violet, never a colour alone: Night, the mark and
   the word say it together. The two sides are always named; the way out is the other word
-  ("Tabs"), "Leave Private" on an empty private tab, or Close All Private Tabs.
+  ("Tabs") or "Leave Private", which More holds on every private tab, a page too (owner D2 = B,
+  2026-11-30: no Private label on the strip or the sidebar). Closing tabs never leaves private:
+  the last private tab's close and Close All Private Tabs end the private session and leave a
+  fresh empty private tab (owner D3 = A, D10 = A), and a link from another app opens in a new
+  private tab (D11 = B). Leaving is always the user's choice.
 - **On wide screens private is a mode, as on the phone:** the strip and the sidebar list the
   shown mode's tabs only, never the two mixed, and show from that mode's second page tab. The
   mode control is the tab switcher's Private | Tabs, on every screen; the strip and the sidebar
   have none (owner, 2026-11-28: "keep the main interface clean"). Quiet ways in: the "+" long
   press, the tabs menu and More (New Private Tab), ⇧⌘N, a link's Open in Private Tab. Ways out:
-  Leave Private, the "+" long press (New Tab), the switcher's Tabs side, Close All Private Tabs.
+  More's Leave Private, the "+" long press (New Tab), the switcher's Tabs side.
   While private the strip, the band and the whole sidebar column are Night. A split shows one
   mode.
 - **Wide screens (the Duo's inner screen) follow Safari there:** one top bar under the status bar,

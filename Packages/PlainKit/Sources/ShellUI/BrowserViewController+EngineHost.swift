@@ -22,7 +22,7 @@ extension BrowserViewController: EngineHost {
     }
 
     public func pool(_ pool: WebViewPool, tabRequestsClose tab: Tab) {
-        closeTab(tab)
+        closeTab(tab, offer: .undoOnly)
     }
 
     public func pool(_ pool: WebViewPool, tabKeepsCrashing tab: Tab) {

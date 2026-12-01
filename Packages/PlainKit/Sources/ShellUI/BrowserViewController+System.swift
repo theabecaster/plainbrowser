@@ -23,16 +23,16 @@ extension BrowserViewController {
         // Not animated: the app is coming forward, and the gallery checks for a sheet at once.
         if root.presentedViewController != nil { root.dismiss(animated: false) }
         switch command {
-        case .focusSearch, .newTab:
-            openNewTab(private: false)
-        case .newPrivateTab:
-            openNewTab(private: true)
+        case .focusSearch, .newTab, .newPrivateTab:
+            // The window's fallback on screen is the new tab when it is of that mode
+            // (`openNewTab`, principle 1); otherwise a new one.
+            openNewTab(private: command == .newPrivateTab)
         case .search(let query):
             if isShowingGallery { dismissGalleryFading() }
             guard let url = data.searchEngine.resultsURL(for: query) else { return }
-            // An empty regular tab on screen takes the results; otherwise a new tab does.
-            let reusable = currentTab.map { !$0.isPrivate && session.tabs.isEmpty($0.id) } ?? false
-            if !reusable { _ = openNewTab() }
+            // A tab of the window's mode, as a link from another app (owner D11 = B): the
+            // window's fallback on screen takes the results (principle 1); otherwise a new tab.
+            _ = tabForArrivingContent(private: showsPrivateMode)
             load(url, kind: .typed)
         case .showTabs:
             // On a cold launch the saved tabs come in after the first frame; the switcher waits.

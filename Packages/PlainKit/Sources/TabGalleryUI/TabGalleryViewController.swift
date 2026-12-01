@@ -841,7 +841,7 @@ public final class TabGalleryViewController: UIViewController {
         // bring back, so neither gets a Reopen offer.
         let offersReopen = GalleryRules(galleryState).reopenToastAfterClose(cardHasPage: items[id]?.url != nil)
         dataSource.closeTab(id)
-        if dataSource.tabs.isEmpty {
+        if dataSource.tabs.isEmpty || dataSource.listHoldsOnlyFallback {
             reloadTabs(animated: false)
             Signposts.signposter.endInterval(Signposts.galleryCardClose, state)
             leaveEmpty()
@@ -908,9 +908,8 @@ public final class TabGalleryViewController: UIViewController {
         let closesPage = items.values.contains { $0.url != nil && !$0.isPinned }
         let offersReopen = GalleryRules(galleryState).reopenToastAfterClose(cardHasPage: closesPage)
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
-        let title = galleryState.isPrivateList
-            ? (count == 1 ? "Close Private Tab" : "Close All \(count) Private Tabs")
-            : (count == 1 ? "Close 1 Tab" : "Close All \(count) Tabs")
+        // The same question as the tabs menu's, in both modes (owner D8 = A).
+        let title = CloseAllWording.title(count: count, isPrivate: galleryState.isPrivateList)
         sheet.addAction(UIAlertAction(title: title, style: .destructive) { [weak self] _ in
             guard let self else { return }
             Signposts.signposter.emitEvent(Signposts.galleryCloseAll)
@@ -918,7 +917,7 @@ public final class TabGalleryViewController: UIViewController {
             Haptic.close.play(in: view)
             dataSource.closeAllTabs()
             reloadTabs(animated: false)
-            if dataSource.tabs.isEmpty {
+            if dataSource.tabs.isEmpty || dataSource.listHoldsOnlyFallback {
                 leaveEmpty()
             } else if offersReopen {
                 archiveNotice.hide(animated: false)

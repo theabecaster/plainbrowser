@@ -31,7 +31,7 @@ extension BrowserViewController {
 
 extension BrowserViewController {
     /// A web link another app opened in Plain (as the default browser, docs/research/sign-in.md):
-    /// it opens in a new tab, on screen, in place of a sheet or the gallery. Before the saved tabs are in, the
+    /// it opens in a new tab of the window's mode, on screen, in place of a sheet or the gallery. Before the saved tabs are in, the
     /// tab joins them and stays on screen (`EngineTabs.restoreSession`). Anything but http and
     /// https is ignored.
     public func open(externalURL url: URL) {
@@ -43,8 +43,13 @@ extension BrowserViewController {
         let root = navigationController ?? self
         if root.presentedViewController != nil { root.dismiss(animated: true) }
         if isShowingGallery { dismissGalleryFading() }
+        // A private window stays private: the link opens in a new private tab (owner D11 = B,
+        // 2026-11-30; until then the window switched to regular for it). Private before the load,
+        // so nothing of it reaches history. The window's fallback takes it when it is on screen
+        // (principle 1).
+        let isPrivate = showsPrivateMode
         endAddressEditing()
-        let tab = openNewTab()
+        let tab = tabForArrivingContent(private: isPrivate)
         tab.load(url)
     }
 }

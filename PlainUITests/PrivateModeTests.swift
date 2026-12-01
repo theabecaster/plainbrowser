@@ -176,18 +176,20 @@ final class PrivateModeTests: XCTestCase {
         let confirm = app.buttons["Close All 2 Private Tabs"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 3))
         confirm.tap()
-        // Never an empty switcher: it moves to the regular list, the switch on Tabs.
-        XCTAssertTrue(waitForSelected(app.buttons["galleryRegular"]), "the regular list, out of private")
-        XCTAssertEqual(app.buttons["galleryPrivate"].value as? String, "0 tabs", "no private tab left")
-        XCTAssertFalse(app.buttons["reopenTab"].exists, "private tabs never come back")
-        let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 2))
-        card.tap()
-        waitForPage(app, "Page A")
-        XCTAssertEqual(app.buttons["addressPill"].label, "Address")
+        // Never an empty switcher, and never out of private (owner D3, D10): the switcher leaves
+        // for a fresh empty private tab, its field up, in a new private session.
+        XCTAssertTrue(gallery.waitForNonExistence(timeout: 3), "the switcher leaves")
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 3) && field.hasKeyboardFocus, "the private start screen's field")
+        XCTAssertFalse(app.buttons["toastButton"].exists, "private tabs never come back")
+        close(app, .grabber)
+        expectPrivateStart(app, "after Close All Private Tabs")
+        XCTAssertFalse(app.webViews.staticTexts["Page B"].exists)
+        XCTAssertFalse(app.webViews.staticTexts["Page C"].exists)
     }
 
-    /// The tabs menu on a private page ends private browsing in one step with two or more open.
+    /// The tabs menu on a private page closes every private tab in one step with two or more
+    /// open: it asks first, as in regular (owner D8), and stays private (D3).
     func testCloseAllPrivateTabsFromTheTabsMenu() throws {
         let app = try launch()
         go(app, to: "/a")
@@ -198,9 +200,15 @@ final class PrivateModeTests: XCTestCase {
         tabsMenu(app, pick: "New Private Tab")
         go(app, to: "/c")
         waitForPage(app, "Page C")
-        tabsMenu(app, pick: "Close All Private Tabs")
-        waitForPage(app, "Page A")
-        XCTAssertEqual(app.buttons["addressPill"].label, "Address")
+        tabsMenu(app, pick: "Close All 2 Private Tabs")
+        let confirm = app.buttons["confirm.closeAllTabs"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3), "Close All asks first, in private too")
+        XCTAssertEqual(confirm.label, "Close All 2 Private Tabs")
+        confirm.tap()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 3) && field.hasKeyboardFocus, "the private start screen's field")
+        close(app, .grabber)
+        expectPrivateStart(app, "after Close All Private Tabs")
     }
 
     /// Private tabs are never kept: after a relaunch the app is out of private, on the regular tab.

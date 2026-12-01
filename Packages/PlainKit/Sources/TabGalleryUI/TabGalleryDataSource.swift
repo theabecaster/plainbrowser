@@ -149,6 +149,14 @@ public protocol TabGalleryDataSource: AnyObject {
     func newProfile()
     /// The empty regular list's sentence (a profile with no tabs yet); nil for the default.
     var emptyListText: String? { get }
+    /// After a close: the shown list holds only the empty tab Plain made where its last tab
+    /// closed (the fallback, docs/state-rules.md principle 1). The gallery leaves as it does for
+    /// an empty list.
+    var listHoldsOnlyFallback: Bool { get }
+}
+
+public extension TabGalleryDataSource {
+    var listHoldsOnlyFallback: Bool { false }
 }
 
 extension TabGalleryDataSource {

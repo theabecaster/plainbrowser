@@ -155,7 +155,7 @@ extension BrowserViewController {
             gestureUI.closeUndo.undo()
         case .closeTab:
             guard let tab = currentTab else { return }
-            closeTab(tab, offerReopen: true)
+            closeTab(tab, offer: .toast)
         case .reopenClosedTab:
             reopenLastClosed(source: "key")
         case .openLocation:
@@ -259,7 +259,8 @@ extension BrowserViewController {
     override public func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
         super.motionEnded(motion, with: event)
         guard motion == .motionShake, UIApplication.shared.applicationSupportsShakeToEdit,
-              gestureUI.closeUndo.canUndo, presentedViewController == nil, !isEditingAddress else { return }
+              gestureUI.closeUndo.canUndo, presentedViewController == nil, !isEditingAddress,
+              !showsPrivateMode else { return }
         let focused = KeyFocusProbe.current()?.undoManager
         // The system's own alert already covers the browser's manager, and a form's typing wins.
         guard let focused, focused !== gestureUI.closeUndo, !focused.canUndo else { return }
@@ -273,15 +274,20 @@ extension BrowserViewController {
 
     private func undoClose(_ batch: UUID) {
         Signposts.signposter.emitEvent(Signposts.undoCloseTab)
+        // Tab undo is off in private: it would leave private for a regular tab
+        // (`ControlRules.offersTabUndo`). The system's own undo menu can still ask.
+        guard !showsPrivateMode else { return Haptic.nothingThere.play(in: view) }
         if isShowingGallery { dismissGalleryFading() }
-        guard !session.tabs.reopenClosed(batch).isEmpty, let tab = session.tabs.selected else {
-            // The bump is for shake and the three-finger swipe; ⌘Z runs inside
-            // `Haptic.withoutFeedback` and stays silent.
-            return Haptic.nothingThere.play(in: view)
+        fillingFallback {
+            guard !session.tabs.reopenClosed(batch).isEmpty, let tab = session.tabs.selected else {
+                // The bump is for shake and the three-finger swipe; ⌘Z runs inside
+                // `Haptic.withoutFeedback` and stays silent.
+                return Haptic.nothingThere.play(in: view)
+            }
+            tabsUI.toast.hide(animated: true)
+            endAddressEditing()
+            show(tab)
         }
-        tabsUI.toast.hide(animated: true)
-        endAddressEditing()
-        show(tab)
     }
 }
 

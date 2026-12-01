@@ -294,6 +294,13 @@ final class TestServer: @unchecked Sendable {
                 + "<p><a id=\"plain\" href=\"/long\">Read the long page</a></p>" + paragraphs.joined()))
         case "/b":
             return ("200 OK", html("Plain Test B", "<h1>Page B</h1>"))
+        case "/closer-opener":
+            // A link to a page that closes itself (TabCloseTests: `window.close()` is a close).
+            return ("200 OK", html("Plain Closer Opener", "<h1>Closer Opener</h1>"
+                + "<p><a id=\"closer\" href=\"/closer\" target=\"_blank\">Open the closer</a></p>"))
+        case "/closer":
+            return ("200 OK", html("Plain Closer", "<h1>Closer Page</h1>"
+                + "<p><button id=\"close\" onclick=\"window.close()\">Close this tab</button></p>"))
         case "/history-later":
             // History that changes on its own, 4 s after a tap (StateRulesTests: Forward waits
             // for a finger on the bar): a pushed entry ends the forward list, a back makes one.

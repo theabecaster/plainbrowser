@@ -5521,3 +5521,87 @@ origin/dev first (SE, 17 on its side, 17 dark, 17 with Increase Contrast).
   (`PrivateModeTests.testPrivateForwardJoinsBackWhenThereIsSomewhereForward`).
 - **Matrix rows added:** `se-land`, `mini-land`, `17-contrast`, `17-dark-contrast`
   (`scripts/matrix.sh`; the motion column takes `contrast` for Increase Contrast).
+
+## One close for every surface; tab undo off in private (2026-12-01, one-close lane)
+
+docs/research/tab-model-2026-11-30.md, F3, F13, principles 3 and 8, lane 2.
+
+- **One function.** `closeTab(_:offer:)` is the close of one tab from every surface: × on a card,
+  the strip and the sidebar, a card swiped away, ⌘W, the menus, Back on a link-opened tab's first
+  page and a page's `window.close()`. The switcher's `galleryCloseTab` now calls it, so a card
+  closed there lands as a row closed in the sidebar. `offer` only picks how the close offers
+  itself back: the shell's Reopen toast (by hand), none (Back and `window.close()`, which are
+  navigation), or the switcher's own toast. Rejected: keeping a second close for the switcher
+  (that is how the two drifted apart: F3).
+- **Undo from every close.** Every close that made a batch registers ⌘Z and shake for exactly
+  that batch, Back and `window.close()` included (before, they reached only Reopen Closed Tab).
+- **Next only for the tab on screen.** A tab closed off screen changes nothing on screen besides
+  its own pane (unchanged in the store; now stated, and the switcher's path has the same rule).
+- **Tab undo is off in private** (`ControlRules.offersTabUndo`): Reopen Closed Tab leaves the
+  menus and the start screen, ⌘Z and shake do nothing, and a Reopen toast from an earlier regular
+  close bumps instead of reopening. A private close keeps nothing, and bringing back a regular
+  tab would leave private as a side effect (principle 5).
+
+## Always a tab: the fallback empty tab (2026-12-01, always-a-tab lane)
+
+docs/research/tab-model-2026-11-30.md, F2, principle 1, section 4 (`fallback`), lane 3.
+
+- **A window always shows a tab.** Closing a list's last tab (any surface, Close All, a deleted
+  profile), a launch with no tabs and a relaunch with nothing to show all end on the list's
+  fallback: an empty tab of the same mode and profile that Plain made
+  (`TabStore.openFallback`, `fallbackTabIDs`). Before, the pane was nil: a start screen that was
+  no tab (no card, not counted, no Done in the switcher).
+- **The fallback is marked, in memory only.** Reopen (toast, ⌘Z, menus, the switcher) and content
+  arriving from outside (a link from another app, a widget, a system search, a dropped link, a
+  new window's page) fill it while it is on screen (`fillingFallback`,
+  `tabForArrivingContent`); an empty tab the user opened is never filled (F11: before, a dropped
+  link reused any empty tab and a system search any regular one). It stops being one once
+  something loads in it or another tab of its list shows. A relaunch restores it as an ordinary
+  empty tab; a lone empty tab at launch is marked again, since it stands where "no tab" stood.
+- **Alone, it looks like "nothing open".** `ControlRules.standsForNoTab`: a lone fallback shows no
+  Tabs slot, no "+", no New Tab card and no Close Tab, as the start screen with no tab did, since
+  each would only make another empty tab. So first run and "everything closed" look as before;
+  only the model changed. Rejected: showing the full bar on a lone fallback (Tabs opening a
+  switcher with one New Tab card, "+" adding a second empty tab: controls that do nothing useful,
+  state rules principle 1).
+- **New Tab on the fallback is the fallback.** New Tab of its mode (⌘T, a widget, the
+  switcher's "+") takes the fallback on screen as the user's tab instead of adding a second empty
+  one; New Tab of the other mode replaces it, and it goes with no trace (as Leave Private drops an
+  empty private tab). So first run, then ⌘T, is still one tab, and a private tab from the start
+  screen leaves no regular empty tab behind.
+- **The search field still opens after the last close**, over the fallback, as it did over "no
+  tab". The switcher leaves for it the same way when its list holds only the fallback
+  (`listHoldsOnlyFallback`).
+- **Relaunch after private** shows the regular tab seen last (else the fallback), through the
+  launch's search frost, instead of a start screen in front of restored tabs.
+
+## Private rules: Leave Private in More, closing stays private, one Close All question (2026-12-01, private-exit lane)
+
+docs/research/tab-model-2026-11-30.md, F8, F9, F17, owner answers D2, D3, D8, D10, D11, lane 6.
+
+- **D2 = B: no Private label.** More's first item reads Leave Private on every private tab, a page
+  too (`ControlRules.moreNewTabOpensPrivate` is now just "not private"), so the way out is one
+  visible tap from any private tab on any screen (F8). Leave Private keeps the landing the owner
+  approved for the start screen's shortcut (2026-11-29): an empty regular tab with its field
+  (the regular fallback when it is the tab seen last, so leaving twice adds nothing), the empty
+  private tab left goes with no trace, and a private page stays in the private list untouched.
+  Rejected: landing on the regular tab seen last (the audit's section 5): one item would then
+  land two ways, and the owner-approved shortcut already opens a regular New Tab.
+- **D3 = A: the last private close stays private.** Closing the last private tab (any surface)
+  ends the private session, then the private list's fallback shows: a fresh empty private tab in
+  a new session, with its field. Leaving is only by choice (Leave Private, the switcher's Tabs
+  side, New Tab).
+- **D8 = A and the owner's scope rule: one Close All.** The tabs menu offers Close All N Tabs on a
+  regular tab and Close All N Private Tabs on a private one; both ask, with the same words as the
+  switcher's More (`CloseAllWording`: "Close All 5 Tabs", "Close All 3 Private Tabs", "Close 1
+  Tab" with one). Before, the tabs menu's Close All Private Tabs did not ask and then left
+  private (F9). Close All closes only the mode and the profile on screen; D10 = A: in private,
+  every private tab of the window (private has no profile), the session ends, and the window
+  stays private on its fallback.
+- **D11 = B: a link from another app in a private window** (and a system search) opens in a new
+  private tab, or the private fallback on screen, and the window stays private. Before, the
+  window switched to regular for it.
+- **F17 (an empty pane takes the other mode by closing its partner) waits for lane 7.** Keeping
+  the partner means parking a split with an empty half, which today is not an entry (no split
+  entry has an empty half until the split-entries model, section 4). Today's behaviour is kept:
+  the partner's tab stays open in its list, only its pane goes.

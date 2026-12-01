@@ -295,6 +295,22 @@ final class EngineTabs {
         return tab(id)
     }
 
+    /// The list's fallback tab (`TabStore.fallbackTabIDs`): a new empty tab of that mode (and
+    /// profile), shown in the focused pane, where the list's last tab closed.
+    func newFallbackTab(isPrivate: Bool, profile: ProfileID? = nil) -> Tab {
+        let signposter = Signposts.signposter
+        let interval = signposter.beginInterval(Signposts.tabOpen, id: signposter.makeSignpostID(), "fallback")
+        defer { signposter.endInterval(Signposts.tabOpen, interval) }
+        let id = store.openFallback(in: window, private: isPrivate, profile: profile)
+        checkProfile()
+        return tab(id)
+    }
+
+    /// The tab is its list's fallback, still untouched (`TabStore.fallbackTabIDs`).
+    func isFallback(_ id: TabID) -> Bool {
+        store.isFallback(id) && isEmpty(id)
+    }
+
     /// A tab the pool made for a popup: opened next to its opener and shown.
     func add(_ child: Tab, after opener: Tab) {
         let signposter = Signposts.signposter

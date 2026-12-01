@@ -424,21 +424,11 @@ extension BrowserViewController: GalleryHost {
         return view
     }
 
+    /// A card's × or swipe: the same close as every other surface (`closeTab`), with the
+    /// switcher's own Reopen.
     func galleryCloseTab(_ id: TabID) {
-        let collapse = beginPaneCollapse()
-        let wasShown = currentTab?.id == id
-        if wasShown { clearPage() }
-        let before = session.tabs.lastClosedBatchID
-        session.tabs.close(id)
-        // The gallery offers its own Reopen; the system's undo reopens the same card. An empty or
-        // private tab makes no batch: nothing to offer.
-        let batch = session.tabs.lastClosedBatchID.flatMap { $0 != before ? $0 : nil }
-        tabsUI.galleryCloseBatch = batch
-        if let batch { registerUndoClose(batch) }
-        if wasShown, let next = session.tabs.selected { show(next) }
-        // A closed half of a split took its pane with it: the page left takes the window.
-        settlePanesWithStore()
-        collapse?()
+        guard session.tabs.entry(id) != nil else { return }
+        closeTab(session.tabs.tab(id), offer: .gallery)
     }
 
     func galleryCloseAll(private isPrivate: Bool, profile: ProfileID) {
@@ -448,28 +438,54 @@ extension BrowserViewController: GalleryHost {
         session.tabs.closeAll(private: isPrivate, profile: profile)
         // Empty tabs alone make no batch: then there is nothing to offer.
         tabsUI.galleryCloseBatch = session.tabs.lastClosedBatchID.flatMap { $0 != before ? $0 : nil }
-        if closesShown, let next = session.tabs.selected { show(next) }
+        // ⌘Z and shake undo it too, from every surface (docs/state-rules.md, "Closing a tab").
+        if let batch = tabsUI.galleryCloseBatch { registerUndoClose(batch) }
+        guard closesShown else { return }
+        if let next = session.tabs.selected {
+            show(next)
+        } else if let pinned = session.tabs.entries(private: isPrivate, profile: profile).first {
+            // Pinned tabs stay: the first of them takes the page.
+            show(session.tabs.tab(pinned.id))
+        } else {
+            // A window always shows a tab (principle 1), and Close All never leaves the mode
+            // (owner, 2026-11-30): a private one ends the private session and stays private in
+            // a fresh one (D3, D10).
+            showFallbackTab(private: isPrivate, profile: profile)
+        }
     }
 
     func galleryNewTab(private isPrivate: Bool, profile: ProfileID) -> TabID {
+        // The window's fallback of that list is the new tab; one of another list takes its place
+        // and the fallback goes with no trace (`openNewTab`, principle 1 of the tab model).
+        let fallback = currentTab.flatMap { session.tabs.isFallback($0.id) ? $0 : nil }
+        if let current = fallback, current.isPrivate == isPrivate, isPrivate || current.profileID == profile {
+            session.tabs.store.endFallback(current.id)
+            dismissGalleryFading()
+            beginAddressEditing()
+            return current.id
+        }
         // Always a new tab, also beside empty ones (state rules, principle 7).
         let tab = session.tabs.newTab(isPrivate: isPrivate, profile: profile)
         show(tab)
         // Straight to the search field: it rises over the fading gallery.
         dismissGalleryFading()
         beginAddressEditing()
+        if let fallback { dropEmptyTab(fallback) }
         return tab.id
     }
 
     /// Reopen Closed Tab from the gallery's menu (`batch` nil: the last close) or its toast (the
     /// close it was offered for). Reopened tabs are regular: the gallery shows that list.
     func galleryReopen(batch: UUID?) -> TabID? {
-        let ids = batch.map { session.tabs.reopenClosed($0) } ?? session.tabs.reopenLastClosed()
+        var ids: [TabID] = []
+        fillingFallback {
+            ids = batch.map { session.tabs.reopenClosed($0) } ?? session.tabs.reopenLastClosed()
+            if !ids.isEmpty, let selected = session.tabs.selected { show(selected) }
+        }
         guard !ids.isEmpty else {
             Haptic.nothingThere.play()
             return nil
         }
-        if let selected = session.tabs.selected { show(selected) }
         tabsUI.galleryTabs?.setShowingProfile(session.tabs.activeProfile)
         return ids.first
     }
@@ -508,6 +524,14 @@ extension BrowserViewController: GalleryHost {
         let batch = wasPrivate ? nil : tabsUI.galleryCloseBatch
         let screenTabOpen = currentTab.map { session.tabs.entry($0.id) != nil } ?? false
         let otherCount = session.tabs.entries(private: !wasPrivate).count
+        // The close left the list's fallback on screen (principle 1): the start screen with its
+        // search field, as the last close anywhere else.
+        if let current = currentTab, session.tabs.isFallback(current.id), current.isPrivate == wasPrivate {
+            dismissGalleryFading()
+            beginAddressEditing()
+            if let batch { offerReopen(batch) }
+            return
+        }
         switch GalleryRules.afterLastCard(screenTabStillOpen: screenTabOpen, otherListCount: otherCount) {
         case .openScreenTab:
             if let current = currentTab {

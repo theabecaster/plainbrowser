@@ -76,18 +76,21 @@ extension BrowserViewController {
 
     // MARK: Close All Tabs from the tabs button
 
-    /// The tabs menu's Close All Tabs: asks first (it closes a lot, docs/ui-reference.md,
-    /// "Confirmations"), with the count it closes, as Safari's tabs button and the gallery do.
+    /// The tabs menu's Close All, in both modes: "Close All 5 Tabs" on a regular tab, "Close All 3
+    /// Private Tabs" on a private one. It acts on the mode and the profile on screen only (owner,
+    /// 2026-11-30; private has no profile: every private tab of the window, D10) and asks first,
+    /// the same question as the switcher's (owner D8 = A; docs/ui-reference.md, "Confirmations").
     func closeAllTabsAction(_ rules: ControlRules) -> UIAction? {
-        guard rules.menuCloseAllTabs else { return nil }
+        let isPrivate = rules.state.isPrivate
+        guard isPrivate ? rules.menuCloseAllPrivateTabs : rules.menuCloseAllTabs else { return nil }
         let count = rules.state.closableInList
         let action = UIAction(
-            title: String(localized: "Close All \(count) Tabs"), image: UIImage(systemName: "xmark.square"),
-            attributes: .destructive
+            title: CloseAllWording.title(count: count, isPrivate: isPrivate),
+            image: UIImage(systemName: isPrivate ? "hand.raised.slash" : "xmark.square"), attributes: .destructive
         ) { [weak self] _ in
             self?.confirmCloseAllTabs(count: count)
         }
-        action.accessibilityIdentifier = "menu.closeAllTabs"
+        action.accessibilityIdentifier = isPrivate ? "menu.closeAllPrivateTabs" : "menu.closeAllTabs"
         return action
     }
 
@@ -95,7 +98,8 @@ extension BrowserViewController {
         guard let tab = currentTab, presentedViewController == nil else { return }
         let isPrivate = tab.isPrivate
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
-        let close = UIAlertAction(title: String(localized: "Close All \(count) Tabs"), style: .destructive) { [weak self] _ in
+        let close = UIAlertAction(title: CloseAllWording.title(count: count, isPrivate: isPrivate), style: .destructive) {
+            [weak self] _ in
             self?.closeAllTabs(private: isPrivate)
         }
         close.accessibilityIdentifier = "confirm.closeAllTabs"
@@ -112,26 +116,20 @@ extension BrowserViewController {
     }
 
     /// Closes the on-screen tab's list (pinned tabs stay), then shows what is left: a pinned tab,
-    /// the regular tabs after the private ones, or the search field. Reopen and the system's undo
-    /// bring the batch back.
+    /// else the list's fallback with its search field, in the same mode (`galleryCloseAll`).
+    /// Reopen and the system's undo bring a regular batch back; private tabs never come back.
     private func closeAllTabs(private isPrivate: Bool) {
         // Once for the batch, on the destructive choice (haptics plan, §4: Close All).
         Haptic.close.play(in: view)
         let before = session.tabs.lastClosedBatchID
         galleryCloseAll(private: isPrivate, profile: session.tabs.activeProfile)
-        if currentTab == nil {
-            // Pinned tabs stay: the first of them takes the page, then the regular tabs after
-            // the private ones, else the search field.
-            if let pinned = session.tabs.entries(private: isPrivate).first {
-                show(session.tabs.tab(pinned.id))
-            } else if isPrivate, let regular = session.tabs.mostRecent(private: false) {
-                show(session.tabs.tab(regular))
-            } else {
-                beginAddressEditing()
-            }
-        }
+        // Nothing left of the list but its fallback: its search field, as after the last tab.
+        if let current = currentTab, session.tabs.isFallback(current.id) { beginAddressEditing() }
         if let batch = session.tabs.lastClosedBatchID, batch != before {
             offerReopen(batch, message: String(localized: "Tabs closed"))
+        } else {
+            // An earlier offer must not read as this close's undo.
+            tabsUI.toast.hide(animated: true)
         }
         updateButtons()
     }

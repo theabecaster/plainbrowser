@@ -148,7 +148,7 @@ extension ControlRules {
         case .closeTab: return menuCloseTab
         case .reopenClosedTab: return menuReopenClosedTab
         // The field undoes its own typing; the shell adds whether a close is there to undo.
-        case .undoCloseTab: return !state.isEditing
+        case .undoCloseTab: return !state.isEditing && !state.isPrivate
         case .openLocation: return true
         case .reload: return !state.isEditing && reload == .reload
         case .reloadFromOrigin: return reloadFromOrigin

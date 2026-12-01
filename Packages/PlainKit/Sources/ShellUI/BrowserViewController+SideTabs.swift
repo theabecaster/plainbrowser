@@ -293,14 +293,11 @@ extension BrowserViewController {
     }
 
     /// A close button in the strip or the sidebar (a tab, or one half of a split): the same close
-    /// as ⌘W and the tabs menu (`closeTab`), so every surface lands the same way: the Reopen toast
-    /// and undo when the close can be undone, the next tab, the regular tab seen last after the
-    /// last private one, the search field after the very last tab. The switcher keeps its own
-    /// close (`galleryCloseTab`), with its own Reopen.
+    /// as every surface (`closeTab`), with the Reopen toast.
     func sideTabsClose(_ id: TabID) {
         // `tab.close` (the store's close) is the signpost, as for every close.
         guard session.tabs.entry(id) != nil else { return }
-        closeTab(session.tabs.tab(id), offerReopen: true)
+        closeTab(session.tabs.tab(id), offer: .toast)
     }
 
     // MARK: States
@@ -512,9 +509,12 @@ extension BrowserViewController {
             endAddressEditing()
             guard !pages.isEmpty || !privatePages.isEmpty else { return }
             let paced = pages.count + privatePages.count > 4
+            // The pages arrive as content from outside does: the window's fallback takes the
+            // first (principle 1 of the tab model), and one left untouched goes.
+            let fallback = currentTab.flatMap { session.tabs.isFallback($0.id) ? $0 : nil }
+            defer { if let fallback { dropEmptyTab(fallback) } }
             for (page, isPrivate) in pages.map({ ($0, false) }) + privatePages.map({ ($0, true) }) {
-                let tab = session.tabs.newTab(isPrivate: isPrivate)
-                show(tab)
+                let tab = tabForArrivingContent(private: isPrivate)
                 tab.load(page)
                 guard paced else { continue }
                 try? await Task.sleep(for: .milliseconds(400))
@@ -540,12 +540,15 @@ extension BrowserViewController {
             try? await Task.sleep(for: .seconds(1.5))
             guard let self else { return }
             endAddressEditing()
+            // The window's regular fallback stood for "nothing open": the private tabs replace it.
+            let fallback = currentTab.flatMap { session.tabs.isFallback($0.id) ? $0 : nil }
             if pages.isEmpty { show(session.tabs.newTab(isPrivate: true)) }
             for page in pages {
                 let tab = session.tabs.newTab(isPrivate: true)
                 show(tab)
                 tab.load(page)
             }
+            if let fallback { dropEmptyTab(fallback) }
         }
     }
     #endif

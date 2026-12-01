@@ -98,6 +98,10 @@ public enum CookieBannersItem: Sendable, Equatable {
 public struct ChromeState: Sendable, Equatable {
     /// A tab is on screen. An empty tab counts; no tab at all (first run) does not.
     public var hasTab = false
+    /// The tab on screen is its list's fallback (`TabStore.fallbackTabIDs`): the empty tab Plain
+    /// made where the last tab closed, or at launch with none. Alone, it stands where "no tab"
+    /// stood, and the bar looks as it did then (`standsForNoTab`).
+    public var isFallback = false
     /// The tab on screen has an address: loaded, loading, failed or crashed. False is Start.
     public var hasPage = false
     public var condition = PageCondition.loaded
@@ -263,7 +267,13 @@ public struct ControlRules: Sendable, Equatable {
     /// sheet's chip (`moreNewTab`), the swipe past the last tab, the switcher's "+" and Command-T
     /// (the pill searches in the tab on screen since 2026-11-30, owner: "Same tab"). With no tab at all (first run) the start screen's Search button and
     /// the pill are the new tab: a "+" beside them would only repeat them.
-    public var newTab: ControlVisibility { usesPhoneBar || !state.hasTab ? .hidden : .shown }
+    public var newTab: ControlVisibility { usesPhoneBar || standsForNoTab ? .hidden : .shown }
+
+    /// No tab of the user's on screen: none at all (before the saved tabs are in), or a lone
+    /// fallback tab (docs/state-rules.md, principle 1). The window always shows a tab, but a
+    /// lone fallback is the start screen "with nothing open": no Tabs slot, no "+", no New Tab
+    /// card and no Close Tab, which would each only make another one like it.
+    public var standsForNoTab: Bool { !state.hasTab || (state.isFallback && state.others == 0) }
 
     /// History, Settings and Edit Favorites apply everywhere.
     public var more: ControlVisibility { .shown }
@@ -279,7 +289,7 @@ public struct ControlRules: Sendable, Equatable {
     /// tab shows its card alone, with New Tab in the bar under it). An empty tab is a tab with a
     /// New Tab card (owner, 2026-11-29), as one page tab has its card (owner, 2026-11-27). Only
     /// with no tab at all (first run, everything closed) is there nothing to show.
-    public var galleryHasCards: Bool { state.others >= 1 || state.hasTab }
+    public var galleryHasCards: Bool { state.others >= 1 || !standsForNoTab }
 
     /// The swipe up from the bar opens the gallery whenever it has a card, so the gesture always
     /// means the switcher; otherwise it bumps ("nothing there"). Off with side tabs: the sidebar
@@ -290,10 +300,10 @@ public struct ControlRules: Sendable, Equatable {
     public var acceptsBarGestures: Bool { !state.isFindOpen && barShown }
 
     /// A sideways bar swipe moves between tabs. With no tab at all it only bumps.
-    public var barSwipeSwitchesTabs: Bool { state.hasTab }
+    public var barSwipeSwitchesTabs: Bool { !standsForNoTab }
 
     /// The New Tab card past the last tab: from any tab, an empty one too (New Tab always adds).
-    public var offersNewTabCard: Bool { state.hasTab && !state.hasNext }
+    public var offersNewTabCard: Bool { !standsForNoTab && !state.hasNext }
 
     /// Off on Start, in the reader, and on failed, crashed or resend pages (their button owns it).
     public var pullToRefresh: Bool { isPageShowing && !state.isReaderOpen }
@@ -336,16 +346,22 @@ public struct ControlRules: Sendable, Equatable {
     /// The gallery from the menu, with the swipe up's predicate. With side tabs too, as the button
     /// there toggles the sidebar; there the sidebar already lists a lone tab, so it needs another.
     public var menuShowAllTabs: Bool { state.sideTabs ? state.others >= 1 : galleryHasCards }
-    public var menuReopenClosedTab: Bool { state.hasClosed }
+    /// Tab undo (Reopen Closed Tab, ⌘Z, shake, the start screen's Reopen) is off in private
+    /// (docs/state-rules.md, "Closing a tab"): it would leave private to bring back a regular
+    /// tab, and a private close keeps nothing to bring back.
+    public var offersTabUndo: Bool { state.hasClosed && !state.isPrivate }
+    public var menuReopenClosedTab: Bool { offersTabUndo }
     public var menuArchivedTabs: Bool { state.hasArchived }
     /// Any tab on screen, an empty one too: it is a tab (its close offers no Reopen).
-    public var menuCloseTab: Bool { state.hasTab }
-    /// On a private tab with another private page open: ends private browsing in one step, as
-    /// Safari's and Chrome's Close All. With one, Close Tab already does it.
+    public var menuCloseTab: Bool { !standsForNoTab }
+    /// Close All N Private Tabs, on a private tab with another private tab open: every private tab
+    /// of the window goes and the private session ends, in one step, as Safari's and Chrome's
+    /// Close All; the window stays private on a fresh empty private tab (owner D3, D10). Confirmed
+    /// first, as in regular (D8). With one, Close Tab does the same.
     public var menuCloseAllPrivateTabs: Bool { state.isPrivate && state.listCount >= 2 }
     /// Close All Tabs under Close Tab, as Safari's tabs button offers it: on a regular tab, with two
     /// or more tabs it would close (one is Close Tab's job). Confirmed first, as in the gallery's
-    /// More. A private list has its own Close All Private Tabs above.
+    /// More (`CloseAllWording`, the same question in both modes).
     public var menuCloseAllTabs: Bool { !state.isPrivate && state.closableInList >= 2 }
 
     // MARK: The page menu (§4)
@@ -496,19 +512,19 @@ public struct ControlRules: Sendable, Equatable {
     // visible tap away; the long press on the tabs slot is a shortcut, never the only way (owner,
     // 2026-11-26).
 
-    /// Whether More's new-tab item opens a private tab. Always shown. Not on an empty private tab,
-    /// nor on an empty pane in a private window: there it reads Leave Private, and replaces that
-    /// empty private tab with an empty regular one (nothing is added, no private tab is left
-    /// behind). New Private Tab stays in the tabs menu, the page sheet's New Tab chip and the
-    /// private list's "+".
-    public var moreNewTabOpensPrivate: Bool { !(!state.hasPage && state.isPrivate) }
+    /// Whether More's first item opens a private tab. Always shown. In private (any private tab,
+    /// a page too, or an empty pane in a private window) it reads Leave Private: the way out
+    /// where every private tab can reach it, the strip and the sidebar having none (owner D2 = B,
+    /// 2026-11-30; until then only on an empty private tab). New Private Tab stays in the tabs
+    /// menu, the page sheet's New Tab chip, the "+" and the private list's "+".
+    public var moreNewTabOpensPrivate: Bool { !state.isPrivate }
 
     /// New Tab among the page sheet's tab chips, first: where the bar has no "+" (the phone bar),
     /// on a page and on Start alike (New Tab always adds a tab). Not where the bar holds "+"
     /// (principle 8), and not with no tab at all (the start screen's Search is the new tab).
-    public var moreNewTab: Bool { usesPhoneBar && state.hasTab }
+    public var moreNewTab: Bool { usesPhoneBar && !standsForNoTab }
 
-    public var moreReopenClosedTab: Bool { state.hasClosed }
+    public var moreReopenClosedTab: Bool { offersTabUndo }
     public var moreArchivedTabs: Bool { state.hasArchived }
 
     // MARK: The search field (§6)
@@ -532,9 +548,24 @@ public struct ControlRules: Sendable, Equatable {
     public var startShortcuts: [StartShortcut] {
         guard isStart else { return [] }
         var shortcuts: [StartShortcut] = [moreNewTabOpensPrivate ? .privateTab : .regularTab]
-        if state.hasClosed { shortcuts.append(.reopenClosedTab) }
+        if offersTabUndo { shortcuts.append(.reopenClosedTab) }
         if state.hasArchived { shortcuts.append(.archivedTabs) }
         return shortcuts
+    }
+}
+
+/// Close All's words (docs/research/tab-model-2026-11-30.md, D8): one question in both modes, the
+/// same on every surface (the tabs menu, the switcher's More), naming what it closes.
+public enum CloseAllWording {
+    /// The menu item and the confirmation's button: "Close All 5 Tabs", "Close All 3 Private
+    /// Tabs"; with one, "Close 1 Tab", "Close 1 Private Tab".
+    public static func title(count: Int, isPrivate: Bool) -> String {
+        switch (count == 1, isPrivate) {
+        case (true, false): String(localized: "Close 1 Tab")
+        case (true, true): String(localized: "Close 1 Private Tab")
+        case (false, false): String(localized: "Close All \(count) Tabs")
+        case (false, true): String(localized: "Close All \(count) Private Tabs")
+        }
     }
 }
 

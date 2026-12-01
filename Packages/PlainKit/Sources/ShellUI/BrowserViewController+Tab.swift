@@ -138,7 +138,7 @@ extension BrowserViewController {
             tab.goBack()
         } else if summaryUI.returnTab === tab {
             // A source opened from a summary: Back closes it and the summary comes back.
-            closeTab(tab)
+            closeTab(tab, offer: .undoOnly)
             reopenSummary()
         } else if returnsToOpener(tab) {
             closeReturningToOpener(tab)
@@ -154,9 +154,9 @@ extension BrowserViewController {
         let clip = pageClip
         let page = webContainer
         guard view.window != nil, let cover = page.snapshotView(afterScreenUpdates: false) else {
-            return closeTab(tab)
+            return closeTab(tab, offer: .undoOnly)
         }
-        closeTab(tab)
+        closeTab(tab, offer: .undoOnly)
         // The opener (or the tab chosen in its place) holds the same pane; anything else (the
         // search field, the other pane of a split) gets no motion.
         guard currentTab != nil, !isEditingAddress, pageClip === clip, webContainer === page else { return }
@@ -258,7 +258,7 @@ extension BrowserViewController {
             // page has already left, so the close takes no motion of its own.
             let toSummary = summaryUI.returnTab === tab
             dropLaunchCover(animated: false)
-            closeTab(tab)
+            closeTab(tab, offer: .undoOnly)
             webContainer.transform = .identity
             if toSummary { reopenSummary() }
             return
@@ -267,7 +267,7 @@ extension BrowserViewController {
         dropLaunchCover(animated: false)
         let page = webContainer
         let clip = pageClip
-        closeTab(tab)
+        closeTab(tab, offer: .undoOnly)
         let landed = currentTab === underlay.opener && webContainer === page && pageClip === clip
         // Elsewhere on screen now (a split's other pane came back): it stays attached there.
         if underlay.isLive, !landed, underlay.opener !== currentTab, !isShownInOtherPane(underlay.opener.id) {
@@ -307,7 +307,10 @@ extension BrowserViewController {
             let restored = await session.start()
             guard let self else { return }
             if let restored, self.currentTab == nil { self.show(restored) }
-            self.launchSessionRestored(restored)
+            // A window always shows a tab (principle 1), never a start screen over restored tabs.
+            let landed = self.currentTab == nil ? self.showTabAfterRestore() : nil
+            self.markLoneEmptyTabAsFallback()
+            self.launchSessionRestored(restored ?? landed)
             // From here a spare gallery may be built at idle: never inside the launch.
             self.tabsUI.isLaunchDone = true
             self.tabsDidChange()
@@ -316,6 +319,27 @@ extension BrowserViewController {
             // Idle tabs move to the archive once both the saved tabs and the settings are in.
             self.archiveIdleTabs()
         }
+    }
+
+    /// The saved session put no tab on screen here: the last screen was private (its tabs are
+    /// gone), or nothing was ever open. The regular tab seen last shows, else the window's
+    /// fallback (docs/state-rules.md, "Launch and return"). Returns the regular tab it showed; nil
+    /// for a fallback. A lone empty tab, restored or made, is the window's fallback: the start
+    /// screen "with nothing open" (`ControlRules.standsForNoTab`).
+    private func showTabAfterRestore() -> Tab? {
+        if let id = session.tabs.mostRecent(private: false) {
+            let tab = session.tabs.tab(id)
+            show(tab)
+            return tab
+        }
+        showFallbackTab(private: false, profile: session.tabs.activeProfile)
+        return nil
+    }
+
+    /// A lone empty tab after launch stands where "no tab" stood, as the fallback Plain makes.
+    func markLoneEmptyTabAsFallback() {
+        guard let tab = currentTab, session.tabs.isEmpty(tab.id), session.tabs.otherTabCount(besides: tab.id) == 0 else { return }
+        session.tabs.store.markFallback(tab.id)
     }
 
     /// A new tab from the store, on screen.
@@ -456,28 +480,46 @@ extension BrowserViewController {
         updatePageState()
     }
 
-    /// Closes `tab` and shows the next one (its opener for a popup). The last private tab gives the
-    /// screen back to the regular tab seen last. With no tab left, the search field opens, as after
-    /// the last tab closes (docs/ui-reference.md). `offerReopen` shows the Reopen toast (a close
-    /// from the tabs menu) when the close can be undone; it shows over the search field too.
-    func closeTab(_ tab: Tab, offerReopen: Bool = false) {
+    /// Closes `tab` (docs/state-rules.md, "Closing a tab"). Every surface closes through here: ×
+    /// on a card, the strip and the sidebar, a card swiped away, ⌘W, the menus, Back on a
+    /// link-opened tab's first page and a page's `window.close()`. One result everywhere:
+    /// - Next applies only to the tab on screen: its opener (a child still on its first page),
+    ///   else the right neighbour, else the left one (`TabStore`). A tab closed off screen
+    ///   changes nothing on screen.
+    /// - A close that made a batch (a regular page) can be undone: ⌘Z and shake bring back
+    ///   exactly that batch, and `offer` says how the close offers it besides.
+    /// - The last tab of its list leaves the list's fallback, an empty tab of the same mode, with
+    ///   the search field: a private window stays private (docs/state-rules.md, principle 1).
+    func closeTab(_ tab: Tab, offer: CloseOffer) {
         let collapse = beginPaneCollapse()
         let wasShown = tab === self.currentTab
         // The field belongs to the page that goes: its text must never load into the next tab.
-        if wasShown { endAddressEditing() }
-        if wasShown { clearPage() }
+        if wasShown {
+            if isEditingAddress { endAddressEditing() }
+            clearPage()
+        }
         engineUI.crashedTabs.remove(tab.id)
         engineUI.typedVisitTabs.remove(tab.id)
+        // The opener is Next only for a child still on its first page.
+        if tab.canGoBack { session.tabs.store.forgetOpener(of: tab.id) }
         let batchBefore = session.tabs.lastClosedBatchID
         session.tabs.close(tab.id)
-        // Only a close that made a batch can be undone (a private tab never does). After the very
-        // last tab the search field takes the offer down on purpose: its own rows offer the
-        // closed tab (`openSearchSheet`).
-        if offerReopen, let batch = session.tabs.lastClosedBatchID, batch != batchBefore {
-            self.offerReopen(batch)
-        } else if offerReopen {
-            // An earlier offer must not read as this close's undo.
-            tabsUI.toast.hide(animated: true)
+        // Only a close that made a batch can be undone (a private or an empty tab never does).
+        let batch = session.tabs.lastClosedBatchID.flatMap { $0 != batchBefore ? $0 : nil }
+        if let batch { registerUndoClose(batch) }
+        switch offer {
+        case .toast:
+            if let batch {
+                offerReopen(batch)
+            } else {
+                // An earlier offer must not read as this close's undo.
+                tabsUI.toast.hide(animated: true)
+            }
+        case .undoOnly:
+            break
+        case .gallery:
+            // The switcher shows its own Reopen, for exactly this batch.
+            tabsUI.galleryCloseBatch = batch
         }
         // A closed half of a split took its pane with it: the page left takes the window.
         defer {
@@ -487,11 +529,60 @@ extension BrowserViewController {
         guard wasShown else { return updateButtons() }
         if let next = session.tabs.selected {
             show(next)
-        } else if tab.isPrivate, let regular = session.tabs.mostRecent(private: false) {
-            show(session.tabs.tab(regular))
         } else {
-            beginAddressEditing()
+            // A window always shows a tab (principle 1): the list's fallback takes the screen,
+            // with the search field, as the start screen after the last tab always had. The
+            // switcher opens it as it leaves (`galleryLastTabClosed`). The last private tab's is
+            // private, in a fresh private session (the old one ended with it): the window stays
+            // private until the user leaves (owner D3 = A).
+            showFallbackTab(private: tab.isPrivate, profile: tab.profileID)
+            if offer != .gallery { beginAddressEditing() }
         }
+    }
+
+    /// Shows a list's fallback tab (`TabStore.fallbackTabIDs`): a new empty tab of that mode (and
+    /// profile) where its last tab closed, or at launch with none (docs/state-rules.md,
+    /// principle 1). Alone, it shows the start screen "with nothing open"
+    /// (`ControlRules.standsForNoTab`).
+    @discardableResult
+    func showFallbackTab(private isPrivate: Bool, profile: ProfileID?) -> Tab {
+        let tab = session.tabs.newFallbackTab(isPrivate: isPrivate, profile: isPrivate ? nil : profile)
+        show(tab)
+        return tab
+    }
+
+    /// The tab arriving content lands in (a link from another app, a widget, a system search, a
+    /// dropped link, a new window's page): the list's fallback when it is on screen, filled in
+    /// place, else a new tab of `isPrivate`'s mode, shown (docs/state-rules.md, principle 1). An
+    /// empty tab the user opened is never filled.
+    func tabForArrivingContent(private isPrivate: Bool) -> Tab {
+        if let current = currentTab, current.isPrivate == isPrivate, session.tabs.isFallback(current.id) {
+            return current
+        }
+        let tab = session.tabs.newTab(isPrivate: isPrivate)
+        show(tab)
+        return tab
+    }
+
+    /// Runs `reopen`, which shows the tabs it brings back; a fallback that was on screen goes
+    /// with no trace, filled by them (docs/state-rules.md, principle 1: Reopen fills the fallback
+    /// instead of adding beside it).
+    func fillingFallback(_ reopen: () -> Void) {
+        let fallback = currentTab.flatMap { session.tabs.isFallback($0.id) ? $0 : nil }
+        reopen()
+        if let fallback { dropEmptyTab(fallback) }
+    }
+
+    /// How a close offers itself back, besides ⌘Z and shake, which every close that made a batch
+    /// gets.
+    enum CloseOffer {
+        /// The Reopen toast: a close by hand outside the switcher.
+        case toast
+        /// No toast: Back on a child's first page and a page's `window.close()` are navigation,
+        /// and the page they land on is the answer.
+        case undoOnly
+        /// The switcher's own Reopen toast (`galleryCloseBatch`).
+        case gallery
     }
 
     /// The chrome's private tint, and private suggestions (no remote ones) in the search field.

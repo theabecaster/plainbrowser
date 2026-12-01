@@ -182,7 +182,14 @@ extension BrowserViewController {
         let wasShown = currentTab.map { !$0.isPrivate && $0.profileID == id } ?? false
         if wasShown { clearPage() }
         session.tabs.deleteProfile(id)
-        if wasShown, let next = session.tabs.selected { show(next) }
+        if wasShown {
+            // A window always shows a tab (principle 1): Personal's latest, else its fallback.
+            if let next = session.tabs.selected {
+                show(next)
+            } else {
+                showFallbackTab(private: false, profile: session.tabs.activeProfile)
+            }
+        }
         tabsUI.galleryTabs?.setShowingProfile(session.tabs.activeProfile)
         tabsUI.gallery?.showList(tick: false)
         updateStartScreen()

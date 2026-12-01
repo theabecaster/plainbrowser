@@ -139,8 +139,9 @@ extension BrowserViewController {
             } else {
                 dropLaunchCover(animated: true, reason: "dropped")
             }
-            if currentTab == nil {
-                // The saved tab is gone (the store was reset): nothing to show behind the bar.
+            if currentTab.map({ session.tabs.isFallback($0.id) }) ?? true {
+                // The saved tab is gone (the store was reset): nothing to show behind the bar but
+                // the window's fallback (`showTabAfterRestore`).
                 pill.display(url: nil)
                 launchUI.isFreshSearch = false
                 updateButtons()

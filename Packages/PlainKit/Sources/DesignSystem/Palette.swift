@@ -215,7 +215,7 @@ public enum Palette {
     /// Increase Contrast takes `inkSecondary`'s firmer step too.
     public static let placeholderInk = UIColor.anyThread { traits in
         traits.userInterfaceStyle == .dark
-            ? inkSecondary.resolvedColor(with: traits)
+            ? UIColor(rgb: 0xFFF6E6, alpha: traits.accessibilityContrast == .high ? 0.9 : 0.76)
             : UIColor.secondaryLabel.resolvedColor(with: traits)
     }
 

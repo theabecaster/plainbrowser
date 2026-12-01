@@ -5486,9 +5486,11 @@ band stopped at the status row (73 pt) because the items share the bar's row the
   Safari's 45 pt (`topBandCollapsedWithoutStatus`, confirm on device) and the band's bottom moves
   there on the collapse's progress (`bandTranslation`), one motion with the pill. Signpost
   `toolbar.statusItems`.
-- **No jump:** the bar keeps the safe area top and status corner it was laid out with while the
-  items are hidden, and gives any shrink of the system's safe area back as
-  `additionalSafeAreaInsets`. The page's obscured top is 45 in every state, as iPad's is 54.
+- **No jump:** the bar and the panes are laid out from the safe area top and status corner they
+  had while the items showed, for as long as they are hidden (`layoutSafeTop`, `statusLatch`).
+  The safe area itself is never set: a first try gave the shrink back as
+  `additionalSafeAreaInsets`, which the window-controls inset also sets, and the two fought in
+  an endless layout loop on the Duo (caught by `StripCollapseTests` under Device Hub). The page's obscured top is 45 in every state, as iPad's is 54.
 - **Not chosen:** scrubbing the status bar's opacity with the finger (the system offers no such
   control); hiding it only once fully collapsed (the band would rise past the clock while it
   still showed).

@@ -159,9 +159,9 @@ collapse's own progress, the same drive as the pill, the buttons and the strip: 
 finger, the same spring on release and reveal, and the reverse on the way back, where the items
 fade in once the band is back past them. The host settles in the slim band (center 26).
 
-Nothing laid out from the safe area moves: while the items are hidden the bar keeps the safe area
-top and the status corner it was laid out with (`statusLatch`), and any shrink of the system's
-safe area is given back as an additional inset (`holdSafeAreaWhileStatusHidden`). The page's
+Nothing laid out from the safe area moves: while the items are hidden the bar and the panes are
+laid out from the safe area top and the status corner they had while the items showed
+(`statusLatch`, `layoutSafeTop`); the safe area itself is never set. The page's
 obscured top is the slim band's bottom (45) in every state, as iPad's is its 54: the page never
 moves when the bar collapses or comes back. Mid-page with the bar expanded, a fixed header rests
 under the expanded band's lower 28 pt, as it does on iPad. iPad keeps its status bar (it spans the

@@ -149,7 +149,9 @@ extension BrowserViewController {
     /// the fold's reserved regions. Never the device, the screen or the orientation.
     func layoutInput() -> DuoLayoutInput {
         let bounds = view.bounds
-        let safe = view.safeAreaInsets
+        var safe = view.safeAreaInsets
+        // The status items hidden with the collapse move nothing (`layoutSafeTop`).
+        safe.top = layoutSafeTop
         let pageArea = CGRect(
             x: safe.left, y: safe.top,
             width: max(0, bounds.width - safe.left - safe.right), height: max(0, bounds.height - safe.top)

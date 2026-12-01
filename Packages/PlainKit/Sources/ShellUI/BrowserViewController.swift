@@ -654,8 +654,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     override public func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
-        // The status items hidden with the collapse change nothing laid out from the safe area.
-        holdSafeAreaWhileStatusHidden()
         // A pane's width follows the safe area: say so before the web views hear of it.
         notePaneSizes()
     }
@@ -767,6 +765,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // crossfade's picture would no longer fit the page.
         hideDarkPagesSuggestion()
         removeDarkPagesFades()
+        // A new size is laid out with the status items showing: they come back first.
+        if duo.top.statusItemsHidden {
+            duo.top.statusReading = 0
+            reconcileStatusItems()
+        }
         windowWillResize(to: size, with: coordinator)
     }
 

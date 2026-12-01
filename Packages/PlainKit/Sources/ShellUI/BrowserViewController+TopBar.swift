@@ -67,10 +67,12 @@ final class TopBarLayout {
     /// The status items were asked back and their region may not have returned yet: the bar
     /// keeps the latched corner and does not hide them again until it has (`endStatusRestore`).
     var statusRestoring = false
-    /// What the bar was laid out from while the status items showed: the system's safe area top,
-    /// the status corner and the view's size. Kept while they are hidden, so the hidden status bar
-    /// (a shorter safe area, no status region) moves nothing (`holdSafeAreaWhileStatusHidden`).
-    var statusLatch: (safeTop: CGFloat, corner: CGRect?, size: CGSize)?
+    /// A change of the status items' visibility is under way (`reconcileStatusItems`).
+    var isChangingStatusItems = false
+    /// What the bar was laid out from while the status items showed: the safe area top and the
+    /// status corner. Kept while they are hidden, so the hidden status bar (a shorter safe area, no
+    /// status region) moves nothing (`layoutSafeTop`, `readStatusCorner`).
+    var statusLatch: (safeTop: CGFloat, corner: CGRect?)?
 }
 
 /// The strip's parent under a top bar: a plain rectangle that clips at the row band's bottom
@@ -265,7 +267,7 @@ extension BrowserViewController {
     /// The top bar's geometry for the current bounds, safe area and status corner.
     func makeTopGeometry(stripHeight: CGFloat) -> TopChromeGeometry {
         TopChromeGeometry(
-            width: view.bounds.width, safeTop: view.safeAreaInsets.top, corner: duo.statusCorner,
+            width: view.bounds.width, safeTop: layoutSafeTop, corner: duo.statusCorner,
             stripHeight: stripHeight
         )
     }
@@ -480,13 +482,16 @@ extension BrowserViewController {
     /// the top bar comes or goes, and when the switcher opens or closes.
     func reconcileStatusItems() {
         let top = duo.top
-        // A new size (a fold, a rotation) is laid out with the status items showing.
-        let resized = top.statusLatch.map { $0.size != view.bounds.size } ?? false
-        let hide = duo.topGeometry?.hidesStatusItemsWhileReading == true && !resized && !isShowingGallery
+        // The status bar's own update can run a layout pass that comes back here: one change at a
+        // time, never a change from inside another.
+        guard !top.isChangingStatusItems else { return }
+        let hide = duo.topGeometry?.hidesStatusItemsWhileReading == true && !isShowingGallery
             && !top.statusRestoring && top.statusReading > CGFloat(FixedChoices.topBarStatusItemsHideAt)
         guard hide != top.statusItemsHidden else { return }
+        top.isChangingStatusItems = true
+        defer { top.isChangingStatusItems = false }
         if hide {
-            top.statusLatch = (view.safeAreaInsets.top - additionalSafeAreaInsets.top, duo.statusCorner, view.bounds.size)
+            top.statusLatch = (view.safeAreaInsets.top, duo.statusCorner)
         } else {
             // The bar keeps the latched corner until the status items' region is back
             // (`readStatusCorner`), so no layout pass in between sees a bar without its corner.
@@ -517,19 +522,14 @@ extension BrowserViewController {
         view.setNeedsLayout()
     }
 
-    /// While the status items are hidden the system's safe area top may shrink (a status bar
-    /// gone): the difference goes back as an additional inset, so the root view's safe area, and
-    /// every frame, inset and lane laid out from it, stays as it was. Back to none once they show.
-    func holdSafeAreaWhileStatusHidden() {
-        let held: CGFloat
-        if duo.top.statusItemsHidden, let latch = duo.top.statusLatch {
-            let system = view.safeAreaInsets.top - additionalSafeAreaInsets.top
-            held = max(0, latch.safeTop - system)
-        } else {
-            held = 0
-        }
-        guard abs(additionalSafeAreaInsets.top - held) > 0.5 else { return }
-        additionalSafeAreaInsets.top = held
+    /// The safe area's top the bar and the panes are laid out from: the system's, or, while the
+    /// status items are hidden with the collapse (and until they are back), the one they were laid
+    /// out with when the items showed. A hidden status bar may shorten the system's safe area;
+    /// nothing laid out from it moves (owner, 2026-12-01: one continuous motion, no jump).
+    var layoutSafeTop: CGFloat {
+        let top = duo.top
+        if top.statusItemsHidden || top.statusRestoring, let latch = top.statusLatch { return latch.safeTop }
+        return view.safeAreaInsets.top
     }
 
     /// The band and the strip for the bar's collapse (`reading`, 0 to 1) and the strip's share

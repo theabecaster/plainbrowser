@@ -112,6 +112,8 @@ struct TabGalleryMetrics: Equatable {
     static let minGridCardWidth = CGFloat(FixedChoices.tabGalleryMinGridCardWidth)
     /// The site icon over each card.
     static let faviconSize: CGFloat = 20
+    /// The icon inside it: the strip's 16 pt, with room for a one-tone mark's plate.
+    static let faviconGlyphSide: CGFloat = 16
     /// The gap between the title row and its card.
     static let headerGap: CGFloat = 8
     /// A card with no picture yet (a tab not shown since launch, docs/decisions.md, "A tab never
@@ -119,6 +121,8 @@ struct TabGalleryMetrics: Equatable {
     /// icon is decoded once at this size and the title row's 20 pt icon shows the same image, so a
     /// card still decodes one icon.
     static let siteIconSide: CGFloat = 32
+    /// The icon inside it, with room for a one-tone mark's plate (`SiteIconView`).
+    static let siteIconGlyphSide: CGFloat = 26
     /// The title on such a card: this share of the card's width in points, kept inside the range,
     /// so it reads as a page's title in miniature on a phone's cascade card and a small grid card.
     static let siteTitleWidthShare: CGFloat = 0.072
@@ -127,8 +131,6 @@ struct TabGalleryMetrics: Equatable {
     static let siteTitleLines = 3
     /// The host under the title: this share of the title's size, a caption's step down.
     static let siteHostScale: CGFloat = 0.72
-    /// The site's letter on its tile (no icon yet): this share of the tile, as `SiteIconView`'s.
-    static let siteLetterScale: CGFloat = 0.6
     /// The margin from the card's leading edge: this share of its width, kept inside the range
     /// (a page's margin in miniature, never tight on a small grid card nor wide on a big one).
     static let siteInsetWidthShare: CGFloat = 0.09

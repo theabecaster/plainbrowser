@@ -932,7 +932,7 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
     var onClose: (() -> Void)?
 
     private let highlight = UIView()
-    private let tile = SiteIconView(side: TabStripCell.tileSize, iconSide: TabStripCell.iconSize, radius: Radius.small)
+    private let tile = SiteIconView(side: TabStripCell.tileSize, iconSide: TabStripCell.iconSize)
     private let titleLabel = UILabel()
     private let closeButton = UIButton(type: .system)
     private let divider = StripLook.makeDivider()

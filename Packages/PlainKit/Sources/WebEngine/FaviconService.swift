@@ -64,9 +64,6 @@ public final class FaviconService {
     /// The same for the private tabs alone, bumped when the private session ends.
     private var privateEpoch = 0
     private var nextLoad = 0
-    /// The tiles a plated icon is drawn on (`icon(plated:)`): the shell's palette colors. Without
-    /// them a plated icon comes as it is.
-    public var plateColors: (shape: CGColor, lightMark: CGColor)?
     /// Sites the database has no icon for, so a row asking again costs no read.
     private var absent: Set<Key> = []
     /// Icons kept in memory only: the private tabs', and every icon when there is no database.
@@ -125,22 +122,17 @@ public final class FaviconService {
     }
 
     /// The icon if it is decoded in memory now. Never touches the disk.
-    /// - Parameter plated: for a view with no tile of its own: a shape on a clear ground comes on
-    ///   a light rounded tile, so a dark mark shows on any ground.
-    public func cachedIcon(site: String, scope: SiteIconScope, pixelSize: Int, plated: Bool = false) -> SiteIcon? {
-        let key = CacheKey(
-            scope: scope, site: site, revision: revision(site: site, scope: scope), pixelSize: pixelSize, plated: plated
-        )
+    public func cachedIcon(site: String, scope: SiteIconScope, pixelSize: Int) -> SiteIcon? {
+        let key = CacheKey(scope: scope, site: site, revision: revision(site: site, scope: scope), pixelSize: pixelSize)
         return cache(for: scope).object(forKey: key)?.icon
     }
 
     /// The icon decoded at `pixelSize` square, or nil when the site has none (yet). Reads and
     /// decodes off the main thread; rows asking for the same icon share one decode.
-    public func icon(site: String, scope: SiteIconScope, pixelSize: Int, plated: Bool = false) async -> SiteIcon? {
+    public func icon(site: String, scope: SiteIconScope, pixelSize: Int) async -> SiteIcon? {
         let key = Key(scope: scope, site: site)
         let asked = revision(site: site, scope: scope)
-        let plate = plated ? plateColors : nil
-        let cacheKey = CacheKey(scope: scope, site: site, revision: asked, pixelSize: pixelSize, plated: plated)
+        let cacheKey = CacheKey(scope: scope, site: site, revision: asked, pixelSize: pixelSize)
         if let box = cache(for: scope).object(forKey: cacheKey) { return box.icon }
         if let running = decoding[cacheKey] {
             // A row joining a decode gets the same check as the row that started it.
@@ -154,7 +146,7 @@ public final class FaviconService {
             let signposter = Signposts.signposter
             let interval = signposter.beginInterval(Signposts.faviconDecode, id: signposter.makeSignpostID())
             defer { signposter.endInterval(Signposts.faviconDecode, interval) }
-            return await Self.decode(data, pixelSize: pixelSize, plate: plate)
+            return await Self.decode(data, pixelSize: pixelSize)
         }
         decoding[cacheKey] = task
         let icon = await task.value
@@ -463,12 +455,12 @@ public final class FaviconService {
 
     /// Decodes a stored icon at `pixelSize` square and reads its style from the pixels.
     @concurrent
-    nonisolated static func decode(_ data: Data, pixelSize: Int, plate: (shape: CGColor, lightMark: CGColor)?) async -> SiteIcon? {
-        decodeNow(data, pixelSize: pixelSize, plate: plate)
+    nonisolated static func decode(_ data: Data, pixelSize: Int) async -> SiteIcon? {
+        decodeNow(data, pixelSize: pixelSize)
     }
 
     nonisolated static func decodeNow(
-        _ data: Data, pixelSize: Int, plate colors: (shape: CGColor, lightMark: CGColor)? = nil
+        _ data: Data, pixelSize: Int
     ) -> SiteIcon? {
         guard pixelSize > 0,
               let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
@@ -490,25 +482,8 @@ public final class FaviconService {
             image, in: CGRect(x: (side - size.width) / 2, y: (side - size.height) / 2, width: size.width, height: size.height)
         )
         let style = bitmap.style()
-        guard let colors else {
-            guard let result = bitmap.context.makeImage() else { return nil }
-            return SiteIcon(image: UIImage(cgImage: result), style: style)
-        }
-        // On a tile of its own: a light rounded square under a shape, rounded corners on a full one.
-        guard let plate = Bitmap(side: pixelSize), let drawn = bitmap.context.makeImage() else { return nil }
-        let bounds = CGRect(x: 0, y: 0, width: side, height: side)
-        plate.context.addPath(CGPath(roundedRect: bounds, cornerWidth: side * 0.22, cornerHeight: side * 0.22, transform: nil))
-        plate.context.clip()
-        if style == .tile {
-            plate.context.draw(drawn, in: bounds)
-        } else {
-            plate.context.setFillColor(style == .lightGlyph ? colors.lightMark : colors.shape)
-            plate.context.fill(bounds)
-            plate.context.interpolationQuality = .high
-            plate.context.draw(drawn, in: bounds.insetBy(dx: side * 0.14, dy: side * 0.14))
-        }
-        guard let result = plate.context.makeImage() else { return nil }
-        return SiteIcon(image: UIImage(cgImage: result), style: .tile)
+        guard let result = bitmap.context.makeImage() else { return nil }
+        return SiteIcon(image: UIImage(cgImage: result), style: style)
     }
 }
 
@@ -576,14 +551,12 @@ private nonisolated final class CacheKey: NSObject {
     private let site: String
     private let revision: Int
     private let pixelSize: Int
-    private let plated: Bool
 
-    init(scope: SiteIconScope, site: String, revision: Int, pixelSize: Int, plated: Bool) {
+    init(scope: SiteIconScope, site: String, revision: Int, pixelSize: Int) {
         self.scope = scope
         self.site = site
         self.revision = revision
         self.pixelSize = pixelSize
-        self.plated = plated
     }
 
     override var hash: Int {
@@ -592,14 +565,13 @@ private nonisolated final class CacheKey: NSObject {
         hasher.combine(site)
         hasher.combine(revision)
         hasher.combine(pixelSize)
-        hasher.combine(plated)
         return hasher.finalize()
     }
 
     override func isEqual(_ object: Any?) -> Bool {
         guard let other = object as? CacheKey else { return false }
         return scope == other.scope && site == other.site && revision == other.revision
-            && pixelSize == other.pixelSize && plated == other.plated
+            && pixelSize == other.pixelSize
     }
 }
 

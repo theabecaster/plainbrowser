@@ -88,18 +88,20 @@ final class GalleryTabs: TabGalleryDataSource {
         return await engineTabs.pool.thumbnails.thumbnail(for: id)
     }
 
-    /// The site's icon on a tile of its own (a dark mark shows on any card); nil until the site
-    /// has one, and the card shows its placeholder.
+    /// The site's icon in its own shape (the card's `SiteIconView` decides any plate); nil until
+    /// the site has one, and the card shows its letter.
     func favicon(for id: UUID) async -> UIImage? {
         await favicon(for: id, pixelSize: FixedChoices.faviconPixelSize)
     }
 
     /// At `pixelSize`: a card's site icon (a tab with no picture yet) shows it larger.
     func favicon(for id: UUID, pixelSize: Int) async -> UIImage? {
+        await siteIcon(for: id, pixelSize: pixelSize)?.image
+    }
+
+    func siteIcon(for id: UUID, pixelSize: Int) async -> SiteIcon? {
         guard let site = FaviconService.site(of: engineTabs.existingTab(id)?.url ?? engineTabs.entry(id)?.url) else { return nil }
-        return await engineTabs.pool.favicons.icon(
-            site: site, scope: engineTabs.iconScope(of: id), pixelSize: pixelSize, plated: true
-        )?.image
+        return await engineTabs.pool.favicons.icon(site: site, scope: engineTabs.iconScope(of: id), pixelSize: pixelSize)
     }
 
     func selectTab(_ id: UUID) {

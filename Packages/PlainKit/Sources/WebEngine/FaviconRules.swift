@@ -163,6 +163,28 @@ public nonisolated enum SiteIconStyle: Sendable, Equatable {
     }
 }
 
+/// What sits behind a site icon in a tab list (`SiteIconView`): nothing, as a rule. The icon is
+/// drawn in its own shape, as Safari and Chrome draw theirs; only a one-tone mark that would
+/// vanish against the ground it is on gets a small plate in the opposite tone, as Safari puts a
+/// white tile behind a dark icon in dark mode (docs/decisions.md, "Site icons in their own shape").
+public nonisolated enum SiteIconBacking: Sendable, Equatable {
+    /// The icon alone, on the bar's or the list's own ground.
+    case none
+    /// A light plate: a dark mark on a dark ground (dark appearance, a private list).
+    case light
+    /// A dark plate: a light mark on a light ground.
+    case dark
+
+    /// The backing for an icon of `style` on a dark ground (`dark`) or a light one.
+    public static func backing(for style: SiteIconStyle, onDarkGround dark: Bool) -> SiteIconBacking {
+        switch style {
+        case .darkGlyph: dark ? .light : .none
+        case .lightGlyph: dark ? .none : .dark
+        case .tile, .glyph: .none
+        }
+    }
+}
+
 nonisolated extension FaviconRules {
     /// An icon with more clear pixels than this is a shape on a clear ground. A full square with
     /// its corners rounded off clears about 4%.

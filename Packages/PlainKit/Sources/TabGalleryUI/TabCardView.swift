@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import DesignSystem
 import UIKit
+import WebEngine
 
 /// One tab's card: the site icon and title on top, the page preview under them. Swipe it up to
 /// close the tab, tap it to open it.
@@ -33,11 +34,12 @@ final class TabCardView: UIView {
     /// A tab with a page but no picture yet (never shown since launch): its site drawn on the
     /// mode's paper, the icon over the title and the host (`siteCard`).
     private let siteCard = UIView()
-    private let siteIcon = UIImageView()
-    private let siteLetter = UILabel()
+    private let siteIcon = SiteIconView(side: TabGalleryMetrics.siteIconSide, iconSide: TabGalleryMetrics.siteIconGlyphSide)
     private let siteTitle = UILabel()
     private let siteHost = UILabel()
-    private let faviconView = UIImageView()
+    private let faviconView = SiteIconView(side: MetricsValues.favicon, iconSide: TabGalleryMetrics.faviconGlyphSide)
+    /// The site the card shows (its host), for the icon's letter until the icon arrives.
+    private var siteHostName: String?
     private let privateIcon = UIImageView(image: UIImage(systemName: "hand.raised.fill"))
     private let titleLabel = UILabel()
     /// The × in the title row's trailing corner: a 44 pt target around a small plate. It is not
@@ -98,19 +100,9 @@ final class TabCardView: UIView {
         siteCard.isHidden = true
         siteCard.isUserInteractionEnabled = false
         thumbnailContainer.addSubview(siteCard)
-        siteIcon.contentMode = .scaleAspectFill
-        siteIcon.layer.cornerRadius = Radius.medium
-        siteIcon.layer.cornerCurve = .continuous
-        siteIcon.layer.borderWidth = 1 / max(1, traitCollection.displayScale)
-        siteIcon.clipsToBounds = true
+        // The site's icon in its own shape, as in the tab lists (`SiteIconView`): its plate, if
+        // any, follows the paper's appearance, which the card sets.
         siteCard.addSubview(siteIcon)
-        siteLetter.textAlignment = .center
-        siteLetter.textColor = Palette.inkSecondary
-        siteIcon.addSubview(siteLetter)
-        // The letter's tile edge is resolved in the paper's appearance, which the card changes.
-        siteIcon.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { [weak self] (_: UIImageView, _) in
-            self?.applySiteTile()
-        }
         siteTitle.textColor = Palette.ink
         siteTitle.numberOfLines = TabGalleryMetrics.siteTitleLines
         siteTitle.lineBreakMode = .byTruncatingTail
@@ -121,11 +113,6 @@ final class TabCardView: UIView {
         blankMark.isHidden = true
         thumbnailContainer.addSubview(blankMark)
 
-        faviconView.contentMode = .scaleAspectFit
-        faviconView.layer.cornerRadius = Radius.small
-        faviconView.layer.cornerCurve = .continuous
-        faviconView.clipsToBounds = true
-        faviconView.tintColor = Palette.textSecondary
         header.addSubview(faviconView)
 
         privateIcon.contentMode = .scaleAspectFit
@@ -184,7 +171,8 @@ final class TabCardView: UIView {
         self.marksSelection = marksSelection
         if tabID != item.id {
             imageView.image = nil
-            faviconView.image = nil
+            hasFavicon = false
+            siteHostName = nil
             thumbnailKey = nil
             faviconKey = nil
         }
@@ -226,15 +214,17 @@ final class TabCardView: UIView {
         layoutImage()
     }
 
-    func setFavicon(_ image: UIImage?) {
-        // A New Tab has no site: the magnifier, as its row in the strip and the sidebar.
-        faviconView.image = image ?? UIImage(systemName: isBlankTab ? "magnifyingglass" : "globe")
-        // The site card's icon is the same image, larger; with none, the site's letter on a tile.
-        siteIcon.image = image
-        siteLetter.isHidden = image != nil
-        applySiteTile()
+    /// The site's icon (`style`: how it sits on its ground), or nil for the site's letter; a New
+    /// Tab has no site and shows the magnifier, as its row in the strip and the sidebar.
+    func setFavicon(_ image: UIImage?, style: SiteIconStyle?, animated: Bool = false) {
+        faviconView.show(icon: image, style: style, host: siteHostName, isPrivate: isPrivateTab, isBlank: isBlankTab, animated: animated)
+        // The site card's icon is the same image, larger.
+        siteIcon.show(icon: image, style: style, host: siteHostName, isPrivate: isPrivateTab, isBlank: isBlankTab)
+        hasFavicon = image != nil
         updatePlaceholder()
     }
+
+    private var hasFavicon = false
 
     /// The site card's words: the page's title over its host (the host alone when the page has no
     /// title yet), and the letter its tile shows until the icon arrives.
@@ -243,21 +233,20 @@ final class TabCardView: UIView {
         let host = item.host ?? item.url?.absoluteString ?? ""
         let shownTitle = title.isEmpty ? host : title
         let shownHost = title.isEmpty ? "" : host
-        let letter = (TabGalleryItem.siteName(of: item.host)?.first ?? item.host?.first).map { String($0).uppercased() } ?? ""
-        guard siteTitle.text != shownTitle || siteHost.text != shownHost || siteLetter.text != letter else { return }
+        if siteHostName != item.host || isPrivateTab != item.isPrivate || isBlankTab != (item.url == nil) {
+            siteHostName = item.host
+            // The letter follows the site until its icon arrives.
+            if !hasFavicon {
+                let blank = item.url == nil
+                faviconView.show(icon: nil, style: nil, host: item.host, isPrivate: item.isPrivate, isBlank: blank)
+                siteIcon.show(icon: nil, style: nil, host: item.host, isPrivate: item.isPrivate, isBlank: blank)
+            }
+        }
+        guard siteTitle.text != shownTitle || siteHost.text != shownHost else { return }
         siteTitle.text = shownTitle
         siteHost.text = shownHost
         siteHost.isHidden = shownHost.isEmpty
-        siteLetter.text = letter
         layoutSiteCard()
-    }
-
-    /// The letter's tile: the quiet lifted square of the strip and the sidebar (`SiteIconView`);
-    /// an icon brings its own ground (it is plated).
-    private func applySiteTile() {
-        siteIcon.backgroundColor = siteIcon.image == nil ? (isPrivateTab ? Palette.privateBackground : Palette.surface) : .clear
-        siteIcon.layer.borderColor = siteIcon.image == nil
-            ? Palette.iconTileEdge.resolvedColor(with: siteIcon.traitCollection).cgColor : UIColor.clear.cgColor
     }
 
     /// Hides the preview while the open/close transition stands in for it.
@@ -363,7 +352,6 @@ final class TabCardView: UIView {
             thumbnailContainer.overrideUserInterfaceStyle = .unspecified
             thumbnailContainer.backgroundColor = Palette.surface
         }
-        if drawsPaper, !isBlankTab { applySiteTile() }
     }
 
     private func applyColors() {
@@ -433,15 +421,11 @@ final class TabCardView: UIView {
         let hostFont = UIFont.systemFont(ofSize: (titleSize * TabGalleryMetrics.siteHostScale).rounded(), weight: .regular)
         if siteHost.font != hostFont { siteHost.font = hostFont }
         let side = TabGalleryMetrics.siteIconSide
-        let letterSize = (side * TabGalleryMetrics.siteLetterScale).rounded()
-        let letterBase = UIFont.systemFont(ofSize: letterSize, weight: .semibold)
-        siteLetter.font = letterBase.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: letterSize) } ?? letterBase
         let inset = (width * TabGalleryMetrics.siteInsetWidthShare).rounded().clamped(to: TabGalleryMetrics.siteInset)
         let top = (height * TabGalleryMetrics.siteTopHeightShare).rounded().clamped(to: inset...(inset * 2))
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
         let iconX = rtl ? width - inset - side : inset
         siteIcon.frame = CGRect(x: iconX, y: top, width: side, height: side)
-        siteLetter.frame = siteIcon.bounds
         let textWidth = max(0, width - inset * 2)
         let titleHeight = ceil(siteTitle.sizeThatFits(CGSize(width: textWidth, height: .greatestFiniteMagnitude)).height)
         siteTitle.textAlignment = rtl ? .right : .left

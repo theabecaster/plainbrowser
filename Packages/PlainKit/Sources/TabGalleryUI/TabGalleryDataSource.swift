@@ -75,6 +75,7 @@ public struct TabGalleryItem: Hashable, Sendable, Identifiable {
 
 #if canImport(UIKit)
 import UIKit
+import WebEngine
 
 /// What the gallery needs from the tabs. The shell implements it over `TabStore`; tests and
 /// previews use `TabGalleryDemoData`. The gallery never owns tab state: it reads it from here and
@@ -102,6 +103,10 @@ public protocol TabGalleryDataSource: AnyObject {
     /// The tab's site icon read for `pixelSize` pixels square (a card's site icon, larger than a
     /// title row's). Defaults to `favicon(for:)`.
     func favicon(for id: UUID, pixelSize: Int) async -> UIImage?
+    /// The tab's site icon at `pixelSize` with how it sits on its ground (`SiteIconView` gives a
+    /// one-tone mark a contrast plate only where it would vanish). Defaults to
+    /// `favicon(for:pixelSize:)` as a colored shape (no plate).
+    func siteIcon(for id: UUID, pixelSize: Int) async -> SiteIcon?
 
     /// The user opened `id` from the gallery. The shell runs the open transition.
     func selectTab(_ id: UUID)
@@ -161,6 +166,9 @@ public extension TabGalleryDataSource {
 
 extension TabGalleryDataSource {
     public func favicon(for id: UUID, pixelSize: Int) async -> UIImage? { await favicon(for: id) }
+    public func siteIcon(for id: UUID, pixelSize: Int) async -> SiteIcon? {
+        await favicon(for: id, pixelSize: pixelSize).map { SiteIcon(image: $0, style: .glyph) }
+    }
     public var canOpenInOtherPane: Bool { false }
     public func openInOtherPane(_ id: UUID) {}
     public var supportsPrivateTabs: Bool { false }

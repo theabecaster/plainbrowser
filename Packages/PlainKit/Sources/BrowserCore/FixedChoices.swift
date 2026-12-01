@@ -605,6 +605,13 @@ public enum FixedChoices {
     /// Icons are stored no larger than this, as PNG: the largest tile (28 pt at 3x) with room to
     /// spare, a few kilobytes a site.
     public static let faviconStoredPixelSize = 96
+    /// The margin around a site icon of its plate (a one-tone mark's contrast plate, a letter's
+    /// faint one), as a share of the icon's side: 2 pt around a 16 pt icon, so the plate is a
+    /// small rounded square close to the mark, not a box around it.
+    public static let siteIconPlateMargin = 0.125
+    /// The corner radius of a square site icon and of its plate, as a share of the side: about
+    /// an app icon's rounding, so a full square reads as an icon, not a cut photo.
+    public static let siteIconCornerShare = 0.22
     /// An icon download stops past this size: real icons are a few kilobytes, a multi-size .ico
     /// a few hundred.
     public static let faviconMaxBytes = 768 * 1024

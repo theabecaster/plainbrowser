@@ -92,4 +92,18 @@ import Testing
         // Colors show on either.
         #expect(SiteIconStyle.style(clear: 0.5, dark: 0.3, light: 0.3) == .glyph)
     }
+
+    @Test func iconsGetNoBoxUnlessTheyWouldVanish() {
+        // Colored icons and full squares: their own shape on either ground, never a box.
+        for dark in [false, true] {
+            #expect(SiteIconBacking.backing(for: .tile, onDarkGround: dark) == .none)
+            #expect(SiteIconBacking.backing(for: .glyph, onDarkGround: dark) == .none)
+        }
+        // A dark mark: bare by day, a light plate at night and in a private list.
+        #expect(SiteIconBacking.backing(for: .darkGlyph, onDarkGround: false) == .none)
+        #expect(SiteIconBacking.backing(for: .darkGlyph, onDarkGround: true) == .light)
+        // A light mark: bare at night, a dark plate only by day (it was dark in both before).
+        #expect(SiteIconBacking.backing(for: .lightGlyph, onDarkGround: true) == .none)
+        #expect(SiteIconBacking.backing(for: .lightGlyph, onDarkGround: false) == .dark)
+    }
 }

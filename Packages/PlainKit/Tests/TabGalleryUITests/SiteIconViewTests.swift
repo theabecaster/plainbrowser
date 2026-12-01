@@ -10,11 +10,26 @@ import XCTest
 /// their own shape").
 @MainActor
 final class SiteIconViewTests: XCTestCase {
+    private var windows: [UIWindow] = []
+
+    override func tearDown() {
+        windows.removeAll()
+        super.tearDown()
+    }
+
     private func icon(_ style: SiteIconStyle?, dark: Bool, host: String? = "github.com") -> SiteIconView {
         let view = SiteIconView(side: 22, iconSide: 16)
-        view.overrideUserInterfaceStyle = dark ? .dark : .light
+        // In a window of that appearance, as in a list; the trait override applies at once.
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        window.overrideUserInterfaceStyle = dark ? .dark : .light
+        window.addSubview(view)
+        view.traitOverrides.userInterfaceStyle = dark ? .dark : .light
+        windows.append(window)
         let image = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image { _ in }
         view.show(icon: style == nil ? nil : image, style: style, host: host, isPrivate: false, isBlank: false)
+        // Trait changes reach the view at its next update pass.
+        window.layoutIfNeeded()
+        view.layoutIfNeeded()
         return view
     }
 

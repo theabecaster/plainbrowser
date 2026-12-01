@@ -154,6 +154,24 @@ final class SplitCardTests: XCTestCase {
         }
     }
 
+    /// Close Other Tabs on a split card keeps the whole card: both halves stay, A goes.
+    func testCloseOtherTabsOnASplitCardKeepsBothHalves() throws {
+        let app = try launch()
+        openSplit(app)
+        openSwitcher(app)
+        let c = card(app, "Plain Test C")
+        XCTAssertTrue(c.waitForExistence(timeout: 5))
+        c.press(forDuration: 1.0)
+        let others = app.buttons["menu.closeOtherTabs"]
+        XCTAssertTrue(others.waitForExistence(timeout: 3), "Close Other Tabs is in the split card's menu")
+        XCTAssertEqual(others.label, "Close 1 Other Tab", "only A: the split's halves are one entry")
+        others.tap()
+        wait("A gone, the split card whole") {
+            self.cards(app).count == 2 && !self.card(app, "Plain Test A").exists
+                && app.buttons.matching(identifier: "closeSplit").count == 1
+        }
+    }
+
     // MARK: Relaunch
 
     /// A split on screen comes back on screen after a relaunch, and stays one card.

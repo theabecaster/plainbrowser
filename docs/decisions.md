@@ -5968,6 +5968,9 @@ docs/research/tab-model-2026-11-30.md, F5, F17, section 4, section 6.1, lanes 7 
   Built from the two tab cards the switcher already draws, side by side, so thumbnails, swipe and
   close motion stay the cards' own. Replaces "Not chosen: one card in the switcher" (2026-11-29).
   Phones and the outer screen keep two cards (principle 6).
+- **Close Other Tabs keeps the entry** (tab-menus lane's rule, widened here): `TabStore.tabsKept`
+  is the entry's tabs, so both halves of a split stay, an empty half too; the switcher's split card
+  offers it in its menu (`FixedChoices.closeOthersKeepsSplitPartner` stays true).
 - **Close Split everywhere a split is one entry:** the strip's and the sidebar's split menus have
   it too, through the same batch close (one Reopen, with the toast).
 - **A blank snapshot is no picture.** A page that leaves the screen before WebKit draws it

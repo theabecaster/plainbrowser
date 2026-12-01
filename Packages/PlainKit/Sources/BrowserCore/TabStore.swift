@@ -390,13 +390,12 @@ public final class TabStore {
         saveSession()
     }
 
-    /// The tabs Close Other Tabs on `id` keeps: the tab, and its partner when it is in a split, so
-    /// a split stays whole (the split is one entry the user sees as one thing, tab model principle
-    /// 6). The one place for the rule: the split-entries model widens it to an entry's tabs here.
+    /// The tabs Close Other Tabs on `id` keeps: the tabs of its entry (`entry(of:)`), so a split
+    /// stays whole, its empty half too (the split is one entry the user sees as one thing, tab
+    /// model principle 6).
     public func tabsKept(byCloseOthersOn id: TabID) -> [TabID] {
-        guard let windowID = windowOfTab[id], let window = window(windowID) else { return [id] }
         guard FixedChoices.closeOthersKeepsSplitPartner else { return [id] }
-        return window.split(of: id)?.tabs ?? [id]
+        return entry(of: id)?.tabIDs ?? [id]
     }
 
     /// The tabs Close Other Tabs on `id` would close: the rest of its own list in its window (its

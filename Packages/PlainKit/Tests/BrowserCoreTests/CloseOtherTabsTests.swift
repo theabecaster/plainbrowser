@@ -86,6 +86,21 @@ import Testing
         #expect(store.windows[0].splits.map(\.tabs) == [[ids[0], ids[1]]])
     }
 
+    /// The entry's tabs stay (`TabStore.entry(of:)`): a split's empty half is kept with its page.
+    @Test func keepsTheWholeEntryAnEmptyHalfToo() throws {
+        let store = makeStore()
+        let window = store.windows[0].id
+        let a = store.open(url("a")), b = store.open(url("b"))
+        store.select(a)
+        store.split(window, showing: nil)
+        let empty = try #require(store.windows[0].panes[1])
+        #expect(Set(store.tabsKept(byCloseOthersOn: a)) == [a, empty])
+        #expect(Set(store.tabsKept(byCloseOthersOn: empty)) == [a, empty])
+        #expect(store.otherTabs(closedByCloseOthersOn: empty) == [b])
+        store.closeOtherTabs(keeping: empty)
+        #expect(store.windows[0].panes == [a, empty])
+    }
+
     @Test func aParkedSplitKeptFromOffScreenComesBackWhole() {
         let store = makeStore()
         let window = store.windows[0].id

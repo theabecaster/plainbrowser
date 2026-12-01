@@ -1503,7 +1503,23 @@ extension TabGalleryViewController: UIContextMenuInteractionDelegate {
             title: "Close Split", subtitle: "Or swipe the card up", image: UIImage(systemName: "xmark.square"), attributes: .destructive
         ) { [weak self] _ in self?.closeSplit(split.id) }
         closeSplit.accessibilityIdentifier = "splitCard.close"
-        return UIMenu(children: [separate, swap, UIMenu(options: .displayInline, children: closes + [closeSplit])])
+        // Close Other Tabs keeps the whole entry: both halves (`TabStore.tabsKept`).
+        let others = closeOthersAction(keeping: half.isLeft ? split.left : split.right)
+        return UIMenu(children: [
+            separate, swap, UIMenu(options: .displayInline, children: closes + [closeSplit] + [others].compactMap { $0 }),
+        ])
+    }
+
+    /// Close N Other Tabs for a card's menu, nil when there is nothing it would close.
+    private func closeOthersAction(keeping id: UUID) -> UIAction? {
+        let targets = dataSource.closeOthersTargets(keeping: id)
+        let count = targets.count
+        return CloseOthersPrompt.action(count: count, isPrivate: dataSource.isShowingPrivateTabs) { [weak self] in
+            guard let self else { return }
+            CloseOthersPrompt.confirm(count: count, isPrivate: dataSource.isShowingPrivateTabs, from: self, source: cards[id]) {
+                [weak self] in self?.closeOtherTabs(keeping: id, targets: targets)
+            }
+        }
     }
 
     private func cardMenu(for item: TabGalleryItem) -> UIMenu {
@@ -1534,14 +1550,7 @@ extension TabGalleryViewController: UIContextMenuInteractionDelegate {
         ) { [weak self] _ in
             self?.closeTab(id)
         }
-        let targets = dataSource.closeOthersTargets(keeping: id)
-        let count = targets.count
-        let others = CloseOthersPrompt.action(count: count, isPrivate: dataSource.isShowingPrivateTabs) { [weak self] in
-            guard let self else { return }
-            CloseOthersPrompt.confirm(count: count, isPrivate: dataSource.isShowingPrivateTabs, from: self, source: cards[id]) {
-                [weak self] in self?.closeOtherTabs(keeping: id, targets: targets)
-            }
-        }
+        let others = closeOthersAction(keeping: id)
         return UIMenu(children: top + [UIMenu(options: .displayInline, children: [close] + [others].compactMap { $0 })])
     }
 

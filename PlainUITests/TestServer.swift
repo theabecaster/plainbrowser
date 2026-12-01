@@ -258,17 +258,17 @@ final class TestServer: @unchecked Sendable {
         let header = "HTTP/1.1 200 OK\r\nContent-Type: \(type)\r\n\(dispositionLine)"
             + "Content-Length: \(body.count)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
         connection.send(content: Data(header.utf8), completion: .idempotent)
-        let (body, chunks, stopAfter) = (body, chunks, stopAfter)
-        let size = (body.count + chunks - 1) / chunks
-        for index in 0..<chunks {
+        let (payload, count, cut) = (body, chunks, stopAfter)
+        let size = (payload.count + count - 1) / count
+        for index in 0..<count {
             queue.asyncAfter(deadline: .now() + pause * Double(index)) {
-                if let stopAfter, index >= stopAfter {
-                    if index == stopAfter { connection.cancel() }
+                if let cut, index >= cut {
+                    if index == cut { connection.cancel() }
                     return
                 }
-                let range = (index * size)..<min(body.count, (index + 1) * size)
-                let last = index == chunks - 1
-                connection.send(content: body.subdata(in: range), completion: .contentProcessed { _ in
+                let range = (index * size)..<min(payload.count, (index + 1) * size)
+                let last = index == count - 1
+                connection.send(content: payload.subdata(in: range), completion: .contentProcessed { _ in
                     if last { connection.cancel() }
                 })
             }

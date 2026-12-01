@@ -14,10 +14,13 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     private weak var tab: Tab?
     private weak var pool: WebViewPool?
     private let signposter = NavigationSignposter()
+    /// The tab's, kept: a download WebKit hands over after the tab went is still private.
+    private let isPrivate: Bool
 
     init(tab: Tab, pool: WebViewPool) {
         self.tab = tab
         self.pool = pool
+        isPrivate = tab.isPrivate
     }
 
     // MARK: - Navigation policy
@@ -124,11 +127,11 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        pool?.downloads.adopt(download, from: tab, in: pool)
+        pool?.downloads.adopt(download, from: tab, isPrivate: isPrivate, in: pool)
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-        pool?.downloads.adopt(download, from: tab, in: pool)
+        pool?.downloads.adopt(download, from: tab, isPrivate: isPrivate, in: pool)
     }
 
     // MARK: - Navigation progress

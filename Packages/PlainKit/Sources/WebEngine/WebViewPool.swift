@@ -1106,9 +1106,10 @@ public final class WebViewPool {
     /// Downloads `url` with the tab's cookies through `DownloadCoordinator`, as if the page had
     /// served it as an attachment. "Download Linked File" and "Save PDF to Files".
     func startDownload(_ url: URL, from tab: Tab) {
+        let isPrivate = tab.isPrivate
         perform(in: tab) { [weak self, weak tab] webView in
             webView.startDownload(using: URLRequest(url: url)) { download in
-                self?.downloads.adopt(download, from: tab, in: self)
+                self?.downloads.adopt(download, from: tab, isPrivate: isPrivate, in: self)
             }
         }
     }

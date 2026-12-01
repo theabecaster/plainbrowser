@@ -80,7 +80,9 @@ public final class Download: Identifiable {
         case .inProgress, .finished: return false
         }
         guard let scheme = sourceURL?.scheme?.lowercased(), ["http", "https", "data"].contains(scheme) else { return false }
-        return tab != nil && pool != nil
+        // A closed tab keeps no pool (`WebViewPool.close`).
+        guard let tab, let pool else { return false }
+        return tab.pool === pool
     }
 
     /// Downloads it again from its tab; the new download takes this row's place.
@@ -135,6 +137,15 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
     /// Keeps the app running while downloads are in progress after it leaves the screen.
     @ObservationIgnored private var backgroundTask: BackgroundWork?
     @ObservationIgnored private var loading: Task<Void, Never>?
+    /// Downloads WebKit is done with whose file is still being moved, failed or cancelled:
+    /// the background task lasts until they end.
+    @ObservationIgnored private var finishing: Set<UUID> = []
+    /// The kept list's writes, one after another, so a clear is never undone by a save that was
+    /// still on its way.
+    @ObservationIgnored private var persisting: Task<Void, Never>?
+    /// Bumped by Clear List and Clear History and Data: a launch read still on its way is
+    /// dropped (it read rows that are gone now).
+    @ObservationIgnored private var clears = 0
     /// Bumped when the app's last private tab closes: private rows of an earlier session go.
     @ObservationIgnored private(set) var privateSession = 0
 
@@ -172,6 +183,7 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
     public func load() async {
         if let loading { return await loading.value }
         let task = Task { [store, directory, stagingDirectory] in
+            let clearsAtStart = clears
             let running = Set(downloads.map(\.id.uuidString))
             await Self.removeStaging(in: stagingDirectory, keeping: running)
             guard let store else { return }
@@ -183,7 +195,9 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
                 let file = directory.appending(path: entry.fileName)
                 if existing.contains(file) { kept.append(Download(entry: entry, file: file)) } else { gone.append(entry.id) }
             }
-            await store.remove(gone)
+            persist { await store.remove(gone) }
+            // Cleared while reading: what was read is gone.
+            guard clears == clearsAtStart else { return }
             let known = Set(downloads.map(\.id))
             kept.removeAll { known.contains($0.id) }
             for item in kept { item.coordinator = self }
@@ -203,17 +217,20 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         remove(gone)
     }
 
-    /// Clear List: every row that ended goes; the files stay, and running downloads keep going.
+    /// Clear List: every row that ended goes, kept ones included; the files stay, and running
+    /// downloads keep going.
     public func clearList() {
         Signposts.signposter.emitEvent(Signposts.downloadsClear)
-        remove(downloads.filter { !$0.isInProgress })
+        forgetEnded()
     }
 
     /// Clear History and Data: the list goes as with Clear List, and every kept row with it.
     public func forgetEnded() {
+        clears += 1
         downloads.removeAll { !$0.isInProgress }
+        // Only finished rows are kept, so every kept row is one that ended.
         guard let store else { return }
-        Task { await store.removeAll() }
+        persist { await store.removeAll() }
     }
 
     /// The app's last private tab closed: its downloads leave the list (their files stay in
@@ -226,8 +243,12 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
     func deleteFile(of item: Download) {
         guard let file = item.fileURL else { return }
         Signposts.signposter.emitEvent(Signposts.downloadDelete)
-        remove([item])
-        Task { await Self.delete(file) }
+        Task {
+            // The row goes once the file is gone, so a file that could not be deleted keeps its
+            // row (and Delete File) rather than staying in Files unlisted.
+            guard await Self.deleteFile(file) else { return }
+            remove([item])
+        }
     }
 
     private func remove(_ items: [Download]) {
@@ -235,15 +256,26 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         downloads.removeAll { ids.contains($0.id) }
         let kept = items.filter { !$0.isPrivate }.map(\.id)
         guard let store, !kept.isEmpty else { return }
-        Task { await store.remove(kept) }
+        persist { await store.remove(kept) }
+    }
+
+    /// Runs `write` after every write queued before it.
+    private func persist(_ write: @escaping @Sendable () async -> Void) {
+        let previous = persisting
+        persisting = Task {
+            await previous?.value
+            await write()
+        }
     }
 
     // MARK: Starting
 
-    func adopt(_ download: WKDownload, from tab: Tab?, in pool: WebViewPool?) {
+    /// - Parameter isPrivate: read from the tab before WebKit's answer: the tab may have closed
+    ///   by then, and a private download must never be taken for a regular one.
+    func adopt(_ download: WKDownload, from tab: Tab?, isPrivate: Bool, in pool: WebViewPool?) {
         download.delegate = self
         let item = Download(
-            sourceURL: download.originalRequest?.url, tabID: tab?.id, isPrivate: tab?.isPrivate ?? false,
+            sourceURL: download.originalRequest?.url, tabID: tab?.id, isPrivate: isPrivate,
             progress: download.progress
         )
         item.webKitDownload = download
@@ -261,7 +293,7 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
 
     /// Retry: the row goes and the same address downloads again from its tab.
     func retry(_ item: Download) {
-        guard let url = item.sourceURL, let tab = item.tab, let pool = item.pool else { return }
+        guard item.canRetry, let url = item.sourceURL, let tab = item.tab, let pool = item.pool else { return }
         Signposts.signposter.emitEvent(Signposts.downloadRetry)
         downloads.removeAll { $0.id == item.id }
         pool.startDownload(url, from: tab)
@@ -364,9 +396,12 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
 
     // MARK: Helpers
 
+    /// WebKit is done with `download`: its row still runs until `end` (a move, a delete).
     private func take(_ download: WKDownload) -> Download? {
         frames[ObjectIdentifier(download)] = nil
-        return active.removeValue(forKey: ObjectIdentifier(download))
+        let item = active.removeValue(forKey: ObjectIdentifier(download))
+        if let item { finishing.insert(item.id) }
+        return item
     }
 
     func hasActiveDownload(fromTab id: UUID) -> Bool {
@@ -374,10 +409,11 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
     }
 
     /// Whether any download is running (the background task, a test's wait).
-    var isRunning: Bool { !active.isEmpty || !blobReads.isEmpty }
+    var isRunning: Bool { !active.isEmpty || !blobReads.isEmpty || !finishing.isEmpty }
 
     private func end(_ item: Download, _ state: Download.State) {
         blobReads[item.id] = nil
+        finishing.remove(item.id)
         if !isRunning {
             backgroundTask?.end()
             backgroundTask = nil
@@ -402,7 +438,7 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
             id: item.id, fileName: file.lastPathComponent, sourceURL: item.sourceURL,
             bytes: item.progress.completedUnitCount, finishedAt: item.finishedAt ?? Date()
         )
-        Task { await store.save(entry) }
+        persist { await store.save(entry) }
     }
 
     /// Moves a finished staging file into the downloads folder under a free name.
@@ -490,6 +526,18 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
     @concurrent
     nonisolated static func delete(_ url: URL) async {
         try? FileManager.default.removeItem(at: url)
+    }
+
+    /// Deletes `file`; true when it is gone (already missing counts).
+    @concurrent
+    nonisolated static func deleteFile(_ file: URL) async -> Bool {
+        let files = FileManager.default
+        do {
+            try files.removeItem(at: file)
+            return true
+        } catch {
+            return !files.fileExists(atPath: file.path)
+        }
     }
 
     @concurrent

@@ -15,11 +15,16 @@ import UIKit
     final class MemoryStore: DownloadListStore, @unchecked Sendable {
         private let lock = NSLock()
         private var rows: [UUID: DownloadEntry] = [:]
+        /// A save that takes this long, as a database still opening does.
+        var saveDelay: Duration = .zero
 
         var all: [DownloadEntry] { lock.withLock { Array(rows.values) } }
 
         func entries() async -> [DownloadEntry] { lock.withLock { rows.values.sorted { $0.finishedAt < $1.finishedAt } } }
-        func save(_ entry: DownloadEntry) async { lock.withLock { rows[entry.id] = entry } }
+        func save(_ entry: DownloadEntry) async {
+            if saveDelay > .zero { try? await Task.sleep(for: saveDelay) }
+            lock.withLock { rows[entry.id] = entry }
+        }
         func remove(_ ids: [UUID]) async { lock.withLock { for id in ids { rows[id] = nil } } }
         func removeAll() async { lock.withLock { rows = [:] } }
     }
@@ -113,13 +118,40 @@ import UIKit
         let firstFile = try #require(first.fileURL), secondFile = try #require(second.fileURL)
 
         second.deleteFile()
-        #expect(!harness.pool.downloads.downloads.contains { $0 === second })
-        try await waitUntil("file deleted") { !FileManager.default.fileExists(atPath: secondFile.path) }
+        try await waitUntil("row and file gone") {
+            !harness.pool.downloads.downloads.contains { $0 === second } && !FileManager.default.fileExists(atPath: secondFile.path)
+        }
 
         harness.pool.downloads.clearList()
         #expect(harness.pool.downloads.downloads.isEmpty)
         #expect(FileManager.default.fileExists(atPath: firstFile.path), "Clear List keeps the files")
         try await waitUntil("rows forgotten") { store.all.isEmpty }
+    }
+
+    /// A clear right after a finish is not undone by the finish's save still on its way.
+    @Test func clearIsNotUndoneByASlowSave() async throws {
+        let store = MemoryStore()
+        store.saveDelay = .milliseconds(400)
+        let harness = try await Harness(downloadStore: store, route: Self.route(flaky: Flaky()))
+        defer { harness.cleanUp() }
+        let tab = try await harness.loadedTab("/a")
+        _ = try await download("/notes.txt", in: harness, tab: tab, count: 1)
+        harness.pool.downloads.clearList()
+        try await Task.sleep(for: .milliseconds(900))
+        #expect(store.all.isEmpty)
+    }
+
+    /// Retry needs the tab open: a closed tab's failed row offers none.
+    @Test func retryNeedsTheTabOpen() async throws {
+        let harness = try await Harness(route: Self.route(flaky: Flaky()))
+        defer { harness.cleanUp() }
+        let tab = try await harness.loadedTab("/a")
+        let failed = try await download("/flaky.zip", in: harness, tab: tab, count: 1)
+        #expect(failed.canRetry)
+        harness.pool.close(tab)
+        #expect(!failed.canRetry)
+        failed.retry()
+        #expect(harness.pool.downloads.downloads.contains { $0 === failed }, "the row stays")
     }
 
     @Test func duplicateNamesGetANumber() async throws {

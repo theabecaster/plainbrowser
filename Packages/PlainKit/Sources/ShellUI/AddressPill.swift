@@ -792,7 +792,8 @@ final class AddressPill: UIView {
             string: textField.placeholder ?? "",
             attributes: [.foregroundColor: isPrivate ? UIColor(white: 1, alpha: 0.6) : Palette.textSecondary]
         )
-        reloadButton?.setNeedsUpdateConfiguration()
+        // At once, with the glass, not at the button's next configuration update.
+        if let reloadButton { applyReloadTint(reloadButton) }
         if isPrivate, textField.leftView == nil { textField.leftView = makeFieldMark() }
         textField.leftViewMode = isPrivate ? .always : .never
         // iOS has no "don't learn" flag for the keyboard (docs/research/private-mode.md). The field
@@ -1018,6 +1019,13 @@ final class AddressPill: UIView {
         if reloadButton.isUserInteractionEnabled != interactive { reloadButton.isUserInteractionEnabled = interactive }
     }
 
+    /// `reloadTint` as the glyph's colour; on Night, fixed in every state (`makeReloadButton`).
+    private func applyReloadTint(_ button: UIButton) {
+        let color = reloadTint
+        button.configuration?.baseForegroundColor = color
+        button.configuration?.imageColorTransformer = isPrivateTint ? UIConfigurationColorTransformer { _ in color } : nil
+    }
+
     private func makeReloadButton() -> UIButton {
         var configuration = UIButton.Configuration.plain()
         // Semibold at the text size: the bar's glyphs are medium at 19 pt, and a medium stroke at
@@ -1030,12 +1038,7 @@ final class AddressPill: UIView {
         let button = ReloadButton(configuration: configuration)
         // The tint has the last word in every state, as the bar's private glyphs: nothing the
         // glass or the button would dim it to (the bar's `configurationUpdateHandler`).
-        button.configurationUpdateHandler = { [weak self] button in
-            guard let self else { return }
-            let color = self.reloadTint
-            button.configuration?.baseForegroundColor = color
-            button.configuration?.imageColorTransformer = self.isPrivateTint ? UIConfigurationColorTransformer { _ in color } : nil
-        }
+        button.configurationUpdateHandler = { [weak self] button in self?.applyReloadTint(button) }
         // Inside its 44 pt target at the accessibility sizes too, as the field's options.
         button.maximumContentSizeCategory = .extraExtraExtraLarge
         button.showsMenuAsPrimaryAction = false

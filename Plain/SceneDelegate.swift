@@ -363,6 +363,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = scene as? UIWindowScene else { return }
         takeCommandInbox(in: windowScene)
         launchSplash?.sceneDidBecomeActive()
+        browser?.sceneDidBecomeActive()
     }
 
     private func takeCommandInbox(in windowScene: UIWindowScene) {

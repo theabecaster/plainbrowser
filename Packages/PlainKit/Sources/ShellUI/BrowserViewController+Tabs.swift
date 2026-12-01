@@ -410,6 +410,12 @@ extension BrowserViewController {
         gallery.showArchiveNotice(animated: true)
     }
 
+    /// The window became active (back from the background, Control Center or another window):
+    /// a notice held while it was not is offered now.
+    public func sceneDidBecomeActive() {
+        offerArchiveNotice()
+    }
+
     /// The Archive screen, from the gallery's menu, the tabs menu, More or the start screen.
     /// Restoring a tab closes it and opens the tab (from the gallery when it is up); a swipe
     /// deletes one for good.

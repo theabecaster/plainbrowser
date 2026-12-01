@@ -341,7 +341,8 @@ struct StripTuckTests {
         // Frame by frame over a reveal: the pushes add up to the row's part of the band.
         var total: CGFloat = 0
         var last: CGFloat = 1
-        for step in stride(from: 1.0, through: 0, by: -0.05) {
+        for index in stride(from: 20, through: 0, by: -1) {
+            let step = CGFloat(index) / 20
             total += bar.bandGrowth(from: last, to: step)
             last = step
         }
@@ -353,7 +354,8 @@ struct StripTuckTests {
         let start = -bar.expandedInset
         let line: CGFloat = 1000 // the line's place in the page
         last = 1
-        for step in stride(from: 1.0, through: 0, by: -0.1) {
+        for index in stride(from: 10, through: 0, by: -1) {
+            let step = CGFloat(index) / 10
             offset = TopChromeGeometry.pushedOffset(offset, start: start, growth: bar.bandGrowth(from: last, to: step))
             last = step
             #expect((line - offset) - bandBottom(step) >= (line - 900) - bandBottom(1) - 0.001)

@@ -86,8 +86,14 @@ final class ShellToast: UIView {
     private func height(forWidth width: CGFloat) -> CGFloat {
         let room = max(0, width - Spacing.l - chromeWidth(CGSize(width: width, height: Metrics.tapTarget)))
         if let parts {
-            let lines = CGFloat(Self.lines(name: parts.name, outcome: parts.outcome, room: room, width: textWidth).count)
-            return max(Metrics.tapTarget, ceil(lines * label.font.lineHeight) + Spacing.s * 2)
+            // The outcome itself may wrap where even it is wider than the room (a narrow pill at
+            // an accessibility size): the toast grows for it rather than cut it.
+            let text = Self.lines(name: parts.name, outcome: parts.outcome, room: room, width: textWidth).joined(separator: "\n")
+            let height = (text as NSString).boundingRect(
+                with: CGSize(width: max(1, room), height: .greatestFiniteMagnitude), options: .usesLineFragmentOrigin,
+                attributes: [.font: label.font as Any], context: nil
+            ).height
+            return max(Metrics.tapTarget, ceil(height) + Spacing.s * 2)
         }
         let text = label.sizeThatFits(CGSize(width: room, height: .greatestFiniteMagnitude)).height
         return max(Metrics.tapTarget, ceil(text) + Spacing.s * 2)
@@ -170,6 +176,8 @@ final class ShellToast: UIView {
         label.text = message
         // VoiceOver reads a two-part message as one sentence, not as its two lines.
         label.accessibilityLabel = parts == nil ? nil : message
+        // A two-part message keeps its whole outcome (its height follows it); a plain one, two lines.
+        label.numberOfLines = parts == nil ? 2 : 0
         button.configuration?.title = title
         button.isHidden = title == nil
         self.action = action

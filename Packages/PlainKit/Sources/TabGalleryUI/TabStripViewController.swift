@@ -41,6 +41,9 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     private let fadeMask = CAGradientLayer()
     private var fadedEdges: (leading: Bool, trailing: Bool) = (false, false)
     private static let fadeLength: CGFloat = 40
+    /// The clear room at a fading edge, under its "+N" chip: the chip's inset and a two-digit
+    /// count's width.
+    private static let countRoom: CGFloat = 32
     /// The focused tab has not been scrolled into view since the strip was laid out.
     private var needsFocusScroll = true
 
@@ -173,7 +176,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         view.addSubview(fade)
         fade.addSubview(collectionView)
         for label in [moreLeading, moreTrailing] {
-            label.textColor = Palette.textSecondary
+            label.textColor = Palette.textPrimary
             label.backgroundColor = Palette.surface
             label.layer.cornerCurve = .continuous
             label.layer.masksToBounds = true
@@ -343,13 +346,18 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         let edges = (leading: offset > 1, trailing: offset + width < collectionView.contentSize.width - 1)
         guard force || edges != fadedEdges else { return }
         fadedEdges = edges
-        let stop = min(0.5, Self.fadeLength / width)
+        // A fading edge is clear first under its "+N" chip, then fades in: the cut tab's tile never
+        // shows beside the chip (design review: the two read as one crowded cluster).
+        let room = min(0.25, Self.countRoom / width)
+        let stop = min(0.5, room + Self.fadeLength / width)
         let clear = UIColor.clear.cgColor
         let solid = UIColor.black.cgColor
+        let leading = edges.leading ? clear : solid
+        let trailing = edges.trailing ? clear : solid
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        fadeMask.colors = [edges.leading ? clear : solid, solid, solid, edges.trailing ? clear : solid]
-        fadeMask.locations = [0, NSNumber(value: Double(stop)), NSNumber(value: Double(1 - stop)), 1]
+        fadeMask.colors = [leading, leading, solid, solid, trailing, trailing]
+        fadeMask.locations = [0, room, stop, 1 - stop, 1 - room, 1].map { NSNumber(value: Double($0)) }
         CATransaction.commit()
     }
 

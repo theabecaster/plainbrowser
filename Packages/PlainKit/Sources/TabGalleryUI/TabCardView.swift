@@ -38,7 +38,8 @@ final class TabCardView: UIView {
     private let siteTitle = UILabel()
     private let siteHost = UILabel()
     private let faviconView = SiteIconView(side: MetricsValues.favicon, iconSide: TabGalleryMetrics.faviconGlyphSide)
-    /// The site the card shows (its host), for the icon's letter until the icon arrives.
+    /// The site the card shows (its host), for the icon's letter until the icon arrives
+    /// (`setFavicon`).
     private var siteHostName: String?
     private let privateIcon = UIImageView(image: UIImage(systemName: "hand.raised.fill"))
     private let titleLabel = UILabel()
@@ -171,8 +172,6 @@ final class TabCardView: UIView {
         self.marksSelection = marksSelection
         if tabID != item.id {
             imageView.image = nil
-            hasFavicon = false
-            siteHostName = nil
             thumbnailKey = nil
             faviconKey = nil
         }
@@ -220,11 +219,8 @@ final class TabCardView: UIView {
         faviconView.show(icon: image, style: style, host: siteHostName, isPrivate: isPrivateTab, isBlank: isBlankTab, animated: animated)
         // The site card's icon is the same image, larger.
         siteIcon.show(icon: image, style: style, host: siteHostName, isPrivate: isPrivateTab, isBlank: isBlankTab)
-        hasFavicon = image != nil
         updatePlaceholder()
     }
-
-    private var hasFavicon = false
 
     /// The site card's words: the page's title over its host (the host alone when the page has no
     /// title yet), and the letter its tile shows until the icon arrives.
@@ -233,15 +229,9 @@ final class TabCardView: UIView {
         let host = item.host ?? item.url?.absoluteString ?? ""
         let shownTitle = title.isEmpty ? host : title
         let shownHost = title.isEmpty ? "" : host
-        if siteHostName != item.host || isPrivateTab != item.isPrivate || isBlankTab != (item.url == nil) {
-            siteHostName = item.host
-            // The letter follows the site until its icon arrives.
-            if !hasFavicon {
-                let blank = item.url == nil
-                faviconView.show(icon: nil, style: nil, host: item.host, isPrivate: item.isPrivate, isBlank: blank)
-                siteIcon.show(icon: nil, style: nil, host: item.host, isPrivate: item.isPrivate, isBlank: blank)
-            }
-        }
+        // For the letter: the gallery sets the icon (or none) whenever the site changes, as its
+        // icon's key holds the host, so nothing is drawn here on a scroll frame.
+        siteHostName = item.host
         guard siteTitle.text != shownTitle || siteHost.text != shownHost else { return }
         siteTitle.text = shownTitle
         siteHost.text = shownHost

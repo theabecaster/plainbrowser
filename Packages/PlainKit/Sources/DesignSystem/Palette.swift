@@ -99,6 +99,12 @@ public enum Palette {
     /// private glass over any page.
     public static let horizon = UIColor(rgb: 0xFFC08E)
 
+    /// A live glyph on the private (Night) glass: the bar's buttons and the pill's Reload and
+    /// Stop. White, fixed: the glass picks its content's style from the page behind it, and a
+    /// glyph left to it drew dark or dimmed on Night. 10:1 or more on the private glass over any
+    /// page, with or without Increase Contrast.
+    public static let privateGlyph = UIColor.white
+
     /// A bar glyph that cannot act right now, on the private (Night) glass: half of the white a
     /// live glyph has. Plainly dimmer than a live one, and still a chevron you can read (about
     /// 5:1 on Night): a dimmed Back alone in its capsule must not look like empty glass.

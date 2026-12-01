@@ -898,9 +898,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         updateFieldAccessory()
         updateStartForTyping(query: "")
         applyEditingLayout(false, animated: true)
-        // Any end of editing settles the new tab; only the user's own close goes back first
-        // (`dismissSearchSheet`, which reads it before ending).
-        tabsUI.newTabReturn = nil
         claimKeyFocusIfFree()
     }
 
@@ -1162,8 +1159,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// Loads `url` in the tab on screen. `.typed` when the address bar asked for it: that visit
     /// then weighs more in ranking.
     func load(_ url: URL, kind: VisitKind = .link) {
-        // The new tab is being used: its field closing no longer goes back.
-        tabsUI.newTabReturn = nil
         // A new address replaces the page the launch picture shows.
         dropLaunchCover(animated: true)
         let tab = tabForSubmittedAddress()

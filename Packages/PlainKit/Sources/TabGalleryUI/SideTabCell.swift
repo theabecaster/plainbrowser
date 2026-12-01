@@ -52,7 +52,7 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
     private let tile = SiteIconView(side: SideTabMetrics.tileSize, iconSide: SideTabMetrics.iconSize, radius: Radius.medium)
     private let titleLabel = UILabel()
     private let closeButton = UIButton(type: .system)
-    var closeControl: UIView { closeButton }
+    var closeControls: [UIView] { [closeButton] }
 
     private enum Mark { case none, focused, otherPane }
     private var markState = Mark.none

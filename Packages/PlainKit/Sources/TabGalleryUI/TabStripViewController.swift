@@ -39,7 +39,9 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     private let fade = UIView()
     private let glass = Glass.makeView(shape: .rounded(Radius.large))
     private let fadeMask = CAGradientLayer()
-    private var fadedEdges: (leading: Bool, trailing: Bool) = (false, false)
+    private var fadedEdges: (leading: Bool, trailing: Bool) = (false, false) {
+        didSet { showReloadCounts() }
+    }
     private static let fadeLength: CGFloat = 40
     /// The clear room at a fading edge, under its "+N" chip: the chip's inset and a two-digit
     /// count's width.
@@ -75,11 +77,13 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         didSet { showReloadCounts() }
     }
 
-    /// Debug builds: the counts on the strip's view, for the UI tests (`StripCaptureTests`). The
-    /// view is a container, not an accessibility element, so VoiceOver never reads it.
+    /// Debug builds: the counts and the faded edges on the strip's view, for the UI tests
+    /// (`StripCaptureTests`, `StripEdgeTests`). The view is a container, not an accessibility
+    /// element, so VoiceOver never reads it.
     private func showReloadCounts() {
         #if DEBUG
-        view.accessibilityValue = "reloads \(reloadApplies) of \(reloadRequests)"
+        let edges = [fadedEdges.leading ? "leading" : nil, fadedEdges.trailing ? "trailing" : nil].compactMap { $0 }
+        view.accessibilityValue = "reloads \(reloadApplies) of \(reloadRequests); faded \(edges.isEmpty ? "none" : edges.joined(separator: " "))"
         #endif
     }
     /// A tab's width while the strip is narrower than its lane: wide enough for the longest
@@ -563,6 +567,12 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             guard let self else { return }
             diffable.apply(snapshot, animatingDifferences: animated) { [weak self] in
                 guard let self else { return }
+                // The edges from the tabs as they now stand: a close that leaves the tabs fitting
+                // lifts the fade it set while they overflowed. Without this a strip shrunk to one
+                // tab kept the trailing fade (the last layout pass still saw the closing tab), and
+                // the lone tab read as a smear with no close button (owner, 2026-11-30: "a weird
+                // gradient on the single tab bar").
+                updateFade(force: false)
                 updateOverflowCue()
                 guard focusMoved || countChanged || modeChanged else { return }
                 scrollFocusedIntoViewIfNeeded(animated: animated)
@@ -710,7 +720,7 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell {
     private let tile = SiteIconView(side: TabStripCell.tileSize, iconSide: TabStripCell.iconSize, radius: Radius.small)
     private let titleLabel = UILabel()
     private let closeButton = UIButton(type: .system)
-    var closeControl: UIView { closeButton }
+    var closeControls: [UIView] { [closeButton] }
     private var isInOtherPane = false
     private var isOnScreen = false
     /// The cell shows the tab on screen: a solid card ringed in Lagoon (its lift cuts outside

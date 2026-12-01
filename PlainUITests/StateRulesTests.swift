@@ -67,8 +67,7 @@ final class StateRulesTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.6)
     }
 
-    /// Closes a New Tab's field but keeps the empty tab: something typed, so the close is not the
-    /// untouched one that goes back to the page (docs/research/new-tab.md).
+    /// Closes a New Tab's field; the empty tab stays (since 2026-11-30 it stays untouched too).
     private func keepNewTabAndCloseSearch(_ app: XCUIApplication) {
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitForExistence(timeout: 2))

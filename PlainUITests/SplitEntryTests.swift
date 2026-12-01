@@ -246,6 +246,40 @@ final class SplitEntryTests: XCTestCase {
         wait("the bar is the remaining page's") { self.pillShows(app, "/c") }
     }
 
+    /// Taps the close button of `half` (0 left, 1 right) on the split's entry in the strip: each
+    /// half has its own at its trailing end while the split is on screen (owner, 2026-11-30: "I
+    /// cant even close the other pane, only one is closable").
+    private func tapClose(_ app: XCUIApplication, half: Int, file: StaticString = #filePath, line: UInt = #line) {
+        let entry = stripSplits(app).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 8), "no split entry in the strip", file: file, line: line)
+        // 22 pt in from the half's trailing end: the middle of its 44 pt close button.
+        let x = (CGFloat(half + 1) * entry.frame.width / 2 - 22) / entry.frame.width
+        entry.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).tap()
+    }
+
+    func testTheUnfocusedHalfClosesWithItsOwnButton() throws {
+        let app = try launch()
+        openSplit(app)
+        // C | B, B focused: C's own close, without focusing it first.
+        tapClose(app, half: 0)
+        let b = heading(app, "B")
+        wait("page B alone", timeout: 10) { b.exists && b.frame.minX < 100 && !self.heading(app, "C").exists }
+        wait("two tabs, no entry") { self.stripTabs(app).count == 2 && self.stripSplits(app).count == 0 }
+        XCTAssertFalse(stripTab(app, "Plain Test C").exists, "the left tab closed")
+        XCTAssertTrue(pillShows(app, "/b"))
+    }
+
+    func testTheFocusedHalfClosesWithItsOwnButton() throws {
+        let app = try launch()
+        openSplit(app)
+        tapClose(app, half: 1)
+        let c = heading(app, "C")
+        wait("page C alone", timeout: 10) { c.exists && c.frame.minX < 100 && !self.heading(app, "B").exists }
+        wait("two tabs, no entry") { self.stripTabs(app).count == 2 && self.stripSplits(app).count == 0 }
+        XCTAssertFalse(stripTab(app, "Plain Test B").exists, "the right tab closed")
+        wait("the bar is the remaining page's") { self.pillShows(app, "/c") }
+    }
+
     func testMenuOfAParkedEntrySeparatesWithoutTouchingThePage() throws {
         let app = try launch()
         openSplit(app)

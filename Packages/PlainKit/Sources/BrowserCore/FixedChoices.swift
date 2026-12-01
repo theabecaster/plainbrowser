@@ -670,12 +670,6 @@ public enum FixedChoices {
     /// New tabs without an opener go at the end of the list, like Safari, so the order reads as
     /// the order they were opened.
     public static let newTabsOpenAtEnd = true
-    /// An untouched New Tab's way back (closing its field with nothing typed shows the page it was
-    /// opened over) never crosses between regular and private: closing the search sheet must
-    /// never change the mode (owner, 2026-11-28: "you could think you are in private mode and not
-    /// be"). New Private Tab over a regular page, closed untouched, stays on the private start
-    /// screen. docs/research/private-mode-edges.md.
-    public static let newTabWayBackCrossesModes = false
     /// Pinned means kept: Close All Tabs leaves pinned tabs open.
     public static let closeAllKeepsPinnedTabs = true
     /// A closed private tab leaves no trace, not even in Reopen Closed Tab.
@@ -1308,6 +1302,10 @@ public enum FixedChoices {
     /// opacity, the same language as the dim over the unfocused pane. Enough to tell the halves
     /// apart at a glance, with the title still readable.
     public static let splitEntryUnfocusedAlpha: CGFloat = 0.55
+    /// The unfocused half's own close button: a step stronger than its tile and title, so it reads
+    /// as a control that works (design review, 2026-11-30: at 0.55 it looked disabled), still
+    /// quieter than the focused half's.
+    public static let splitEntryUnfocusedCloseAlpha: CGFloat = 0.75
     /// Characters of a page's title in the entry's Close "<title>" items: two fit a menu's width
     /// on the Duo's inner screen without wrapping.
     public static let splitEntryMenuTitleLimit = 24

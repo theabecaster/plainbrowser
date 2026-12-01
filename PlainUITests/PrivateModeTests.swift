@@ -367,8 +367,9 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertTrue(app.buttons["start.privateTab"].waitForExistence(timeout: 2), "the regular start screen")
     }
 
-    /// Same mode: a private "+" closed untouched goes back to its private page.
-    func testPrivatePlusGoesBackToThePrivatePage() throws {
+    /// Same mode: a private "+" closed untouched stays, on the private start screen (owner,
+    /// 2026-11-30: "It stays"; until then it went back to the private page).
+    func testPrivatePlusClosedUntouchedStaysPrivate() throws {
         let app = try launch()
         // First run: no cards yet, so the start screen's Private Tab (the tabs button is hidden).
         close(app, .grabber)
@@ -378,8 +379,8 @@ final class PrivateModeTests: XCTestCase {
         app.tapNewTab()
         XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 3))
         close(app, .grabber)
-        waitForPage(app, "Page B")
-        XCTAssertEqual(app.buttons["addressPill"].label, "Private Address")
+        expectPrivateStart(app, "private + closed untouched")
+        XCTAssertFalse(app.webViews.staticTexts["Page B"].exists, "the new tab stays, not the page")
     }
 
     /// A link's Open in Private Tab (a quiet way in, no chrome): the page opens in a private tab,

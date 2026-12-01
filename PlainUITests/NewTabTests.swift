@@ -85,19 +85,18 @@ final class NewTabTests: XCTestCase {
         expectTabCount(app, 2)
     }
 
-    func testClosingAnUntouchedNewTabGoesBackToThePage() throws {
+    /// A New Tab from a page whose field closes with nothing typed stays, on its start screen: the
+    /// page does not come back (owner, 2026-11-30: "It stays"; until then the close cancelled the
+    /// New Tab).
+    func testClosingAnUntouchedNewTabKeepsIt() throws {
         let app = try launch()
         go(app, to: "/a", heading: "Page A")
         app.tapNewTab()
         expectNewTabField(app)
-        // A stray "+": closing the field with nothing typed brings Page A back, and no empty tab
-        // is left behind.
         closeSheet(app)
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].firstMatch.waitForExistence(timeout: 3), "Page A came back")
-        let pill = app.buttons["addressPill"]
-        XCTAssertEqual(pill.value as? String, "http://" + server.address("/a"))
-        if !app.buttons["tabs"].firstMatch.exists { XCTFail("the bar is back with the page") }
-        expectTabCount(app, 1)
+        XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3), "the new tab's start screen")
+        XCTAssertFalse(app.webViews.staticTexts["Page A"].exists, "Page A does not come back")
+        expectTabCount(app, 2)
     }
 
     /// With no tab at all (first run) the start screen's Search and the pill are the new tab: no
@@ -170,6 +169,51 @@ final class NewTabTests: XCTestCase {
         expectTabCount(app, 3)
     }
 
+    /// New Tab, its field closed untouched, then New Tab again from that New Tab and closed the
+    /// same way: every New Tab stays (owner, 2026-11-30: "if i tap new tab button in a new tab out
+    /// of the switcher it acts funny"; "It stays"). Three tabs, the last on screen. With the bar's
+    /// own New Tab, not ⌘T: on the Duo's inner screen a key typed right after a sheet closes is
+    /// lost by the simulator.
+    func testNewTabFromANewTabStaysWhenItsFieldCloses() throws {
+        let app = try launch()
+        go(app, to: "/a", heading: "Page A")
+        app.tapNewTab()
+        expectNewTabField(app)
+        closeSheet(app)
+        XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3), "the first New Tab stays")
+        app.tapNewTab()
+        expectNewTabField(app)
+        closeSheet(app)
+        XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3), "the second New Tab stays on screen")
+        expectTabCount(app, 3)
+    }
+
+    /// The owner's path: an empty tab opened from its card in the switcher, then New Tab on it and
+    /// its field closed untouched: the new tab stays on screen, and the empty one stays too.
+    func testNewTabOnAnEmptyTabFromTheSwitcherStays() throws {
+        let app = try launch()
+        go(app, to: "/a", heading: "Page A")
+        app.buttons["tabs"].firstMatch.tap()
+        let gallery = app.scrollViews["tabGallery"]
+        XCTAssertTrue(gallery.waitForExistence(timeout: 3))
+        app.buttons["galleryNewTab"].tap()
+        expectNewTabField(app)
+        closeSheet(app)
+        XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3))
+        app.buttons["tabs"].firstMatch.tap()
+        XCTAssertTrue(gallery.waitForExistence(timeout: 3))
+        let card = gallery.descendants(matching: .any).matching(identifier: "tabCard")
+            .matching(NSPredicate(format: "label == 'New Tab'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 2))
+        card.tap()
+        XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
+        app.tapNewTab()
+        expectNewTabField(app)
+        closeSheet(app)
+        XCTAssertTrue(app.otherElements["emptyTab"].waitForExistence(timeout: 3), "on the new tab's start screen")
+        expectTabCount(app, 3)
+    }
+
     /// The switcher opened from a fresh New Tab (the switcher's "+", its field closed with nothing
     /// typed: no way back from there, so it rests on its start screen): the new tab is a "New Tab"
     /// card, the one selected, and a tap on it goes back into it (owner, 2026-11-29).
@@ -232,7 +276,7 @@ final class NewTabTests: XCTestCase {
         for _ in 0..<3 {
             app.typeKey("t", modifierFlags: .command)
             expectNewTabField(app)
-            // Typed, so the close keeps it (an untouched close is the New Tab's cancel).
+            // Typed text, as a person would (an untouched close keeps it too).
             app.textFields["searchField"].typeText("x")
             closeSheet(app)
         }

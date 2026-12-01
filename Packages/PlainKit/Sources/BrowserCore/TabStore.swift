@@ -272,6 +272,11 @@ public final class TabStore {
         fallbackTabIDs.insert(id)
     }
 
+    /// The user took the fallback as their own (New Tab on it): an ordinary empty tab from now on.
+    public func endFallback(_ id: TabID) {
+        fallbackTabIDs.remove(id)
+    }
+
     /// The tab is its list's fallback: an empty tab Plain made, still untouched.
     public func isFallback(_ id: TabID) -> Bool {
         fallbackTabIDs.contains(id)

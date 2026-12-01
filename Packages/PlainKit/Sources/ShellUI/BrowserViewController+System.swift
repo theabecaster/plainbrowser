@@ -24,15 +24,9 @@ extension BrowserViewController {
         if root.presentedViewController != nil { root.dismiss(animated: false) }
         switch command {
         case .focusSearch, .newTab, .newPrivateTab:
-            // The window's fallback of that mode, when it is on screen, is the new tab
-            // (principle 1); otherwise a new one.
-            let isPrivate = command == .newPrivateTab
-            if let current = currentTab, current.isPrivate == isPrivate, session.tabs.isFallback(current.id) {
-                if isShowingGallery { dismissGalleryFading() }
-                beginAddressEditing()
-            } else {
-                openNewTab(private: isPrivate)
-            }
+            // The window's fallback on screen is the new tab when it is of that mode
+            // (`openNewTab`, principle 1); otherwise a new one.
+            openNewTab(private: command == .newPrivateTab)
         case .search(let query):
             if isShowingGallery { dismissGalleryFading() }
             guard let url = data.searchEngine.resultsURL(for: query) else { return }

@@ -5537,6 +5537,11 @@ docs/research/tab-model-2026-11-30.md, F2, principle 1, section 4 (`fallback`), 
   only the model changed. Rejected: showing the full bar on a lone fallback (Tabs opening a
   switcher with one New Tab card, "+" adding a second empty tab: controls that do nothing useful,
   state rules principle 1).
+- **New Tab on the fallback is the fallback.** New Tab of its mode (⌘T, a widget, the
+  switcher's "+") takes the fallback on screen as the user's tab instead of adding a second empty
+  one; New Tab of the other mode replaces it, and it goes with no trace (as Leave Private drops an
+  empty private tab). So first run, then ⌘T, is still one tab, and a private tab from the start
+  screen leaves no regular empty tab behind.
 - **The search field still opens after the last close**, over the fallback, as it did over "no
   tab". The switcher leaves for it the same way when its list holds only the fallback
   (`listHoldsOnlyFallback`).

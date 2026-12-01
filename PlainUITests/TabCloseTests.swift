@@ -335,6 +335,15 @@ final class TabCloseTests: XCTestCase {
 
     // MARK: Lane 2: one close
 
+    /// The closer page's button calls `window.close()`. Tapped by its point: XCUITest can report a
+    /// page's button not hittable while the page settles, though it takes the tap.
+    private func tapCloseThisTab(_ app: XCUIApplication) {
+        let button = app.webViews.buttons["Close this tab"]
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 0.8)
+        button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
+
     /// Back on a link-opened tab's first page closes it like any close: no toast (it is
     /// navigation), and Reopen Closed Tab brings it back.
     func testBackOnAChildClosesItWithoutAToastAndReopenBringsItBack() throws {
@@ -358,7 +367,7 @@ final class TabCloseTests: XCTestCase {
         waitForPage(app, "Closer Opener")
         app.webViews.links["Open the closer"].tap()
         waitForPage(app, "Closer Page")
-        app.webViews.buttons["Close this tab"].tap()
+        tapCloseThisTab(app)
         waitForPage(app, "Closer Opener")
         XCTAssertFalse(app.webViews.staticTexts["Closer Page"].exists)
         XCTAssertFalse(app.buttons["toastButton"].waitForExistence(timeout: 1.5), "window.close() offers no toast")
@@ -384,7 +393,7 @@ final class TabCloseTests: XCTestCase {
         waitForPage(app, "Closer Opener")
         app.webViews.links["Open the closer"].tap()
         waitForPage(app, "Closer Page")
-        app.webViews.buttons["Close this tab"].tap()
+        tapCloseThisTab(app)
         waitForPage(app, "Closer Opener")
         Thread.sleep(forTimeInterval: 0.6)
         app.typeKey("z", modifierFlags: .command)
@@ -405,10 +414,12 @@ final class TabCloseTests: XCTestCase {
         waitForPage(app, "Page A")
         let gallery = openSwitcher(app)
         XCTAssertTrue(waitForTabCount(gallery, 2))
-        let close = gallery.buttons.matching(identifier: "closeTab")
+        // Page B's card: after Page A's in the list, so in front of it in the cascade.
+        let cardB = gallery.descendants(matching: .any).matching(identifier: "tabCard")
             .matching(NSPredicate(format: "label CONTAINS 'Plain Test B'")).firstMatch
-        XCTAssertTrue(close.waitForExistence(timeout: 2), "Page B's card has its ×")
-        close.tap()
+        XCTAssertTrue(cardB.waitForExistence(timeout: 2), "Page B's card")
+        Thread.sleep(forTimeInterval: 0.8)
+        cardB.swipeUp(velocity: .fast)
         XCTAssertTrue(waitForTabCount(gallery, 1))
         XCTAssertTrue(app.buttons["reopenTab"].waitForExistence(timeout: 2), "the switcher offers its Reopen")
         app.buttons["galleryDone"].tap()

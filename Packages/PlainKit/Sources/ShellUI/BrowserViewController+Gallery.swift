@@ -455,6 +455,14 @@ extension BrowserViewController: GalleryHost {
     }
 
     func galleryNewTab(private isPrivate: Bool, profile: ProfileID) -> TabID {
+        // The window's fallback of that list is the new tab (principle 1 of the tab model).
+        if let current = currentTab, session.tabs.isFallback(current.id), current.isPrivate == isPrivate,
+           isPrivate || current.profileID == profile {
+            session.tabs.store.endFallback(current.id)
+            dismissGalleryFading()
+            beginAddressEditing()
+            return current.id
+        }
         // Always a new tab, also beside empty ones (state rules, principle 7).
         let tab = session.tabs.newTab(isPrivate: isPrivate, profile: profile)
         show(tab)

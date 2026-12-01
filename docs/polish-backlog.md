@@ -78,6 +78,13 @@ and the pill's halo over dark pages are under "Device pass").
 
 ## New
 
+### Sidebar tab rows at accessibility sizes (2026-12-01, polish lane captures)
+
+- **A tab row's × grows unbounded** (`SideTabCell.closeButton`, footnote glyph with no size cap):
+  at the largest accessibility size it is as tall as the row and crowds the title. Cap it with
+  the title (`.extraExtraExtraLarge`), as the footer rows' glyphs now are. Left alone here: the
+  tab close paths belonged to the tabmenus lane.
+
 ### Strip collapse (2026-11-28)
 
 - **Pointer and drag reveals have no UI test.** XCUITest has no iPad hover, and a drag held over

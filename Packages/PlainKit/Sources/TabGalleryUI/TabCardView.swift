@@ -222,7 +222,11 @@ final class TabCardView: UIView {
         let changed = splitSide != isLeft
         splitSide = isLeft
         splitSeamWidth = seam
-        if changed { applyColors() }
+        if changed {
+            applyColors()
+            // A card of its own again (a split separated): its four round corners, no outline.
+            updateSplitShape()
+        }
         guard let isLeft else {
             closeButton.accessibilityIdentifier = "closeTab"
             accessibilityValue = nil

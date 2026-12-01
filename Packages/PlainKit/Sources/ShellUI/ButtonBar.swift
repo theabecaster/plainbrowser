@@ -50,7 +50,9 @@ enum PageButton: CaseIterable {
 final class ButtonBar: UIView {
     private let glass = Glass.makeView(shape: .capsule)
     /// The soft paper glow under the glass shapes, so the symbols read over any page.
-    private let scrim = ChromeScrim()
+    private let scrim = ChromeScrim(
+        feather: FixedChoices.chromeGlowFeather, inset: FixedChoices.chromeGlowInset, opacity: FixedChoices.chromeGlowOpacity
+    )
     private(set) var stack = UIStackView()
     private(set) var buttons: [PageButton: UIButton] = [:]
     /// Beside the pill on the start screen: only the buttons that show, each a round glass slot.

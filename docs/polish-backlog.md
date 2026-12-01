@@ -104,21 +104,6 @@ and the pill's halo over dark pages are under "Device pass").
 - **Dark pill placeholder** ("Search or enter address") reads faint on the dark pill; a stronger
   ink step would help.
 
-## Wait (active lanes)
-
-- [WAIT private] **Bar over a dense grid.** In the inner-landscape grid, titles and close buttons
-  show through the gallery's bar; give it a paper ground like the shell's (`GalleryChrome`).
-- [WAIT private] **Tab strip reloads twice per action.** Skip the reload when items, focus and mode
-  are unchanged.
-- [WAIT private] **Strip overflow cue.** With many tabs the edge fade is the only sign of more.
-- [WAIT private] **Strip width budget** counts one gap per tab, not per pair (6 pt extra).
-- [WAIT private] **Tab list hairline.** One DesignSystem hairline token for `TabStripCell` and
-  `SideTabCell`.
-- [WAIT private] **Strip tabs truncate early on wide windows.** Grow tabs to fit their titles up to
-  the maximum width.
-- [WAIT private] **Pinned tabs in the rail.** No control pins a tab yet; when one does, pinned tabs
-  go first as tiles.
-
 ## Needs the owner
 
 - **Strip in the row** (inner landscape): a Safari compact-style row, the tabs beside the address,

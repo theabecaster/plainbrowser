@@ -25,7 +25,9 @@ final class AddressPill: UIView {
     let progressBar = ProgressBar()
     private let glass = Glass.makeView(shape: .capsule, interactive: true)
     /// The soft paper glow under the glass, so the host reads over any page.
-    private let scrim = ChromeScrim()
+    private let scrim = ChromeScrim(
+        feather: FixedChoices.chromeGlowFeather, inset: FixedChoices.chromeGlowInset, opacity: FixedChoices.chromeGlowOpacity
+    )
     private let hostLabel = UILabel()
     private let rim = GradientView()
     private let rimMask = CAShapeLayer()

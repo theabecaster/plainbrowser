@@ -84,7 +84,6 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell {
     private var touchedHalf: Int?
     private static let tileSize: CGFloat = 22
     private static let iconSize: CGFloat = 16
-    private static let hairline: CGFloat = 0.5
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -144,7 +143,7 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell {
         let changes = {
             self.highlight.backgroundColor = split.isOnScreen
                 ? Palette.surface : (left.isPrivate ? Palette.privateTabPlate : Palette.tabPlate)
-            self.highlight.layer.borderWidth = split.isOnScreen ? 1.5 : Self.hairline
+            self.highlight.layer.borderWidth = split.isOnScreen ? TabPlateEdge.onScreen : TabPlateEdge.hairline
             for half in 0...1 {
                 let alpha = SplitEntryLook.alpha(half: half, of: split)
                 self.tiles[half].alpha = alpha
@@ -193,7 +192,7 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell {
         highlight.frame = visible
         let rightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
         let halfWidth = bounds.width / 2
-        divider.frame = CGRect(x: bounds.midX - Self.hairline / 2, y: visible.minY + 7, width: 1, height: max(0, visible.height - 14))
+        divider.frame = CGRect(x: bounds.midX - TabPlateEdge.hairline / 2, y: visible.minY + 7, width: 1, height: max(0, visible.height - 14))
         let size = Self.tileSize
         for half in 0...1 {
             // The left pane's half is on the left in either writing direction: it mirrors the panes.
@@ -319,12 +318,12 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragH
     private func applyMark() {
         if split?.isOnScreen == true {
             mark.backgroundColor = Palette.pressed
-            mark.layer.borderWidth = 1.5
+            mark.layer.borderWidth = TabPlateEdge.onScreen
         } else {
             // Not on screen: a plate that holds the two tiles together, so the pair reads as one
             // row in the rail too.
             mark.backgroundColor = isPrivate ? Palette.privateTabPlate : Palette.tabPlate
-            mark.layer.borderWidth = 0.5
+            mark.layer.borderWidth = TabPlateEdge.hairline
         }
         mark.alpha = 1
         resolveBorder()

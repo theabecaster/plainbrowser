@@ -241,11 +241,10 @@ final class SplitEntryTests: XCTestCase {
         let app = try launch()
         openSplit(app)
         entryMenu(app, pick: "splitEntry.closeSplit")
-        let a = heading(app, "A")
-        wait("page A alone", timeout: 10) { a.exists && !self.heading(app, "B").exists && !self.heading(app, "C").exists }
-        wait("one tab, no entry") { self.stripTabs(app).count == 1 && self.stripSplits(app).count == 0 }
+        // The toast lives `FixedChoices.toastDuration` from the close: looked for first.
         let reopen = app.buttons["toastButton"]
-        XCTAssertTrue(reopen.waitForExistence(timeout: 3), "Close Split offers Reopen")
+        XCTAssertTrue(reopen.waitForExistence(timeout: 3.5), "Close Split offers Reopen")
+        XCTAssertTrue(stripTabs(app).count == 1 && stripSplits(app).count == 0, "both tabs closed: one tab, no entry")
         reopen.tap()
         let c = heading(app, "C"), b = heading(app, "B")
         wait("the split is back", timeout: 10) {

@@ -279,7 +279,10 @@ enum Pages {
         case "/b": return .html(page(title: "B", body: "<p>B</p>"))
         case "/framed-b": return .html(page(title: "Framed B", body: "<iframe src='/b'></iframe>"))
         case "/tall":
-            return .html(page(title: "Tall", body: "<div style='height:5000px;background:linear-gradient(red,blue)'>tall</div>"))
+            // Stripes at the top: a snapshot of one flat color counts as no picture
+            // (`ThumbnailService.isFlat`), and this page's thumbnail is measured.
+            let stripes = String(repeating: "<div style='height:40px;background:#000'></div><div style='height:40px'></div>", count: 8)
+            return .html(page(title: "Tall", body: stripes + "<div style='height:5000px;background:linear-gradient(red,blue)'>tall</div>"))
         case "/opener":
             return .html(page(title: "Opener", body: "<script>window.addEventListener('message', e => document.title = 'got ' + e.data)</script>"))
         case "/child":

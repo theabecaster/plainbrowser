@@ -31,5 +31,16 @@ struct BlankThumbnailTests {
         }
         #expect(await !ThumbnailService.isFlat(page))
     }
+
+    /// A sparse page (one short line of body text on white) is still a picture.
+    @Test func aSparsePageIsNotBlank() async {
+        let page = image { context, rect in
+            UIColor.white.setFill()
+            context.fill(rect)
+            let text = NSAttributedString(string: "A few words", attributes: [.font: UIFont.systemFont(ofSize: 17)])
+            text.draw(at: CGPoint(x: 20, y: 40))
+        }
+        #expect(await !ThumbnailService.isFlat(page))
+    }
 }
 #endif

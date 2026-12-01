@@ -5973,7 +5973,7 @@ docs/research/tab-model-2026-11-30.md, F5, F17, section 4, section 6.1, lanes 7 
 - **A blank snapshot is no picture.** A page that leaves the screen before WebKit draws it
   snapshots as its bare background (white or the theme's): a blank slab of a card, and a black
   half on a split card. Reproduced the same on dev (Duo inner, light and dark). A snapshot of one
-  flat color (`ThumbnailService.isFlat`, an 8 × 8 reduction off the main thread,
+  flat color (`ThumbnailService.isFlat`, a 16 × 16 reduction off the main thread,
   `EngineChoices.blankThumbnailTolerance`) is dropped, and the card draws the tab's site as for a
   tab never shown (F10). With a split on screen the switcher also takes a fresh picture of the
   other pane as it opens, so both halves show their pages as they are. Rejected: waiting for

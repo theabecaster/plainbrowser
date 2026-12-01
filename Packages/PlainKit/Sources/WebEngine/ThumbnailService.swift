@@ -17,6 +17,9 @@ public final class ThumbnailService {
     /// File writes and deletes run one after another in the order issued, so an older write can
     /// never land after a newer one or after the removal.
     private var fileWork: Task<Void, Never>?
+    /// Tabs whose thumbnail was removed: no picture until a new capture stores one, even while
+    /// the file's deletion is still queued (a read meanwhile would bring the old one back).
+    private var removed: Set<UUID> = []
 
     /// Test hook: called on the main thread after a capture's file is written, with the time the
     /// main thread waited for the snapshot and the off-main encode-and-write time.
@@ -94,6 +97,7 @@ public final class ThumbnailService {
     }
 
     private func store(_ image: UIImage, for id: UUID, generation: Int, isPrivate: Bool, snapshotTime: Duration) {
+        removed.remove(id)
         cache.setObject(image, forKey: id as NSUUID, cost: Self.cost(of: image))
         // A private tab's page never reaches the disk; its thumbnail lives in memory only.
         guard !isPrivate else { return }
@@ -108,11 +112,11 @@ public final class ThumbnailService {
     }
 
     /// Whether the picture is one flat color (`EngineChoices.blankThumbnailTolerance`): drawn
-    /// into 8 × 8 pixels, no channel of any pixel strays from the first pixel's by more.
+    /// into 16 × 16 pixels, no channel of any pixel strays from the first pixel's by more.
     @concurrent
     nonisolated static func isFlat(_ image: UIImage) async -> Bool {
         guard let cg = image.cgImage else { return false }
-        let side = 8
+        let side = 16
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
             guard let context = CGContext(
@@ -138,6 +142,7 @@ public final class ThumbnailService {
 
     /// The tab's thumbnail, ready to draw without a decode on the main thread.
     public func thumbnail(for id: UUID) async -> UIImage? {
+        if removed.contains(id) { return nil }
         if let image = cache.object(forKey: id as NSUUID) { return image }
         let generation = generations[id]
         guard let image = await Self.read(fileURL(for: id)), generations[id] == generation else { return nil }
@@ -146,6 +151,7 @@ public final class ThumbnailService {
     }
 
     func remove(_ id: UUID) {
+        removed.insert(id)
         generations[id, default: 0] += 1
         cache.removeObject(forKey: id as NSUUID)
         let url = fileURL(for: id)

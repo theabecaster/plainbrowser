@@ -547,7 +547,7 @@ final class TabCloseTests: XCTestCase {
         app.buttons["tabs"].press(forDuration: 1.0)
         closeOthers(app, count: 1)
         let reopen = app.buttons["toastButton"]
-        XCTAssertTrue(reopen.waitForExistence(timeout: 3))
+        waitUntil("the Reopen toast", timeout: 3) { reopen.exists }
         XCTAssertEqual(reopen.label, "Reopen Tab")
         waitForPage(app, "Page B")
         XCTAssertFalse(tabsMenuHas(app, "menu.closeOtherTabs"), "nothing else to close: no item")
@@ -556,7 +556,14 @@ final class TabCloseTests: XCTestCase {
     /// A card's menu in the switcher: the card kept takes the screen when the tab on screen
     /// closed, and the switcher's own Reopen names the count.
     func testCloseOtherTabsFromASwitcherCard() throws {
-        let app = try launchOpen(["/a", "/b", "/c"])
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        tabsMenu(app, pick: "New Tab")
+        go(app, to: "/b")
+        waitForPage(app, "Page B")
+        tabsMenu(app, pick: "New Tab")
+        go(app, to: "/c")
         waitForPage(app, "Page C")
         tabsMenu(app, pick: "Previous Tab")
         waitForPage(app, "Page B")

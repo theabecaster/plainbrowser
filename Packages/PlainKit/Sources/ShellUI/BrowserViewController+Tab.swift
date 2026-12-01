@@ -572,7 +572,10 @@ extension BrowserViewController {
         switch offer {
         case .toast:
             if let batch {
-                offerReopen(batch, message: String(localized: "Tabs closed"), button: CloseOthersWording.reopen(count: count))
+                offerReopen(
+                    batch, message: count == 1 ? String(localized: "Tab closed") : String(localized: "Tabs closed"),
+                    button: CloseOthersWording.reopen(count: count)
+                )
             } else {
                 // An earlier offer must not read as this close's undo.
                 tabsUI.toast.hide(animated: true)

@@ -144,6 +144,10 @@ and the pill's halo over dark pages are under "Device pass").
 
 ## Device pass (owner)
 
+- **⌥⌘W on an iPhone (2026-12-01, tab-menus lane):** with a hardware keyboard on the Duo, three
+  tabs open, ⌥⌘W asks "Close 2 Other Tabs". The iPad simulator passes; XCUITest's typed ⌥⌘W
+  reached no key command on the iPhone simulator.
+
 - **Downloads (2026-12-01):** on the Duo, download a large file (a few hundred MB) and leave Plain
   for a minute: it finishes, its toast shows on return, and Files shows no partial file meanwhile.
   Relaunch: the Downloads row is in the page sheet and lists it.

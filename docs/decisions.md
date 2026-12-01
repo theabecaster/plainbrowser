@@ -5302,3 +5302,32 @@ runs with ⌘ keys outside a field are trusted on m6desk; nothing changed in the
 iPad simulator XCUITest's idle waits in between outlasted the load, so Stop had gone. It now loads
 `/held`, which `TestServer` answers only when the test calls `releaseHeld()` (at its teardown, or
 after 600 s), so the page is still loading whenever the menu opens.
+
+## Never-shown tabs draw their site; the switcher says when tabs were archived (2026-11-30, cards-archive lane)
+
+Lanes 9 and 11 of docs/research/tab-model-2026-11-30.md (F10, D5 = B).
+
+- **A tab never shown draws its site on paper.** A tab with a page and no picture yet (opened in
+  the background, or restored and not shown since launch, with no stored thumbnail) showed a dark
+  slab with a small icon: two such cards could not be told apart. Its card now has the empty-tab
+  card's paper in its mode's look (the window's appearance, Night for private) with the site icon
+  (else the site's letter on the strip's tile), the page's title in New York (up to three lines,
+  the host alone before a title) and the host under it. It is drawn with the card's own views at
+  configure time, so it costs no image, no decode and no disk; a stored thumbnail still comes
+  first, read and decoded off the main thread as before. Text sizes follow the card's width, not
+  Dynamic Type: the card is a picture of a page, and the title row above it carries the title at
+  the reader's size.
+- **One icon decode per card.** The card asks for the site icon once at the site card's size
+  (32 pt, `TabGalleryMetrics.siteIconSide`) and the title row's 20 pt icon shows the same image,
+  so the switcher still decodes one icon per card (`TabGalleryDataSource.favicon(for:pixelSize:)`).
+- **Idle tabs keep moving to the archive after a week (D5 = B), and the switcher says so once.**
+  Each pass adds its tabs to their profile's count in `TabStore` (in memory; a relaunch never
+  repeats it). The switcher takes the shown profile's count as it opens and shows "N tabs
+  archived · Show" in the Reopen toast's capsule and place, arriving with the bar; a pass that
+  ends while the switcher is up shows it at once. Taking clears it, which is what makes it once
+  per pass. Show opens Archived Tabs. Rejected: a sheet or alert (a modal for something already
+  done and undoable), a badge on More (says nothing about what happened), a toast over the page
+  (the archive is only one tap away from the switcher).
+- **The tabs' clock follows `-PlainAwayOffset`** in debug builds, so a UI test reaches an archive
+  pass by relaunching a week ahead.
+

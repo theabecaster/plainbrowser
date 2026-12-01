@@ -364,6 +364,11 @@ struct TopChromeGeometry: Equatable {
     /// The band's bottom without the strip: under the row, never above the collapsed band's.
     var rowBandBottom: CGFloat { max(rowBottom + Self.gap, statusRowBandBottom) }
 
+    /// Where the strip's reveal ends (`stripReveal`): the page's obscured top, or the status row's
+    /// band where the status items go with the collapse, so the strip still follows the page's top
+    /// over its own height there (the slim band under it is the collapse's, not the strip's).
+    var stripRevealFloor: CGFloat { hidesStatusItemsWhileReading ? statusRowBandBottom : obscuredInset }
+
     /// The band's vertical translation for the bar's collapse (`reading`) and the strip's progress
     /// toward gone (`strip`, `stripProgress`) apart: the strip going (a page scrolled past its top)
     /// takes away only the strip's part, so an expanded bar mid-page keeps its row on glass. Under a
@@ -385,7 +390,7 @@ struct TopChromeGeometry: Equatable {
     /// a strip. `rest`: where that scroll view's page rests at its top (its
     /// `-adjustedContentInset.top`), `-expandedInset` once the bar's inset is applied.
     func stripReveal(offset: CGFloat, rest: CGFloat? = nil) -> CGFloat {
-        let travel = expandedInset - obscuredInset
+        let travel = expandedInset - stripRevealFloor
         guard stripHeight > 0, travel > 0 else { return 1 }
         let scrolled = offset - (rest ?? -expandedInset)
         return min(max(1 - scrolled / travel, 0), 1)

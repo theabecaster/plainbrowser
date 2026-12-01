@@ -541,13 +541,13 @@ struct TopChromeGeometryTests {
         // cover it, so it follows the page's top in and out (design review, round 1).
         let bar = Self.device(strip: Self.strip)
         #expect(bar.stripReveal(offset: -bar.expandedInset) == 1, "at the page's top")
-        #expect(bar.stripReveal(offset: -bar.obscuredInset) == 0, "scrolled the strip's height")
+        #expect(bar.stripReveal(offset: -bar.stripRevealFloor) == 0, "scrolled the strip's height")
         #expect(bar.stripReveal(offset: 900) == 0, "mid-page")
-        #expect(abs(bar.stripReveal(offset: -(bar.obscuredInset + bar.expandedInset) / 2) - 0.5) < 0.0001)
+        #expect(abs(bar.stripReveal(offset: -(bar.stripRevealFloor + bar.expandedInset) / 2) - 0.5) < 0.0001)
         // Measured from the scroll view's own rest: a page whose inset is not the bar's yet (a
         // fold, the strip coming) at its rest allows all of it.
-        #expect(bar.stripReveal(offset: -bar.obscuredInset, rest: -bar.obscuredInset) == 1, "at its own rest")
-        #expect(bar.stripReveal(offset: 0, rest: -bar.obscuredInset) == 0, "the strip's height past it")
+        #expect(bar.stripReveal(offset: -bar.stripRevealFloor, rest: -bar.stripRevealFloor) == 1, "at its own rest")
+        #expect(bar.stripReveal(offset: 0, rest: -bar.stripRevealFloor) == 0, "the strip's height past it")
         // Latched (the field collapsed mid-page), the band's bottom follows the page's top 1:1
         // over that travel as the bar comes back.
         var tuck = StripTuck()

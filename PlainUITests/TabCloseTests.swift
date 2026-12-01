@@ -238,7 +238,9 @@ final class TabCloseTests: XCTestCase {
         let confirm = app.buttons["confirm.closeAllTabs"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 3), "regular asks")
         XCTAssertEqual(confirm.label, "Close All 2 Tabs")
-        app.buttons["Cancel"].firstMatch.tap()
+        // The sheet's Cancel where it draws one; else a tap outside, its other way out.
+        let cancel = app.buttons["Cancel"].firstMatch
+        if cancel.exists, cancel.isHittable { cancel.tap() } else { app.tapOutsideOverlay() }
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 3))
         waitForPage(app, "Page C")
 

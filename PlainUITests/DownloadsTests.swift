@@ -385,6 +385,10 @@ final class DownloadsTests: XCTestCase {
         settings.tap()
         // As SystemAccessTests: the row's label can carry more than its title.
         let clear = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Clear History and Data'"))
+        // The row sits low in Settings; a list loads rows as they come on screen (iPad's form sheet).
+        for _ in 0..<6 where !clear.firstMatch.waitForExistence(timeout: 1) {
+            app.otherElements["settingsSheet"].exists ? app.otherElements["settingsSheet"].swipeUp() : app.swipeUp()
+        }
         XCTAssertTrue(clear.firstMatch.waitForExistence(timeout: 5))
         clear.firstMatch.tap()
         // The confirmation's own button, over the row of the same name.

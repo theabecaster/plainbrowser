@@ -236,7 +236,9 @@ final class DuoTests: XCTestCase {
 
     /// Settings > Tab Layout > `choice`, then Done.
     private func chooseTabLayout(_ app: XCUIApplication, _ choice: String, file: StaticString = #filePath, line: UInt = #line) {
-        app.buttons["more"].tap()
+        // Beside the sidebar the bar has no More: the sidebar's footer has it (2026-12-01).
+        let more = app.buttons["more"]
+        (more.exists ? more : app.buttons["sideTabs.more"]).tap()
         let settings = app.buttons["menu.settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 3), file: file, line: line)
         settings.tap()

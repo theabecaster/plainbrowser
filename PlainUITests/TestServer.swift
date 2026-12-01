@@ -38,6 +38,8 @@ import Network
 ///   `/media-clip.mp4`: a video with controls and `playsinline`; one with neither (iPhone plays
 ///   it in the native player); a site's own player box that asks for fullscreen the way YouTube's
 ///   does; a muted video that autoplays inline. Their heading says what happened.
+/// - `/held`: a page whose answer waits until the test calls `releaseHeld()` (at most
+///   `heldLimit`): it stays loading for as long as the test needs, however slow the steps before.
 /// - `/big`: a large light-only page (3,000 paragraphs, 4,000 style rules, 300 background
 ///   pictures; the same as WebEngineTests' `DarkPagesTests.bigPage`), for the heavy scroll test.
 final class TestServer: @unchecked Sendable {
@@ -47,6 +49,11 @@ final class TestServer: @unchecked Sendable {
     /// Requests for `/long?reload=slow` so far: the first answers at once, later ones slowly.
     private var slowReloads = 0
     private var freshLoads = 0
+    /// Answers to `/held` requests not sent yet (`releaseHeld`).
+    private var held: [Int: @Sendable () -> Void] = [:]
+    private var heldCount = 0
+    /// The longest a `/held` answer waits, so a test that never releases it leaves no connection open.
+    private static let heldLimit: Double = 600
     private var freshPictureLoads = 0
     /// The last request's `Cache-Control` and `Pragma` values, for `/fresh`.
     private var cacheHeaders = ""
@@ -122,11 +129,28 @@ final class TestServer: @unchecked Sendable {
                 self.slowReloads += 1
                 if self.slowReloads > 1 { delay = 3 }
             }
-            self.queue.asyncAfter(deadline: .now() + delay) {
+            let send: @Sendable () -> Void = {
                 connection.send(content: Data((header + body).utf8), completion: .contentProcessed { _ in
                     connection.cancel()
                 })
             }
+            if path.hasPrefix("/held") {
+                self.heldCount += 1
+                let id = self.heldCount
+                self.held[id] = send
+                self.queue.asyncAfter(deadline: .now() + Self.heldLimit) { self.held.removeValue(forKey: id)?() }
+                return
+            }
+            self.queue.asyncAfter(deadline: .now() + delay, execute: send)
+        }
+    }
+
+    /// Sends every `/held` answer waiting so far.
+    func releaseHeld() {
+        queue.sync {
+            let waiting = held.values
+            held = [:]
+            waiting.forEach { $0() }
         }
     }
 
@@ -588,7 +612,7 @@ final class TestServer: @unchecked Sendable {
                 """, autoplay: true))
         case "/big":
             return ("200 OK", Self.bigPage)
-        case "/slow":
+        case "/slow", "/held":
             return ("200 OK", html("Plain Slow", "<h1>Slow Page</h1>"))
         case "/motion":
             return ("200 OK", html("Plain Motion", """

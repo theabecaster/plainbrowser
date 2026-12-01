@@ -58,6 +58,9 @@ final class TabCardView: UIView {
     private var isSelectedTab = false
     /// Half of a split card: true left, false right, nil a card of its own (`setSplitHalf`).
     private var splitSide: Bool?
+    private var splitSeamWidth: CGFloat = 0
+    /// The one outline of a split card (`updateSplitShape`).
+    private let splitRing = CAShapeLayer()
     private var marksSelection = true
     /// The tab has no page yet (a new tab).
     private var isBlankTab = false
@@ -95,6 +98,9 @@ final class TabCardView: UIView {
         thumbnailContainer.layer.cornerCurve = .continuous
         thumbnailContainer.clipsToBounds = true
         body.addSubview(thumbnailContainer)
+        splitRing.fillColor = nil
+        splitRing.isHidden = true
+        body.layer.addSublayer(splitRing)
         Pointer.lift(thumbnailContainer, .rounded(Radius.large))
 
         imageView.contentMode = .scaleToFill
@@ -212,8 +218,11 @@ final class TabCardView: UIView {
     /// Half of a split card (the wide switcher, docs/research/tab-model-2026-11-30.md, section
     /// 6.1): `isLeft` true or false, nil for a card of its own. The left half has no ×; the
     /// right half's × closes the split. Call after `configure`.
-    func setSplitHalf(isLeft: Bool?, partnerTitle: String) {
+    func setSplitHalf(isLeft: Bool?, partnerTitle: String, seam: CGFloat = 0) {
+        let changed = splitSide != isLeft
         splitSide = isLeft
+        splitSeamWidth = seam
+        if changed { applyColors() }
         guard let isLeft else {
             closeButton.accessibilityIdentifier = "closeTab"
             accessibilityValue = nil
@@ -381,7 +390,15 @@ final class TabCardView: UIView {
             : UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 0, alpha: 0.07) }
         closeGlyph.tintColor = Palette.textPrimary.withAlphaComponent(0.7)
         let layer = thumbnailContainer.layer
-        if isSelectedTab, marksSelection {
+        if splitSide != nil {
+            // One outline around both halves (`updateSplitShape`), not a ring per half.
+            layer.borderWidth = 0
+            let selected = isSelectedTab && marksSelection
+            splitRing.lineWidth = selected ? Self.selectionWidth : 1
+            splitRing.strokeColor = selected
+                ? Palette.accent.cgColor : (dark ? UIColor.separator.resolvedColor(with: traitCollection).cgColor : nil)
+            updateSplitShape()
+        } else if isSelectedTab, marksSelection {
             // Lagoon (the accent) marks the active tab, and only in the grid: in the cascade
             // the tab on screen is the one in the middle, as in the app switcher.
             layer.borderWidth = Self.selectionWidth
@@ -418,6 +435,43 @@ final class TabCardView: UIView {
         layoutHeader()
         visibleWidth = -1
         setHeader(titleAlpha: titleAlpha, visibleWidth: size.width)
+        updateSplitShape()
+    }
+
+    /// A split card's halves are one shape: square corners at the seam and one outline around
+    /// both (each half draws its outer three sides and half the seam's width of the top and
+    /// bottom edges), never a ring per half.
+    private func updateSplitShape() {
+        let all: CACornerMask = [.layerMinXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+        guard let isLeft = splitSide else {
+            if thumbnailContainer.layer.maskedCorners != all { thumbnailContainer.layer.maskedCorners = all }
+            splitRing.isHidden = true
+            return
+        }
+        thumbnailContainer.layer.maskedCorners = isLeft
+            ? [.layerMinXMinYCorner, .layerMinXMaxYCorner] : [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+        let width = splitRing.lineWidth
+        let rect = thumbnailContainer.frame.insetBy(dx: width / 2, dy: width / 2)
+        let reach = splitSeamWidth / 2 + width / 2
+        let r = min(Radius.large, rect.height / 2)
+        let path = UIBezierPath()
+        if isLeft {
+            path.move(to: CGPoint(x: rect.maxX + reach, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.minX + r, y: rect.minY))
+            path.addArc(withCenter: CGPoint(x: rect.minX + r, y: rect.minY + r), radius: r, startAngle: -.pi / 2, endAngle: .pi, clockwise: false)
+            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - r))
+            path.addArc(withCenter: CGPoint(x: rect.minX + r, y: rect.maxY - r), radius: r, startAngle: .pi, endAngle: .pi / 2, clockwise: false)
+            path.addLine(to: CGPoint(x: rect.maxX + reach, y: rect.maxY))
+        } else {
+            path.move(to: CGPoint(x: rect.minX - reach, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
+            path.addArc(withCenter: CGPoint(x: rect.maxX - r, y: rect.minY + r), radius: r, startAngle: -.pi / 2, endAngle: 0, clockwise: true)
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - r))
+            path.addArc(withCenter: CGPoint(x: rect.maxX - r, y: rect.maxY - r), radius: r, startAngle: 0, endAngle: .pi / 2, clockwise: true)
+            path.addLine(to: CGPoint(x: rect.minX - reach, y: rect.maxY))
+        }
+        splitRing.path = path.cgPath
+        splitRing.isHidden = splitRing.strokeColor == nil
     }
 
     /// The site card: the icon, then the title and the host under it, from the top leading
@@ -520,6 +574,7 @@ final class TabCardView: UIView {
     /// Ready for another tab: no motion, no handlers.
     func prepareForReuse() {
         splitSide = nil
+        updateSplitShape()
         body.layer.removeAllAnimations()
         body.transform = .identity
         body.alpha = 1

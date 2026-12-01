@@ -746,7 +746,7 @@ public final class TabGalleryViewController: UIViewController {
             // One card: one × at its trailing end, and its swipe closes the split.
             card.onClose = { [weak self] in self?.closeSplit(half.split.id) }
             card.onSwipeAway = { [weak self] in self?.closeSplit(half.split.id) }
-            card.setSplitHalf(isLeft: half.isLeft, partnerTitle: items[half.partner]?.displayTitle ?? "")
+            card.setSplitHalf(isLeft: half.isLeft, partnerTitle: items[half.partner]?.displayTitle ?? "", seam: CGFloat(FixedChoices.switcherSplitSeam))
         } else {
             card.onClose = { [weak self] in self?.closeTab(id) }
             card.onSwipeAway = { [weak self] in self?.closeTab(id) }

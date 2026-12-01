@@ -613,8 +613,10 @@ public enum FixedChoices {
     /// an app icon's rounding, so a full square reads as an icon, not a cut photo.
     public static let siteIconCornerShare = 0.22
     /// The switcher keeps how each site icon it shows sits on its ground (`SiteIconStyle`) for at
-    /// most this many icons, about its pipeline cache's worth; a few bytes each.
-    public static let galleryIconStyleLimit = 512
+    /// most this many icons (tab, revision and size each; under 100 bytes an entry). Far past any
+    /// real session's, so a style is never dropped while its image is still cached: one dropped
+    /// would draw a dark mark without its plate until the icon is read again.
+    public static let galleryIconStyleLimit = 4096
     /// An icon download stops past this size: real icons are a few kilobytes, a multi-size .ico
     /// a few hundred.
     public static let faviconMaxBytes = 768 * 1024

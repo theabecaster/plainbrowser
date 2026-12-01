@@ -31,6 +31,25 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   half), VoiceOver's actions, ⌘W and Close Tab on the focused pane work as before. Every close in
   the strip and the sidebar now behaves like ⌘W: the Reopen toast, and the last private tab hands
   back to your regular tabs. (Tab fixes lane.)
+- **The address bar's collapse shows a dark box around the pill, and odd corners, on the Duo's
+  inner screen and iPad:** fixed, to check on the device. Owner (2026-11-30): "the animation the
+  address bar does when collapsing in the duo inner screen and iPad has the black box around it
+  slightly as it transitions also the corner radius looks weird in the transition." The host's
+  glass capsule under the pill (the small "apple.com" capsule the pill shrinks into) was scaled
+  from its own size to the pill's by a transform, many times wider than tall: its ends turned
+  elliptical and its glass rim thickened at both ends, the dark slivers outside the pill. It is
+  now drawn at its true size at every frame (`TopBand.placeHostCapsule`): one capsule, its ends
+  half its height, nothing outside it. (strip-on-band lane.)
+
+- **The collapsed bar should take less room at the top:** built, to check on the device. Owner
+  (2026-11-30): "the whole address bar should reduce once the address bar is collapsed into the
+  little version. it just seems like a lot of wasted space up top." And: "have the bar reduce
+  animated along with the whole collapse animation of the address bar". Owner's call
+  (2026-12-01): hide the status bar while collapsed, as Safari does. On the Duo's inner screen the
+  clock and battery now fade out as the collapse begins and back as it ends, and the band shrinks
+  from 73 to Safari's 45 pt with the collapse, one motion with the pill, following the finger.
+  iPad keeps its status bar (its band already shrinks 74 to 54). (docs/decisions.md, "Duo inner
+  screen: the status items go with the collapse"; strip-on-band lane.)
 
 - **A new tab should be a real tab: in the switcher as a New Tab card, with the proper motion, and
   as many new tabs as I want:** built, to check on the device. Owner (2026-11-29): "if I am in a

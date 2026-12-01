@@ -24,7 +24,17 @@ final class TopBand: UIView {
     /// collapse the capsule tracks the pill's shell from its size down to its own while the text
     /// tracks the pill's text, so the address reads as one pill shrinking (design review, round 2).
     let hostCapsule = Glass.makeView(shape: .capsule, tint: Palette.glassTint)
+    /// Where the host's capsule rests, collapsed: its own size around the text, centered on the
+    /// pill (the host's layout). The capsule itself is placed by frame from it at every step
+    /// (`apply`), drawn at its true size, never scaled: a capsule stretched by a transform had
+    /// elliptical ends and a rim thickened at its ends, dark slivers outside the pill through the
+    /// collapse (owner, 2026-11-30: "the black box around it ... the corner radius looks weird").
+    let hostSlot = UILayoutGuide()
     let hostLabel = UILabel()
+    /// The capsule's size and vertical offset from the last `apply`, kept for the next layout.
+    /// The step's inputs, not its size: a layout (a new host, a new text size) recomputes the
+    /// size from the slot as it is then.
+    private var hostShell: (progress: CGFloat, pill: CGSize, offset: CGFloat) = (0, .zero, 0)
     /// A tap on the collapsed band.
     var onTap: () -> Void = {}
     /// The pointer moved onto the collapsed band (iPad), or a drag arrived at it: like a tap,
@@ -49,26 +59,27 @@ final class TopBand: UIView {
         hostLabel.adjustsFontForContentSizeCategory = false
         hostLabel.textColor = Palette.textPrimary
         hostLabel.isAccessibilityElement = false
-        hostCapsule.translatesAutoresizingMaskIntoConstraints = false
+        hostCapsule.translatesAutoresizingMaskIntoConstraints = true
         hostCapsule.isUserInteractionEnabled = false
+        addLayoutGuide(hostSlot)
         hostCapsule.alpha = 0
         hostLabel.alpha = 0
         // In the glass, so they take the glass's light or dark look over the page.
         glass.contentView.addSubview(hostCapsule)
         glass.contentView.addSubview(hostLabel)
-        hostCenterY = hostCapsule.centerYAnchor.constraint(equalTo: topAnchor)
+        hostCenterY = hostSlot.centerYAnchor.constraint(equalTo: topAnchor)
         NSLayoutConstraint.activate([
             glass.topAnchor.constraint(equalTo: topAnchor),
             glass.bottomAnchor.constraint(equalTo: bottomAnchor),
             glass.leadingAnchor.constraint(equalTo: leadingAnchor),
             glass.trailingAnchor.constraint(equalTo: trailingAnchor),
             hostCenterY,
-            hostCapsule.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: Spacing.l),
-            hostCapsule.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Spacing.l),
-            hostLabel.centerXAnchor.constraint(equalTo: hostCapsule.centerXAnchor),
-            hostLabel.centerYAnchor.constraint(equalTo: hostCapsule.centerYAnchor),
-            hostCapsule.widthAnchor.constraint(equalTo: hostLabel.widthAnchor, constant: 2 * Self.hostPadding.width),
-            hostCapsule.heightAnchor.constraint(equalTo: hostLabel.heightAnchor, constant: 2 * Self.hostPadding.height),
+            hostSlot.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: Spacing.l),
+            hostSlot.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Spacing.l),
+            hostLabel.centerXAnchor.constraint(equalTo: hostSlot.centerXAnchor),
+            hostLabel.centerYAnchor.constraint(equalTo: hostSlot.centerYAnchor),
+            hostSlot.widthAnchor.constraint(equalTo: hostLabel.widthAnchor, constant: 2 * Self.hostPadding.width),
+            hostSlot.heightAnchor.constraint(equalTo: hostLabel.heightAnchor, constant: 2 * Self.hostPadding.height),
         ])
         updateFont()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (band: TopBand, _) in band.updateFont() }
@@ -82,6 +93,28 @@ final class TopBand: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        placeHostCapsule()
+    }
+
+    /// The host's capsule at its true size for this step (the pill's shell shrinking to its own,
+    /// `TopChromeGeometry.hostShellSize`), centered on its slot and moved by the step's offset: a
+    /// real capsule at every frame, its ends half its height, its rim its own width. Frame only:
+    /// the glass redraws its shape for the new size, nothing lays out.
+    private func placeHostCapsule() {
+        let slot = hostSlot.layoutFrame
+        var size = slot.size
+        if hostShell.progress > 0, size.width > 0, size.height > 0, hostShell.pill.width > 0 {
+            size = TopChromeGeometry.hostShellSize(progress: hostShell.progress, pill: hostShell.pill, host: slot.size)
+        }
+        let bounds = CGRect(origin: .zero, size: CGSize(width: max(0, size.width), height: max(0, size.height)))
+        if hostCapsule.bounds != bounds { hostCapsule.bounds = bounds }
+        let center = CGPoint(x: slot.midX, y: slot.midY)
+        if hostCapsule.center != center { hostCapsule.center = center }
+        hostCapsule.transform = CGAffineTransform(translationX: 0, y: hostShell.offset)
+    }
 
     /// Around the host inside its capsule: about Safari's (its capsule is 23 pt high around
     /// 12 to 13 pt text).
@@ -184,13 +217,8 @@ final class TopBand: UIView {
         let textOffset = pillText?.offset ?? .zero
         hostLabel.transform = CGAffineTransform(translationX: textOffset.x * follow, y: offset + textOffset.y * follow)
             .scaledBy(x: scale, y: scale)
-        let own = hostCapsule.bounds.size
-        var shell = CGAffineTransform(translationX: 0, y: offset)
-        if alpha > 0, own.width > 0, own.height > 0, pillSize.width > 0 {
-            let size = TopChromeGeometry.hostShellSize(progress: progress, pill: pillSize, host: own)
-            shell = shell.scaledBy(x: size.width / own.width, y: size.height / own.height)
-        }
-        hostCapsule.transform = shell
+        hostShell = (progress, pillSize, offset)
+        placeHostCapsule()
         hostCapsule.alpha = alpha
         hostLabel.alpha = alpha
         let collapsed = progress >= 0.5

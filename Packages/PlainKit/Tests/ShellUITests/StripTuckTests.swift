@@ -325,7 +325,7 @@ struct StripTuckTests {
         // The Duo's inner screen: the page starts at 117 at its top, at the slim band (73) while
         // reading; the strip's 44 pt pocket is the page's.
         let duo = TopChromeGeometryTests.device(strip: Self.strip)
-        #expect(duo.expandedInset == 117 && duo.obscuredInset == 73)
+        #expect(duo.expandedInset == 117 && duo.obscuredInset == TopChromeGeometryTests.slim)
         #expect(duo.stripClipTop == 73, "the status row's bottom: the strip never shows over the clock")
         // iPad Pro 13" (a 24 pt status bar across the width): 112 at the top, 54 while reading.
         let iPad = TopChromeGeometry(width: 1376, safeTop: 24, stripHeight: Self.strip)

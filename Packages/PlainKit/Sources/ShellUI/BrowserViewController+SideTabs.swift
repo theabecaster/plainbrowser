@@ -75,8 +75,9 @@ extension BrowserViewController {
         }
     }
 
-    /// The strip follows the layout: under the top bar, across the pages, where Above is in effect
-    /// and there are two or more tabs. It floats over the pages and hides with the bar.
+    /// The strip follows the layout: the tab row under the top bar's controls, on its band,
+    /// across the pages, wherever Above is in effect (one tab too, `FixedChoices.tabRowShowsWithOneTab`).
+    /// It tucks under the band with the bar.
     func applyStripLayout(_ layout: DuoLayout) {
         guard layout.showsStrip else {
             if let strip = duo.strip {
@@ -141,7 +142,6 @@ extension BrowserViewController {
         ])
         duo.top.stripEnds = ends
         strip.didMove(toParent: self)
-        strip.onPreferredWidthChange = { [weak self] in self?.stripWidthDidChange() }
         duo.strip = strip
         strip.setPrivate(pill.isPrivateTint)
         duo.top.stripTop = top
@@ -156,8 +156,8 @@ extension BrowserViewController {
         geometry.stripTop + geometry.stripHeight + TabStripViewController.touchOutset + TopChromeGeometry.gap
     }
 
-    /// The strip's ends, from the root view's edges: from its lane's leading margin, as wide as
-    /// its tabs, at most the lane (`TopChromeGeometry.stripFrame(lane:contentWidth:)`).
+    /// The strip's ends, from the root view's edges: its lane's whole width less the margins
+    /// (`TopChromeGeometry.stripFrame(lane:)`).
     func placeStrip(_ layout: DuoLayout) {
         guard duo.top.stripEnds.count == 2 else { return }
         let frame = stripRestFrame(layout)
@@ -167,21 +167,7 @@ extension BrowserViewController {
 
     /// Where the strip rests in `layout`.
     func stripRestFrame(_ layout: DuoLayout) -> CGRect {
-        makeTopGeometry(stripHeight: layout.stripHeight)
-            .stripFrame(lane: layout.stripLane, contentWidth: duo.strip?.preferredWidth)
-    }
-
-    /// A tab opened or closed in the strip: the bar grows or shrinks to its tabs in one spring
-    /// (one layout pass, its frame animated by the system), its leading end in place.
-    private func stripWidthDidChange() {
-        guard let layout = duo.layout, let strip = duo.strip else { return }
-        let before = duo.top.stripEnds.last?.constant
-        placeStrip(layout)
-        guard duo.top.stripEnds.last?.constant != before else { return }
-        view.setNeedsLayout()
-        // Off screen the constraints are enough: the next layout pass uses them.
-        guard strip.view.window != nil else { return }
-        Motion.animate(Motion.sidebarSettle(flicked: false), crossfading: strip.view) { self.view.layoutIfNeeded() }
+        makeTopGeometry(stripHeight: layout.stripHeight).stripFrame(lane: layout.stripLane)
     }
 
     /// The topmost of the page area's views (panes, strip, sidebar): the gallery goes above it.

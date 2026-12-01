@@ -95,7 +95,8 @@ struct DuoLayout: Equatable {
     /// The chrome is a top bar (Safari on the Duo's inner screen, iPad): wherever Tab Layout
     /// applies. Elsewhere it is the bottom pill (and its button bar or the system's vertical bar).
     var chromeOnTop: Bool
-    /// The tab strip is on screen under the top bar (Above in effect, two or more tabs).
+    /// The tab row is on screen under the top bar's controls (Above in effect; one tab too,
+    /// `FixedChoices.tabRowShowsWithOneTab`).
     var showsStrip: Bool
     /// The state the sidebar rests in now (the request, limited by split and fold).
     var sidebar: SidebarState
@@ -168,13 +169,15 @@ struct DuoLayout: Equatable {
             tabLayout = input.tabLayout
         }
         chromeOnTop = tabLayoutAvailable
-        // One tab has nothing to switch to: the tab list (the strip, the sidebar) earns its place
-        // from the second, and the page has the room until then. New Tab stays in the top bar
-        // (the Tabs button's menu, More, and typing in the address).
+        // One tab has nothing to switch to: the sidebar earns its place from the second, and the
+        // page has the room until then. New Tab stays in the top bar (the Tabs button's menu,
+        // More, and typing in the address). The tab row under a top bar is part of the bar and
+        // shows with one tab too (D7 A, below).
         let listsTabs = input.tabCount > 1
         showsSidebar = (tabLayout?.isSidebar ?? false) && listsTabs
         sidebarOnRight = tabLayout == .right
-        showsStrip = tabLayout == .above && listsTabs
+        // D7 A (owner, 2026-11-30): the row is part of the bar, so it shows with one tab too.
+        showsStrip = tabLayout == .above && (FixedChoices.tabRowShowsWithOneTab || listsTabs)
         stripHeight = showsStrip ? CGFloat(FixedChoices.tabStripHeight) : 0
 
         let vertical = input.division.flatMap { Self.verticalFold($0) }

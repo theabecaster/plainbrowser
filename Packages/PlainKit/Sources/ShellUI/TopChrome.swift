@@ -282,17 +282,12 @@ struct TopChromeGeometry: Equatable {
         )
     }
 
-    /// The strip's frame in `lane` (`DuoLayout.stripLane`), under the row (`placeStrip`): from
-    /// the lane's leading margin, as wide as its tabs (`contentWidth`,
-    /// `TabStripViewController.preferredWidth`), at most the lane's full width less its margins.
-    /// From the leading edge rather than centered under the address: a tab keeps its place when
-    /// another opens or closes, and only the bar's end (and New Tab on it) moves.
-    func stripFrame(lane: ClosedRange<CGFloat>, contentWidth: CGFloat? = nil) -> CGRect {
+    /// The tab row's frame in `lane` (`DuoLayout.stripLane`), under the controls (`placeStrip`):
+    /// the lane's whole width less its margins, the band's side insets. The tabs share it
+    /// (docs/research/tab-model-2026-11-30.md, 1.3.3).
+    func stripFrame(lane: ClosedRange<CGFloat>) -> CGRect {
         let full = max(0, lane.upperBound - lane.lowerBound - 2 * Self.edgeMargin)
-        return CGRect(
-            x: lane.lowerBound + Self.edgeMargin, y: stripTop,
-            width: min(full, contentWidth ?? full), height: stripHeight
-        )
+        return CGRect(x: lane.lowerBound + Self.edgeMargin, y: stripTop, width: full, height: stripHeight)
     }
 
     /// The strip's top: under the row, and in the status zone under the status items too, so the
@@ -323,19 +318,39 @@ struct TopChromeGeometry: Equatable {
     /// items and the host sits on their row; under a full-width status bar, the host's row
     /// (`FixedChoices.topBandHostRow`) under it. Safari's collapsed band on the inner screen: 45 pt,
     /// with the status bar hidden (docs/research/safari-duo-top.md).
+    ///
+    /// In the status zone the status items fade out as the bar collapses
+    /// (`hidesStatusItemsWhileReading`, owner 2026-12-01), so the collapsed band is Safari's slim
+    /// band with the host alone (`FixedChoices.topBandCollapsedWithoutStatus`), reached on the
+    /// collapse's own progress (`bandTranslation`).
     var collapsedBandBottom: CGFloat {
+        if hidesStatusItemsWhileReading { return CGFloat(FixedChoices.topBandCollapsedWithoutStatus) }
+        return statusRowBandBottom
+    }
+
+    /// The status items fade out while reading: they keep to a corner of the bar's own row.
+    var hidesStatusItemsWhileReading: Bool { isInStatusZone && FixedChoices.topBarHidesStatusItemsWhileReading }
+
+    /// The band's bottom under the status row with the status items showing: the status row's (the
+    /// row's or the items', whichever is lower) + `gap`; under a full-width status bar, the host's
+    /// row under it.
+    var statusRowBandBottom: CGFloat {
         guard let corner else { return safeTop + CGFloat(FixedChoices.topBandHostRow) }
         return max(rowBottom, corner.maxY) + Self.gap
     }
 
     /// The expanded band's bottom: the glass behind the row, and the strip under it when it
-    /// shows. Never above the collapsed band's.
-    var expandedBandBottom: CGFloat { max(expandedBottom, collapsedBandBottom) }
+    /// shows. Never above the row band's.
+    var expandedBandBottom: CGFloat { max(expandedBottom, rowBandBottom) }
 
-    /// The host's vertical center in the collapsed band: on the status row in the status zone,
-    /// in the middle of the host's row under a full-width status bar.
+    /// The host's vertical center in the collapsed band: on the status row in the status zone, or
+    /// in the slim band's host row once the status items go with the collapse; in the middle of
+    /// the host's row under a full-width status bar.
     var hostCenterY: CGFloat {
-        isInStatusZone ? rowTop + Self.rowHeight / 2 : safeTop + CGFloat(FixedChoices.topBandHostRow) / 2
+        if hidesStatusItemsWhileReading {
+            return collapsedBandBottom - Self.gap - CGFloat(FixedChoices.topBandHostRow) / 2
+        }
+        return isInStatusZone ? rowTop + Self.rowHeight / 2 : safeTop + CGFloat(FixedChoices.topBandHostRow) / 2
     }
 
     /// The band's vertical translation at collapse `progress`: its bottom edge rises from the
@@ -347,7 +362,12 @@ struct TopChromeGeometry: Equatable {
     }
 
     /// The band's bottom without the strip: under the row, never above the collapsed band's.
-    var rowBandBottom: CGFloat { max(rowBottom + Self.gap, collapsedBandBottom) }
+    var rowBandBottom: CGFloat { max(rowBottom + Self.gap, statusRowBandBottom) }
+
+    /// Where the strip's reveal ends (`stripReveal`): the page's obscured top, or the status row's
+    /// band where the status items go with the collapse, so the strip still follows the page's top
+    /// over its own height there (the slim band under it is the collapse's, not the strip's).
+    var stripRevealFloor: CGFloat { hidesStatusItemsWhileReading ? statusRowBandBottom : obscuredInset }
 
     /// The band's vertical translation for the bar's collapse (`reading`) and the strip's progress
     /// toward gone (`strip`, `stripProgress`) apart: the strip going (a page scrolled past its top)
@@ -370,7 +390,7 @@ struct TopChromeGeometry: Equatable {
     /// a strip. `rest`: where that scroll view's page rests at its top (its
     /// `-adjustedContentInset.top`), `-expandedInset` once the bar's inset is applied.
     func stripReveal(offset: CGFloat, rest: CGFloat? = nil) -> CGFloat {
-        let travel = expandedInset - obscuredInset
+        let travel = expandedInset - stripRevealFloor
         guard stripHeight > 0, travel > 0 else { return 1 }
         let scrolled = offset - (rest ?? -expandedInset)
         return min(max(1 - scrolled / travel, 0), 1)

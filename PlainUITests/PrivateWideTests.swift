@@ -131,7 +131,8 @@ final class PrivateWideTests: XCTestCase {
         XCTAssertTrue(app.buttons["newTabMenu.private"].waitForExistence(timeout: 3))
         app.buttons["newTabMenu.private"].tap()
         go(app, to: "/c", heading: "Page C")
-        wait("in private, one private page: no strip") { self.isPrivate(app) && tabs.count == 0 }
+        // The row is part of the bar (D7 A): in private it lists the one private page.
+        wait("in private, one private page: the row lists it alone") { self.isPrivate(app) && tabs.count == 1 }
         app.buttons["newTab"].firstMatch.tap()
         go(app, to: "/long", heading: "Long Read")
         wait("the strip lists the two private pages") { tabs.count == 2 }
@@ -295,7 +296,10 @@ final class PrivateWideTests: XCTestCase {
             }
             tabsMenu(app, pick: "New Private Tab")
             go(app, to: "/c", heading: "Page C")
-            wait("\(layout): one private page, no list") { self.isPrivate(app) && list.count == 0 }
+            // Above, the row is part of the bar (D7 A) and lists the one private page; the sidebar
+            // still comes with the second.
+            let one = layout == "above" ? 1 : 0
+            wait("\(layout): one private page, \(one) listed") { self.isPrivate(app) && list.count == one }
             app.buttons["newTab"].firstMatch.tap()
             go(app, to: "/long", heading: "Long Read")
             wait("\(layout): the second private page brings the list") { list.count == 2 }

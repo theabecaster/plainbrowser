@@ -2840,7 +2840,7 @@ like separate things; they're just part of the whole bar."
 - **The strip brings the tab on screen into view** when a restored session arrives after its
   first layout (seen on the real inner screen: twenty tabs, the twentieth on screen, the strip
   resting on the first).
-- **The strip is as wide as its tabs** (owner: "The whole bar should grow with the number of tabs
+- **(Replaced 2026-11-30 by "Tabs on the bar": the row spans its lane.) The strip is as wide as its tabs** (owner: "The whole bar should grow with the number of tabs
   it has when there are two or more"). Each tab rests at 180 pt
   (`FixedChoices.tabStripRestingItemWidth`), so two tabs are a 422 pt bar, and New Tab rides its
   end; it reaches the lane at five tabs in landscape and four in portrait, then the tabs share
@@ -5264,7 +5264,7 @@ Looked at by B7 (2026-11-28), which fixed two (a border shorthand from one varia
   to the tab under it) and VoiceOver does not read it (the strip scrolls for VoiceOver). Rejected:
   a scroll indicator (it shows only while scrolling), a chevron button (a control that duplicates
   a swipe), and a page count (pages are not how the strip scrolls).
-- **Tabs as wide as their titles, up to the widest.** While the strip is narrower than its lane
+- **(Replaced 2026-11-30 by "Tabs on the bar": equal shares of the row.) Tabs as wide as their titles, up to the widest.** While the strip is narrower than its lane
   (it grows with its tabs), every tab was 180 pt, so a wide window cut titles at about 18
   characters with room to spare. The resting width is now the widest any tab's title needs
   (semibold footnote, the tile and the close button's room), from 180 pt up to the widest a tab
@@ -5407,3 +5407,91 @@ Lanes 9 and 11 of docs/research/tab-model-2026-11-30.md (F10, D5 = B).
 - **The tabs' clock follows `-PlainAwayOffset`** in debug builds, so a UI test reaches an archive
   pass by relaunching a week ahead.
 
+## Tabs on the bar (2026-11-30, strip-on-band lane)
+
+Owner, 2026-11-30: "do what safari does but make sure we match properly and dont regress this
+whole thing ... that darker container shouldnt be there the tabs should be on the bar and thats
+it." Spec: docs/research/tab-model-2026-11-30.md, section 1; D7 A.
+
+Replaces "The strip is as wide as its tabs" (2026-11-27) and "Tabs as wide as their titles"
+(2026-11-30, strip lane).
+
+- **No container.** The strip's own glass and its Night tint are gone; the tabs sit on the top
+  bar's band, which already reached under them (`TopChromeGeometry.expandedBandBottom`) and turns
+  Night while private (`TopBand.setPrivate`). Nothing in the geometry moved: the band's bottom,
+  the clip line the row tucks under and the row's top are pinned in
+  `TopChromeGeometryTests.tabsOnTheBandKeepTheBandAndClipLines`. The view tree stays
+  (`StripWell` clips, passes empty touches through, keeps the 44 pt touch height; `StripTuck`
+  alone moves the row), so taps, drops and the collapse are where they were. One glass layer
+  fewer on screen.
+- **Full width, equal shares.** The row spans its lane less the band's side insets
+  (`TopChromeGeometry.stripFrame(lane:)`); the tabs share it equally, a split two shares, down to
+  140 pt (`FixedChoices.tabStripItemWidth`), then the row scrolls. No widest: one tab spans the
+  row, as Safari's does. The title measuring, its cache and the leading-edge growth went. A split
+  wider than a narrow row takes the row, halves equal.
+- **Snapping to entries.** A scrolled row comes to rest with a whole entry at its leading edge,
+  never half a split; showing a split scrolls both halves into view. "+N" counts tabs, a split's
+  halves each on their own.
+- **Widths while opening and closing.** A new tab grows in from no width at its place and the
+  others narrow, a closed one narrows to none, in the collection view's own update animation (`StripFlowLayout`; inside a `Motion` spring the diffable apply left the view stuck in its update, so later width changes never laid out). The release of a hold springs in `Motion.quick`.
+  After a close by ×, the widths hold so the next tab slides under the finger: 1.5 s after the
+  last × (`FixedChoices.tabStripCloseHold`, each × restarts it), or until a touch lands outside
+  the row, or with a pointer until it leaves the row; then the tabs spring to their shares.
+  Closing the trailing tab or a split's half, or from a menu, shares at once.
+- **One plate.** The tab on screen is the lifted 30 pt capsule with its × and the Lagoon ring
+  (Plain keeps a clearer mark than Safari's, which its users call too faint); every other tab is
+  flat on the band: tile and title in secondary ink, a 0.5 pt hairline between two flat tabs,
+  none beside the plate, a faint plate under a press (the system's pointer highlight on hover).
+  A parked split is flat too; a split on screen is one plate around both halves. Tile and title
+  sit centered in the tab while the title fits (`FixedChoices.tabStripTitlesCentered`).
+- **D7 A: the row shows with one tab** while Tab Layout is Above
+  (`FixedChoices.tabRowShowsWithOneTab`). With no container it is part of the bar, and nothing
+  appears, vanishes or moves when the second tab opens or the last but one closes. The sidebar
+  layouts keep their second-tab rule (`tabListStaysOnceShown`).
+- **To confirm on the device** (the owner's 10-minute Safari recording, 1.5, not made yet;
+  public sources on iPadOS 26/27 Safari are thin, so these follow Safari on the Mac and the
+  2026-11-27 Duo recording): one tab shows the row (`tabRowShowsWithOneTab`), the hairline
+  between flat tabs (`tabStripDividers`), the plate's fill (`tabStripPlateSolid`), shrink then
+  scroll at about 140 pt (`tabStripItemWidth`), the width hold (`tabStripCloseHold`), and centered
+  titles (`tabStripTitlesCentered`). Each is one line in `FixedChoices`.
+- Rejected: a second, lighter container (the owner's complaint); tabs that keep a veil each (the
+  row then read as a container of plates); a "+" in the row (one New Tab on screen, state-rules
+  principle 8).
+
+## The host capsule is drawn at its size, never stretched (2026-11-30, strip-on-band lane)
+
+Owner: "the animation the address bar does when collapsing in the duo inner screen and iPad has
+the black box around it slightly as it transitions also the corner radius looks weird in the
+transition." Through the collapse the band's host capsule (`TopBand.hostCapsule`) tracks the
+pill's shell from the pill's size to its own (`TopChromeGeometry.hostShellSize`). It did that
+with a scale transform on a capsule about 100 x 35 pt stretched to the pill's 560 x 44: the ends
+became flattened ellipses and the glass rim, stretched with them, showed as dark slivers past the
+pill's ends. Now a layout guide (`hostSlot`) holds the host's resting place and the capsule is
+placed by frame from it at every step (`placeHostCapsule`): its bounds are the step's size, so
+the glass draws a true capsule (ends half its height, rim its own width). Frame only, no layout
+pass; the text still follows the pill's text by transform (`hostTextPlacement`). Rejected: a
+uniform scale (the pill and the host have different aspect ratios) and hiding the capsule until
+the pill is gone (the handoff's gap the 2026-11-29 review removed).
+
+## Duo inner screen: the status items go with the collapse (2026-12-01, strip-on-band lane)
+
+Owner, 2026-12-01, answering "Collapsed bar on the Duo's inner screen" (polish backlog): hide the
+status bar while the bar is collapsed, as Safari does, with the clock and battery fading out with
+the collapse and back as it expands, the band shrinking in the same motion. Before, the collapsed
+band stopped at the status row (73 pt) because the items share the bar's row there.
+
+- **Chosen:** where the status corner is in the bar's row (`TopChromeGeometry.hidesStatusItemsWhileReading`),
+  the items fade out once the collapse passes `FixedChoices.topBarStatusItemsHideAt` (0.06) and
+  back below it, through `prefersStatusBarHidden` and the system's fade. The collapsed band is
+  Safari's 45 pt (`topBandCollapsedWithoutStatus`, confirm on device) and the band's bottom moves
+  there on the collapse's progress (`bandTranslation`), one motion with the pill. Signpost
+  `toolbar.statusItems`.
+- **No jump:** the bar and the panes are laid out from the safe area top and status corner they
+  had while the items showed, for as long as they are hidden (`layoutSafeTop`, `statusLatch`).
+  The safe area itself is never set: a first try gave the shrink back as
+  `additionalSafeAreaInsets`, which the window-controls inset also sets, and the two fought in
+  an endless layout loop on the Duo (caught by `StripCollapseTests` under Device Hub). The page's obscured top is 45 in every state, as iPad's is 54.
+- **Not chosen:** scrubbing the status bar's opacity with the finger (the system offers no such
+  control); hiding it only once fully collapsed (the band would rise past the clock while it
+  still showed).
+- iPad keeps its status bar: it spans the width, and the band already shrinks 74 to 54 under it.

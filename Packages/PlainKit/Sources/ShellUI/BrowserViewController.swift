@@ -208,6 +208,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         super.viewDidLoad()
         Paper.apply(to: view)
         view.tintColor = Palette.accent
+        // The switcher shows the status items whatever the bar behind it is doing.
+        tabsUI.onGalleryChange = { [weak self] in self?.reconcileStatusItems() }
         defer { updateStartScreen() }
 
         panes.install(in: self)
@@ -745,6 +747,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         tabsUI.prefersLightStatusBar ? .lightContent : .default
     }
 
+    /// Hidden while the top bar is collapsed where the status items share its row (the Duo's
+    /// inner screen, `updateStatusItems`), as Safari's are.
+    override public var prefersStatusBarHidden: Bool { duo.top.statusItemsHidden }
+
+    override public var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
+
     /// Every sheet, menu and alert the browser presents: the suggestion gives way to it.
     override public func present(_ viewController: UIViewController, animated: Bool, completion: (() -> Void)? = nil) {
         hideDarkPagesSuggestion()
@@ -757,6 +765,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // crossfade's picture would no longer fit the page.
         hideDarkPagesSuggestion()
         removeDarkPagesFades()
+        // A new size is laid out with the status items showing: they come back first.
+        if duo.top.statusItemsHidden {
+            duo.top.statusReading = 0
+            reconcileStatusItems()
+        }
         windowWillResize(to: size, with: coordinator)
     }
 

@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import UIKit
 import WebEngine
 import XCTest
@@ -164,52 +165,76 @@ final class SideTabsViewTests: XCTestCase {
         XCTAssertLessThan(point.x, SidebarState.rail.width)
     }
 
-    /// The strip is as wide as its tabs (the host sizes it to `preferredWidth`), and the tabs
-    /// fill it: when it grows for a new tab, each keeps its resting width in the same pass.
-    func testTheStripsTabsFillItWhenItGrows() {
-        let data = FakeSideTabs(count: 2, cached: true)
-        let strip = TabStripViewController(dataSource: data)
-        let host = UIViewController()
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        host.addChild(strip)
-        host.view.addSubview(strip.view)
-        strip.didMove(toParent: host)
-        func tabWidths() -> [CGFloat] {
-            strip.collectionView.layoutIfNeeded()
-            return strip.collectionView.visibleCells.map(\.frame.width)
-        }
-        // No mode switch on the strip (owner, 2026-11-28): the tabs and their gaps only.
-        XCTAssertEqual(strip.preferredWidth, 370, "two tabs at 180 pt, the gap between them and 2 pt at each end")
-        strip.view.frame = CGRect(x: 12, y: 80, width: strip.preferredWidth, height: 34)
-        strip.view.layoutIfNeeded()
-        XCTAssertEqual(tabWidths().count, 2)
-        for width in tabWidths() { XCTAssertEqual(width, 180, accuracy: 1) }
-
-        var resized = 0
-        strip.onPreferredWidthChange = {
-            resized += 1
-            // The host: the strip takes its new width, laid out at once.
-            strip.view.frame.size.width = strip.preferredWidth
-            strip.view.layoutIfNeeded()
-        }
-        data.regularTabs.append(TabGalleryItem(id: UUID(), title: "Third", url: URL(string: "https://third.example")))
-        strip.reloadTabs()
-        XCTAssertEqual(resized, 1)
-        XCTAssertEqual(strip.preferredWidth, 556)
-        strip.view.layoutIfNeeded()
-        XCTAssertEqual(tabWidths().count, 3)
-        for width in tabWidths() { XCTAssertEqual(width, 180, accuracy: 1, "a grown strip leaves no empty glass") }
-
-        // Past the lane the tabs share what there is, down to the narrowest.
-        strip.onPreferredWidthChange = nil
-        strip.view.frame.size.width = 500
-        strip.view.layoutIfNeeded()
-        let share = floor((500 - 4 - 12) / 3)
-        for width in tabWidths() { XCTAssertEqual(width, max(140, share), accuracy: 1) }
+    private func tabWidths(_ strip: TabStripViewController) -> [CGFloat] {
+        strip.collectionView.layoutIfNeeded()
+        return strip.collectionView.visibleCells.map(\.frame.width)
     }
 
-    private func showStrip(_ data: FakeSideTabs, width: CGFloat? = nil) -> TabStripViewController {
+    /// The tabs share the row's whole width equally, one tab spanning it, with no widest; past
+    /// the narrowest the row scrolls (docs/research/tab-model-2026-11-30.md, 1.3.3).
+    func testTheTabsShareTheWholeRow() {
+        // The row's springs end at once here: the test reads the frames they end at.
+        UIView.setAnimationsEnabled(false)
+        defer { UIView.setAnimationsEnabled(true) }
+        let data = FakeSideTabs(count: 1, cached: true)
+        let strip = showStrip(data, width: 927)
+        XCTAssertEqual(tabWidths(strip), [923], "one tab spans the row less 2 pt at each end")
+        data.regularTabs.append(TabGalleryItem(id: UUID(), title: "Second", url: URL(string: "https://second.example")))
+        strip.reloadTabs()
+        strip.view.layoutIfNeeded()
+        for width in tabWidths(strip) { XCTAssertEqual(width, floor((923 - 6) / 2), accuracy: 0.5) }
+        data.regularTabs.append(TabGalleryItem(id: UUID(), title: "Third", url: URL(string: "https://third.example")))
+        strip.reloadTabs()
+        strip.view.layoutIfNeeded()
+        for width in tabWidths(strip) { XCTAssertEqual(width, floor((923 - 12) / 3), accuracy: 0.5) }
+        // A narrower row: the tabs share what there is, down to the narrowest, then scroll.
+        strip.view.frame.size.width = 400
+        strip.view.layoutIfNeeded()
+        for width in tabWidths(strip) { XCTAssertEqual(width, CGFloat(FixedChoices.tabStripItemWidth), accuracy: 0.5) }
+        XCTAssertGreaterThan(strip.collectionView.contentSize.width, strip.collectionView.bounds.width)
+        XCTAssertEqual(TabStripViewController.itemWidth(lane: 5000, tabs: 2), floor((5000 - 6) / 2), "no widest")
+    }
+
+    /// A close by × keeps the tabs' width, so the next tab slides under the finger; a close from
+    /// the menu, or of the trailing tab, shares the row at once (1.3.4).
+    func testACloseByTheButtonHoldsTheWidths() throws {
+        UIView.setAnimationsEnabled(false)
+        defer { UIView.setAnimationsEnabled(true) }
+        let data = FakeSideTabs(count: 4, cached: true)
+        data.focusedTabID = data.regularTabs[1].id
+        let strip = showStrip(data, width: 927)
+        let before = try XCTUnwrap(tabWidths(strip).first)
+        func closeButtonOfFocused() throws -> UIButton {
+            let cell = try XCTUnwrap(strip.collectionView.visibleCells.compactMap { $0 as? TabStripCell }.first { $0.showsOpaquePlate })
+            return try XCTUnwrap(cell.closeControls.first as? UIButton)
+        }
+        try closeButtonOfFocused().sendActions(for: .primaryActionTriggered)
+        XCTAssertEqual(data.focusedTabID, data.regularTabs[1].id, "the neighbour took the closed tab's place")
+        strip.view.layoutIfNeeded()
+        XCTAssertEqual(strip.heldItemWidth, before)
+        for width in tabWidths(strip) { XCTAssertEqual(width, before, accuracy: 0.5, "held: the next tab is where the closed one was") }
+        strip.releaseHold(animated: false)
+        strip.view.layoutIfNeeded()
+        XCTAssertNil(strip.heldItemWidth)
+        for width in tabWidths(strip) { XCTAssertEqual(width, floor((923 - 12) / 3), accuracy: 0.5, "then they share the row") }
+        // The trailing tab: no hold.
+        data.focusedTabID = data.regularTabs[2].id
+        strip.reloadTabs()
+        try closeButtonOfFocused().sendActions(for: .primaryActionTriggered)
+        XCTAssertNil(strip.heldItemWidth, "the trailing tab's × keeps nothing under the finger")
+    }
+
+    /// A hairline between two flat tabs, none beside the tab on screen.
+    func testDividersSitBetweenFlatTabsOnly() {
+        let data = FakeSideTabs(count: 4, cached: true)
+        data.focusedTabID = data.regularTabs[1].id
+        let strip = showStrip(data, width: 927)
+        strip.view.layoutIfNeeded()
+        let cells = strip.collectionView.visibleCells.compactMap { $0 as? TabStripCell }.sorted { $0.frame.minX < $1.frame.minX }
+        XCTAssertEqual(cells.map(\.showsLeadingDivider), [false, false, false, true], "none at the start or beside the plate")
+    }
+
+    private func showStrip(_ data: FakeSideTabs, width: CGFloat = 927) -> TabStripViewController {
         let strip = TabStripViewController(dataSource: data)
         let host = UIViewController()
         window.rootViewController = host
@@ -217,7 +242,7 @@ final class SideTabsViewTests: XCTestCase {
         host.addChild(strip)
         host.view.addSubview(strip.view)
         strip.didMove(toParent: host)
-        strip.view.frame = CGRect(x: 12, y: 80, width: width ?? strip.preferredWidth, height: 34)
+        strip.view.frame = CGRect(x: 12, y: 80, width: width, height: 34)
         strip.view.layoutIfNeeded()
         strip.collectionView.layoutIfNeeded()
         return strip
@@ -252,22 +277,6 @@ final class SideTabsViewTests: XCTestCase {
         XCTAssertEqual(strip.reloadApplies, applied + 4, "a mode change still shows")
     }
 
-    /// On a wide window the tabs grow to fit their titles before the strip fills its lane, up to
-    /// the widest a tab may be; short titles keep the resting width.
-    func testTheStripsTabsGrowToFitTheirTitles() {
-        let data = FakeSideTabs(count: 2, cached: true)
-        let strip = showStrip(data)
-        XCTAssertEqual(strip.restingItemWidth, 180, "short titles: the resting width")
-        data.regularTabs[1].title = "A Title Longer Than Most"
-        strip.reloadTabs()
-        XCTAssertGreaterThan(strip.restingItemWidth, 180, "grown to show the title")
-        XCTAssertLessThan(strip.restingItemWidth, 280)
-        data.regularTabs[0].title = String(repeating: "A very long page title ", count: 4)
-        strip.reloadTabs()
-        XCTAssertEqual(strip.restingItemWidth, 280, "never past the widest")
-        XCTAssertEqual(strip.preferredWidth, 2 + 280 + 6 + 280 + 2, "one gap between two tabs, 2 pt at each end")
-    }
-
     /// With more tabs than fit, the edges the tabs continue past say how many: "+N" at the trailing
     /// edge at the start, at both edges in the middle.
     func testTheStripCountsTheTabsPastItsEdges() {
@@ -281,7 +290,7 @@ final class SideTabsViewTests: XCTestCase {
         XCTAssertEqual(strip.hiddenCounts.leading, 4)
         XCTAssertEqual(strip.hiddenCounts.trailing, 5)
         // All in view: no count.
-        strip.view.frame.size.width = strip.preferredWidth * 2
+        strip.view.frame.size.width = 12 * 140 + 11 * 6 + 4
         strip.collectionView.contentOffset.x = 0
         strip.view.layoutIfNeeded()
         XCTAssertEqual(strip.hiddenCounts.leading, 0)
@@ -419,7 +428,14 @@ private final class FakeSideTabs: SideTabsDataSource {
     }
 
     func selectTab(_ id: UUID) { focusedTabID = id }
-    func closeTab(_ id: UUID) { regularTabs.removeAll { $0.id == id } }
+    /// As the store: closing the tab on screen shows its neighbour, the tab now in its place.
+    func closeTab(_ id: UUID) {
+        let index = regularTabs.firstIndex { $0.id == id }
+        regularTabs.removeAll { $0.id == id }
+        if focusedTabID == id, let index, !regularTabs.isEmpty {
+            focusedTabID = regularTabs[min(index, regularTabs.count - 1)].id
+        }
+    }
     func moveTab(_ id: UUID, to index: Int) {}
     private(set) var newTabs = 0
     func newTab(private isPrivate: Bool) { newTabs += 1 }

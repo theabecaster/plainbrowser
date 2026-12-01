@@ -114,14 +114,19 @@ struct DuoLayoutTests {
         #expect(narrow.showsStrip && !narrow.showsSidebar)
     }
 
-    @Test func theStripShowsFromTheSecondTab() {
+    /// D7 A (owner, 2026-11-30): the tab row is part of the bar, so it shows with one tab too,
+    /// and nothing under the bar moves when the second tab opens.
+    @Test func theTabRowShowsWithOneTab() {
         let one = inner(layout: .above, tabs: 1)
         #expect(one.tabLayout == .above)
-        #expect(!one.showsStrip, "one tab has nothing to switch to")
-        #expect(one.stripHeight == 0)
+        #expect(one.showsStrip == FixedChoices.tabRowShowsWithOneTab)
         let two = inner(layout: .above, tabs: 2)
         #expect(two.showsStrip)
         #expect(two.stripHeight == CGFloat(FixedChoices.tabStripHeight))
+        if FixedChoices.tabRowShowsWithOneTab {
+            #expect(one.stripHeight == two.stripHeight)
+            #expect(one.paneFrames == two.paneFrames && one.stripLane == two.stripLane)
+        }
     }
 
     @Test func theSidebarShowsFromTheSecondTab() {
@@ -326,6 +331,8 @@ struct TopChromeGeometryTests {
     static let landscape = CGSize(width: 951, height: 669)
     static let portrait = CGSize(width: 669, height: 951)
     static let strip = CGFloat(FixedChoices.tabStripHeight)
+    /// The collapsed band with the status items hidden (Safari's 45 pt).
+    static let slim = CGFloat(FixedChoices.topBandCollapsedWithoutStatus)
     /// The device's status items, as measured.
     static let deviceCluster = CGRect(x: 828, y: 24, width: 100, height: 45)
 
@@ -452,18 +459,23 @@ struct TopChromeGeometryTests {
             width: 669, safeTop: 81, corner: CGRect(x: 546, y: 24, width: 100, height: 45), stripHeight: 0
         )
         for bar in [Self.device(), Self.device(strip: Self.strip), portrait] {
-            #expect(bar.obscuredInset == 73, "the status items' bottom (69) + 4")
+            // The status items fade out with the collapse (owner, 2026-12-01), so the slim band
+            // is Safari's 45 pt; with them showing it was the status row's, 69 + 4.
+            #expect(bar.obscuredInset == Self.slim)
+            #expect(bar.statusRowBandBottom == 73, "the status items' bottom (69) + 4")
             #expect(bar.obscuredInset == bar.collapsedBandBottom)
             #expect(bar.expandedInset == bar.expandedBandBottom)
             #expect(bar.expandedInset >= bar.obscuredInset)
             #expect(bar.bandTranslation(progress: 1) == bar.collapsedBandBottom - bar.expandedBandBottom)
             #expect(bar.bandTranslation(progress: 2) == bar.bandTranslation(progress: 1), "the band never goes")
         }
-        // One tab: the expanded and the collapsed band are the same; only the controls change.
-        #expect(Self.device().bandTranslation(progress: 1) == 0)
-        // With the strip the band's bottom rises 44 pt, from under the strip (10 pt under the
-        // status items, then the strip, then 4) to the status row's.
-        #expect(Self.device(strip: Self.strip).bandTranslation(progress: 1) == -(Self.strip + 10))
+        // Without the strip the band's bottom rises from the status row's (73) to the slim
+        // band's on the collapse's own progress, one motion.
+        #expect(Self.device().bandTranslation(progress: 1) == Self.slim - 73)
+        #expect(Self.device().bandTranslation(progress: 0.5) == (Self.slim - 73) / 2)
+        // With the strip it rises 44 pt more: from under the strip (10 pt under the status items,
+        // then the strip, then 4).
+        #expect(Self.device(strip: Self.strip).bandTranslation(progress: 1) == -(Self.strip + 10) + Self.slim - 73)
         // Under a full-width status bar the band is the host's row under it.
         let simulator = Self.simulator()
         #expect(simulator.obscuredInset == simulator.safeTop + CGFloat(FixedChoices.topBandHostRow))
@@ -480,9 +492,10 @@ struct TopChromeGeometryTests {
     @Test func deviceCollapseShrinksTheAddressIntoTheHostOnTheStatusRow() {
         let bar = Self.device(strip: Self.strip)
         let collapsed = bar.pillTransform(progress: 1)
-        #expect(collapsed.translationY == 0, "the host sits on the status row")
+        // The host rises into the slim band the hidden status items leave.
+        #expect(collapsed.translationY == bar.hostCenterY - (bar.rowTop + TopChromeGeometry.rowHeight / 2))
         #expect(collapsed.scale == TopChromeGeometry.compactScale)
-        #expect(bar.hostCenterY == bar.rowTop + TopChromeGeometry.rowHeight / 2)
+        #expect(bar.hostCenterY == Self.slim - TopChromeGeometry.gap - CGFloat(FixedChoices.topBandHostRow) / 2)
         #expect(bar.hostCenterY < bar.collapsedBandBottom, "the host is inside the band")
         // Past the pill nothing changes: under a top bar the chrome never hides.
         #expect(bar.pillTransform(progress: 2) == collapsed)
@@ -528,13 +541,13 @@ struct TopChromeGeometryTests {
         // cover it, so it follows the page's top in and out (design review, round 1).
         let bar = Self.device(strip: Self.strip)
         #expect(bar.stripReveal(offset: -bar.expandedInset) == 1, "at the page's top")
-        #expect(bar.stripReveal(offset: -bar.obscuredInset) == 0, "scrolled the strip's height")
+        #expect(bar.stripReveal(offset: -bar.stripRevealFloor) == 0, "scrolled the strip's height")
         #expect(bar.stripReveal(offset: 900) == 0, "mid-page")
-        #expect(abs(bar.stripReveal(offset: -(bar.obscuredInset + bar.expandedInset) / 2) - 0.5) < 0.0001)
+        #expect(abs(bar.stripReveal(offset: -(bar.stripRevealFloor + bar.expandedInset) / 2) - 0.5) < 0.0001)
         // Measured from the scroll view's own rest: a page whose inset is not the bar's yet (a
         // fold, the strip coming) at its rest allows all of it.
-        #expect(bar.stripReveal(offset: -bar.obscuredInset, rest: -bar.obscuredInset) == 1, "at its own rest")
-        #expect(bar.stripReveal(offset: 0, rest: -bar.obscuredInset) == 0, "the strip's height past it")
+        #expect(bar.stripReveal(offset: -bar.stripRevealFloor, rest: -bar.stripRevealFloor) == 1, "at its own rest")
+        #expect(bar.stripReveal(offset: 0, rest: -bar.stripRevealFloor) == 0, "the strip's height past it")
         // Latched (the field collapsed mid-page), the band's bottom follows the page's top 1:1
         // over that travel as the bar comes back.
         var tuck = StripTuck()
@@ -588,7 +601,8 @@ struct TopChromeGeometryTests {
         ))
         let bar = TopChromeGeometry(width: 951, safeTop: 81, corner: corner, stripHeight: 0)
         #expect(bar.rowTop == 18.5)
-        #expect(bar.obscuredInset == 85, "the band reaches under the corner")
+        #expect(bar.statusRowBandBottom == 85, "the band reaches under the corner")
+        #expect(bar.obscuredInset == Self.slim, "collapsed, the status items are gone")
         #expect(bar.expandedInset == 85)
         #expect(951 - bar.rowClearance.trailing == 816 - TopChromeGeometry.cornerGap)
         // The strip starts under that corner (85), never beside it, and so spans the lane: a strip
@@ -801,17 +815,33 @@ struct DuoInnerStatusRowTests {
         }
     }
 
-    @Test(arguments: screens) func theStripIsAsWideAsItsTabsUpToItsLane(_ screen: Screen) throws {
+    /// The tab row spans its lane less the band's side insets, whatever the number of tabs: the
+    /// tabs share it (docs/research/tab-model-2026-11-30.md, 1.3.3).
+    @Test(arguments: screens) func theTabRowSpansItsLane(_ screen: Screen) throws {
         let bar = try Self.geometry(screen)
-        let lane = 0...screen.size.width
         let margin = TopChromeGeometry.edgeMargin
-        let two = bar.stripFrame(lane: lane, contentWidth: 422)
-        #expect(two.minX == margin && two.width == 422, "two tabs: a compact bar from the leading margin")
-        let three = bar.stripFrame(lane: lane, contentWidth: 608)
-        #expect(three.minX == two.minX && three.width > two.width, "it grows at its end; the tabs keep their place")
-        let many = bar.stripFrame(lane: lane, contentWidth: 4000)
-        #expect(many == bar.stripFrame(lane: lane), "at most the lane")
-        #expect(many.maxX == screen.size.width - margin)
+        let row = bar.stripFrame(lane: 0...screen.size.width)
+        #expect(row.minX == margin && row.maxX == screen.size.width - margin)
+        #expect(row.minY == bar.stripTop && row.height == bar.stripHeight)
+        let cut = bar.stripFrame(lane: 100...700)
+        #expect(cut.minX == 100 + margin && cut.maxX == 700 - margin, "a side pane or a fold cuts it")
+    }
+
+    /// Tabs on the band moved no geometry (lane `strip-on-band`, 1.6 step 4): the band's expanded
+    /// bottom, the clip line the row tucks under and the row's top are the values the strip had on
+    /// its own glass (docs/state-rules.md: the band reaches 117 pt under the strip on the device),
+    /// on the Duo's inner screen (device and simulator) and on iPad.
+    @Test func tabsOnTheBandKeepTheBandAndClipLines() {
+        let cases: [(bar: TopChromeGeometry, band: CGFloat, clip: CGFloat, row: CGFloat)] = [
+            (TopChromeGeometryTests.device(strip: Self.strip), 117, 73, 79),
+            (TopChromeGeometryTests.simulator(strip: Self.strip), 112, 74, 74),
+            (TopChromeGeometry(width: 1376, safeTop: 24, stripHeight: Self.strip), 112, 74, 74),
+        ]
+        for item in cases {
+            #expect(item.bar.expandedBandBottom == item.band)
+            #expect(item.bar.stripClipTop == item.clip)
+            #expect(item.bar.stripTop == item.row)
+        }
     }
 
     @Test func aCameraStillGivesTheCornerWhereNoStatusRegionIs() throws {

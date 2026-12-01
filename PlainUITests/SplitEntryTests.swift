@@ -235,6 +235,24 @@ final class SplitEntryTests: XCTestCase {
         XCTAssertTrue(pillShows(app, "/b"))
     }
 
+    /// Close Split in the entry's menu: both tabs go as one close, and its Reopen brings the
+    /// split back whole (docs/research/tab-model-2026-11-30.md, section 5).
+    func testCloseSplitClosesBothAsOneAndReopenBringsTheSplitBack() throws {
+        let app = try launch()
+        openSplit(app)
+        entryMenu(app, pick: "splitEntry.closeSplit")
+        let a = heading(app, "A")
+        wait("page A alone", timeout: 10) { a.exists && !self.heading(app, "B").exists && !self.heading(app, "C").exists }
+        wait("one tab, no entry") { self.stripTabs(app).count == 1 && self.stripSplits(app).count == 0 }
+        let reopen = app.buttons["toastButton"]
+        XCTAssertTrue(reopen.waitForExistence(timeout: 3), "Close Split offers Reopen")
+        reopen.tap()
+        let c = heading(app, "C"), b = heading(app, "B")
+        wait("the split is back", timeout: 10) {
+            self.stripSplits(app).count == 1 && c.exists && b.exists && c.frame.maxX <= b.frame.minX
+        }
+    }
+
     func testCloseRightEndsTheSplitAndTheLeftPageFillsTheWindow() throws {
         let app = try launch()
         openSplit(app)

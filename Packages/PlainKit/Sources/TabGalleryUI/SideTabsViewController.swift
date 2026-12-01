@@ -443,7 +443,12 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
                 self?.dataSource.swapSplit(split.id)
                 self?.reloadTabs()
             },
-            closeHalf: { [weak self] half in self?.close(half == 1 ? split.right : split.left) }
+            closeHalf: { [weak self] half in self?.close(half == 1 ? split.right : split.left) },
+            closeSplit: { [weak self] in
+                Haptic.close.play()
+                self?.dataSource.closeSplit(split.id)
+                self?.reloadTabs()
+            }
         )
     }
 

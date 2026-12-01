@@ -9,6 +9,8 @@ struct SplitEntryActions {
     var swap: () -> Void
     /// Close the left (0) or the right (1) half.
     var closeHalf: (Int) -> Void
+    /// Close Split: both halves as one close (one Reopen brings the split back).
+    var closeSplit: () -> Void
 }
 
 /// The two halves of a split's entry share these rules, whichever list draws them.
@@ -63,8 +65,9 @@ enum SplitEntryLook {
         ]
     }
 
-    /// The entry's menu: Separate Tabs, Swap Sides, then Close for each half by its title and,
-    /// with other tabs in the list, Close Other Tabs, which keeps both halves.
+    /// The entry's menu: Separate Tabs, Swap Sides, then Close for each half by its title, Close
+    /// Split (docs/research/tab-model-2026-11-30.md, section 5: the switcher's card has the same
+    /// menu) and, with other tabs in the list, Close Other Tabs, which keeps both halves.
     static func menu(left: TabGalleryItem, right: TabGalleryItem, actions: SplitEntryActions, closeOthers: UIAction? = nil) -> UIMenu {
         let separate = UIAction(
             title: String(localized: "Separate Tabs"), image: UIImage(systemName: "rectangle.split.2x1.slash")
@@ -82,7 +85,11 @@ enum SplitEntryLook {
             close.accessibilityIdentifier = half == 0 ? "splitEntry.closeLeft" : "splitEntry.closeRight"
             return close
         }
-        return UIMenu(children: [separate, swap, UIMenu(options: .displayInline, children: closes + [closeOthers].compactMap { $0 })])
+        let closeSplit = UIAction(
+            title: String(localized: "Close Split"), image: UIImage(systemName: "xmark.square"), attributes: .destructive
+        ) { _ in actions.closeSplit() }
+        closeSplit.accessibilityIdentifier = "splitEntry.closeSplit"
+        return UIMenu(children: [separate, swap, UIMenu(options: .displayInline, children: closes + [closeSplit] + [closeOthers].compactMap { $0 })])
     }
 }
 

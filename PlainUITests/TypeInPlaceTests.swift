@@ -151,11 +151,13 @@ final class TypeInPlaceTests: XCTestCase {
         let heard = NSPredicate { _, _ in (field.value as? String) == "plain browser" }
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: heard, object: nil)], timeout: 3), .completed)
         field.typeText("\n")
-        // The search engine's page may not load offline; the tab is what matters.
+        // The search engine's page may not load offline, so its history is not asserted: the
+        // tab count is (a new tab would make it 2).
         let pill = app.buttons["addressPill"].firstMatch
         XCTAssertTrue(pill.waitForExistence(timeout: 5))
         XCTAssertFalse(field.exists && field.hasKeyboardFocus, "the field closed on the submit")
-        expectSameTab(app)
+        Thread.sleep(forTimeInterval: 1)
+        expectTabs(app, "1 tab", "no tab was added")
     }
 
     /// Cleared, then typed: the same tab.
@@ -179,8 +181,10 @@ final class TypeInPlaceTests: XCTestCase {
         XCTAssertTrue(favorite.waitForExistence(timeout: 2))
         favorite.tap()
         XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 5))
+        // The favorite is a site on the web, which may not load here: the tab count is asserted
+        // (a new tab would make it 2), not its history.
         Thread.sleep(forTimeInterval: 1)
-        expectSameTab(app)
+        expectTabs(app, "1 tab", "no tab was added")
     }
 
     /// A private page: typing over its address stays in that private tab.

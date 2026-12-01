@@ -5324,7 +5324,8 @@ up from ordinary navigation and Back silently closed them (F4).
   still opens a new tab, the one named exception (the tab model's principle 4), so the page the
   user came back to stays as it was.
 - **Browse for Me and search results, by the same rule:** Browse for Me's Search Instead searches
-  in the tab on screen, as a typed search does (it opened a new tab with the page as opener). A
+  in the tab on screen, as a typed search does (it opened a new tab with the page as opener);
+  from the fresh search after time away it opens a new tab over the page, as that field does. A
   summary's source still opens in a new tab with the summary kept behind it: it is a link the
   summary opens, not a query, and Back on its first page brings the summary back.
 - **The VoiceOver hint** on the untouched address: "Type to search or go to another address;

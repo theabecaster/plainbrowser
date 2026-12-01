@@ -127,6 +127,9 @@ public struct ChromeState: Sendable, Equatable {
     public var listCount = 0
     /// Tabs of that list Close All Tabs would close: pinned tabs stay (`closeAllKeepsPinnedTabs`).
     public var closableInList = 0
+    /// Tabs of that list Close Other Tabs would close (`TabStore.otherTabs(closedByCloseOthersOn:)`):
+    /// besides the tab on screen, its split partner and pinned tabs.
+    public var closableOthers = 0
     /// The bar swipe has a neighbour on that side in `list`.
     public var hasPrevious = false
     public var hasNext = false
@@ -372,6 +375,10 @@ public struct ControlRules: Sendable, Equatable {
     /// or more tabs it would close (one is Close Tab's job). Confirmed first, as in the gallery's
     /// More (`CloseAllWording`, the same question in both modes).
     public var menuCloseAllTabs: Bool { !state.isPrivate && state.closableInList >= 2 }
+    /// Close Other Tabs, between Close Tab and Close All, as in Safari's tab menus: while the
+    /// tab's own list (its mode and profile) has another tab it would close (its split partner
+    /// and pinned tabs stay). The count is the other tabs it would close (`closableOthers`).
+    public var menuCloseOtherTabs: Bool { !standsForNoTab && state.closableOthers >= 1 }
 
     // MARK: The page menu (§4)
 
@@ -576,6 +583,30 @@ public enum CloseAllWording {
         case (false, true): String(localized: "Close All \(count) Private Tabs")
         }
     }
+}
+
+/// Close Other Tabs' words, in Close All's style (`CloseAllWording`): they name what goes, the
+/// same on every surface (the tabs menu, a card's, a strip tab's and a sidebar row's menu, ⌥⌘W).
+public enum CloseOthersWording {
+    /// The menu item and the confirmation's button: "Close 7 Other Tabs", "Close 3 Other Private
+    /// Tabs"; with one, "Close 1 Other Tab", "Close 1 Other Private Tab".
+    public static func title(count: Int, isPrivate: Bool) -> String {
+        switch (count == 1, isPrivate) {
+        case (true, false): String(localized: "Close 1 Other Tab")
+        case (true, true): String(localized: "Close 1 Other Private Tab")
+        case (false, false): String(localized: "Close \(count) Other Tabs")
+        case (false, true): String(localized: "Close \(count) Other Private Tabs")
+        }
+    }
+
+    /// The Reopen offer for a batch of `count` tabs: "Reopen Tab", "Reopen 7 Tabs".
+    public static func reopen(count: Int) -> String {
+        count == 1 ? String(localized: "Reopen Tab") : String(localized: "Reopen \(count) Tabs")
+    }
+
+    /// Whether Close Other Tabs asks first: when it would close more than one tab (a single close
+    /// never asks, ui-reference "Confirmations").
+    public static func asks(count: Int) -> Bool { count >= FixedChoices.closeOthersAsksFrom }
 }
 
 /// A shortcut under the start screen's mark.

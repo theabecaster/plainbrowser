@@ -19,6 +19,8 @@ public struct KeyModifiers: OptionSet, Sendable, Hashable {
 /// One keyboard shortcut and what it does.
 public enum KeyShortcut: Sendable, Hashable {
     case newTab, newPrivateTab, closeTab, reopenClosedTab
+    /// Close Other Tabs: Safari's ⌥⌘W.
+    case closeOtherTabs
     /// ⌘Z after a close: the system's undo, which a web view holding the keys would otherwise
     /// answer with its own (empty) undo.
     case undoCloseTab
@@ -40,7 +42,7 @@ public enum KeyShortcut: Sendable, Hashable {
 
     /// Every shortcut, in the order the ⌘ overlay lists them: tabs, the page, then the window.
     public static let all: [KeyShortcut] = [
-        .newTab, .newPrivateTab, .closeTab, .reopenClosedTab, .undoCloseTab,
+        .newTab, .newPrivateTab, .closeTab, .closeOtherTabs, .reopenClosedTab, .undoCloseTab,
         .nextTab, .previousTab, .showAllTabs,
         .openLocation, .reload, .reloadFromOrigin, .stop, .back, .forward,
         .find, .findNext, .findPrevious,
@@ -55,6 +57,7 @@ public enum KeyShortcut: Sendable, Hashable {
         case .newTab: [("t", .command)]
         case .newPrivateTab: [("n", [.command, .shift])]
         case .closeTab: [("w", .command)]
+        case .closeOtherTabs: [("w", [.command, .option])]
         case .reopenClosedTab: [("t", [.command, .shift])]
         case .undoCloseTab: [("z", .command)]
         case .openLocation: [("l", .command)]
@@ -90,6 +93,7 @@ public enum KeyShortcut: Sendable, Hashable {
         case .newTab: "New Tab"
         case .newPrivateTab: "New Private Tab"
         case .closeTab: "Close Tab"
+        case .closeOtherTabs: "Close Other Tabs"
         case .reopenClosedTab: "Reopen Closed Tab"
         case .undoCloseTab: "Undo Close Tab"
         case .openLocation: "Open Location"
@@ -125,6 +129,7 @@ public enum KeyShortcut: Sendable, Hashable {
         case .newTab: "newTab"
         case .newPrivateTab: "newPrivateTab"
         case .closeTab: "closeTab"
+        case .closeOtherTabs: "closeOtherTabs"
         case .reopenClosedTab: "reopenClosedTab"
         case .undoCloseTab: "undoCloseTab"
         case .openLocation: "openLocation"
@@ -172,6 +177,7 @@ extension ControlRules {
         case .newTab: return true
         case .newPrivateTab: return true
         case .closeTab: return menuCloseTab
+        case .closeOtherTabs: return menuCloseOtherTabs
         case .reopenClosedTab: return menuReopenClosedTab
         // The field undoes its own typing; the shell adds whether a close is there to undo.
         case .undoCloseTab: return !state.isEditing && !state.isPrivate

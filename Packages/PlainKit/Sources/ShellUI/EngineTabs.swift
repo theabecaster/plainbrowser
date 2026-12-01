@@ -428,6 +428,24 @@ final class EngineTabs {
         if isPrivate { endPrivateSessionIfEmpty() }
     }
 
+    /// Close Other Tabs on `id`: the rest of its list (its mode and profile) as one batch; its
+    /// split partner and pinned tabs stay (`TabStore.closeOtherTabs(keeping:)`). Returns the
+    /// closed ids.
+    @discardableResult
+    func closeOthers(keeping id: TabID, source: String) -> [TabID] {
+        let isPrivate = store.tabs[id]?.isPrivate == true
+        Signposts.signposter.emitEvent(Signposts.tabCloseOthers, "\(source, privacy: .public) \(isPrivate ? "private" : "regular")")
+        let closed = store.closeOtherTabs(keeping: id)
+        for closedID in closed { drop(closedID) }
+        checkProfile()
+        return closed
+    }
+
+    /// How many tabs Close Other Tabs on `id` would close: 0 hides it.
+    func closeOthersCount(keeping id: TabID) -> Int {
+        store.otherTabs(closedByCloseOthersOn: id).count
+    }
+
     /// Reopens the window's profile's last closed batch, the one closed in this window first;
     /// the store shows it, and tabs of a window that is gone come back here. Returns its ids.
     @discardableResult

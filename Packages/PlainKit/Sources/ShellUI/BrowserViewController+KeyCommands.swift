@@ -156,6 +156,8 @@ extension BrowserViewController {
         case .closeTab:
             guard let tab = currentTab else { return }
             closeTab(tab, offer: .toast)
+        case .closeOtherTabs:
+            confirmCloseOtherTabs(source: "key")
         case .reopenClosedTab:
             reopenLastClosed(source: "key")
         case .openLocation:

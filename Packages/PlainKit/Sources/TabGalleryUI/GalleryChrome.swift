@@ -480,8 +480,14 @@ final class ReopenToast: UIView {
         button.frame = bounds
     }
 
-    /// Shows the toast, or keeps it up a little longer after another close.
-    func show(animated: Bool) {
+    /// Shows the toast, or keeps it up a little longer after another close. `count`, the tabs its
+    /// close took, names what comes back: "Reopen Tab", "Reopen 7 Tabs" (Close Other Tabs).
+    func show(animated: Bool, count: Int = 1) {
+        let title = CloseOthersWording.reopen(count: count)
+        if button.configuration?.title != title {
+            button.configuration?.title = title
+            superview?.setNeedsLayout()
+        }
         hideTask?.cancel()
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: FixedChoices.toastDuration)
@@ -491,7 +497,7 @@ final class ReopenToast: UIView {
         guard !isShowing else { return }
         isShowing = true
         isHidden = false
-        UIAccessibility.post(notification: .announcement, argument: "Tab closed")
+        UIAccessibility.post(notification: .announcement, argument: count == 1 ? "Tab closed" : "Tabs closed")
         if animated, !Motion.prefersCrossfade { transform = CGAffineTransform(translationX: 0, y: 12) }
         let changes = {
             self.alpha = 1

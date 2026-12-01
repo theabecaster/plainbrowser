@@ -63,8 +63,9 @@ enum SplitEntryLook {
         ]
     }
 
-    /// The entry's menu: Separate Tabs, Swap Sides, then Close for each half by its title.
-    static func menu(left: TabGalleryItem, right: TabGalleryItem, actions: SplitEntryActions) -> UIMenu {
+    /// The entry's menu: Separate Tabs, Swap Sides, then Close for each half by its title and,
+    /// with other tabs in the list, Close Other Tabs, which keeps both halves.
+    static func menu(left: TabGalleryItem, right: TabGalleryItem, actions: SplitEntryActions, closeOthers: UIAction? = nil) -> UIMenu {
         let separate = UIAction(
             title: String(localized: "Separate Tabs"), image: UIImage(systemName: "rectangle.split.2x1.slash")
         ) { _ in actions.separate() }
@@ -81,7 +82,7 @@ enum SplitEntryLook {
             close.accessibilityIdentifier = half == 0 ? "splitEntry.closeLeft" : "splitEntry.closeRight"
             return close
         }
-        return UIMenu(children: [separate, swap, UIMenu(options: .displayInline, children: closes)])
+        return UIMenu(children: [separate, swap, UIMenu(options: .displayInline, children: closes + [closeOthers].compactMap { $0 })])
     }
 }
 

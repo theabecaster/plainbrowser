@@ -38,4 +38,33 @@ final class KeyCommandTests: XCTestCase {
         app.typeKey("[", modifierFlags: .command)
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 5), "Command-[ did not go back")
     }
+
+    /// Option-Command-W is Close Other Tabs, as in Safari: it asks with the count, and Command-Z
+    /// brings the whole batch back.
+    func testOptionCommandWClosesOtherTabsAndCommandZBringsThemBack() throws {
+        continueAfterFailure = false
+        let server = try TestServer()
+        try server.start()
+        defer { server.stop() }
+        let app = XCUIApplication.isolated()
+        app.launchArguments += [
+            "-PlainInMemoryStore", "-PlainOpen", ["/a", "/b", "/c"].map { "http://" + server.address($0) }.joined(separator: ","),
+        ]
+        app.launch()
+        XCTAssertTrue(app.webViews.staticTexts["Page C"].waitForExistence(timeout: 20))
+        app.typeKey("w", modifierFlags: [.command, .option])
+        let confirm = app.buttons["confirm.closeOtherTabs"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3), "Option-Command-W did not ask")
+        XCTAssertEqual(confirm.label, "Close 2 Other Tabs")
+        confirm.tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.webViews.staticTexts["Page C"].waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 0.6)
+        app.typeKey("z", modifierFlags: .command)
+        app.buttons["tabs"].tap()
+        let gallery = app.scrollViews["tabGallery"]
+        XCTAssertTrue(gallery.waitForExistence(timeout: 3))
+        let three = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "3 tabs"), object: gallery)
+        XCTAssertEqual(XCTWaiter.wait(for: [three], timeout: 4), .completed, "Command-Z brought back \(String(describing: gallery.value))")
+    }
 }

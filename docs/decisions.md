@@ -5824,3 +5824,41 @@ tabs are." Design reviewed by Codex in two rounds before building.
 - **Kept from round 2 as polish:** All Tabs stays a row (More is the page sheet, which has no
   switcher); footer rows keep 44 pt and truncate titles on one line at the largest text sizes, as
   the tab rows do.
+
+## Close Other Tabs (2026-12-01, tab-menus lane)
+
+docs/research/tab-model-2026-11-30.md, F16, principles 2, 3, 7 and 8, lane 10 (F7 was settled by
+D6 and the sidebar redesign; pinning stays out).
+
+- **Where:** a tab's long-press menu on every surface (the tabs menu, a switcher card, a strip
+  tab, a sidebar row, a split entry; the sidebar footer's All Tabs long press is the tabs menu),
+  and ⌥⌘W, Safari's key, also in the File menu. It shows only while the tab's own list has a tab
+  it would close (`ControlRules.menuCloseOtherTabs`, `closableOthers`; the list surfaces ask
+  `closeOthersCount(keeping:)`), so a one-tab list never offers it.
+- **What it closes:** the rest of the tab's list in its window: its mode, and for a regular tab
+  its profile (`TabStore.otherTabs(closedByCloseOthersOn:)`). Never the other mode, another
+  profile or another window. Pinned tabs stay, as for Close All (`closeAllKeepsPinnedTabs`).
+- **A split keeps its partner.** Close Other Tabs on a split's half (or its entry) keeps both
+  halves: the split is one thing to the user (principle 6), and closing the half beside the one
+  chosen would close a pane the user did not pick out (principle 2). The rule lives in one helper,
+  `TabStore.tabsKept(byCloseOthersOn:)`, which the split-entries model can widen to "the entry's
+  tabs" without touching any caller.
+- **The tab on screen** changes only when it closed: then the kept tab takes the window, with its
+  split (a card or row chosen off screen). Otherwise nothing on screen moves.
+- **Asking:** with more than one to close it asks once, in Close All's style: the menu item and
+  the sheet's one button both read "Close 7 Other Tabs" ("Close 3 Other Private Tabs" in
+  private, `CloseOthersWording`), from the control it came from (`CloseOthersPrompt`). One other
+  tab goes at once ("Close 1 Other Tab"): a single close never asks. The haptic comes with the
+  destructive choice.
+- **Undo:** one batch, one undo (⌘Z, shake), one offer: the shell's toast "Tabs closed · Reopen 7
+  Tabs", the switcher's own Reopen "Reopen 7 Tabs" (`ReopenToast` now names a batch's count).
+  Private leaves no batch: no toast, no undo (tab undo is off in private).
+- **Order:** last section, destructive: Close Tab (a split entry: its two Closes), Close Other
+  Tabs, then Close All on the tabs menu, so the menus read from the smallest close to the
+  largest, as Safari's.
+- **One function:** `BrowserViewController.closeOtherTabs(besides:offer:source:)`, the batch
+  sibling of `closeTab(_:offer:)` (same field, page and undo rules), and `EngineTabs.closeOthers`
+  over the store. Signpost `tab.closeOthers` (with its surface: menu, key, card, list).
+- Rejected: "Close Other Tabs" without a count (Close All names its count; the count says what a
+  tap costs before the question); asking for one tab (a single close never asks); closing a split
+  partner (a pane the user did not pick out).

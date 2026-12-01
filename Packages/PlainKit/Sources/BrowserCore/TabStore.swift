@@ -335,6 +335,45 @@ public final class TabStore {
         saveSession()
     }
 
+    /// The tabs Close Other Tabs on `id` keeps: the tab, and its partner when it is in a split, so
+    /// a split stays whole (the split is one entry the user sees as one thing, tab model principle
+    /// 6). The one place for the rule: the split-entries model widens it to an entry's tabs here.
+    public func tabsKept(byCloseOthersOn id: TabID) -> [TabID] {
+        guard let windowID = windowOfTab[id], let window = window(windowID) else { return [id] }
+        guard FixedChoices.closeOthersKeepsSplitPartner else { return [id] }
+        return window.split(of: id)?.tabs ?? [id]
+    }
+
+    /// The tabs Close Other Tabs on `id` would close: the rest of its own list in its window (its
+    /// mode, and a regular tab's profile), besides the tabs it keeps (`tabsKept(byCloseOthersOn:)`).
+    /// Pinned tabs stay, as for Close All. Never the other mode, another profile or another window.
+    public func otherTabs(closedByCloseOthersOn id: TabID) -> [TabID] {
+        guard let entry = tabs[id], let windowID = windowOfTab[id] else { return [] }
+        let kept = Set(tabsKept(byCloseOthersOn: id))
+        return tabs(in: windowID, private: entry.isPrivate, profile: entry.profileID).map(\.id).filter { other in
+            !kept.contains(other) && !(FixedChoices.closeAllKeepsPinnedTabs && tabs[other]?.isPinned == true)
+        }
+    }
+
+    /// Close Other Tabs: closes `otherTabs(closedByCloseOthersOn: id)` as one batch that Reopen
+    /// Closed Tab brings back whole (private tabs never come back). When the window showed only
+    /// tabs that closed, the kept tab takes it (with its split); a tab on screen that stays (the
+    /// other mode's, a pinned one) stays. Returns the closed ids.
+    @discardableResult
+    public func closeOtherTabs(keeping id: TabID) -> [TabID] {
+        guard let windowID = windowOfTab[id], let index = windowIndex(windowID) else { return [] }
+        let ids = otherTabs(closedByCloseOthersOn: id)
+        guard !ids.isEmpty else { return [] }
+        let before = Set(windows[index].panes.compactMap { $0 })
+        let closed = closeTabs(ids)
+        clearRefilledPanes(index, shownBefore: before)
+        if !before.isDisjoint(with: closed), windows[index].panes.allSatisfy({ $0 == nil }) {
+            show(id, inPane: nil, windowIndex: index)
+        }
+        saveSession()
+        return ids
+    }
+
     /// Moves a tab within its list (its profile's tabs, or the private ones), so it sits at
     /// `destination` in that list. Pinned tabs stay before unpinned ones.
     public func move(_ id: TabID, to destination: Int) {

@@ -433,6 +433,11 @@ extension BrowserViewController: GalleryHost {
         closeTab(session.tabs.tab(id), offer: .gallery)
     }
 
+    func galleryCloseOthers(keeping id: TabID) {
+        guard session.tabs.entry(id) != nil else { return }
+        closeOtherTabs(besides: session.tabs.tab(id), offer: .gallery, source: "card")
+    }
+
     func galleryCloseAll(private isPrivate: Bool, profile: ProfileID) {
         let closesShown = currentTab.map { $0.isPrivate == isPrivate && (isPrivate || $0.profileID == profile) } ?? false
         if closesShown { clearPage() }

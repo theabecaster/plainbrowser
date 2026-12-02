@@ -168,6 +168,23 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(unlockButton(app).waitForExistence(timeout: 3), "nothing plays: locked")
     }
 
+    /// Playback that ends while the app is away: the first return locks.
+    func testMediaEndingWhileAwayLocksOnReturn() throws {
+        try startServer()
+        let app = try launch([
+            "-PlainOpenPrivate", "http://" + server.address("/audio-tail"), "-PlainPrivateLock", "faceID",
+        ])
+        let play = app.webViews.buttons["Play Audio"]
+        XCTAssertTrue(play.waitForExistence(timeout: 10), "the audio page")
+        play.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Audio playing"].waitForExistence(timeout: 10), "the audio plays")
+        XCUIApplication.leaveForAnotherApp()
+        // The tail is four seconds: it ends while Plain is away.
+        Thread.sleep(forTimeInterval: 8)
+        app.activate()
+        XCTAssertTrue(unlockButton(app).waitForExistence(timeout: 5), "nothing plays any more: locked on return")
+    }
+
     /// The button names what will ask.
     func testCopyPerBiometry() throws {
         let expected = ["touchID": "Unlock with Touch ID", "opticID": "Unlock with Optic ID", "none": "Unlock"]

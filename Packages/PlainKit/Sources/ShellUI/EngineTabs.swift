@@ -106,6 +106,11 @@ final class EngineTabs {
         engineTabs.values.contains { $0.isPrivate && ($0.isPlayingMedia || $0.isInPictureInPicture) }
     }
 
+    /// Asks WebKit what each private tab plays now.
+    func refreshPrivateMedia() async {
+        for tab in engineTabs.values where tab.isPrivate { await tab.refreshMediaState() }
+    }
+
     /// Another window changed the store (archive, reopen, a closed window): engine tabs whose tab
     /// left it go, and the lists reload.
     func storeChangedElsewhere() {

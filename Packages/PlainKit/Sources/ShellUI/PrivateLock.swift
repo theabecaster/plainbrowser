@@ -23,6 +23,9 @@ public final class PrivateLock {
     /// Whether a private tab plays audio or video (picture in picture and AirPlay included):
     /// Safari's private windows don't lock then. Set by `AppStores`.
     var privateMediaPlays: () -> Bool = { false }
+    /// Asks WebKit what plays now in every private tab (the flags follow page events, which can
+    /// lag a pause). Set by `AppStores`.
+    var refreshPrivateMedia: () async -> Void = {}
     /// A lock that private media held off: tried again as the app comes back.
     private var heldByMedia = false
     private var locked = false
@@ -63,11 +66,7 @@ public final class PrivateLock {
         returnObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, heldByMedia else { return }
-                heldByMedia = false
-                lock(reason: "after media")
-            }
+            MainActor.assumeIsolated { self?.retryHeldLock() }
         }
     }
 
@@ -82,7 +81,8 @@ public final class PrivateLock {
     func window(_ window: AnyObject, showsPrivate: Bool) {
         let id = ObjectIdentifier(window)
         if showsPrivate {
-            showing.insert(id)
+            // Private coming back on screen: a lock media held closes now if nothing plays.
+            if showing.insert(id).inserted { retryHeldLock() }
         } else if showing.remove(id) != nil, showing.isEmpty {
             lock(reason: "left private")
         }
@@ -90,6 +90,22 @@ public final class PrivateLock {
 
     /// Bumped by every event that locks: an unlock that was asking before it is stale.
     private var generation = 0
+
+    /// A lock private media held off: tried again now (the app returning, private shown again).
+    /// If the flags still say something plays, WebKit is asked, then it is tried once more.
+    private func retryHeldLock() {
+        guard heldByMedia else { return }
+        heldByMedia = false
+        lock(reason: "after media")
+        guard heldByMedia else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            await refreshPrivateMedia()
+            guard heldByMedia else { return }
+            heldByMedia = false
+            lock(reason: "after media")
+        }
+    }
 
     private func lock(reason: StaticString) {
         generation += 1

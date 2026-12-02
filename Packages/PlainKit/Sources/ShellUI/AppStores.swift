@@ -49,6 +49,7 @@ public final class AppStores {
         // A private tab with a page is what the lock hides; empty private tabs have nothing to.
         privateLock.hasPrivatePages = { [tabs] in tabs.store.tabs.values.contains { $0.isPrivate && $0.url != nil } }
         privateLock.privateMediaPlays = { [tabs] in tabs.playsPrivateMedia }
+        privateLock.refreshPrivateMedia = { [tabs] in await tabs.refreshPrivateMedia() }
     }
 
     /// Loads the per-site choices once; later windows wait for the same load. Returns whether Dark

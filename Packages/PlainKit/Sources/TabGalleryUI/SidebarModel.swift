@@ -89,19 +89,24 @@ public enum SidebarDropIntent: Equatable, Sendable {
 
 /// The rule behind `SidebarDropIntent`, free of UIKit so `swift test` checks it.
 public enum SidebarCombine {
+    /// How far past its band a held row stays held, in points: a finger's tremor, the side pane's
+    /// snap hysteresis.
+    public static let combineHysteresis = CGFloat(FixedChoices.sidePaneSnapTickHysteresis)
+
     /// What the finger at `y` (in the list's content) means over the row at `row`, whose frame
     /// runs from `rowMinY` for `rowHeight`: its middle band (`FixedChoices.sidebarCombineBand`)
     /// is onto it, the rest is between rows. `splitsShow`: a split can show here (elsewhere every
     /// place is between rows); `isDragged`: the row is the dragged one's own; `pairs`: neither
     /// row is a split, so the two can become one. `isHeld`: the finger is already onto this row:
-    /// it stays onto it until it leaves the whole row, not just the band, so a finger resting on
-    /// the band's edge never flips between the two (the rows hold still while it is onto one).
+    /// it stays onto it until it leaves the band by `combineHysteresis`, so a finger resting on the
+    /// band's edge never flips between the two, and the gaps above and below still reorder.
     public static func intent(
         y: CGFloat, row: Int, rowMinY: CGFloat, rowHeight: CGFloat, isDragged: Bool, splitsShow: Bool, pairs: Bool,
         isHeld: Bool = false
     ) -> SidebarDropIntent {
         guard splitsShow, !isDragged, rowHeight > 0 else { return .between }
-        let band = isHeld ? rowHeight : rowHeight * CGFloat(FixedChoices.sidebarCombineBand)
+        let base = rowHeight * CGFloat(FixedChoices.sidebarCombineBand)
+        let band = isHeld ? min(rowHeight, base + 2 * combineHysteresis) : base
         let top = rowMinY + (rowHeight - band) / 2
         guard y >= top, y <= top + band else { return .between }
         return pairs ? .combine(row: row) : .refuse(row: row)

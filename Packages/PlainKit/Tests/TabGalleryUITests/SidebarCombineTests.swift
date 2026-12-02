@@ -25,10 +25,10 @@ import Testing
     }
 
     @Test func aHeldRowStaysOntoUntilTheFingerLeavesIt() {
-        #expect(intent(104, isHeld: true) == .combine(row: 3))
-        #expect(intent(143, isHeld: true) == .combine(row: 3))
-        #expect(intent(99, isHeld: true) == .between)
-        #expect(intent(145, isHeld: true) == .between)
+        #expect(intent(108, isHeld: true) == .combine(row: 3), "4 pt past the band's top")
+        #expect(intent(136, isHeld: true) == .combine(row: 3), "4 pt past its bottom")
+        #expect(intent(106, isHeld: true) == .between, "the gap above still reorders")
+        #expect(intent(138, isHeld: true) == .between, "and the gap below")
     }
 
     @Test func aRowThatCantPairRefuses() {

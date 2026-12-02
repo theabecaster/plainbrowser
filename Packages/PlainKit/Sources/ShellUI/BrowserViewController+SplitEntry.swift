@@ -96,7 +96,10 @@ extension BrowserViewController {
                 picture.frame = host.bounds
                 picture.isUserInteractionEnabled = false
                 host.addSubview(picture)
-                Motion.animate(Motion.quick, changes: { picture.alpha = 0 }) { picture.removeFromSuperview() }
+                // An opacity fade: Reduce Motion keeps it.
+                UIView.animate(withDuration: Motion.crossfadeDuration, animations: { picture.alpha = 0 }) { _ in
+                    picture.removeFromSuperview()
+                }
                 return
             }
             let stays = panes.slots[panes.shown[staying]].view!

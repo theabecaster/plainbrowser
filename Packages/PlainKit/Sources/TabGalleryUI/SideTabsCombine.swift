@@ -243,8 +243,8 @@ extension SideTabsViewController {
     }
 }
 
-/// The separate pinch's delegate: it begins only on a split's row, and never with another
-/// gesture on the list (the sidebar's resize, the scroll, a drag's lift).
+/// The separate pinch's delegate: it begins only on a split's row. The sidebar's resize drag
+/// takes one finger only, so two never start it.
 final class SeparatePinchGate: NSObject, UIGestureRecognizerDelegate {
     private let mayBegin: @MainActor (UIPinchGestureRecognizer) -> Bool
 
@@ -255,6 +255,14 @@ final class SeparatePinchGate: NSObject, UIGestureRecognizerDelegate {
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard let pinch = gestureRecognizer as? UIPinchGestureRecognizer else { return false }
         return MainActor.assumeIsolated { mayBegin(pinch) }
+    }
+
+    /// Two fingers on a split's row: the list's own recognizers (the scroll, the drag's lift)
+    /// may hold the touches too; the pinch turns scrolling off once it begins.
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+    ) -> Bool {
+        true
     }
 }
 #endif

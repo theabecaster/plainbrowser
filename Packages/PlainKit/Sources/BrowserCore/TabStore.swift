@@ -736,6 +736,9 @@ public final class TabStore {
                 }
             }
         }
+        // A tab Plain made to fill the window is the user's once it shares the screen with another.
+        fallbackTabIDs.remove(left)
+        fallbackTabIDs.remove(right)
         let half = focused == 1 ? 1 : 0
         let split = TabSplit(tabs: [left, right], focused: half)
         windows[index].splits.append(split)

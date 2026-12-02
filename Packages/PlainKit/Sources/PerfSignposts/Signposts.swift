@@ -555,6 +555,12 @@ public enum Signposts {
     /// Interval: a pinch apart on a split's row in the sidebar, from its start until it lifts
     /// (message: "separate" or "cancelled").
     public static let sidebarSeparatePinch: StaticString = "sidebar.separatePinch"
+    /// Event: a tab dragged in the strip armed to combine with the tab it is onto (message: "arm",
+    /// or "refused" for an entry it can't pair with).
+    public static let stripCombine: StaticString = "strip.combine"
+    /// Interval: a pinch apart on a split's entry in the strip, from its start until it lifts
+    /// (message: "separate" or "cancelled").
+    public static let stripSeparatePinch: StaticString = "strip.separatePinch"
     /// Event: the focused pane changed (a touch on the other pane, or a tab chosen in it).
     public static let paneFocus: StaticString = "pane.focus"
     /// Interval: the side pane opening (More, the edge swipe, History, Find on Page), from the

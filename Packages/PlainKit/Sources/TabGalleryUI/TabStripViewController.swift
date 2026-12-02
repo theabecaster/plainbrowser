@@ -23,11 +23,21 @@ import UIKit
 /// tab state.
 public final class TabStripViewController: UIViewController, UICollectionViewDelegate, UICollectionViewDelegateFlowLayout,
     UICollectionViewDragDelegate, UICollectionViewDropDelegate {
-    private let dataSource: any SideTabsDataSource
+    let dataSource: any SideTabsDataSource
     private(set) var collectionView: UICollectionView!
-    private var diffable: UICollectionViewDiffableDataSource<Int, UUID>!
+    private(set) var diffable: UICollectionViewDiffableDataSource<Int, UUID>!
     /// The entries shown, by id: a tab's id, or a split's.
-    private var items: [UUID: TabListEntry] = [:]
+    private(set) var items: [UUID: TabListEntry] = [:]
+    /// The tab a dragged tab is onto now, to become one split with it (`TabStripCombine`), and
+    /// the drag's session, to check the finger is still on it when the dwell ends.
+    var combineTarget: SidebarCombineTarget?
+    var combineSession: (any UIDropSession)?
+    /// The split entry a pinch is spreading apart now (`TabStripCombine`).
+    var separatePinch: SidebarSeparatePinch?
+    var separatePinchGate: SeparatePinchGate?
+    /// The next reload shows the entry holding `tab` in `old`'s place in one cross-fade, rather
+    /// than `old` narrowing away and the new entry growing in: a combine or a separate in place.
+    var crossfadeEntry: (old: UUID, tab: UUID)?
     /// Tabs the entries stand for: a split counts two, so the tabs' share of the row never changes
     /// when two tabs merge or separate.
     private var tabCount = 0
@@ -242,6 +252,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             // raises in UIKit (a crash on TestFlight while dragging a tab in the strip).
             DispatchQueue.main.async { [weak self] in self?.reloadTabs() }
         }
+        installSeparatePinch()
         reloadTabs()
     }
 
@@ -564,8 +575,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         SplitEntryActions(
             separate: { [weak self] in
                 Haptic.selection.play()
-                self?.dataSource.separateSplit(split.id)
-                self?.reloadTabs()
+                self?.separateInPlace(split.id)
             },
             swap: { [weak self] in
                 Haptic.selection.play()
@@ -644,8 +654,13 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         let animated = old.numberOfItems > 0 && view.window != nil && !modeChanged
         // Once the new tabs are laid out: before that the focused tab has no place to scroll to
         // (a restored session arrives after the strip's first layout).
+        if let swap = crossfadeEntry, let before = old.indexOfItem(swap.old),
+           let after = shown.firstIndex(where: { $0.contains(swap.tab) }), shown[after].id != swap.old {
+            flow.replaced = (IndexPath(item: before, section: Self.regularSection), IndexPath(item: after, section: Self.regularSection))
+        }
         let apply: () -> Void = { [weak self] in
             guard let self else { return }
+            defer { flow.replaced = nil }
             diffable.apply(snapshot, animatingDifferences: animated) { [weak self] in
                 guard let self else { return }
                 // The edges from the tabs as they now stand: a close that leaves the tabs fitting
@@ -817,8 +832,11 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             return UICollectionViewDropProposal(operation: .copy, intent: .unspecified)
         }
         guard let id = session.localDragSession?.items.first?.localObject as? UUID,
-              let source = diffable.snapshot().sectionIdentifier(containingItem: id),
-              let destination = destinationIndexPath, destination.section == source
+              let source = diffable.snapshot().sectionIdentifier(containingItem: id)
+        else { return UICollectionViewDropProposal(operation: .forbidden) }
+        // Onto a tab's middle: one split with it (`TabStripCombine`); the tabs hold still.
+        if let onto = combineProposal(for: session, dragged: id) { return onto }
+        guard let destination = destinationIndexPath, destination.section == source
         else { return UICollectionViewDropProposal(operation: .forbidden) }
         // A tick as the dragged tab reaches each new place (not the one it started from).
         if destination != dragDestination {
@@ -834,9 +852,21 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     /// The diffable data source performs local moves itself (`reorderingHandlers`).
     /// Links from another app or window open in new tabs.
     public func collectionView(_ collectionView: UICollectionView, performDropWith coordinator: any UICollectionViewDropCoordinator) {
+        if coordinator.proposal.intent == .insertIntoDestinationIndexPath, let id = TabDrag.localTab(coordinator.session),
+           items[id] != nil {
+            return performCombine(coordinator, dragged: id)
+        }
         guard TabDrag.isLinkDrop(coordinator.session, ownTab: { [diffable] in diffable?.indexPath(for: $0) != nil }) else { return }
         let isPrivate = dataSource.dropsOpenPrivate
         TabDrag.loadLinks(coordinator.session) { [weak self] urls in self?.dataSource.openDropped(urls, private: isPrivate) }
+    }
+
+    public func collectionView(_ collectionView: UICollectionView, dropSessionDidExit session: any UIDropSession) {
+        clearCombineTarget()
+    }
+
+    public func collectionView(_ collectionView: UICollectionView, dropSessionDidEnd session: any UIDropSession) {
+        clearCombineTarget()
     }
 }
 
@@ -854,6 +884,9 @@ private final class StripView: UIView {
 final class StripFlowLayout: UICollectionViewFlowLayout {
     private var inserted: Set<IndexPath> = []
     private var deleted: Set<IndexPath> = []
+    /// An entry that takes another's place (a combine, a separate in place): the two cross-fade
+    /// at full width there instead (`TabStripViewController.crossfadeEntry`).
+    var replaced: (before: IndexPath, after: IndexPath)?
 
     override func prepare(forCollectionViewUpdates updateItems: [UICollectionViewUpdateItem]) {
         super.prepare(forCollectionViewUpdates: updateItems)
@@ -869,7 +902,7 @@ final class StripFlowLayout: UICollectionViewFlowLayout {
 
     override func initialLayoutAttributesForAppearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
         let attributes = super.initialLayoutAttributesForAppearingItem(at: itemIndexPath)
-        guard inserted.contains(itemIndexPath), let start = attributes?.copy() as? UICollectionViewLayoutAttributes else {
+        guard inserted.contains(itemIndexPath), itemIndexPath != replaced?.after, let start = attributes?.copy() as? UICollectionViewLayoutAttributes else {
             return attributes
         }
         start.frame.size.width = 0
@@ -879,7 +912,7 @@ final class StripFlowLayout: UICollectionViewFlowLayout {
 
     override func finalLayoutAttributesForDisappearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
         let attributes = super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath)
-        guard deleted.contains(itemIndexPath), let end = attributes?.copy() as? UICollectionViewLayoutAttributes else {
+        guard deleted.contains(itemIndexPath), itemIndexPath != replaced?.before, let end = attributes?.copy() as? UICollectionViewLayoutAttributes else {
             return attributes
         }
         end.frame.size.width = 0
@@ -970,6 +1003,10 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
     private var shownID: UUID?
     private static let tileSize: CGFloat = 22
     private static let iconSize: CGFloat = 16
+    /// A dragged tab is onto this one and armed to combine (`setCombineArmed`).
+    private(set) var isCombineArmed = false
+    /// Where the dragged tab's icon will join: the right half of the split's joined icons.
+    private let joinSlot = CAShapeLayer()
 
     var showsLeadingDivider = false {
         didSet { divider.alpha = showsLeadingDivider ? 1 : 0 }
@@ -990,6 +1027,11 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
         highlight.layer.cornerCurve = .continuous
         contentView.addSubview(highlight)
         contentView.addSubview(tile)
+        joinSlot.fillColor = UIColor.clear.cgColor
+        joinSlot.lineWidth = 1.5
+        joinSlot.lineDashPattern = [3, 2]
+        joinSlot.opacity = 0
+        contentView.layer.addSublayer(joinSlot)
         titleLabel.font = UIFont.preferredFont(forTextStyle: .footnote)
         titleLabel.textColor = Palette.textPrimary
         titleLabel.lineBreakMode = .byTruncatingTail
@@ -1016,13 +1058,15 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
         super.prepareForReuse()
         shownID = nil
         showsLeadingDivider = false
+        isCombineArmed = false
+        joinSlot.opacity = 0
     }
 
     /// A press on a flat tab shows a faint plate under it (the system's pointer highlight does
     /// the same for hover).
     override var isHighlighted: Bool {
         didSet {
-            guard isHighlighted != oldValue, !isOnScreen, !isInOtherPane else { return }
+            guard isHighlighted != oldValue, !isOnScreen, !isInOtherPane, !isCombineArmed else { return }
             highlight.backgroundColor = isHighlighted ? flatPressPlate : .clear
         }
     }
@@ -1037,11 +1081,7 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
         titleLabel.font = Self.titleFont(focused: isFocused)
         tile.show(item, from: icons)
         let changes = {
-            // One plate: the tab on screen, a solid card ringed in Lagoon. The split's other
-            // pane's tab keeps a veil with a quiet outline; every other tab is flat on the band
-            // (docs/research/tab-model-2026-11-30.md, 1.3.5).
-            self.highlight.backgroundColor = isFocused ? StripLook.plateFill(private: item.isPrivate) : (isInOtherPane ? self.flatPressPlate : .clear)
-            self.highlight.layer.borderWidth = isFocused ? TabPlateEdge.onScreen : (isInOtherPane ? TabPlateEdge.otherPane : 0)
+            self.applyPlate(focused: isFocused, otherPane: isInOtherPane)
             self.closeButton.alpha = isFocused ? 1 : 0
         }
         // The card fades from the tab left to the tab chosen; nothing moves.
@@ -1072,9 +1112,50 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
         setNeedsLayout()
     }
 
+    /// One plate: the tab on screen, a solid card ringed in Lagoon, and a tab armed to combine,
+    /// which shows the split's entry it becomes. The split's other pane's tab keeps a veil with a
+    /// quiet outline; every other tab is flat on the band (docs/research/tab-model-2026-11-30.md, 1.3.5).
+    private func applyPlate(focused: Bool, otherPane: Bool) {
+        let lifted = focused || isCombineArmed
+        highlight.backgroundColor = lifted ? StripLook.plateFill(private: isPrivate) : (otherPane ? flatPressPlate : .clear)
+        highlight.layer.borderWidth = lifted ? TabPlateEdge.onScreen : (otherPane ? TabPlateEdge.otherPane : 0)
+    }
+
     private func resolveBorder() {
-        let color = isOnScreen ? Palette.accentOnGlass : UIColor.separator
+        let color = isOnScreen || isCombineArmed ? Palette.accentOnGlass : UIColor.separator
         highlight.layer.borderColor = color.resolvedColor(with: traitCollection).cgColor
+        joinSlot.strokeColor = Palette.accentOnGlass.resolvedColor(with: traitCollection).cgColor
+    }
+
+    // MARK: Combine (a dragged tab onto this one)
+
+    /// The joined icons' two places, as the split's entry draws them (`SplitStripCell`), for a
+    /// group starting at `x`.
+    private func joinedFrames(x: CGFloat) -> (left: CGRect, right: CGRect) {
+        let side = SplitStripCell.tileSize
+        let y = (contentView.bounds.midY - side / 2).rounded()
+        let left = CGRect(x: x, y: y, width: side, height: side)
+        return (left, left.offsetBy(dx: side + SplitIcons.joint, dy: 0))
+    }
+
+    /// Where the dragged tab lands in this tab when it combines, in the cell's coordinates.
+    private(set) var joinSlotFrame: CGRect = .zero
+
+    /// A dragged tab is onto this one and will combine on release: the tab takes the on-screen
+    /// plate's Lagoon ring, its tile steps into the left half of a split's joined icons and an
+    /// empty slot shows where the dragged one will join, so it previews the split's entry. The
+    /// sidebar's armed row (`SideTabCell.setCombineArmed`). Under Reduce Motion it cross-fades.
+    func setCombineArmed(_ armed: Bool) {
+        guard armed != isCombineArmed else { return }
+        isCombineArmed = armed
+        // The slot fades with the layer's own implicit fade.
+        joinSlot.opacity = armed ? 1 : 0
+        Motion.animate(Motion.sidePaneArm, crossfading: contentView) {
+            self.applyPlate(focused: self.isOnScreen, otherPane: self.isInOtherPane)
+            self.resolveBorder()
+            self.setNeedsLayout()
+            self.layoutIfNeeded()
+        }
     }
 
     override func layoutSubviews() {
@@ -1086,12 +1167,29 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
         highlight.frame = visible
         let closeWidth: CGFloat = closeButton.isHidden ? 0 : Metrics.tapTarget
         closeButton.frame = CGRect(x: bounds.width - closeWidth, y: 0, width: closeWidth, height: bounds.height)
+        // Armed, the joined icons stand for the tile, as in the split's entry.
+        let joinedWidth = SplitStripCell.tileSize * 2 + SplitIcons.joint
         let frames = StripTabContent.frames(
             in: CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height), closeWidth: closeWidth,
             titleWidth: titleLabel.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: bounds.height)).width,
-            tile: Self.tileSize
+            tile: isCombineArmed ? joinedWidth : Self.tileSize
         )
-        tile.frame = frames.tile
+        // Bounds and center, so the tile's scale (armed) never bends its frame.
+        tile.bounds = CGRect(x: 0, y: 0, width: Self.tileSize, height: Self.tileSize)
+        let joined = joinedFrames(x: isCombineArmed ? frames.tile.minX : frames.tile.midX - joinedWidth / 2)
+        if isCombineArmed {
+            tile.center = CGPoint(x: joined.left.midX, y: joined.left.midY)
+            let scale = SplitStripCell.tileSize / Self.tileSize
+            tile.transform = CGAffineTransform(scaleX: scale, y: scale)
+        } else {
+            tile.center = CGPoint(x: frames.tile.midX, y: frames.tile.midY)
+            tile.transform = .identity
+        }
+        joinSlotFrame = joined.right
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        joinSlot.path = UIBezierPath(roundedRect: joined.right, cornerRadius: Radius.small).cgPath
+        CATransaction.commit()
         titleLabel.frame = frames.title
     }
 }

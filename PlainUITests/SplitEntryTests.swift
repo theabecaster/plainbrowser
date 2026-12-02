@@ -285,7 +285,8 @@ final class SplitEntryTests: XCTestCase {
         let a = stripTab(app, "Plain Test A")
         XCTAssertTrue(entry.waitForExistence(timeout: 8) && a.exists)
         let before = a.frame.minX < entry.frame.minX
-        entry.press(forDuration: 0.6, thenDragTo: a)
+        // To A's far edge: resting on its middle would offer a split (`StripSplitDragTests`).
+        entry.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.6, thenDragTo: a.coordinate(withNormalizedOffset: CGVector(dx: before ? 0.08 : 0.92, dy: 0.5)))
         wait("the split moved past A, whole", timeout: 8) {
             (a.frame.minX < entry.frame.minX) != before && self.stripSplits(app).count == 1 && self.stripTabs(app).count == 1
         }

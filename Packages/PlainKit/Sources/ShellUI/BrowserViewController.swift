@@ -809,6 +809,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         prepareDictation()
         // The keys (and the system's undo) have a home from launch on, unless the field has them.
         claimKeyFocusIfFree()
+        // `-PlainBarLog` (UI tests): Back and Forward's order as drawn, every frame.
+        BarLog.watchOrder(of: buttonBar)
     }
 
     /// Call when the address bar's data changed outside the shell (the database opened), so an

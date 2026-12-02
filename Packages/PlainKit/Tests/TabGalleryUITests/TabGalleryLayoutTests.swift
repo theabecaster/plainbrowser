@@ -102,6 +102,20 @@ struct TabGalleryMetricsTests {
         #expect(phone.cardWidth == (phone.contentWidth * 0.66).rounded(.down))
     }
 
+    /// A never-shown card's words keep to what shows of it next to the focus: the screen's edge
+    /// cuts the rest in the cascade; the grid shows the whole card.
+    @Test func theSiteColumnIsWhatShowsOfTheNextCascadeCard() {
+        for metrics in [phone, outer] {
+            let next = metrics.placement(slot: 1, offset: metrics.restingOffset(for: 0))
+            let left = next.center.x - metrics.cardWidth / 2
+            let shown = (metrics.width - metrics.safeRight - left) / metrics.cardWidth
+            #expect(shown < 1, "the screen's edge cuts the next card")
+            #expect(abs(metrics.siteColumnShare - max(shown, TabGalleryMetrics.siteColumnMinShare)) < 0.001)
+        }
+        #expect(innerPortrait.siteColumnShare == 1)
+        #expect(innerLandscape.siteColumnShare == 1)
+    }
+
     @Test func theFocusedCardRestsInTheMiddleOfTheSafeArea() {
         let placement = outer.placement(slot: 3, offset: outer.restingOffset(for: 3))
         #expect(placement.center.x == outer.safeLeft + outer.contentWidth / 2)

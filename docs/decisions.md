@@ -529,6 +529,7 @@ Each entry: what was chosen, and why. Newest last.
   clear over it. A new tab's card is the mark on paper. The views live in TabGalleryUI, next to the
   card that shares the mark; the shell installs the start screen in three lines.
 
+
 ## First-run intro (2026-11-26)
 
 - **Chosen:** a short intro on first launch only, replacing "no onboarding" (the owner's choice;
@@ -2169,6 +2170,7 @@ its outer screen takes none, and iPhone has no system New Window button
 - Supersedes M3's "Per-window state" note (one scene, the first saved window) and the polish
   backlog's Open in New Window item.
 
+
 ## Profiles, no tab groups (2026-11-27)
 
 Research: docs/research/groups-profiles.md.
@@ -2806,6 +2808,7 @@ show theirs too, on their disc, once the site has been visited.
 - **Not built here:** icons in the widgets (they read a shared file the app writes; polish
   backlog). A favorite never visited since this build keeps its letter until it is.
 
+
 ## Duo inner screen: one tab shows no tab list; every tab is its own plate (2026-11-27)
 
 Owner, on the public beta: "if I have one tab, the whole bar shows, and this looks weird [...]
@@ -2894,6 +2897,7 @@ like separate things; they're just part of the whole bar."
   scrolling. The longest single step was 2 to 6 ms on a quiet host and 42 to 64 ms once in a run
   on a loaded one (the host, not the list: it moved between the rail and the strip from run to
   run). To confirm on the device with Instruments.
+
 
 ## Search sheet: the pill grows into it (2026-11-27)
 
@@ -4458,6 +4462,7 @@ bubble thing that is on top of it now."
   drawn under a translucent bar (the owner wants it beside the bar); a tinted material over the
   root background (a blur of one flat color is that color).
 
+
 ## Duo panes and the side pane: polish (2026-11-29)
 
 Backlog bucket B4. What changed and why, for whoever touches the panes next.
@@ -4599,6 +4604,7 @@ has." Three options were prototyped, captured on four phones and reviewed three 
 - **Cost accepted:** New Tab is two taps or a hold instead of one tap, and on 375 pt phones a long
   host loses its start.
 
+
 ## A split is one tab entry; closing a half ends it; the tab list stays once shown (2026-11-29)
 
 Owner, on the Duo and the iPad: "when I use the side by side tabs [...] the tabs on top should
@@ -4679,6 +4685,7 @@ docs/research/split-tab-entry.md.
   Not chosen: putting the pages back on a timer after a resize (the first version: five passes
   over two seconds with the strip held meanwhile; it raced pages that reload for a new width,
   and a timer is no rule).
+
 
 ## The switcher opens on the mode on screen (2026-11-29)
 

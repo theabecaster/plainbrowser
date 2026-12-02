@@ -4,15 +4,6 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
-- **Sidebar: drag a tab onto another to make a split, and a gesture to separate (2026-12-02):**
-  built, to check on the device. Owner: "the sidebar mode should allow me to hover a tab over
-  another one and make them one split session as well as some other gesture to split them back
-  into individuals". Drag a tab's row onto the middle of another tab's row and rest a moment: the
-  row arms (a tick, its tile steps aside for the dragged one); let go and the two are one split on
-  screen, the row's tab on the left. Between rows the drag still reorders. A pinch apart on a
-  split's row separates it (a firm tap when it arms). ⌘Z undoes either. (Dragsplit lane;
-  docs/decisions.md, "Sidebar: drag a tab onto another to split, pinch apart to separate".)
-
 - **Private tabs hidden in the app switcher and locked behind Face ID or Touch ID (2026-12-02):**
   built, to check on the device. Owner: "support for private mode we should hide the web view
   content when in the app switcher and require touch id or face id respectively (watch the copy
@@ -23,6 +14,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   "Unlock with Face ID" (Touch ID, Optic ID, or "Unlock" with the passcode alone) and Leave
   Private. No setting, as Safari's default. A launch is never private. (privlock lane;
   docs/decisions.md, "Private tabs lock when you leave".)
+
+- **Sidebar: drag a tab onto another to make a split, and a gesture to separate (2026-12-02):**
+  built, to check on the device. Owner: "the sidebar mode should allow me to hover a tab over
+  another one and make them one split session as well as some other gesture to split them back
+  into individuals". Drag a tab's row onto the middle of another tab's row and rest a moment: the
+  row arms (a tick, its tile steps aside for the dragged one); let go and the two are one split on
+  screen, the row's tab on the left. Between rows the drag still reorders. A pinch apart on a
+  split's row separates it (a firm tap when it arms). ⌘Z undoes either. (Dragsplit lane;
+  docs/decisions.md, "Sidebar: drag a tab onto another to split, pinch apart to separate".)
 
 - **A place to see downloads, and downloads handled properly (2026-12-01):** fixed, to check on
   the device. Owner: "do we have a place where users can see downloads? can we handle them
@@ -143,6 +143,7 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 - **Haptics: abundant yet purposeful, every confirmation and denial:** in progress. Plain's haptics are being rebuilt to one language of eight kinds (docs/ui-reference.md, "Haptics"; plan and inventory in docs/research/haptics.md). Phases 0–2 are done: the new `Haptic` (generators on each window, a throttle so one moment never plays twice, `drop` and `failed`, a firmer medium threshold), and the gestures and sheets no other lane touches. The bar swipe gives a firm tap at half-way, a tick if you go back and silence on release; a flick ticks once. The New Tab card and the swipe up into the switcher arm the same way. A gallery card gives a firm tap past its close line and a tick back under it. Reordering ticks per slot and lands with a drop. Zoom ticks per step with a light tap at 100%. A download taps as it starts (a small one that is done at once plays only its success) and plays success or a soft warning with its toast; a failed PDF warns. Find in the side pane ticks when it wraps and bumps with no matches. Settings ticks on a search engine, bumps on a bad custom address, and plays success after Clear History and Data; History's Clear plays success. The intro ticks on an icon tile and plays one success on Let's Go. Phases 3–5 (gallery menus, profiles, the shell's pull to refresh, toasts, error pages, site toggles, the strip and sidebar) follow once the lanes editing those files land. The Duo checklist to feel it by: docs/research/haptics-checklist.md. (Haptics lane; to check on the device.)
 
 - **Sign-in like Safari:** passkeys on sites that support them, and saved passwords from the Passwords app and every password manager on the phone (1Password, Bitwarden and others), as easily as in Safari. Both need Apple's web-browser entitlement; the request is ready for the owner to submit. Until it lands, sites are steered to password sign-in and a failed passkey attempt says why. Done when the entitlement ships and the device checks in `docs/research/sign-in.md` pass. (Sign-in lane.)
+
 
 ## Done
 

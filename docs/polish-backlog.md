@@ -164,6 +164,14 @@ and the pill's halo over dark pages are under "Device pass").
 
 ## Device pass (owner)
 
+- **Private lock with real Face ID and Touch ID (2026-12-02, privlock lane):** on the Duo (Face
+  ID), open a private page, swipe up to the app switcher: the card shows the private mark, not
+  the page. Leave and come back: "Unlock with Face ID"; the first tap asks to allow Face ID
+  (`NSFaceIDUsageDescription`), then Face ID; looking away falls back to the passcode. Cancel stays
+  locked. On a Touch ID iPhone (SE) the button reads "Unlock with Touch ID". With Face ID turned
+  off for Plain in Settings the button reads "Unlock" and the passcode asks. The simulator has no
+  passcode, so these run on a device only. Media: play a private video in picture in picture, or audio, leave and come back: still open; compare the app-switcher card with Safari's in the same state (Plain shows the private cover).
+
 - **Sidebar drag to split, pinch to separate (2026-12-02, dragsplit lane):** on the Duo's inner
   screen, drag a tab onto another tab's row and rest: a tick as the row arms, a drop on release,
   the two side by side. Rest on a split's row: one bump. Pinch a split's row apart: a firm tap as
@@ -175,14 +183,6 @@ and the pill's halo over dark pages are under "Device pass").
   article and x.com, scroll down, then up mid-page, then tap the slim band: the site's bar sits
   right under Plain's at every moment, with no stutter at 120 Hz. Design review polish: with the
   header no longer under it, the expanded band over plain page reads flatter (less tint).
-
-- **Private lock with real Face ID and Touch ID (2026-12-02, privlock lane):** on the Duo (Face
-  ID), open a private page, swipe up to the app switcher: the card shows the private mark, not
-  the page. Leave and come back: "Unlock with Face ID"; the first tap asks to allow Face ID
-  (`NSFaceIDUsageDescription`), then Face ID; looking away falls back to the passcode. Cancel stays
-  locked. On a Touch ID iPhone (SE) the button reads "Unlock with Touch ID". With Face ID turned
-  off for Plain in Settings the button reads "Unlock" and the passcode asks. The simulator has no
-  passcode, so these run on a device only. Media: play a private video in picture in picture, or audio, leave and come back: still open; compare the app-switcher card with Safari's in the same state (Plain shows the private cover).
 
 - **⌥⌘W on an iPhone (2026-12-01, tab-menus lane):** with a hardware keyboard on the Duo, three
   tabs open, ⌥⌘W asks "Close 2 Other Tabs". The iPad simulator passes; XCUITest's typed ⌥⌘W

@@ -6320,3 +6320,28 @@ on the same screen.
   width, and 82 is already under Safari's 86).
 - **Not verified:** the device's portrait reading. The `duo` log's `status zone:` and `top
   chrome:` lines (source `assumed` or `statusRegion`) settle it on the owner's Duo.
+
+## Sidebar rows: right-to-left, accessibility sizes, the split's gestures (2026-12-02, sidebarrows lane)
+
+- **Right-to-left: the rows mirror.** Each row is laid out from its left end, as before, and every
+  frame is then placed for the writing direction (`SideTabMetrics.placed`, `sideRowPlaced`): in
+  right-to-left the sidebar stands on the right and the rail shows the rows' right end, so the
+  tile (a split's joined icons, the footer's glyphs) stands there, the title to its left and the
+  × at the far end. The combine's slot, the lift's plate, the haptic's point and the Split
+  With popover follow. A split's two icons keep the panes' order (left pane first), as the panes.
+  Rejected: forcing the sidebar left-to-right (its titles would read from the wrong side).
+- **The ×** stops growing at the largest standard size, with the title (`maximumContentSizeCategory`
+  `.extraExtraExtraLarge`), on a tab's row and a split's.
+- **A split's icons in the rail:** 18 pt tiles with 14 pt icons, the strip's joined size (were 22
+  and 16): the pair stands 3 pt inside the rail's plate, so the plate reads as the row's.
+- **The pinch's armed look:** past the line, a dashed Lagoon outline of the row's plate parts onto
+  the row below, where the right tab's row will be (the combine's slot language). A fade, so
+  Reduce Motion keeps it.
+- **Undo and redo:** Undo Split Tabs and Undo Separate Tabs register their redo, and each redo its
+  undo again, under the same name (`SplitUndo`). A redone combine shows the split again; a redone
+  separate parts it with the panes' motion. The split is found by its tab, since each pairing
+  makes a new split.
+- **The Page Appearance offer waits for menus.** A menu reports its opening and end
+  (`MenuPresence`: the sidebar's row menus and its own rows' menus); an offer whose moment comes
+  while one is open waits for it to end, then gets its whole moment again. UIKit has no public
+  "a menu is open"; other surfaces' menus can report the same way.

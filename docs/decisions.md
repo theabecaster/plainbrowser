@@ -6028,9 +6028,9 @@ window to its profile" in "Profiles, no tab groups" (2026-11-27).
 - **Enforced at the root, not per path.** `TabStore.select(_:pane:pickingProfile:)` refuses a
   regular tab of another profile unless `pickingProfile`; `TabStore.open` opens a tab of another
   profile in the background unless the caller named that profile (a late popup of a page the
-  window left); `reopenClosed(_:fallbackWindow:profile:)` brings back only a batch of the profile
-  asked for (the window's, or the switcher's listed one) and shows its tabs only in a window of
-  their profile; `split(_:showing:)` opens no split with a tab that can't pair (D9). The shell's
+  window left); `reopenClosed(_:fallbackWindow:profile:)` brings back only a batch holding a tab of
+  the profile asked for (the window's, or the switcher's listed one; a closed window's batch may
+  hold several) and shows its tabs only in a window of their profile; `split(_:showing:)` opens no split with a tab that can't pair (D9). The shell's
   `show(_:pickingProfile:)` refuses the same, so `currentTab` and the store never part
   (`profile.kept` signpost). Only `galleryOpenTab` passes the pick.
 - **Why refuse, not ask or switch.** Only the switcher lists another profile's tabs; the strip,

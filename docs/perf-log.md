@@ -89,3 +89,4 @@ since, and it passes alone). Gallery tab reads ~1.5 s against ~0.6 s for the gal
 | 2026-11-29 21:30 | 8f3d903 | sim-ab | — | — | n/a | — | 304.6 | — | — | — | — | — | — | — | n/a | pass (chrome gaps: strip release spring, pull lands at the top, address handoff, glyph floor, VoiceOver row, status ground; bar swipe settle 304.6, hand-off 22.0 (per-round means 17.9–25.6 against 19.5–23.9: noise); page scroll 2566.3. iPad: settle 437.3, hand-off 22.1; collapse drag 1667.1, `toolbar.scrollStep` 0.053) |
 | 2026-11-30 22:29 | 6667b588 | device | 274.6 | 238.8 | 0 | 324.4 | 311 | 275.7 | 551.7 | 11 | 58 | 306.4 | 540.1 | 68.3 | 0 | FAIL |
 | 2026-12-01 03:49 | a739111f | device | 273.2 | 253.2 | 0 | 332.5 | 312.7 | 273.1 | 533.9 | 4.6 | 59 | 311.8 | 539.9 | 68 | 0 | FAIL |
+| 2026-12-01 23:38 | 302bdf49 | device | 281.3 | 243.3 | 0 | 324.8 | 310.8 | 263.2 | 533 | 4.6 | 63 | 310.3 | 532.8 | 66.9 | 0 | iOS 27.3 (24C5049f) | pass |

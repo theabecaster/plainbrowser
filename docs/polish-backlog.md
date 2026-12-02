@@ -120,9 +120,6 @@ and the pill's halo over dark pages are under "Device pass").
 - **Combine's armed look on device:** XCUITest's synthetic drag keeps the lift's menu up until the
   drop, so the armed row and the preview's flight into the slot were never captured; check both
   on the Duo.
-- **Open in Other Pane makes a split with no undo** (2026-12-02, sidebarrows lane): from a row's
-  menu it pairs the two as a drag does, but ⌘Z does not part them. Register Split Tabs' undo
-  there too (`SplitUndo`) when it starts a split?
 
 ### Switcher site cards and archive notice (2026-12-01, cards-archive lane design review)
 

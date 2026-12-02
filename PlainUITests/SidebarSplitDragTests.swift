@@ -221,6 +221,19 @@ final class SidebarSplitDragTests: XCTestCase {
         wait("Undo Separate: one split", until: isSplit)
         try app.typeKeyReachingPlain("z", modifierFlags: [.command, .shift])
         wait("Redo Separate: three tabs", until: isSeparate)
+
+        // Open in Other Pane from a row's menu starts a split: the same Split Tabs undo and redo.
+        // (B shows alone since `parkSplit`.)
+        tile(row(app, "Plain Test C")).press(forDuration: 0.8)
+        let other = app.descendants(matching: .any).matching(identifier: "sideTabs.otherPane").firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 4), "the row's menu offers Open in Other Pane")
+        other.tap()
+        wait("Open in Other Pane: one split", until: isSplit)
+        Thread.sleep(forTimeInterval: 0.6)
+        try app.typeKeyReachingPlain("z", modifierFlags: .command)
+        wait("Undo Split: three tabs, B on screen alone") { isSeparate() && self.heading(app, "B").exists && !self.heading(app, "C").exists }
+        try app.typeKeyReachingPlain("z", modifierFlags: [.command, .shift])
+        wait("Redo Split: one split again", until: isSplit)
     }
 
     // MARK: Captures

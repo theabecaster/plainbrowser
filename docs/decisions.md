@@ -6354,3 +6354,8 @@ on the same screen.
   now drag upward (C onto A), away from the menu, so they make the split by the drop; the undo
   and redo UI test is back. A menu now reports its end after its dismissal finishes, so a wait
   for it (the Page Appearance offer) never runs while it is still on screen.
+- **Open in Other Pane is undoable (lead, 2026-12-02).** From a sidebar row's, a strip tab's or a
+  switcher card's menu, when it starts a split, it registers the same Split Tabs undo as a combine
+  (`openInOtherPaneFromMenu`): ⌘Z parts the two and brings back the page that was on screen, ⇧⌘Z
+  pairs them again as they were. Over a split already on screen it only changes the other pane's
+  page and registers nothing.

@@ -63,9 +63,38 @@ extension BrowserViewController {
         return true
     }
 
+    /// Open in Other Pane from a tab's menu (a sidebar row, a strip tab, a switcher card). When it
+    /// starts a split, ⌘Z parts it, back to the page that was on screen, and ⇧⌘Z joins it again,
+    /// as a drag's combine (Split Tabs). Over a split already on screen it only changes the other
+    /// pane's page, which has no undo.
+    func openInOtherPaneFromMenu(_ id: TabID) {
+        let wasSplit = isSplit
+        let before = currentTab?.id
+        openInOtherPane(session.tabs.tab(id))
+        guard !wasSplit, let split = session.tabs.split(of: id), split.tabs.count == 2 else { return }
+        let (left, right, focused) = (split.tabs[0], split.tabs[1], split.focused)
+        registerUndoSplitChange(
+            String(localized: "Split Tabs"),
+            back: { browser in
+                browser.applySeparate(containing: id)
+                if let before, browser.currentTab?.id != before, browser.session.tabs.entry(before) != nil {
+                    browser.show(browser.session.tabs.tab(before))
+                }
+            },
+            forth: { browser in browser.applyPair(left, right, focused: focused) }
+        )
+    }
+
     /// Pairs the two and shows the split, with the panes' motion; no undo of its own.
     @discardableResult
     private func applyCombine(_ tab: TabID, onto target: TabID) -> Bool {
+        applyPair(target, tab, focused: 1)
+    }
+
+    /// Pairs `left` and `right` as one split, `focused` the half with the focus, and shows it, with
+    /// the panes' motion; no undo of its own.
+    @discardableResult
+    private func applyPair(_ left: TabID, _ right: TabID, focused: Int) -> Bool {
         guard canSplit else { return false }
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.splitOpen, id: signposter.makeSignpostID(), "combine")
@@ -73,7 +102,7 @@ extension BrowserViewController {
         if isEditingAddress { endAddressEditing() }
         let expand = beginPaneExpand()
         let focusBefore = session.tabs.focusedPane
-        guard session.tabs.pair(target, tab, focused: 1, show: true) else { return false }
+        guard session.tabs.pair(left, right, focused: focused, show: true) else { return false }
         reconcilePanes(focusBefore: focusBefore)
         updatePageInsets()
         expand?()

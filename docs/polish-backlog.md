@@ -108,26 +108,6 @@ and the pill's halo over dark pages are under "Device pass").
 - The Page Appearance offer stayed up behind a sidebar row's menu (iPad, dark): defer it while a
   menu is open.
 
-### Strip collapse (2026-11-28)
-
-- **Pointer and drag reveals have no UI test.** XCUITest has no iPad hover, and a drag held over
-  the band is not scriptable there; both run the band tap's path (`revealWholeBar`).
-- **Two rows near the collapse's end** (2026-12-02, portraitbar design review): the fading buttons
-  and status items sit lower than the shrinking pill for a few frames, so the bar briefly reads
-  as two rows. Fade them earlier or tighten their rise.
-
-### Page sheet popover motion (2026-11-29, sheet motion lane)
-
-- **A width between frame and insets at a turn's start.** WebKit hears of a web view's new
-  frame and of its new insets in two messages; a page can show for a frame or two at the width
-  between them (278 pt on an iPhone 17 turning upright, 298 on the Duo's outer screen; not every
-  turn). The place is kept to the point anyway (`PageTurnAnchor`). Setting the insets first only
-  moves the passing width to the other side (the old frame with the new sides); public API has no
-  way to hand WebKit both at once. Unchanged by the side-insets fix of 2026-11-29.
-- **GitHub's runners are slow for Smoke**: on origin/dev c3d4a513 nine Smoke tests timed out at
-  120 s there and passed on a test Mac. CI is advisory; raise the runners' allowance if it
-  matters.
-
 ### Sidebar split gestures (2026-12-02, dragsplit lane review)
 
 - **The strip (tabs on the bar)** has no drag-onto-a-tab split yet: the sidebar's rule turned
@@ -408,3 +388,17 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
   there. Should-fix: the parked split's row in the light sidebar has so faint a plate that the
   pair reads as two stacked tabs; strengthen its hairline or veil a little. Polish: the hairline
   between the halves of a parked entry in the light strip almost disappears.
+
+## Won't fix
+
+Kept for the record, not to pick up: nothing here can be done with what the platform offers.
+
+- **Pointer and drag reveals of the strip collapse have no UI test** (2026-11-28): not
+  scriptable. XCUITest has no iPad hover, and a drag held over the band can't be scripted there;
+  both run the band tap's path (`revealWholeBar`), which `StripCollapseTests` covers.
+- **A width between frame and insets at a page sheet turn's start** (2026-11-29): a platform
+  limit. WebKit hears of a web view's new frame and of its new insets in two messages, so a page
+  can show for a frame or two at the width between them (278 pt on an iPhone 17 turning upright,
+  298 on the Duo's outer screen; not every turn). Public API has no way to hand WebKit both at
+  once; setting the insets first only moves the passing width to the other side. The place is
+  kept to the point anyway (`PageTurnAnchor`).

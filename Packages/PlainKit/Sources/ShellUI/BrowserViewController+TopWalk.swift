@@ -11,8 +11,8 @@ extension BrowserViewController {
     /// strips of every collapse and reveal without XCUITest (which waits 60 s for the app to go
     /// idle before each step there). Steps, comma-separated:
     /// `mid` (the page 900 pt down, the bar as it is), `deeper` (700 pt more), `collapse` (the
-    /// bar's spring to the slim band, as a release mid-page), `expand` (its spring back, as a move
-    /// up), `tap` (a tap on the collapsed band), `top` (the page's top, the bar back, as a status
+    /// bar's spring to the slim band, as a release mid-page), `slowcollapse` (the same
+    /// collapse at a slow finger's pace, 1.5 s), `expand` (its spring back, as a move up), `tap` (a tap on the collapsed band), `top` (the page's top, the bar back, as a status
     /// bar tap), `find`, `reader`, `readerclose`, `back`, `forward`, `split`, `switcher`,
     /// `show:<index>` (the shown mode's tab at that index), `bg:<url>` (a tab opened behind,
     /// never shown), `load:<url>`,
@@ -52,6 +52,14 @@ extension BrowserViewController {
             }
         case "collapse":
             debugSettleCollapse(at: ChromeRest.pill.progress)
+        case "slowcollapse":
+            // The collapse at a finger's slow pace (1.5 s), frame by frame, then its rest: every
+            // step of the handoff shows in a 30 fps recording.
+            let target = ChromeRest.pill.progress
+            TopWalkTicker.run(duration: 1.5) { [weak self] t in
+                self?.debugPlaceCollapse(at: target * t)
+                if t >= 1 { self?.debugSettleCollapse(at: target) }
+            }
         case "expand":
             revealChrome(.scrollUp)
         case "tap":
@@ -148,6 +156,37 @@ private final class TopWalkScroller: NSObject {
         let t = min((link.timestamp - began) / duration, 1)
         let maxY = scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom
         scrollView.contentOffset.y = min(start + distance * CGFloat(t), maxY)
+        guard t >= 1 else { return }
+        link.invalidate()
+        Self.running = nil
+    }
+}
+/// Calls `tick` with the share of `duration` gone, once per display frame, until 1.
+@MainActor
+private final class TopWalkTicker: NSObject {
+    private static var running: TopWalkTicker?
+    private let duration: CFTimeInterval
+    private let tick: (CGFloat) -> Void
+    private var began: CFTimeInterval = 0
+    private var link: CADisplayLink?
+
+    private init(duration: CFTimeInterval, tick: @escaping (CGFloat) -> Void) {
+        self.duration = duration
+        self.tick = tick
+    }
+
+    static func run(duration: CFTimeInterval, tick: @escaping (CGFloat) -> Void) {
+        let ticker = TopWalkTicker(duration: duration, tick: tick)
+        running = ticker
+        let link = CADisplayLink(target: ticker, selector: #selector(step(_:)))
+        ticker.link = link
+        link.add(to: .main, forMode: .common)
+    }
+
+    @objc private func step(_ link: CADisplayLink) {
+        if began == 0 { began = link.timestamp }
+        let t = min((link.timestamp - began) / duration, 1)
+        tick(CGFloat(t))
         guard t >= 1 else { return }
         link.invalidate()
         Self.running = nil

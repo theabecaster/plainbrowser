@@ -6320,3 +6320,26 @@ on the same screen.
   width, and 82 is already under Safari's 86).
 - **Not verified:** the device's portrait reading. The `duo` log's `status zone:` and `top
   chrome:` lines (source `assumed` or `statusRegion`) settle it on the owner's Duo.
+
+## Top bar collapse: the buttons ride with the pill (2026-12-02, barfade lane)
+
+The portraitbar design review saw the collapse read as two rows near its end: the buttons rose
+half a row on their own and faded until 60% of the way, while the pill rose to the band's host row
+and shrank, gone at 40%. For a few frames the fading buttons sat below the host.
+
+- **Chosen:** the buttons take the pill's own motion (`TopChromeGeometry.buttonsTransform`): its
+  rise, and its shrink about the pill's center, so a button keeps its gap to the pill's edge and
+  the row reads as one bar shrinking. They fade linearly to nothing at the handoff
+  (`TopChromeGeometry.buttonsAlpha`, gone at `handoffEnd`, 0.4), so none outlives the pill they
+  sat beside. No new value: the timing is the handoff's. The bottom bar (phones) is unchanged.
+- **Not chosen:** only an earlier fade (the buttons still lagged the pill's rise while visible);
+  a rise of their own tuned to the pill's (two curves to keep in step).
+
+## CI: longer test time limits on GitHub's runners (2026-12-02, barfade lane)
+
+On origin/dev c3d4a513 nine Smoke tests timed out at 120 s on GitHub's standard runners (3-core
+M1) and passed on a test Mac. The hosted Smoke job now allows 300 s per test and 600 s at most,
+as `scripts/matrix.sh` does; `scripts/test.sh` keeps 120 s and 300 s on the test Macs. Same free
+`xcode-27` runner label: nothing billed. This reverses "Longer time limits on the hosted runners"
+in docs/research/build-test-speed.md, whose concern (a different check) weighs less than timeouts
+that are the runner's speed: a real hang still fails, only later.

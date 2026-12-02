@@ -507,7 +507,19 @@ struct TopChromeGeometryTests {
         #expect(bar.hostCenterY < bar.collapsedBandBottom, "the host is inside the band")
         // Past the pill nothing changes: under a top bar the chrome never hides.
         #expect(bar.pillTransform(progress: 2) == collapsed)
-        #expect(bar.stripTranslation(progress: 1) < 0 && bar.buttonsTranslation(progress: 1) < 0)
+        #expect(bar.stripTranslation(progress: 1) < 0)
+        // The buttons ride with the pill: the pill's center moves exactly as the pill does, a
+        // button beside it keeps its gap to the pill's shrinking edge, and all are gone with it.
+        let offset = CGPoint(x: -120, y: 4)
+        for p in [CGFloat(0.1), 0.25, 0.4] {
+            let move = bar.pillTransform(progress: p)
+            let t = bar.buttonsTransform(progress: p, pillOffset: offset)
+            let center = offset.applying(t)
+            #expect(abs(center.x - offset.x) < 0.0001 && abs(center.y - (offset.y + move.translationY)) < 0.0001)
+            let edge = CGPoint(x: offset.x + 200, y: offset.y).applying(t)
+            #expect(abs(edge.x - (offset.x + 200 * move.scale)) < 0.0001)
+        }
+        #expect(TopChromeGeometry.buttonsAlpha(progress: 0) == 1 && TopChromeGeometry.buttonsAlpha(progress: TopChromeGeometry.handoffEnd) == 0)
         // The pill fades off a host already whole under it, gone by 40% as before.
         #expect(TopChromeGeometry.pillAlpha(progress: 0) == 1 && TopChromeGeometry.pillAlpha(progress: 0.4) == 0)
         #expect(TopChromeGeometry.hostAlpha(progress: 0) == 0 && TopChromeGeometry.hostAlpha(progress: 0.2) == 1)

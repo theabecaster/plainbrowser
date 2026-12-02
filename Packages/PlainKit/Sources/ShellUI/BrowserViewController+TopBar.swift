@@ -497,9 +497,10 @@ extension BrowserViewController {
         // Collapsed, the band is the address for VoiceOver (`TopBand`).
         let isGone = !editing && reading >= 0.5
         if pill.accessibilityElementsHidden != isGone { pill.accessibilityElementsHidden = isGone }
-        let alpha = ChromeGeometry.barAlpha(progress: reading)
-        buttonBar.transform = CGAffineTransform(translationX: 0, y: geometry.buttonsTranslation(progress: reading))
-        if !editing { buttonBar.alpha = alpha }
+        // The buttons ride with the pill: its rise, and its shrink about its center.
+        let pillOffset = CGPoint(x: pill.center.x - buttonBar.center.x, y: pill.center.y - buttonBar.center.y)
+        buttonBar.transform = geometry.buttonsTransform(progress: reading, pillOffset: pillOffset)
+        if !editing { buttonBar.alpha = TopChromeGeometry.buttonsAlpha(progress: reading) }
         updateStatusItems(reading: editing ? 0 : reading, geometry: geometry)
     }
 

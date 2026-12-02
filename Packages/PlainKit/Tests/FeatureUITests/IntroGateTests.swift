@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import Testing
 @testable import FeatureUI

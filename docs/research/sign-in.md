@@ -116,8 +116,9 @@ From [Preparing your app to be the default web browser](https://developer.apple.
    use the TestFlight app.
 2. `FixedChoices.passkeysEnabled` and `FixedChoices.defaultBrowserPromptsEnabled` are true.
    Isolated test runs keep the prompts off unless a test forces them.
-3. `PlainUITests/SignInTests.testLoginFieldBringsUpTheKeyboard` fails without the AutoFill
-   button. The passkey toast's UI test is gone (WebEngine's SignInTests still cover the fallback).
+3. `PlainUITests/SignInTests.testLoginFieldBringsUpTheKeyboard` still skips at the AutoFill
+   button: the iOS 27.2 simulator shows none even signed with the entitlement (measured
+   2026-12-02), so the device checks below cover it. The passkey toast's UI test is gone (WebEngine's SignInTests still cover the fallback).
 4. Run the device checks below, then move the `docs/feedback.md` entry to Done.
 
 ## Device checks (the Duo, with 1Password and iCloud Keychain)

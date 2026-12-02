@@ -89,6 +89,9 @@ and the pill's halo over dark pages are under "Device pass").
 - The close question's button (the system action sheet; Close All's too) reads pale on the
   private dark ground in the capture. Check on the device; restyle only if it is.
 - The phone's tabs menu is tall: the three gesture hints wrap to two lines each. Shorter hints?
+- The Page Appearance offer waits for the sidebar's menus (`MenuPresence`, 2026-12-02); the top
+  bar's, the strip's and the switcher's menus do not report there yet. Each owner adds
+  `MenuPresence.opened`/`ended` in its menu's will-display and will-end.
 
 ### Strip collapse (2026-11-28)
 

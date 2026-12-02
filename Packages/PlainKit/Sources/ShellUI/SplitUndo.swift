@@ -12,9 +12,11 @@ enum SplitUndo {
         // A new change starts the history over (one step, as a close's); an undo or a redo only
         // registers its opposite, which UndoManager files on the other stack.
         if !undo.isUndoing, !undo.isRedoing { undo.removeAllActions() }
-        undo.registerUndo(withTarget: target) { target in
+        // Weakly: the manager keeps this handler, so a strong hold would keep the manager alive.
+        undo.registerUndo(withTarget: target) { [weak undo] target in
             MainActor.assumeIsolated {
                 back(target)
+                guard let undo else { return }
                 register(on: undo, target: target, name: name, back: forth, forth: back)
             }
         }

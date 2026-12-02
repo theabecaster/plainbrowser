@@ -694,6 +694,9 @@ nonisolated struct LaunchOptions: Sendable {
 enum TestIsolationMarker {
     private static let markers = NSHashTable<UIView>.weakObjects()
     private static var storeReady = false
+    /// Key events that reached a browser window (Debug): the value's `keys:N`, so a UI test can
+    /// tell a key the simulator never delivered from one Plain ignored.
+    private static var keyEvents = 0
 
     static func install(in window: UIWindow) {
         guard TestIsolation.isActive else { return }
@@ -709,6 +712,12 @@ enum TestIsolationMarker {
         HapticSetup.installLog(in: window)
         // `-PlainBarLog`: how the phone bar placed Forward, for StateRulesTests.
         BarLog.install(in: window)
+        #if DEBUG
+        BrowserWindow.keyEventReached = {
+            keyEvents += 1
+            for marker in markers.allObjects { marker.accessibilityValue = value }
+        }
+        #endif
     }
 
     /// The database is attached: every marker, now and later, says so.
@@ -720,6 +729,11 @@ enum TestIsolationMarker {
 
     private static var value: String {
         let mode = TestIsolation.mode.rawValue
-        return storeReady ? "\(mode) \(TestIsolation.storeReadyValue)" : mode
+        let base = storeReady ? "\(mode) \(TestIsolation.storeReadyValue)" : mode
+        #if DEBUG
+        return "\(base) keys:\(keyEvents)"
+        #else
+        return base
+        #endif
     }
 }

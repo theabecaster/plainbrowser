@@ -5862,3 +5862,33 @@ D6 and the sidebar redesign; pinning stays out).
 - Rejected: "Close Other Tabs" without a count (Close All names its count; the count says what a
   tap costs before the question); asking for one tab (a single close never asks); closing a split
   partner (a pane the user did not pick out).
+
+## ⌘-key UI tests on the Duo simulator (2026-12-01, duotests lane)
+
+Nine UI tests failed on the Duo's inner screen on dev. Each one has its own cause. None is an
+app bug.
+
+- **Typed keys never reach the app (simulator).** A Debug log in `UIApplication.sendEvent` and
+  `BrowserWindow.sendEvent` showed the keys. In the app launch that sent the run's first ⌘ key, every
+  key arrived and acted (⌘T, ⌘⇧\: `canPerformAction` allowed it and `performShortcut` ran). In every
+  later launch of the same `xcodebuild` run, no press event reached the process at all. Typing
+  into a focused field still worked, but by another path (no press events either). This happened on
+  m6desk and on this Mac, both on the Duo. It is the macdesk iPhone 17 pattern of 2026-11-30 (above).
+  So the key commands, their window and their responders are right on the inner screen.
+  **Chosen:** in isolated Debug runs `BrowserWindow` counts the key events that reach it (any
+  `UIPressesEvent`: a hardware key's event type is not always `.presses`), and the
+  isolation marker's value carries the count (`keys:N`). `typeKeyReachingPlain` (SmokeTests) types a
+  key and skips the test when the count does not move in 3 s. A key that arrives and does nothing
+  still fails. Release builds have no counter and no `keys:`, and then the helper never skips. Rejected: skipping every key test on the Duo (that
+  would hide a real key bug in the first launch); one `xcodebuild` run per test (slow, and it
+  only moves the problem).
+- **Pinch in to the overview (test).** The pinch still opens the overview on a top bar (Duo inner,
+  iPad), as decided. The test pinched the whole web view. The web view runs under the top bar, so one
+  finger landed on the bar and the page's pinch watcher got one touch. The test now pinches a block
+  in the page's middle (`/pinch`).
+- **Swipe up from the bar (test).** A top bar has no swipe up (docs/state-rules.md). The haptics test
+  skips where the pill is in the window's top half.
+- **Archive notice (test).** After the relaunch, the fresh search was closed by a swipe down on its
+  card, or a typed Escape. On a top bar the card does not close that way, and Escape never reaches a
+  focused field. The open field covers Tabs, so the tap on Tabs missed. The test now closes the
+  search with its grabber or Cancel, as `EmptyTabCardTests` does.

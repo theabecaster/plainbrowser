@@ -479,6 +479,11 @@ final class TestServer: @unchecked Sendable {
                 """
             return ("200 OK", html("Plain Turn", "<h1>Turn</h1><div role=\"img\" aria-label=\"Turn band\" style=\"height:12px;background:#2973FF\"></div><p id=\"turn\">Turn</p><p id=\"widths\">Widths</p><p id=\"every\">Every</p>"
                 + paragraphs.joined() + script))
+        case "/pinch":
+            // A wide block in the middle of the page, below any top bar, for a pinch whose two
+            // fingers both land on the page (GestureTests).
+            return ("200 OK", html("Plain Pinch", "<h1>Pinch</h1><div role=\"img\" aria-label=\"Pinch area\" "
+                + "style=\"width:80%;height:360px;margin:24px auto;background:#E8EEF9\"></div>"))
         case "/long":
             let paragraphs = (1...80).map {
                 "<p>Paragraph \($0). A browser shows pages, and Plain promises nothing extra: the page gets the screen, and the chrome steps aside while you read.</p>"

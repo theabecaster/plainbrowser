@@ -680,8 +680,8 @@ public final class TabGalleryViewController: UIViewController {
         // The switch names both lists with their counts; only a new digit count lays out again.
         if dataSource.supportsPrivateTabs, bottomBar.setMode(
             isPrivate: isPrivate,
-            regularCount: isPrivate ? dataSource.cardCount(private: false) : items.count,
-            privateCount: isPrivate ? items.count : dataSource.cardCount(private: true)
+            regularCount: isPrivate ? dataSource.cardCount(private: false) : slotCount,
+            privateCount: isPrivate ? slotCount : dataSource.cardCount(private: true)
         ) {
             view.setNeedsLayout()
         }

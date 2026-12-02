@@ -357,13 +357,19 @@ extension BrowserViewController {
         guard self.currentTab !== tab else { return }
         tabsUI.swipe.cancel()
         // The tab left stays, an empty one too: it is a tab (state rules, principle 7).
-        // One window, one mode: a tab of the other kind ends a split first.
-        endSplitOfOtherMode(before: tab)
+        // One window, one mode: a tab of the other kind shows alone and the split stays an entry
+        // of its own mode, both halves open, an empty half too (F17; `TabStore.select`).
         let focusBefore = session.tabs.focusedPane
         // A strip on screen stays there for the new tab, wherever its page is (a tab picked from
         // the strip must not slip under the band); a tucked one stays tucked.
         if chromeOnTop, duo.top.stripProgress < ChromeRest.pill.progress {
             releaseStripTuck()
+        }
+        // A split going off screen for `tab`: its other page's picture now, while it still lays
+        // out in its pane (its slot widens before it leaves, and a picture then is no picture).
+        if let split = session.tabs.shownSplit, !split.tabs.contains(tab.id), let other = otherShownPaneTabID,
+           !session.tabs.isEmpty(other), let otherTab = session.tabs.existingTab(other) {
+            session.pool.captureThumbnail(of: otherTab)
         }
         // The store decides the pane first: the outgoing tab stays attached if it is still shown.
         session.tabs.select(tab)
@@ -491,19 +497,36 @@ extension BrowserViewController {
     /// - The last tab of its list leaves the list's fallback, an empty tab of the same mode, with
     ///   the search field: a private window stays private (docs/state-rules.md, principle 1).
     func closeTab(_ tab: Tab, offer: CloseOffer) {
+        closeTabs([tab], offer: offer)
+    }
+
+    /// Closes a split entry, both tabs as one close (the switcher's split card, docs/research/
+    /// tab-model-2026-11-30.md, section 5 "Close a split entry"): one batch, which Reopen and ⌘Z
+    /// bring back as the split; the toast only when it holds a regular page.
+    func closeSplit(_ id: UUID, offer: CloseOffer) {
+        guard let split = (session.tabs.splits(private: false) + session.tabs.splits(private: true)).first(where: { $0.id == id })
+        else { return }
+        closeTabs(split.tabs.map { session.tabs.tab($0) }, offer: offer)
+    }
+
+    /// `closeTab` for one tab or a split's two, as one close.
+    private func closeTabs(_ closing: [Tab], offer: CloseOffer) {
+        guard let tab = closing.first(where: { $0 === self.currentTab }) ?? closing.first else { return }
         let collapse = beginPaneCollapse()
-        let wasShown = tab === self.currentTab
+        let wasShown = closing.contains { $0 === self.currentTab }
         // The field belongs to the page that goes: its text must never load into the next tab.
         if wasShown {
             if isEditingAddress { endAddressEditing() }
             clearPage()
         }
-        engineUI.crashedTabs.remove(tab.id)
-        engineUI.typedVisitTabs.remove(tab.id)
-        // The opener is Next only for a child still on its first page.
-        if tab.canGoBack { session.tabs.store.forgetOpener(of: tab.id) }
+        for closed in closing {
+            engineUI.crashedTabs.remove(closed.id)
+            engineUI.typedVisitTabs.remove(closed.id)
+            // The opener is Next only for a child still on its first page.
+            if closed.canGoBack { session.tabs.store.forgetOpener(of: closed.id) }
+        }
         let batchBefore = session.tabs.lastClosedBatchID
-        session.tabs.close(tab.id)
+        session.tabs.close(closing.map(\.id))
         // Only a close that made a batch can be undone (a private or an empty tab never does).
         let batch = session.tabs.lastClosedBatchID.flatMap { $0 != batchBefore ? $0 : nil }
         if let batch { registerUndoClose(batch) }

@@ -12,7 +12,9 @@ extension BrowserViewController {
     /// `mid` (the page 900 pt down, the bar as it is), `deeper` (700 pt more), `collapse` (the
     /// bar's spring to the slim band, as a release mid-page), `expand` (its spring back, as a move
     /// up), `tap` (a tap on the collapsed band), `top` (the page's top, the bar back, as a status
-    /// bar tap), `find`, `reader`, `readerclose`, `back`, `forward`, `split`, `load:<url>`,
+    /// bar tap), `find`, `reader`, `readerclose`, `back`, `forward`, `split`, `switcher`,
+    /// `show:<index>` (the shown mode's tab at that index), `bg:<url>` (a tab opened behind,
+    /// never shown), `load:<url>`,
     /// `private:<url>` (a new private tab), `scroll` (4,000 pt in 2 s, frame by frame), `sidebar`
     /// (the sidebar's toggle), `titles` (Rail and Expanded), `focus` and `unfocus` (the address field),
     /// `wait`.
@@ -72,6 +74,16 @@ extension BrowserViewController {
             if let scrollView { TopWalkScroller.run(scrollView, by: 4000, duration: 2) }
         case "split":
             if let current = currentTab { openInOtherPane(current) }
+        case "switcher":
+            // The switcher, as the Tabs button opens it (split cards in captures).
+            _ = presentGallery(source: "walk")
+        case let open where open.hasPrefix("bg:"):
+            // A tab opened behind, never shown: no web view, no picture yet.
+            if let url = URL(string: String(open.dropFirst(3))) { session.tabs.newTab(url: url, inBackground: true).load(url) }
+        case let pick where pick.hasPrefix("show:"):
+            // The shown mode's tab at that index, as a tap on its strip tab (parks a split).
+            let list = session.tabs.entries(private: showsPrivateMode)
+            if let index = Int(pick.dropFirst(5)), list.indices.contains(index) { show(session.tabs.tab(list[index].id)) }
         case "focus":
             beginAddressEditing()
         case "unfocus":

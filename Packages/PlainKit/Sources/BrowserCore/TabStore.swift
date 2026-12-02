@@ -29,6 +29,12 @@ public final class TabStore {
     /// never filled. A tab stops being one once something loads in it or another tab of its list
     /// shows. Memory only: a relaunch brings it back as an ordinary empty tab.
     public private(set) var fallbackTabIDs: Set<TabID> = []
+    /// Empty halves: the empty tab Plain made for a split's empty pane (a split's pane is never
+    /// nil, docs/research/tab-model-2026-11-30.md, section 4). A tab chosen into that pane takes
+    /// its place, as a chosen tab filled the empty pane before, and the empty half goes with no
+    /// trace. It stops being one once something loads in it. Memory only: at launch an empty tab
+    /// in a split on screen is one again, since it stands where the empty pane stood.
+    public private(set) var emptyHalfTabIDs: Set<TabID> = []
 
     /// The engine's answer to "must this tab stay open?": playing media, in picture in picture or
     /// fullscreen, capturing camera or microphone, or downloading. Such tabs are never archived.
@@ -80,6 +86,20 @@ public final class TabStore {
             ))
         }
         if windows.isEmpty { windows.append(TabWindow()) }
+        // Sessions saved before splits were list entries (docs/research/tab-model-2026-11-30.md,
+        // section 4, lane 7): a split's empty pane was nil. It is an empty tab now, beside its
+        // partner in the list, so the split the user had open comes back whole, as an entry.
+        for index in windows.indices where windows[index].panes.count == 2 {
+            let panes = windows[index].panes
+            guard let page = panes.compactMap({ $0 }).first, panes.contains(nil), let partner = entries[page],
+                  let position = windows[index].tabIDs.firstIndex(of: page) else { continue }
+            let date = now()
+            let empty = TabEntry(profileID: partner.profileID, createdAt: date, lastActiveAt: date)
+            entries[empty.id] = empty
+            placed[empty.id] = windows[index].id
+            windows[index].tabIDs.insert(empty.id, at: position + 1)
+            windows[index].panes = panes.map { $0 ?? empty.id }
+        }
         // Tabs no window lists (an older database, or a damaged one) join the first window.
         let unplaced = session.tabs.filter { entries[$0.id] != nil && placed[$0.id] == nil }
         for entry in unplaced {
@@ -103,6 +123,9 @@ public final class TabStore {
         recentlyClosed = Array(Self.batches(session.recentlyClosed, keeping: known).suffix(FixedChoices.recentlyClosedLimit))
         // Saved splits are checked like everything else read back (`settleSplits`, rule 1).
         for index in self.windows.indices { settleSplits(index) }
+        for window in self.windows where window.shownSplit != nil {
+            for id in window.panes.compactMap({ $0 }) where tabs[id]?.url == nil { emptyHalfTabIDs.insert(id) }
+        }
     }
 
     // MARK: Reading
@@ -123,6 +146,37 @@ public final class TabStore {
         if isPrivate { return window.privateTabIDs.compactMap { tabs[$0] } }
         let profile = profile ?? window.profileID
         return window.tabIDs.compactMap { id in tabs[id].flatMap { $0.profileID == profile ? $0 : nil } }
+    }
+
+    /// A window's list as entries (docs/research/tab-model-2026-11-30.md, section 4): the tabs of
+    /// `tabs(in:private:profile:)` in order, a split's two tabs folded into one entry at the place
+    /// of its left half. Every split's halves are one mode and one profile and sit together in
+    /// the list (`settleSplits`), so a list shows a split whole or not at all.
+    public func entries(in window: WindowID, private isPrivate: Bool = false, profile: ProfileID? = nil) -> [WindowEntry] {
+        let listed = tabs(in: window, private: isPrivate, profile: profile).map(\.id)
+        guard let splits = self.window(window)?.splits, !splits.isEmpty else { return listed.map(WindowEntry.tab) }
+        let shown = Set(listed)
+        var splitOfTab: [TabID: TabSplit] = [:]
+        for split in splits where split.tabs.allSatisfy(shown.contains) {
+            for tab in split.tabs { splitOfTab[tab] = split }
+        }
+        var placed = Set<UUID>()
+        var result: [WindowEntry] = []
+        result.reserveCapacity(listed.count)
+        for id in listed {
+            guard let split = splitOfTab[id] else {
+                result.append(.tab(id))
+                continue
+            }
+            if placed.insert(split.id).inserted { result.append(.split(split)) }
+        }
+        return result
+    }
+
+    /// The entry `tab` belongs to: its split, else the tab alone. Nil for a tab not open.
+    public func entry(of tab: TabID) -> WindowEntry? {
+        guard tabs[tab] != nil, let windowID = windowOfTab[tab], let window = window(windowID) else { return nil }
+        return window.split(of: tab).map(WindowEntry.split) ?? .tab(tab)
     }
 
     /// The window's profile: new tabs open in it and the gallery opens on its tabs.
@@ -182,6 +236,7 @@ public final class TabStore {
             tabs[tab] = nil
             windowOfTab[tab] = nil
             fallbackTabIDs.remove(tab)
+            emptyHalfTabIDs.remove(tab)
         }
         clearOpeners(of: Set(window.tabIDs + window.privateTabIDs))
         if windows.count == 1 {
@@ -335,13 +390,12 @@ public final class TabStore {
         saveSession()
     }
 
-    /// The tabs Close Other Tabs on `id` keeps: the tab, and its partner when it is in a split, so
-    /// a split stays whole (the split is one entry the user sees as one thing, tab model principle
-    /// 6). The one place for the rule: the split-entries model widens it to an entry's tabs here.
+    /// The tabs Close Other Tabs on `id` keeps: the tabs of its entry (`entry(of:)`), so a split
+    /// stays whole, its empty half too (the split is one entry the user sees as one thing, tab
+    /// model principle 6).
     public func tabsKept(byCloseOthersOn id: TabID) -> [TabID] {
-        guard let windowID = windowOfTab[id], let window = window(windowID) else { return [id] }
         guard FixedChoices.closeOthersKeepsSplitPartner else { return [id] }
-        return window.split(of: id)?.tabs ?? [id]
+        return entry(of: id)?.tabIDs ?? [id]
     }
 
     /// The tabs Close Other Tabs on `id` would close: the rest of its own list in its window (its
@@ -537,7 +591,10 @@ public final class TabStore {
     public func updatePage(_ id: TabID, url: URL?, title: String?) {
         guard var entry = tabs[id], entry.url != url || entry.title != title else { return }
         // Something loads in it: a tab of the user's now, never filled by Plain.
-        if url != nil { fallbackTabIDs.remove(id) }
+        if url != nil {
+            fallbackTabIDs.remove(id)
+            emptyHalfTabIDs.remove(id)
+        }
         entry.url = url
         entry.title = title
         tabs[id] = entry
@@ -562,6 +619,12 @@ public final class TabStore {
         windows[index].panes.append(nil)
         if let id {
             show(id, inPane: windows[index].panes.count - 1, windowIndex: index, refillVacated: true)
+        } else if let partner = windows[index].panes[0] {
+            // A split's empty pane is an empty tab of its partner's mode and profile (section 4).
+            let empty = emptyHalf(beside: partner, windowIndex: index)
+            windows[index].panes[1] = empty
+            windows[index].focusedPane = 1
+            settleSplits(index)
         } else {
             windows[index].focusedPane = windows[index].panes.count - 1
         }
@@ -656,9 +719,8 @@ public final class TabStore {
     /// Keeps `splits` and `panes` in step after any change of either (one place for the rules).
     /// Running it again changes nothing.
     /// 1. A split is two different tabs of this window, of one mode (both private or both
-    ///    regular), each in one split only; any other is gone. Two profiles may share a split,
-    ///    as before: the focused pane decides the window's profile, and the lists, which show one
-    ///    profile, show that half as a tab.
+    ///    regular) and, when regular, one profile (D9), each in one split only; any other is gone
+    ///    (a split of two profiles saved before D9 separates on load).
     /// 2. Two tabs on screen are a split, in pane order, and sit together in the list; a split
     ///    either was in before is gone. Tabs that can't be a split (rule 1) never share the
     ///    screen: the focused one stays.
@@ -715,10 +777,43 @@ public final class TabStore {
         windows[index] = window
     }
 
-    /// Whether two tabs may be a split: different tabs of `window`, both private or both regular.
+    /// Whether two tabs may be a split: different tabs of `window`, both private or both regular,
+    /// and two regular ones of one profile (owner, D9 A, 2026-11-30: a split pairs tabs of one
+    /// profile only, so one window is signed in as one person).
     private func canPair(_ left: TabID, _ right: TabID, in window: WindowID) -> Bool {
         guard left != right, let a = tabs[left], let b = tabs[right] else { return false }
         return windowOfTab[left] == window && windowOfTab[right] == window && a.isPrivate == b.isPrivate
+            && (a.isPrivate || a.profileID == b.profileID)
+    }
+
+    /// Whether `tab` may share the screen with the tab on screen in `window`'s focused pane as one
+    /// split: Open in Other Pane offers only these (one mode, one profile: D9).
+    public func canPairWithShown(_ tab: TabID, in window: WindowID) -> Bool {
+        guard let shown = self.window(window)?.selectedTabID else { return tabs[tab] != nil }
+        return shown == tab || canPair(shown, tab, in: window)
+    }
+
+    /// A new empty tab for a split's empty half: `partner`'s mode and profile, right after it in
+    /// the list (`before`: right before it), not shown yet. The caller puts it in its pane.
+    private func emptyHalf(beside partner: TabID, windowIndex index: Int, before: Bool = false) -> TabID {
+        let date = now()
+        let partnerEntry = tabs[partner]
+        let isPrivate = partnerEntry?.isPrivate == true
+        let entry = TabEntry(
+            isPrivate: isPrivate, profileID: partnerEntry?.profileID ?? windows[index].profileID, createdAt: date
+        )
+        tabs[entry.id] = entry
+        windowOfTab[entry.id] = windows[index].id
+        emptyHalfTabIDs.insert(entry.id)
+        if isPrivate {
+            let at = windows[index].privateTabIDs.firstIndex(of: partner).map { before ? $0 : $0 + 1 }
+            windows[index].privateTabIDs.insert(entry.id, at: at ?? windows[index].privateTabIDs.count)
+        } else {
+            let at = windows[index].tabIDs.firstIndex(of: partner).map { before ? $0 : $0 + 1 }
+                .map { max($0, pinnedCount(windows[index].tabIDs)) }
+            windows[index].tabIDs.insert(entry.id, at: at ?? windows[index].tabIDs.count)
+        }
+        return entry.id
     }
 
     /// Puts a split's tabs next to each other in their list, left then right, at the place of the
@@ -993,6 +1088,22 @@ public final class TabStore {
         defer { settleSplits(index) }
         endFallbacks(besides: id, windowIndex: index)
         var window = windows[index]
+        // A tab of no split chosen while the focused pane shows the split's empty half (the empty
+        // tab Plain made, untouched): it takes that half's place, and the empty half goes with no
+        // trace, as a chosen tab filled the empty pane before. Not a tab that can't share the
+        // screen with the other half (another mode or profile): that one shows alone and the
+        // split stays an entry, its other half untouched (F17).
+        if pane == nil, !alone, !window.panes.contains(id), window.split(of: id) == nil, window.panes.count == 2,
+           let half = window.panes[window.focusedPane], emptyHalfTabIDs.contains(half), tabs[half]?.url == nil,
+           let other = window.panes[1 - window.focusedPane], canPair(other, id, in: window.id) {
+            let focused = window.focusedPane
+            removeEmptyHalf(half, windowIndex: index)
+            windows[index].panes[focused] = id
+            windows[index].focusedPane = focused
+            if let entry = tabs[id], !entry.isPrivate { windows[index].profileID = entry.profileID }
+            touch(id)
+            return
+        }
         // An ordinary choice of a tab that is not on screen: a tab with a split brings its split;
         // any other tab shows alone while a split is on screen (the split stays a pair).
         if pane == nil, !window.panes.contains(id) {
@@ -1019,10 +1130,13 @@ public final class TabStore {
                     let isPrivate = tabs[id]?.isPrivate == true
                     let list = isPrivate ? window.privateTabIDs : window.tabIDs
                     // Never a tab of another split: taking it would undo that split unasked.
-                    windows[index].panes[current] = replacement(
+                    // With no other tab to take it, the vacated pane is an empty tab: a split's
+                    // empty pane is a tab, never nil (section 4).
+                    let refill = replacement(
                         nearIndex: list.firstIndex(of: id), in: window, opener: nil, isPrivate: isPrivate,
                         profile: tabs[id]?.profileID ?? window.profileID, skippingSplits: true
-                    )
+                    ) ?? emptyHalf(beside: id, windowIndex: index, before: true)
+                    windows[index].panes[current] = refill
                     windows[index].focusedPane = target
                     if let entry = tabs[id], !entry.isPrivate { windows[index].profileID = entry.profileID }
                     touch(id)
@@ -1044,6 +1158,23 @@ public final class TabStore {
         touch(id)
     }
 
+    /// Takes an empty half out of its list and its split without a trace (no batch: nothing to
+    /// reopen). Its pane is left for the caller to fill.
+    private func removeEmptyHalf(_ id: TabID, windowIndex index: Int) {
+        guard let entry = tabs[id] else { return }
+        emptyHalfTabIDs.remove(id)
+        fallbackTabIDs.remove(id)
+        if entry.isPrivate {
+            windows[index].privateTabIDs.removeAll { $0 == id }
+        } else {
+            windows[index].tabIDs.removeAll { $0 == id }
+        }
+        windows[index].splits.removeAll { $0.tabs.contains(id) }
+        tabs[id] = nil
+        windowOfTab[id] = nil
+        clearOpeners(of: [id])
+    }
+
     /// Another tab of a fallback's list shows: the fallback is an ordinary empty tab from then on
     /// (`fallbackTabIDs`).
     private func endFallbacks(besides id: TabID, windowIndex index: Int) {
@@ -1058,6 +1189,7 @@ public final class TabStore {
     private func remove(_ id: TabID, windowIndex index: Int) {
         guard let entry = tabs[id] else { return }
         fallbackTabIDs.remove(id)
+        emptyHalfTabIDs.remove(id)
         var window = windows[index]
         let list = entry.isPrivate ? window.privateTabIDs : window.tabIDs
         let position = list.firstIndex(of: id)

@@ -85,12 +85,22 @@ final class CardsArchiveTests: XCTestCase {
     /// The mean brightness (0...1) of `element`'s picture on screen (below its title row), and
     /// the spread between its darkest and brightest samples: drawn words on paper spread wide,
     /// blank paper or a slab does not.
+    /// The screen the app shows on: the largest one. On the Duo unfolded, `XCUIScreen.main` is
+    /// the outer screen, dark while the inner one shows the app, so a shot of it reads black.
+    private var appScreen: XCUIScreen {
+        XCUIScreen.screens.max { a, b in
+            let x = a.screenshot().image.size, y = b.screenshot().image.size
+            return x.width * x.height < y.width * y.height
+        } ?? XCUIScreen.main
+    }
+
     private func brightness(of element: XCUIElement) -> (mean: CGFloat, spread: CGFloat) {
-        let shot = XCUIScreen.main.screenshot()
-        let image = shot.image
+        // The element's own picture: upright and from the screen it is on, wherever that is (the
+        // Duo's inner screen is a second display, held sideways in landscape).
+        let image = element.screenshot().image
         guard let cg = image.cgImage else { return (0, 0) }
         let scale = CGFloat(cg.width) / image.size.width
-        let frame = element.frame.intersection(CGRect(origin: .zero, size: image.size))
+        let frame = CGRect(origin: .zero, size: image.size)
         let lower = CGRect(x: frame.minX, y: frame.minY + frame.height * 0.12, width: frame.width * 0.8, height: frame.height * 0.6)
         let pixels = CGRect(x: lower.minX * scale, y: lower.minY * scale, width: lower.width * scale, height: lower.height * scale)
         guard pixels.width >= 1, pixels.height >= 1, let crop = cg.cropping(to: pixels.integral) else { return (0, 0) }
@@ -112,7 +122,7 @@ final class CardsArchiveTests: XCTestCase {
     }
 
     private func keep(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        let attachment = XCTAttachment(screenshot: appScreen.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)

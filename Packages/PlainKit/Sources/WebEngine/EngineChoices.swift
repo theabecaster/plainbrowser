@@ -54,6 +54,11 @@ nonisolated public enum EngineChoices {
     public static let thumbnailPixelsPerPoint: CGFloat = 3
     /// JPEG quality on disk: invisible loss at card size, a third of PNG's size and write time.
     public static let thumbnailJPEGQuality: CGFloat = 0.7
+    /// A snapshot whose 32 × 32 reduction has no channel more than this far (0–255) from its first
+    /// pixel is one flat color: the bare background of a page WebKit had not drawn yet when it
+    /// left the screen. It is dropped and the card draws the tab's site (a blank slab read as a
+    /// broken card, F10). Above JPEG and resampling noise, far below any page's text.
+    public static let blankThumbnailTolerance = 6
     /// The bar swipe's full-screen preview of a neighbour tab, in pixels per point (docs/plan.md,
     /// motion table): sharp enough full width, and a third fewer pixels than a 3x screen. Only the
     /// two neighbours of the tab on screen keep one.

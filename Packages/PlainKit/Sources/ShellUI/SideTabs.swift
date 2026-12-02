@@ -81,6 +81,12 @@ final class SideTabs: SideTabsDataSource {
         host?.swapSplit(id)
     }
 
+    /// Close Split from the entry's menu: both tabs as one close, with the Reopen toast (the
+    /// strip's and the sidebar's close is ⌘W's).
+    func closeSplit(_ id: UUID) {
+        host?.closeSplit(id, offer: .toast)
+    }
+
     func newTab(private isPrivate: Bool) {
         host?.openNewTab(private: isPrivate)
     }

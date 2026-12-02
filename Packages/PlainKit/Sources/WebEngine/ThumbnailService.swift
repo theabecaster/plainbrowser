@@ -17,10 +17,16 @@ public final class ThumbnailService {
     /// File writes and deletes run one after another in the order issued, so an older write can
     /// never land after a newer one or after the removal.
     private var fileWork: Task<Void, Never>?
+    /// Tabs whose thumbnail was removed: no picture until a new capture stores one, even while
+    /// the file's deletion is still queued (a read meanwhile would bring the old one back).
+    private var removed: Set<UUID> = []
 
     /// Test hook: called on the main thread after a capture's file is written, with the time the
     /// main thread waited for the snapshot and the off-main encode-and-write time.
     var onStored: ((UUID, _ snapshot: Duration, _ encodeAndWrite: Duration) -> Void)?
+    /// Test hook: keep a snapshot of one flat color (a test window WebKit never draws in still
+    /// measures the capture's cost).
+    var keepsFlatSnapshots = false
 
     init(directory: URL) {
         self.directory = directory
@@ -33,6 +39,11 @@ public final class ThumbnailService {
 
     func capture(_ webView: WKWebView, for tab: Tab) {
         guard webView.url != nil, webView.bounds.width > 0 else { return }
+        // A page not laid out again for its view's new width yet (a split's pane widening as the
+        // split goes off screen) would show its old, narrower layout beside a blank band: no
+        // picture of the page. The card keeps the one it has.
+        let laidOut = webView.scrollView.contentSize.width
+        guard laidOut == 0 || laidOut >= webView.bounds.width - 1 else { return }
         let configuration = WKSnapshotConfiguration()
         // WebKit multiplies `snapshotWidth` by the screen scale; aim for a fixed pixel density.
         let scale = max(1, webView.traitCollection.displayScale)
@@ -70,19 +81,62 @@ public final class ThumbnailService {
                 return
             }
             guard let image else { return }
-            self.cache.setObject(image, forKey: id as NSUUID, cost: Self.cost(of: image))
-            tab?.thumbnailRevision += 1
-            // A private tab's page never reaches the disk; its thumbnail lives in memory only.
-            guard !isPrivate else { return }
-            let url = self.fileURL(for: id)
-            let directory = self.directory
-            self.enqueue {
-                // Skip a capture a newer one or a removal already superseded.
-                guard self.generations[id] == generation else { return }
-                let encodeAndWrite = await Self.write(image, to: url, directory: directory)
-                self.onStored?(id, snapshotTime, encodeAndWrite)
+            Task { [weak self, weak tab] in
+                // A page that left the screen before WebKit drew it snapshots as its bare
+                // background: one flat color, white or the theme's (a blank slab of a card). It is
+                // no picture of the page: the card draws the tab's site instead, as for a tab never
+                // shown (docs/research/tab-model-2026-11-30.md, F10). Checked off the main thread.
+                let isBlank = await Self.isFlat(image)
+                guard let self, self.generations[id] == generation else { return }
+                if isBlank, !self.keepsFlatSnapshots {
+                    self.remove(id)
+                    tab?.thumbnailRevision += 1
+                    return
+                }
+                self.store(image, for: id, generation: generation, isPrivate: isPrivate, snapshotTime: snapshotTime)
+                tab?.thumbnailRevision += 1
             }
         }
+    }
+
+    private func store(_ image: UIImage, for id: UUID, generation: Int, isPrivate: Bool, snapshotTime: Duration) {
+        removed.remove(id)
+        cache.setObject(image, forKey: id as NSUUID, cost: Self.cost(of: image))
+        // A private tab's page never reaches the disk; its thumbnail lives in memory only.
+        guard !isPrivate else { return }
+        let url = fileURL(for: id)
+        let directory = directory
+        enqueue {
+            // Skip a capture a newer one or a removal already superseded.
+            guard self.generations[id] == generation else { return }
+            let encodeAndWrite = await Self.write(image, to: url, directory: directory)
+            self.onStored?(id, snapshotTime, encodeAndWrite)
+        }
+    }
+
+    /// Whether the picture is one flat color (`EngineChoices.blankThumbnailTolerance`): drawn
+    /// into 32 × 32 pixels (each the average of its area, so a line of text still darkens its
+    /// cells), no channel of any pixel strays from the first pixel's by more.
+    @concurrent
+    nonisolated static func isFlat(_ image: UIImage) async -> Bool {
+        guard let cg = image.cgImage else { return false }
+        let side = 32
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.interpolationQuality = .high
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        guard drawn else { return false }
+        let tolerance = EngineChoices.blankThumbnailTolerance
+        for index in stride(from: 0, to: pixels.count, by: 4) {
+            for channel in 0..<3 where abs(Int(pixels[index + channel]) - Int(pixels[channel])) > tolerance { return false }
+        }
+        return true
     }
 
     /// The tab's thumbnail if it is decoded in memory now, else nil. Never touches the disk.
@@ -92,6 +146,7 @@ public final class ThumbnailService {
 
     /// The tab's thumbnail, ready to draw without a decode on the main thread.
     public func thumbnail(for id: UUID) async -> UIImage? {
+        if removed.contains(id) { return nil }
         if let image = cache.object(forKey: id as NSUUID) { return image }
         let generation = generations[id]
         guard let image = await Self.read(fileURL(for: id)), generations[id] == generation else { return nil }
@@ -100,6 +155,7 @@ public final class ThumbnailService {
     }
 
     func remove(_ id: UUID) {
+        removed.insert(id)
         generations[id, default: 0] += 1
         cache.removeObject(forKey: id as NSUUID)
         let url = fileURL(for: id)

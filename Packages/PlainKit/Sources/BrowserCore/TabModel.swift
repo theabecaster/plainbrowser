@@ -79,6 +79,48 @@ public struct TabSplit: Identifiable, Hashable, Sendable, Codable {
     }
 }
 
+/// One entry of a window's list (docs/research/tab-model-2026-11-30.md, section 4): a tab, or a
+/// split's two tabs as one. The list's order is its tabs' order, with a split's halves always
+/// next to each other (`TabStore.seat`); this is that list read as entries, the one reading every
+/// surface shares (the strip, the sidebar, the wide switcher, Close and Reopen).
+public enum WindowEntry: Hashable, Sendable, Identifiable {
+    case tab(TabID)
+    case split(TabSplit)
+
+    /// The tab's id, or the split's own (stable through Swap Sides and a change of focus).
+    public var id: UUID {
+        switch self {
+        case .tab(let id): id
+        case .split(let split): split.id
+        }
+    }
+
+    /// The tabs it stands for, left then right.
+    public var tabIDs: [TabID] {
+        switch self {
+        case .tab(let id): [id]
+        case .split(let split): split.tabs
+        }
+    }
+
+    /// The tab a touch on the entry means when it names no half: the tab, or the split's focused half.
+    public var focusedTabID: TabID {
+        switch self {
+        case .tab(let id): id
+        case .split(let split): split.tabs[min(max(0, split.focused), split.tabs.count - 1)]
+        }
+    }
+
+    public var isSplit: Bool {
+        if case .split = self { return true }
+        return false
+    }
+
+    public func contains(_ tab: TabID) -> Bool {
+        tabIDs.contains(tab)
+    }
+}
+
 /// One window's tabs and what its panes show.
 ///
 /// A window has one pane, or two in a split (the Duo's inner screen). Each pane shows one tab or
@@ -97,8 +139,11 @@ public struct TabWindow: Identifiable, Hashable, Sendable {
     /// The tab each pane shows; nil shows the start page. One or two panes.
     public internal(set) var panes: [TabID?]
     public internal(set) var focusedPane: Int
-    /// The window's splits, on screen or not. `panes` says what is on screen; this says which
-    /// tabs belong together. `TabStore` keeps the two in step (`settleSplits`).
+    /// The window's splits, on screen or not: the list's split entries (`TabStore.entries`), each
+    /// with its id and its own focus. `panes` says what is on screen; this says which tabs are one
+    /// entry. A split is two tabs of one mode and, when regular, one profile (D9); a half may be an
+    /// empty tab (a split's empty pane is a tab, never nil). `TabStore` keeps the two in step
+    /// (`settleSplits`).
     public internal(set) var splits: [TabSplit]
 
     public init(

@@ -53,6 +53,8 @@ public protocol SideTabsDataSource: AnyObject {
     func separateSplit(_ id: UUID)
     /// Swap Sides.
     func swapSplit(_ id: UUID)
+    /// Close Split: both tabs as one close, the same close as the switcher's split card.
+    func closeSplit(_ id: UUID)
     /// The window a tab dragged out of the list asks for where it lands outside a window (an
     /// iPad's screen edge): a new window showing its page. Nil: the drag carries only the link.
     func newWindowActivity(for id: UUID) -> NSUserActivity?
@@ -71,6 +73,7 @@ public extension SideTabsDataSource {
     func closeOthersTargets(keeping id: UUID) -> [UUID] { [] }
     func closeOtherTabs(keeping id: UUID, targets: [UUID]) {}
     func swapSplit(_ id: UUID) {}
+    func closeSplit(_ id: UUID) {}
     /// The list's entries: tabs, with each split's two as one.
     var entries: [TabListEntry] { TabListEntries.make(tabs: tabs, splits: splits) }
     func newWindowActivity(for id: UUID) -> NSUserActivity? { nil }

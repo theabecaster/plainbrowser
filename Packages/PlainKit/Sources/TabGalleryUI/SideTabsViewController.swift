@@ -326,8 +326,9 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     public func collectionView(
         _ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
-        let rows = diffable.itemIdentifier(for: indexPath).flatMap { items[$0]?.tabs.count } ?? 1
-        return CGSize(width: SidebarState.expanded.width, height: SideTabMetrics.rowHeight * CGFloat(rows))
+        // Every entry is one row, a split too (owner, 2026-12-01: "the side view tabs should
+        // also only take the same space as a single tab").
+        CGSize(width: SidebarState.expanded.width, height: SideTabMetrics.rowHeight)
     }
 
     // MARK: Tabs
@@ -443,7 +444,12 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
                 self?.dataSource.swapSplit(split.id)
                 self?.reloadTabs()
             },
-            closeHalf: { [weak self] half in self?.close(half == 1 ? split.right : split.left) }
+            closeHalf: { [weak self] half in self?.close(half == 1 ? split.right : split.left) },
+            closeSplit: { [weak self] in
+                Haptic.close.play()
+                self?.dataSource.closeSplit(split.id)
+                self?.reloadTabs()
+            }
         )
     }
 

@@ -178,6 +178,9 @@ struct TierTests {
         defer { harness.cleanUp() }
         var timings: [(snapshot: Duration, write: Duration)] = []
         harness.pool.thumbnails.onStored = { _, snapshot, write in timings.append((snapshot, write)) }
+        // The test window is never drawn on screen, so its snapshots are one flat color, which
+        // the service drops as no picture (`ThumbnailService.isFlat`); this measures the cost.
+        harness.pool.thumbnails.keepsFlatSnapshots = true
         let tab = harness.pool.makeTab()
         for round in 0..<10 {
             harness.pool.attach(tab, to: harness.container)

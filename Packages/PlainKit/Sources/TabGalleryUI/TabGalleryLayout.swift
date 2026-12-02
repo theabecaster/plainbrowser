@@ -306,6 +306,35 @@ struct TabGalleryMetrics: Equatable {
         return CGPoint(x: x, y: y)
     }
 
+    // MARK: Split cards (docs/research/tab-model-2026-11-30.md, section 6.1)
+
+    /// Each of `count` cards' slot: its entry's place. A split's right half (`rightHalves`, by
+    /// index; its left half is the card before it) shares its left half's slot: a split is one
+    /// card, one unit wide (owner, 2026-12-01: "One card wide, same scale"). Every other card
+    /// has a slot of its own.
+    static func entrySlots(count: Int, rightHalves: Set<Int>) -> [Int] {
+        var slots: [Int] = []
+        slots.reserveCapacity(max(0, count))
+        var slot = -1
+        for index in 0..<max(0, count) {
+            if !(index > 0 && rightHalves.contains(index)) { slot += 1 }
+            slots.append(slot)
+        }
+        return slots
+    }
+
+    /// A split card's half: its width, half a card's less the seam's share
+    /// (`FixedChoices.switcherSplitSeam`), so each pane shows at the scale of a whole page on any
+    /// other card.
+    var splitHalfWidth: CGFloat {
+        max(1, ((cardWidth - CGFloat(FixedChoices.switcherSplitSeam)) / 2).rounded(.down))
+    }
+
+    /// How far a half's center sits from its card's center.
+    var splitHalfOffset: CGFloat {
+        (cardWidth - splitHalfWidth) / 2
+    }
+
     // MARK: Scrolling
 
     /// The scroll distance between two resting positions: one card, or one grid page.

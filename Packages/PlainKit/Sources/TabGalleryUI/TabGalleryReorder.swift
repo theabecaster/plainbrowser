@@ -13,7 +13,8 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
     }
 
     public func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: any UIDragSession) -> [UIDragItem] {
-        guard let (id, _) = dragCard(interaction), let item = tabItem(id) else { return [] }
+        // A split card is managed from its menu (Separate Tabs first); it does not drag apart.
+        guard let (id, _) = dragCard(interaction), let item = tabItem(id), !isSplitCard(id) else { return [] }
         let provider = item.url.map { NSItemProvider(object: $0 as NSURL) } ?? NSItemProvider()
         let dragItem = UIDragItem(itemProvider: provider)
         dragItem.localObject = id as NSUUID
@@ -32,7 +33,8 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
     }
 
     public func dragInteraction(_ interaction: UIDragInteraction, sessionWillBegin session: any UIDragSession) {
-        guard let (id, card) = dragCard(interaction), let slot = slotOf(id) else { return }
+        // The drag counts places by card (a split card's hole closes while cards make room).
+        guard let (id, card) = dragCard(interaction), let slot = order.firstIndex(of: id) else { return }
         // The lifted preview stands in for the card while it moves.
         Signposts.signposter.emitEvent(Signposts.galleryReorder, "lift")
         reorder = (id, slot)
@@ -118,7 +120,7 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
     /// The slot under `location` (in the gallery's view): the card whose uncovered part is under
     /// the finger in the cascade, the nearest card in the grid.
     func slot(at location: CGPoint) -> Int? {
-        let count = order.count
+        let count = slotCount
         guard count > 0, metrics.width > 0 else { return nil }
         let offset = scrollView.contentOffset.x + motion.scrollShift
         guard let range = metrics.candidateRange(offset: offset, count: count) else { return nil }
@@ -143,7 +145,13 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
     }
 
     private func moveReorder(toward location: CGPoint) {
-        guard let current = reorder, let target = slot(at: location), target != current.slot else { return }
+        guard let current = reorder, let slot = slot(at: location) else { return }
+        // The slot is a card's place: a split card is one, so the tab lands before its left
+        // half, never between its halves.
+        let others = order.filter { $0 != current.id }
+        let otherSlots = slotMap(others)
+        let target = others.firstIndex { (otherSlots[$0] ?? 0) >= slot } ?? others.count
+        guard target != current.slot else { return }
         reorder = (current.id, target)
         // Everyone else keeps their order around the dragged card's new place.
         var arranged = order.filter { $0 != current.id }
@@ -154,17 +162,22 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
         Haptic.selection.play(in: view, at: location)
     }
 
-    /// Puts every card back at its index.
+    /// Puts every card back at its resting place (a split card's hole too).
     func restoreSlots() {
-        applyArrangement(order)
+        applySlots(restingSlots())
     }
 
     private func applyArrangement(_ arranged: [UUID]) {
-        for (slot, id) in arranged.enumerated() {
+        applySlots(slotMap(arranged))
+    }
+
+    private func applySlots(_ slots: [UUID: Int]) {
+        for (id, slot) in slots {
             guard let old = slotOf(id), old != slot else { continue }
             if id != reorder?.id { motion.displace(id, by: CGFloat(old - slot)) }
             setSlot(slot, for: id)
         }
+        refreshSlotOrder()
         layoutCards()
         motion.run(in: view)
     }
@@ -188,7 +201,7 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
         if autoScroll == nil {
             autoScroll = AutoScroller(view: view) { [weak self] delta in
                 guard let self else { return }
-                let maxOffset = metrics.maxOffset(for: order.count)
+                let maxOffset = metrics.maxOffset(for: slotCount)
                 let x = min(max(scrollView.contentOffset.x + delta, 0), maxOffset)
                 scrollView.contentOffset.x = x
                 if let location = autoScroll?.location { moveReorder(toward: location) }

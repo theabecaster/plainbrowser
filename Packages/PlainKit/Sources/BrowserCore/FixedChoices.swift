@@ -1379,13 +1379,21 @@ public enum FixedChoices {
     /// opacity, the same language as the dim over the unfocused pane. Enough to tell the halves
     /// apart at a glance, with the title still readable.
     public static let splitEntryUnfocusedAlpha: CGFloat = 0.55
-    /// The unfocused half's own close button: a step stronger than its tile and title, so it reads
-    /// as a control that works (design review, 2026-11-30: at 0.55 it looked disabled), still
-    /// quieter than the focused half's.
-    public static let splitEntryUnfocusedCloseAlpha: CGFloat = 0.75
+
     /// Characters of a page's title in the entry's Close "<title>" items: two fit a menu's width
     /// on the Duo's inner screen without wrapping.
     public static let splitEntryMenuTitleLimit = 24
+    /// A split takes one entry's space on every wide surface (owner, 2026-12-01: "One card wide,
+    /// same scale"; "the tab bar tabs should also only take one tab space on the bar on top and
+    /// the side view tabs should also only take the same space as a single tab"): one card in the
+    /// switcher, its panes side by side at a whole page's scale; one tab's width in the strip and
+    /// one row's height in the sidebar, its sites' icons joined. Chrome's and Arc's split is one
+    /// tab in every list too. Phones and the outer screen keep two cards: a split cannot show
+    /// there.
+    public static let switcherSplitIsOneCard = true
+    /// The gap between the two halves of a split card, in points: a hairline seam, so the pair
+    /// reads as one card with two pages rather than two cards (the grid's gap is 16).
+    public static let switcherSplitSeam: Double = 4
     /// Closing a half of a split ends the split: the page left takes the whole window, and no
     /// empty pane or empty tab stands where the closed one was (owner, 2026-11-29: "the one left
     /// should become a single view, not give me an empty tab on the closed one").

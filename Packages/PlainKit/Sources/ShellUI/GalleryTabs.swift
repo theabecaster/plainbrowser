@@ -11,6 +11,10 @@ import WebEngine
 protocol GalleryHost: AnyObject {
     func galleryOpenTab(_ id: TabID)
     func galleryCloseTab(_ id: TabID)
+    /// A split card's ×, swipe or Close Split: both tabs as one close.
+    func galleryCloseSplit(_ id: UUID)
+    func separateSplit(_ id: UUID)
+    func swapSplit(_ id: UUID)
     func galleryCloseAll(private isPrivate: Bool, profile: ProfileID)
     /// Close Other Tabs from a card's menu (`closeOtherTabs(besides:offer:source:)`).
     func galleryCloseOthers(keeping id: TabID, confirmed: [TabID])
@@ -70,13 +74,43 @@ final class GalleryTabs: TabGalleryDataSource {
     var supportsPrivateTabs: Bool { true }
     /// Only for the window's own mode: a split shows one mode (docs/decisions.md, "Private as a
     /// clear mode on wide screens"), so the other list's cards open in the focused pane instead.
+    /// And only for the window's own profile: a split pairs one profile's tabs (D9).
     var canOpenInOtherPane: Bool {
         guard let host else { return false }
         return host.galleryCanOpenInOtherPane && isShowingPrivateTabs == host.showsPrivateMode
+            && (isShowingPrivateTabs || shownProfile == engineTabs.activeProfile)
     }
 
     func openInOtherPane(_ id: UUID) {
         host?.galleryOpenInOtherPane(id)
+    }
+
+    /// The shown list's splits where a split can show (a wide window): one card each. Elsewhere
+    /// none, and a split's two tabs are two cards (docs/research/tab-model-2026-11-30.md,
+    /// principle 6).
+    var splits: [TabListSplit] {
+        guard let host, host.galleryCanOpenInOtherPane else { return [] }
+        let shown = engineTabs.shownSplit?.id
+        let listed = Set(engineTabs.entries(private: isShowingPrivateTabs, profile: shownProfile).map(\.id))
+        return engineTabs.splits(private: isShowingPrivateTabs).compactMap { split in
+            guard split.tabs.allSatisfy(listed.contains) else { return nil }
+            return TabListSplit(
+                id: split.id, left: split.tabs[0], right: split.tabs[1], focused: split.focused, isOnScreen: split.id == shown
+            )
+        }
+    }
+
+    func closeSplit(_ id: UUID) {
+        host?.galleryCloseSplit(id)
+        offeredBatch = isShowingPrivateTabs ? nil : host?.galleryLastClosedBatch
+    }
+
+    func separateSplit(_ id: UUID) {
+        host?.separateSplit(id)
+    }
+
+    func swapSplit(_ id: UUID) {
+        host?.swapSplit(id)
     }
     /// The archive of the list shown: each profile's is counted, and Archived Tabs presents the
     /// shown one's. Private tabs are never archived.
@@ -178,8 +212,14 @@ final class GalleryTabs: TabGalleryDataSource {
     }
 
     /// The store's entries, without making engine tabs or gallery items.
+    /// Counts cards: where a split shows as one (a wide window), a split counts one, as it is one
+    /// card, one tab in the strip and one row in the sidebar (owner, 2026-12-01); elsewhere each
+    /// tab is a card.
     func cardCount(private isPrivate: Bool) -> Int {
-        engineTabs.entries(private: isPrivate, profile: shownProfile).count
+        guard host?.galleryCanOpenInOtherPane == true else {
+            return engineTabs.entries(private: isPrivate, profile: shownProfile).count
+        }
+        return engineTabs.store.entries(in: engineTabs.windowID, private: isPrivate, profile: shownProfile).count
     }
 
     /// Lists `profile`'s regular tabs (the switcher, or the window's profile when the gallery

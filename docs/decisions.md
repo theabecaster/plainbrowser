@@ -5934,3 +5934,80 @@ From the polish backlog (sidebar, start and downloads lanes' reviews).
   the status items, out of reach. The clearance now holds the screen's left and right sides, and
   the sidebar's first row goes on the bar's row by the sidebar's screen side. The sidebar's rows
   themselves don't mirror yet (polish backlog).
+
+## Splits are list entries; one card in the wide switcher; an empty pane never closes its partner (2026-12-01, split lane)
+
+docs/research/tab-model-2026-11-30.md, F5, F17, section 4, section 6.1, lanes 7 and 8, owner answer D9.
+
+- **Entries, read from the store.** `TabStore.entries(in:private:profile:)` reads a list as
+  entries: a tab, or a split with its id and its own focus (`WindowEntry`). The store keeps its
+  flat order with a split's halves seated together (`seat`), so the entries are that order read
+  once and need no list of their own; the session format is unchanged (splits were saved with id
+  and focus since `v13.tabSplits`). Rejected: an `[Entry]` list in `TabWindow` (every open, move,
+  close and reopen rewritten for the same behaviour, and a schema change).
+- **A split's empty pane is an empty tab** (section 4: a pane is never nil). Open in Other Pane
+  with nothing to keep the first pane leaves an empty tab there, of its partner's mode and
+  profile. It is an empty half (`TabStore.emptyHalfTabIDs`, memory only, restored for a split on
+  screen at launch): a tab chosen while it has the focus takes its place and it goes with no
+  trace, as a chosen tab filled the empty pane before; something typed into it makes it the
+  user's. Sessions saved with a nil pane beside a page come back with the empty tab, so a split
+  the owner had open survives the update.
+- **One profile per split (D9 = A).** `canPair` refuses two profiles: Open in Other Pane on another
+  profile's tab shows it alone, the switcher offers Open in Other Pane only on the window's own
+  profile, and a split of two profiles saved before separates on load (the focused tab stays).
+- **F17: an empty pane never closes its partner.** A tab of the other mode shown from a split's
+  empty half shows alone; the split stays an entry of its own mode, both halves open. Replaces
+  `endSplitOfOtherMode` ("A split shows one mode", 2026-11-28), which closed the partner's pane.
+- **One card in the wide switcher (F5).** A split is one card, two units wide: its two pages at a
+  4 pt seam (`FixedChoices.switcherSplitSeam`), in one row (a hole is left rather than break it),
+  one × reading Close Split, its swipe closing the split, its menu Separate Tabs, Swap Sides,
+  Close each half, Close Split. Close Split is one close (one batch: Reopen, its toast and ⌘Z
+  bring the split back). The zoom between page and card runs over both panes at once: the split
+  shrinks whole into its card and grows whole from it, instead of the focused half alone (the
+  doc's "focused half zooms, the other fades in"; one picture is simpler and reads as one card).
+  Built from the two tab cards the switcher already draws, side by side, so thumbnails, swipe and
+  close motion stay the cards' own. Replaces "Not chosen: one card in the switcher" (2026-11-29).
+  Phones and the outer screen keep two cards (principle 6).
+- **Close Other Tabs keeps the entry** (tab-menus lane's rule, widened here): `TabStore.tabsKept`
+  is the entry's tabs, so both halves of a split stay, an empty half too; the switcher's split card
+  offers it in its menu (`FixedChoices.closeOthersKeepsSplitPartner` stays true).
+- **Close Split everywhere a split is one entry:** the strip's and the sidebar's split menus have
+  it too, through the same batch close (one Reopen, with the toast).
+- **A blank snapshot is no picture.** A page that leaves the screen before WebKit draws it
+  snapshots as its bare background (white or the theme's): a blank slab of a card, and a black
+  half on a split card. Reproduced the same on dev (Duo inner, light and dark). A snapshot of one
+  flat color (`ThumbnailService.isFlat`, a 32 × 32 reduction off the main thread,
+  `EngineChoices.blankThumbnailTolerance`) is dropped, and the card draws the tab's site as for a
+  tab never shown (F10). With a split on screen the switcher also takes a fresh picture of the
+  other pane as it opens, so both halves show their pages as they are. Rejected: waiting for
+  WebKit's first paint before every snapshot (no public signal; the flat check catches every
+  cause, a crashed page too).
+- **Perf, an A/B against dev** (`SplitPerfTests`, iPad Pro 13-inch simulator, Debug, 20 tabs with
+  3 splits, 5 iterations, 3 interleaved rounds): `gallery.show` 0.452 / 0.453 / 0.452 s against
+  dev's 0.453 / 0.452 / 0.452; `gallery.openTab` 0.442 / 0.444 / 0.441 s against 0.444 / 0.442 /
+  0.438. No change.
+- **Left for later:** a split card does not drag (Separate Tabs first).
+
+## A split takes one entry's space everywhere (2026-12-01, split lane)
+
+Owner, 2026-12-01: "One card wide, same scale"; then "the tab bar tabs should also only take one
+tab space on the bar on top and the side view tabs should also only take the same space as a
+single tab". Supersedes the two-unit split card and the two-tab-wide, two-row-tall entries above
+(and "Each half of a split's entry has its close", 2026-11-30).
+
+- **Switcher:** a split is one card, one card wide: its two panes side by side at the 4 pt seam,
+  each drawn at the scale of a whole page on any other card (`TabGalleryMetrics.splitHalfWidth`;
+  each half's picture is decoded for its own shape, never cropped to a whole card's). One outline,
+  one × (Close Split), the same menu, the zoom over both panes (the split's area is the page's,
+  so the zoom lands on the card's shape). A split's halves share one slot; no holes.
+- **Strip:** a split is one tab's width: the two sites' icons side by side, joined
+  (`SplitIcons`, the split's mark), then the focused half's title; on screen one × (Close Split). A
+  tap shows the split with the half used last focused. It drags as one entry (it already moved
+  whole). "+N" counts entries.
+- **Sidebar:** one row, as tall as any row, built the same way; one × (Close Split). Each half
+  still closes from the row's menu (Close "<title>" for each).
+- **Counts:** state-rules did not say how a split counts. Chosen: entries. Where a split shows as
+  one (a wide window) the switcher's "Tabs 5" and the strip's "+N" count it once, as the user
+  sees one thing; phones count its two tabs, which are two cards there. Close All and Close
+  Other Tabs still name the tabs they close.
+- **Left for later:** the switcher's split card does not drag (Separate Tabs first).

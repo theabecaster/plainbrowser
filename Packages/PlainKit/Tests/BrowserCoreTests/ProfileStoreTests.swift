@@ -69,20 +69,19 @@ import Testing
         #expect(store.tabs(in: window, private: true).map(\.id) == [secret])
     }
 
-    @Test func aSplitsFocusedPaneDecidesTheProfile() throws {
+    /// A split pairs one profile's tabs (D9): another profile's tab never joins the screen as a
+    /// half; it shows alone and the window takes its profile.
+    @Test func aTabOfAnotherProfileShowsAloneNotAsAHalf() throws {
         let store = makeStore()
         let window = store.windows[0].id
         let work = try #require(store.addProfile(named: "Work"))
         let a = store.open(url("a"))
         let w = store.open(url("w"), inBackground: true, profile: work)
         store.split(window, showing: w)
+        #expect(store.windows[0].panes == [w])
         #expect(store.profileID(of: window) == work)
-        store.focusPane(0, in: window)
+        store.select(a)
         #expect(store.profileID(of: window) == Profile.defaultID)
-        store.focusPane(1, in: window)
-        store.closePane(1, in: window)
-        #expect(store.selectedTabID(in: window) == a)
-        #expect(store.profileID(of: window) == Profile.defaultID, "the pane left decides")
     }
 
     @Test func closingATabShowsOneOfTheSameProfile() throws {

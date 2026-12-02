@@ -85,8 +85,17 @@ final class CardsArchiveTests: XCTestCase {
     /// The mean brightness (0...1) of `element`'s picture on screen (below its title row), and
     /// the spread between its darkest and brightest samples: drawn words on paper spread wide,
     /// blank paper or a slab does not.
+    /// The screen the app shows on: the largest one. On the Duo unfolded, `XCUIScreen.main` is
+    /// the outer screen, dark while the inner one shows the app, so a shot of it reads black.
+    private var appScreen: XCUIScreen {
+        XCUIScreen.screens.max { a, b in
+            let x = a.screenshot().image.size, y = b.screenshot().image.size
+            return x.width * x.height < y.width * y.height
+        } ?? XCUIScreen.main
+    }
+
     private func brightness(of element: XCUIElement) -> (mean: CGFloat, spread: CGFloat) {
-        let shot = XCUIScreen.main.screenshot()
+        let shot = appScreen.screenshot()
         let image = shot.image
         guard let cg = image.cgImage else { return (0, 0) }
         let scale = CGFloat(cg.width) / image.size.width
@@ -112,7 +121,7 @@ final class CardsArchiveTests: XCTestCase {
     }
 
     private func keep(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        let attachment = XCTAttachment(screenshot: appScreen.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)

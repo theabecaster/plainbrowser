@@ -164,6 +164,12 @@ extension BrowserViewController {
             tabs.setShowingPrivateTabs(false)
             tabsUI.gallery?.showList(tick: true)
         } else {
+            // A private page's sheet (Share, the page sheet) goes first: nothing of it shows as
+            // the shield leaves. The switcher's list turns regular too, so the new tab's field
+            // can open while the switcher fades.
+            let root = navigationController ?? self
+            if root.presentedViewController != nil { root.dismiss(animated: false) }
+            tabsUI.galleryTabs?.setShowingPrivateTabs(false)
             leavePrivate()
         }
         updatePrivateShield(animated: true)

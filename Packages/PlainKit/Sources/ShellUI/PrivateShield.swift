@@ -116,7 +116,10 @@ final class PrivateShield: UIView {
     /// The cover (the mark alone) or the locked screen, with the button named for `biometry`.
     func set(_ look: Look, biometry: PrivateLockBiometry) {
         self.look = look
-        controls.isHidden = look == .cover
+        // The cover keeps the controls' room, so the mark stays put as the locked screen takes
+        // its place.
+        controls.alpha = look == .cover ? 0 : 1
+        controls.isUserInteractionEnabled = look == .locked
         unlockButton.configuration?.title = PrivateLockRules.unlockTitle(biometry)
         unlockButton.configuration?.image = UIImage(systemName: PrivateLockRules.unlockSymbol(biometry))
         // The cover is one element ("Private tabs hidden"); the locked screen reads its title

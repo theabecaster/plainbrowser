@@ -187,6 +187,19 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
         return (CGRect(x: x, y: y, width: side, height: side), CGRect(x: x + side + SplitIcons.joint, y: y, width: side, height: side))
     }
 
+    /// Puts the tile where `frame` is (in the cell's coordinates), scaled to it, or home with nil:
+    /// a split's icon handed to this row (`SideTabsCombine.separate`) springs home from there.
+    func setTileStart(_ frame: CGRect?) {
+        guard let frame else {
+            tile.transform = .identity
+            return
+        }
+        let home = SideTabMetrics.tileFrame(rowHeight: bounds.height)
+        let scale = frame.width / home.width
+        tile.transform = CGAffineTransform(translationX: frame.midX - home.midX, y: frame.midY - home.midY)
+            .scaledBy(x: scale, y: scale)
+    }
+
     /// Where the dragged tab lands in this row when it combines, in the cell's coordinates.
     var joinSlotFrame: CGRect { Self.joinedTileFrames(rowHeight: bounds.height).right }
 

@@ -245,6 +245,9 @@ final class SplitIcons: UIView {
         }
     }
 
+    /// The two tiles' frames as they show now, transforms included.
+    var tileFrames: [CGRect] { tiles.map(\.frame) }
+
     /// A pinch spreading the split apart (`SideTabsCombine`): at `progress` 1 the right icon
     /// stands on the row below, in a tab's tile place, and the left one in its row's; past 1 the
     /// right one keeps going (the caller rubber-bands it). 0 puts both back.
@@ -320,6 +323,12 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragH
         super.prepareForReuse()
         split = nil
         setSeparation(0)
+    }
+
+    /// Where the two icons stand now (a pinch may have moved them), in `view`'s coordinates.
+    func iconFrames(in view: UIView) -> (left: CGRect, right: CGRect) {
+        let frames = icons.tileFrames
+        return (icons.convert(frames[0], to: view), icons.convert(frames[1], to: view))
     }
 
     /// A pinch spreading this row apart: the right icon follows toward the row below

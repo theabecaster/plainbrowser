@@ -112,14 +112,30 @@ extension SideTabsViewController {
         if let cell = collectionView.cellForItem(at: indexPath) as? SideTabCell {
             coordinator.drop(drop.dragItem, intoItemAt: indexPath, rect: cell.joinSlotFrame)
         }
-        clearCombineTarget()
-        guard dataSource.combine(draggedTab.id, onto: targetTab.id) else {
+        // The row keeps its armed look: it already shows the split's row it becomes.
+        target.timer?.invalidate()
+        combineTarget = nil
+        // Where the dragged row stood: the rows under it close its gap.
+        let gapY = diffable.indexPath(for: id).flatMap { collectionView.layoutAttributesForItem(at: $0) }?.frame.minY
+        // The armed row already shows the split's joined icons, so the split's row takes its place
+        // as is, with no fade (the host reloads the list as the split shows); only the rows under
+        // the dragged one move, up into its place. Under Reduce Motion the list cross-fades.
+        let moves = gapY != nil && !Motion.prefersCrossfade
+        rowsMoveThemselves = moves
+        let combined = dataSource.combine(draggedTab.id, onto: targetTab.id)
+        if combined { reloadTabs() }
+        rowsMoveThemselves = false
+        guard combined else {
+            (collectionView.cellForItem(at: indexPath) as? SideTabCell)?.setCombineArmed(false)
             Haptic.nothingThere.play(in: view)
             return
         }
         Haptic.drop.play(in: view)
-        // After UIKit has finished the drop, as a reorder's (`didReorder`).
-        DispatchQueue.main.async { [weak self] in self?.reloadTabs() }
+        guard moves, let gapY else { return }
+        collectionView.layoutIfNeeded()
+        let moved = collectionView.visibleCells.filter { $0.frame.minY >= gapY }
+        for row in moved { row.transform = CGAffineTransform(translationX: 0, y: row.frame.height) }
+        Motion.animate(Motion.reflow) { for row in moved { row.transform = .identity } }
     }
 
     // MARK: VoiceOver: Split With…
@@ -157,6 +173,47 @@ extension SideTabsViewController {
     }
 
     // MARK: Separate: a pinch apart on a split's row
+
+    /// Separates the split whose row the pinch spread, handing its two icons to the two rows: the
+    /// left tab's row takes the split's place with its tile growing from the joined left icon,
+    /// the right tab's row comes in under it with its tile from where the fingers left the right
+    /// icon, and the rows below move down one. One picture of each tab the whole way, no fade.
+    /// Under Reduce Motion the list cross-fades.
+    private func separate(_ split: UUID, from cell: SplitSideCell?) {
+        guard case .split(_, let left, let right) = items[split] else { return }
+        // Where the two icons stand now, in the list's coordinates.
+        let icons = cell.map { $0.iconFrames(in: collectionView) }
+        let below = cell.map(\.frame.maxY) ?? 0
+        guard let icons, !Motion.prefersCrossfade else {
+            Motion.crossfadeMode(collectionView) {
+                self.dataSource.separateSplit(split)
+                self.reloadTabs()
+            }
+            return
+        }
+        // The host may read the list again as the panes change: that pass takes the rows at once too.
+        rowsMoveThemselves = true
+        dataSource.separateSplit(split)
+        reloadTabs()
+        rowsMoveThemselves = false
+        collectionView.layoutIfNeeded()
+        let rightRow = diffable.indexPath(for: right.id).flatMap { collectionView.cellForItem(at: $0) }
+        var moved: [UIView] = []
+        for case let row as SideTabCell in collectionView.visibleCells {
+            if row === rightRow || row.frame.minY < below { continue }
+            // Rows under the new one were a row higher a moment ago.
+            row.transform = CGAffineTransform(translationX: 0, y: -row.frame.height)
+            moved.append(row)
+        }
+        let leftRow = diffable.indexPath(for: left.id).flatMap { collectionView.cellForItem(at: $0) } as? SideTabCell
+        leftRow?.setTileStart(collectionView.convert(icons.left, to: leftRow))
+        (rightRow as? SideTabCell)?.setTileStart(collectionView.convert(icons.right, to: rightRow))
+        Motion.animate(Motion.reflow) {
+            for row in moved { row.transform = .identity }
+            leftRow?.setTileStart(nil)
+            (rightRow as? SideTabCell)?.setTileStart(nil)
+        }
+    }
 
     func installSeparatePinch() {
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(separatePinched(_:)))
@@ -239,10 +296,7 @@ extension SideTabsViewController {
                 return
             }
             // No haptic: the threshold said it while the fingers were down (one per outcome).
-            // The right icon already stands on the row below: the rows take over from there.
-            dataSource.separateSplit(state.split)
-            UIView.performWithoutAnimation { cell?.setSeparation(0) }
-            reloadTabs()
+            separate(state.split, from: cell)
         default:
             break
         }

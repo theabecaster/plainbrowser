@@ -68,6 +68,8 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     var separatePinch: SidebarSeparatePinch?
     /// The separate pinch's delegate, kept alive here (a recognizer holds its delegate weakly).
     var separatePinchGate: SeparatePinchGate?
+    /// `reloadTabs` applies the rows without the diffable animation: the caller moves them.
+    var rowsMoveThemselves = false
     /// The row holding the focused pane's tab.
     private var focusedID: UUID?
     private var focusedTabID: UUID?
@@ -393,7 +395,8 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         focusedID = focused
         focusedTabID = focusedTab
         otherID = other
-        let animated = old.numberOfItems > 0 && view.window != nil
+        // A caller that moves the rows itself (the pinch's separation) takes the new rows at once.
+        let animated = old.numberOfItems > 0 && view.window != nil && !rowsMoveThemselves
         if focusMoved { needsFocusScroll = true }
         if modeChanged, view.window != nil {
             // The rows of the mode left go in one quick fade, the new ones come in with it.

@@ -313,8 +313,15 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
 - A parked split reopened from a closed batch (Close All Tabs, a closed window) comes back with
   its left half focused, not the half that had the focus: the batch records the window's focus,
   not each split's.
-- The switcher shows a split as two neighbouring cards. One card would need a composed thumbnail
-  and a zoom into two panes.
+- The switcher's split card does not drag (Separate Tabs first); the strip and the sidebar move
+  a split whole.
+- A parked split in the strip: the two joined icons read as two badges once the selection
+  outline is gone; a shared backing would tie them (design review, 2026-12-01).
+- The sidebar rail's split row: the two icons fill the rail; slightly smaller icons with more
+  inset would show the row's plate (design review, 2026-12-01).
+- A page in a narrow pane renders its text smaller than full width (WebKit's pane layout), so a
+  split card's halves read smaller than a whole-page card although drawn at the pane's own scale.
+  Check on the device whether the panes themselves should keep a page's text size.
 - No drop of a tab onto a split's entry to replace a half (the strip's drag is the system
   reorder session).
 - A bar swipe to a neighbour out of a split lands on the neighbour alone: the page slides in the

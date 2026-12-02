@@ -1,3 +1,4 @@
+import BrowserCore
 import CoreGraphics
 import Foundation
 import Testing

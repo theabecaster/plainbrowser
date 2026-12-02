@@ -375,6 +375,14 @@ final class SplitEntryTests: XCTestCase {
         let split = sidebar.descendants(matching: .any).matching(identifier: "sideSplit").firstMatch
         wait("one row for the split", timeout: 10) { split.exists && rows.count == 1 }
         shot("split-row-one-height")
+        // The sidebar steps back to the rail while a split is on screen: A takes the window, the
+        // titled sidebar comes back, and the split's row shows its close button.
+        rows.firstMatch.tap()
+        wait("page A alone, the rows titled", timeout: 10) {
+            self.heading(app, "A").exists && !self.heading(app, "B").exists && split.frame.width > 200
+        }
+        // The sidebar's spring back to its titled width.
+        Thread.sleep(forTimeInterval: 1)
         split.coordinate(withNormalizedOffset: CGVector(dx: (split.frame.width - 26) / split.frame.width, dy: 0.5)).tap()
         let reopen = app.buttons["toastButton"]
         XCTAssertTrue(reopen.waitForExistence(timeout: 3.5), "Close Split offers Reopen")

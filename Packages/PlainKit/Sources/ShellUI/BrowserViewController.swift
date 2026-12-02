@@ -1405,6 +1405,13 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     func debugSettleCollapse(at target: CGFloat) {
         settleCollapse(at: target, animated: true)
     }
+
+    /// The top bar walk's slow collapse (`debugTopWalk`, `slowcollapse`): the bar placed at
+    /// `progress` as a finger holding it there would, one frame at a time.
+    func debugPlaceCollapse(at progress: CGFloat) {
+        collapse.place(at: progress)
+        applyCollapse(progress)
+    }
     #endif
 
     /// A hidden bar the top bar now holds (a fold to the inner screen while reading) rests at the

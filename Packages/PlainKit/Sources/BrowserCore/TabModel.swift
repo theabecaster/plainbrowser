@@ -131,8 +131,9 @@ public struct TabWindow: Identifiable, Hashable, Sendable {
     /// Regular tabs of every profile in order, pinned ones first. Each profile's tabs keep their
     /// own order inside it; `TabStore.tabs(in:private:profile:)` reads one profile's.
     public internal(set) var tabIDs: [TabID]
-    /// The window's profile: the profile of the regular tab last shown in its focused pane. New
-    /// tabs open in it and the gallery opens on its tabs.
+    /// The window's profile: the regular tab in its focused pane is always of it, and it changes
+    /// only by an explicit pick in the switcher (F14 of the tab model). New tabs open in it and the
+    /// gallery opens on its tabs.
     public internal(set) var profileID: ProfileID
     /// Private tabs in order. Never persisted.
     public internal(set) var privateTabIDs: [TabID]

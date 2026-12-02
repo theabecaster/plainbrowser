@@ -55,7 +55,7 @@ import Testing
         let w = store.open(url("w"), profile: work)
         let p1 = store.open(url("p1"), isPrivate: true)
         let p2 = store.open(url("p2"), isPrivate: true)
-        store.select(a)
+        store.select(a, pickingProfile: true)
         // Regular: only Personal's regular tabs.
         #expect(store.otherTabs(closedByCloseOthersOn: a) == [b])
         store.closeOtherTabs(keeping: a)

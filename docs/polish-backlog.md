@@ -265,7 +265,6 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
 - **Duo tests the simulator skips:** Save Image and the summary-ends test (no synthesized long
   press or Home on the Duo simulator); after a card's long press with drag-to-reorder, that no
   drag lift stays open (XCUITest's idle wait).
-- **Profiles:** a split showing two profiles (favorites and suggestions follow the focused pane).
 - **Side pane:** two windows side by side in Split View, a fold with two windows, the pane's header
   beside the real status corner.
 - **Widgets and system:** the small widget's hierarchy (try a ~55% window) on the device and in

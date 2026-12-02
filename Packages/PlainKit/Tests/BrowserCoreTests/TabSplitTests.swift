@@ -338,7 +338,7 @@ import Testing
         #expect(!store.canPairWithShown(w, in: window), "D9: Open in Other Pane is not offered")
         #expect(store.canPairWithShown(b, in: window))
         store.split(window, showing: w)
-        #expect(store.windows[0].panes == [w], "D9: the other profile's tab shows alone")
+        #expect(store.windows[0].panes == [a], "D9: no split, and the window keeps its profile (F14)")
         #expect(store.windows[0].splits.isEmpty)
         #expect(store.windows[0].tabIDs == [a, b, w], "tabs of two profiles are not moved together")
     }

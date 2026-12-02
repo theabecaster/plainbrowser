@@ -423,6 +423,10 @@ extension BrowserViewController {
     func offerReopen(_ batch: UUID, message: String = String(localized: "Tab closed"), button: String = String(localized: "Reopen")) {
         // Shake, the three-finger swipe and ⌘Z undo the same close (`+KeyCommands`).
         registerUndoClose(batch)
+        // A close made in the switcher's list of another profile (its last card) is not offered
+        // over this profile's page: its Reopen would move the window to that profile unasked
+        // (F14). It stays in that profile's Reopen Closed Tab.
+        guard session.tabs.isWindowProfiles(closedBatch: batch) else { return }
         tabsUI.toast.show(message, button: button) { [weak self] in
             guard let self else { return }
             Signposts.signposter.emitEvent(Signposts.tabReopen, "toast")

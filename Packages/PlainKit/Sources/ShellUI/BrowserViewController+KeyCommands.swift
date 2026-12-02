@@ -277,12 +277,24 @@ extension BrowserViewController {
 
     private func undoClose(_ batch: UUID) {
         Signposts.signposter.emitEvent(Signposts.undoCloseTab)
+        // In the switcher it acts on the list shown; elsewhere only a close of the window's
+        // profile comes back (F14 of the tab model): another's stays in its Reopen Closed Tab.
+        let profile = galleryListedProfile
+        // Another profile's list in the switcher (shake, the system's undo): its card comes back
+        // there, unseen, as its Reopen toast does, and the switcher stays (owner, 2026-12-01). It
+        // leaves the screen alone, so it holds in private too.
+        if let profile, profile != session.tabs.activeProfile {
+            guard galleryReopen(batch: batch) != nil else { return }
+            tabsUI.gallery?.hideToast()
+            tabsUI.gallery?.reloadTabs(animated: true)
+            return
+        }
         // Tab undo is off in private: it would leave private for a regular tab
         // (`ControlRules.offersTabUndo`). The system's own undo menu can still ask.
         guard !showsPrivateMode else { return Haptic.nothingThere.play(in: view) }
         if isShowingGallery { dismissGalleryFading() }
         fillingFallback {
-            guard !session.tabs.reopenClosed(batch).isEmpty, let tab = session.tabs.selected else {
+            guard !session.tabs.reopenClosed(batch, profile: profile).isEmpty, let tab = session.tabs.selected else {
                 // The bump is for shake and the three-finger swipe; ⌘Z runs inside
                 // `Haptic.withoutFeedback` and stays silent.
                 return Haptic.nothingThere.play(in: view)

@@ -371,6 +371,9 @@ public enum Signposts {
     public static let privateMode: StaticString = "tab.privateMode"
     /// Event: the gallery switched to another profile's tabs from its profile switcher.
     public static let profileShow: StaticString = "profile.show"
+    /// Event: a way to another profile's tab that is not an explicit pick was refused, and the
+    /// window kept its profile (F14 of the tab model).
+    public static let profileKept: StaticString = "profile.kept"
     /// Event: a profile was made, from the gallery's More menu or the switcher.
     public static let profileCreate: StaticString = "profile.create"
     /// Event: a profile was renamed.

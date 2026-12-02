@@ -714,7 +714,8 @@ public final class TabGalleryViewController: UIViewController {
         }
         if !isPrivate, emptyView.setText(dataSource.emptyListText) { view.setNeedsLayout() }
         if (dataSource.profileCount > 1 ? GalleryProfileButton.reserve : 0) != metrics.topChrome { view.setNeedsLayout() }
-        if isEmpty {
+        // Another profile's emptied list keeps its Reopen (`listEmptied`).
+        if isEmpty, !dataSource.staysOnEmptyList {
             toast.hide(animated: false)
             archiveNotice.hide(animated: false)
         }
@@ -920,7 +921,7 @@ public final class TabGalleryViewController: UIViewController {
         if dataSource.tabs.isEmpty || dataSource.listHoldsOnlyFallback {
             reloadTabs(animated: false)
             Signposts.signposter.endInterval(Signposts.galleryCardClose, state)
-            leaveEmpty()
+            listEmptied(offersReopen: offersReopen)
             return
         }
         reloadTabs(animated: true) {
@@ -948,7 +949,7 @@ public final class TabGalleryViewController: UIViewController {
         if dataSource.tabs.isEmpty || dataSource.listHoldsOnlyFallback {
             reloadTabs(animated: false)
             Signposts.signposter.endInterval(Signposts.galleryCardClose, state)
-            leaveEmpty()
+            listEmptied(offersReopen: offersReopen)
             return
         }
         reloadTabs(animated: true) {
@@ -1023,6 +1024,21 @@ public final class TabGalleryViewController: UIViewController {
         toast.show(animated: true)
     }
 
+    /// The shell answered the toast's close another way (⌘Z or shake in the switcher).
+    public func hideToast() {
+        toast.hide(animated: true)
+    }
+
+    /// The list just emptied. Another profile's list (picked in the capsule) stays, with its empty
+    /// state and its Reopen: leaving would show the window's page and offer a Reopen there that
+    /// belongs to that profile (owner, 2026-12-01). Any other list leaves (`leaveEmpty`).
+    private func listEmptied(offersReopen: Bool) {
+        guard dataSource.staysOnEmptyList, dataSource.tabs.isEmpty else { return leaveEmpty() }
+        emptyView.isHidden = false
+        archiveNotice.hide(animated: !offersReopen)
+        if offersReopen { toast.show(animated: true) } else { toast.hide(animated: true) }
+    }
+
     /// The list just emptied: the shell takes over (search, or the other list). The gallery never
     /// shows its empty state on the way out (Arc: closing the last tab goes straight to search).
     private func leaveEmpty() {
@@ -1061,7 +1077,7 @@ public final class TabGalleryViewController: UIViewController {
             dataSource.closeAllTabs()
             reloadTabs(animated: false)
             if dataSource.tabs.isEmpty || dataSource.listHoldsOnlyFallback {
-                leaveEmpty()
+                listEmptied(offersReopen: offersReopen)
             } else if offersReopen {
                 archiveNotice.hide(animated: false)
                 toast.show(animated: true)

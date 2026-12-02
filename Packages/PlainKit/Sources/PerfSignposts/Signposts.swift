@@ -369,6 +369,9 @@ public enum Signposts {
     public static let archiveLoad: StaticString = "archive.load"
     /// Event: private browsing turned on or off (the gallery, the wide tab list's switch, a split ended by it).
     public static let privateMode: StaticString = "tab.privateMode"
+    /// Event: the private tabs locked ("left app", "left private"), or an unlock ended
+    /// ("unlocked", "cancelled", "failed"); "leave" is Leave Private from the locked screen.
+    public static let privateLock: StaticString = "tab.privateLock"
     /// Event: the gallery switched to another profile's tabs from its profile switcher.
     public static let profileShow: StaticString = "profile.show"
     /// Event: a way to another profile's tab that is not an explicit pick was refused, and the

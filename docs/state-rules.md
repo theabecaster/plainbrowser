@@ -413,6 +413,28 @@ is the time since the app last left the foreground; "long" is `FixedChoices.fres
 | Return, away ≥ 4 h, a page on screen | Fresh search over the page | As cold launch. |
 | Return, away ≥ 4 h, the start screen | Search, keyboard up | |
 | Return, away ≥ 4 h, but the gallery, a sheet or the field is open, or the page plays media, is fullscreen or downloads | Exactly where the user left off | The user is in the middle of something (Chrome leaves its tab grid alone too). |
+| Return to locked private tabs | The locked screen (below), never a fresh search over it | Nothing opens over private tabs until they are unlocked. |
+| Cold launch from any path (a link, a widget, Handoff, Spotlight, scene restoration, the Duo folding during launch) | Regular, never private and never locked: private tabs are never kept. The one stated exception is the New Private Tab shortcut (App Intent), which asks for a new empty private tab (owner, 2026-12-02: "Keep it") | Owner, 2026-12-02: "a cold start never starts in private tabs ever". |
+
+### Private lock
+
+Locked private browsing, Safari's since iOS 17, with no setting (docs/research/private-lock.md;
+`PrivateLock`, `PrivateShield`, `BrowserCore/PrivateLockRules.swift`). "Shows private" is the
+mode on screen (a private tab or a private split, under the switcher too: it shows again as the
+switcher leaves), or the switcher's private list over a regular screen. The shield is a window
+of its own above the browser's, its alerts and sheets, and takes the keyboard's shortcuts while
+locked.
+
+| Situation | What shows | Why |
+|---|---|---|
+| The app stops being active (the app switcher, Control Center, a call, the unlock sheet itself) and the window shows private | The cover, at once: the private Night with the private mark, over everything in the window (sheets, the switcher); the locked screen when already locked. Regular windows show as they are. | The system's snapshot never shows a private page (`FixedChoices.privateCoverInSwitcher`). |
+| Active again, not locked | The cover fades out (`Motion.privateUncover`, 0.25 s) | Nothing moves: the page is where it was. |
+| The lock closes | The app went to the background (the device locking too), or no window shows private any more (a regular tab picked, Leave Private, a regular New Tab, a window going to the background while another stays in front), while a private tab has a page and the device has a passcode. Empty private tabs never lock; without a passcode nothing locks. While a private tab plays audio or video (picture in picture, AirPlay), leaving does not lock (Safari); once nothing plays, the next return (before its first frame) or leave locks. The cover still goes up. | Safari: "when Safari isn't running in the foreground, when you switch away from Private Browsing, and when the device locks". |
+| A window shows private while locked | The locked screen: the mark, "Private Browsing is Locked", Unlock with Face ID (Touch ID, Optic ID; "Unlock" with only a passcode), Leave Private. The field and keyboard close and cannot open under it. | Safari's locked screen. |
+| Unlock | The system asks (`.deviceOwnerAuthentication`: biometrics, then the passcode); success unlocks every window and the screen fades away. Cancel stays locked, no haptic; a failure plays `failed`. A success that comes back after the app left again, or after the last window left private, is dropped: that lock stands. | |
+| Leave Private on the locked screen | No unlock: as Leave Private anywhere (an empty regular tab with its field, or the regular tab seen last; the switcher gives way to it); the switcher's private list over a regular screen turns to the regular list. The private tabs stay locked behind the switcher's Private side. | Safari's swipe to the regular tabs. |
+| New Private Tab while locked | The new tab opens behind the locked screen; Unlock shows it | One lock for all the private tabs. |
+| The last private page closes | The lock opens with it | Nothing left to hide. |
 
 While the picture stands in (before the saved session is read), the bar follows the saved tab:
 its address, Back and Forward, the tabs slot; nothing in the bar moves when the live page arrives.

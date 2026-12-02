@@ -141,6 +141,7 @@ extension BrowserViewController: GalleryHost {
         gallery.showArchiveNotice(animated: false)
         gallery.view.isHidden = false
         tabsUI.gallery = gallery
+        updatePrivateShield(animated: true)
         // The gallery has its own bar: the system's vertical bar (Duo) empties rather than hides,
         // so its column keeps its width and nothing under the gallery lays out again.
         applyToolbarItems()
@@ -253,6 +254,8 @@ extension BrowserViewController: GalleryHost {
         if let tabs = tabsUI.galleryTabs { return tabs }
         let tabs = GalleryTabs(tabs: session.tabs)
         tabs.host = self
+        // The switcher's Private | Tabs: the private list is private content (the lock).
+        tabs.onListModeChange = { [weak self] in self?.updatePrivateShield(animated: true) }
         tabsUI.galleryTabs = tabs
         return tabs
     }
@@ -337,6 +340,7 @@ extension BrowserViewController: GalleryHost {
         gallery.view.alpha = 1
         tabsUI.gallery = nil
         if currentTab == nil { setPrivateChrome(showsPrivateMode) }
+        updatePrivateShield(animated: true)
         tabsUI.spareGallery = gallery
         applyToolbarItems()
         // Usually the bar is on its way back already. A zoom into the switcher turned back to the

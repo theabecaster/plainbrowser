@@ -1277,6 +1277,20 @@ public enum FixedChoices {
     /// The page on screen is offered to the user's other devices (Handoff), except in a private
     /// tab: a private page leaves no trace, on this phone or another.
     public static let handoffInPrivateTabs = false
+    /// Private tabs lock when the app leaves the screen or the window leaves private, and Face ID,
+    /// Touch ID, Optic ID or the passcode opens them again (Safari since iOS 17, its default).
+    /// No setting: a private page is worth one glance or touch, and a switch to turn the
+    /// protection off is one few would look for (owner, 2026-12-02; docs/research/private-lock.md).
+    public static let privateTabsLock = true
+    /// While a private tab plays audio or video (picture in picture and AirPlay too), leaving
+    /// doesn't lock, as in Safari: the music or the podcast keeps going and the user comes back
+    /// to it. The lock closes at the next return or leave once nothing plays (owner, 2026-12-02:
+    /// "Match Safari").
+    public static let privateLockWaitsForMedia = true
+    /// While the app is not active (the app switcher, Control Center, a call), a window showing
+    /// private tabs is covered with the private Night and the mark: the system's snapshot of the
+    /// app shows nothing of them, locked or not.
+    public static let privateCoverInSwitcher = true
     /// Search from Shortcuts, Siri and the widget uses the engine chosen in Settings, with no
     /// per-shortcut engine: one choice, made once.
     public static let intentsUseSettingsEngine = true

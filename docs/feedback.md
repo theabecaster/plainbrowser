@@ -4,6 +4,17 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Private tabs hidden in the app switcher and locked behind Face ID or Touch ID (2026-12-02):**
+  built, to check on the device. Owner: "support for private mode we should hide the web view
+  content when in the app switcher and require touch id or face id respectively (watch the copy
+  on devices as each is available) to open the private mode once there's at least one tab in it
+  or whatever safari does now. also a cold start never starts in private tabs ever". In the app
+  switcher a private window shows the private mark only. Leaving the app (or leaving private)
+  locks private tabs that have a page; coming back shows "Private Browsing is Locked" with
+  "Unlock with Face ID" (Touch ID, Optic ID, or "Unlock" with the passcode alone) and Leave
+  Private. No setting, as Safari's default. A launch is never private. (privlock lane;
+  docs/decisions.md, "Private tabs lock when you leave".)
+
 - **Sidebar: drag a tab onto another to make a split, and a gesture to separate (2026-12-02):**
   built, to check on the device. Owner: "the sidebar mode should allow me to hover a tab over
   another one and make them one split session as well as some other gesture to split them back

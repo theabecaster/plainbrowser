@@ -364,6 +364,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         takeCommandInbox(in: windowScene)
         launchSplash?.sceneDidBecomeActive()
         browser?.sceneDidBecomeActive()
+        browser?.privateSceneDidBecomeActive()
     }
 
     private func takeCommandInbox(in windowScene: UIWindowScene) {
@@ -374,6 +375,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneWillEnterForeground(_ scene: UIScene) {
+        // Locked while away: the locked screen takes the cover's place before the first frame.
+        browser?.privateSceneWillEnterForeground()
         guard let leftAt, let browser else { return }
         self.leftAt = nil
         browser.appDidReturn(awayFrom: leftAt, now: options.now)
@@ -435,6 +438,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneWillResignActive(_ scene: UIScene) {
         launchSplash?.sceneDidLeave()
+        // Private tabs are covered before the system's snapshot (the app switcher).
+        browser?.privateSceneWillResignActive()
         // Final once the saved tabs are in; written each time so the next launch finds it.
         guard let session else { return }
         SceneState.set(session.windowID.uuidString, forKey: Windows.windowIDKey, in: scene.session)
@@ -448,6 +453,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
+        // This window shows nothing now; another may stay in front (iPad, the Duo's two screens).
+        browser?.privateSceneDidLeave()
         // Also a scene that goes to the background without ever becoming active (a launch the
         // system made in the background): its splash never played, and never will.
         launchSplash?.sceneDidLeave()
@@ -494,6 +501,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneDidDisconnect(_ scene: UIScene) {
         launchSplash?.sceneDidLeave()
         CommandInbox.shared.handler = nil
+        browser?.privateSceneDidLeave()
         session?.sceneDidDisconnect()
     }
 }

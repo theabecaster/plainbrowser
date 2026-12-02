@@ -255,6 +255,13 @@ public final class AppTabs {
         }
     }
 
+    /// Any window's private tab plays media (`PrivateLock`).
+    var playsPrivateMedia: Bool { engines.contains { $0.engine?.playsPrivateMedia == true } }
+
+    func refreshPrivateMedia() async {
+        for engine in engines.compactMap(\.engine) { await engine.refreshPrivateMedia() }
+    }
+
     /// "Must this tab stay open?": any window's engine tab that is busy (media, downloads).
     private func wireStore() {
         store.isTabInUse = { [weak self] id in

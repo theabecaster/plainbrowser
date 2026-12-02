@@ -6214,3 +6214,47 @@ iPadOS folders arm on a dwell.
   strip tabs are 140 pt or wider and the strip scrolls sideways under a drag, so it needs its own
   pass. A touch menu item "Split with" was not added: a row's Open in Other Pane already pairs it
   with the page on screen.
+
+## Private tabs lock when you leave (2026-12-02)
+
+Owner: "support for private mode we should hide the web view content when in the app switcher
+and require touch id or face id respectively (watch the copy on devices as each is available)
+to open the private mode once there's at least one tab in it or whatever safari does now. also a
+cold start never starts in private tabs ever". Research: docs/research/private-lock.md.
+
+- **Safari's default, no setting** (`FixedChoices.privateTabsLock`): Safari has a toggle ("Require
+  Face ID to Unlock Private Browsing"), on by default. Plain keeps the default and drops the
+  toggle: few turn it off, and a device with no passcode never locks anyway.
+- **When it locks** (`PrivateLock`, one for the app, as private tabs are): the app goes to the
+  background, or no window shows private any more (Safari's "switch away from Private
+  Browsing"). Only while a private tab has a page (Safari: a window with no page loaded stays
+  open) and the device can ask (`canEvaluatePolicy(.deviceOwnerAuthentication)`). Not copied:
+  Safari's unstated "may not lock immediately" delay.
+- **Media holds the lock, as Safari** (owner, 2026-12-02: "Match Safari";
+  `FixedChoices.privateLockWaitsForMedia`): while a private tab plays audio or video (picture in
+  picture and AirPlay too), leaving does not lock. Once nothing plays, the next return (before
+  its first frame) or the next leave locks. The app-switcher cover stays on regardless: Plain's
+  cover is about the snapshot, not the lock, and Safari's snapshot with media playing is a
+  device-pass check.
+- **The app switcher:** every window that shows private puts up a cover as its scene resigns
+  active, locked or not (`FixedChoices.privateCoverInSwitcher`): the private Night (drawn dark in
+  both appearances) with the private mark, the private start screen's look and its low glow, so
+  the switcher shows a quiet private card, not a blank. It sits on the window, over sheets and
+  the switcher. Regular windows are untouched.
+- **The locked screen** (`PrivateShield`) is the cover with Safari's title, "Private Browsing is
+  Locked", a Horizon button named for what will ask (`PrivateLockRules.unlockTitle`, read on the
+  device when the lock closes: "Unlock with Face ID", "Unlock with Touch ID", "Unlock with Optic
+  ID", or "Unlock" when nothing is enrolled, locked out or Face ID is denied to Plain), and Leave
+  Private. Unlock uses `.deviceOwnerAuthentication`, so a failed biometric falls back to the
+  passcode. The screen fades out on success (`Motion.privateUncover`); no haptic for the result
+  on screen, `failed` for a failure, none for a cancel. The field cannot open under it.
+- **Leave Private and New Private Tab while locked:** Leave Private needs no unlock (Safari's
+  swipe to the regular tabs). A new private tab opens behind the locked screen: one lock for all
+  private tabs.
+- **Cold start is never private:** private tabs are never written down and the launch picture
+  skips private pages, so a relaunch, a link, the widget, Handoff, Spotlight, scene restoration
+  and a fold during launch all land in regular tabs. **The one stated exception** (owner,
+  2026-12-02: "Keep it"): the New Private Tab shortcut (App Intent) still opens an empty private
+  tab when it launches the app: the user asked for that tab, and nothing earlier comes back.
+- **`NSFaceIDUsageDescription`:** "Face ID unlocks your private tabs after you leave Plain, so
+  nobody else can see them." A standard key, not one App Review rejects.

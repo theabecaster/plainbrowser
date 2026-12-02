@@ -528,6 +528,22 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         }
     }
 
+    /// A row's menu shows and ends: what pops up on its own (the Page Appearance offer) waits
+    /// while it is open (`MenuPresence`).
+    public func collectionView(
+        _ collectionView: UICollectionView, willDisplayContextMenu configuration: UIContextMenuConfiguration,
+        animator: (any UIContextMenuInteractionAnimating)?
+    ) {
+        MenuPresence.opened(configuration)
+    }
+
+    public func collectionView(
+        _ collectionView: UICollectionView, willEndContextMenuInteraction configuration: UIContextMenuConfiguration,
+        animator: (any UIContextMenuInteractionAnimating)?
+    ) {
+        MenuPresence.ended(configuration)
+    }
+
     /// Close Other Tabs for the row at `indexPath` (a split's: both halves stay), asking first
     /// from the row when it would close more than one tab.
     private func closeOthersAction(keeping id: UUID, at indexPath: IndexPath) -> UIAction? {

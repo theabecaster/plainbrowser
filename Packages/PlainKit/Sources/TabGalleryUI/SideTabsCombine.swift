@@ -79,7 +79,11 @@ extension SideTabsViewController {
         guard var target = combineTarget, target.id == id, !target.isArmed else { return }
         target.timer = nil
         let cell = diffable.indexPath(for: id).flatMap { collectionView.cellForItem(at: $0) }
-        let point = cell.map { CGPoint(x: $0.frame.minX + SideTabMetrics.rail / 2, y: $0.frame.midY) }
+        // The row's tile: at its left end, or its right end in right-to-left (`SideTabMetrics.placed`).
+        let point = cell.map { row in
+            let tile = row.sideRowPlaced(SideTabMetrics.tileFrame(rowHeight: row.bounds.height))
+            return CGPoint(x: row.convert(tile, to: collectionView).midX, y: row.frame.midY)
+        }
         if target.isRefused {
             Signposts.signposter.emitEvent(Signposts.sidebarCombine, "refused")
             Haptic.nothingThere.play(in: collectionView, at: point)
@@ -167,7 +171,7 @@ extension SideTabsViewController {
         if let popover = sheet.popoverPresentationController {
             let cell = diffable.indexPath(for: id).flatMap { collectionView.cellForItem(at: $0) }
             popover.sourceView = cell ?? view
-            popover.sourceRect = cell.map { SideTabMetrics.tileFrame(rowHeight: $0.bounds.height) } ?? view.bounds
+            popover.sourceRect = cell.map { $0.sideRowPlaced(SideTabMetrics.tileFrame(rowHeight: $0.bounds.height)) } ?? view.bounds
         }
         present(sheet, animated: true)
     }
@@ -278,6 +282,7 @@ extension SideTabsViewController {
             // release say it.
             if !Motion.prefersCrossfade { cell.setSeparation(progress) }
             if armed != state.isArmed {
+                cell.setSeparateArmed(armed)
                 // As every threshold: `threshold` crossing in, `selection` crossing back.
                 (armed ? Haptic.threshold : Haptic.selection).play(in: collectionView, at: pinch.location(in: collectionView))
                 state.isArmed = armed
@@ -292,6 +297,7 @@ extension SideTabsViewController {
             Signposts.signposter.endInterval(Signposts.sidebarSeparatePinch, state.interval, "\(separates ? "separate" : "cancelled")")
             let cell = splitCell(state.split)
             guard separates else {
+                cell?.setSeparateArmed(false)
                 Motion.animate(Motion.cardReturn, changes: { cell?.setSeparation(0) })
                 return
             }

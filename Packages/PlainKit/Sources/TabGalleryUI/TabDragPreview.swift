@@ -167,7 +167,10 @@ extension SideTabsViewController {
     /// The column is drawn dark while private (`setPrivate`); its ground is then its own.
     private func liftedTab(at indexPath: IndexPath) -> UIDragPreviewParameters? {
         guard let (bounds, traits) = TabDragPreview.cell(collectionView, indexPath) else { return nil }
-        let plate = SideTabMetrics.markFrame(rowHeight: bounds.height, visibleWidth: visibleWidth)
+        let plate = SideTabMetrics.placed(
+            SideTabMetrics.markFrame(rowHeight: bounds.height, visibleWidth: visibleWidth), inRowWidth: bounds.width,
+            rightToLeft: collectionView.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        )
         let ground = view.overrideUserInterfaceStyle == .dark ? Palette.privateBackground : Palette.background
         return TabDragPreview.parameters(plate: plate, ground: ground, traits: traits)
     }

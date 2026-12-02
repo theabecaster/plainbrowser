@@ -384,6 +384,92 @@ extension SideTabsViewTests {
         }
     }
 
+    /// A tab row's × at the largest accessibility size: no taller than at the largest standard
+    /// size, as the title and the footer's glyphs (polish backlog: it grew as tall as the row).
+    func testATabRowsCloseStopsGrowingWithTheTitle() throws {
+        let data = FakeSideTabs(count: 2, cached: true)
+        let sidebar = showSidebar(data, width: SidebarState.expanded.width)
+        func closeGlyph(_ size: UIContentSizeCategory) throws -> CGSize {
+            sidebar.traitOverrides.preferredContentSizeCategory = size
+            sidebar.view.setNeedsLayout()
+            sidebar.view.layoutIfNeeded()
+            let row = try XCTUnwrap(cells(sidebar).first)
+            let close = try XCTUnwrap(row.closeControls.first as? UIButton)
+            close.layoutIfNeeded()
+            return try XCTUnwrap(close.imageView?.image?.size)
+        }
+        let standard = try closeGlyph(.extraExtraExtraLarge)
+        let largest = try closeGlyph(.accessibilityExtraExtraExtraLarge)
+        XCTAssertEqual(largest.height, standard.height, accuracy: 0.5, "capped at the largest standard size")
+        XCTAssertLessThan(largest.height, SideTabMetrics.tileSize, "well inside the 44 pt row")
+    }
+
+    /// Right-to-left: the sidebar stands on the right and its rail shows the rows' right end, so
+    /// every row mirrors: the tile (or a split's icons) and the own rows' glyphs in the rail,
+    /// the title to their left, the × at the far (left) end. No empty paper in the rail.
+    func testTheRowsMirrorInRightToLeft() throws {
+        let data = FakeSideTabs(count: 2, cached: true)
+        let rail = SidebarState.rail.width
+        let expanded = SidebarState.expanded.width
+        let sidebar = SideTabsViewController(dataSource: data)
+        sidebar.traitOverrides.layoutDirection = .rightToLeft
+        let host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.addChild(sidebar)
+        sidebar.view.frame = CGRect(x: 951 - rail, y: 0, width: rail, height: 669)
+        host.view.addSubview(sidebar.view)
+        sidebar.didMove(toParent: host)
+        sidebar.visibleWidth = rail
+        sidebar.view.layoutIfNeeded()
+        sidebar.collectionView.layoutIfNeeded()
+        let shown = sidebar.view.bounds
+        let row = try XCTUnwrap(cells(sidebar).first)
+        let tile = try XCTUnwrap(subview(SiteIconView.self, in: row))
+        let tileFrame = tile.convert(tile.bounds, to: sidebar.view)
+        XCTAssertTrue(shown.contains(tileFrame), "the tile shows in the rail (\(tileFrame) in \(shown))")
+        XCTAssertEqual(tileFrame.midX, rail / 2, accuracy: 0.5, "centered in the rail")
+        for id in ["sideTabs.newTab", "sideTabs.allTabs", "sideTabs.more"] {
+            let control = try XCTUnwrap(self.control(id, in: sidebar.view), id)
+            let glyph = try XCTUnwrap(subview(UIImageView.self, in: control), id)
+            let frame = glyph.convert(glyph.bounds, to: sidebar.view)
+            XCTAssertEqual(frame.midX, rail / 2, accuracy: 0.5, "\(id): its glyph in the rail")
+        }
+
+        // Expanded: the tile at the right end, the title to its left, the × at the left end.
+        sidebar.view.frame = CGRect(x: 951 - expanded, y: 0, width: expanded, height: 669)
+        sidebar.visibleWidth = expanded
+        sidebar.view.layoutIfNeeded()
+        row.layoutIfNeeded()
+        let title = try XCTUnwrap(row.contentView.subviews.compactMap { $0 as? UILabel }.first)
+        let close = try XCTUnwrap(row.closeControls.first)
+        let tileX = tile.convert(tile.bounds, to: row).midX
+        XCTAssertEqual(tileX, expanded - rail / 2, accuracy: 0.5)
+        XCTAssertLessThanOrEqual(title.frame.maxX, expanded - rail + 0.5, "the title starts left of the tile")
+        XCTAssertLessThan(close.frame.maxX, title.frame.minX + 0.5, "the × at the far end")
+        XCTAssertEqual(title.effectiveUserInterfaceLayoutDirection, .rightToLeft, "its text set from the tile's side")
+    }
+
+    /// A split's row in the rail: the joined icons stand inside the rail's plate with room around
+    /// them, so the plate shows as the row's (design review, 2026-12-01: they filled the rail).
+    func testASplitRowsIconsLeaveTheRailsPlateShowing() throws {
+        let data = FakeSideTabs(count: 2, cached: true)
+        let cell = SplitSideCell(frame: CGRect(x: 0, y: 0, width: SidebarState.expanded.width, height: SideTabMetrics.rowHeight))
+        window.addSubview(cell)
+        window.makeKeyAndVisible()
+        let left = data.regularTabs[0], right = data.regularTabs[1]
+        let split = TabListSplit(id: UUID(), left: left.id, right: right.id, focused: 0, isOnScreen: false)
+        cell.configure(split: split, left: left, right: right, visibleWidth: SidebarState.rail.width, icons: data)
+        cell.layoutIfNeeded()
+        let icons = cell.iconFrames(in: cell)
+        let pair = icons.left.union(icons.right)
+        let plate = SideTabMetrics.markFrame(rowHeight: SideTabMetrics.rowHeight, visibleWidth: SidebarState.rail.width)
+        XCTAssertGreaterThanOrEqual(pair.minX - plate.minX, 3, "plate shows left of the icons (\(pair) in \(plate))")
+        XCTAssertGreaterThanOrEqual(plate.maxX - pair.maxX, 3, "plate shows right of the icons")
+        XCTAssertEqual(pair.midX, SidebarState.rail.width / 2, accuracy: 0.5)
+        cell.removeFromSuperview()
+    }
+
     /// The strip: one mode's tabs, no switch at its end.
     func testTheStripShowsOneModeWithoutASwitch() throws {
         let data = FakeSideTabs(count: 3, cached: true)

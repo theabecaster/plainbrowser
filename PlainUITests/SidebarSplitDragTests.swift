@@ -15,7 +15,9 @@ final class SidebarSplitDragTests: XCTestCase {
 
     private func url(_ path: String) -> String { "http://" + server.address(path) }
 
-    private func launch(pages: [String] = ["/a", "/b", "/c"], privatePages: [String] = []) throws -> XCUIApplication {
+    private func launch(
+        pages: [String] = ["/a", "/b", "/c"], privatePages: [String] = [], extra: [String] = []
+    ) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
             server = try TestServer()
@@ -30,7 +32,7 @@ final class SidebarSplitDragTests: XCTestCase {
         var arguments = ["-PlainInMemoryStore", "-PlainTabLayout", "left", "-PlainSidebar", "expanded"]
         if !pages.isEmpty { arguments += ["-PlainOpen", pages.map(url).joined(separator: ",")] }
         if !privatePages.isEmpty { arguments += ["-PlainOpenPrivate", privatePages.map(url).joined(separator: ",")] }
-        app.launchArguments += arguments
+        app.launchArguments += arguments + extra
         app.launch()
         XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 8))
         let width = app.windows.firstMatch.frame.width
@@ -186,6 +188,54 @@ final class SidebarSplitDragTests: XCTestCase {
         // The page on screen stays.
         XCTAssertTrue(heading(app, "B").exists && !heading(app, "A").exists)
         shot("separated")
+    }
+
+    /// ⌘Z undoes Split Tabs and ⇧⌘Z does it again; the same for Separate Tabs. Each step's
+    /// opposite is registered as it runs, so the user can go back and forth.
+    func testUndoAndRedoASplitAndASeparate() throws {
+        let app = try launch()
+        loadRows(app)
+        drag(row(app, "Plain Test A"), onto: tile(row(app, "Plain Test C")))
+        let split = splits(app).firstMatch
+        let isSplit = { self.splits(app).count == 1 && self.rows(app).count == 1 }
+        let isSeparate = { self.splits(app).count == 0 && self.rows(app).count == 3 }
+        wait("one split", until: isSplit)
+        Thread.sleep(forTimeInterval: 0.6)
+        app.typeKey("z", modifierFlags: .command)
+        wait("Undo Split: three tabs", until: isSeparate)
+        app.typeKey("z", modifierFlags: [.command, .shift])
+        wait("Redo Split: one split again", until: isSplit)
+        XCTAssertEqual(split.label, "Split, Plain Test C and Plain Test A", "the same two, the same sides")
+
+        parkSplit(app, split)
+        split.pinch(withScale: 8, velocity: 8)
+        wait("separated", until: isSeparate)
+        Thread.sleep(forTimeInterval: 0.6)
+        app.typeKey("z", modifierFlags: .command)
+        wait("Undo Separate: one split", until: isSplit)
+        app.typeKey("z", modifierFlags: [.command, .shift])
+        wait("Redo Separate: three tabs", until: isSeparate)
+    }
+
+    // MARK: Captures
+
+    /// The rows in right-to-left (titled, then the rail) and at the largest accessibility size,
+    /// for reading: mirrored rows, the × capped with the title.
+    func testCaptureTheRowsInRightToLeftAndAtTheLargestSize() throws {
+        let app = try launch(extra: SidePaneDividerTests.rightToLeft)
+        wait("three rows", timeout: 30) { self.rows(app).count == 3 }
+        Thread.sleep(forTimeInterval: 1.5)
+        shot("rtl-expanded")
+        app.buttons["sideTabs.titles"].tap()
+        wait("the rail") { self.sidebar(app).frame.width < 80 }
+        Thread.sleep(forTimeInterval: 1)
+        shot("rtl-rail")
+        app.terminate()
+
+        let large = try launch(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        wait("three rows", timeout: 30) { self.rows(large).count == 3 }
+        Thread.sleep(forTimeInterval: 1.5)
+        shot("ax5-expanded")
     }
 
     func testASmallPinchLeavesTheSplit() throws {

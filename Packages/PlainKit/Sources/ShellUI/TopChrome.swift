@@ -499,9 +499,23 @@ struct TopChromeGeometry: Equatable {
         return t * t * (3 - 2 * t)
     }
 
-    /// The buttons' rise at `progress`: half a row, while they fade (`ChromeGeometry.barAlpha`).
-    func buttonsTranslation(progress: CGFloat) -> CGFloat {
-        -Self.rowHeight / 2 * min(max(progress, 0), 1)
+    /// The buttons' transform at `progress`, about their own center: the pill's rise and the
+    /// pill's shrink about the pill's center (`pillOffset`: the pill's center from the buttons'
+    /// center, both untransformed), so the buttons ride with the pill and the row reads as one bar
+    /// shrinking. Rising half a row on their own while the pill rose and shrank faster, they sat
+    /// below it near the handoff and the bar read as two rows for a few frames (design review,
+    /// 2026-12-02).
+    func buttonsTransform(progress: CGFloat, pillOffset: CGPoint) -> CGAffineTransform {
+        let move = pillTransform(progress: progress)
+        let s = move.scale
+        return CGAffineTransform(a: s, b: 0, c: 0, d: s, tx: pillOffset.x * (1 - s), ty: pillOffset.y * (1 - s) + move.translationY)
+    }
+
+    /// The buttons' opacity at `progress`: gone when the pill hands the address to the band's host
+    /// (`handoffEnd`), so no button outlives the bar it sat in while the host settles into the
+    /// slim band.
+    static func buttonsAlpha(progress: CGFloat) -> CGFloat {
+        1 - min(max(progress / handoffEnd, 0), 1)
     }
 
     /// The line the strip tucks under while the bar collapses: the band's bottom without the

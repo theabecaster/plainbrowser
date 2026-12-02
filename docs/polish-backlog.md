@@ -46,6 +46,12 @@ All ten items done 2026-11-28 (B3 lane). What only the Duo can tell is under Dev
 
 ### B4: Duo panes and side pane
 
+- **Place after an unfold (2026-12-01, duovideo lane):** with the mobile site on both screens an
+  unfold no longer reloads, so a reflowed page keeps WebKit's own scroll place: on the fold test
+  page the line read at the top of the outer screen ends 113 pt above the top of the inner one.
+  Compare with Safari on the device; if Safari keeps the line, reuse the content-mode switch's
+  anchor (`ContentModeScripts.probe`) for a resize without a reload.
+
 Owns ShellUI `PanesController`, `BrowserViewController+Panes`, `BrowserViewController.swift`,
 `SidePane`, `BrowserViewController+SidePane`, `SidePaneDivider`,
 `BrowserViewController+SidePaneDivider`; `FeatureUI/HistoryView.swift`; `TabGalleryUI/TabDrag.swift`;

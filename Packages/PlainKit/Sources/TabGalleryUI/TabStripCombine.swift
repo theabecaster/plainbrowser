@@ -25,6 +25,17 @@ extension TabStripViewController {
             clearCombineTarget()
             return nil
         }
+        // Which way the finger moves along the row, to know the quarter it came in by.
+        if let last = combineLastX, abs(point.x - last) > 0.5 { combineDirection = point.x > last ? 1 : -1 }
+        combineLastX = point.x
+        // The quarter the finger came in by holds the tab still: a reorder there would slide the
+        // tab out from under the finger before it reached the middle (a horizontal row's insert
+        // point is the tab's own index, so the tab jumps past). The far quarter reorders past it.
+        if entryID != id, dataSource.canOpenInOtherPane, combineTarget?.id != entryID,
+           Self.isNearQuarter(x: point.x, of: cell.frame, direction: combineDirection) {
+            clearCombineTarget()
+            return UICollectionViewDropProposal(operation: .move, intent: .insertIntoDestinationIndexPath)
+        }
         let intent = SidebarCombine.intent(
             y: point.x, row: indexPath.item, rowMinY: cell.frame.minX, rowHeight: cell.frame.width, isDragged: entryID == id,
             splitsShow: dataSource.canOpenInOtherPane, pairs: dragged.tabs.count == 1 && target.tabs.count == 1,
@@ -43,12 +54,24 @@ extension TabStripViewController {
         }
     }
 
+    /// Whether `x` is in the quarter of `frame` (outside its middle band) that a finger moving
+    /// `direction` (1 rightward, -1 leftward, 0 not yet known) came in by.
+    static func isNearQuarter(x: CGFloat, of frame: CGRect, direction: CGFloat) -> Bool {
+        let quarter = frame.width * (1 - CGFloat(FixedChoices.sidebarCombineBand)) / 2
+        if direction > 0 { return x < frame.minX + quarter }
+        if direction < 0 { return x > frame.maxX - quarter }
+        return false
+    }
+
     /// The finger is onto `id`'s tab: after the dwell (`FixedChoices.sidebarCombineDwell`) the tab
     /// arms (a tick and its look) or, for an entry it can't pair with, says no once.
     private func holdCombineTarget(_ id: UUID, refused: Bool, session: any UIDropSession) {
-        combineSession = session
-        guard combineTarget?.id != id else { return }
+        guard combineTarget?.id != id else {
+            combineSession = session
+            return
+        }
         clearCombineTarget()
+        combineSession = session
         var target = SidebarCombineTarget(id: id, isRefused: refused)
         let timer = Timer(timeInterval: FixedChoices.sidebarCombineDwell, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.dwellEnded(on: id) }
@@ -61,13 +84,12 @@ extension TabStripViewController {
     private func dwellEnded(on id: UUID) {
         guard var target = combineTarget, target.id == id, !target.isArmed else { return }
         target.timer = nil
-        let cell = diffable.indexPath(for: id).flatMap { collectionView.cellForItem(at: $0) }
         // The strip may have scrolled under a resting finger (its edge scroll): the tab that was
         // under it is not now, and nothing arms.
-        if let cell, let session = combineSession, !cell.frame.contains(session.location(in: collectionView)) {
+        guard isFingerOnto(id), let cell = diffable.indexPath(for: id).flatMap({ collectionView.cellForItem(at: $0) }) else {
             return clearCombineTarget()
         }
-        let point = cell.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
+        let point = CGPoint(x: cell.frame.midX, y: cell.frame.midY)
         if target.isRefused {
             Signposts.signposter.emitEvent(Signposts.stripCombine, "refused")
             Haptic.nothingThere.play(in: collectionView, at: point)
@@ -78,6 +100,19 @@ extension TabStripViewController {
             (cell as? TabStripCell)?.setCombineArmed(true)
         }
         combineTarget = target
+    }
+
+    /// The drag's finger is still in `id`'s middle band now (held, with its hysteresis), read
+    /// from the session rather than the last update: the strip may have scrolled since.
+    private func isFingerOnto(_ id: UUID) -> Bool {
+        guard let session = combineSession, let indexPath = diffable.indexPath(for: id),
+              let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { return false }
+        let x = session.location(in: collectionView).x
+        let intent = SidebarCombine.intent(
+            y: x, row: indexPath.item, rowMinY: frame.minX, rowHeight: frame.width, isDragged: false, splitsShow: true,
+            pairs: true, isHeld: true
+        )
+        return intent.row == indexPath.item && frame.insetBy(dx: 0, dy: -frame.height).contains(session.location(in: collectionView))
     }
 
     /// The finger left the tab (or the drag ended): its look goes back.
@@ -100,18 +135,9 @@ extension TabStripViewController {
     func performCombine(_ coordinator: any UICollectionViewDropCoordinator, dragged id: UUID) {
         guard let target = combineTarget, target.isArmed, !target.isRefused,
               case .tab(let targetTab) = items[target.id], case .tab(let draggedTab) = items[id],
-              let indexPath = diffable.indexPath(for: target.id), let drop = coordinator.items.first
+              let indexPath = diffable.indexPath(for: target.id), let drop = coordinator.items.first, isFingerOnto(target.id)
         else { return clearCombineTarget() }
         let cell = collectionView.cellForItem(at: indexPath) as? TabStripCell
-        if let cell, drop.previewSize.width > 0 {
-            // Into the slot, held by the strip itself: the target's cell gives way to the split's
-            // as the strip reloads.
-            let slot = cell.convert(cell.joinSlotFrame, to: collectionView)
-            let scale = slot.width / drop.previewSize.width
-            coordinator.drop(drop.dragItem, to: UIDragPreviewTarget(
-                container: collectionView, center: CGPoint(x: slot.midX, y: slot.midY), transform: CGAffineTransform(scaleX: scale, y: scale)
-            ))
-        }
         // The cell keeps its armed look: it already shows the split it becomes.
         target.timer?.invalidate()
         combineTarget = nil
@@ -126,6 +152,18 @@ extension TabStripViewController {
             cell?.setCombineArmed(false)
             Haptic.nothingThere.play(in: view)
             return
+        }
+        // Into the split's right icon where the entry now stands (the dragged tab's place closed,
+        // so the entry may have moved and widened), held by the strip itself.
+        if drop.previewSize.width > 0, let split = items.values.first(where: { $0.contains(draggedTab.id) }),
+           let splitPath = diffable.indexPath(for: split.id), let frame = collectionView.layoutAttributesForItem(at: splitPath)?.frame {
+            let icon = SplitStripCell.rightIconFrame(in: CGRect(origin: .zero, size: frame.size), title: split.tabs.first { $0.id == split.primaryTabID }?.compactTitle ?? "",
+                                                     onScreen: true, rightToLeft: view.effectiveUserInterfaceLayoutDirection == .rightToLeft)
+                .offsetBy(dx: frame.minX, dy: frame.minY)
+            let scale = icon.width / drop.previewSize.width
+            coordinator.drop(drop.dragItem, to: UIDragPreviewTarget(
+                container: collectionView, center: CGPoint(x: icon.midX, y: icon.midY), transform: CGAffineTransform(scaleX: scale, y: scale)
+            ))
         }
         Haptic.drop.play(in: view)
     }

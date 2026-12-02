@@ -32,6 +32,9 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     /// the drag's session, to check the finger is still on it when the dwell ends.
     var combineTarget: SidebarCombineTarget?
     var combineSession: (any UIDropSession)?
+    /// The drag's last x along the row and which way it last moved (1 right, -1 left).
+    var combineLastX: CGFloat?
+    var combineDirection: CGFloat = 0
     /// The split entry a pinch is spreading apart now (`TabStripCombine`).
     var separatePinch: SidebarSeparatePinch?
     var separatePinchGate: SeparatePinchGate?
@@ -815,6 +818,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     ) -> [UIDragItem] {
         guard let id = diffable.itemIdentifier(for: indexPath), let entry = items[id] else { return [] }
         dragDestination = nil
+        combineLastX = nil
+        combineDirection = 0
         Haptic.selection.prepare(in: collectionView)
         Haptic.drop.prepare(in: collectionView)
         // A split moves as one; outside the list it carries its focused half's page.

@@ -213,6 +213,32 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
     /// A tap on the entry focuses the half used last (owner, 2026-12-01): nothing to read.
     func takeTouchedHalf() -> Int? { nil }
 
+    /// The joined icons' and the title's frames in an entry of `bounds`: as a tab's tile and title
+    /// (`StripTabContent`), the joined icons standing for the tile; mirrored in right to left (the
+    /// close at the leading, left, end, the icons at the trailing one).
+    static func contentFrames(
+        in bounds: CGRect, closeWidth: CGFloat, titleWidth: CGFloat, rightToLeft: Bool
+    ) -> (icons: CGRect, title: CGRect) {
+        let groupWidth = tileSize * 2 + SplitIcons.joint
+        let frames = StripTabContent.frames(in: bounds, closeWidth: closeWidth, titleWidth: titleWidth, tile: groupWidth)
+        var icons = CGRect(x: frames.tile.minX, y: (bounds.height - tileSize) / 2, width: groupWidth, height: tileSize)
+        var title = frames.title
+        if rightToLeft {
+            icons.origin.x = bounds.width - frames.tile.maxX
+            title.origin.x = bounds.width - frames.title.maxX
+        }
+        return (icons, title)
+    }
+
+    /// Where the right icon of an entry of `bounds` showing `title` stands, in its coordinates: a
+    /// combine's drop lands there before the entry's cell has laid out.
+    static func rightIconFrame(in bounds: CGRect, title: String, onScreen: Bool, rightToLeft: Bool) -> CGRect {
+        let font = UIFont.preferredFont(forTextStyle: .footnote).withWeight(onScreen ? .semibold : .regular)
+        let width = ceil((title as NSString).size(withAttributes: [.font: font]).width)
+        let icons = contentFrames(in: bounds, closeWidth: onScreen ? Metrics.tapTarget : 0, titleWidth: width, rightToLeft: rightToLeft).icons
+        return CGRect(x: icons.maxX - tileSize, y: icons.minY, width: tileSize, height: tileSize)
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let bounds = contentView.bounds
@@ -221,19 +247,11 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
         highlight.frame = bounds.insetBy(dx: 0, dy: max(0, (bounds.height - TabStripViewController.tabHeight) / 2))
         let closeWidth: CGFloat = split?.isOnScreen == true ? Metrics.tapTarget : 0
         closeButton.frame = CGRect(x: rightToLeft ? 0 : bounds.width - closeWidth, y: 0, width: closeWidth, height: bounds.height)
-        let groupWidth = icons.width
         let fitted = title.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: bounds.height)).width
-        // As a tab's tile and title (`StripTabContent`), the joined icons standing for the tile.
-        let frames = StripTabContent.frames(in: bounds, closeWidth: closeWidth, titleWidth: fitted, tile: groupWidth)
-        icons.frame = CGRect(x: frames.tile.minX, y: (bounds.height - icons.height) / 2, width: groupWidth, height: icons.height)
+        let frames = Self.contentFrames(in: bounds, closeWidth: closeWidth, titleWidth: fitted, rightToLeft: rightToLeft)
+        icons.frame = frames.icons
         title.frame = frames.title
-        title.textAlignment = .left
-        if rightToLeft {
-            // Mirrored: the close at the leading (left) end, the icons at the trailing one.
-            icons.frame.origin.x = bounds.width - frames.tile.maxX
-            title.frame.origin.x = bounds.width - frames.title.maxX
-            title.textAlignment = .right
-        }
+        title.textAlignment = rightToLeft ? .right : .left
         icons.semanticContentAttribute = .forceLeftToRight
         iconPlate.frame = icons.frame.insetBy(dx: -Self.iconPlateInset, dy: -Self.iconPlateInset)
         // Concentric with the tiles' own corners.

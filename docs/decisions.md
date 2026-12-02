@@ -6226,8 +6226,10 @@ same rule (`SidebarCombine`), values and haptics, so the two lists behave alike.
   left pane, the dragged one joins as the right, focused (`TabStore.pair` through the same
   `combine` as the sidebar), the lifted tab flies into the slot and the split's entry takes the
   tab's place in one cross-fade (no narrow-and-grow), while the dragged tab's place closes; a
-  drop. Between tabs (the outer quarters) the drag reorders: as the finger enters one, the
-  neighbour slides aside, so a sweep across the row still reorders. Refused, with the no-drop
+  drop. The quarter the finger comes in by holds the tab still too
+  (in a horizontal row the reorder's insert point is the tab's own index, so the tab jumped
+  past the finger before it reached the middle); the far quarter reorders past it, so a sweep
+  across the row still reorders, at each tab's far side as UIKit's lists swap at the middle. Refused, with the no-drop
   badge and one bump: a split's entry, or a split dragged onto a tab. A drop before it arms
   changes nothing. ⌘Z separates them again.
 - **The strip scrolling under a drag:** its edge scroll can move another tab under a resting

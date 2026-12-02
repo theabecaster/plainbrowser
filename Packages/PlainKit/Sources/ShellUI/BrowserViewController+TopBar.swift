@@ -788,6 +788,7 @@ extension BrowserViewController {
     func applyTopBarInsets(_ geometry: TopChromeGeometry) {
         // The page on screen may have changed (another tab, the reader): the strip follows its top.
         defer { topBarPageDidScroll(geometry) }
+        duo.top.pageObscuredTop = pageObscuredTop(geometry)
         if let tab = currentTab { applyTopBarInsets(geometry, to: tab) }
         let insets = topBarInsets(geometry)
         engineUI.reader.setInsets(obscured: insets.obscured, minimumViewport: insets.minimum, maximumViewport: insets.maximum)
@@ -823,12 +824,20 @@ extension BrowserViewController {
          UIEdgeInsets(top: geometry.maximumViewportInset, left: 0, bottom: pageBottomInset, right: 0))
     }
 
-    /// The pages' obscured top under the top bar: the band's visible bottom as last placed, held
-    /// inside this geometry's range (a fold or the strip coming may change it before the band is
-    /// placed again).
+    /// The pages' obscured top under the top bar: the band's visible bottom for this geometry and
+    /// the bar's state now (the band's own driver and the strip's progress, as `applyTopBand`
+    /// places it), never a value kept from another geometry. A strip arriving (a second tab, a
+    /// split reopened) moves the band's bottom before the band is placed again; a page attached
+    /// then must get the new bottom, or WebKit puts its top under the band and the strip latches
+    /// tucked over a page that is at its top. While the search sheet holds the bar, the last
+    /// placed value.
     func pageObscuredTop(_ geometry: TopChromeGeometry) -> CGFloat {
-        guard let top = duo.top.pageObscuredTop else { return geometry.obscuredInset }
-        return min(max(top, geometry.obscuredInset), geometry.expandedBandBottom)
+        if isEditingAddress, let top = duo.top.pageObscuredTop {
+            return min(max(top, geometry.obscuredInset), geometry.expandedBandBottom)
+        }
+        let reading = min(collapseProgress, ChromeRest.pill.progress)
+        let driver = Motion.prefersCrossfade ? min(chromeRestProgress, ChromeRest.pill.progress) : reading
+        return geometry.pageObscuredTop(reading: driver, strip: duo.top.stripProgress)
     }
 
     /// Where a page's top rests: under the expanded top bar, so its first lines show below it and

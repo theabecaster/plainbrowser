@@ -201,9 +201,9 @@ final class SidebarSplitDragTests: XCTestCase {
         let isSeparate = { self.splits(app).count == 0 && self.rows(app).count == 3 }
         wait("one split", until: isSplit)
         Thread.sleep(forTimeInterval: 0.6)
-        app.typeKey("z", modifierFlags: .command)
+        try app.typeKeyReachingPlain("z", modifierFlags: .command)
         wait("Undo Split: three tabs", until: isSeparate)
-        app.typeKey("z", modifierFlags: [.command, .shift])
+        try app.typeKeyReachingPlain("z", modifierFlags: [.command, .shift])
         wait("Redo Split: one split again", until: isSplit)
         XCTAssertEqual(split.label, "Split, Plain Test C and Plain Test A", "the same two, the same sides")
 
@@ -211,9 +211,9 @@ final class SidebarSplitDragTests: XCTestCase {
         split.pinch(withScale: 8, velocity: 8)
         wait("separated", until: isSeparate)
         Thread.sleep(forTimeInterval: 0.6)
-        app.typeKey("z", modifierFlags: .command)
+        try app.typeKeyReachingPlain("z", modifierFlags: .command)
         wait("Undo Separate: one split", until: isSplit)
-        app.typeKey("z", modifierFlags: [.command, .shift])
+        try app.typeKeyReachingPlain("z", modifierFlags: [.command, .shift])
         wait("Redo Separate: three tabs", until: isSeparate)
     }
 

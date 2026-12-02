@@ -6437,3 +6437,38 @@ that are the runner's speed: a real hang still fails, only later.
   glass popover; over a white page in private, its dark glass reads gray and the destructive red
   (system red's dark variant) reads pale on it. A tint doesn't reach a destructive action, and a
   custom sheet would trade the system's look for one control. Left as the system draws it.
+
+## Launch after the 2026-12-02 lanes: nothing to move (2026-12-02, launchtrim lane)
+
+The device rows for 29c82bf5 (iOS 27.3, open Duo, Release) read launch 287.1 and 296.5 ms against
+281.3 at 5626c8cf, and the last tab 303.2 then 269.6 against 263.2. Between them: profile
+explicit, Duo video and site version, sidebar drag-to-split, sticky header, private lock and
+portrait bar.
+
+- **What each adds before the first frame, read in the code:** the private lock makes one
+  `PrivateLock` (two notification observers and the launch arguments; no `LAContext`, which is
+  made only when the lock closes) and one observer per window; its shield and window are made
+  only when private tabs are covered or locked. The sticky header sets one obscured top per
+  placed band (no page on a search launch). The portrait bar's `StatusCorner.assumedRegion` is
+  arithmetic; its order watch runs only under `-PlainBarLog`. Drag-to-split adds one pinch
+  recognizer to the sidebar's list. Profile explicit adds one loop over the saved windows in
+  `TabStore.init`. The site version adds one idiom read in `WebViewPool.init`.
+- **Measured, the 2026-12-01 way:** Time Profiler on the open Duo simulator, Release, search
+  launch, main-thread samples inside `launch.firstFrame`, interleaved: 5626c8cf 217, 188, 204,
+  174, 174 (median 188); dev 200, 199, 183, 167, 190 (median 190). No Plain function from these
+  lanes reaches 2 samples; the largest new one is `WebViewPool.init` at 1.8 on average.
+- **Release perf tests, iPhone 17 simulator, three interleaved rounds** (medians per round, base
+  then dev): launch 939, 520, 698 against 482, 506, 476 ms; last tab 502, 670, 329 against 354,
+  339, 339 ms; memory with ten tabs 67.8, 69.2, 68.6 against 69.4, 69.0, 69.1 MB.
+
+**Chosen: no code moves.** Deferring work that costs no measurable samples changes order for
+nothing (the 2026-12-01 lane dropped the deferred menu commands for the same reason). The device
+rows are within the run-to-run spread recorded on 2026-12-01 (about ±15 ms); the next device
+gates on the same OS build settle it.
+
+**The ten-tab memory test's flake** (`Failed to tap "menu.newTab"`, after the menu item never
+appeared): `openNewTab` read the open Duo bar's "+" once, right as the page arrived, and fell to
+the tabs button's long-press menu when the "+" was not hittable that instant; the press on the
+same bar then opened no menu. Not reproduced in four Release runs on the open Duo simulator.
+The test now waits up to 3 s for a "+" that is in the tree to become hittable before falling back,
+and the fallback's failure names the "+" state, so a repeat says which it was.

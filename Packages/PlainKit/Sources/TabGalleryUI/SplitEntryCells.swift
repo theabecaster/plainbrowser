@@ -323,7 +323,7 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragH
         contentView.addSubview(title)
         Pointer.highlight(self, .rounded(Radius.large))
         // As a tab's ×: it stops growing at the largest standard size.
-        closeButton.maximumContentSizeCategory = .extraExtraExtraLarge
+        SideTabMetrics.capCloseGlyph(of: closeButton)
         contentView.addSubview(closeButton)
         isAccessibilityElement = true
         accessibilityIdentifier = "sideSplit"

@@ -45,6 +45,21 @@ enum SideTabMetrics {
         guard rightToLeft else { return frame }
         return CGRect(x: width - frame.maxX, y: frame.minY, width: frame.width, height: frame.height)
     }
+
+    /// A row's ×: the footnote glyph, small, growing with the text size only up to the largest
+    /// standard size, as the title (at an accessibility size it grew as tall as the row and
+    /// crowded the title). Set now and again whenever the text size changes.
+    static func capCloseGlyph(of button: UIButton) {
+        func apply(_ button: UIButton) {
+            let size = min(button.traitCollection.preferredContentSizeCategory, .extraExtraExtraLarge)
+            let traits = UITraitCollection(preferredContentSizeCategory: size)
+            let font = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: traits)
+            let glyph = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(font: font, scale: .small))
+            button.setImage(glyph, for: .normal)
+        }
+        apply(button)
+        button.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (button: UIButton, _) in apply(button) }
+    }
 }
 
 extension UIView {
@@ -109,14 +124,8 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
         titleLabel.lineBreakMode = .byTruncatingTail
         contentView.addSubview(titleLabel)
 
-        closeButton.setImage(
-            UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(textStyle: .footnote, scale: .small)),
-            for: .normal
-        )
+        SideTabMetrics.capCloseGlyph(of: closeButton)
         closeButton.tintColor = Palette.textSecondary
-        // The glyph stops growing with the title, at the largest standard size: at an
-        // accessibility size it stayed as tall as the row and crowded the title.
-        closeButton.maximumContentSizeCategory = .extraExtraExtraLarge
         closeButton.accessibilityLabel = "Close Tab"
         closeButton.accessibilityIdentifier = "sideTab.close"
         closeButton.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .primaryActionTriggered)

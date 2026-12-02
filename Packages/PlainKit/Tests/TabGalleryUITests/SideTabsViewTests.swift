@@ -398,8 +398,10 @@ extension SideTabsViewTests {
             close.layoutIfNeeded()
             return try XCTUnwrap(close.imageView?.image?.size)
         }
+        let normal = try closeGlyph(.large)
         let standard = try closeGlyph(.extraExtraExtraLarge)
         let largest = try closeGlyph(.accessibilityExtraExtraExtraLarge)
+        XCTAssertGreaterThan(standard.height, normal.height, "it grows with the text up to the cap")
         XCTAssertEqual(largest.height, standard.height, accuracy: 0.5, "capped at the largest standard size")
         XCTAssertLessThan(largest.height, SideTabMetrics.tileSize, "well inside the 44 pt row")
     }

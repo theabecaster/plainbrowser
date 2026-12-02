@@ -70,6 +70,9 @@ final class TopBarLayout {
     /// The bar is pushing the pages (`pushPagesUnderGrowingBand`): their scroll callbacks are the
     /// bar's move, not a page's own.
     var isPushingPages = false
+    /// The pages' obscured top as last set: the band's visible bottom
+    /// (`TopChromeGeometry.pageObscuredTop`); nil before the band was first placed.
+    var pageObscuredTop: CGFloat?
     /// The status items were asked back and their region may not have returned yet: the bar
     /// keeps the latched corner and does not hide them again until it has (`endStatusRestore`).
     var statusRestoring = false
@@ -503,8 +506,9 @@ extension BrowserViewController {
     /// The bar coming back mid-page pushes the shown pages down by what its band grows over them
     /// (`TopChromeGeometry.bandGrowth`), in the same frame, so the lines the reader was on stay
     /// just under the band through the whole spring instead of sliding under it (owner,
-    /// 2026-12-01). The page's insets stay as they are (`obscuredInset`): only its offset moves,
-    /// by the band's own motion, so the push has the bar's spring. Under the finger there is
+    /// 2026-12-01). Its offset moves by the band's own motion, so the push has the bar's spring;
+    /// its obscured top follows the band in the same frame (`followBandWithPages`), so a fixed
+    /// header rides down with the bar. Under the finger there is
     /// nothing to push: the page moves with the finger, faster than the band's edge (the row's
     /// 28 pt over the field's 56). Going away the band uncovers lines and pulls nothing.
     func pushPagesUnderGrowingBand(to reading: CGFloat, geometry: TopChromeGeometry) {
@@ -639,6 +643,7 @@ extension BrowserViewController {
         let pillCenter = geometry.rowTop + TopChromeGeometry.rowHeight / 2 + pillMove.translationY
         // The pill's text as drawn: its offset from the pill's center scales with the pill.
         let text = pill.hostTextPlacement
+        followBandWithPages(geometry.pageObscuredTop(reading: driver, strip: strip), geometry: geometry)
         top.band.apply(
             progress: reading, translation: geometry.bandTranslation(reading: driver, strip: strip),
             pillSize: pill.drawnSize, pillCenterOffset: pillCenter - geometry.hostCenterY,
@@ -657,6 +662,24 @@ extension BrowserViewController {
         let usable = visible > 0.5
         if stripView.isUserInteractionEnabled != usable { stripView.isUserInteractionEnabled = usable }
         if stripView.accessibilityElementsHidden == usable { stripView.accessibilityElementsHidden = !usable }
+    }
+
+    /// The shown pages' obscured top follows the band's visible bottom (`pageObscuredTop`), in
+    /// the band's own frame, so WebKit keeps a fixed or sticky header just under the bar as it
+    /// collapses, regrows, follows the finger or is pushed (owner, 2026-12-02). Only the obscured
+    /// top changes: the scroll range, the viewport insets (CSS units) and the layout stay, and
+    /// WebKit moves its fixed layers in the same commit, as it does for a scroll.
+    func followBandWithPages(_ obscuredTop: CGFloat, geometry: TopChromeGeometry) {
+        let top = duo.top
+        if let last = top.pageObscuredTop, abs(last - obscuredTop) < 0.01 { return }
+        top.pageObscuredTop = obscuredTop
+        if let tab = currentTab { applyTopBarInsets(geometry, to: tab) }
+        let insets = topBarInsets(geometry)
+        engineUI.reader.setInsets(obscured: insets.obscured, minimumViewport: insets.minimum, maximumViewport: insets.maximum)
+        let panes = session.tabs.panes
+        for index in shownPanes where index != session.tabs.focusedPane {
+            if let id = panes[index], let tab = session.tabs.existingTab(id) { applyTopBarInsets(geometry, to: tab) }
+        }
     }
 
     /// The bar and the strip back together: the reader asked for the chrome.
@@ -758,12 +781,10 @@ extension BrowserViewController {
         applyTopBand(geometry, reading: min(collapseProgress, ChromeRest.pill.progress), reveal: reveal)
     }
 
-    /// The page's insets under the top bar. They never follow the bar's resting state: the
-    /// obscured top is the collapsed glass band's bottom in every state
-    /// (`TopChromeGeometry.obscuredInset`), so a collapse or a reveal changes nothing in the page
-    /// and nothing in it can jump. The
-    /// viewport insets span that to the expanded bar, so CSS `svh`/`lvh` stay put. They change
-    /// only with the layout (a fold, a rotation, the strip coming or going).
+    /// The page's insets under the top bar. The obscured top is the band's visible bottom
+    /// (`pageObscuredTop`, kept up frame by frame by `followBandWithPages`); the viewport insets
+    /// span the collapsed band to the expanded bar, so CSS `svh`/`lvh` stay put. Those and the
+    /// scroll range change only with the layout (a fold, a rotation, the strip coming or going).
     func applyTopBarInsets(_ geometry: TopChromeGeometry) {
         // The page on screen may have changed (another tab, the reader): the strip follows its top.
         defer { topBarPageDidScroll(geometry) }
@@ -797,9 +818,17 @@ extension BrowserViewController {
     }
 
     private func topBarInsets(_ geometry: TopChromeGeometry) -> (obscured: UIEdgeInsets, minimum: UIEdgeInsets, maximum: UIEdgeInsets) {
-        (UIEdgeInsets(top: geometry.obscuredInset, left: 0, bottom: pageBottomInset, right: 0),
+        (UIEdgeInsets(top: pageObscuredTop(geometry), left: 0, bottom: pageBottomInset, right: 0),
          UIEdgeInsets(top: geometry.obscuredInset, left: 0, bottom: pageBottomInset, right: 0),
          UIEdgeInsets(top: geometry.maximumViewportInset, left: 0, bottom: pageBottomInset, right: 0))
+    }
+
+    /// The pages' obscured top under the top bar: the band's visible bottom as last placed, held
+    /// inside this geometry's range (a fold or the strip coming may change it before the band is
+    /// placed again).
+    func pageObscuredTop(_ geometry: TopChromeGeometry) -> CGFloat {
+        guard let top = duo.top.pageObscuredTop else { return geometry.obscuredInset }
+        return min(max(top, geometry.obscuredInset), geometry.expandedBandBottom)
     }
 
     /// Where a page's top rests: under the expanded top bar, so its first lines show below it and

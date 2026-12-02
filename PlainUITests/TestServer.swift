@@ -14,7 +14,9 @@ import UIKit
 /// - `/long`: a long article, for scrolling and the toolbar collapse.
 /// - `/footer`: a long page with a `position: fixed` footer, for the page's bottom inset.
 /// - `/fixed-header`, `/sticky-header`, `/dark-header`: long pages with a fixed, a sticky, and a
-///   dark page's fixed black header, for the top bar's inset on the Duo's inner screen.
+///   dark page's fixed black header, for the top bar's inset on the Duo's inner screen. A
+///   `headerBox` image spans each header, for its frame.
+/// - `/app-bar`: a long page whose fixed app bar hides as it scrolls down and shows as it scrolls up.
 /// - `/ua`: "Desktop UA" or "Mobile UA", from the request's user agent (Desktop Site).
 /// - `/blocking`: "Ad blocked" or "Ad loaded", whether `/jquery.overlayad.js` (an EasyList rule
 ///   that matches any site) was blocked.
@@ -542,6 +544,18 @@ final class TestServer: @unchecked Sendable {
             let footer = "<div style=\"position:fixed;left:0;right:0;bottom:0;padding:14px 20px;"
                 + "background:#2973FF;color:#fff;font-weight:600\">Fixed Footer</div>"
             return ("200 OK", html("Plain Footer", "<h1>Footer Page</h1>" + paragraphs.joined() + "<p>End of page.</p>" + footer))
+        case "/app-bar":
+            // The common site app bar: fixed, slides away as the page scrolls down and comes back
+            // as it scrolls up (StickyHeaderTests). `headerBox` spans it, for its frame.
+            let paragraphs = (1...80).map { "<p>Line \($0). The app bar hides while you read and comes back when you scroll up.</p>" }
+            let bar = "<header id=\"bar\" style=\"position:fixed;top:0;left:0;right:0;height:56px;background:#6A3FB5;color:#fff;"
+                + "font-weight:700;display:flex;align-items:center;padding:0 16px;z-index:2;transition:transform .2s\">"
+                + "<span role=\"img\" aria-label=\"headerBox\" style=\"position:absolute;inset:0\"></span>App Bar</header>"
+            let script = "<script>let last = scrollY; addEventListener('scroll', () => { const y = scrollY;"
+                + " if (Math.abs(y - last) < 4) return; document.getElementById('bar').style.transform ="
+                + " y > last && y > 56 ? 'translateY(-100%)' : ''; last = y; }, { passive: true });</script>"
+            return ("200 OK", styled("Plain App Bar Page", "body{margin:0;background:#fff;color:#222}main{padding:56px 16px 0}",
+                bar + "<main><h1>App Bar Page</h1>" + paragraphs.joined() + "<p>End of page.</p></main>" + script))
         case "/fixed-header", "/sticky-header", "/dark-header":
             // Long pages with a header like most news and shop sites have: `position: fixed`
             // (the body leaves room for it), `position: sticky`, and a dark page with a fixed
@@ -553,7 +567,8 @@ final class TestServer: @unchecked Sendable {
             let name = dark ? "Dark Header Page" : fixed ? "Fixed Header Page" : "Sticky Header Page"
             let header = "<header style=\"position:\(fixed ? "fixed" : "sticky");top:0;left:0;right:0;height:56px;"
                 + "background:\(color);color:#fff;font-weight:700;display:flex;align-items:center;padding:0 16px;"
-                + "z-index:2\">\(fixed ? "Fixed" : "Sticky") Header</header>"
+                + "z-index:2\"><span role=\"img\" aria-label=\"headerBox\" style=\"position:absolute;inset:0\"></span>"
+                + "\(fixed ? "Fixed" : "Sticky") Header</header>"
             let paragraphs = (1...60).map {
                 "<p>Line \($0). A header that stays at the top is fine; a band of its color above it is not.</p>"
             }

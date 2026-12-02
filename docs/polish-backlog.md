@@ -171,6 +171,11 @@ and the pill's halo over dark pages are under "Device pass").
   back together. XCUITest's ⌘Z reached no key command on the iPad simulator, so undo is unchecked
   there.
 
+- **A site's header follows the top bar (2026-12-02, stickytop lane):** on github.com, a Medium
+  article and x.com, scroll down, then up mid-page, then tap the slim band: the site's bar sits
+  right under Plain's at every moment, with no stutter at 120 Hz. Design review polish: with the
+  header no longer under it, the expanded band over plain page reads flatter (less tint).
+
 - **⌥⌘W on an iPhone (2026-12-01, tab-menus lane):** with a hardware keyboard on the Duo, three
   tabs open, ⌥⌘W asks "Close 2 Other Tabs". The iPad simulator passes; XCUITest's typed ⌥⌘W
   reached no key command on the iPhone simulator.

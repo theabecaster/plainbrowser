@@ -1261,7 +1261,8 @@ extension UIScrollView {
     /// top for a page is its obscured top inset: a load's first paint, a history restore and a
     /// page's own `scrollTo(0, 0)` move the scroll view to exactly minus that inset
     /// (`-[WKWebView _initialContentOffsetForScrollView]`), and under the top bar that inset is the
-    /// status strip, not the bar (`TopChromeGeometry.obscuredInset`). The page's top rests lower,
+    /// band as drawn (`pageObscuredTop`), short of the expanded bar mid-collapse or with the strip
+    /// tucked. The page's top rests lower,
     /// at the scroll range's start under the expanded bar (`setPageTopStart`), so a move to
     /// WebKit's top that no finger made goes on to there, in the same pass, before anything is
     /// drawn. Moves under the finger, a fling's coast and a bounce are the reader's own and are

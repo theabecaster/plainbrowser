@@ -254,9 +254,10 @@ base URL, and that sets a boundary there"; docs/research/safari-duo-top.md).
 | Expanded | a glass band across the pages from the top edge to under the row and the tab row (Tab Layout Above, one tab too), with both on it: Back and Forward as bare glyphs, the pill in its glass, Tabs, New Tab and More as bare glyphs | a fresh page's first line starts under the band (`contentInset.top`, the expanded band's bottom); it scrolls under the glass |
 | Pill (reading) | the status items fade out as the collapse begins (the Duo's inner screen, owner 2026-12-01, as Safari; they come back as it ends), and the band's bottom rises to Safari's slim band (45 pt on the device; 54 on iPad, under its status bar), 1:1 with the collapse; the pill's text shrinks into the site's host ("apple.com", no "www.") in that band; the buttons rise and fade; the strip rides up on the band's bottom edge and goes under the row band's line, then is hidden | the band's bottom |
 
-- The page's obscured top (`obscuredContentInsets.top`) is the collapsed band's bottom in both
-  states: a fixed or sticky header rests under the band mid-page and never moves when the bar
-  collapses or comes back. Whatever WebKit paints above such a header is behind the glass.
+- The page's obscured top (`obscuredContentInsets.top`) is the band's visible bottom at every
+  frame (owner, 2026-12-02): a fixed or sticky header sits just under the bar while it collapses,
+  regrows, follows the finger or pushes the page, never under it. Whatever WebKit paints above
+  such a header is behind the glass. The scroll range and the viewport insets (CSS units) stay.
 - Gets to Pill and back as on every screen: 1:1 with the finger over 56 pt, a release snaps to the
   nearer state or follows a clear flick; any reveal brings Expanded back with one interruptible
   spring. A tap anywhere on the collapsed band is a reveal; a status bar tap brings the bar back
@@ -272,8 +273,8 @@ base URL, and that sets a boundary there"; docs/research/safari-duo-top.md).
   the finger, then the snap's spring): it rides up on the band's bottom edge and goes under the
   row band's line (clipped there, never faded: glass does not follow a fade on the device), and
   is hidden once all of it is under. Once the field has fully collapsed mid-page the strip is
-  latched: a move up brings the row back without it, so it never covers a fixed header resting
-  at the band's bottom, and it comes out with the page's top, 1:1. A page that comes back
+  latched: a move up brings the row back without it, so a fixed header stays close under the
+  row, and it comes out with the page's top, 1:1. A page that comes back
   scrolled (Back, a reload) or scrolls itself with the bar out tucks it the same way. A tap on
   the slim band, the pointer on it (iPad) or a drag arriving at it brings the bar back with the
   strip anywhere.

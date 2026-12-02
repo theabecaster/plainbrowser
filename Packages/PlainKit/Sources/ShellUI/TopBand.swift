@@ -234,6 +234,13 @@ final class TopBand: UIView {
         point.y < glass.frame.maxY && super.point(inside: point, with: event)
     }
 
+    /// The glass as drawn (the band's view keeps the expanded height): VoiceOver's outline of the
+    /// collapsed band, and the bar's visible bottom for UI tests (`StickyHeaderTests`).
+    override var accessibilityFrame: CGRect {
+        get { UIAccessibility.convertToScreenCoordinates(glass.frame, in: self) }
+        set {}
+    }
+
     override func accessibilityActivate() -> Bool {
         guard isCollapsed else { return false }
         onTap()

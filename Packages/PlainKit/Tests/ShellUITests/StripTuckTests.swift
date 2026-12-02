@@ -365,4 +365,22 @@ struct StripTuckTests {
         #expect(TopChromeGeometry.pushedOffset(start + 5, start: start, growth: 20) == start)
         #expect(TopChromeGeometry.pushedOffset(start, start: start, growth: 20) == start)
     }
+
+    /// The page's obscured top is the band's visible bottom at every step (owner, 2026-12-02): a
+    /// fixed header sits just under the bar collapsing, regrowing mid-page with the strip tucked,
+    /// and with the whole bar out; never above the slim band, never below the expanded bar.
+    @Test(arguments: screens) func thePagesObscuredTopIsTheBandsVisibleBottom(_ screen: String) {
+        let bar = Self.geometry(screen)
+        for index in 0...20 {
+            let p = CGFloat(index) / 20
+            for strip in [p, 1] {
+                let drawn = bar.expandedBandBottom + bar.bandTranslation(reading: p, strip: strip)
+                #expect(abs(bar.pageObscuredTop(reading: p, strip: strip) - drawn) < 0.001)
+            }
+        }
+        #expect(bar.pageObscuredTop(reading: 0, strip: 0) == bar.expandedBandBottom)
+        #expect(bar.pageObscuredTop(reading: 0, strip: 1) == bar.rowBandBottom, "mid-page, the strip tucked: the row's band")
+        #expect(bar.pageObscuredTop(reading: 1, strip: 1) == bar.obscuredInset, "reading: the slim band")
+        #expect(bar.pageObscuredTop(reading: 1.4, strip: 1) == bar.obscuredInset)
+    }
 }

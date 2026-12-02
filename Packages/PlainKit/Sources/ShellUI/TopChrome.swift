@@ -10,11 +10,11 @@ import Foundation
 // the top-trailing corner of an 81 pt safe area), the row sits in that zone, on the status items'
 // row and clear of their corner. Where the status bar spans the width, the row sits under it.
 // Either way the pill and the bare buttons sit on a band of glass across the top (`TopBand`), which shrinks to a
-// slim band with the host while reading; everything moves by transform and alpha only, and the
-// page's top `obscuredContentInsets` never follows the bar: it is the slim band's bottom in every
-// state (`TopChromeGeometry.obscuredInset`). Decisions: docs/decisions.md, "Duo inner screen: the
-// bar in the status row", "The page's top inset never follows the bar" and "Duo inner screen: a
-// glass band with the host while reading".
+// slim band with the host while reading; the chrome moves by transform and alpha only, and the
+// page's top `obscuredContentInsets` follows the band's visible bottom frame by frame
+// (`TopChromeGeometry.pageObscuredTop`), so a fixed header always sits just under the bar.
+// Decisions: docs/decisions.md, "Duo inner screen: the bar in the status row", "Duo inner screen:
+// a glass band with the host while reading" and "The page's obscured top follows the band".
 
 /// The corner the system's status items keep to, read from the root view's safe area and its
 /// corner-adaptive variant (`UIView.edgeInsets(for: .safeArea(cornerAdaptation: .horizontal))`,
@@ -534,17 +534,23 @@ struct TopChromeGeometry: Equatable {
         return min(max((bottom - stripVisibleTop(reading: reading, strip: strip)) / stripHeight, 0), 1)
     }
 
-    /// The page's obscured top inset (`obscuredContentInsets.top`), the same in every state of
-    /// the bar: the collapsed band's bottom. The band is glass and always there under a top bar,
-    /// so the page's top boundary is its bottom edge, as in Safari: a fixed or sticky header rests
-    /// under the band mid-page, never under the controls alone, and whatever WebKit paints in the
-    /// inset above such a header (its fixed color extension, `WKWebView.h`: it "adjusts how fixed
-    /// and sticky elements are rendered near edges with non-zero obscured insets") is behind the
-    /// band's glass, which it tints, as Safari's is. Nothing changes when the bar collapses or
-    /// comes back, so nothing in the page can jump. At the page's top the first line starts under
-    /// the expanded chrome (`expandedInset`, `setPageTopStart`, `UIScrollView.keepPageTopUnderBar`).
-    /// Decisions: docs/decisions.md, "Duo inner screen: a glass band with the host while reading".
+    /// The page's least obscured top inset: the collapsed band's bottom, its obscured top while
+    /// reading and the floor of `pageObscuredTop` (CSS `svh`'s viewport, `minimumViewportInset`).
+    /// At the page's top the first line starts under the expanded chrome (`expandedInset`,
+    /// `setPageTopStart`, `UIScrollView.keepPageTopUnderBar`).
     var obscuredInset: CGFloat { collapsedBandBottom }
+
+    /// The page's obscured top (`obscuredContentInsets.top`) for the band as drawn: its visible
+    /// bottom at collapse `reading` and strip progress `strip` (`bandTranslation`), every frame of
+    /// a collapse, a regrow and a held finger, as Safari feeds WebKit its bar's live height. So a
+    /// fixed or sticky header always sits just under the visible bar, never under it (owner,
+    /// 2026-12-02), and whatever WebKit paints in the inset above such a header (its fixed color
+    /// extension) is behind the band's glass. Never above the collapsed band, never below the
+    /// expanded one. Decisions: docs/decisions.md, "The page's obscured top follows the band".
+    func pageObscuredTop(reading: CGFloat, strip: CGFloat) -> CGFloat {
+        let bottom = expandedBandBottom + bandTranslation(reading: reading, strip: strip)
+        return min(max(bottom, obscuredInset), expandedBandBottom)
+    }
 
     /// The expanded chrome's height over the page: where the page's first line rests (the scroll
     /// range's start). In the status zone never above the corner's bottom, so the page's first

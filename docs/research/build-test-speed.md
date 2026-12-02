@@ -268,7 +268,9 @@ boot.
 - **Retrying failed tests on the hosted runners** (`-retry-tests-on-failure`): it would turn a real
   intermittent failure into a pass. Tests that did not pass there are rerun on a test Mac instead.
 - **Longer time limits on the hosted runners:** the 120 s and 300 s limits are what `test.sh`
-  uses; changing them would make the hosted run a different check.
+  uses; changing them would make the hosted run a different check. Reversed 2026-12-02: the
+  hosted Smoke run now allows 300 s and 600 s (`.github/workflows/ci.yml`), since its timeouts
+  were the runner's speed, not the tests (docs/decisions.md).
 - **Changing the perf gate** (templates, one architecture): the simulator gate compares with the
   previous `sim` row; a different simulator setup or build would change what it is compared with.
 - **Self-hosted GitHub runners on our Macs:** free, but on a public repository a pull request can

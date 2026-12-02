@@ -6347,3 +6347,10 @@ on the same screen.
   (`MenuPresence`: the sidebar's row menus and its own rows' menus); an offer whose moment comes
   while one is open waits for it to end, then gets its whole moment again. UIKit has no public
   "a menu is open"; other surfaces' menus can report the same way.
+- **⌘Z after a drag-combine (follow-up, same day).** It was never the undo: in the simulator the
+  "combine" was not a drop. XCUITest's synthetic drag keeps the lifted row's menu up, under the
+  row, and a drag that ends downward lets go on its Open in Other Pane, which also pairs the two,
+  with no undo (a Debug probe saw `openInOtherPane` and no `combineTabs`). The sidebar drag tests
+  now drag upward (C onto A), away from the menu, so they make the split by the drop; the undo
+  and redo UI test is back. A menu now reports its end after its dismissal finishes, so a wait
+  for it (the Page Appearance offer) never runs while it is still on screen.

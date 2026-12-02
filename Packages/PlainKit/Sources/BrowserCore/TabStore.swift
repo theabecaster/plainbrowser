@@ -635,9 +635,9 @@ public final class TabStore {
     public func split(_ window: WindowID, showing id: TabID?) {
         guard let index = windowIndex(window), windows[index].panes.count < FixedChoices.maxPanesPerWindow else { return }
         if let id, windowOfTab[id] != window { return }
-        // A split pairs one mode and one profile (D9); a tab that can't pair with the one on
-        // screen never opens a split, so it never moves the window to its profile (F14).
-        if let id, let shown = windows[index].selectedTabID, shown != id, !canPair(shown, id, in: window) { return }
+        // A split pairs one profile's tabs (D9): a regular tab of another profile than the window's
+        // never opens a split, so it never moves the window to its profile (F14).
+        if let id, let entry = tabs[id], !entry.isPrivate, entry.profileID != windows[index].profileID { return }
         windows[index].panes.append(nil)
         if let id {
             show(id, inPane: windows[index].panes.count - 1, windowIndex: index, refillVacated: true)
@@ -887,9 +887,10 @@ public final class TabStore {
         return reopenClosed(batch.id, fallbackWindow: window)
     }
 
-    /// The profile a closed batch belongs to (its tabs are all of one); nil when it is gone.
-    public func profile(ofClosedBatch batchID: UUID) -> ProfileID? {
-        recentlyClosed.last { $0.id == batchID }?.tabs.first?.entry.profileID
+    /// Whether a closed batch holds a tab of `profile` (a closed window's batch may hold several
+    /// profiles' tabs; any other close holds one profile's).
+    public func closedBatch(_ batchID: UUID, holds profile: ProfileID) -> Bool {
+        recentlyClosed.last { $0.id == batchID }?.tabs.contains { $0.entry.profileID == profile } == true
     }
 
     /// Reopens one closed batch, as `reopenLastClosed` does, wherever it is in the stack: a Reopen
@@ -903,7 +904,7 @@ public final class TabStore {
     @discardableResult
     public func reopenClosed(_ batchID: UUID, fallbackWindow: WindowID? = nil, profile: ProfileID? = nil) -> [TabID] {
         guard let position = recentlyClosed.lastIndex(where: { $0.id == batchID }) else { return [] }
-        if let profile, recentlyClosed[position].tabs.first?.entry.profileID != profile { return [] }
+        if let profile, !recentlyClosed[position].tabs.contains(where: { $0.entry.profileID == profile }) { return [] }
         let batch = recentlyClosed.remove(at: position)
         let date = now()
         var reopened: [TabID] = []
@@ -939,7 +940,15 @@ public final class TabStore {
         for id in reopened {
             if let opener = tabs[id]?.openerID, tabs[opener] == nil { tabs[id]?.openerID = nil }
         }
-        if toShow.isEmpty, let first = batch.tabs.first(where: { reopened.contains($0.entry.id) }) {
+        // A tab shows only in a window of its profile, or in `fallbackWindow` when `profile` names
+        // its profile (the pick): never moving a window to another profile (F14).
+        func showable(_ closed: ClosedTab) -> Bool {
+            guard let windowID = windowOfTab[closed.entry.id], let index = windowIndex(windowID) else { return false }
+            return closed.entry.isPrivate || windows[index].profileID == closed.entry.profileID
+                || (profile == closed.entry.profileID && windowID == fallbackWindow)
+        }
+        toShow = toShow.filter(showable)
+        if toShow.isEmpty, let first = batch.tabs.first(where: { reopened.contains($0.entry.id) && showable($0) }) {
             toShow = [first]
         }
         // The focused one last. A half of a split closed whole brings its split (`show`); any
@@ -948,8 +957,6 @@ public final class TabStore {
         for closed in toShow.sorted(by: { !$0.wasFocused && $1.wasFocused }) {
             let id = closed.entry.id
             guard let windowID = windowOfTab[id], let index = windowIndex(windowID) else { continue }
-            let picked = profile == closed.entry.profileID && windowID == fallbackWindow
-            guard picked || closed.entry.isPrivate || windows[index].profileID == closed.entry.profileID else { continue }
             show(id, inPane: nil, windowIndex: index, alone: true)
         }
         saveSession()

@@ -116,7 +116,7 @@ import Testing
         let w = store.open(url("w"), inBackground: true, profile: work)
         store.close(w)
         let batch = try #require(store.recentlyClosed.last?.id)
-        #expect(store.profile(ofClosedBatch: batch) == work)
+        #expect(store.closedBatch(batch, holds: work) && !store.closedBatch(batch, holds: Profile.defaultID))
         #expect(store.reopenClosed(batch, fallbackWindow: window, profile: Profile.defaultID).isEmpty)
         #expect(store.recentlyClosed.last?.id == batch, "it stays for Work's Reopen Closed Tab")
         // From Work's list in the switcher: back, and shown (the pick).
@@ -131,6 +131,24 @@ import Testing
         #expect(store.reopenClosed(again, fallbackWindow: other, profile: work) == [w])
         #expect(store.windows[0].panes == [a] && store.profileID(of: window) == Profile.defaultID)
         #expect(store.tabs(in: window, profile: work).map(\.id).contains(w))
+    }
+
+    /// A closed window's batch holds both profiles' tabs: Reopen from a Personal window brings it
+    /// back and shows a Personal tab, never the Work one that was focused.
+    @Test func aMixedBatchShowsATabOfTheWindowsProfile() throws {
+        let store = makeStore()
+        let first = store.windows[0].id
+        store.open(url("keep"))
+        let work = try #require(store.addProfile(named: "Work"))
+        let second = store.addWindow()
+        let p = store.open(url("p"), in: second)
+        let w = store.open(url("w"), in: second, profile: work)
+        #expect(store.profileID(of: second) == work)
+        store.closeWindow(second)
+        let batch = try #require(store.recentlyClosed.last?.id)
+        let back = store.reopenClosed(batch, fallbackWindow: first, profile: Profile.defaultID)
+        #expect(Set(back) == [p, w])
+        #expect(store.windows[0].panes == [p] && store.profileID(of: first) == Profile.defaultID)
     }
 
     /// A window whose page is another profile's than the saved one (a link's tab made before the

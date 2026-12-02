@@ -361,7 +361,7 @@ extension BrowserViewController {
         guard self.currentTab !== tab else { return }
         guard pickingProfile || !session.tabs.isOfOtherProfile(tab) else {
             Signposts.signposter.emitEvent(Signposts.profileKept)
-            return
+            return Haptic.nothingThere.play(in: view)
         }
         tabsUI.swipe.cancel()
         // The tab left stays, an empty one too: it is a tab (state rules, principle 7).

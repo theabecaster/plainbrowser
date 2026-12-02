@@ -497,7 +497,7 @@ final class EngineTabs {
     /// Whether a closed batch is the window's profile's (a Reopen outside the switcher brings back
     /// only those).
     func isWindowProfiles(closedBatch batchID: UUID) -> Bool {
-        store.profile(ofClosedBatch: batchID) == activeProfile
+        store.closedBatch(batchID, holds: activeProfile)
     }
 
     /// Moves `id` to `index` in its list as the gallery, strip and sidebar show it (every tab of

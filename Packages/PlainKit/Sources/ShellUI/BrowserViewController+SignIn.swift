@@ -22,8 +22,8 @@ extension BrowserViewController {
         return true
     }
 
-    /// True as long as `FixedChoices.passkeysEnabled` is off: with the entitlement, WebKit handles
-    /// passkeys for every site and this toast never shows.
+    /// Only in a build without the entitlement (Plain Dev, `WebBrowserEntitlement`): with it,
+    /// WebKit handles passkeys for every site and this toast never shows.
     static let passkeysUnavailableMessage = "Passkeys aren't available in Plain yet. Use your password."
 }
 

@@ -45,13 +45,16 @@ public nonisolated enum DefaultBrowserPrompts {
     public static let cardDismissedKey = "PlainDefaultBrowserCardDismissed"
 
     /// Off in an isolated test run (`TestIsolation`, the UI and perf tests), as the intro is, so
-    /// their empty tabs have no card. `-PlainForceDefaultBrowserPrompts` (Debug builds) shows both
-    /// anyway: the prompts' own tests and screenshots.
-    public static func isEnabled(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
+    /// their empty tabs have no card, and in a build without the entitlement (Plain Dev), which
+    /// can't be chosen as the default. `-PlainForceDefaultBrowserPrompts` (Debug builds) shows
+    /// both anyway: the prompts' own tests and screenshots.
+    public static func isEnabled(
+        arguments: [String] = ProcessInfo.processInfo.arguments, entitled: Bool = WebBrowserEntitlement.isPresent
+    ) -> Bool {
         #if DEBUG
         if arguments.contains("-PlainForceDefaultBrowserPrompts") { return true }
         #endif
-        guard TestIsolation.mode(for: arguments) == .off else { return false }
+        guard entitled, TestIsolation.mode(for: arguments) == .off else { return false }
         return FixedChoices.defaultBrowserPromptsEnabled
     }
 
@@ -60,9 +63,9 @@ public nonisolated enum DefaultBrowserPrompts {
     /// default-browser prompts back to back).
     public static func showsEmptyTabCard(
         arguments: [String] = ProcessInfo.processInfo.arguments, defaults: UserDefaults = TestIsolation.defaults,
-        introSeenThisLaunch: Bool = IntroGate.wasSeenThisLaunch
+        introSeenThisLaunch: Bool = IntroGate.wasSeenThisLaunch, entitled: Bool = WebBrowserEntitlement.isPresent
     ) -> Bool {
-        isEnabled(arguments: arguments) && !introSeenThisLaunch && !defaults.bool(forKey: cardDismissedKey)
+        isEnabled(arguments: arguments, entitled: entitled) && !introSeenThisLaunch && !defaults.bool(forKey: cardDismissedKey)
     }
 
     /// Remembers the card was closed, and tells every window's start screen.

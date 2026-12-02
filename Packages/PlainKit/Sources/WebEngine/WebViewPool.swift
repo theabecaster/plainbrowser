@@ -234,7 +234,7 @@ public final class WebViewPool {
         downloadDirectory: URL? = nil,
         downloads: DownloadCoordinator? = nil,
         pageZooms: any SitePageZoomStore = InMemorySitePageZoomStore(),
-        passkeysEnabled: Bool = FixedChoices.passkeysEnabled,
+        passkeysEnabled: Bool = FixedChoices.passkeysEnabled && WebBrowserEntitlement.isPresent,
         darkPages: any PageAppearanceStore = InMemoryPageAppearanceStore(),
         translator: (any PageTranslator)? = nil,
         iconDatabases: FaviconService.Databases? = nil,

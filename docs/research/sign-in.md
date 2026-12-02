@@ -76,7 +76,7 @@ them.
   no script that touches form fields, keeps the app active state alone (no privacy blur on
   resign, which Apple says breaks a Face ID fill), and leaves AutoFill to the system.
   `SignInTests` (engine) checks the hints survive and fields focus.
-- **Passkeys, until the grant** (`FixedChoices.passkeysEnabled = false`, `WebEngine/SignIn.swift`):
+- **Passkeys without the entitlement** (Plain Dev since the grant: `WebBrowserEntitlement`, `WebEngine/SignIn.swift`):
   - In every frame, before page scripts run, `isUserVerifyingPlatformAuthenticatorAvailable()`
     and `isConditionalMediationAvailable()` resolve false and `getClientCapabilities()` reports
     the passkey capabilities false. Sites then show password sign-in, as in a browser without

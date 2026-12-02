@@ -37,13 +37,17 @@ import Testing
 
     @Test func defaultBrowserPromptsAreOnExceptInTestRuns() {
         let defaults = freshDefaults()
-        #expect(DefaultBrowserPrompts.isEnabled(arguments: []))
-        #expect(!DefaultBrowserPrompts.isEnabled(arguments: ["-PlainInMemoryStore"]))
-        #expect(!DefaultBrowserPrompts.isEnabled(arguments: ["-PlainTestStore"]))
-        #expect(DefaultBrowserPrompts.isEnabled(arguments: ["-PlainInMemoryStore", "-PlainForceDefaultBrowserPrompts"]))
+        #expect(DefaultBrowserPrompts.isEnabled(arguments: [], entitled: true))
+        // Plain Dev signs without the entitlement and can't be the default.
+        #expect(!DefaultBrowserPrompts.isEnabled(arguments: [], entitled: false))
+        #expect(!DefaultBrowserPrompts.isEnabled(arguments: ["-PlainInMemoryStore"], entitled: true))
+        #expect(!DefaultBrowserPrompts.isEnabled(arguments: ["-PlainTestStore"], entitled: true))
+        #expect(DefaultBrowserPrompts.isEnabled(arguments: ["-PlainInMemoryStore", "-PlainForceDefaultBrowserPrompts"], entitled: false))
         let forced = ["-PlainForceDefaultBrowserPrompts"]
-        #expect(DefaultBrowserPrompts.showsEmptyTabCard(arguments: [], defaults: defaults, introSeenThisLaunch: false))
-        #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: ["-PlainInMemoryStore"], defaults: defaults, introSeenThisLaunch: false))
+        #expect(DefaultBrowserPrompts.showsEmptyTabCard(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true))
+        #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: ["-PlainInMemoryStore"], defaults: defaults, introSeenThisLaunch: false, entitled: true))
+        #expect(WebBrowserEntitlement.isGranted(bundleID: "dev.abrahamgonzalez.plainbrowser"))
+        #expect(!WebBrowserEntitlement.isGranted(bundleID: "dev.abrahamgonzalez.plainbrowser.dev"))
         #expect(DefaultBrowserPrompts.showsEmptyTabCard(arguments: forced, defaults: defaults, introSeenThisLaunch: false))
         // Not in the launch whose intro ended on the same offer.
         #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: forced, defaults: defaults, introSeenThisLaunch: true))

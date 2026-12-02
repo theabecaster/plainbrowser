@@ -3,7 +3,7 @@ import XCTest
 /// Sign-in on web pages (docs/research/sign-in.md): a login field brings up the keyboard with the
 /// AutoFill passwords button (the web-browser entitlement). Pages come from the local TestServer.
 /// The passkey fallback (a toast when a build lacks the entitlement) is covered by WebEngine's
-/// SignInTests, since the app now always signs with it.
+/// SignInTests: the simulator app signs with the entitlement; only Plain Dev on a device lacks it.
 @MainActor
 final class SignInTests: XCTestCase {
     private var server: TestServer!

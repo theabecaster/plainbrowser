@@ -559,9 +559,10 @@ Each entry: what was chosen, and why. Newest last.
   `CFBundleAlternateIcons`, checked in the built Info.plist). The picker's previews are ictool
   renders in FeatureUI's resources (`Brand/tools/icon_previews.sh`), decoded off the main thread.
   Settings gets one row, App Icon.
-- **Default-browser prompts gated off** (`FixedChoices.defaultBrowserPromptsEnabled = false`):
-  without Apple's default-browser entitlement Plain cannot be picked as the default, so the prompts
-  would point at a choice that is not there. Both prompts are built and tested
+- **Default-browser prompts gated on the entitlement** (`FixedChoices.defaultBrowserPromptsEnabled`,
+  `WebBrowserEntitlement`): without Apple's default-browser entitlement Plain cannot be picked as
+  the default, so the prompts would point at a choice that is not there. Granted 2026-12-02 for the
+  TestFlight app's id: on there, off in Plain Dev. Both prompts are built and tested
   (`-PlainForceDefaultBrowserPrompts` in Debug). The button opens the Default Apps settings
   (`openDefaultApplicationsSettingsURLString`). The empty-tab card is hosted by the start screen
   itself since 2026-11-30 ("The default-browser card on the start screen").

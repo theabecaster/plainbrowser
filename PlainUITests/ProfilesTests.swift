@@ -263,8 +263,16 @@ final class ProfilesTests: XCTestCase {
         XCTAssertTrue(app.buttons["reopenTab"].waitForExistence(timeout: 2), "Work's own Reopen")
         app.buttons["reopenTab"].tap()
         XCTAssertTrue(card(gallery, "Plain Test B").waitForExistence(timeout: 3), "the card is back in Work's list")
+        // Left without a pick: the page and the window's profile are as they were.
+        app.buttons["galleryDone"].tap()
+        XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
+        waitForPage(app, "Page A")
+        XCTAssertEqual(tabsValue(app), "2 tabs, Personal")
 
         // Closed again and left by the capsule: the window was Personal all along.
+        _ = openGallery(app)
+        profileButton(app).tap()
+        pick(app, "Work")
         closeWorkCard()
         profileButton(app).tap()
         pick(app, "Personal")

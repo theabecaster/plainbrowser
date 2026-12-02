@@ -358,10 +358,10 @@ public final class TabGalleryViewController: UIViewController {
         updateContentSize()
         if let anchor { scroll(to: metrics.restingOffset(for: anchor), animated: false) }
         for card in pool {
-            card.setSize(metrics.cardSize, headerHeight: metrics.headerHeight)
+            card.setSize(metrics.cardSize, headerHeight: metrics.headerHeight, siteColumn: metrics.siteColumnShare)
         }
         for (id, card) in cards {
-            card.setSize(cardSize(for: id), headerHeight: metrics.headerHeight)
+            card.setSize(cardSize(for: id), headerHeight: metrics.headerHeight, siteColumn: metrics.siteColumnShare)
         }
         if oldThumbnail != CGSize(width: metrics.cardWidth, height: metrics.thumbnailHeight) {
             for (id, card) in cards { configure(card, id: id) }
@@ -488,7 +488,7 @@ public final class TabGalleryViewController: UIViewController {
             card.body.addInteraction(drag)
             scrollView.addSubview(card)
         }
-        card.setSize(cardSize(for: id), headerHeight: metrics.headerHeight)
+        card.setSize(cardSize(for: id), headerHeight: metrics.headerHeight, siteColumn: metrics.siteColumnShare)
         card.setHeaderFade(headerFade)
         cards[id] = card
         configure(card, id: id)
@@ -750,7 +750,7 @@ public final class TabGalleryViewController: UIViewController {
     private func configure(_ card: TabCardView, id: UUID) {
         guard let item = items[id] else { return }
         let half = pairs[id]
-        card.setSize(cardSize(for: id), headerHeight: metrics.headerHeight)
+        card.setSize(cardSize(for: id), headerHeight: metrics.headerHeight, siteColumn: metrics.siteColumnShare)
         // A split on screen is marked whole: both its pages are what the window shows.
         let hidden = hiddenThumbnailID.map { $0 == id || pairs[$0]?.partner == id } ?? false
         card.configure(

@@ -138,6 +138,9 @@ struct TabGalleryMetrics: Equatable {
     /// The icon's distance from the card's top: this share of its height, between one and two
     /// margins, so the site sits in the page's upper part where a page's header would be.
     static let siteTopHeightShare: CGFloat = 0.12
+    /// The narrowest the site's words run, as a share of the card: a narrower shown part (a
+    /// short landscape cascade) lets the words run on under the edge rather than wrap a letter a line.
+    static let siteColumnMinShare: CGFloat = 0.45
     /// The × on a card: a plate this wide inside a `Metrics.tapTarget` hit area, its glyph this
     /// big. Small enough to stay quiet next to the title, as Safari's.
     static let closePlateSide: CGFloat = 24
@@ -225,6 +228,17 @@ struct TabGalleryMetrics: Equatable {
     /// focus, so the focused card follows the finger on average.
     var cascadeStep: CGFloat {
         max(1, (CascadeCurve.rightOffset * cardWidth).rounded())
+    }
+
+    /// How much of its width a card shows from its leading edge while it rests next to the focus
+    /// in the cascade: the screen's edge cuts the rest. A never-shown card's icon, title and host
+    /// keep to this column, so its title wraps inside what shows instead of running off the
+    /// screen (cards-archive design review, 2026-12-01). The whole card in the grid.
+    var siteColumnShare: CGFloat {
+        guard style == .cascade, cardWidth > 1 else { return 1 }
+        let left = focusPoint.x + (CascadeCurve.rightOffset - 0.5) * cardWidth
+        let shown = (width - safeRight - left) / cardWidth
+        return shown.clamped(to: Self.siteColumnMinShare...1)
     }
 
     /// The focused card's preview center, on screen.

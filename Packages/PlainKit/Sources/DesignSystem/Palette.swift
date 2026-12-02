@@ -188,6 +188,11 @@ public enum Palette {
     public static let privateTabPlate = UIColor(light: UIColor(rgb: 0xE9E7E3, alpha: 0.85), dark: UIColor(rgb: 0x2C2A28, alpha: 0.85))
     /// The hairline around a tab's plate: it keeps the plate's edge over a white page or a dark one.
     public static let tabPlateEdge = UIColor(light: UIColor(rgb: 0x0A2133, alpha: 0.12), dark: UIColor(rgb: 0xFFF6E6, alpha: 0.14))
+    /// The hairline at a switcher card's edge in the dark: the paper's light tone, so a dark page
+    /// or a site card on Deep Lagoon keeps its edge on the switcher's ground, as a light card does,
+    /// without a heavier shadow. The system separator vanished there (cards-archive design review,
+    /// 2026-12-01). Unused in the light, where the shadow lifts the card.
+    public static let cardEdge = UIColor(light: UIColor(rgb: 0x0A2133, alpha: 0.12), dark: UIColor(rgb: 0xFFF6E6, alpha: 0.24))
 
     // MARK: Site icons
 

@@ -55,6 +55,9 @@ final class TabCardView: UIView {
 
     private(set) var size: CGSize = .zero
     private var headerHeight: CGFloat = 0
+    /// The share of the card, from its leading edge, the site card's words keep to
+    /// (`TabGalleryMetrics.siteColumnShare`): what shows of a cascade card next to the focus.
+    private var siteColumn: CGFloat = 1
     private var isSelectedTab = false
     /// Half of a split card: true left, false right, nil a card of its own (`setSplitHalf`).
     private var splitSide: Bool?
@@ -400,7 +403,7 @@ final class TabCardView: UIView {
             let selected = isSelectedTab && marksSelection
             splitRing.lineWidth = selected ? Self.selectionWidth : 1
             splitRing.strokeColor = selected
-                ? Palette.accent.cgColor : (dark ? UIColor.separator.resolvedColor(with: traitCollection).cgColor : nil)
+                ? Palette.accent.cgColor : (dark ? Palette.cardEdge.resolvedColor(with: traitCollection).cgColor : nil)
             updateSplitShape()
         } else if isSelectedTab, marksSelection {
             // Lagoon (the accent) marks the active tab, and only in the grid: in the cascade
@@ -409,7 +412,7 @@ final class TabCardView: UIView {
             layer.borderColor = Palette.accent.cgColor
         } else {
             layer.borderWidth = dark ? 1 : 0
-            layer.borderColor = UIColor.separator.resolvedColor(with: traitCollection).cgColor
+            layer.borderColor = Palette.cardEdge.resolvedColor(with: traitCollection).cgColor
         }
     }
 
@@ -417,7 +420,13 @@ final class TabCardView: UIView {
 
     /// Sets the card's size and lays out its parts once. The gallery anchors the card at its
     /// preview's center, so scaling a card in the stack keeps the preview centered.
-    func setSize(_ size: CGSize, headerHeight: CGFloat) {
+    func setSize(_ size: CGSize, headerHeight: CGFloat, siteColumn: CGFloat = 1) {
+        if siteColumn != self.siteColumn, size == self.size, headerHeight == self.headerHeight {
+            self.siteColumn = siteColumn
+            layoutSiteCard()
+            return
+        }
+        self.siteColumn = siteColumn
         guard size != self.size || headerHeight != self.headerHeight else { return }
         self.size = size
         self.headerHeight = headerHeight
@@ -497,9 +506,11 @@ final class TabCardView: UIView {
         let inset = (width * TabGalleryMetrics.siteInsetWidthShare).rounded().clamped(to: TabGalleryMetrics.siteInset)
         let top = (height * TabGalleryMetrics.siteTopHeightShare).rounded().clamped(to: inset...(inset * 2))
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
-        let iconX = rtl ? width - inset - side : inset
+        // The words keep to the part that shows (`siteColumn`, from the leading edge in both
+        // directions: the cascade doesn't mirror), so a title wraps there instead of under the edge.
+        let textWidth = max(0, min(width - inset * 2, width * siteColumn - inset - Spacing.s))
+        let iconX = rtl ? inset + textWidth - side : inset
         siteIcon.frame = CGRect(x: iconX, y: top, width: side, height: side)
-        let textWidth = max(0, width - inset * 2)
         let titleHeight = ceil(siteTitle.sizeThatFits(CGSize(width: textWidth, height: .greatestFiniteMagnitude)).height)
         siteTitle.textAlignment = rtl ? .right : .left
         siteHost.textAlignment = rtl ? .right : .left

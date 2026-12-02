@@ -86,9 +86,6 @@ and the pill's halo over dark pages are under "Device pass").
 
 ### Tab menus (2026-12-01, tab-menus lane design review)
 
-- The close question's button (the system action sheet; Close All's too) reads pale on the
-  private dark ground in the capture. Check on the device; restyle only if it is.
-- The phone's tabs menu is tall: the three gesture hints wrap to two lines each. Shorter hints?
 - The Page Appearance offer waits for the sidebar's menus (`MenuPresence`, 2026-12-02); the top
   bar's, the strip's and the switcher's menus do not report there yet. Each owner adds
   `MenuPresence.opened`/`ended` in its menu's will-display and will-end.
@@ -100,19 +97,6 @@ and the pill's halo over dark pages are under "Device pass").
   the landing.- **Combine's armed look on device:** XCUITest's synthetic drag keeps the lift's menu up until the
   drop, so the armed row and the preview's flight into the slot were never captured; check both
   on the Duo.
-
-### Switcher site cards and archive notice (2026-12-01, cards-archive lane design review)
-
-- **Cascade, a never-shown card's title:** the next card covers most of the focused one, so a
-  never-shown card in the cascade shows its icon and the start of its title only ("Plain Test B"
-  loses its "B"). Consider the title nearer the leading edge or a shorter first line.
-- **Dark site card's edge** fades into the switcher's ground on the iPad grid; a finer, visible
-  boundary (as the light card's) without a heavier shadow.
-- **Archive footer wording** ("Leave 30 days later") is vague: "Tabs you haven't opened in a week
-  move here and are deleted after 30 days."
-- **A black page card after a week-away relaunch** (CardsArchiveTests captures, iPhone 17): the
-  tab on screen behind the fresh search showed a black thumbnail in the switcher. Seen in the
-  test's relaunch only; not checked on origin/dev.
 
 ## Needs the owner
 

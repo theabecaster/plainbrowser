@@ -234,10 +234,10 @@ struct ArchiveModelTests {
     }
 
     @Test func footerSaysWhenTabsMoveHereAndThatTheyLeave() {
-        #expect(ArchiveAfter.oneWeek.archiveFooter == "Tabs you haven't opened in a week move here and leave 30 days later.")
+        #expect(ArchiveAfter.oneWeek.archiveFooter == "Tabs you haven't opened in a week move here and are deleted after 30 days.")
         #expect(ArchiveAfter.oneDay.archiveFooter.contains("in a day"))
         #expect(ArchiveAfter.twelveHours.archiveFooter.contains("in 12 hours"))
-        #expect(ArchiveAfter.never.archiveFooter == "Tabs here leave after 30 days.", "Never says nothing about moving")
+        #expect(ArchiveAfter.never.archiveFooter == "Tabs here are deleted after 30 days.", "Never says nothing about moving")
         #expect(FixedChoices.archivedTabLifetime == 30 * 86_400, "the footers say 30 days")
     }
 

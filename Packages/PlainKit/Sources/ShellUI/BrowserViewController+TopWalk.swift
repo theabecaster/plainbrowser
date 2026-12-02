@@ -1,4 +1,5 @@
 #if canImport(UIKit) && DEBUG
+import BrowserCore
 import UIKit
 
 // MARK: - The top bar walk (Debug builds)
@@ -16,7 +17,7 @@ extension BrowserViewController {
     /// `show:<index>` (the shown mode's tab at that index), `bg:<url>` (a tab opened behind,
     /// never shown), `load:<url>`,
     /// `private:<url>` (a new private tab), `scroll` (4,000 pt in 2 s, frame by frame), `sidebar`
-    /// (the sidebar's toggle), `titles` (Rail and Expanded), `focus` and `unfocus` (the address field),
+    /// (the sidebar's toggle), `titles` (Rail and Expanded), `layout:<above|left|right>` (Settings > Tab Layout), `focus` and `unfocus` (the address field),
     /// `wait`.
     /// Each step is logged (`duo` category, notice level: `top walk: <n> <step>`), so a recording's
     /// frames can be matched to it. Not saved, not shipped.
@@ -94,6 +95,12 @@ extension BrowserViewController {
         case "titles":
             if let layout = duo.layout, layout.showsSidebar {
                 setSidebar(layout.sidebar == .expanded ? .rail : .expanded, flicked: false)
+            }
+        case let choice where choice.hasPrefix("layout:"):
+            // Settings > Tab Layout, as `settingsDidChange` applies it.
+            if let layout = TabLayout(rawValue: String(choice.dropFirst(7))), layout != duo.tabLayout {
+                duo.tabLayout = layout
+                view.setNeedsLayout()
             }
         case let load where load.hasPrefix("load:"):
             if let url = URL(string: String(load.dropFirst(5))) { currentTab?.load(url) }

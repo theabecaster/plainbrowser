@@ -334,6 +334,15 @@ final class ButtonBar: UIView {
         // Beside the pill and in the split shape a hidden button gives up its slot: the bar is
         // only what it shows.
         let removed = (isBesidePill || isSplit) && !visibility.isVisible
+        // A button coming back inside an animation starts in the slot it lands in, never from the
+        // frame it had when it was last laid out (owner, 2026-12-02: Back and Forward "swapped for
+        // a second and misaligned" as Forward joined on the unfold). Placed in the next layout
+        // pass (`placeArrivals`), once every button's visibility for this change is set: Back and
+        // Forward arriving together (an unfold from the start screen) land in order.
+        if button.isHidden, !removed {
+            arrivals.append(button)
+            setNeedsLayout()
+        }
         if button.isHidden != removed { button.isHidden = removed }
         if isBesidePill { updateBesideWidth() }
         if isSplit { updateCapsules() }
@@ -350,12 +359,52 @@ final class ButtonBar: UIView {
     /// the capsule grows over it (never sliding in from a stale frame).
     func prepareArrival(of kind: PageButton) {
         let button = button(kind)
-        guard isSplit, button.superview === stack, button.isHidden,
-              let last = stack.arrangedSubviews.last(where: { !$0.isHidden }) else { return }
+        guard isSplit, button.superview === stack, button.isHidden else { return }
+        UIView.performWithoutAnimation { button.alpha = 0 }
+        placeInLandingSlot(button)
+    }
+
+    /// Buttons that came back since the last layout pass (`setVisibility`).
+    private var arrivals: [UIView] = []
+
+    /// Puts each button that came back in its landing slot, in its stack's order, so one arriving
+    /// before another (Back before Forward) is already in place when the later one is measured
+    /// from it. Runs at the top of the bar's layout pass, before its stacks lay out (and inside
+    /// the same animation, which then moves them from there).
+    private func placeArrivals() {
+        guard !arrivals.isEmpty else { return }
+        let arrived = arrivals
+        arrivals = []
+        for group in [stack, trailingStack] {
+            for view in group.arrangedSubviews where !view.isHidden && arrived.contains(where: { $0 === view }) {
+                placeInLandingSlot(view)
+            }
+        }
+    }
+
+    /// A hidden button about to show, put where its stack will lay it out: beside the nearest
+    /// button before it that shows, on that button's line (or at the stack's leading end), one
+    /// slot wide. A hidden arranged view keeps whatever frame it last had (zero if it never
+    /// showed, at the stack's top-leading corner), and inside an animation the stack would move
+    /// it from there: Forward grew out of Back's corner, over it and off its line, as the top bar
+    /// came in on the unfold. Without an animation the layout pass places it anyway.
+    private func placeInLandingSlot(_ button: UIView) {
+        guard let stack = button.superview as? UIStackView,
+              let index = stack.arrangedSubviews.firstIndex(of: button) else { return }
         let leftToRight = effectiveUserInterfaceLayoutDirection == .leftToRight
+        let before = stack.arrangedSubviews[..<index].last { !$0.isHidden && $0.bounds.width > 0 }
+        let width = before?.frame.width ?? Self.slot
+        let height = before?.frame.height ?? max(stack.bounds.height, Self.slot)
+        let x: CGFloat
+        if let before {
+            x = leftToRight ? before.frame.maxX : before.frame.minX - width
+        } else {
+            x = leftToRight ? 0 : stack.bounds.width - width
+        }
+        let frame = CGRect(x: x, y: before?.frame.minY ?? 0, width: width, height: height)
         UIView.performWithoutAnimation {
-            button.alpha = 0
-            button.frame = last.frame.offsetBy(dx: leftToRight ? last.frame.width : -last.frame.width, dy: 0)
+            button.frame = frame
+            button.layoutIfNeeded()
         }
     }
 
@@ -447,6 +496,7 @@ final class ButtonBar: UIView {
     }
 
     override func layoutSubviews() {
+        placeArrivals()
         super.layoutSubviews()
         updateScrim()
     }

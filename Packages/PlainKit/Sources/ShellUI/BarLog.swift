@@ -43,5 +43,64 @@ public enum BarLog {
     }
 
     private static var value: String { "\(count) " + log.suffix(8).joined(separator: ",") }
+
+    // MARK: Back and Forward as drawn
+
+    /// While the log is on: every frame, Back and Forward as drawn (their presentation layers, in
+    /// the window) while both show in the bar's split shape (the top bar, the phone bar's row).
+    /// Back must lead Forward (left of it in left-to-right, right of it in right-to-left) and the
+    /// two must share a center line, in every frame of every transition: a frame that breaks
+    /// either records `swap` or `misaligned` once, until the two are right again (owner,
+    /// 2026-12-02: "the back and forward buttons were swapped for a second and misaligned").
+    static func watchOrder(of bar: ButtonBar) {
+        guard isOn, orderWatch == nil else { return }
+        let watch = OrderWatch(bar: bar)
+        orderWatch = watch
+        let link = CADisplayLink(target: watch, selector: #selector(OrderWatch.tick))
+        link.add(to: .main, forMode: .common)
+    }
+
+    private static var orderWatch: OrderWatch?
+
+    private final class OrderWatch: NSObject {
+        weak var bar: ButtonBar?
+        private var fault: String?
+
+        init(bar: ButtonBar) { self.bar = bar }
+
+        @objc func tick(_ link: CADisplayLink) {
+            guard let bar else {
+                link.invalidate()
+                BarLog.orderWatch = nil
+                return
+            }
+            let now = BarLog.orderFault(in: bar)
+            guard now != fault else { return }
+            fault = now
+            if let now { BarLog.record(now) }
+        }
+    }
+
+    /// `swap`, `misaligned` or nil (right, or not both showing) for the bar as drawn now.
+    static func orderFault(in bar: ButtonBar) -> String? {
+        guard bar.isSplit, let window = bar.window?.layer.presentation() ?? bar.window?.layer else { return nil }
+        let back = bar.button(.back), forward = bar.button(.forward)
+        func drawn(_ view: UIView) -> CGRect? {
+            guard !view.isHidden, view.superview != nil else { return nil }
+            let layer = view.layer.presentation() ?? view.layer
+            guard layer.opacity > 0.05, !layer.bounds.isEmpty, layer.bounds.width > 8 else { return nil }
+            var ancestor: CALayer? = layer
+            while let current = ancestor {
+                if current.isHidden || current.opacity <= 0.05 { return nil }
+                ancestor = current.superlayer
+            }
+            return layer.convert(layer.bounds, to: window)
+        }
+        guard let b = drawn(back), let f = drawn(forward) else { return nil }
+        let leftToRight = bar.effectiveUserInterfaceLayoutDirection == .leftToRight
+        if leftToRight ? b.midX >= f.midX - 1 : b.midX <= f.midX + 1 { return "swap" }
+        if abs(b.midY - f.midY) > 1 { return "misaligned" }
+        return nil
+    }
 }
 #endif

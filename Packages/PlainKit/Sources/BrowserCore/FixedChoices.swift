@@ -926,6 +926,22 @@ public enum FixedChoices {
     /// region ending at 82. Used where the corner is read and where the lanes skip its regions,
     /// so both agree.
     public static let statusZoneRounding: Double = 2
+    /// The shortest top safe area that holds the status items in a corner of the bar's own row
+    /// rather than in a status bar across the width: room for the 44 pt row above the region's
+    /// `statusRegionBottomPadding`, and taller than any status bar that spans a regular-width
+    /// window (iPad 24 to 32 pt). The Duo's inner screen has 81 or 82 in both orientations. Where
+    /// the safe area is this tall and the system reports no status region yet (the first layout
+    /// pass at launch, a rotation's passes while the regions are still the last orientation's),
+    /// the bar assumes the region (`statusRegionAssumedWidth`) rather than dropping its row under
+    /// the 82 pt safe area, which made the top area 132 pt (owner, 2026-12-02, Duo inner
+    /// upright: "the address bar is too tall make it way shorter").
+    public static let statusZoneAssumedMinimumTop: Double = 64
+    /// The status items' region assumed where the system has not reported it
+    /// (`statusZoneAssumedMinimumTop`): at the top-right, as wide as the region the Duo's inner
+    /// screen reports in both orientations (Device Hub's simulator: 144 pt, x 807–951 landscape,
+    /// 525–669 portrait), the safe area's height. The reported region replaces it as soon as it
+    /// arrives; both give the same row.
+    public static let statusRegionAssumedWidth: Double = 144
     /// The most the page's top may move down to clear an iPad window's controls in the phone's
     /// layout (`BrowserViewController.updateWindowControlsInset`): the controls are a 44 pt row
     /// at most, so anything past this is a reading gone wrong, not a corner to clear.

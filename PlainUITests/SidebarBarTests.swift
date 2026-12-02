@@ -335,4 +335,46 @@ final class SidebarBarTests: XCTestCase {
         wait("private") { self.isPrivate(app) }
         if isDrawer { wait("Private closed the drawer") { sidebar.frame.width < 100 } }
     }
+
+    /// The top area hugs its row in portrait (owner, 2026-12-02: "in portrait side tabs mode the
+    /// address bar is too tall make it way shorter elegant to fit its content only"): from the
+    /// screen's top edge to the page, no taller than Safari's in the same pose (Duo inner upright
+    /// 84 pt, iPad Pro portrait 86 pt, measured in the simulator), and the band ends right under
+    /// the row (the row's 4 pt gap), after a rotation and launched upright.
+    func testThePortraitTopAreaHugsItsRow() throws {
+        let start = XCUIDevice.shared.orientation
+        addTeardownBlock { XCUIDevice.shared.orientation = start }
+        for layout in ["left", "right"] {
+            var app = try launch(layout)
+            let window = app.windows.firstMatch
+            for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] where window.frame.width >= window.frame.height {
+                XCUIDevice.shared.orientation = orientation
+                let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in window.frame.width < window.frame.height }, object: nil)
+                _ = XCTWaiter().wait(for: [rotated], timeout: 3)
+            }
+            try XCTSkipUnless(window.frame.width < window.frame.height && window.frame.width >= 640, "needs a regular-width portrait window")
+            go(app, to: "/a", heading: "Page A")
+            checkTopArea(app, "\(layout), after the rotation")
+            // Launched upright: the first layouts, before the status items' region arrives.
+            app.terminate()
+            app = try launch(layout)
+            go(app, to: "/a", heading: "Page A")
+            checkTopArea(app, "\(layout), launched upright")
+            app.terminate()
+        }
+    }
+
+    private func checkTopArea(_ app: XCUIApplication, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        let band = app.buttons["topBand"], pill = app.buttons["addressPill"]
+        XCTAssertTrue(band.waitForExistence(timeout: 3), "\(what): the band", file: file, line: line)
+        let window = app.windows.firstMatch.frame
+        // Safari's top area in this pose: Duo inner upright (669 wide) 84 pt, iPad portrait 86.
+        let safari: CGFloat = window.width < 700 ? 84 : 86
+        wait("\(what): the top area is no taller than Safari's \(safari) pt", file: file, line: line) {
+            band.frame.maxY - window.minY <= safari
+        }
+        let height = band.frame.maxY - window.minY
+        XCTAssertLessThanOrEqual(band.frame.maxY - pill.frame.maxY, 5, "\(what): the band ends under the row", file: file, line: line)
+        print("band height: \(what): \(height) pt, Safari \(safari)")
+    }
 }

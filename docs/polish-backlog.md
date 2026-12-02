@@ -112,6 +112,9 @@ and the pill's halo over dark pages are under "Device pass").
 
 - **Pointer and drag reveals have no UI test.** XCUITest has no iPad hover, and a drag held over
   the band is not scriptable there; both run the band tap's path (`revealWholeBar`).
+- **Two rows near the collapse's end** (2026-12-02, portraitbar design review): the fading buttons
+  and status items sit lower than the shrinking pill for a few frames, so the bar briefly reads
+  as two rows. Fade them earlier or tighten their rise.
 
 ### Page sheet popover motion (2026-11-29, sheet motion lane)
 
@@ -183,6 +186,12 @@ and the pill's halo over dark pages are under "Device pass").
   article and x.com, scroll down, then up mid-page, then tap the slim band: the site's bar sits
   right under Plain's at every moment, with no stutter at 120 Hz. Design review polish: with the
   header no longer under it, the expanded band over plain page reads flatter (less tint).
+
+- **Duo inner upright, Left or Right (2026-12-02, portraitbar lane):** the bar sits beside the
+  clock and battery and the page starts 74 pt down, also right after launch and after a
+  rotation. If it is still tall, the `duo` log's `top chrome:` line (source `assumed` or
+  `statusRegion`, the row) says why. Also: unfold with Tab Layout Above and watch Back and
+  Forward; they must never swap or leave their row.
 
 - **⌥⌘W on an iPhone (2026-12-01, tab-menus lane):** with a hardware keyboard on the Duo, three
   tabs open, ⌥⌘W asks "Close 2 Other Tabs". The iPad simulator passes; XCUITest's typed ⌥⌘W

@@ -540,14 +540,21 @@ extension BrowserViewController: GalleryHost {
         fillingFallback {
             // In the switcher, a Reopen acts on the list it shows (the explicit pick of that
             // profile); anywhere else only the window's profile's closes come back (F14).
-            ids = batch.map { session.tabs.reopenClosed($0, profile: galleryListedProfile) } ?? session.tabs.reopenLastClosed()
-            if !ids.isEmpty, let selected = session.tabs.selected { show(selected) }
+            // Another profile's list: the card comes back to it, unseen; opening it is the pick
+            // (owner, 2026-12-01).
+            let listed = galleryListedProfile
+            let elsewhere = listed.map { $0 != session.tabs.activeProfile } ?? false
+            ids = batch.map { session.tabs.reopenClosed($0, profile: listed, inBackground: elsewhere) }
+                ?? session.tabs.reopenLastClosed()
+            if !ids.isEmpty, !elsewhere, let selected = session.tabs.selected { show(selected) }
         }
         guard !ids.isEmpty else {
             Haptic.nothingThere.play()
             return nil
         }
-        tabsUI.galleryTabs?.setShowingProfile(session.tabs.activeProfile)
+        if galleryListedProfile.map({ $0 == session.tabs.activeProfile }) ?? true {
+            tabsUI.galleryTabs?.setShowingProfile(session.tabs.activeProfile)
+        }
         return ids.first
     }
 

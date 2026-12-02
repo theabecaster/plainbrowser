@@ -898,11 +898,13 @@ public final class TabStore {
     /// `fallbackWindow` takes tabs whose window is gone (default: the first window).
     /// `profile`: only a batch of that profile comes back; another profile's stays on the stack, so
     /// an undo never moves the window to a profile the user did not pick (F14 of the tab model).
-    /// Its tabs show only in a window of their profile, or in `fallbackWindow` when `profile` names
-    /// theirs (the caller acts in that profile's list there); anywhere else they come back to their
-    /// list without showing.
+    /// Its tabs show only in a window of their profile; anywhere else, or with `inBackground` (the
+    /// switcher's Reopen in another profile's list), they come back to their list without showing:
+    /// opening the card there is the pick (owner, 2026-12-01).
     @discardableResult
-    public func reopenClosed(_ batchID: UUID, fallbackWindow: WindowID? = nil, profile: ProfileID? = nil) -> [TabID] {
+    public func reopenClosed(
+        _ batchID: UUID, fallbackWindow: WindowID? = nil, profile: ProfileID? = nil, inBackground: Bool = false
+    ) -> [TabID] {
         guard let position = recentlyClosed.lastIndex(where: { $0.id == batchID }) else { return [] }
         if let profile, !recentlyClosed[position].tabs.contains(where: { $0.entry.profileID == profile }) { return [] }
         let batch = recentlyClosed.remove(at: position)
@@ -940,12 +942,12 @@ public final class TabStore {
         for id in reopened {
             if let opener = tabs[id]?.openerID, tabs[opener] == nil { tabs[id]?.openerID = nil }
         }
-        // A tab shows only in a window of its profile, or in `fallbackWindow` when `profile` names
-        // its profile (the pick): never moving a window to another profile (F14).
+        // A tab shows only in a window of its profile: a reopen never moves a window to another
+        // profile (F14).
         func showable(_ closed: ClosedTab) -> Bool {
-            guard let windowID = windowOfTab[closed.entry.id], let index = windowIndex(windowID) else { return false }
+            guard !inBackground, let windowID = windowOfTab[closed.entry.id], let index = windowIndex(windowID)
+            else { return false }
             return closed.entry.isPrivate || windows[index].profileID == closed.entry.profileID
-                || (profile == closed.entry.profileID && windowID == fallbackWindow)
         }
         toShow = toShow.filter(showable)
         // The profile asked for comes first: a closed window's batch reopened from a list of one

@@ -174,6 +174,10 @@ final class GalleryTabs: TabGalleryDataSource {
         offeredBatch = isShowingPrivateTabs ? nil : host?.galleryLastClosedBatch
     }
 
+    var staysOnEmptyList: Bool {
+        !isShowingPrivateTabs && shownProfile != engineTabs.activeProfile
+    }
+
     var listHoldsOnlyFallback: Bool {
         let entries = engineTabs.entries(private: isShowingPrivateTabs, profile: shownProfile)
         return entries.count == 1 && engineTabs.isFallback(entries[0].id)

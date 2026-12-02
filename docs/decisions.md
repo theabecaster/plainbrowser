@@ -6021,41 +6021,47 @@ owner's D9 = A (a split pairs one profile's tabs). Supersedes "Showing a regular
 window to its profile" in "Profiles, no tab groups" (2026-11-27).
 
 - **The rule.** The window's profile changes only when the user acts in the switcher's list of
-  another profile, after picking it in the capsule: opening a card, New Tab, Reopen (the toast,
-  More, ⌘Z while that list is up) or an archived tab of that list. Deleting the window's profile
+  another profile, after picking it in the capsule: opening a card, New Tab or an archived tab
+  of that list. A Reopen there (the toast, More, ⌘Z while that list is up) brings the card back
+  to that list without changing the window; opening it is the pick (owner, 2026-12-01). Deleting the window's profile
   moves it to Personal. Nothing else changes it. The regular tab in the focused pane is always of
   the window's profile, so the page, New Tab, the swipe, ⌘1–9 and Close All never disagree.
 - **Enforced at the root, not per path.** `TabStore.select(_:pane:pickingProfile:)` refuses a
   regular tab of another profile unless `pickingProfile`; `TabStore.open` opens a tab of another
   profile in the background unless the caller named that profile (a late popup of a page the
-  window left); `reopenClosed(_:fallbackWindow:profile:)` brings back only a batch holding a tab of
-  the profile asked for (the window's, or the switcher's listed one; a closed window's batch may
-  hold several) and shows its tabs only in a window of their profile; `split(_:showing:)` opens no split with a tab that can't pair (D9). The shell's
+  window left); `reopenClosed(_:fallbackWindow:profile:inBackground:)` brings back only a batch holding a
+  tab of the profile asked for (the window's, or the switcher's listed one; a closed window's
+  batch may hold several) and shows its tabs only in a window of their profile, never with
+  `inBackground` (the switcher's Reopen in another profile's list); `split(_:showing:)` opens no split with a tab that can't pair (D9). The shell's
   `show(_:pickingProfile:)` refuses the same, so `currentTab` and the store never part
   (`profile.kept` signpost). Only `galleryOpenTab` passes the pick.
 - **Why refuse, not ask or switch.** Only the switcher lists another profile's tabs; the strip,
   the sidebar, ⌘1–9 and the swipe list the window's. So a tab of another profile reaches the
   screen only by the switcher (the pick) or by an undo, a popup or a split entry, where the user
   never chose a profile. An alert there would ask a question the user did not raise.
-- **A closed card of another profile.** Closing the last card of Work's list while the window is
-  Personal returns to Personal's page, as before, but without the Reopen toast (its Reopen would
-  move the window to Work); ⌘Z there does nothing (the "nothing there" haptic). The close stays in
-  Work's Reopen Closed Tab, in the switcher's More while Work is listed. Alternative left to the
-  owner (polish-backlog, "Needs the owner"): the switcher stays on Work's empty list with its own
-  Reopen.
-- **Cold launch by a link.** The link's tab is made before the saved tabs are read, in the profile
-  known then (Personal), and its page starts loading. When the saved window was Work, the window
-  now takes the page's profile at load (`TabStore.init`), so New Tab opens beside it in the same
-  profile; before, the page was Personal and New Tab opened in Work. Holding the link until the
-  saved profile is known is left to the owner (it costs launch time).
+- **A closed card of another profile** (owner, 2026-12-01: "Stay on empty list"). Closing the
+  last card of Work's list (a card, a split card or Close All) while the window is Personal keeps
+  the switcher on Work's now-empty list: its usual empty state ("Tabs in Work show up here…" and
+  New Tab), the capsule to go back, and Work's own Reopen toast (`staysOnEmptyList`). Before, the
+  switcher left for Personal's page and offered a Reopen there that moved the window to Work.
+  Reopen (the toast, More, ⌘Z while the list is up) brings the card back to Work's list, unseen;
+  the window stays Personal until the card is opened. Outside the switcher, ⌘Z and shake never
+  bring that close back (the "nothing there" haptic); it waits in Work's Reopen Closed Tab.
+- **Cold launch by a link** (owner, 2026-12-01: "Keep Personal"). The link's tab is made before
+  the saved tabs are read, in the profile known then (Personal), and its page starts loading. When
+  the saved window was Work, the window takes the page's profile at load (`TabStore.init`), so New
+  Tab opens beside it in the same profile; before, the page was Personal and New Tab opened in
+  Work. Holding the link until the saved profile is known was declined: it costs launch time on
+  every cold link.
 
 | Path | Before | After |
 |---|---|---|
 | Switcher card or New Tab in the window's list | shows it | same |
-| Switcher card, New Tab, Reopen or archived tab in another profile's list (capsule picked) | window takes that profile | same: the pick |
+| Switcher card, New Tab or archived tab in another profile's list (capsule picked) | window takes that profile | same: the pick |
+| The last card of another profile's list closed in the switcher | left for the page, with a Reopen there that moved the window | stays on that list's empty state with its own Reopen; the card comes back there, unseen |
 | Strip, sidebar, ⌘1–9, bar swipe | the window's profile's tabs only | same; the store refuses any other |
 | Typed address or search | loads in the tab on screen | same |
-| Reopen Closed Tab (menu, ⌘⇧T), Reopen toast, ⌘Z, shake | the batch's tabs showed, whatever their profile: a close made in another profile's list moved the window there | only the window's profile's batches (the switcher's: the listed profile's); another's stays on its stack; no toast for it over this profile's page |
+| Reopen Closed Tab (menu, ⌘⇧T), Reopen toast, ⌘Z, shake | the batch's tabs showed, whatever their profile: a close made in another profile's list moved the window there | only the window's profile's batches; in the switcher, the listed profile's, back to its list unseen; another's stays on its stack |
 | Reopen of a batch whose window changed profile since | showed there and moved that window | back in its list there, not shown |
 | A page's popup after the window left its profile | took the screen and moved the window | opens in the background, in its own profile |
 | Link from another app, Handoff, widget, Shortcut, Spotlight, a new window's page | new tab of the window's mode and profile | same |
@@ -6070,6 +6076,6 @@ window to its profile" in "Profiles, no tab groups" (2026-11-27).
 - **Tests:** `ProfileStoreTests` (`theWindowsProfileChangesOnlyByAnExplicitPick`,
   `reopenNeverMovesAWindowToAnotherProfile`, `aLoadedWindowTakesItsPagesProfile`,
   `aTabOfAnotherProfileNeverOpensASplit`); `ProfilesTests.testTheWindowsProfileChangesOnlyByAnExplicitPick`
-  (the pick, a look at another list, its last card closed with no toast and no ⌘Z, a link from
-  another app, Work's Reopen from its list). D9's card menu stays covered by the store tests: a
+  (the pick; Work's last card closed: the empty list, the capsule and Work's Reopen; ⌘Z outside;
+  a link from another app; Work's Reopen Closed Tab, then its card as the pick). D9's card menu stays covered by the store tests: a
   card's long press holds XCUITest's idle wait for a minute on the iPad.

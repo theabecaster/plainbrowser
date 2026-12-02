@@ -283,6 +283,14 @@ extension BrowserViewController {
         // In the switcher it acts on the list shown; elsewhere only a close of the window's
         // profile comes back (F14 of the tab model): another's stays in its Reopen Closed Tab.
         let profile = galleryListedProfile
+        // Another profile's list in the switcher: its card comes back there, as its Reopen toast
+        // does, and the switcher stays (owner, 2026-12-01).
+        if let profile, profile != session.tabs.activeProfile {
+            guard galleryReopen(batch: batch) != nil else { return }
+            tabsUI.gallery?.hideToast()
+            tabsUI.gallery?.reloadTabs(animated: true)
+            return
+        }
         if isShowingGallery { dismissGalleryFading() }
         fillingFallback {
             guard !session.tabs.reopenClosed(batch, profile: profile).isEmpty, let tab = session.tabs.selected else {

@@ -119,12 +119,13 @@ import Testing
         #expect(store.closedBatch(batch, holds: work) && !store.closedBatch(batch, holds: Profile.defaultID))
         #expect(store.reopenClosed(batch, fallbackWindow: window, profile: Profile.defaultID).isEmpty)
         #expect(store.recentlyClosed.last?.id == batch, "it stays for Work's Reopen Closed Tab")
-        // From Work's list in the switcher: back, and shown (the pick).
-        #expect(store.reopenClosed(batch, fallbackWindow: window, profile: work) == [w])
-        #expect(store.windows[0].panes == [w] && store.profileID(of: window) == work)
-        // A Work close reopened from another window comes back to its own window, which moved to
-        // Personal meanwhile: it is back in Work's list there, not shown.
-        store.select(a, pickingProfile: true)
+        // From Work's list in the switcher: the card is back in that list, unseen; the window keeps
+        // Personal until the card is opened (owner, 2026-12-01).
+        #expect(store.reopenClosed(batch, fallbackWindow: window, profile: work, inBackground: true) == [w])
+        #expect(store.windows[0].panes == [a] && store.profileID(of: window) == Profile.defaultID)
+        #expect(store.tabs(in: window, profile: work).map(\.id) == [w])
+        // A Work close reopened from another window comes back to its own window, which is
+        // Personal: it is back in Work's list there, not shown.
         store.close(w)
         let again = try #require(store.recentlyClosed.last?.id)
         let other = store.addWindow()
@@ -149,7 +150,8 @@ import Testing
         let back = store.reopenClosed(batch, fallbackWindow: first, profile: Profile.defaultID)
         #expect(Set(back) == [p, w])
         #expect(store.windows[0].panes == [p] && store.profileID(of: first) == Profile.defaultID)
-        // The reverse: Work's list in the switcher reopens the window it closed, Personal focused.
+        // The reverse: asked from Work's list, Work's tab still never takes a Personal window; the
+        // batch's Personal tab shows (it was focused).
         let third = store.addWindow()
         store.select(p, pickingProfile: true)
         store.mergeWindow(first, into: third)
@@ -161,7 +163,7 @@ import Testing
         store.closeWindow(fourth)
         let mixed = try #require(store.recentlyClosed.last?.id)
         #expect(Set(store.reopenClosed(mixed, fallbackWindow: third, profile: work)) == [w2, p2])
-        #expect(store.window(third)?.selectedTabID == w2 && store.profileID(of: third) == work)
+        #expect(store.window(third)?.selectedTabID == p2 && store.profileID(of: third) == Profile.defaultID)
     }
 
     /// A window whose page is another profile's than the saved one (a link's tab made before the

@@ -479,13 +479,13 @@ final class EngineTabs {
     /// not of `profile` (default: the window's): an undo never moves the window to another
     /// profile (F14 of the tab model). The switcher passes the profile it lists.
     @discardableResult
-    func reopenClosed(_ batchID: UUID, profile: ProfileID? = nil) -> [TabID] {
+    func reopenClosed(_ batchID: UUID, profile: ProfileID? = nil, inBackground: Bool = false) -> [TabID] {
         Signposts.signposter.emitEvent(Signposts.tabReopen)
         defer {
             checkProfile()
             app.didChange(from: self)
         }
-        return store.reopenClosed(batchID, fallbackWindow: window, profile: profile ?? activeProfile)
+        return store.reopenClosed(batchID, fallbackWindow: window, profile: profile ?? activeProfile, inBackground: inBackground)
     }
 
     /// A regular tab of a profile other than the window's: only an explicit pick in the switcher

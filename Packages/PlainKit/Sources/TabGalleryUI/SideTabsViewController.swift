@@ -499,7 +499,9 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     public func collectionView(
         _ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint
     ) -> UIContextMenuConfiguration? {
-        guard indexPaths.count == 1, let indexPath = indexPaths.first, let id = diffable.itemIdentifier(for: indexPath)
+        // Two fingers spreading a split's row apart: no menu lifts out from under them.
+        guard separatePinch == nil, indexPaths.count == 1, let indexPath = indexPaths.first,
+              let id = diffable.itemIdentifier(for: indexPath)
         else { return nil }
         return UIContextMenuConfiguration(identifier: id as NSUUID, previewProvider: nil) { [weak self] _ in
             guard let self else { return nil }

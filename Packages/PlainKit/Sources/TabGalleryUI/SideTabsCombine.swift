@@ -196,7 +196,10 @@ extension SideTabsViewController {
                 split: row.id, startSpan: Self.span(of: pinch),
                 interval: signposter.beginInterval(Signposts.sidebarSeparatePinch, id: signposter.makeSignpostID())
             )
+            // Two fingers held on a row past half a second would also lift it for a drag (and
+            // its menu): neither takes the touches from the pinch.
             collectionView.isScrollEnabled = false
+            collectionView.dragInteractionEnabled = false
             Haptic.threshold.prepare(in: collectionView)
         case .changed:
             guard var state = separatePinch, let cell = splitCell(state.split) else { return }
@@ -227,6 +230,7 @@ extension SideTabsViewController {
             guard let state = separatePinch else { return }
             separatePinch = nil
             collectionView.isScrollEnabled = true
+            collectionView.dragInteractionEnabled = !TestIsolation.disablesMenuDrag
             let separates = pinch.state == .ended && state.isArmed
             Signposts.signposter.endInterval(Signposts.sidebarSeparatePinch, state.interval, "\(separates ? "separate" : "cancelled")")
             let cell = splitCell(state.split)

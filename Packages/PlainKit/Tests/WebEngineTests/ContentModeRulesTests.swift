@@ -12,12 +12,19 @@ import Testing
         let innerPortrait = CGSize(width: 669, height: 951)
         let outer = CGSize(width: 382, height: 580)
         let splitHalf = CGSize(width: 475, height: 669)
-        #expect(Rules.wantedMode(siteChoice: nil, paneSize: inner) == .desktop)
-        #expect(Rules.wantedMode(siteChoice: nil, paneSize: innerPortrait) == .desktop)
-        #expect(Rules.wantedMode(siteChoice: nil, paneSize: outer) == .mobile)
-        #expect(Rules.wantedMode(siteChoice: nil, paneSize: splitHalf) == .mobile)
-        #expect(Rules.wantedMode(siteChoice: .mobile, paneSize: inner) == .mobile)
-        #expect(Rules.wantedMode(siteChoice: .desktop, paneSize: outer) == .desktop)
+        // Where wide panes get desktop sites (iPad).
+        #expect(Rules.wantedMode(siteChoice: nil, paneSize: inner, widePanesGetDesktop: true) == .desktop)
+        #expect(Rules.wantedMode(siteChoice: nil, paneSize: innerPortrait, widePanesGetDesktop: true) == .desktop)
+        #expect(Rules.wantedMode(siteChoice: nil, paneSize: outer, widePanesGetDesktop: true) == .mobile)
+        #expect(Rules.wantedMode(siteChoice: nil, paneSize: splitHalf, widePanesGetDesktop: true) == .mobile)
+        #expect(Rules.wantedMode(siteChoice: .mobile, paneSize: inner, widePanesGetDesktop: true) == .mobile)
+        #expect(Rules.wantedMode(siteChoice: .desktop, paneSize: outer, widePanesGetDesktop: true) == .desktop)
+        // iPhone (the Duo): mobile on both screens, as Safari; a site's Desktop Site choice wins.
+        #expect(Rules.wantedMode(siteChoice: nil, paneSize: inner, widePanesGetDesktop: false) == .mobile)
+        #expect(Rules.wantedMode(siteChoice: nil, paneSize: innerPortrait, widePanesGetDesktop: false) == .mobile)
+        #expect(Rules.wantedMode(siteChoice: nil, paneSize: outer, widePanesGetDesktop: false) == .mobile)
+        #expect(Rules.wantedMode(siteChoice: .desktop, paneSize: inner, widePanesGetDesktop: false) == .desktop)
+        #expect(Rules.wantedMode(siteChoice: .desktop, paneSize: outer, widePanesGetDesktop: false) == .desktop)
     }
 
     @Test func aPageInTheRightModeIsLeftAlone() {

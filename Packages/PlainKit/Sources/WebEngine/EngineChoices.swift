@@ -64,9 +64,22 @@ nonisolated public enum EngineChoices {
 
     // MARK: Desktop or mobile site (docs/plan.md, section 4b)
 
-    /// A pane whose shorter side is at least this wide gets desktop sites: the Duo's inner screen
-    /// (951×669, 669×951) does, the outer screen, a split half and a phone in landscape do not.
+    /// Off the iPhone, a pane whose shorter side is at least this wide gets desktop sites: a full
+    /// iPad window does, a narrow iPad split does not.
     public static let desktopMinimumSide: CGFloat = 600
+
+    /// Whether a wide pane (`desktopMinimumSide`) gets desktop sites without a site's own choice:
+    /// as Safari, never on an iPhone, the Duo's inner screen included (owner, 2026-12-01: "just
+    /// match safari"). Safari on the Duo asks for the mobile site on both screens (measured,
+    /// docs/research/media-playback.md), and a desktop site's player there has no fullscreen
+    /// (no Fullscreen API on iPhone) and says "your browser doesn't support full screen", where
+    /// the mobile site's player opens the native one. Desktop Site, chosen per site, still wins.
+    /// By idiom, like `allowsElementFullscreen(on:)`.
+    #if canImport(UIKit)
+    public static func widePanesGetDesktopSites(on idiom: UIUserInterfaceIdiom) -> Bool {
+        idiom != .phone
+    }
+    #endif
 
     // MARK: Media (docs/research/media-playback.md)
 

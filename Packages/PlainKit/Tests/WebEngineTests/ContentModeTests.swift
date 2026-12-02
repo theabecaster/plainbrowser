@@ -58,6 +58,34 @@ struct ContentModeTests {
         }
     }
 
+    /// The iPhone's rule (the Duo): as Safari, mobile on both screens. A fold and an unfold change
+    /// nothing, so the page is never reloaded; a site's Desktop Site choice holds on both screens.
+    @Test func onAnIPhoneTheFoldNeverSwitchesOrReloads() async throws {
+        let harness = try await Harness(paneSize: Self.inner, widePanesGetDesktop: false)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/fold", in: tab)
+        #expect(tab.contentMode == .mobile)
+        #expect(try await platform(harness, tab) != "MacIntel")
+        try await mark(harness, tab)
+        fold(harness, to: Self.outer)
+        try await settle(tab, harness)
+        fold(harness, to: Self.inner)
+        try await settle(tab, harness)
+        #expect(tab.contentMode == .mobile)
+        #expect(try await isMarked(harness, tab), "a fold reloaded a page whose mode did not change")
+
+        tab.setContentModeOverride(.desktop)
+        try await waitForMode(.desktop, tab, harness)
+        try await waitUntil("desktop reload", timeout: .seconds(10)) { !tab.isLoading }
+        try await mark(harness, tab)
+        fold(harness, to: Self.outer)
+        try await settle(tab, harness)
+        #expect(tab.contentMode == .desktop)
+        #expect(try await isMarked(harness, tab), "a fold reloaded a page with a site choice")
+    }
+
     @Test func foldSwitchesToMobileAndBackKeepingTheParagraph() async throws {
         let harness = try await Harness(paneSize: Self.inner)
         defer { harness.cleanUp() }

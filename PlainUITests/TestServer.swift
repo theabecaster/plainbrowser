@@ -39,6 +39,11 @@ import UIKit
 ///   `/media-clip.mp4`: a video with controls and `playsinline`; one with neither (iPhone plays
 ///   it in the native player); a site's own player box that asks for fullscreen the way YouTube's
 ///   does; a muted video that autoplays inline. Their heading says what happened.
+/// - `/site-player`: a site that serves its desktop player to a desktop user agent and its mobile
+///   player otherwise, as YouTube, Vimeo and X do. The desktop player fullscreens its box when the
+///   page may and otherwise says "Your browser doesn't support full screen" (the owner saw this on
+///   the Duo's inner screen with the desktop site); the mobile one opens the video's own
+///   fullscreen, the native player. `site` says which player it is.
 /// - `/held`: a page whose answer waits until the test calls `releaseHeld()` (at most
 ///   `heldLimit`): it stays loading for as long as the test needs, however slow the steps before.
 /// - `/downloads`: links to every kind of download (`serveDownload`): an attachment, files WebKit
@@ -321,8 +326,10 @@ final class TestServer: @unchecked Sendable {
           scrollAtEntry = scrollY;
           const player = document.getElementById('player');
           // What YouTube's and Vimeo's players do: the player's box when the page may go
-          // fullscreen, the video's own fullscreen otherwise.
+          // fullscreen, the video's own fullscreen otherwise. A desktop site's player has no such
+          // fallback (`/site-player`).
           if (player && document.fullscreenEnabled) player.requestFullscreen();
+          else if (window.desktopPlayer) { log("Your browser doesn't support full screen"); return; }
           else v.webkitEnterFullscreen();
           v.play();
         };
@@ -335,12 +342,18 @@ final class TestServer: @unchecked Sendable {
 
     /// The media pages: a heading that reports what happened (`mediaScript`), a tall block above
     /// the player so fullscreen starts from a scrolled page, and the player.
-    private func mediaPage(_ title: String, video: String, wrapped: Bool = false, autoplay: Bool = false) -> String {
+    private func mediaPage(
+        _ title: String, video: String, wrapped: Bool = false, autoplay: Bool = false, desktopPlayer: Bool? = nil
+    ) -> String {
         let player = wrapped
             ? "<div id=\"player\" style=\"position:relative;background:#000\">\(video)</div>" : video
         let script = autoplay ? "<script>document.getElementById('v').play().catch(() => {});</script>" : ""
+        let site = desktopPlayer.map { desktop in
+            "<p id=\"site\">\(desktop ? "Desktop" : "Mobile") player</p>"
+                + (desktop ? "<script>window.desktopPlayer = true;</script>" : "")
+        } ?? ""
         return html("Plain \(title)", """
-            <h1 id="state">Video</h1><p id="fe"></p><p id="pp"></p>
+            <h1 id="state">Video</h1><p id="fe"></p><p id="pp"></p>\(site)
             <div style="height:520px;background:linear-gradient(#8ab,#fda);border-radius:8px"></div>
             \(player)
             <p><button id="fs" style="\(Self.mediaButton)" onclick="fullscreen()">Go Fullscreen</button>\
@@ -717,6 +730,10 @@ final class TestServer: @unchecked Sendable {
             return ("200 OK", mediaPage("Custom Player", video: """
                 <video id="v" src="/media-clip.mp4" playsinline preload="auto" style="width:100%;display:block"></video>
                 """, wrapped: true))
+        case "/site-player":
+            return ("200 OK", mediaPage("Site Player", video: """
+                <video id="v" src="/media-clip.mp4" playsinline preload="auto" style="width:100%;display:block"></video>
+                """, wrapped: true, desktopPlayer: !userAgent.contains("Mobile")))
         case "/autoplay":
             return ("200 OK", mediaPage("Autoplay", video: """
                 <video id="v" src="/media-clip.mp4" muted autoplay loop playsinline style="width:100%;display:block"></video>

@@ -46,9 +46,11 @@ nonisolated enum NavigationRules {
         return localSuffixes.contains { bare.hasSuffix($0) }
     }
 
-    /// Desktop on a pane whose shorter side is at least `EngineChoices.desktopMinimumSide`.
-    static func contentMode(forPaneSize size: CGSize) -> ContentMode {
-        min(size.width, size.height) >= EngineChoices.desktopMinimumSide ? .desktop : .mobile
+    /// Desktop on a pane whose shorter side is at least `EngineChoices.desktopMinimumSide`, where
+    /// wide panes get desktop sites at all (`EngineChoices.widePanesGetDesktopSites(on:)`: not on
+    /// an iPhone, as in Safari).
+    static func contentMode(forPaneSize size: CGSize, widePanesGetDesktop: Bool) -> ContentMode {
+        widePanesGetDesktop && min(size.width, size.height) >= EngineChoices.desktopMinimumSide ? .desktop : .mobile
     }
 
     /// True when a `Content-Disposition` header asks for a download.

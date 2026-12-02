@@ -3883,6 +3883,10 @@ a hamburger or a sliders-like settings glyph and says neither "more" nor "settin
   circled form is the pre-glass style; inside a glass capsule it is a ring in a ring.
 ## Desktop or mobile across the fold (2026-11-27)
 
+**Replaced in part 2026-12-01** by "Duo inner screen: the site Safari gets" (below): on an iPhone,
+the Duo's inner screen included, pages are the mobile site open and closed, as in Safari. The
+switch machinery below still runs where a pane can cross 600 pt (an iPad split or side pane).
+
 Supersedes "Never switched on resize" in "Desktop or mobile is decided at navigation start".
 Research and sources: `docs/research/content-mode.md`.
 
@@ -5824,3 +5828,42 @@ tabs are." Design reviewed by Codex in two rounds before building.
 - **Kept from round 2 as polish:** All Tabs stays a row (More is the page sheet, which has no
   switcher); footer rows keep 44 pt and truncate titles on one line at the largest text sizes, as
   the tab rows do.
+
+## Duo inner screen: the site Safari gets, so video fullscreen is the native player (2026-12-01, duovideo lane)
+
+Owner (2026-12-01): "in the duo inner screen it should use the native too. duo has some nice pic
+in pic features especially in portrait but also in landscape. leave iPad as iPad works on safari.
+but safari in the duo internal screen still uses the native player. research it and match it",
+then, after a YouTube page said "your browser doesn't support full screen" on the inner screen:
+"just match safari". Replaces the inner-screen half of "Desktop or mobile across the fold"
+(2026-11-27): open, pages were the desktop site.
+
+- **Chosen:** on an iPhone (both Duo screens) a page gets the mobile site unless the user chose
+  Desktop Site for that site, as in Safari. Off the iPhone nothing changes: a pane whose shorter
+  side is at least 600 pt gets the desktop site (a full iPad window), a narrow split the mobile
+  one (`EngineChoices.widePanesGetDesktopSites(on:)`, by idiom, as `allowsElementFullscreen(on:)`).
+- **Measured, Safari on the Duo's inner screen** (iOS 27.2 simulator, upright, 2026-12-01): user
+  agent `Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) … Version/27.2 Mobile/15E148
+  Safari/604.1`, `navigator.platform` `iPhone`, viewport 951×585, `document.fullscreenEnabled`,
+  `webkitFullscreenEnabled` and `Element.prototype.requestFullscreen` all undefined. The same
+  as on the outer screen: Safari never asks for desktop sites on an iPhone. The owner's page
+  (`youtube.com/watch?app=desktop&v=…&ra=m`) is mobile YouTube in Safari there, whose player
+  opens the native one. Plain served it the desktop site, whose player has no fallback without
+  the Fullscreen API and says "your browser doesn't support full screen". Plain now sends the
+  same user agent and gets the same page (captures in the lane's report).
+- **Why not route the desktop player's fullscreen to the native player** (a page script that
+  reports the Fullscreen API on and sends `requestFullscreen` on a box holding a `<video>` to its
+  `webkitEnterFullscreen()`): Safari does no such thing on iPhone (WebKit has a per-site quirk
+  for it, `shouldEnterNativeFullscreenWhenCallingElementRequestFullscreen`, in WebKit, not
+  in Safari's own settings; which sites it covers was not checked), it would put a script in every frame, and the owner asked for Safari's
+  behaviour. With Desktop Site chosen for YouTube, its desktop player says what it says in
+  Safari's "Request Desktop Website".
+- **The fold:** both screens want the mobile site, so a fold or an unfold changes nothing and
+  reloads nothing (`ContentModeTests.onAnIPhoneTheFoldNeverSwitchesOrReloads`,
+  `ContentModeFoldTests.testUnfoldAndFoldNeverReload`); a Desktop Site choice holds on both
+  screens. The switch machinery stays for the iPad, where a split or the side pane can still move
+  a pane across 600 pt.
+- **Follows from it, as Safari:** a video without `playsinline` opens the native player on the
+  inner screen too (with the desktop site WebKit played it inline); picture in picture, AirPlay
+  and the automatic picture in picture on leaving from fullscreen are the system's, unchanged
+  (the simulator has no picture in picture: on the owner's device list).

@@ -532,13 +532,15 @@ apply only to what it leaves open.
    page goes back to Start. Stopped after commit: the partly loaded page counts as loaded, with
    its own address.
 8. **A fold, an unfold, a split or the side pane** changes a pane's size: each page on screen
-   then follows its pane (desktop when its shorter side is at least 600 pt, else mobile) once the
+   then follows its pane (desktop when its shorter side is at least 600 pt, else mobile; on an
+   iPhone, the Duo's two screens included, always mobile, as Safari, so a fold changes nothing
+   there and reloads nothing) once the
    change has settled for 0.45 s, by a reload under its own picture that keeps the scroll place.
    A page keeps its mode, without asking, while anything would be lost: typed text, a changed
    choice or a focused field, a form result, media, picture in picture, fullscreen, camera or
    microphone, a download, Find, a translation. Its next navigation gets the new mode. Hidden
    tabs follow when they come back on screen. Desktop Site chosen for the site wins over all of it.
-   (docs/decisions.md, "Desktop or mobile across the fold".)
+   (docs/decisions.md, "Desktop or mobile across the fold"; "Duo inner screen: the site Safari gets".)
 9. **Typing in a page's form** is not editing the address. The keyboard brings the whole bar
    back (from the pill or hidden), then covers it; the bar
    comes back when the keyboard leaves. Bar gestures need the bar on screen, so they wait.

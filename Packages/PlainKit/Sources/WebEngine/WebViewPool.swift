@@ -104,6 +104,8 @@ public final class WebViewPool {
     private let tabStates: TabStateStore?
     private let permissionStore: any SitePermissionStore
     private let contentModes: any SiteContentModeStore
+    /// Whether a wide pane gets desktop sites without a site's choice (not on an iPhone).
+    let widePanesGetDesktop: Bool
     private let pageZooms: any SitePageZoomStore
     private let darkPages: any PageAppearanceStore
     let contentRules: (any UserContentRules)?
@@ -218,6 +220,8 @@ public final class WebViewPool {
     ///   - allowsSyntheticPresses: whether presses a page dispatched itself count for the link
     ///     menu (`UserScripts.trustCheck`). Nil reads the launch argument (off outside UI tests);
     ///     the package tests pass true to press with `dispatchEvent`.
+    ///   - widePanesGetDesktop: whether a wide pane gets desktop sites without a site's choice
+    ///     (`EngineChoices.widePanesGetDesktopSites(on:)`: off the iPhone only). Tests pass both.
     public init(
         dataStore: @autoclosure @escaping () -> WKWebsiteDataStore = AppWebsiteData.store,
         profileStore: @escaping (ProfileID) -> WKWebsiteDataStore = { AppWebsiteData.store(forProfile: $0) },
@@ -234,8 +238,10 @@ public final class WebViewPool {
         darkPages: any PageAppearanceStore = InMemoryPageAppearanceStore(),
         translator: (any PageTranslator)? = nil,
         iconDatabases: FaviconService.Databases? = nil,
-        allowsSyntheticPresses: Bool? = nil
+        allowsSyntheticPresses: Bool? = nil,
+        widePanesGetDesktop: Bool = EngineChoices.widePanesGetDesktopSites(on: UIDevice.current.userInterfaceIdiom)
     ) {
+        self.widePanesGetDesktop = widePanesGetDesktop
         self.allowsSyntheticPresses = allowsSyntheticPresses ?? UserScripts.allowsSyntheticPresses
         favicons = FaviconService(databases: iconDatabases)
         self.translator = translator
@@ -1083,7 +1089,7 @@ public final class WebViewPool {
         guard let site = NavigationRules.siteKey(for: tab.url) else { return }
         // A choice that matches what the pane would pick anyway is no override: the site goes back
         // to the automatic choice, so it follows the pane again (Duo inner vs outer screen).
-        let automatic = NavigationRules.contentMode(forPaneSize: paneSize(of: tab))
+        let automatic = NavigationRules.contentMode(forPaneSize: paneSize(of: tab), widePanesGetDesktop: widePanesGetDesktop)
         siteChoices(for: tab).contentModes.setContentMode(mode == automatic ? nil : mode, forSite: site)
         reload(tab)
     }
@@ -1621,7 +1627,7 @@ public final class WebViewPool {
            let mode = siteChoices(for: tab).contentModes.contentMode(forSite: site) {
             return mode
         }
-        return NavigationRules.contentMode(forPaneSize: paneSize(of: tab))
+        return NavigationRules.contentMode(forPaneSize: paneSize(of: tab), widePanesGetDesktop: widePanesGetDesktop)
     }
 
     func applyContentRules(_ slot: Slot, mainFrameURL: URL, isPrivate: Bool) {

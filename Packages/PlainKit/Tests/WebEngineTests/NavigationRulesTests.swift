@@ -32,13 +32,20 @@ import Testing
     }
 
     @Test func contentModeFromPaneSize() {
-        // Duo inner screen, both orientations: desktop.
-        #expect(NavigationRules.contentMode(forPaneSize: CGSize(width: 951, height: 669)) == .desktop)
-        #expect(NavigationRules.contentMode(forPaneSize: CGSize(width: 669, height: 951)) == .desktop)
-        // Duo outer screen, a split half, a phone in landscape: mobile.
-        #expect(NavigationRules.contentMode(forPaneSize: CGSize(width: 382, height: 580)) == .mobile)
-        #expect(NavigationRules.contentMode(forPaneSize: CGSize(width: 475, height: 669)) == .mobile)
-        #expect(NavigationRules.contentMode(forPaneSize: CGSize(width: 956, height: 440)) == .mobile)
+        let mode = { (w: CGFloat, h: CGFloat, wide: Bool) in
+            NavigationRules.contentMode(forPaneSize: CGSize(width: w, height: h), widePanesGetDesktop: wide)
+        }
+        // iPad: a full window, either way up, is desktop; a narrow split is mobile.
+        #expect(mode(1032, 1376, true) == .desktop)
+        #expect(mode(1376, 1032, true) == .desktop)
+        #expect(mode(951, 669, true) == .desktop)
+        #expect(mode(475, 669, true) == .mobile)
+        #expect(mode(382, 580, true) == .mobile)
+        // iPhone, as Safari: mobile everywhere, the Duo's inner screen (both ways up) included.
+        #expect(mode(951, 669, false) == .mobile)
+        #expect(mode(669, 951, false) == .mobile)
+        #expect(mode(382, 580, false) == .mobile)
+        #expect(mode(956, 440, false) == .mobile)
     }
 
     @Test func downloadDecisions() {

@@ -144,6 +144,15 @@ and the pill's halo over dark pages are under "Device pass").
 
 ## Device pass (owner)
 
+- **Duo inner screen video (2026-12-01, duovideo lane):** on the inner screen, upright and on its
+  side, open `https://www.youtube.com/watch?app=desktop&v=aqz-KE-bpKQ&ra=m`, then
+  `https://www.youtube.com/watch?v=aqz-KE-bpKQ`, `https://vimeo.com/76979871`,
+  `https://www.w3schools.com/html/html5_video.asp` and an X post with a video. Each is the same
+  page as in Safari beside it (mobile), no "doesn't support full screen", and fullscreen is the
+  system player. In it: picture in picture, then Home: the PiP window floats; fold and unfold
+  with it up: it stays and keeps playing; close it with the return button: back in the tab. Play
+  inline and go Home: PiP starts by itself only where Safari's does.
+
 - **Downloads (2026-12-01):** on the Duo, download a large file (a few hundred MB) and leave Plain
   for a minute: it finishes, its toast shows on return, and Files shows no partial file meanwhile.
   Relaunch: the Downloads row is in the page sheet and lists it.

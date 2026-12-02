@@ -110,7 +110,7 @@ typeset -A allowed=(
   'session\.userInfo|sessionRole' 'ShellUI/SceneState.swift|Plain/AppDelegate.swift'
   'shared\.openSessions|requestSceneSessionDestruction' 'ShellUI/SceneState.swift'
   'PHPhotoLibrary'                'WebEngine/LinkMenu.swift'
-  'Tips\.configure'               'ShellUI/TabsMenuTip.swift'
+  'Tips\.configure'               'ShellUI/TabsMenuTip.swift|ShellUI/FeatureTips.swift'
   'SecItem(Add|Update|Delete|CopyMatching)' '^$'
   # The system hooks (docs/development.md, "Test isolation"): an isolated run keeps its own App
   # Group folder and never indexes Spotlight, reloads widgets, offers Handoff or updates Shortcuts.
@@ -122,7 +122,7 @@ typeset -A allowed=(
   'becomeCurrent\(' 'ShellUI/BrowserViewController\+System.swift'
   # Windows only hands its activity to a new-window request; it never becomes current (Handoff).
   'NSUserActivity\(' 'ShellUI/BrowserViewController\+System.swift|ShellUI/Windows.swift'
-  'updateAppShortcutParameters|IntentDonationManager|\.donate\(' 'ShellUI/TabsMenuTip.swift|Plain/SceneDelegate.swift'
+  'updateAppShortcutParameters|IntentDonationManager|\.donate\(' 'ShellUI/TabsMenuTip.swift|ShellUI/FeatureTips.swift|Plain/SceneDelegate.swift'
   # Profiles: each profile's website data store, and its history database, through the isolated run.
   'WKWebsiteDataStore\(forIdentifier|WKWebsiteDataStore\.remove\(forIdentifier|DataStoreIdentifiers' 'WebEngine/AppWebsiteData.swift'
   'ProfileDataLocation\(directory:' 'Plain/SceneDelegate.swift|ShellUI/BrowserSession.swift'

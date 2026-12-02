@@ -171,10 +171,13 @@ jobs:
           print -l -- $only
           mkdir -p build/test
           rc=0
+          # A hosted runner's 3 cores run a UI test about twice as slowly as a test Mac: 120 s
+          # timed nine Smoke tests out here that pass on a test Mac (c3d4a513), so this allowance
+          # is the runner's own (scripts/test.sh keeps the test Macs' 120 s).
           xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan Smoke -destination "id=$udid" \
             -derivedDataPath build/sim -resultBundlePath build/test/smoke.xcresult \
-            -test-timeouts-enabled YES -default-test-execution-time-allowance 120 \
-            -maximum-test-execution-time-allowance 300 $only \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
+            -maximum-test-execution-time-allowance 600 $only \
             test-without-building > build/test/smoke.log 2>&1 || rc=$?
           xcrun xcresulttool get test-results summary --path build/test/smoke.xcresult \
             | jq -r '"\(.result): \(.passedTests) passed, \(.failedTests) failed, \(.skippedTests) skipped, \((.finishTime - .startTime) | floor) s"' || true

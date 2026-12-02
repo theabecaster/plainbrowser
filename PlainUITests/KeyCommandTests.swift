@@ -57,7 +57,7 @@ final class KeyCommandTests: XCTestCase {
         ]
         app.launch()
         XCTAssertTrue(app.webViews.staticTexts["Page C"].waitForExistence(timeout: 20))
-        app.typeKey("w", modifierFlags: [.command, .option])
+        try app.typeKeyReachingPlain("w", modifierFlags: [.command, .option])
         let confirm = app.buttons["confirm.closeOtherTabs"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 3), "Option-Command-W did not ask")
         XCTAssertEqual(confirm.label, "Close 2 Other Tabs")
@@ -65,7 +65,7 @@ final class KeyCommandTests: XCTestCase {
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 3))
         XCTAssertTrue(app.webViews.staticTexts["Page C"].waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 0.6)
-        app.typeKey("z", modifierFlags: .command)
+        try app.typeKeyReachingPlain("z", modifierFlags: .command)
         app.buttons["tabs"].tap()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitForExistence(timeout: 3))

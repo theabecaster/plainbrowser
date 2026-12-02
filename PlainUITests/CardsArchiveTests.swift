@@ -95,11 +95,12 @@ final class CardsArchiveTests: XCTestCase {
     }
 
     private func brightness(of element: XCUIElement) -> (mean: CGFloat, spread: CGFloat) {
-        let shot = appScreen.screenshot()
-        let image = shot.image
+        // The element's own picture: upright and from the screen it is on, wherever that is (the
+        // Duo's inner screen is a second display, held sideways in landscape).
+        let image = element.screenshot().image
         guard let cg = image.cgImage else { return (0, 0) }
         let scale = CGFloat(cg.width) / image.size.width
-        let frame = element.frame.intersection(CGRect(origin: .zero, size: image.size))
+        let frame = CGRect(origin: .zero, size: image.size)
         let lower = CGRect(x: frame.minX, y: frame.minY + frame.height * 0.12, width: frame.width * 0.8, height: frame.height * 0.6)
         let pixels = CGRect(x: lower.minX * scale, y: lower.minY * scale, width: lower.width * scale, height: lower.height * scale)
         guard pixels.width >= 1, pixels.height >= 1, let crop = cg.cropping(to: pixels.integral) else { return (0, 0) }

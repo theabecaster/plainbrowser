@@ -61,6 +61,28 @@ struct PoolTests {
         #expect(agent.contains("iPhone"))
     }
 
+    /// On an iPhone (the Duo's inner screen included) a wide pane still gets the mobile site, as
+    /// in Safari; Desktop Site, chosen for the site, still gives the desktop one.
+    @Test func anIPhoneGetsMobileSitesInAWidePane() async throws {
+        let harness = try await Harness(paneSize: CGSize(width: 951, height: 669), widePanesGetDesktop: false)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/ua", in: tab)
+        #expect(tab.contentMode == .mobile)
+        let agent = try #require(try await harness.evaluate("navigator.userAgent", in: tab) as? String)
+        #expect(agent.contains("iPhone"))
+        tab.setContentModeOverride(.desktop)
+        try await waitUntil("desktop reload") { tab.contentMode == .desktop && !tab.isLoading }
+        let desktop = try #require(try await harness.evaluate("navigator.userAgent", in: tab) as? String)
+        #expect(desktop.contains("Macintosh"))
+        // Mobile is the automatic choice here, so choosing it forgets the override.
+        tab.setContentModeOverride(.mobile)
+        try await waitUntil("mobile reload") { tab.contentMode == .mobile && !tab.isLoading }
+        try await harness.load("/a", in: tab)
+        #expect(tab.contentMode == .mobile)
+    }
+
     @Test func desktopModeComesFromThePaneSizeAtNavigationStart() async throws {
         let harness = try await Harness(paneSize: CGSize(width: 951, height: 669))
         defer { harness.cleanUp() }

@@ -44,11 +44,39 @@ the lane's report): see "Measured" below. Plain follows the idiom too
 (`EngineChoices.allowsElementFullscreen(on:)`), so a page never sees the Fullscreen API appear or
 vanish when the phone unfolds, and fullscreen video is the native player on both screens.
 
-The inner screen gets desktop sites in Plain (`EngineChoices.desktopMinimumSide`); Safari on the
-Duo asks for mobile sites there (measured). Neither has the Fullscreen API. A desktop player with
-no fallback to the video's own fullscreen would lose its fullscreen button in Plain on the inner
-screen, as it does in iPhone Safari's "Request Desktop Website". Not yet checked on live desktop
-sites: it is on the owner's device list.
+Until 2026-12-01 the inner screen got desktop sites in Plain; Safari on the Duo asks for mobile
+sites there (measured again 2026-12-01, below). Neither has the Fullscreen API, so a desktop
+player with no fallback to the video's own fullscreen had none in Plain: on the owner's Duo,
+`youtube.com/watch?app=desktop&v=aqz-KE-bpKQ&ra=m` said "your browser doesn't support full
+screen" on the inner screen. Plain now asks for the mobile site on every iPhone screen, as Safari
+(`EngineChoices.widePanesGetDesktopSites(on:)`; docs/decisions.md, "Duo inner screen: the site
+Safari gets"), and that page is mobile YouTube in both, whose player opens the native one. With
+Desktop Site chosen for a site, its desktop player behaves as in Safari's "Request Desktop
+Website".
+
+### Safari and Plain on live sites, Duo inner screen (2026-12-01)
+
+iOS 27.2 iPhone Duo simulator, opened, upright; Safari and Plain (after the change) side by side.
+
+| | Safari | Plain |
+|---|---|---|
+| User agent | iPhone, `Version/27.2 Mobile/15E148 Safari/604.1` | the same |
+| `navigator.platform` | `iPhone` | `iPhone` |
+| Viewport | 951×585 | 951×590 |
+| `fullscreenEnabled`, `webkitFullscreenEnabled`, `requestFullscreen` | undefined | undefined |
+| `pictureInPictureEnabled` | false (the simulator has no PiP) | false |
+| YouTube `watch?app=desktop&…&ra=m` (the owner's page) | mobile YouTube | mobile YouTube (before: desktop, "doesn't support full screen") |
+| YouTube `watch?v=aqz-KE-bpKQ` | mobile YouTube | mobile YouTube |
+| Vimeo `76979871` | Vimeo's page; its player errors in the simulator | the same page with Vimeo's "Watch this in the app" sheet over it; player error under it |
+| w3schools `<video>` | mobile page | mobile page |
+| Apple's HLS example page | the same page | the same page |
+| X | not tried (sign-in wall) | not tried |
+
+Not measurable in the simulator: picture in picture (none there), the native player's controls
+on live sites (YouTube's and Vimeo's players need the network and codecs the simulator lacks,
+and the tests' taps did not reach their fullscreen buttons reliably). The site player pattern is
+covered by `/site-player` in the UI tests; the live sites are on the owner's device list
+(docs/polish-backlog.md, Device pass).
 
 ## Sites
 
@@ -93,15 +121,15 @@ iOS 27.2 simulators, 2026-11-28 (captures in the lane's report).
 | Plain before: Fullscreen API (`isElementFullscreenEnabled = true` everywhere) | on | on | on |
 | Plain now: Fullscreen API (`/custom-player` reads "Element fullscreen off") | off | off | off |
 | Plain now: site player's fullscreen button | native player | native player | native player |
-| Plain now: video without `playsinline` | native player | native player | plays inline (WebKit's own default on that screen) |
+| Plain now: video without `playsinline` | native player | native player | plays inline with the desktop site (WebKit's desktop-mode default); native player since 2026-12-01 (mobile site) |
 | Plain now: muted autoplay | inline | inline | inline |
 | Plain now: native player turned to landscape | fills the screen, page kept | not testable (Device Hub turns the Duo) | n/a |
 
 - The simulator has no picture in picture: Safari there also reports
   `document.pictureInPictureEnabled` false and `webkitSupportsPresentationMode('picture-in-picture')`
   false. The two PiP tests skip there and run on a device.
-- Safari on the Duo's inner screen asks for the mobile site; Plain asks for the desktop site there
-  (`EngineChoices.desktopMinimumSide`). A separate choice, not changed here.
+- Safari on the Duo's inner screen asks for the mobile site; Plain asked for the desktop site
+  there until 2026-12-01 and now asks for the mobile site too (above).
 - Rotating with the player up can move the page a few points on return (7 pt measured on iPhone
   17): the page reflows at the landscape width. The test allows 24 pt for that case only.
 - Open: on the Duo's inner screen, leaving the native player puts the page 7 pt higher than it

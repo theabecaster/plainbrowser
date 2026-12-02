@@ -7,9 +7,9 @@ import Foundation
 /// web view.
 nonisolated enum ContentModeRules {
     /// The mode a page wants now: the site's remembered choice always wins, otherwise the pane's
-    /// size picks (`NavigationRules.contentMode(forPaneSize:)`).
-    static func wantedMode(siteChoice: ContentMode?, paneSize: CGSize) -> ContentMode {
-        siteChoice ?? NavigationRules.contentMode(forPaneSize: paneSize)
+    /// size picks (`NavigationRules.contentMode(forPaneSize:widePanesGetDesktop:)`).
+    static func wantedMode(siteChoice: ContentMode?, paneSize: CGSize, widePanesGetDesktop: Bool) -> ContentMode {
+        siteChoice ?? NavigationRules.contentMode(forPaneSize: paneSize, widePanesGetDesktop: widePanesGetDesktop)
     }
 
     /// Why a page keeps the mode it has until its next navigation.

@@ -205,6 +205,9 @@ final class Harness {
         syntheticPresses: Bool = true,
         downloadStore: (any DownloadListStore)? = nil,
         directory: URL? = nil,
+        // The iPad's rule by default, so the desktop/mobile switch (a resize of the pane) runs on
+        // the iPhone simulator; the iPhone's own (mobile everywhere) is tested with false.
+        widePanesGetDesktop: Bool = true,
         route: @escaping @Sendable (TestServer.Request) -> TestServer.Response = Pages.route
     ) async throws {
         server = try await TestServer(route: route)
@@ -226,7 +229,8 @@ final class Harness {
             passkeysEnabled: passkeysEnabled,
             darkPages: darkPages,
             translator: translator,
-            allowsSyntheticPresses: syntheticPresses
+            allowsSyntheticPresses: syntheticPresses,
+            widePanesGetDesktop: widePanesGetDesktop
         )
         pool.host = host
         host.pool = pool

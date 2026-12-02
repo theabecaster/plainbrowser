@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Video as Safari plays it (docs/research/media-playback.md): on an iPhone a page never gets
@@ -85,6 +86,9 @@ final class MediaTests: XCTestCase {
     /// The Duo's inner screen and other regular-width windows.
     private func isWide(_ app: XCUIApplication) -> Bool { app.windows.firstMatch.frame.width >= 600 }
 
+    /// An iPad (the desktop site, element fullscreen), not an iPhone screen.
+    private func isPad(_ app: XCUIApplication) -> Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
     /// A site's own player (YouTube, Vimeo, X) asks for fullscreen on its box only when the page
     /// says it may (`document.fullscreenEnabled`). Plain says no, as Safari on iPhone does, so
     /// the site falls back to the video's fullscreen: the native player. Plain's bars, edge and
@@ -117,21 +121,49 @@ final class MediaTests: XCTestCase {
         shot("custom-player-after")
     }
 
-    /// A video without `playsinline` plays in the native player on an iPhone screen, as in
-    /// Safari. On the Duo's inner screen WebKit plays it inline, as on an iPad (measured: WebKit's
-    /// own default there, which Plain doesn't set).
+    /// A video without `playsinline` plays in the native player on every iPhone screen, the Duo's
+    /// inner one included, as in Safari (WebKit's small-screen default with the mobile site). On
+    /// an iPad it plays inline.
     func testVideoWithoutPlaysInlineOpensTheNativePlayer() throws {
         let app = try launch()
         go(app, to: "/video-bare?exit=5")
         tapPageButton(app, "Play Video")
         pause(2)
         shot("bare-video")
-        if isWide(app) {
+        if isPad(app) {
             waitForState(app, "Playing inline")
         } else {
-            waitForState(app, "Left native player, scroll kept", timeout: 15)
+            waitForState(app, "Left native player", timeout: 15)
         }
         expectPageBack(app, at: "/video-bare")
+    }
+
+    /// The site version Safari gets, on every screen: the mobile site on an iPhone, the Duo's
+    /// inner screen included (owner, 2026-12-01: "just match safari"), so a site's player is its
+    /// mobile one, whose fullscreen is the native player: never the desktop player's "Your
+    /// browser doesn't support full screen". On an iPad, the desktop site and its player's
+    /// element fullscreen, as in Safari there.
+    func testSitePlayerFullscreenIsTheNativePlayerOnAnIPhoneScreen() throws {
+        let app = try launch()
+        go(app, to: "/site-player?exit=4" + (isWide(app) ? "&slack=8" : ""))
+        shot("site-player-inline")
+        if isPad(app) {
+            // A full iPad window (the test's): the desktop site; a narrow split would be mobile.
+            guard isWide(app) else { return }
+            XCTAssertTrue(app.webViews.staticTexts["Desktop player"].waitForExistence(timeout: 3),
+                          "an iPad gets the desktop site, as Safari there")
+            tapPageButton(app, "Go Fullscreen")
+            waitForState(app, "Left element fullscreen", timeout: 15)
+            return
+        }
+        XCTAssertTrue(app.webViews.staticTexts["Mobile player"].waitForExistence(timeout: 3),
+                      "an iPhone screen (\(Int(app.windows.firstMatch.frame.width)) pt) got the desktop site, which Safari never asks for")
+        tapPageButton(app, "Go Fullscreen")
+        waitForState(app, "Native player", or: ["Left native player"], timeout: 10)
+        shot("site-player-native")
+        waitForState(app, "Left native player", timeout: 15)
+        XCTAssertFalse(app.webViews.staticTexts["Your browser doesn't support full screen"].exists)
+        expectPageBack(app, at: "/site-player")
     }
 
     /// Muted video autoplays inline (sound waits for a tap), as in Safari.

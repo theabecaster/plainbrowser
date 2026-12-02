@@ -1193,7 +1193,9 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
         joinSlotFrame = joined.right
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        joinSlot.path = UIBezierPath(roundedRect: joined.right, cornerRadius: Radius.small).cgPath
+        // The site tile's own rounded square, not a ring (design review: a round slot read as a spinner).
+        let slotRadius = (joined.right.width * CGFloat(FixedChoices.siteIconCornerShare)).rounded()
+        joinSlot.path = UIBezierPath(roundedRect: joined.right, cornerRadius: slotRadius).cgPath
         CATransaction.commit()
         titleLabel.frame = frames.title
     }

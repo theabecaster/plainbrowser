@@ -130,8 +130,6 @@ and the pill's halo over dark pages are under "Device pass").
 
 ### Sidebar split gestures (2026-12-02, dragsplit lane review)
 
-- **The strip (tabs on the bar)** has no drag-onto-a-tab split yet: the sidebar's rule turned
-  horizontal, but strip tabs are 140 pt or wider and the strip scrolls under a drag.
 - **The armed look while pinching:** the split's plate stays whole while its right icon is already
   a row below; a parting outline at the threshold would say what letting go does.
 - **Combine's armed look on device:** XCUITest's synthetic drag keeps the lift's menu up until the
@@ -369,8 +367,6 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
   not each split's.
 - The switcher's split card does not drag (Separate Tabs first); the strip and the sidebar move
   a split whole.
-- A parked split in the strip: the two joined icons read as two badges once the selection
-  outline is gone; a shared backing would tie them (design review, 2026-12-01).
 - The sidebar rail's split row: the two icons fill the rail; slightly smaller icons with more
   inset would show the row's plate (design review, 2026-12-01).
 - A page in a narrow pane renders its text smaller than full width (WebKit's pane layout), so a

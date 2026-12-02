@@ -6210,10 +6210,40 @@ iPadOS folders arm on a dwell.
   rejoins them.
 - **VoiceOver:** a tab's row has "Split with…" (an action sheet of the tabs it can pair with,
   where a split can show); a split's row keeps Separate Tabs and Swap Sides.
-- **Left for later:** the strip (tabs on the bar). The same rule turned horizontal would work, but
-  strip tabs are 140 pt or wider and the strip scrolls sideways under a drag, so it needs its own
-  pass. A touch menu item "Split with" was not added: a row's Open in Other Pane already pairs it
-  with the page on screen.
+- **The strip (tabs on the bar):** the same gestures, below. A touch menu item "Split with" was
+  not added: a row's Open in Other Pane already pairs it with the page on screen.
+
+## Strip: drag a tab onto another to split, pinch apart to separate (2026-12-02, stripsplit lane)
+
+The sidebar's split gestures (the entry above, same owner quote) brought to the strip, with the
+same rule (`SidebarCombine`), values and haptics, so the two lists behave alike.
+
+- **Combine:** the sidebar's rule turned horizontal (`TabStripCombine`). A tab dragged onto the
+  middle half of another tab (`sidebarCombineBand`, about 70 pt of a 140 pt tab) and rested there
+  0.2 s (`sidebarCombineDwell`) arms it: the tab takes the on-screen plate's Lagoon ring and its
+  tile steps into the left half of a split entry's joined icons beside a dashed slot (a tick).
+  The tabs hold still while the finger is onto one. On release the tab keeps its place as the
+  left pane, the dragged one joins as the right, focused (`TabStore.pair` through the same
+  `combine` as the sidebar), the lifted tab flies into the slot and the split's entry takes the
+  tab's place in one cross-fade (no narrow-and-grow), while the dragged tab's place closes; a
+  drop. Between tabs (the outer quarters) the drag reorders: as the finger enters one, the
+  neighbour slides aside, so a sweep across the row still reorders. Refused, with the no-drop
+  badge and one bump: a split's entry, or a split dragged onto a tab. A drop before it arms
+  changes nothing. ⌘Z separates them again.
+- **The strip scrolling under a drag:** its edge scroll can move another tab under a resting
+  finger; the dwell then checks the finger is still on the tab it started on, and arms nothing
+  otherwise.
+- **Separate:** a pinch apart on a split's entry, as the sidebar's row. It fits: two fingers never
+  start the reorder's lift (one finger held) or the menu (a still press), and the strip's scroll
+  and drag turn off while the pinch runs. The two icons part with the fingers and the title steps
+  back; 28 pt of spread arms it (a firm tap; a tick back; a silent release). The left tab then
+  takes the entry's place in a cross-fade and the right one comes in beside it, as a tab opened
+  does. The menu's Separate Tabs does the same in place. ⌘Z rejoins them.
+- **VoiceOver:** no Split With in the strip yet; a tab's menu has Open in Other Pane.
+- **A parked split's icons** (design review, 2026-12-01: flat on the band they read as two
+  badges): a small plate under the two icons, the sidebar's split row plate in miniature (the
+  tab plate's veil and hairline, 3 pt past the icons, concentric corners). On screen the entry's
+  own plate holds them and the small one steps out, so the row keeps one plate (state rules).
 
 ## Private tabs lock when you leave (2026-12-02)
 

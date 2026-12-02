@@ -145,6 +145,16 @@ and the pill's halo over dark pages are under "Device pass").
   Options: (a) keep the strip under the row, as now; (b) tabs in the row in inner landscape only,
   the strip under it everywhere else.
 
+- **A cold launch by a link with the window last in Work** (profile lane, 2026-12-01): the link's
+  tab is made before the saved tabs are read, so it opens in Personal and the window becomes
+  Personal. Options: (a) keep it, the page's profile wins (no launch cost); (b) hold the link
+  until the saved profile is known and open it there (costs launch time on every cold link).
+
+- **Closing the last card of another profile's list in the switcher** (profile lane,
+  2026-12-01): the switcher returns to the window's page with no Reopen toast (its Reopen would
+  move the window to that profile); the close waits in that profile's Reopen Closed Tab.
+  Options: (a) as now; (b) the switcher stays on that profile's empty list with its own Reopen.
+
 ## Device pass (owner)
 
 - **⌥⌘W on an iPhone (2026-12-01, tab-menus lane):** with a hardware keyboard on the Duo, three
@@ -265,7 +275,6 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
 - **Duo tests the simulator skips:** Save Image and the summary-ends test (no synthesized long
   press or Home on the Duo simulator); after a card's long press with drag-to-reorder, that no
   drag lift stays open (XCUITest's idle wait).
-- **Profiles:** a split showing two profiles (favorites and suggestions follow the focused pane).
 - **Side pane:** two windows side by side in Split View, a fold with two windows, the pane's header
   beside the real status corner.
 - **Widgets and system:** the small widget's hierarchy (try a ~55% window) on the device and in

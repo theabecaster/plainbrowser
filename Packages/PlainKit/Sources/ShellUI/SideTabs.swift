@@ -102,9 +102,9 @@ final class SideTabs: SideTabsDataSource {
         host?.openNewTab(private: isPrivate)
     }
 
+    /// The row's or the strip tab's menu: undoable when it starts a split.
     func openInOtherPane(_ id: UUID) {
-        guard let host else { return }
-        host.openInOtherPane(engineTabs.tab(id))
+        host?.openInOtherPaneFromMenu(id)
     }
 
     /// A regular tab dropped at an iPad's screen edge opens its page in a new window.

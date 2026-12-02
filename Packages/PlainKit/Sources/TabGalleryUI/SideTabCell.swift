@@ -36,6 +36,48 @@ enum SideTabMetrics {
         let progress = (visibleWidth - rail) / max(1, expanded - rail)
         return min(max((progress - 0.35) / 0.45, 0), 1)
     }
+
+    /// `frame`, laid out from a row's left end, placed for the writing direction. The frames above
+    /// read left to right; in right-to-left the sidebar stands on the right and its rail shows the
+    /// rows' right end, so each row mirrors: the tile at the right end, the title to its left,
+    /// the close button at the far end.
+    static func placed(_ frame: CGRect, inRowWidth width: CGFloat, rightToLeft: Bool) -> CGRect {
+        guard rightToLeft else { return frame }
+        return CGRect(x: width - frame.maxX, y: frame.minY, width: frame.width, height: frame.height)
+    }
+
+    /// A row's ×: the footnote glyph, small, growing with the text size only up to the largest
+    /// standard size, as the title (at an accessibility size it grew as tall as the row and
+    /// crowded the title). Set now and again whenever the text size changes.
+    static func capCloseGlyph(of button: UIButton) {
+        func apply(_ button: UIButton) {
+            let size = min(button.traitCollection.preferredContentSizeCategory, .extraExtraExtraLarge)
+            let traits = UITraitCollection(preferredContentSizeCategory: size)
+            let font = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: traits)
+            let glyph = UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(font: font, scale: .small))
+            button.setImage(glyph, for: .normal)
+        }
+        apply(button)
+        button.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (button: UIButton, _) in apply(button) }
+    }
+}
+
+extension MenuPresence {
+    /// A menu's end, once its dismissal has finished: until then the menu still holds the keys,
+    /// and whatever waits for it (the browser taking the keys back, the Page Appearance offer)
+    /// would find it still there.
+    static func ended(_ token: AnyObject, after animator: (any UIContextMenuInteractionAnimating)?) {
+        guard let animator else { return ended(token) }
+        animator.addCompletion { MainActor.assumeIsolated { ended(token) } }
+    }
+}
+
+extension UIView {
+    /// A sidebar row's `frame` (left to right, in this row's coordinates) placed for the row's
+    /// writing direction (`SideTabMetrics.placed`).
+    func sideRowPlaced(_ frame: CGRect) -> CGRect {
+        SideTabMetrics.placed(frame, inRowWidth: bounds.width, rightToLeft: effectiveUserInterfaceLayoutDirection == .rightToLeft)
+    }
 }
 
 /// One tab in the sidebar: its site icon on a tile, then its title and a close button. The cell is
@@ -92,10 +134,7 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
         titleLabel.lineBreakMode = .byTruncatingTail
         contentView.addSubview(titleLabel)
 
-        closeButton.setImage(
-            UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(textStyle: .footnote, scale: .small)),
-            for: .normal
-        )
+        SideTabMetrics.capCloseGlyph(of: closeButton)
         closeButton.tintColor = Palette.textSecondary
         closeButton.accessibilityLabel = "Close Tab"
         closeButton.accessibilityIdentifier = "sideTab.close"
@@ -194,14 +233,23 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
             tile.transform = .identity
             return
         }
-        let home = SideTabMetrics.tileFrame(rowHeight: bounds.height)
+        let home = sideRowPlaced(SideTabMetrics.tileFrame(rowHeight: bounds.height))
         let scale = frame.width / home.width
         tile.transform = CGAffineTransform(translationX: frame.midX - home.midX, y: frame.midY - home.midY)
             .scaledBy(x: scale, y: scale)
     }
 
+    /// `joinedTileFrames` placed in this row: in right-to-left the pair stands at the row's right
+    /// end, still the left pane's icon first, as the panes.
+    private var placedJoinedFrames: (left: CGRect, right: CGRect) {
+        let frames = Self.joinedTileFrames(rowHeight: bounds.height)
+        let pair = frames.left.union(frames.right)
+        let shift = sideRowPlaced(pair).minX - pair.minX
+        return (frames.left.offsetBy(dx: shift, dy: 0), frames.right.offsetBy(dx: shift, dy: 0))
+    }
+
     /// Where the dragged tab lands in this row when it combines, in the cell's coordinates.
-    var joinSlotFrame: CGRect { Self.joinedTileFrames(rowHeight: bounds.height).right }
+    var joinSlotFrame: CGRect { placedJoinedFrames.right }
 
     /// A dragged tab is onto this row and will combine on release: the row takes the on-screen
     /// mark's Lagoon edge, its tile steps into the left half of a split's joined icons and an
@@ -209,8 +257,8 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
     func setCombineArmed(_ armed: Bool) {
         guard armed != isCombineArmed else { return }
         isCombineArmed = armed
-        let frames = Self.joinedTileFrames(rowHeight: bounds.height)
-        let home = SideTabMetrics.tileFrame(rowHeight: bounds.height)
+        let frames = placedJoinedFrames
+        let home = sideRowPlaced(SideTabMetrics.tileFrame(rowHeight: bounds.height))
         let scale = frames.left.width / home.width
         let joined = CGAffineTransform(translationX: frames.left.midX - home.midX, y: 0).scaledBy(x: scale, y: scale)
         joinSlot.path = UIBezierPath(roundedRect: frames.right, cornerRadius: Radius.small).cgPath
@@ -269,7 +317,7 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
     /// animation they follow the sidebar's spring.
     func setVisibleWidth(_ width: CGFloat) {
         visibleWidth = width
-        mark.frame = SideTabMetrics.markFrame(rowHeight: contentView.bounds.height, visibleWidth: width)
+        mark.frame = contentView.sideRowPlaced(SideTabMetrics.markFrame(rowHeight: contentView.bounds.height, visibleWidth: width))
         let alpha = SideTabMetrics.titleAlpha(visibleWidth: width)
         if markState == .none, !isCombineArmed { mark.alpha = alpha }
         titleLabel.alpha = alpha
@@ -283,7 +331,7 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
     /// the rail clips it, and a touch there went to the page.
     override var accessibilityActivationPoint: CGPoint {
         get {
-            let tile = SideTabMetrics.tileFrame(rowHeight: bounds.height)
+            let tile = sideRowPlaced(SideTabMetrics.tileFrame(rowHeight: bounds.height))
             return UIAccessibility.convertToScreenCoordinates(tile, in: self).center
         }
         set {}
@@ -303,18 +351,20 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
     override func layoutSubviews() {
         super.layoutSubviews()
         let bounds = contentView.bounds
-        mark.frame = SideTabMetrics.markFrame(rowHeight: bounds.height, visibleWidth: visibleWidth)
+        // Laid out left to right, then placed for the writing direction (mirrored in right-to-left).
+        mark.frame = contentView.sideRowPlaced(SideTabMetrics.markFrame(rowHeight: bounds.height, visibleWidth: visibleWidth))
         let transform = tile.transform
         tile.transform = .identity
-        tile.frame = SideTabMetrics.tileFrame(rowHeight: bounds.height)
+        tile.frame = contentView.sideRowPlaced(SideTabMetrics.tileFrame(rowHeight: bounds.height))
         tile.transform = transform
         let closeSize = Metrics.tapTarget
-        closeButton.frame = CGRect(
+        let close = CGRect(
             x: bounds.width - closeSize - SideTabMetrics.markInset.width, y: (bounds.height - closeSize) / 2,
             width: closeSize, height: closeSize
         )
+        closeButton.frame = contentView.sideRowPlaced(close)
         let titleX = SideTabMetrics.rail
-        titleLabel.frame = CGRect(x: titleX, y: 0, width: max(0, closeButton.frame.minX - titleX), height: bounds.height)
+        titleLabel.frame = contentView.sideRowPlaced(CGRect(x: titleX, y: 0, width: max(0, close.minX - titleX), height: bounds.height))
     }
 }
 
@@ -378,6 +428,22 @@ final class SideActionRow: UIControl {
         return UIContextMenuConfiguration(actionProvider: { _ in menu })
     }
 
+    override func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration,
+        animator: (any UIContextMenuInteractionAnimating)?
+    ) {
+        super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
+        MenuPresence.opened(configuration)
+    }
+
+    override func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration,
+        animator: (any UIContextMenuInteractionAnimating)?
+    ) {
+        super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
+        MenuPresence.ended(configuration, after: animator)
+    }
+
     func set(symbolName: String, title: String) {
         symbol.image = UIImage(systemName: symbolName)
         label.text = title
@@ -407,7 +473,7 @@ final class SideActionRow: UIControl {
     /// the rail clips it, and a touch there went to the page.
     override var accessibilityActivationPoint: CGPoint {
         get {
-            let tile = SideTabMetrics.tileFrame(rowHeight: bounds.height)
+            let tile = sideRowPlaced(SideTabMetrics.tileFrame(rowHeight: bounds.height))
             return UIAccessibility.convertToScreenCoordinates(tile, in: self).center
         }
         set {}
@@ -427,11 +493,11 @@ final class SideActionRow: UIControl {
         super.layoutSubviews()
         let transform = tile.transform
         tile.transform = .identity
-        tile.frame = SideTabMetrics.tileFrame(rowHeight: bounds.height)
+        tile.frame = sideRowPlaced(SideTabMetrics.tileFrame(rowHeight: bounds.height))
         tile.transform = transform
         symbol.frame = tile.bounds
         let x = SideTabMetrics.rail
-        label.frame = CGRect(x: x, y: 0, width: max(0, bounds.width - x - Spacing.m), height: bounds.height)
+        label.frame = sideRowPlaced(CGRect(x: x, y: 0, width: max(0, bounds.width - x - Spacing.m), height: bounds.height))
     }
 }
 #endif

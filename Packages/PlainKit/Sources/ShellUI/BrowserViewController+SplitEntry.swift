@@ -10,23 +10,40 @@ extension BrowserViewController {
     /// Separate Tabs, from a split's entry in the strip or the sidebar: its two tabs are tabs of
     /// their own again. When the split is on screen, the focused page takes the window.
     func separateSplit(_ id: UUID) {
+        let pair = session.tabs.splits(private: showsPrivateMode).first { $0.id == id }
+        applySeparate(id)
+        // ⌘Z or a shake puts them back together, as an entry (owner, 2026-12-02); ⇧⌘Z parts them
+        // again.
+        if let pair, pair.tabs.count == 2 {
+            let (left, right, focused) = (pair.tabs[0], pair.tabs[1], pair.focused)
+            registerUndoSplitChange(
+                String(localized: "Separate Tabs"),
+                back: { browser in
+                    browser.session.tabs.pair(left, right, focused: focused, show: false)
+                    browser.settlePanesWithStore()
+                    browser.tabsDidChange()
+                },
+                forth: { browser in browser.applySeparate(containing: left) }
+            )
+        }
+    }
+
+    /// Separates the split, with the panes' motion; no undo of its own.
+    private func applySeparate(_ id: UUID) {
         Signposts.signposter.emitEvent(Signposts.splitSeparate)
         if isEditingAddress { endAddressEditing() }
-        let pair = session.tabs.splits(private: showsPrivateMode).first { $0.id == id }
         let collapse = beginPaneCollapse()
         session.tabs.separate(id)
         settlePanesWithStore()
         updatePageInsets()
         tabsDidChange()
         collapse?()
-        // ⌘Z or a shake puts them back together, as an entry (owner, 2026-12-02).
-        if let pair, pair.tabs.count == 2 {
-            registerUndoSplitChange(String(localized: "Separate Tabs")) { browser in
-                browser.session.tabs.pair(pair.tabs[0], pair.tabs[1], focused: pair.focused, show: false)
-                browser.settlePanesWithStore()
-                browser.tabsDidChange()
-            }
-        }
+    }
+
+    /// An undo or a redo: the split is a new one each time the two pair, so it is found by a tab.
+    private func applySeparate(containing tab: TabID) {
+        guard let split = session.tabs.split(of: tab) else { return }
+        applySeparate(split.id)
     }
 
     /// A tab dragged onto another's row in the sidebar (owner, 2026-12-02: "hover a tab over
@@ -36,6 +53,48 @@ extension BrowserViewController {
     /// when the two can't be one split (D9, F14, a split already): nothing changes.
     @discardableResult
     func combineTabs(_ tab: TabID, onto target: TabID) -> Bool {
+        guard applyCombine(tab, onto: target) else { return false }
+        // ⌘Z parts them; ⇧⌘Z joins them again.
+        registerUndoSplitChange(
+            String(localized: "Split Tabs"),
+            back: { browser in browser.applySeparate(containing: tab) },
+            forth: { browser in browser.applyCombine(tab, onto: target) }
+        )
+        return true
+    }
+
+    /// Open in Other Pane from a tab's menu (a sidebar row, a strip tab, a switcher card). When it
+    /// starts a split, ⌘Z parts it, back to the page that was on screen, and ⇧⌘Z joins it again,
+    /// as a drag's combine (Split Tabs). Over a split already on screen it only changes the other
+    /// pane's page, which has no undo.
+    func openInOtherPaneFromMenu(_ id: TabID) {
+        let wasSplit = isSplit
+        let before = currentTab?.id
+        openInOtherPane(session.tabs.tab(id))
+        guard !wasSplit, let split = session.tabs.split(of: id), split.tabs.count == 2 else { return }
+        let (left, right, focused) = (split.tabs[0], split.tabs[1], split.focused)
+        registerUndoSplitChange(
+            String(localized: "Split Tabs"),
+            back: { browser in
+                browser.applySeparate(containing: id)
+                if let before, browser.currentTab?.id != before, browser.session.tabs.entry(before) != nil {
+                    browser.show(browser.session.tabs.tab(before))
+                }
+            },
+            forth: { browser in browser.applyPair(left, right, focused: focused) }
+        )
+    }
+
+    /// Pairs the two and shows the split, with the panes' motion; no undo of its own.
+    @discardableResult
+    private func applyCombine(_ tab: TabID, onto target: TabID) -> Bool {
+        applyPair(target, tab, focused: 1)
+    }
+
+    /// Pairs `left` and `right` as one split, `focused` the half with the focus, and shows it, with
+    /// the panes' motion; no undo of its own.
+    @discardableResult
+    private func applyPair(_ left: TabID, _ right: TabID, focused: Int) -> Bool {
         guard canSplit else { return false }
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.splitOpen, id: signposter.makeSignpostID(), "combine")
@@ -43,13 +102,10 @@ extension BrowserViewController {
         if isEditingAddress { endAddressEditing() }
         let expand = beginPaneExpand()
         let focusBefore = session.tabs.focusedPane
-        guard session.tabs.pair(target, tab, focused: 1, show: true) else { return false }
+        guard session.tabs.pair(left, right, focused: focused, show: true) else { return false }
         reconcilePanes(focusBefore: focusBefore)
         updatePageInsets()
         expand?()
-        if let split = session.tabs.shownSplit?.id {
-            registerUndoSplitChange(String(localized: "Split Tabs")) { browser in browser.separateSplit(split) }
-        }
         return true
     }
 
@@ -62,15 +118,13 @@ extension BrowserViewController {
         }
     }
 
-    /// One undo for a change of a split from the list (combine, separate), on the browser's
-    /// undo manager, as a close's: ⌘Z, a shake or the Edit menu.
-    private func registerUndoSplitChange(_ name: String, _ undoChange: @escaping @MainActor (BrowserViewController) -> Void) {
-        let undo = gestureUI.closeUndo
-        undo.removeAllActions()
-        undo.registerUndo(withTarget: self) { browser in
-            MainActor.assumeIsolated { undoChange(browser) }
-        }
-        undo.setActionName(name)
+    /// One undo for a change of a split from the list (combine, separate), with its redo, on the
+    /// browser's undo manager, as a close's: ⌘Z, ⇧⌘Z, a shake or the Edit menu (`SplitUndo`).
+    private func registerUndoSplitChange(
+        _ name: String, back: @escaping @MainActor (BrowserViewController) -> Void,
+        forth: @escaping @MainActor (BrowserViewController) -> Void
+    ) {
+        SplitUndo.register(on: gestureUI.closeUndo, target: self, name: name, back: back, forth: forth)
         claimKeyFocusIfFree()
     }
 

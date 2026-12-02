@@ -84,41 +84,22 @@ and the pill's halo over dark pages are under "Device pass").
 
 ## New
 
-### Sidebar tab rows at accessibility sizes (2026-12-01, polish lane captures)
-
-- **A tab row's × grows unbounded** (`SideTabCell.closeButton`, footnote glyph with no size cap):
-  at the largest accessibility size it is as tall as the row and crowds the title. Cap it with
-  the title (`.extraExtraExtraLarge`), as the footer rows' glyphs now are. Left alone here: the
-  tab close paths belonged to the tabmenus lane.
-
-### The sidebar in right-to-left (2026-12-01, polish lane RTL captures, Duo inner)
-
-- **Its rows don't mirror.** The rows lay out in left-based frames (`SideTabCell`,
-  `SideActionRow`) inside a content view anchored to the leading edge at the expanded width. In
-  right-to-left the rail (52 pt) shows the content's far end, so the rail is empty paper; expanded
-  shows the tile on the left and the title flush right. Mirror the rows' frames (or force the
-  sidebar left-to-right with its separator and drag flipped to the screen side). Found by
-  `testTheEdgeSwipeAndTheFooterInRightToLeft`'s captures; the bar's side of it is fixed.
-
 ### Tab menus (2026-12-01, tab-menus lane design review)
 
 - The close question's button (the system action sheet; Close All's too) reads pale on the
   private dark ground in the capture. Check on the device; restyle only if it is.
 - The phone's tabs menu is tall: the three gesture hints wrap to two lines each. Shorter hints?
-- The Page Appearance offer stayed up behind a sidebar row's menu (iPad, dark): defer it while a
-  menu is open.
+- The Page Appearance offer waits for the sidebar's menus (`MenuPresence`, 2026-12-02); the top
+  bar's, the strip's and the switcher's menus do not report there yet. Each owner adds
+  `MenuPresence.opened`/`ended` in its menu's will-display and will-end.
 
 ### Sidebar split gestures (2026-12-02, dragsplit lane review)
 
 - **Strip combine, the landing** (stripsplit design review, polish): the whole lifted tab
   shrinks into the split's right icon; fading its title and plate early would let the icon carry
-  the landing.
-- **The armed look while pinching:** the split's plate stays whole while its right icon is already
-  a row below; a parting outline at the threshold would say what letting go does.
-- **Combine's armed look on device:** XCUITest's synthetic drag keeps the lift's menu up until the
+  the landing.- **Combine's armed look on device:** XCUITest's synthetic drag keeps the lift's menu up until the
   drop, so the armed row and the preview's flight into the slot were never captured; check both
   on the Duo.
-- **Undo and redo:** Undo Split / Undo Separate register no redo.
 
 ### Switcher site cards and archive notice (2026-12-01, cards-archive lane design review)
 
@@ -354,8 +335,6 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
   not each split's.
 - The switcher's split card does not drag (Separate Tabs first); the strip and the sidebar move
   a split whole.
-- The sidebar rail's split row: the two icons fill the rail; slightly smaller icons with more
-  inset would show the row's plate (design review, 2026-12-01).
 - A page in a narrow pane renders its text smaller than full width (WebKit's pane layout), so a
   split card's halves read smaller than a whole-page card although drawn at the pane's own scale.
   Check on the device whether the panes themselves should keep a page's text size.

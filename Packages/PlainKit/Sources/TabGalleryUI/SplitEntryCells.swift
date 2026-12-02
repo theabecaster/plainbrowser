@@ -344,9 +344,16 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragH
     private var split: TabListSplit?
     private var isPrivate = false
     private var visibleWidth = SideTabMetrics.rail
-    /// Two icons and their joint fit the rail's width.
-    static let tileSize: CGFloat = 22
-    static let iconSize: CGFloat = 16
+    /// A pinch has spread the row past the line: letting go separates it (`setSeparateArmed`).
+    private(set) var isSeparateArmed = false
+    /// Where the right tab's row will be once the pinch lets go: the plate's outline, parted
+    /// from the row onto the row below.
+    private let partedPlate = CAShapeLayer()
+    /// Two icons and their joint stand inside the rail's plate with room around them, so the
+    /// plate shows as the row's (design review, 2026-12-01: at 22 pt they filled the rail). The
+    /// strip's joined icons' size.
+    static let tileSize: CGFloat = 18
+    static let iconSize: CGFloat = 14
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -355,12 +362,19 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragH
         mark.isUserInteractionEnabled = false
         contentView.addSubview(mark)
         contentView.addSubview(icons)
+        partedPlate.fillColor = UIColor.clear.cgColor
+        partedPlate.lineWidth = 1.5
+        partedPlate.lineDashPattern = [3, 2]
+        partedPlate.opacity = 0
+        contentView.layer.addSublayer(partedPlate)
         title.font = UIFont.preferredFont(forTextStyle: .subheadline)
         title.adjustsFontForContentSizeCategory = true
         title.maximumContentSizeCategory = .extraExtraExtraLarge
         title.lineBreakMode = .byTruncatingTail
         contentView.addSubview(title)
         Pointer.highlight(self, .rounded(Radius.large))
+        // As a tab's ×: it stops growing at the largest standard size.
+        SideTabMetrics.capCloseGlyph(of: closeButton)
         contentView.addSubview(closeButton)
         isAccessibilityElement = true
         accessibilityIdentifier = "sideSplit"
@@ -373,7 +387,10 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragH
     override func prepareForReuse() {
         super.prepareForReuse()
         split = nil
+        isSeparateArmed = false
         setSeparation(0)
+        partedPlate.removeAllAnimations()
+        partedPlate.opacity = 0
     }
 
     /// Where the two icons stand now (a pinch may have moved them), in `view`'s coordinates.
@@ -385,9 +402,39 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragH
     /// A pinch spreading this row apart: the right icon follows toward the row below
     /// (`SplitIcons.setSeparation`); 0 puts it back.
     func setSeparation(_ progress: CGFloat) {
+        separation = progress
         icons.setSeparation(progress, rowHeight: bounds.height)
-        // Above the rows below while its icon crosses them.
-        layer.zPosition = progress > 0 ? 1 : 0
+        updateZPosition()
+    }
+
+    /// How far the pinch has spread the row (`setSeparation`).
+    private var separation: CGFloat = 0
+
+    /// Above the rows below while its icon crosses them, or its parted plate shows there.
+    private func updateZPosition() {
+        layer.zPosition = separation > 0 || isSeparateArmed ? 1 : 0
+    }
+
+    /// The pinch crossed the line (or came back over it): armed, the plate's outline parts from
+    /// the row onto the row below, where the right tab's own row will stand, so the row says what
+    /// letting go does before the fingers lift. A fade only, so Reduce Motion keeps it.
+    func setSeparateArmed(_ armed: Bool) {
+        guard armed != isSeparateArmed else { return }
+        isSeparateArmed = armed
+        layoutPartedPlate()
+        updateZPosition()
+        // The layer's own implicit fade, as the combine's slot.
+        partedPlate.opacity = armed ? 1 : 0
+    }
+
+    private func layoutPartedPlate() {
+        let below = contentView.sideRowPlaced(
+            SideTabMetrics.markFrame(rowHeight: contentView.bounds.height, visibleWidth: visibleWidth)
+        ).offsetBy(dx: 0, dy: contentView.bounds.height)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        partedPlate.path = UIBezierPath(roundedRect: below, cornerRadius: Radius.large).cgPath
+        CATransaction.commit()
     }
 
     func configure(
@@ -427,11 +474,12 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragH
     private func resolveBorder() {
         let color = split?.isOnScreen == true ? Palette.accentOnGlass : Palette.tabPlateEdge
         mark.layer.borderColor = color.resolvedColor(with: traitCollection).cgColor
+        partedPlate.strokeColor = Palette.accentOnGlass.resolvedColor(with: traitCollection).cgColor
     }
 
     func setVisibleWidth(_ width: CGFloat) {
         visibleWidth = width
-        mark.frame = SideTabMetrics.markFrame(rowHeight: contentView.bounds.height, visibleWidth: width)
+        mark.frame = contentView.sideRowPlaced(SideTabMetrics.markFrame(rowHeight: contentView.bounds.height, visibleWidth: width))
         let alpha = SideTabMetrics.titleAlpha(visibleWidth: width)
         title.alpha = alpha
         closeButton.alpha = alpha
@@ -450,16 +498,19 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragH
     override func layoutSubviews() {
         super.layoutSubviews()
         let bounds = contentView.bounds
-        mark.frame = SideTabMetrics.markFrame(rowHeight: bounds.height, visibleWidth: visibleWidth)
+        // Laid out left to right, then placed for the writing direction (mirrored in right-to-left;
+        // the two icons keep the panes' order).
+        mark.frame = contentView.sideRowPlaced(SideTabMetrics.markFrame(rowHeight: bounds.height, visibleWidth: visibleWidth))
         let rail = SideTabMetrics.rail
-        icons.frame = CGRect(
+        icons.frame = contentView.sideRowPlaced(CGRect(
             x: ((rail - icons.width) / 2).rounded(), y: ((bounds.height - icons.height) / 2).rounded(),
             width: icons.width, height: icons.height
-        )
+        ))
         let closeSize = Metrics.tapTarget
         let closeX = bounds.width - closeSize - SideTabMetrics.markInset.width
-        closeButton.frame = CGRect(x: closeX, y: (bounds.height - closeSize) / 2, width: closeSize, height: closeSize)
-        title.frame = CGRect(x: rail, y: 0, width: max(0, closeX - rail), height: bounds.height)
+        closeButton.frame = contentView.sideRowPlaced(CGRect(x: closeX, y: (bounds.height - closeSize) / 2, width: closeSize, height: closeSize))
+        title.frame = contentView.sideRowPlaced(CGRect(x: rail, y: 0, width: max(0, closeX - rail), height: bounds.height))
+        if isSeparateArmed { layoutPartedPlate() }
     }
 }
 

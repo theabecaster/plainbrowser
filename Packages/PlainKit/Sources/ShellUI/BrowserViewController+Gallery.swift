@@ -865,7 +865,7 @@ extension BrowserViewController: GalleryHost {
     /// The gallery's Open in Other Pane: the gallery fades and the tab shows beside the page.
     func galleryOpenInOtherPane(_ id: TabID) {
         dismissGalleryFading()
-        openInOtherPane(session.tabs.tab(id))
+        openInOtherPaneFromMenu(id)
     }
 }
 #endif

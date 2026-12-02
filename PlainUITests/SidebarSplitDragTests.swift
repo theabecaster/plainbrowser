@@ -15,7 +15,9 @@ final class SidebarSplitDragTests: XCTestCase {
 
     private func url(_ path: String) -> String { "http://" + server.address(path) }
 
-    private func launch(pages: [String] = ["/a", "/b", "/c"], privatePages: [String] = []) throws -> XCUIApplication {
+    private func launch(
+        pages: [String] = ["/a", "/b", "/c"], privatePages: [String] = [], extra: [String] = []
+    ) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
             server = try TestServer()
@@ -30,7 +32,7 @@ final class SidebarSplitDragTests: XCTestCase {
         var arguments = ["-PlainInMemoryStore", "-PlainTabLayout", "left", "-PlainSidebar", "expanded"]
         if !pages.isEmpty { arguments += ["-PlainOpen", pages.map(url).joined(separator: ",")] }
         if !privatePages.isEmpty { arguments += ["-PlainOpenPrivate", privatePages.map(url).joined(separator: ",")] }
-        app.launchArguments += arguments
+        app.launchArguments += arguments + extra
         app.launch()
         XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 8))
         let width = app.windows.firstMatch.frame.width
@@ -102,19 +104,26 @@ final class SidebarSplitDragTests: XCTestCase {
         tile(from).press(forDuration: 0.8, thenDragTo: onto, withVelocity: .slow, thenHoldForDuration: rest)
     }
 
+    /// Drags C's row up onto A's. Upward, away from the lifted row's menu: XCUITest's synthetic
+    /// drag keeps that menu up, under the row, until the drop, and a drag that ends downward lets
+    /// go on its Open in Other Pane, which also makes a split (2026-12-02: the downward combines
+    /// these tests made were that menu item, never the drop).
+    private func combineCOntoA(_ app: XCUIApplication) {
+        drag(row(app, "Plain Test C"), onto: tile(row(app, "Plain Test A")))
+    }
+
     // MARK: Combine
 
     func testDraggingATabOntoAnotherRowMakesASplit() throws {
         let app = try launch()
         loadRows(app)
-        let a = row(app, "Plain Test A"), c = row(app, "Plain Test C")
-        drag(a, onto: tile(c))
+        combineCOntoA(app)
         let split = splits(app).firstMatch
         wait("one split row and B's row") { split.exists && self.rows(app).count == 1 }
-        XCTAssertEqual(split.label, "Split, Plain Test C and Plain Test A", "the target on the left, the dragged tab on the right")
-        let pageC = heading(app, "C"), pageA = heading(app, "A")
-        wait("pages C and A side by side", timeout: 10) { pageC.exists && pageA.exists && pageC.frame.maxX <= pageA.frame.minX }
-        wait("A, the dragged tab, has the focus") { (app.buttons["addressPill"].value as? String)?.hasSuffix("/a") == true }
+        XCTAssertEqual(split.label, "Split, Plain Test A and Plain Test C", "the target on the left, the dragged tab on the right")
+        let pageA = heading(app, "A"), pageC = heading(app, "C")
+        wait("pages A and C side by side", timeout: 10) { pageA.exists && pageC.exists && pageA.frame.maxX <= pageC.frame.minX }
+        wait("C, the dragged tab, has the focus") { (app.buttons["addressPill"].value as? String)?.hasSuffix("/c") == true }
         shot("combined")
     }
 
@@ -134,29 +143,27 @@ final class SidebarSplitDragTests: XCTestCase {
     func testASplitRowRefusesATab() throws {
         let app = try launch()
         loadRows(app)
-        drag(row(app, "Plain Test A"), onto: tile(row(app, "Plain Test C")))
+        combineCOntoA(app)
         let split = splits(app).firstMatch
         wait("one split") { split.exists && self.rows(app).count == 1 }
         // Onto the split's row: refused, nothing changes.
         drag(row(app, "Plain Test B"), onto: tile(split))
         Thread.sleep(forTimeInterval: 1)
         XCTAssertEqual(splits(app).count, 1)
-        XCTAssertEqual(split.label, "Split, Plain Test C and Plain Test A", "the split keeps its two tabs")
+        XCTAssertEqual(split.label, "Split, Plain Test A and Plain Test C", "the split keeps its two tabs")
         XCTAssertTrue(row(app, "Plain Test B").exists && rows(app).count == 1, "B is still a tab of its own")
-        // The split dragged onto a tab: no split of three; it moves as one, or stays.
-        drag(split, onto: tile(row(app, "Plain Test B")))
-        Thread.sleep(forTimeInterval: 1)
-        XCTAssertEqual(splits(app).count, 1)
-        XCTAssertEqual(rows(app).count, 1)
+        // The split dragged onto a tab (no split of three) is not driven here: B is the row under
+        // the split, and a downward synthetic drag lets go on the split's lifted menu
+        // (`combineCOntoA`). `SidebarCombine.intent`'s `pairs` refuses it (SidebarCombineTests).
     }
 
     func testAPrivateTabCombinesInThePrivateList() throws {
         let app = try launch(pages: [], privatePages: ["/a", "/b", "/c"])
         loadRows(app)
-        drag(row(app, "Plain Test A"), onto: tile(row(app, "Plain Test C")))
+        combineCOntoA(app)
         let split = splits(app).firstMatch
         wait("one private split") { split.exists && self.rows(app).count == 1 }
-        XCTAssertEqual(split.label, "Private, Split, Plain Test C and Plain Test A")
+        XCTAssertEqual(split.label, "Private, Split, Plain Test A and Plain Test C")
         shot("combined-private")
     }
 
@@ -175,7 +182,7 @@ final class SidebarSplitDragTests: XCTestCase {
     func testPinchApartOnASplitRowSeparatesIt() throws {
         let app = try launch()
         loadRows(app)
-        drag(row(app, "Plain Test A"), onto: tile(row(app, "Plain Test C")))
+        combineCOntoA(app)
         let split = splits(app).firstMatch
         wait("one split") { split.exists && self.rows(app).count == 1 }
         parkSplit(app, split)
@@ -188,10 +195,72 @@ final class SidebarSplitDragTests: XCTestCase {
         shot("separated")
     }
 
+    /// ⌘Z undoes Split Tabs and ⇧⌘Z does it again; the same for Separate Tabs. Each step's
+    /// opposite is registered as it runs, so the user can go back and forth. The drag's lifted
+    /// menu held the keys at the drop: the browser takes them back once it ends.
+    func testUndoAndRedoASplitAndASeparate() throws {
+        let app = try launch()
+        loadRows(app)
+        combineCOntoA(app)
+        let split = splits(app).firstMatch
+        let isSplit = { self.splits(app).count == 1 && self.rows(app).count == 1 }
+        let isSeparate = { self.splits(app).count == 0 && self.rows(app).count == 3 }
+        wait("one split", until: isSplit)
+        Thread.sleep(forTimeInterval: 0.6)
+        try app.typeKeyReachingPlain("z", modifierFlags: .command)
+        wait("Undo Split: three tabs", until: isSeparate)
+        try app.typeKeyReachingPlain("z", modifierFlags: [.command, .shift])
+        wait("Redo Split: one split again", until: isSplit)
+        XCTAssertEqual(split.label, "Split, Plain Test A and Plain Test C", "the same two, the same sides")
+
+        parkSplit(app, split)
+        split.pinch(withScale: 8, velocity: 8)
+        wait("separated", until: isSeparate)
+        Thread.sleep(forTimeInterval: 0.6)
+        try app.typeKeyReachingPlain("z", modifierFlags: .command)
+        wait("Undo Separate: one split", until: isSplit)
+        try app.typeKeyReachingPlain("z", modifierFlags: [.command, .shift])
+        wait("Redo Separate: three tabs", until: isSeparate)
+
+        // Open in Other Pane from a row's menu starts a split: the same Split Tabs undo and redo.
+        // (B shows alone since `parkSplit`.)
+        tile(row(app, "Plain Test C")).press(forDuration: 0.8)
+        let other = app.descendants(matching: .any).matching(identifier: "sideTabs.otherPane").firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 4), "the row's menu offers Open in Other Pane")
+        other.tap()
+        wait("Open in Other Pane: one split", until: isSplit)
+        Thread.sleep(forTimeInterval: 0.6)
+        try app.typeKeyReachingPlain("z", modifierFlags: .command)
+        wait("Undo Split: three tabs, B on screen alone") { isSeparate() && self.heading(app, "B").exists && !self.heading(app, "C").exists }
+        try app.typeKeyReachingPlain("z", modifierFlags: [.command, .shift])
+        wait("Redo Split: one split again", until: isSplit)
+    }
+
+    // MARK: Captures
+
+    /// The rows in right-to-left (titled, then the rail) and at the largest accessibility size,
+    /// for reading: mirrored rows, the × capped with the title.
+    func testCaptureTheRowsInRightToLeftAndAtTheLargestSize() throws {
+        let app = try launch(extra: SidePaneDividerTests.rightToLeft)
+        wait("three rows", timeout: 30) { self.rows(app).count == 3 }
+        Thread.sleep(forTimeInterval: 1.5)
+        shot("rtl-expanded")
+        app.buttons["sideTabs.titles"].tap()
+        wait("the rail") { self.sidebar(app).frame.width < 80 }
+        Thread.sleep(forTimeInterval: 1)
+        shot("rtl-rail")
+        app.terminate()
+
+        let large = try launch(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        wait("three rows", timeout: 30) { self.rows(large).count == 3 }
+        Thread.sleep(forTimeInterval: 1.5)
+        shot("ax5-expanded")
+    }
+
     func testASmallPinchLeavesTheSplit() throws {
         let app = try launch()
         loadRows(app)
-        drag(row(app, "Plain Test A"), onto: tile(row(app, "Plain Test C")))
+        combineCOntoA(app)
         let split = splits(app).firstMatch
         wait("one split") { split.exists && self.rows(app).count == 1 }
         parkSplit(app, split)

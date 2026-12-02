@@ -310,6 +310,16 @@ extension BrowserViewController {
     /// screen, still `available`, nothing else up), else not for this page load.
     private func showDarkPagesSuggestion(for tab: Tab, document: String, site: String) {
         guard tab === currentTab, tab.darkPagesDocument == document, tab.siteKey == site else { return }
+        // A menu is open (a sidebar row's, a button's): the card would show behind it. It waits
+        // until the menu ends, then gets its whole moment again, the page read first.
+        if MenuPresence.isOpen {
+            darkPagesUI.pending = Task { [weak self, weak tab] in
+                await MenuPresence.untilClosed()
+                guard !Task.isCancelled, let self, let tab, tab === self.currentTab else { return }
+                self.scheduleDarkPagesSuggestion(for: tab, document: document)
+            }
+            return
+        }
         let moment = DarkPagesSuggestion.Moment(
             page: tab.darkPages.page, isPrivate: tab.isPrivate, settingsLoaded: data.pageAppearance != nil,
             isBarShowing: !isChromeCollapsed && !isEditingAddress && !pill.isHidden && pill.alpha > 0.99,

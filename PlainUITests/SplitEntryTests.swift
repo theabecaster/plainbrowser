@@ -17,7 +17,8 @@ final class SplitEntryTests: XCTestCase {
 
     /// Launches with `pages` open (the last one on screen) in Tab Layout `layout`.
     private func launch(
-        pages: [String] = ["/a", "/b", "/c"], privatePages: [String] = [], layout: String = "above", extra: [String] = []
+        pages: [String] = ["/a", "/b", "/c"], privatePages: [String] = [], layout: String = "above", extra: [String] = [],
+        dragsFromMenus: Bool = false
     ) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
@@ -32,7 +33,7 @@ final class SplitEntryTests: XCTestCase {
         let app = XCUIApplication.isolated()
         // No test here drags: an entry's or a row's menu opens without the drag lift under it,
         // which XCUITest would wait 60 s on (`TestIsolation.disablesMenuDrag`).
-        var arguments = ["-PlainTabLayout", layout, "-PlainUITestNoMenuDrag"] + extra
+        var arguments = ["-PlainTabLayout", layout] + (dragsFromMenus ? [] : ["-PlainUITestNoMenuDrag"]) + extra
         if !pages.isEmpty { arguments += ["-PlainOpen", pages.map(url).joined(separator: ",")] }
         if !privatePages.isEmpty { arguments += ["-PlainOpenPrivate", privatePages.map(url).joined(separator: ",")] }
         app.launchArguments += arguments
@@ -140,9 +141,10 @@ final class SplitEntryTests: XCTestCase {
         XCTAssertEqual(entry.label, "Split, Plain Test C and Plain Test B", "left | right as the panes are")
         XCTAssertEqual(entry.value as? String, "Selected, Plain Test B focused")
         XCTAssertTrue(entry.isSelected)
-        // As wide as two tabs: nothing else in the strip moved when they merged.
+        // One tab's space (owner, 2026-12-01: "the tab bar tabs should also only take one tab
+        // space on the bar on top").
         let single = stripTab(app, "Plain Test A")
-        XCTAssertGreaterThan(entry.frame.width, single.frame.width * 1.9)
+        XCTAssertEqual(entry.frame.width, single.frame.width, accuracy: 1, "a split is one tab wide")
         shot("split-entry-on-screen")
 
         // Another tab shows alone; the entry stays.
@@ -154,16 +156,12 @@ final class SplitEntryTests: XCTestCase {
         XCTAssertEqual(stripTabs(app).count, 1)
         shot("split-entry-parked")
 
-        // A tap on its left half brings the split back with that half focused.
+        // A tap anywhere on it brings the split back with the half used last focused (B).
         entry.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
         let c = heading(app, "C"), b = heading(app, "B")
         wait("the split is back", timeout: 10) { c.exists && b.exists && c.frame.maxX <= b.frame.minX && !a.exists }
-        wait("the left half has the focus") { self.pillShows(app, "/c") }
-        XCTAssertEqual(entry.value as? String, "Selected, Plain Test C focused")
-        // A tap on the other half of the entry moves the focus; both pages stay.
-        entry.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).tap()
-        wait("the right half has the focus") { self.pillShows(app, "/b") }
-        XCTAssertTrue(c.exists && b.exists)
+        wait("the half used last has the focus") { self.pillShows(app, "/b") }
+        XCTAssertEqual(entry.value as? String, "Selected, Plain Test B focused")
     }
 
     /// The strip stays when a split opens and when it ends: the panes changing width leaves the
@@ -263,38 +261,34 @@ final class SplitEntryTests: XCTestCase {
         wait("the bar is the remaining page's") { self.pillShows(app, "/c") }
     }
 
-    /// Taps the close button of `half` (0 left, 1 right) on the split's entry in the strip: each
-    /// half has its own at its trailing end while the split is on screen (owner, 2026-11-30: "I
-    /// cant even close the other pane, only one is closable").
-    private func tapClose(_ app: XCUIApplication, half: Int, file: StaticString = #filePath, line: UInt = #line) {
+    /// The entry's one close button, at its trailing end while the split is on screen: Close
+    /// Split (owner, 2026-12-01). Each half still closes from the entry's menu.
+    func testTheEntrysCloseButtonClosesTheSplit() throws {
+        let app = try launch()
+        openSplit(app)
         let entry = stripSplits(app).firstMatch
-        XCTAssertTrue(entry.waitForExistence(timeout: 8), "no split entry in the strip", file: file, line: line)
-        // 22 pt in from the half's trailing end: the middle of its 44 pt close button.
-        let x = (CGFloat(half + 1) * entry.frame.width / 2 - 22) / entry.frame.width
-        entry.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).tap()
+        XCTAssertTrue(entry.waitForExistence(timeout: 8))
+        // 22 pt in from the trailing end: the middle of its 44 pt close button.
+        entry.coordinate(withNormalizedOffset: CGVector(dx: (entry.frame.width - 22) / entry.frame.width, dy: 0.5)).tap()
+        let reopen = app.buttons["toastButton"]
+        XCTAssertTrue(reopen.waitForExistence(timeout: 3.5), "Close Split offers Reopen")
+        XCTAssertTrue(stripTabs(app).count == 1 && stripSplits(app).count == 0, "both tabs closed: one tab, no entry")
+        reopen.tap()
+        wait("the split is back", timeout: 10) { self.stripSplits(app).count == 1 }
     }
 
-    func testTheUnfocusedHalfClosesWithItsOwnButton() throws {
-        let app = try launch()
+    /// A split moves as one entry when dragged in the strip (as a tab does).
+    func testASplitEntryMovesWholeInTheStrip() throws {
+        let app = try launch(dragsFromMenus: true)
         openSplit(app)
-        // C | B, B focused: C's own close, without focusing it first.
-        tapClose(app, half: 0)
-        let b = heading(app, "B")
-        wait("page B alone", timeout: 10) { b.exists && b.frame.minX < 100 && !self.heading(app, "C").exists }
-        wait("two tabs, no entry") { self.stripTabs(app).count == 2 && self.stripSplits(app).count == 0 }
-        XCTAssertFalse(stripTab(app, "Plain Test C").exists, "the left tab closed")
-        XCTAssertTrue(pillShows(app, "/b"))
-    }
-
-    func testTheFocusedHalfClosesWithItsOwnButton() throws {
-        let app = try launch()
-        openSplit(app)
-        tapClose(app, half: 1)
-        let c = heading(app, "C")
-        wait("page C alone", timeout: 10) { c.exists && c.frame.minX < 100 && !self.heading(app, "B").exists }
-        wait("two tabs, no entry") { self.stripTabs(app).count == 2 && self.stripSplits(app).count == 0 }
-        XCTAssertFalse(stripTab(app, "Plain Test B").exists, "the right tab closed")
-        wait("the bar is the remaining page's") { self.pillShows(app, "/c") }
+        let entry = stripSplits(app).firstMatch
+        let a = stripTab(app, "Plain Test A")
+        XCTAssertTrue(entry.waitForExistence(timeout: 8) && a.exists)
+        let before = a.frame.minX < entry.frame.minX
+        entry.press(forDuration: 0.6, thenDragTo: a)
+        wait("the split moved past A, whole", timeout: 8) {
+            (a.frame.minX < entry.frame.minX) != before && self.stripSplits(app).count == 1 && self.stripTabs(app).count == 1
+        }
     }
 
     func testMenuOfAParkedEntrySeparatesWithoutTouchingThePage() throws {
@@ -344,7 +338,7 @@ final class SplitEntryTests: XCTestCase {
         let split = sidebar.descendants(matching: .any).matching(identifier: "sideSplit").firstMatch
         wait("one row for the split") { split.exists && rows.count == 1 }
         XCTAssertEqual(split.label, "Split, Plain Test C and Plain Test B")
-        XCTAssertGreaterThan(split.frame.height, rows.firstMatch.frame.height * 1.9, "two tabs tall")
+        XCTAssertEqual(split.frame.height, rows.firstMatch.frame.height, accuracy: 1, "one row's height")
         shot("split-row-on-screen")
 
         // Another tab, then back through the row.
@@ -362,6 +356,31 @@ final class SplitEntryTests: XCTestCase {
         XCTAssertTrue(separate.waitForExistence(timeout: 3))
         separate.tap()
         wait("three rows again") { rows.count == 3 && !split.exists }
+    }
+
+    /// The sidebar's split row has one close button: Close Split (owner, 2026-12-01).
+    func testTheSidebarRowsCloseButtonClosesTheSplit() throws {
+        let app = try launch(layout: "left", extra: ["-PlainSidebar", "expanded"])
+        let sidebar = app.otherElements["sideTabs"]
+        let rows = sidebar.descendants(matching: .any).matching(identifier: "sideTab")
+        wait("three rows", timeout: 30) { rows.count == 3 && self.heading(app, "C").exists }
+        for (index, name) in [(0, "A"), (2, "C"), (1, "B")] {
+            rows.element(boundBy: index).tap()
+            wait("page \(name) shows", timeout: 20) { self.heading(app, name).exists }
+        }
+        app.buttons["addressPill"].press(forDuration: 1.0)
+        let other = app.buttons["menu.otherPane"]
+        XCTAssertTrue(other.waitForExistence(timeout: 3))
+        other.tap()
+        let split = sidebar.descendants(matching: .any).matching(identifier: "sideSplit").firstMatch
+        wait("one row for the split", timeout: 10) { split.exists && rows.count == 1 }
+        shot("split-row-one-height")
+        split.coordinate(withNormalizedOffset: CGVector(dx: (split.frame.width - 26) / split.frame.width, dy: 0.5)).tap()
+        let reopen = app.buttons["toastButton"]
+        XCTAssertTrue(reopen.waitForExistence(timeout: 3.5), "Close Split offers Reopen")
+        XCTAssertTrue(!split.exists && rows.count == 1, "both tabs closed")
+        reopen.tap()
+        wait("the split row is back", timeout: 10) { split.exists }
     }
 
     // MARK: Private

@@ -326,8 +326,9 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     public func collectionView(
         _ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
-        let rows = diffable.itemIdentifier(for: indexPath).flatMap { items[$0]?.tabs.count } ?? 1
-        return CGSize(width: SidebarState.expanded.width, height: SideTabMetrics.rowHeight * CGFloat(rows))
+        // Every entry is one row, a split too (owner, 2026-12-01: "the side view tabs should
+        // also only take the same space as a single tab").
+        CGSize(width: SidebarState.expanded.width, height: SideTabMetrics.rowHeight)
     }
 
     // MARK: Tabs

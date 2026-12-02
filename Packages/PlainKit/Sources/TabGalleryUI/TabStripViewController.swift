@@ -93,8 +93,9 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     private let moreLeading = UILabel()
     private let moreTrailing = UILabel()
     private(set) var hiddenCounts = (leading: 0, trailing: 0)
-    /// Tabs before each entry, the last one the total: `tabPrefix[i]` tabs come before entry `i`
-    /// (a split counts two).
+    /// Entries before each entry, the last one the total: `tabPrefix[i]` entries come before
+    /// entry `i`. A split is one entry, one tab's width (owner, 2026-12-01: "the tab bar tabs
+    /// should also only take one tab space on the bar on top").
     private var tabPrefix: [Int] = [0]
 
     /// The tabs' width held after a close by ×, so the next tab slides under the finger
@@ -236,7 +237,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             // move the store refused is put back.
             shownOrder = transaction.finalSnapshot.itemIdentifiers
             updateDividers()
-            tabPrefix = shownOrder.reduce(into: [0]) { $0.append($0[$0.count - 1] + (items[$1]?.tabs.count ?? 1)) }
+            tabPrefix = shownOrder.reduce(into: [0]) { prefix, _ in prefix.append(prefix[prefix.count - 1] + 1) }
             // After the reorder has been committed: a snapshot applied inside this handler
             // raises in UIKit (a crash on TestFlight while dragging a tab in the strip).
             DispatchQueue.main.async { [weak self] in self?.reloadTabs() }
@@ -289,8 +290,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     }
 
     /// The offsets that put an entry's start at the row's leading edge, where the row scrolls;
-    /// empty otherwise (it fits). Every tab is one width and a split two and the gap between them,
-    /// so entry `i` starts `tabPrefix[i]` steps in. Left to right only: in right to left the
+    /// empty otherwise (it fits). Every entry is one width, a split too, so entry `i` starts
+    /// `tabPrefix[i]` steps in. Left to right only: in right to left the
     /// leading edge is the physical right, which these offsets don't measure from.
     private var snapStops: [CGFloat] {
         guard view.effectiveUserInterfaceLayoutDirection == .leftToRight,
@@ -385,8 +386,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
               collectionView.contentSize.width > collectionView.bounds.width + 1 else { return setHiddenCounts((0, 0)) }
         // Arithmetic, not the layout: it runs per scroll frame and in scrolls the collection view
         // makes inside its own layout pass, where asking the layout held the tabs at their old
-        // widths. Every tab is one width and a split two and the gap between them, so tab `j`
-        // (a split's half too) starts `j` steps in.
+        // widths. Every entry is one width, a split too, so entry `j` starts `j` steps in; "+N"
+        // counts entries, as the switcher's count does.
         let step = flow.itemSize.width + Self.tabGap
         guard step > 0 else { return }
         let start = Self.sectionInset.left
@@ -441,8 +442,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         view.bounds.width - (Self.sectionInset.left + Self.sectionInset.right)
     }
 
-    /// One tab's share of the row: the whole row's width in equal units (a split two, and the gap
-    /// between its halves the same as between entries), never under
+    /// One entry's share of the row: the whole row's width in equal units (a split one), never under
     /// `FixedChoices.tabStripItemWidth`, past which the row scrolls. No widest: one tab spans the
     /// row, as Safari's does (docs/research/tab-model-2026-11-30.md, 1.3.3).
     static func itemWidth(lane: CGFloat, tabs: Int) -> CGFloat {
@@ -467,16 +467,12 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         flow.invalidateLayout(with: context)
     }
 
-    /// A split's entry is as wide as its two tabs and the gap between them. The row is never
-    /// narrower than two of the narrowest tabs (Tab Layout applies from
-    /// `FixedChoices.sideTabsMinimumPageWidth`), so a split always fits it whole, and every entry
-    /// boundary stays on a whole step (`snapStops`, `updateOverflowCue`).
+    /// Every entry is one tab's width, a split too (owner, 2026-12-01), so every entry boundary
+    /// stays on a whole step (`snapStops`, `updateOverflowCue`).
     public func collectionView(
         _ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
-        let size = flow.itemSize
-        guard let id = diffable.itemIdentifier(for: indexPath), case .split = items[id] else { return size }
-        return CGSize(width: size.width * 2 + Self.tabGap, height: size.height)
+        flow.itemSize
     }
 
     // MARK: Width hold after a close
@@ -612,7 +608,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         reloadApplies += 1
         hasShownTabs = true
         shownOrder = order
-        tabPrefix = shown.reduce(into: [0]) { $0.append($0[$0.count - 1] + $1.tabs.count) }
+        tabPrefix = shown.reduce(into: [0]) { prefix, _ in prefix.append(prefix[prefix.count - 1] + 1) }
         showsPrivate = dataSource.showsPrivate
         var snapshot = NSDiffableDataSourceSnapshot<Int, UUID>()
         snapshot.appendSections([Self.regularSection])
@@ -625,7 +621,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             old.indexOfItem($0) != nil && (all || items[$0] != next[$0] || marked.contains($0))
         })
         let focusMoved = focused != focusedID
-        let count = shown.reduce(0) { $0 + $1.tabs.count }
+        // Entries share the row: a split is one (one tab's width).
+        let count = shown.count
         let countChanged = count != tabCount
         let opened = count > tabCount
         // The other mode's list: a held width was for this one's.

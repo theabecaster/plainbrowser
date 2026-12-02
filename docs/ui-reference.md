@@ -166,12 +166,12 @@ and the two-finger scrub closes the search field or the overview.
   filled hand on a Horizon tile while on), All Tabs (the switcher; its long press the tabs menu),
   More (the page sheet, Settings inside) and Show Titles. It shows from the first tab, never
   coming or going as tabs open and close; the toggle hides it (the page takes the width back in
-  the same spring) and a swipe in from its edge shows it again where the page has no history that way (with history the edge goes back or forward, as without the sidebar). Two tabs side by side are one entry (a capsule two tabs wide in the strip, a row two tabs
-  tall in the sidebar; the half without the focus dimmed), which stays while another tab is on
-  screen; its menu is where a split is managed: Separate Tabs, Swap Sides, Close for each half
-  (docs/research/split-tab-entry.md). In the wide switcher a split is one card, two units
-  wide, its pages at a seam, one × (Close Split) and the same menu plus Close Split
-  (docs/research/tab-model-2026-11-30.md, section 6.1). The row spans the screen's width less the
+  the same spring) and a swipe in from its edge shows it again where the page has no history that way (with history the edge goes back or forward, as without the sidebar). Two tabs side by side are one entry, one entry's space everywhere (owner, 2026-12-01): one
+  tab's width in the strip and one row in the sidebar, both sites' icons joined and the focused
+  half's title, one × (Close Split); one card wide in the wide switcher, its panes at a seam at a
+  whole page's scale. It stays while another tab is on screen; its menu is where a split is
+  managed: Separate Tabs, Swap Sides, Close for each half, Close Split
+  (docs/research/split-tab-entry.md, docs/research/tab-model-2026-11-30.md, section 6.1). The row spans the screen's width less the
   band's insets, its tabs sharing it equally down to 140 pt (then it scrolls), and starts 10 pt
   under the status items. In the row only the tab on screen is a plate (a solid card ringed in
   Lagoon, with its close button); the others are flat on the band with a hairline between them.

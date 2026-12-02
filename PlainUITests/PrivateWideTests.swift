@@ -218,7 +218,8 @@ final class PrivateWideTests: XCTestCase {
 
         app.buttons["tabs"].firstMatch.tap()
         XCTAssertTrue(app.buttons["galleryRegular"].waitForExistence(timeout: 3))
-        XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "2 tabs", "A and B are still open")
+        // A and B are one split: one entry, counted once (owner, 2026-12-01).
+        XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "1 tab", "A and B are still open, one split")
     }
 
     /// F17 (docs/research/tab-model-2026-11-30.md): an empty pane never closes its partner. From
@@ -369,7 +370,8 @@ final class PrivateWideTests: XCTestCase {
         // A and B are still open: the switcher's Tabs side counts them.
         tabsMenu(app, pick: "Show All Tabs")
         XCTAssertTrue(app.buttons["galleryRegular"].waitForExistence(timeout: 3))
-        XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "2 tabs", "A and B are still open")
+        // A and B are one split: one entry, counted once (owner, 2026-12-01).
+        XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "1 tab", "A and B are still open, one split")
     }
 
     /// The reverse on the inner screen, and the same mode: a private "+" goes back to its private

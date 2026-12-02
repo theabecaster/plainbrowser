@@ -5987,3 +5987,27 @@ docs/research/tab-model-2026-11-30.md, F5, F17, section 4, section 6.1, lanes 7 
   dev's 0.453 / 0.452 / 0.452; `gallery.openTab` 0.442 / 0.444 / 0.441 s against 0.444 / 0.442 /
   0.438. No change.
 - **Left for later:** a split card does not drag (Separate Tabs first).
+
+## A split takes one entry's space everywhere (2026-12-01, split lane)
+
+Owner, 2026-12-01: "One card wide, same scale"; then "the tab bar tabs should also only take one
+tab space on the bar on top and the side view tabs should also only take the same space as a
+single tab". Supersedes the two-unit split card and the two-tab-wide, two-row-tall entries above
+(and "Each half of a split's entry has its close", 2026-11-30).
+
+- **Switcher:** a split is one card, one card wide: its two panes side by side at the 4 pt seam,
+  each drawn at the scale of a whole page on any other card (`TabGalleryMetrics.splitHalfWidth`;
+  each half's picture is decoded for its own shape, never cropped to a whole card's). One outline,
+  one × (Close Split), the same menu, the zoom over both panes (the split's area is the page's,
+  so the zoom lands on the card's shape). A split's halves share one slot; no holes.
+- **Strip:** a split is one tab's width: the two sites' icons side by side, joined
+  (`SplitIcons`, the split's mark), then the focused half's title; on screen one × (Close Split). A
+  tap shows the split with the half used last focused. It drags as one entry (it already moved
+  whole). "+N" counts entries.
+- **Sidebar:** one row, as tall as any row, built the same way; one × (Close Split). Each half
+  still closes from the row's menu (Close "<title>" for each).
+- **Counts:** state-rules did not say how a split counts. Chosen: entries. Where a split shows as
+  one (a wide window) the switcher's "Tabs 5" and the strip's "+N" count it once, as the user
+  sees one thing; phones count its two tabs, which are two cards there. Close All and Close
+  Other Tabs still name the tabs they close.
+- **Left for later:** the switcher's split card does not drag (Separate Tabs first).

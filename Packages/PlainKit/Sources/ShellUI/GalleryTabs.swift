@@ -212,8 +212,14 @@ final class GalleryTabs: TabGalleryDataSource {
     }
 
     /// The store's entries, without making engine tabs or gallery items.
+    /// Counts cards: where a split shows as one (a wide window), a split counts one, as it is one
+    /// card, one tab in the strip and one row in the sidebar (owner, 2026-12-01); elsewhere each
+    /// tab is a card.
     func cardCount(private isPrivate: Bool) -> Int {
-        engineTabs.entries(private: isPrivate, profile: shownProfile).count
+        guard host?.galleryCanOpenInOtherPane == true else {
+            return engineTabs.entries(private: isPrivate, profile: shownProfile).count
+        }
+        return engineTabs.store.entries(in: engineTabs.windowID, private: isPrivate, profile: shownProfile).count
     }
 
     /// Lists `profile`'s regular tabs (the switcher, or the window's profile when the gallery

@@ -6320,3 +6320,26 @@ on the same screen.
   width, and 82 is already under Safari's 86).
 - **Not verified:** the device's portrait reading. The `duo` log's `status zone:` and `top
   chrome:` lines (source `assumed` or `statusRegion`) settle it on the owner's Duo.
+
+## Switcher site cards, the archive footer and the tabs menu's hints (2026-12-02, cards lane)
+
+- **A never-shown card's words keep to what shows of it.** In the cascade the screen's edge cuts
+  the card resting right of the focus, so its site card's title ran under the edge ("Plain Test B"
+  lost its "B"). The icon, title and host now keep to the shown part's column
+  (`TabGalleryMetrics.siteColumnShare`: the next card's shown share at rest, at least 0.45 of the
+  card), and the title wraps inside it. The grid shows the whole card and keeps the full width.
+  Rejected: a smaller title (it stops reading as a page's title) and per-frame relayout while
+  scrolling (text layout on every frame).
+- **The dark card's edge** is the paper's light tone (`Palette.cardEdge`, #FFF6E6 at 24%, 1 pt),
+  not the system separator, which vanished between a Deep Lagoon site card and the switcher's
+  ground on the iPad grid. Same width, no heavier shadow; a split card's ring takes it too.
+- **Archive footer:** "Tabs you haven't opened in a week move here and are deleted after 30
+  days." ("Tabs here are deleted after 30 days." with Never). "Leave 30 days later" didn't say
+  what leaving means; "deleted" does, in one sentence.
+- **Tabs menu hints** are one line each on a phone: "Or swipe the bar right", "Or swipe the bar
+  left", "Or swipe up on the bar". Next to the tabs button "the bar" can only mean the address
+  bar, so "address" added only width; the three wrapped hints made the menu three lines taller.
+- **The close question's button stays the system's.** Close All's action sheet is the system's
+  glass popover; over a white page in private, its dark glass reads gray and the destructive red
+  (system red's dark variant) reads pale on it. A tint doesn't reach a destructive action, and a
+  custom sheet would trade the system's look for one control. Left as the system draws it.

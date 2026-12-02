@@ -714,7 +714,8 @@ public final class TabGalleryViewController: UIViewController {
         }
         if !isPrivate, emptyView.setText(dataSource.emptyListText) { view.setNeedsLayout() }
         if (dataSource.profileCount > 1 ? GalleryProfileButton.reserve : 0) != metrics.topChrome { view.setNeedsLayout() }
-        if isEmpty {
+        // Another profile's emptied list keeps its Reopen (`listEmptied`).
+        if isEmpty, !dataSource.staysOnEmptyList {
             toast.hide(animated: false)
             archiveNotice.hide(animated: false)
         }

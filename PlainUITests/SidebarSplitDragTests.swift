@@ -179,7 +179,9 @@ final class SidebarSplitDragTests: XCTestCase {
         let split = splits(app).firstMatch
         wait("one split") { split.exists && self.rows(app).count == 1 }
         parkSplit(app, split)
-        split.pinch(withScale: 3, velocity: 3)
+        // XCUITest's fingers start a few points apart on a 44 pt row: scale 8 spreads them past
+        // the 28 pt line, as a hand does.
+        split.pinch(withScale: 8, velocity: 8)
         wait("three rows, no split") { self.rows(app).count == 3 && !split.exists }
         // The page on screen stays.
         XCTAssertTrue(heading(app, "B").exists && !heading(app, "A").exists)

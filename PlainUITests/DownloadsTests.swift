@@ -457,6 +457,8 @@ final class DownloadsTests: XCTestCase {
     /// The toast, the list (finished, failed, running) and a private tab's list, for review. Run
     /// once in light and once in dark (the job sets the simulator's appearance).
     func testCaptures() throws {
+        // Captures for review, not a test of behavior: on request only, as the other capture tests.
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = try launch()
         downloadsPage(app)
         tapLink(app, "Zip archive")

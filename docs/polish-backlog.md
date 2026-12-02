@@ -129,9 +129,11 @@ and the pill's halo over dark pages are under "Device pass").
 
 - **The strip (tabs on the bar)** has no drag-onto-a-tab split yet: the sidebar's rule turned
   horizontal, but strip tabs are 140 pt or wider and the strip scrolls under a drag.
-- **Separate's landing:** on release the right icon stands on the row below, then the rows'
-  diffable insert takes over from there with a fade; hand the icon's place to the new row so it
-  lands without the cut.
+- **The armed look while pinching:** the split's plate stays whole while its right icon is already
+  a row below; a parting outline at the threshold would say what letting go does.
+- **Combine's armed look on device:** XCUITest's synthetic drag keeps the lift's menu up until the
+  drop, so the armed row and the preview's flight into the slot were never captured; check both
+  on the Duo.
 - **Undo and redo:** Undo Split / Undo Separate register no redo.
 
 ### Switcher site cards and archive notice (2026-12-01, cards-archive lane design review)

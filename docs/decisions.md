@@ -5763,7 +5763,10 @@ bar of the page hides for a while until the tabs bar shows and the page goes und
   top, reading, the bar back mid-page, the whole bar back; header top = band bottom ±1 pt) pass on
   the Duo's inner screen and iPad Pro 13"; on dev two fail at "bar back mid-page" (45 vs 74).
   30 fps strips of the regrow: the header's top edge stays on the band's bottom in every frame,
-  no lag, no jump (dev: the band grows over it). Perf: PERF_LINE
+  no lag, no jump (dev: the band grows over it). Perf (iPad Pro 13" simulator, `StripCollapseTests/testCollapsePerf`, 3 interleaved
+  A/B rounds, 5 iterations each): `toolbar.scrollStep` 0.169 ms dev, 0.143 ms with the change;
+  scroll drag and deceleration 1.670 s against 1.668 s. The inset per frame costs nothing
+  measurable; the device's `testPageScrollHitches` is the hitch check.
 - `TopBand.accessibilityFrame` is the glass as drawn, so VoiceOver outlines the visible band and
   the tests read the bar's visible bottom.
 

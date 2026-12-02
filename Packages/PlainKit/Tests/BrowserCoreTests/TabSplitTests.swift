@@ -494,4 +494,56 @@ import Testing
         store.select(t[3])
         #expect(store.windows[0] == before)
     }
+
+    // MARK: Pair (a tab dragged onto another's row; the undo of Separate Tabs)
+
+    @Test func pairingShowsTheSplitWithTheTargetWhereItWas() {
+        let store = makeStore()
+        let window = store.windows[0].id
+        let t = ["a", "b", "c", "d"].map { store.open(url($0)) }
+        store.select(t[3])
+        // a dragged onto c: c keeps its place on the left, a joins it on the right, focused.
+        #expect(store.pair(t[2], t[0], focused: 1, in: window, show: true))
+        #expect(store.windows[0].panes == [t[2], t[0]])
+        #expect(store.windows[0].focusedPane == 1)
+        #expect(store.windows[0].shownSplit?.tabs == [t[2], t[0]])
+        #expect(store.windows[0].tabIDs == [t[1], t[2], t[0], t[3]], "the pair stands where c was")
+        #expect(store.selectedTabID(in: window) == t[0])
+    }
+
+    @Test func pairingOffScreenKeepsThePageOnScreen() {
+        let store = makeStore()
+        let window = store.windows[0].id
+        let t = ["a", "b", "c"].map { store.open(url($0)) }
+        store.select(t[2])
+        #expect(store.pair(t[0], t[1], focused: 0, in: window, show: false))
+        #expect(store.windows[0].panes == [t[2]])
+        #expect(store.windows[0].splits.map(\.tabs) == [[t[0], t[1]]])
+        #expect(store.windows[0].shownSplit == nil)
+    }
+
+    @Test func pairingRefusesASplitAnotherModeAndAnotherProfile() throws {
+        let (store, window, t) = splitStore()
+        let before = store.windows[0]
+        #expect(!store.pair(t[2], t[0], focused: 1, in: window, show: true), "a is a half of a split already")
+        #expect(!store.pair(t[1], t[3], focused: 1, in: window, show: true), "so is b")
+        #expect(!store.pair(t[2], t[2], focused: 1, in: window, show: true), "one tab")
+        let p = store.open(url("p"), inBackground: true, isPrivate: true)
+        #expect(!store.pair(t[2], p, focused: 1, in: window, show: true), "another mode")
+        let work = try #require(store.addProfile(named: "Work"))
+        let w = store.open(url("w"), inBackground: true, profile: work)
+        #expect(!store.pair(t[2], w, focused: 1, in: window, show: true), "D9: another profile")
+        #expect(store.windows[0].panes == before.panes)
+        #expect(store.windows[0].splits == before.splits)
+    }
+
+    @Test func separatedTabsPairAgainAsTheyWere() {
+        let (store, window, t) = splitStore()
+        let split = store.windows[0].splits[0]
+        store.separate(split.id, in: window)
+        #expect(store.windows[0].splits.isEmpty)
+        #expect(store.pair(t[0], t[1], focused: split.focused, in: window, show: false))
+        #expect(store.windows[0].splits.map(\.tabs) == [[t[0], t[1]]])
+        #expect(store.windows[0].splits[0].focused == 1)
+    }
 }

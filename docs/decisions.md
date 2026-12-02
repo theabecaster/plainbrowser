@@ -6122,3 +6122,45 @@ then, after a YouTube page said "your browser doesn't support full screen" on th
   inner screen too (with the desktop site WebKit played it inline); picture in picture, AirPlay
   and the automatic picture in picture on leaving from fullscreen are the system's, unchanged
   (the simulator has no picture in picture: on the owner's device list).
+
+## Sidebar: drag a tab onto another to split, pinch apart to separate (2026-12-02, dragsplit lane)
+
+Owner, 2026-12-02: "the sidebar mode should allow me to hover a tab over another one and make
+them one split session as well as some other gesture to split them back into individuals. plan it
+out research it and implement it with reviews from codex and iterations to make sure this comes
+out well and matches our UX with haptics and proper motion animations".
+
+Research: Arc makes a split by dragging a sidebar tab into the window and separates from the
+entry's menu (Option-click, Separate All Tabs); Chrome's split view is made by a drag to the
+window's edge or the tab menu and undone by "Separate split view"; iOS Reminders draws the line
+UIKit gives us: onto a list's middle makes a group (`.insertIntoDestinationIndexPath`), between
+two lists reorders (`.insertAtDestinationIndexPath`), chosen per update from the finger's place.
+iPadOS folders arm on a dwell.
+
+- **Combine:** a tab's row dragged onto the middle half of another tab's row
+  (`FixedChoices.sidebarCombineBand`) and rested there 0.2 s (`sidebarCombineDwell`) arms it: the
+  row takes the on-screen Lagoon edge and its tile steps into the left half of a split's joined
+  icons beside a dashed slot, a preview of the row it becomes (a tick). The rows hold still while
+  the finger is onto a row, and it stays onto it until it leaves the whole row, so the edge of the
+  band never flickers. On release the row's tab keeps its place as the left pane, the dragged one
+  joins as the right, focused (Open in Other Pane's order: the tab the user carried is the one in
+  hand), and the split shows; the lifted row lands in the slot (a drop). The page on screen
+  narrows to its pane while the other slides in from its edge (`Motion.reflow`, the mirror of the
+  collapse); otherwise the panes cross-fade. Between rows the drag reorders, as before. Refused,
+  with UIKit's no-drop badge and one bump: a split's row, or a split dragged onto a row. Another
+  mode or profile can't be in the list (D9 also holds in `TabStore.pair`). A drop before the row
+  arms changes nothing. ⌘Z or a shake separates them again.
+- **Separate:** a pinch apart on a split's row. A drag of one half out was rejected: the rail's row
+  is only the joined icons (46 of 52 pt), so a press can't tell a half from the split, which
+  already drags as one. A swipe was rejected: the sidebar's own horizontal drag resizes and hides
+  it. The right icon follows the fingers toward the row below and arms at 28 pt of spread
+  (`sidebarSeparateTravel`, points not scale, with the 10 pt hysteresis; a trackpad's pinch, which
+  has only a scale, at 1.35): a firm tap in, a tick back, a silent release (haptics rule 3). The
+  rows then part in place, the left half keeping the row. The menu's Separate Tabs stays; ⌘Z
+  rejoins them.
+- **VoiceOver:** a tab's row has "Split with…" (an action sheet of the tabs it can pair with,
+  where a split can show); a split's row keeps Separate Tabs and Swap Sides.
+- **Left for later:** the strip (tabs on the bar). The same rule turned horizontal would work, but
+  strip tabs are 140 pt or wider and the strip scrolls sideways under a drag, so it needs its own
+  pass. A touch menu item "Split with" was not added: a row's Open in Other Pane already pairs it
+  with the page on screen.

@@ -369,6 +369,9 @@ final class EngineTabs {
         store.window(windowID)?.splits.filter { $0.tabs.first.flatMap { store.tabs[$0]?.isPrivate } == isPrivate } ?? []
     }
 
+    /// The split `tab` is a half of, on screen or not.
+    func split(of tab: TabID) -> TabSplit? { store.window(windowID)?.split(of: tab) }
+
     /// The split both panes show now.
     var shownSplit: TabSplit? { store.window(windowID)?.shownSplit }
 
@@ -377,6 +380,16 @@ final class EngineTabs {
         store.separate(split, in: window)
         checkProfile()
         scheduleChange()
+    }
+
+    /// Makes two tabs one split (`TabStore.pair`): shown now with `focused` focused, or an entry
+    /// off screen. False when they can't be one.
+    @discardableResult
+    func pair(_ left: TabID, _ right: TabID, focused: Int, show: Bool) -> Bool {
+        guard store.pair(left, right, focused: focused, in: window, show: show) else { return false }
+        checkProfile()
+        scheduleChange()
+        return true
     }
 
     /// Swap Sides for a split that is not on screen (`swapPanes` for the one that is).

@@ -29,13 +29,13 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         case began, changed, ended
     }
 
-    private let dataSource: any SideTabsDataSource
+    let dataSource: any SideTabsDataSource
     /// A horizontal drag on the sidebar: its phase, the finger's travel since it began and its
     /// velocity (points per second, positive widens).
     public var onResize: ((ResizePhase, CGFloat, CGFloat) -> Void)?
 
     private(set) var collectionView: UICollectionView!
-    private var diffable: UICollectionViewDiffableDataSource<Int, UUID>!
+    var diffable: UICollectionViewDiffableDataSource<Int, UUID>!
     private let header = UIStackView()
     private let newTabButton = SideActionRow(symbolName: "plus", title: String(localized: "New Tab"), prominent: true)
     private let titlesButton = SideActionRow(symbolName: "sidebar.left", title: String(localized: "Show Titles"), prominent: false)
@@ -61,7 +61,15 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         didSet { allTabsButton.menu = allTabsMenu }
     }
     /// The rows shown, by id: a tab's id, or a split's (one row two tabs tall).
-    private var items: [UUID: TabListEntry] = [:]
+    var items: [UUID: TabListEntry] = [:]
+    /// The row a dragged tab is onto now, to become one split with it (`SideTabsCombine`).
+    var combineTarget: SidebarCombineTarget?
+    /// The split row a pinch is spreading apart now, to separate it (`SideTabsCombine`).
+    var separatePinch: SidebarSeparatePinch?
+    /// The separate pinch's delegate, kept alive here (a recognizer holds its delegate weakly).
+    var separatePinchGate: SeparatePinchGate?
+    /// `reloadTabs` applies the rows without the diffable animation: the caller moves them.
+    var rowsMoveThemselves = false
     /// The row holding the focused pane's tab.
     private var focusedID: UUID?
     private var focusedTabID: UUID?
@@ -305,6 +313,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         pan.delegate = self
         pan.maximumNumberOfTouches = 1
         view.addGestureRecognizer(pan)
+        installSeparatePinch()
 
         reloadTabs()
         applyVisibleWidth()
@@ -386,7 +395,8 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         focusedID = focused
         focusedTabID = focusedTab
         otherID = other
-        let animated = old.numberOfItems > 0 && view.window != nil
+        // A caller that moves the rows itself (the pinch's separation) takes the new rows at once.
+        let animated = old.numberOfItems > 0 && view.window != nil && !rowsMoveThemselves
         if focusMoved { needsFocusScroll = true }
         if modeChanged, view.window != nil {
             // The rows of the mode left go in one quick fade, the new ones come in with it.
@@ -430,6 +440,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
             item: item, isFocused: id == focusedTabID, isInOtherPane: id == otherID, visibleWidth: visibleWidth, icons: dataSource
         )
         cell.onClose = { [weak self] in self?.close(id) }
+        cell.onSplitWith = dataSource.canOpenInOtherPane ? { [weak self] in self?.offerSplitWith(id) } : nil
     }
 
     private func splitActions(_ split: TabListSplit) -> SplitEntryActions {
@@ -491,7 +502,9 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     public func collectionView(
         _ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint
     ) -> UIContextMenuConfiguration? {
-        guard indexPaths.count == 1, let indexPath = indexPaths.first, let id = diffable.itemIdentifier(for: indexPath)
+        // Two fingers spreading a split's row apart: no menu lifts out from under them.
+        guard separatePinch == nil, indexPaths.count == 1, let indexPath = indexPaths.first,
+              let id = diffable.itemIdentifier(for: indexPath)
         else { return nil }
         return UIContextMenuConfiguration(identifier: id as NSUUID, previewProvider: nil) { [weak self] _ in
             guard let self else { return nil }
@@ -559,8 +572,11 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         // Local moves within the shown list only: the other mode's tabs are never in it, so a
         // regular tab never becomes private.
         guard let id = session.localDragSession?.items.first?.localObject as? UUID,
-              let source = diffable.snapshot().sectionIdentifier(containingItem: id),
-              let destination = destinationIndexPath, destination.section == source
+              let source = diffable.snapshot().sectionIdentifier(containingItem: id)
+        else { return UICollectionViewDropProposal(operation: .forbidden) }
+        // Onto a row's middle: one split with it (`SideTabsCombine`); the rows hold still.
+        if let onto = combineProposal(for: session, dragged: id) { return onto }
+        guard let destination = destinationIndexPath, destination.section == source
         else { return UICollectionViewDropProposal(operation: .forbidden) }
         // A tick as the dragged tab reaches each new place (not the one it started from).
         if destination != dragDestination {
@@ -576,9 +592,21 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     /// The diffable data source performs local moves itself (`reorderingHandlers`).
     /// Links from another app or window open in new tabs.
     public func collectionView(_ collectionView: UICollectionView, performDropWith coordinator: any UICollectionViewDropCoordinator) {
+        if coordinator.proposal.intent == .insertIntoDestinationIndexPath, let id = TabDrag.localTab(coordinator.session),
+           items[id] != nil {
+            return performCombine(coordinator, dragged: id)
+        }
         guard TabDrag.isLinkDrop(coordinator.session, ownTab: { [diffable] in diffable?.indexPath(for: $0) != nil }) else { return }
         let isPrivate = dataSource.dropsOpenPrivate
         TabDrag.loadLinks(coordinator.session) { [weak self] urls in self?.dataSource.openDropped(urls, private: isPrivate) }
+    }
+
+    public func collectionView(_ collectionView: UICollectionView, dropSessionDidExit session: any UIDropSession) {
+        clearCombineTarget()
+    }
+
+    public func collectionView(_ collectionView: UICollectionView, dropSessionDidEnd session: any UIDropSession) {
+        clearCombineTarget()
     }
 
     // MARK: Resize

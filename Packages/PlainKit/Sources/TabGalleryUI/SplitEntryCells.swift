@@ -245,10 +245,27 @@ final class SplitIcons: UIView {
         }
     }
 
+    /// The two tiles' frames as they show now, transforms included.
+    var tileFrames: [CGRect] { tiles.map(\.frame) }
+
+    /// A pinch spreading the split apart (`SideTabsCombine`): at `progress` 1 the right icon
+    /// stands on the row below, in a tab's tile place, and the left one in its row's; past 1 the
+    /// right one keeps going (the caller rubber-bands it). 0 puts both back.
+    func setSeparation(_ progress: CGFloat, rowHeight: CGFloat) {
+        let step = (side + Self.joint) / 2
+        let along = min(max(progress, 0), 1)
+        tiles[0].transform = CGAffineTransform(translationX: step * along, y: 0)
+        tiles[1].transform = CGAffineTransform(translationX: -step * along, y: rowHeight * max(progress, 0))
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        tiles[0].frame = CGRect(x: 0, y: (bounds.height - side) / 2, width: side, height: side)
-        tiles[1].frame = CGRect(x: side + Self.joint, y: (bounds.height - side) / 2, width: side, height: side)
+        for (half, tile) in tiles.enumerated() {
+            let transform = tile.transform
+            tile.transform = .identity
+            tile.frame = CGRect(x: CGFloat(half) * (side + Self.joint), y: (bounds.height - side) / 2, width: side, height: side)
+            tile.transform = transform
+        }
     }
 }
 
@@ -277,8 +294,8 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragH
     private var isPrivate = false
     private var visibleWidth = SideTabMetrics.rail
     /// Two icons and their joint fit the rail's width.
-    private static let tileSize: CGFloat = 22
-    private static let iconSize: CGFloat = 16
+    static let tileSize: CGFloat = 22
+    static let iconSize: CGFloat = 16
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -305,6 +322,21 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragH
     override func prepareForReuse() {
         super.prepareForReuse()
         split = nil
+        setSeparation(0)
+    }
+
+    /// Where the two icons stand now (a pinch may have moved them), in `view`'s coordinates.
+    func iconFrames(in view: UIView) -> (left: CGRect, right: CGRect) {
+        let frames = icons.tileFrames
+        return (icons.convert(frames[0], to: view), icons.convert(frames[1], to: view))
+    }
+
+    /// A pinch spreading this row apart: the right icon follows toward the row below
+    /// (`SplitIcons.setSeparation`); 0 puts it back.
+    func setSeparation(_ progress: CGFloat) {
+        icons.setSeparation(progress, rowHeight: bounds.height)
+        // Above the rows below while its icon crosses them.
+        layer.zPosition = progress > 0 ? 1 : 0
     }
 
     func configure(

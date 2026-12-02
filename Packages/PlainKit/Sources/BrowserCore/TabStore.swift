@@ -712,6 +712,50 @@ public final class TabStore {
         saveSession()
     }
 
+    /// Makes `left` and `right` one split, `right` placed right after `left` in their list, so
+    /// the pair stands where `left` was (owner, 2026-12-02: a tab dragged onto another's row in the
+    /// sidebar joins it; also the undo of Separate Tabs). `show`: the split takes the screen now
+    /// with the `focused` half (0 left, 1 right) focused; otherwise it is an entry off screen
+    /// (rule 3 of `settleSplits` still brings it when one of them is on screen). Refused (false)
+    /// when the two can't be a split (one tab, another window, another mode or profile: D9), one
+    /// of them is in a split already, or they are another profile's than the window's (F14).
+    @discardableResult
+    public func pair(_ left: TabID, _ right: TabID, focused: Int, in window: WindowID, show: Bool) -> Bool {
+        guard let index = windowIndex(window), canPair(left, right, in: window), let entry = tabs[left], let other = tabs[right],
+              windows[index].split(of: left) == nil, windows[index].split(of: right) == nil,
+              entry.isPrivate || entry.profileID == windows[index].profileID else { return false }
+        if entry.isPinned == other.isPinned {
+            var list = entry.isPrivate ? windows[index].privateTabIDs : windows[index].tabIDs
+            list.removeAll { $0 == right }
+            if let at = list.firstIndex(of: left) {
+                list.insert(right, at: at + 1)
+                if entry.isPrivate {
+                    windows[index].privateTabIDs = list
+                } else {
+                    windows[index].tabIDs = list
+                }
+            }
+        }
+        // A tab Plain made to fill the window is the user's once it shares the screen with another.
+        fallbackTabIDs.remove(left)
+        fallbackTabIDs.remove(right)
+        let half = focused == 1 ? 1 : 0
+        let split = TabSplit(tabs: [left, right], focused: half)
+        windows[index].splits.append(split)
+        if show {
+            let focusedTab = half == 1 ? right : left
+            endFallbacks(besides: focusedTab, windowIndex: index)
+            for old in windows[index].panes.compactMap({ $0 }) where old != left && old != right { touch(old) }
+            windows[index].panes = [left, right]
+            windows[index].focusedPane = half
+            touch(half == 1 ? left : right)
+            touch(focusedTab)
+        }
+        settleSplits(index)
+        saveSession()
+        return true
+    }
+
     /// Swap Sides for a split, on screen (as `swapPanes`) or not.
     public func swapSplit(_ split: UUID, in window: WindowID) {
         guard let index = windowIndex(window), let position = windows[index].splits.firstIndex(where: { $0.id == split })

@@ -53,6 +53,12 @@ public protocol SideTabsDataSource: AnyObject {
     func separateSplit(_ id: UUID)
     /// Swap Sides.
     func swapSplit(_ id: UUID)
+    /// A tab dragged onto another's row (owner, 2026-12-02: "hover a tab over another one and
+    /// make them one split"): `target` keeps its place as the left pane, `tab` joins it as the
+    /// right one, focused, and the split shows. False when the two can't be one split.
+    func combine(_ tab: UUID, onto target: UUID) -> Bool
+    /// The tabs `tab` could become one split with now, in list order (VoiceOver's Split With).
+    func combineCandidates(for tab: UUID) -> [UUID]
     /// Close Split: both tabs as one close, the same close as the switcher's split card.
     func closeSplit(_ id: UUID)
     /// The window a tab dragged out of the list asks for where it lands outside a window (an
@@ -73,6 +79,8 @@ public extension SideTabsDataSource {
     func closeOthersTargets(keeping id: UUID) -> [UUID] { [] }
     func closeOtherTabs(keeping id: UUID, targets: [UUID]) {}
     func swapSplit(_ id: UUID) {}
+    func combine(_ tab: UUID, onto target: UUID) -> Bool { false }
+    func combineCandidates(for tab: UUID) -> [UUID] { [] }
     func closeSplit(_ id: UUID) {}
     /// The list's entries: tabs, with each split's two as one.
     var entries: [TabListEntry] { TabListEntries.make(tabs: tabs, splits: splits) }

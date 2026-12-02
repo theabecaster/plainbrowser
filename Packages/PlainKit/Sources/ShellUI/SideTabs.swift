@@ -81,6 +81,17 @@ final class SideTabs: SideTabsDataSource {
         host?.swapSplit(id)
     }
 
+    /// A tab dragged onto another's row: the two show as one split; a drawer closes to show it.
+    func combine(_ tab: UUID, onto target: UUID) -> Bool {
+        guard let host, host.combineTabs(tab, onto: target) else { return false }
+        host.collapseFloatingSidebar()
+        return true
+    }
+
+    func combineCandidates(for tab: UUID) -> [UUID] {
+        host?.combineCandidates(for: tab) ?? []
+    }
+
     /// Close Split from the entry's menu: both tabs as one close, with the Reopen toast (the
     /// strip's and the sidebar's close is ⌘W's).
     func closeSplit(_ id: UUID) {

@@ -76,6 +76,11 @@ struct PoolTests {
         try await waitUntil("desktop reload") { tab.contentMode == .desktop && !tab.isLoading }
         let desktop = try #require(try await harness.evaluate("navigator.userAgent", in: tab) as? String)
         #expect(desktop.contains("Macintosh"))
+        // Mobile is the automatic choice here, so choosing it forgets the override.
+        tab.setContentModeOverride(.mobile)
+        try await waitUntil("mobile reload") { tab.contentMode == .mobile && !tab.isLoading }
+        try await harness.load("/a", in: tab)
+        #expect(tab.contentMode == .mobile)
     }
 
     @Test func desktopModeComesFromThePaneSizeAtNavigationStart() async throws {

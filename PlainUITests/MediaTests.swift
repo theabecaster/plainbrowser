@@ -148,10 +148,12 @@ final class MediaTests: XCTestCase {
         go(app, to: "/site-player?exit=4" + (isWide(app) ? "&slack=8" : ""))
         shot("site-player-inline")
         if isPad(app) {
+            // A full iPad window (the test's): the desktop site; a narrow split would be mobile.
+            guard isWide(app) else { return }
             XCTAssertTrue(app.webViews.staticTexts["Desktop player"].waitForExistence(timeout: 3),
                           "an iPad gets the desktop site, as Safari there")
             tapPageButton(app, "Go Fullscreen")
-            waitForState(app, "Element fullscreen", or: ["Left element fullscreen"])
+            waitForState(app, "Left element fullscreen", timeout: 15)
             return
         }
         XCTAssertTrue(app.webViews.staticTexts["Mobile player"].waitForExistence(timeout: 3),

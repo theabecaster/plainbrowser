@@ -280,9 +280,12 @@ extension BrowserViewController {
         // Tab undo is off in private: it would leave private for a regular tab
         // (`ControlRules.offersTabUndo`). The system's own undo menu can still ask.
         guard !showsPrivateMode else { return Haptic.nothingThere.play(in: view) }
+        // In the switcher it acts on the list shown; elsewhere only a close of the window's
+        // profile comes back (F14 of the tab model): another's stays in its Reopen Closed Tab.
+        let profile = galleryListedProfile
         if isShowingGallery { dismissGalleryFading() }
         fillingFallback {
-            guard !session.tabs.reopenClosed(batch).isEmpty, let tab = session.tabs.selected else {
+            guard !session.tabs.reopenClosed(batch, profile: profile).isEmpty, let tab = session.tabs.selected else {
                 // The bump is for shake and the three-finger swipe; ⌘Z runs inside
                 // `Haptic.withoutFeedback` and stays silent.
                 return Haptic.nothingThere.play(in: view)

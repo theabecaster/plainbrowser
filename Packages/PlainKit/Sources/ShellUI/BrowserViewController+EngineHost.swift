@@ -16,6 +16,9 @@ extension BrowserViewController: EngineHost {
 
     public func pool(_ pool: WebViewPool, didOpen child: Tab, from opener: Tab) {
         session.tabs.add(child, after: opener)
+        // A popup of a page of another profile (one the window left) waits in that profile's list:
+        // only an explicit pick moves the window to another profile (F14 of the tab model).
+        guard !session.tabs.isOfOtherProfile(child) else { return }
         // The popup takes the screen; Back (or the page's window.close()) returns to the opener.
         if isShowingGallery { dismissGalleryFading() }
         show(child)

@@ -148,7 +148,9 @@ import Testing
         store.split(window, showing: nil)
         let empty = try #require(store.windows[0].panes[1])
         store.select(w)
-        #expect(store.windows[0].panes == [w], "shows alone")
+        #expect(store.windows[0].panes == [a, empty], "not picked: the window keeps its profile (F14)")
+        store.select(w, pickingProfile: true)
+        #expect(store.windows[0].panes == [w], "picked in the switcher: shows alone")
         #expect(store.windows[0].splits.map(\.tabs) == [[a, empty]])
     }
 

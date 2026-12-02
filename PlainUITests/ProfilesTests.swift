@@ -196,6 +196,100 @@ final class ProfilesTests: XCTestCase {
         add(attachment)
     }
 
+    /// The app under test's link scheme: `open?url=` is the way a link from another app arrives.
+    private static let scheme: String = {
+        guard let scheme = Bundle(for: ProfilesTests.self).object(forInfoDictionaryKey: "PlainLinkScheme") as? String,
+              scheme.hasPrefix("plainbrowser") else { preconditionFailure("PlainUITests/Info.plist has no PlainLinkScheme") }
+        return scheme
+    }()
+
+    private func tabsValue(_ app: XCUIApplication) -> String {
+        app.buttons["tabs"].firstMatch.value as? String ?? ""
+    }
+
+    private func card(_ gallery: XCUIElement, _ title: String) -> XCUIElement {
+        gallery.descendants(matching: .any).matching(identifier: "tabCard")
+            .matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+    }
+
+    /// F14 of the tab model: the window's profile changes only by an explicit pick in the switcher
+    /// (a card or New Tab in a profile's list). A close made in another profile's list is not
+    /// offered over this profile's page and ⌘Z does not bring it here; a link from another app
+    /// opens in the window's profile; Work's Reopen Closed Tab keeps the close. D9: a card of
+    /// another profile never offers Open in Other Pane.
+    func testTheWindowsProfileChangesOnlyByAnExplicitPick() throws {
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        // Work, with one page: New Tab in Work's list is the pick.
+        _ = openGallery(app)
+        app.buttons["galleryMenu"].tap()
+        pick(app, "New Profile")
+        name(app, "Work", confirm: "Create")
+        XCTAssertTrue(app.buttons["emptyNewTab"].waitForExistence(timeout: 3))
+        app.buttons["emptyNewTab"].tap()
+        go(app, to: "/b")
+        waitForPage(app, "Page B")
+        XCTAssertEqual(tabsValue(app), "2 tabs, Work")
+
+        // Personal's card, after the capsule pick: the window is Personal again.
+        var gallery = openGallery(app)
+        profileButton(app).tap()
+        pick(app, "Personal")
+        XCTAssertTrue(card(gallery, "Plain Test A").waitForExistence(timeout: 2))
+        card(gallery, "Plain Test A").tap()
+        waitForPage(app, "Page A")
+        XCTAssertEqual(tabsValue(app), "2 tabs, Personal")
+
+        // Work's list, looked at only: the window stays Personal.
+        gallery = openGallery(app)
+        profileButton(app).tap()
+        pick(app, "Work")
+        let workCard = card(gallery, "Plain Test B")
+        XCTAssertTrue(workCard.waitForExistence(timeout: 2))
+        if gallery.frame.width >= 900 {
+            // D9: a wide window's card menu offers Open in Other Pane only for its own profile.
+            workCard.press(forDuration: 1.0)
+            XCTAssertTrue(app.buttons["Copy Link"].waitForExistence(timeout: 2), "the card's menu is up")
+            XCTAssertFalse(app.buttons["Open in Other Pane"].exists, "D9: not for another profile's card")
+            app.tapOutsideOverlay()
+            Thread.sleep(forTimeInterval: 0.8)
+        }
+        // Its last card closed: the switcher goes back to Personal's page, with no Reopen over it
+        // (that Reopen would move the window to Work unasked).
+        Thread.sleep(forTimeInterval: 0.8)
+        workCard.swipeUp(velocity: .fast)
+        XCTAssertTrue(gallery.waitForNonExistence(timeout: 5))
+        waitForPage(app, "Page A")
+        XCTAssertFalse(app.buttons["toastButton"].waitForExistence(timeout: 1.5), "no Reopen for Work's close here")
+        app.typeKey("z", modifierFlags: .command)
+        Thread.sleep(forTimeInterval: 1.0)
+        XCTAssertFalse(app.webViews.staticTexts["Page B"].exists, "⌘Z does not bring Work's close here")
+        XCTAssertEqual(tabsValue(app), "1 tab, Personal")
+
+        // A link from another app: a new tab of the window's profile.
+        var components = URLComponents(string: "\(Self.scheme)://open")!
+        components.queryItems = [URLQueryItem(name: "url", value: "http://" + server.address("/c"))]
+        XCUIDevice.shared.system.open(components.url!)
+        let confirm = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
+        if confirm.waitForExistence(timeout: 3) { confirm.tap() }
+        waitForPage(app, "Page C")
+        XCTAssertEqual(tabsValue(app), "2 tabs, Personal")
+
+        // Work's Reopen Closed Tab kept the close: from Work's list it comes back, and its card
+        // is the pick that moves the window to Work.
+        gallery = openGallery(app)
+        profileButton(app).tap()
+        pick(app, "Work")
+        app.buttons["galleryMenu"].tap()
+        pick(app, "Reopen Closed Tab")
+        if gallery.exists, card(gallery, "Plain Test B").waitForExistence(timeout: 3) {
+            card(gallery, "Plain Test B").tap()
+        }
+        waitForPage(app, "Page B")
+        XCTAssertEqual(tabsValue(app), "3 tabs, Work")
+    }
+
     func testTheWindowsProfileComesBackAfterARelaunch() throws {
         var app = try launch(["-PlainTestStore", "-PlainResetStore"])
         go(app, to: "/a")

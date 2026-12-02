@@ -62,26 +62,88 @@ import Testing
         #expect(store.tabs(in: window, profile: Profile.defaultID).map(\.id) == [a])
         let child = store.open(url("d"), opener: a, inBackground: true)
         #expect(store.tabs[child]?.profileID == Profile.defaultID, "a link keeps its opener's profile")
-        store.select(a)
+        store.select(a, pickingProfile: true)
         #expect(store.profileID(of: window) == Profile.defaultID)
         let secret = store.open(url("p"), isPrivate: true)
         #expect(store.profileID(of: window) == Profile.defaultID, "a private tab changes no profile")
         #expect(store.tabs(in: window, private: true).map(\.id) == [secret])
     }
 
-    /// A split pairs one profile's tabs (D9): another profile's tab never joins the screen as a
-    /// half; it shows alone and the window takes its profile.
-    @Test func aTabOfAnotherProfileShowsAloneNotAsAHalf() throws {
+    /// A split pairs one profile's tabs (D9): another profile's tab never opens a split, and never
+    /// moves the window to its profile (F14).
+    @Test func aTabOfAnotherProfileNeverOpensASplit() throws {
         let store = makeStore()
         let window = store.windows[0].id
         let work = try #require(store.addProfile(named: "Work"))
         let a = store.open(url("a"))
         let w = store.open(url("w"), inBackground: true, profile: work)
         store.split(window, showing: w)
-        #expect(store.windows[0].panes == [w])
-        #expect(store.profileID(of: window) == work)
-        store.select(a)
+        #expect(store.windows[0].panes == [a])
         #expect(store.profileID(of: window) == Profile.defaultID)
+        store.select(w, pickingProfile: true)
+        #expect(store.windows[0].panes == [w], "picked in the switcher: shows alone")
+        #expect(store.profileID(of: window) == work)
+    }
+
+    /// F14 of the tab model: the window's profile changes only by an explicit pick.
+    @Test func theWindowsProfileChangesOnlyByAnExplicitPick() throws {
+        let store = makeStore()
+        let window = store.windows[0].id
+        let a = store.open(url("a"))
+        let work = try #require(store.addProfile(named: "Work"))
+        let w = store.open(url("w"), inBackground: true, profile: work)
+        store.select(w)
+        #expect(store.windows[0].panes == [a], "a plain select of another profile's tab is refused")
+        #expect(store.profileID(of: window) == Profile.defaultID)
+        store.select(w, pane: 0)
+        #expect(store.windows[0].panes == [a])
+        // A late popup of the Work page opens in the background, in Work.
+        let popup = store.open(url("popup"), opener: w)
+        #expect(store.tabs[popup]?.profileID == work)
+        #expect(store.windows[0].panes == [a] && store.profileID(of: window) == Profile.defaultID)
+        // New Tab in Work's list (the switcher names the profile): the pick.
+        let n = store.open(profile: work)
+        #expect(store.windows[0].panes == [n] && store.profileID(of: window) == work)
+    }
+
+    /// An undo brings back only a close of the profile asked for; another profile's stays on the
+    /// stack, and a batch's tabs show only in a window of their profile.
+    @Test func reopenNeverMovesAWindowToAnotherProfile() throws {
+        let store = makeStore()
+        let window = store.windows[0].id
+        let a = store.open(url("a"))
+        let work = try #require(store.addProfile(named: "Work"))
+        let w = store.open(url("w"), inBackground: true, profile: work)
+        store.close(w)
+        let batch = try #require(store.recentlyClosed.last?.id)
+        #expect(store.profile(ofClosedBatch: batch) == work)
+        #expect(store.reopenClosed(batch, fallbackWindow: window, profile: Profile.defaultID).isEmpty)
+        #expect(store.recentlyClosed.last?.id == batch, "it stays for Work's Reopen Closed Tab")
+        // From Work's list in the switcher: back, and shown (the pick).
+        #expect(store.reopenClosed(batch, fallbackWindow: window, profile: work) == [w])
+        #expect(store.windows[0].panes == [w] && store.profileID(of: window) == work)
+        // A Work close reopened from another window comes back to its own window, which moved to
+        // Personal meanwhile: it is back in Work's list there, not shown.
+        store.select(a, pickingProfile: true)
+        store.close(w)
+        let again = try #require(store.recentlyClosed.last?.id)
+        let other = store.addWindow()
+        #expect(store.reopenClosed(again, fallbackWindow: other, profile: work) == [w])
+        #expect(store.windows[0].panes == [a] && store.profileID(of: window) == Profile.defaultID)
+        #expect(store.tabs(in: window, profile: work).map(\.id).contains(w))
+    }
+
+    /// A window whose page is another profile's than the saved one (a link's tab made before the
+    /// saved tabs were read) takes the page's profile: New Tab never disagrees with the page.
+    @Test func aLoadedWindowTakesItsPagesProfile() throws {
+        let work = Profile(name: "Work")
+        let page = TabEntry(url: url("a"), profileID: Profile.defaultID, createdAt: clock.now)
+        let session = TabSession(
+            windows: [WindowSession(id: WindowID(), tabIDs: [page.id], panes: [page.id], focusedPane: 0, profileID: work.id)],
+            tabs: [page], profiles: [.personal, work]
+        )
+        let store = makeStore(session)
+        #expect(store.profileID(of: store.windows[0].id) == Profile.defaultID)
     }
 
     @Test func closingATabShowsOneOfTheSameProfile() throws {

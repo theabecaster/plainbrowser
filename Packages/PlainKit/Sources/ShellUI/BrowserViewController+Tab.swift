@@ -353,8 +353,16 @@ extension BrowserViewController {
     /// Puts `tab` on screen in the focused pane, in place of the current one, which stays in the
     /// store. In a split, a tab already in the other pane gets the focus instead, and the tab it
     /// leaves stays on screen in its own pane.
-    func show(_ tab: Tab) {
+    /// - Parameter pickingProfile: the user picked `tab` in the switcher's list of its profile, so
+    ///   the window may move to that profile. Every other way to a tab stays in the window's
+    ///   profile: a regular tab of another one is refused (F14 of the tab model, "The window's
+    ///   profile changes only by an explicit pick").
+    func show(_ tab: Tab, pickingProfile: Bool = false) {
         guard self.currentTab !== tab else { return }
+        guard pickingProfile || !session.tabs.isOfOtherProfile(tab) else {
+            Signposts.signposter.emitEvent(Signposts.profileKept)
+            return
+        }
         tabsUI.swipe.cancel()
         // The tab left stays, an empty one too: it is a tab (state rules, principle 7).
         // One window, one mode: a tab of the other kind shows alone and the split stays an entry
@@ -372,7 +380,7 @@ extension BrowserViewController {
             session.pool.captureThumbnail(of: otherTab)
         }
         // The store decides the pane first: the outgoing tab stays attached if it is still shown.
-        session.tabs.select(tab)
+        session.tabs.select(tab, pickingProfile: pickingProfile)
         if let current = self.currentTab {
             closeReader(animated: false)
             engineUI.observation?.cancel()

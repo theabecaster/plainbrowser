@@ -383,7 +383,8 @@ extension BrowserViewController: GalleryHost {
         // A page still zooming lands at once, without its end; the new zoom starts from the gallery.
         dropGalleryTransition()
         let tab = session.tabs.tab(id)
-        show(tab)
+        // A card of the list the switcher shows: the pick that may move the window to its profile.
+        show(tab, pickingProfile: true)
         setChromeHiddenForGallery(false, animated: true)
         let generation = tabsUI.galleryGeneration
         // After `show`: the tab's web view is attached and carries the page's insets.
@@ -537,7 +538,9 @@ extension BrowserViewController: GalleryHost {
     func galleryReopen(batch: UUID?) -> TabID? {
         var ids: [TabID] = []
         fillingFallback {
-            ids = batch.map { session.tabs.reopenClosed($0) } ?? session.tabs.reopenLastClosed()
+            // In the switcher, a Reopen acts on the list it shows (the explicit pick of that
+            // profile); anywhere else only the window's profile's closes come back (F14).
+            ids = batch.map { session.tabs.reopenClosed($0, profile: galleryListedProfile) } ?? session.tabs.reopenLastClosed()
             if !ids.isEmpty, let selected = session.tabs.selected { show(selected) }
         }
         guard !ids.isEmpty else {
@@ -549,6 +552,12 @@ extension BrowserViewController: GalleryHost {
     }
 
     var galleryLastClosedBatch: UUID? { tabsUI.galleryCloseBatch }
+
+    /// The regular profile the switcher lists while it is up; nil otherwise (the window's).
+    var galleryListedProfile: ProfileID? {
+        guard isShowingGallery, let tabs = tabsUI.galleryTabs, !tabs.isShowingPrivateTabs else { return nil }
+        return tabs.shownProfile
+    }
 
     func galleryCanShowArchive(of profile: ProfileID) -> Bool {
         sheets.isReady && session.tabs.hasArchivedTabs(in: profile)

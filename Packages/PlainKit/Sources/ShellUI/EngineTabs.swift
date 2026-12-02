@@ -137,7 +137,8 @@ final class EngineTabs {
     /// Every profile, Personal first.
     var profiles: [Profile] { store.profiles }
 
-    /// The window's profile: the tab on screen's, or the last one shown.
+    /// The window's profile: the regular tab on screen is always of it, and it changes only by an
+    /// explicit pick in the switcher (F14 of the tab model).
     var activeProfile: ProfileID { store.profileID(of: window) }
 
     /// Tabs of the window's other profiles: the switcher can reach them.
@@ -322,12 +323,12 @@ final class EngineTabs {
         checkProfile()
     }
 
-    func select(_ tab: Tab) {
+    func select(_ tab: Tab, pickingProfile: Bool = false) {
         guard store.selectedTabID(in: window) != tab.id else { return }
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.tabSelect, id: signposter.makeSignpostID())
         defer { signposter.endInterval(Signposts.tabSelect, interval) }
-        store.select(tab.id)
+        store.select(tab.id, pickingProfile: pickingProfile)
         checkProfile()
     }
 
@@ -474,15 +475,29 @@ final class EngineTabs {
         return store.reopenLastClosed(in: activeProfile, window: window)
     }
 
-    /// Reopens exactly the batch a Reopen offer was made for; nothing if it is gone.
+    /// Reopens exactly the batch a Reopen offer was made for; nothing if it is gone, or if it is
+    /// not of `profile` (default: the window's): an undo never moves the window to another
+    /// profile (F14 of the tab model). The switcher passes the profile it lists.
     @discardableResult
-    func reopenClosed(_ batchID: UUID) -> [TabID] {
+    func reopenClosed(_ batchID: UUID, profile: ProfileID? = nil) -> [TabID] {
         Signposts.signposter.emitEvent(Signposts.tabReopen)
         defer {
             checkProfile()
             app.didChange(from: self)
         }
-        return store.reopenClosed(batchID, fallbackWindow: window)
+        return store.reopenClosed(batchID, fallbackWindow: window, profile: profile ?? activeProfile)
+    }
+
+    /// A regular tab of a profile other than the window's: only an explicit pick in the switcher
+    /// shows one (F14 of the tab model). Private tabs belong to no profile.
+    func isOfOtherProfile(_ tab: Tab) -> Bool {
+        !tab.isPrivate && (store.tabs[tab.id]?.profileID ?? tab.profileID) != activeProfile
+    }
+
+    /// Whether a closed batch is the window's profile's (a Reopen outside the switcher brings back
+    /// only those).
+    func isWindowProfiles(closedBatch batchID: UUID) -> Bool {
+        store.profile(ofClosedBatch: batchID) == activeProfile
     }
 
     /// Moves `id` to `index` in its list as the gallery, strip and sidebar show it (every tab of

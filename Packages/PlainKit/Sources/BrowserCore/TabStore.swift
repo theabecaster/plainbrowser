@@ -123,6 +123,15 @@ public final class TabStore {
         recentlyClosed = Array(Self.batches(session.recentlyClosed, keeping: known).suffix(FixedChoices.recentlyClosedLimit))
         // Saved splits are checked like everything else read back (`settleSplits`, rule 1).
         for index in self.windows.indices { settleSplits(index) }
+        // The regular tab on screen is always of the window's profile (F14 of the tab model): a
+        // window whose page is another profile's (a tab opened by a link before the saved tabs were
+        // read, in the profile known then) takes that page's profile, so New Tab never opens in a
+        // profile other than the page's.
+        for index in self.windows.indices {
+            if let id = self.windows[index].selectedTabID, let entry = entries[id], !entry.isPrivate {
+                self.windows[index].profileID = entry.profileID
+            }
+        }
         for window in self.windows where window.shownSplit != nil {
             for id in window.panes.compactMap({ $0 }) where tabs[id]?.url == nil { emptyHalfTabIDs.insert(id) }
         }
@@ -273,6 +282,11 @@ public final class TabStore {
         let profileID = openerEntry?.profileID
             ?? profile.flatMap { self.profile($0)?.id }
             ?? windows[index].profileID
+        // Only a profile named by the caller (New Tab in the switcher's list of that profile) may
+        // move the window to it. A child of another profile's tab (a late popup of a page left
+        // behind) opens in the background instead (F14 of the tab model).
+        let inBackground = inBackground
+            || (!isPrivate && profileID != windows[index].profileID && profile != profileID)
         let entry = TabEntry(
             id: id, url: url, title: title, openerID: openerEntry?.id, isPrivate: isPrivate, profileID: profileID,
             createdAt: date
@@ -342,8 +356,13 @@ public final class TabStore {
     /// tab shows alone when a split is on screen (the split stays a pair, off screen), else in the
     /// focused pane. With `pane`, a tab already in the other pane trades places with what `pane`
     /// showed.
-    public func select(_ id: TabID, pane: Int? = nil) {
-        guard let windowID = windowOfTab[id], let index = windowIndex(windowID) else { return }
+    /// `pickingProfile`: the user picked the tab in a list of its profile (the switcher), so the
+    /// window may move to that profile. Otherwise a regular tab of another profile than the
+    /// window's is not shown: the window's profile changes only by an explicit pick (F14 of the
+    /// tab model).
+    public func select(_ id: TabID, pane: Int? = nil, pickingProfile: Bool = false) {
+        guard let windowID = windowOfTab[id], let index = windowIndex(windowID), let entry = tabs[id] else { return }
+        guard pickingProfile || entry.isPrivate || entry.profileID == windows[index].profileID else { return }
         show(id, inPane: pane, windowIndex: index)
         saveSession()
     }
@@ -616,6 +635,9 @@ public final class TabStore {
     public func split(_ window: WindowID, showing id: TabID?) {
         guard let index = windowIndex(window), windows[index].panes.count < FixedChoices.maxPanesPerWindow else { return }
         if let id, windowOfTab[id] != window { return }
+        // A split pairs one mode and one profile (D9); a tab that can't pair with the one on
+        // screen never opens a split, so it never moves the window to its profile (F14).
+        if let id, let shown = windows[index].selectedTabID, shown != id, !canPair(shown, id, in: window) { return }
         windows[index].panes.append(nil)
         if let id {
             show(id, inPane: windows[index].panes.count - 1, windowIndex: index, refillVacated: true)
@@ -865,12 +887,23 @@ public final class TabStore {
         return reopenClosed(batch.id, fallbackWindow: window)
     }
 
+    /// The profile a closed batch belongs to (its tabs are all of one); nil when it is gone.
+    public func profile(ofClosedBatch batchID: UUID) -> ProfileID? {
+        recentlyClosed.last { $0.id == batchID }?.tabs.first?.entry.profileID
+    }
+
     /// Reopens one closed batch, as `reopenLastClosed` does, wherever it is in the stack: a Reopen
     /// offer brings back exactly the close it was made for. Nothing when that batch is gone.
     /// `fallbackWindow` takes tabs whose window is gone (default: the first window).
+    /// `profile`: only a batch of that profile comes back; another profile's stays on the stack, so
+    /// an undo never moves the window to a profile the user did not pick (F14 of the tab model).
+    /// Its tabs show only in a window of their profile, or in `fallbackWindow` when `profile` names
+    /// theirs (the caller acts in that profile's list there); anywhere else they come back to their
+    /// list without showing.
     @discardableResult
-    public func reopenClosed(_ batchID: UUID, fallbackWindow: WindowID? = nil) -> [TabID] {
+    public func reopenClosed(_ batchID: UUID, fallbackWindow: WindowID? = nil, profile: ProfileID? = nil) -> [TabID] {
         guard let position = recentlyClosed.lastIndex(where: { $0.id == batchID }) else { return [] }
+        if let profile, recentlyClosed[position].tabs.first?.entry.profileID != profile { return [] }
         let batch = recentlyClosed.remove(at: position)
         let date = now()
         var reopened: [TabID] = []
@@ -915,6 +948,8 @@ public final class TabStore {
         for closed in toShow.sorted(by: { !$0.wasFocused && $1.wasFocused }) {
             let id = closed.entry.id
             guard let windowID = windowOfTab[id], let index = windowIndex(windowID) else { continue }
+            let picked = profile == closed.entry.profileID && windowID == fallbackWindow
+            guard picked || closed.entry.isPrivate || windows[index].profileID == closed.entry.profileID else { continue }
             show(id, inPane: nil, windowIndex: index, alone: true)
         }
         saveSession()

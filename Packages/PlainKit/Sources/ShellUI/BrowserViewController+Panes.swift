@@ -535,6 +535,12 @@ extension BrowserViewController {
         // A split shows one mode: a tab of the other kind takes the focused pane instead (and
         // ends the split), never the pane beside a page of this one.
         guard tab.isPrivate == showsPrivateMode else { return show(tab) }
+        // A split pairs one profile's tabs (D9), and opening never moves the window to another
+        // profile (F14): no menu offers it; anything else asking gets nothing.
+        guard !session.tabs.isOfOtherProfile(tab) else {
+            Signposts.signposter.emitEvent(Signposts.profileKept)
+            return Haptic.nothingThere.play(in: view)
+        }
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.splitOpen, id: signposter.makeSignpostID(), "tab")
         defer { signposter.endInterval(Signposts.splitOpen, interval) }
@@ -638,11 +644,13 @@ extension BrowserViewController {
 
     /// Where a dragged tab would land at `point` (in the panes' view): the pane under the finger
     /// in a split, else the second pane the drop opens. nil where a drop does nothing: no split
-    /// can show, the tab is of the other mode (a split shows one), it already shows in that pane,
-    /// or the side pane has the second pane's place.
+    /// can show, the tab is of the other mode (a split shows one) or of another profile (a split
+    /// pairs one profile's tabs, D9), it already shows in that pane, or the side pane has the
+    /// second pane's place.
     func paneDropDestination(for id: TabID, at point: CGPoint) -> (pane: Int, frame: CGRect)? {
         guard canSplit, !isShowingGallery, presentedViewController == nil, !isEditingAddress, !sidePaneUI.isRequested,
-              let entry = session.tabs.entry(id), entry.isPrivate == showsPrivateMode, isTabInThisWindow(id) else { return nil }
+              let entry = session.tabs.entry(id), entry.isPrivate == showsPrivateMode, isTabInThisWindow(id),
+              entry.isPrivate || entry.profileID == session.tabs.activeProfile else { return nil }
         let frames: [CGRect]
         if isSplit {
             guard let layout = duo.layout, layout.splitShown else { return nil }

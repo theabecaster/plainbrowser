@@ -6330,8 +6330,10 @@ on the same screen.
   × at the far end. The combine's slot, the lift's plate, the haptic's point and the Split
   With popover follow. A split's two icons keep the panes' order (left pane first), as the panes.
   Rejected: forcing the sidebar left-to-right (its titles would read from the wrong side).
-- **The ×** stops growing at the largest standard size, with the title (`maximumContentSizeCategory`
-  `.extraExtraExtraLarge`), on a tab's row and a split's.
+- **The ×** stops growing at the largest standard size, with the title, on a tab's row and a
+  split's (`SideTabMetrics.capCloseGlyph`: the glyph's font is read at the smaller of the text
+  size and `.extraExtraExtraLarge`). The view's `maximumContentSizeCategory` did not reach the
+  button's symbol in the captures, so the size is clamped where the glyph is made.
 - **A split's icons in the rail:** 18 pt tiles with 14 pt icons, the strip's joined size (were 22
   and 16): the pair stands 3 pt inside the rail's plate, so the plate reads as the row's.
 - **The pinch's armed look:** past the line, a dashed Lagoon outline of the row's plate parts onto

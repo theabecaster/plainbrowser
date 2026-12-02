@@ -182,6 +182,19 @@ reaches it. `StripCollapseTests.testRegrowMidPageKeepsTheFirstVisibleLine` holds
 `testCaptureRegrowMidPage` records a slow drag, a short move, a flick, a tab switch mid-spring
 and the way back to the top.
 
+### A fixed header follows the band (owner, 2026-12-02)
+
+"The app bar of the page hides for a while until the tabs bar shows and the page goes under our
+tab bar." The obscured top was the slim band in every state, so with the bar back mid-page a
+site's fixed or sticky header sat under the row band (Duo: header 45, band 74; iPad 54 under 74),
+and under the whole bar when the strip was asked back. Now the page's obscured top is the band's
+visible bottom every frame (`pageObscuredTop`, `followBandWithPages`), as Safari feeds WebKit
+its bar's live height: the header sits just under the bar collapsing, under the finger, in the
+regrow spring and its push, and with the strip out. The viewport insets and the scroll range are
+unchanged, so nothing relays out; the push and the latch are unchanged. `StickyHeaderTests`
+holds it (header top = band bottom ±1 pt); point 5 of the design above ("Page insets don't move")
+is superseded for the obscured top.
+
 ## Plan review (Codex, round 1) and what changed
 
 1. *The request may mean the band, not the strip.* Both readings lead to the same code: the band

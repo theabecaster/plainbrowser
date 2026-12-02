@@ -2240,6 +2240,9 @@ Research: docs/research/groups-profiles.md.
 
 ## The page's top inset never follows the bar (2026-11-27)
 
+**Superseded under the top bar** by "The page's obscured top follows the band" (2026-12-02): the
+obscured top now follows the band's visible bottom frame by frame. The phone rules below stand.
+
 Owner, on the latest beta, Duo inner screen: "The bar under the URL text field is still there
 when the text field is present, and the transition to the no-bar state is terrible. I think that
 bar needs to be removed and the address URL can work normally." UX audit, the same family on
@@ -5724,7 +5727,45 @@ the page goes under the tab bar, this is when it regrows."
   table in docs/research/strip-collapse.md. The tab switch mid-regrow pushes the new page for
   what is left of the spring; a resize or a fold starts fresh (`pushReading` cleared).
 - **Not chosen:** moving the obscured inset with the band (WebKit relays out fixed headers, which
-  jump); letting the band cover (the bug).
+  jump); letting the band cover (the bug). **Superseded for the inset** by "The page's obscured
+  top follows the band" (2026-12-02): measured, it does not jump; the push stays.
+
+## The page's obscured top follows the band (2026-12-02, stickytop lane)
+
+Owner, 2026-12-02: "the scrolling sometimes does leave the page's top bar under our address bar
+in top bar mode not sure haven't check in other modes but it's not properly working and the app
+bar of the page hides for a while until the tabs bar shows and the page goes under our tab bar."
+
+- **Why:** under the top bar the page's `obscuredContentInsets.top` was the slim band's bottom in
+  every state ("The page's top inset never follows the bar", "Duo inner screen: a glass band
+  with the host while reading"). Mid-page with the bar back (the strip tucked), a site's fixed or
+  sticky header rested at 45 pt under a 74 pt band (Duo inner; iPad 54 under 74), and under 118
+  with the whole bar asked back. Measured on dev with `StickyHeaderTests`: header 45.4, bar 74.
+- **Chosen:** the shown pages' obscured top is the band's visible bottom at every frame
+  (`TopChromeGeometry.pageObscuredTop`, set from `applyTopBand` by `followBandWithPages`): the
+  collapse under the finger, the snap, the regrow spring and its push, the strip's tuck and
+  release, a tab switch, the reader and a split's other pane. This is what Safari does: it tells
+  WebKit its bar's live height, so a fixed header sits just under the bar at every moment.
+  Only the obscured top moves: the viewport insets (CSS `svh`/`lvh`, collapsed band to expanded
+  bar) and the scroll range stay, so the page never relays out and its lines never move.
+  WebKit moves its fixed and sticky layers in the same commit, like a scroll.
+- **The fixed color extension** WebKit paints above such a header fills exactly the band's
+  area, behind its glass, at every frame.
+- **Kept:** the regrow push (`pushPagesUnderGrowingBand`): the lines under the band still ride
+  down with it, and the header rides with them. The strip's latch mid-page (now it keeps the
+  header 44 pt higher on the page rather than uncovered). `keepPageTopUnderBar` reads the live
+  top (WebKit's own top is minus it).
+- **Other modes:** the phone and the Duo's outer screen keep the status bar's height as the page's
+  top in every state (the bar is at the bottom; footers follow the bottom inset, "The page inset
+  moves at the start of a reveal"). Left and Right (no strip) share the top band and get the fix;
+  `StickyHeaderTests.testFixedHeaderFollowsTheBarBesideTheSidebar` holds it.
+- **Verified:** `StickyHeaderTests` (fixed, sticky, a hide-on-scroll app bar, Left layout: page
+  top, reading, the bar back mid-page, the whole bar back; header top = band bottom ±1 pt) pass on
+  the Duo's inner screen and iPad Pro 13"; on dev two fail at "bar back mid-page" (45 vs 74).
+  30 fps strips of the regrow: the header's top edge stays on the band's bottom in every frame,
+  no lag, no jump (dev: the band grows over it). Perf: PERF_LINE
+- `TopBand.accessibilityFrame` is the glass as drawn, so VoiceOver outlines the visible band and
+  the tests read the bar's visible bottom.
 
 ## Downloads list: kept, findable, files only when finished (2026-12-01, downloads lane)
 

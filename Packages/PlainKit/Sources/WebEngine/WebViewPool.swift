@@ -886,9 +886,10 @@ public final class WebViewPool {
         slots[tab.id]?.webView.scrollView
     }
 
-    /// Sets the insets the toolbar covers. `obscured` relayouts the page every time it is set, so
-    /// set it once to the collapsed size and again only when the bar settles; animate the bar with
-    /// transform and alpha (docs/plan.md, "Engine rules" 4).
+    /// Sets the insets the toolbar covers. A change of `obscured` moves WebKit's fixed and sticky
+    /// layers in the same commit, without a relayout while the viewport insets stay (the top
+    /// bar sets its top every frame of the band's motion, `followBandWithPages`); the bottom bar
+    /// sets it once per resting state.
     public func setInsets(
         for tab: Tab, obscured: UIEdgeInsets, minimumViewport: UIEdgeInsets, maximumViewport: UIEdgeInsets
     ) {

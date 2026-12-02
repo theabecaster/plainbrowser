@@ -312,8 +312,8 @@ struct TopChromeGeometry: Equatable {
         (stripHeight > 0 ? stripTop + stripHeight : rowBottom) + Self.gap
     }
 
-    /// The collapsed band's bottom: the page's top boundary while reading, and its obscured top
-    /// in every state (`obscuredInset`). In the status zone it is the status row's (the row's or
+    /// The collapsed band's bottom: the page's top boundary and obscured top while reading
+    /// (`obscuredInset`). In the status zone it is the status row's (the row's or
     /// the status items', whichever is lower) + `gap`, so the band reads as one with the status
     /// items and the host sits on their row; under a full-width status bar, the host's row
     /// (`FixedChoices.topBandHostRow`) under it. Safari's collapsed band on the inner screen: 45 pt,
@@ -382,8 +382,8 @@ struct TopChromeGeometry: Equatable {
 
     /// How far the band's bottom comes down over the page as the bar goes from collapse `from` to
     /// `to` (0 expanded, 1 collapsed; the row's part only, `rowBandBottom` above
-    /// `collapsedBandBottom`): 0 when it rises. Mid-page the page's obscured top stays the slim
-    /// band's bottom (`obscuredInset`), so without a push the growing band would cover the lines
+    /// `collapsedBandBottom`): 0 when it rises. The page's scroll range does not follow the band,
+    /// so without a push the growing band would cover the lines
     /// the reader was on (owner, 2026-12-01). The strip's part needs none: mid-page it stays
     /// tucked, and at the page's top it rides on the page's own top (`stripReveal`).
     func bandGrowth(from: CGFloat, to: CGFloat) -> CGFloat {
@@ -402,10 +402,10 @@ struct TopChromeGeometry: Equatable {
     /// How much of the strip a page scrolled to `offset` (its scroll view's `contentOffset.y`)
     /// allows: 1 while the page's top is in view (it starts under the strip, at `expandedInset`),
     /// 0 once it has scrolled the strip's height and its top is at the slim band's bottom
-    /// (`obscuredInset`), in between in step with the page. Mid-page the strip would cover a
-    /// fixed or sticky header, which rests at the slim band's bottom, and moving the page's inset
-    /// with the strip would make the header jump (design review): so mid-page the bar comes back
-    /// without the strip, as with one tab, and the strip comes back with the page's top. 1 without
+    /// (`obscuredInset`), in between in step with the page. Mid-page the strip would push a fixed or
+    /// sticky header 44 pt down the page it was reading (the header follows the band,
+    /// `pageObscuredTop`): so mid-page the bar comes back without the strip, as with one tab, and
+    /// the strip comes back with the page's top. 1 without
     /// a strip. `rest`: where that scroll view's page rests at its top (its
     /// `-adjustedContentInset.top`), `-expandedInset` once the bar's inset is applied.
     func stripReveal(offset: CGFloat, rest: CGFloat? = nil) -> CGFloat {

@@ -506,8 +506,9 @@ extension BrowserViewController {
     /// The bar coming back mid-page pushes the shown pages down by what its band grows over them
     /// (`TopChromeGeometry.bandGrowth`), in the same frame, so the lines the reader was on stay
     /// just under the band through the whole spring instead of sliding under it (owner,
-    /// 2026-12-01). The page's insets stay as they are (`obscuredInset`): only its offset moves,
-    /// by the band's own motion, so the push has the bar's spring. Under the finger there is
+    /// 2026-12-01). Its offset moves by the band's own motion, so the push has the bar's spring;
+    /// its obscured top follows the band in the same frame (`followBandWithPages`), so a fixed
+    /// header rides down with the bar. Under the finger there is
     /// nothing to push: the page moves with the finger, faster than the band's edge (the row's
     /// 28 pt over the field's 56). Going away the band uncovers lines and pulls nothing.
     func pushPagesUnderGrowingBand(to reading: CGFloat, geometry: TopChromeGeometry) {

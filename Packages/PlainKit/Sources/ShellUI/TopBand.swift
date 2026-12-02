@@ -237,7 +237,7 @@ final class TopBand: UIView {
     /// The glass as drawn (the band's view keeps the expanded height): VoiceOver's outline of the
     /// collapsed band, and the bar's visible bottom for UI tests (`StickyHeaderTests`).
     override var accessibilityFrame: CGRect {
-        get { UIAccessibility.convertToScreenCoordinates(glass.frame, in: self) }
+        get { UIAccessibility.convertToScreenCoordinates(glass.frame.intersection(bounds), in: self) }
         set {}
     }
 

@@ -12,6 +12,10 @@ final class ShellToast: UIView {
     private let label = UILabel()
     private let button = UIButton(type: .system)
     private var action: (() -> Void)?
+    /// A message about a named thing ("notes.zip" and "downloaded"): one line where it fits,
+    /// else the name on the first line (cut in its middle if it must be) and the outcome on the
+    /// second, never a break inside either (`show(name:outcome:)`). Nil for a plain message.
+    private var parts: (name: String, outcome: String)?
     private var hideTask: Task<Void, Never>?
     private(set) var isShowing = false
     /// Runs as a toast starts to show (the Dark Pages suggestion gives way to it).
@@ -65,8 +69,10 @@ final class ShellToast: UIView {
     }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {
-        let labelSize = label.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: Metrics.tapTarget))
-        let width = Spacing.l + ceil(labelSize.width) + chromeWidth(size)
+        // A two-part message's natural width is its one-line form, whatever its lines are now.
+        let natural = parts.map { textWidth("\($0.name) \($0.outcome)") }
+            ?? label.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: Metrics.tapTarget)).width
+        let width = Spacing.l + ceil(natural) + chromeWidth(size)
         let fitted = min(width, size.width)
         return CGSize(width: fitted, height: height(forWidth: fitted))
     }
@@ -79,6 +85,16 @@ final class ShellToast: UIView {
     /// One line's height is the tap target's; two lines get the same padding as a row.
     private func height(forWidth width: CGFloat) -> CGFloat {
         let room = max(0, width - Spacing.l - chromeWidth(CGSize(width: width, height: Metrics.tapTarget)))
+        if let parts {
+            // The outcome itself may wrap where even it is wider than the room (a narrow pill at
+            // an accessibility size): the toast grows for it rather than cut it.
+            let text = Self.lines(name: parts.name, outcome: parts.outcome, room: room, width: textWidth).joined(separator: "\n")
+            let height = (text as NSString).boundingRect(
+                with: CGSize(width: max(1, room), height: .greatestFiniteMagnitude), options: .usesLineFragmentOrigin,
+                attributes: [.font: label.font as Any], context: nil
+            ).height
+            return max(Metrics.tapTarget, ceil(height) + Spacing.s * 2)
+        }
         let text = label.sizeThatFits(CGSize(width: room, height: .greatestFiniteMagnitude)).height
         return max(Metrics.tapTarget, ceil(text) + Spacing.s * 2)
     }
@@ -95,6 +111,36 @@ final class ShellToast: UIView {
         button.frame = CGRect(x: bounds.width - Spacing.xs - buttonWidth, y: 0, width: buttonWidth, height: bounds.height)
         let labelRight = button.isHidden ? bounds.width - Spacing.l : button.frame.minX - Spacing.xs
         label.frame = CGRect(x: Spacing.l, y: 0, width: max(0, labelRight - Spacing.l), height: bounds.height)
+        if let parts {
+            let text = Self.lines(name: parts.name, outcome: parts.outcome, room: label.frame.width, width: textWidth)
+                .joined(separator: "\n")
+            if label.text != text { label.text = text }
+        }
+    }
+
+    /// The width `text` takes on one line in the message's font.
+    private func textWidth(_ text: String) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: label.font as Any]).width)
+    }
+
+    /// A two-part message's lines in `room`: "name outcome" where it fits on one; else the name,
+    /// cut in its middle to fit ("a-very-lo…file.zip"), then the outcome.
+    static func lines(name: String, outcome: String, room: CGFloat, width: (String) -> CGFloat) -> [String] {
+        let one = "\(name) \(outcome)"
+        guard room > 0, width(one) > room else { return [one] }
+        guard width(name) > room else { return [name, outcome] }
+        let characters = Array(name)
+        // The most characters kept, half from each end, found by halving.
+        func cut(_ kept: Int) -> String {
+            let head = (kept + 1) / 2
+            return String(characters.prefix(head)) + "…" + String(characters.suffix(kept - head))
+        }
+        var low = 0, high = characters.count - 1
+        while low < high {
+            let middle = (low + high + 1) / 2
+            if width(cut(middle)) <= room { low = middle } else { high = middle - 1 }
+        }
+        return [cut(low), outcome]
     }
 
     /// The glass tint: Paper, or the private tint while a private tab is on screen.
@@ -112,10 +158,26 @@ final class ShellToast: UIView {
     /// plays here, as the toast comes on screen, so an outcome that waited behind a sheet plays
     /// when it is seen (docs/ui-reference.md, "Haptics", rule 10). A toast plays nothing by itself.
     func show(_ message: String, button title: String? = nil, haptic: Haptic? = nil, action: (() -> Void)? = nil) {
+        parts = nil
+        present(message, button: title, haptic: haptic, action: action)
+    }
+
+    /// Shows a message about `name` ("notes.zip") and what became of it ("downloaded"): on one
+    /// line where it fits, else the name on the first line and the outcome on the second.
+    func show(name: String, outcome: String, button title: String? = nil, haptic: Haptic? = nil, action: (() -> Void)? = nil) {
+        parts = (name, outcome)
+        present("\(name) \(outcome)", button: title, haptic: haptic, action: action)
+    }
+
+    private func present(_ message: String, button title: String?, haptic: Haptic?, action: (() -> Void)?) {
         Signposts.signposter.emitEvent(Signposts.toast)
         haptic?.play(in: self)
         willShow?()
         label.text = message
+        // VoiceOver reads a two-part message as one sentence, not as its two lines.
+        label.accessibilityLabel = parts == nil ? nil : message
+        // A two-part message keeps its whole outcome (its height follows it); a plain one, two lines.
+        label.numberOfLines = parts == nil ? 2 : 0
         button.configuration?.title = title
         button.isHidden = title == nil
         self.action = action

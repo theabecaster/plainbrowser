@@ -247,10 +247,17 @@ final class SideActionRow: UIControl {
         symbol.contentMode = .center
         symbol.tintColor = prominent ? Palette.accentOnPaper : Palette.inkSecondary
         symbol.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body, scale: prominent ? .medium : .small)
+        // The row is one 44 pt line with a 32 pt tile, as a tab's: the glyph stops growing with
+        // the title, at the largest standard size, so an accessibility size never runs it out of
+        // its tile (the Large Content Viewer shows it big on a long press).
+        symbol.maximumContentSizeCategory = .extraExtraExtraLarge
         tile.addSubview(symbol)
         label.font = UIFont.preferredFont(forTextStyle: .subheadline)
         label.adjustsFontForContentSizeCategory = true
         label.maximumContentSizeCategory = .extraExtraExtraLarge
+        // One line, cut at its end, as a tab's title.
+        label.numberOfLines = 1
+        label.lineBreakMode = .byTruncatingTail
         label.textColor = prominent ? Palette.accentOnPaper : Palette.inkSecondary
         label.isUserInteractionEnabled = false
         addSubview(label)

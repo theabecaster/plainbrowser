@@ -848,6 +848,11 @@ public enum FixedChoices {
     /// over this width, so the page meets a short ramp rather than a hard step. Kept faint and
     /// narrow: at 28 pt and 30% it read as a shadow along the bar, a bevel (design review).
     public static let verticalBarSeam: (width: Double, bleed: Double) = (16, 0.12)
+    /// Beside the private start screen the same ramp starts at the start screen's own Night (all
+    /// of it) and eases into the column's lifted Night over the seam's width: a flat ground with
+    /// nothing on it reads as one surface turning into the column, not as a shadow, where the
+    /// page's faint bleed left a hard vertical line (start lane design review, 2026-11-30).
+    public static let verticalBarStartSeamBleed: Double = 1
     /// The top bar on a wide screen (the Duo's inner screen, iPad-size windows): one row of 44 pt
     /// controls under the status bar, as Safari puts it there. The page gets the full width and
     /// height under it, and the bar shrinks to the address while reading.

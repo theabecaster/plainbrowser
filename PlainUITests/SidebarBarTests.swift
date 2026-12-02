@@ -244,4 +244,95 @@ final class SidebarBarTests: XCTestCase {
             app.terminate()
         }
     }
+
+    /// Right-to-left (Left's sidebar on the screen's right, mirrored): the swipe in from the
+    /// sidebar's own edge shows it while hidden and its page has no history that way, a swipe on
+    /// it toward that edge hides it, and the footer's All Tabs and More still work from there.
+    func testTheEdgeSwipeAndTheFooterInRightToLeft() throws {
+        let app = try launch("left", SidePaneDividerTests.rightToLeft)
+        go(app, to: "/a", heading: "Page A")
+        let sidebar = sidebar(app)
+        let window = app.windows.firstMatch
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 3))
+        XCTAssertGreaterThan(sidebar.frame.midX, window.frame.midX, "Left in right-to-left: the sidebar is on the right")
+        app.buttons["tabs"].tap()
+        wait("hidden") { !sidebar.exists }
+        // A first page: nothing back, so the sidebar's edge (the right one) shows the sidebar.
+        let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.55)).withOffset(CGVector(dx: -1, dy: 0))
+        edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: -160, dy: 0)), withVelocity: .default, thenHoldForDuration: 0.1)
+        wait("the right edge showed it") { sidebar.exists && sidebar.frame.width > 40 }
+        XCTAssertGreaterThan(sidebar.frame.midX, window.frame.midX)
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].exists, "still on page A")
+        // The footer from the mirrored side.
+        app.buttons["sideTabs.allTabs"].tap()
+        XCTAssertTrue(app.buttons["galleryRegular"].waitForExistence(timeout: 4), "the switcher")
+        app.buttons["galleryDone"].tap()
+        wait("back on the page") { !app.buttons["galleryRegular"].exists }
+        app.buttons["sideTabs.more"].tap()
+        XCTAssertTrue(app.otherElements["pageSheet"].waitForExistence(timeout: 4), "the page sheet")
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.85)).tap()
+        wait("the sheet closed") { !app.otherElements["pageSheet"].exists }
+        // A swipe on it toward its edge (rightward) hides it.
+        let start = sidebar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 200, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0)
+        wait("the swipe hid it") { !sidebar.exists }
+    }
+
+    /// Portrait (the Duo's inner screen upright: Expanded is a drawer over the bar, with a scrim;
+    /// an iPad's portrait docks it): the edge swipe shows the hidden sidebar, and each footer
+    /// action closes a drawer first, back to the rail, before the switcher, the page sheet or the
+    /// private tab.
+    func testTheEdgeSwipeAndTheDrawerFooterInPortrait() throws {
+        let app = try launch("left")
+        let start = XCUIDevice.shared.orientation
+        addTeardownBlock { XCUIDevice.shared.orientation = start }
+        let window = app.windows.firstMatch
+        // Whichever way is upright on this screen.
+        for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] where window.frame.width >= window.frame.height {
+            XCUIDevice.shared.orientation = orientation
+            let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in window.frame.width < window.frame.height }, object: nil)
+            _ = XCTWaiter().wait(for: [rotated], timeout: 3)
+        }
+        try XCTSkipUnless(window.frame.width < window.frame.height && window.frame.width >= 640, "needs a regular-width portrait window")
+        go(app, to: "/a", heading: "Page A")
+        let sidebar = sidebar(app)
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 3))
+        app.buttons["tabs"].tap()
+        wait("hidden") { !sidebar.exists }
+        let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.55)).withOffset(CGVector(dx: 1, dy: 0))
+        edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: 160, dy: 0)), withVelocity: .default, thenHoldForDuration: 0.1)
+        wait("the edge swipe showed it") { sidebar.exists && sidebar.frame.width > 40 }
+        let titles = app.buttons["sideTabs.titles"]
+        // Expanded (a drawer where the page has no room beside it).
+        func expand() {
+            if sidebar.frame.width < 100 {
+                XCTAssertTrue(titles.waitForExistence(timeout: 3))
+                titles.tap()
+            }
+            wait("expanded") { sidebar.frame.width > 200 }
+        }
+        expand()
+        // A drawer covers the bar (its Back button); a docked sidebar has the bar beside it.
+        let isDrawer = sidebar.frame.maxX > app.buttons["back"].frame.minX + 1
+        // All Tabs: a drawer closes to the rail first, then the switcher.
+        app.buttons["sideTabs.allTabs"].tap()
+        XCTAssertTrue(app.buttons["galleryRegular"].waitForExistence(timeout: 4), "the switcher")
+        app.buttons["galleryDone"].tap()
+        wait("back on the page") { !app.buttons["galleryRegular"].exists }
+        if isDrawer {
+            wait("All Tabs closed the drawer to the rail") { sidebar.frame.width < 100 }
+            expand()
+        }
+        // More: the same, then the page sheet.
+        app.buttons["sideTabs.more"].tap()
+        XCTAssertTrue(app.otherElements["pageSheet"].waitForExistence(timeout: 4), "the page sheet")
+        if isDrawer { wait("More closed the drawer to the rail") { sidebar.frame.width < 100 } }
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.85)).tap()
+        wait("the sheet closed") { !app.otherElements["pageSheet"].exists }
+        // Private: a drawer closes, then a private tab.
+        if isDrawer { expand() }
+        app.descendants(matching: .any)["sideTabs.private"].firstMatch.tap()
+        wait("private") { self.isPrivate(app) }
+        if isDrawer { wait("Private closed the drawer") { sidebar.frame.width < 100 } }
+    }
 }

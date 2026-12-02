@@ -145,6 +145,29 @@ struct AddressPillPrivateFitTests {
         #expect(ink == Palette.textPrimary.resolvedColor(with: light))
         #expect(button.configuration?.imageColorTransformer?(.red) != Palette.privateGlyph, "no private transformer left")
     }
+
+    /// The skinny bar's compact pill (subheadline host): the word Private and the mark are drawn
+    /// at the host's size, not the body's, so the word takes no more room than the host's own
+    /// letters there; back on the full pill they are the body's again.
+    @Test func compactPillDrawsTheWordAtTheHostSize() throws {
+        let url = try #require(URL(string: "https://developer.apple.com/design"))
+        let pill = pill(width: 400, url: url)
+        pill.fitsNarrowRow = false
+        func wordSize() throws -> CGFloat {
+            let text = try #require(pill.restingHostText)
+            let word = (text.string as NSString).range(of: "Private")
+            #expect(word.location != NSNotFound)
+            return try #require(text.attribute(.font, at: word.location, effectiveRange: nil) as? UIFont).pointSize
+        }
+        let body = UIFont.preferredFont(forTextStyle: .body).pointSize
+        #expect(try wordSize() == body)
+        pill.setCompact(true)
+        pill.layoutIfNeeded()
+        #expect(try wordSize() == UIFont.preferredFont(forTextStyle: .subheadline).pointSize)
+        pill.setCompact(false)
+        pill.layoutIfNeeded()
+        #expect(try wordSize() == body)
+    }
 }
 
 private extension UIView {

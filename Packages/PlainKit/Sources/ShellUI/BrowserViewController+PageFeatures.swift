@@ -280,16 +280,16 @@ extension BrowserViewController {
     public func downloadDidEnd(_ download: Download) {
         switch download.state {
         case .finished:
-            let message = "\(download.filename) downloaded"
+            let name = download.filename
             // The outcome plays with its toast, not when the file lands: behind a sheet or the
             // gallery the toast waits, and so does the haptic (docs/ui-reference.md, "Haptics").
             showToastWhenFree { [weak self] in
-                self?.tabsUI.toast.show(message, button: "Show", haptic: .success) { [weak self] in self?.showDownloads() }
+                self?.tabsUI.toast.show(name: name, outcome: "downloaded", button: "Show", haptic: .success) { [weak self] in self?.showDownloads() }
             }
         case .failed:
-            let message = "\(download.filename) didn't download"
+            let name = download.filename
             showToastWhenFree { [weak self] in
-                self?.tabsUI.toast.show(message, button: "Show", haptic: .failed) { [weak self] in self?.showDownloads() }
+                self?.tabsUI.toast.show(name: name, outcome: "didn't download", button: "Show", haptic: .failed) { [weak self] in self?.showDownloads() }
             }
         case .inProgress, .cancelled:
             break

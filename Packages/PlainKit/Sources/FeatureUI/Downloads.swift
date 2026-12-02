@@ -101,11 +101,19 @@ public struct DownloadsView<Source: DownloadListSource>: View {
                 // (clarity audit 22: a bare folder in the header named nothing).
                 if !items.isEmpty {
                     Section {
+                        // On the file rows' symbol column and text inset (`DownloadRowLayout`), not
+                        // Label's own spacing, which started both a little left of them.
                         Button { showInFiles(source.directory) } label: {
-                            Label("Show in Files", systemImage: "folder")
-                                .foregroundStyle(Style.accent)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(.rect)
+                            HStack(spacing: DownloadRowLayout.spacing) {
+                                Image(systemName: "folder")
+                                    .font(.title2)
+                                    .frame(width: DownloadRowLayout.iconColumn)
+                                    .accessibilityHidden(true)
+                                Text("Show in Files")
+                            }
+                            .foregroundStyle(Style.accent)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(.rect)
                         }
                         .accessibilityIdentifier("downloads.showInFiles")
                         .accessibilityHint("Opens the Downloads folder in the Files app")
@@ -157,6 +165,13 @@ public struct DownloadsView<Source: DownloadListSource>: View {
         let folder = url.hasDirectoryPath ? url : url.deletingLastPathComponent()
         if let files = DownloadStatusText.filesAppURL(for: folder) { openURL(files) }
     }
+}
+
+/// The Downloads list's columns, shared by the file rows and Show in Files so their symbols and
+/// words line up: a 32 pt symbol column (the title2 symbols' widest), 12 pt to the text.
+enum DownloadRowLayout {
+    static let iconColumn: CGFloat = 32
+    static let spacing: CGFloat = 12
 }
 
 struct DownloadRow<Item: DownloadListItem>: View {
@@ -225,11 +240,11 @@ struct DownloadRow<Item: DownloadListItem>: View {
     /// The symbol, name and status, with progress while it runs.
     private var rowContent: some View {
         let file = item.fileURL
-        return HStack(spacing: 12) {
+        return HStack(spacing: DownloadRowLayout.spacing) {
             Image(systemName: symbol)
                 .font(.title2)
                 .foregroundStyle(file == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(Style.accent))
-                .frame(width: 32)
+                .frame(width: DownloadRowLayout.iconColumn)
             VStack(alignment: .leading, spacing: 4) {
                 // An ended download with no file (failed, cancelled) reads as inactive,
                 // but stays legible: secondary, not the disabled dimming.

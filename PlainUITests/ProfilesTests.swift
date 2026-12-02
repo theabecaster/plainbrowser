@@ -263,7 +263,11 @@ final class ProfilesTests: XCTestCase {
         XCTAssertTrue(app.buttons["reopenTab"].waitForExistence(timeout: 2), "Work's own Reopen")
         app.buttons["reopenTab"].tap()
         XCTAssertTrue(card(gallery, "Plain Test B").waitForExistence(timeout: 3), "the card is back in Work's list")
-        // Left without a pick: the page and the window's profile are as they were.
+        // Left without a pick (the capsule back to Personal, then Done, which a list without the
+        // tab on screen does not offer): the page and the window's profile are as they were.
+        profileButton(app).tap()
+        pick(app, "Personal")
+        XCTAssertTrue(app.buttons["galleryDone"].waitForExistence(timeout: 3))
         app.buttons["galleryDone"].tap()
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
         waitForPage(app, "Page A")

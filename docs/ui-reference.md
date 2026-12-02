@@ -330,6 +330,7 @@ and the two-finger scrub closes the search field or the overview.
   which has room, is "Open Settings".
 - An item captioned under its symbol uses the same short caption everywhere it shows (the page menu's rows and the start screen's shortcuts: "Private Tab", "Reopen Tab", "Archive"), with the full name for VoiceOver.
 - The same action has the same symbol everywhere: Copy Link is `link`, Share `square.and.arrow.up`, Close Tab `xmark`.
+- The private lock uses Safari's words: "Private Browsing is Locked", and a button that names what will ask: "Unlock with Face ID", "Unlock with Touch ID", "Unlock with Optic ID", or "Unlock" when only the passcode can (read on the device at lock time, never from the model). Its glyph is the system's: `faceid`, `touchid`, `opticid`, `lock.fill`. docs/state-rules.md, "Private lock".
 
 ## iPad
 

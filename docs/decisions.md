@@ -529,7 +529,6 @@ Each entry: what was chosen, and why. Newest last.
   clear over it. A new tab's card is the mark on paper. The views live in TabGalleryUI, next to the
   card that shares the mark; the shell installs the start screen in three lines.
 
-
 ## First-run intro (2026-11-26)
 
 - **Chosen:** a short intro on first launch only, replacing "no onboarding" (the owner's choice;
@@ -2170,7 +2169,6 @@ its outer screen takes none, and iPhone has no system New Window button
 - Supersedes M3's "Per-window state" note (one scene, the first saved window) and the polish
   backlog's Open in New Window item.
 
-
 ## Profiles, no tab groups (2026-11-27)
 
 Research: docs/research/groups-profiles.md.
@@ -2808,7 +2806,6 @@ show theirs too, on their disc, once the site has been visited.
 - **Not built here:** icons in the widgets (they read a shared file the app writes; polish
   backlog). A favorite never visited since this build keeps its letter until it is.
 
-
 ## Duo inner screen: one tab shows no tab list; every tab is its own plate (2026-11-27)
 
 Owner, on the public beta: "if I have one tab, the whole bar shows, and this looks weird [...]
@@ -2897,7 +2894,6 @@ like separate things; they're just part of the whole bar."
   scrolling. The longest single step was 2 to 6 ms on a quiet host and 42 to 64 ms once in a run
   on a loaded one (the host, not the list: it moved between the rail and the strip from run to
   run). To confirm on the device with Instruments.
-
 
 ## Search sheet: the pill grows into it (2026-11-27)
 
@@ -4462,7 +4458,6 @@ bubble thing that is on top of it now."
   drawn under a translucent bar (the owner wants it beside the bar); a tinted material over the
   root background (a blur of one flat color is that color).
 
-
 ## Duo panes and the side pane: polish (2026-11-29)
 
 Backlog bucket B4. What changed and why, for whoever touches the panes next.
@@ -4604,7 +4599,6 @@ has." Three options were prototyped, captured on four phones and reviewed three 
 - **Cost accepted:** New Tab is two taps or a hold instead of one tap, and on 375 pt phones a long
   host loses its start.
 
-
 ## A split is one tab entry; closing a half ends it; the tab list stays once shown (2026-11-29)
 
 Owner, on the Duo and the iPad: "when I use the side by side tabs [...] the tabs on top should
@@ -4685,7 +4679,6 @@ docs/research/split-tab-entry.md.
   Not chosen: putting the pages back on a timer after a resize (the first version: five passes
   over two seconds with the strip held meanwhile; it raced pages that reload for a new width,
   and a timer is no rule).
-
 
 ## The switcher opens on the mode on screen (2026-11-29)
 
@@ -6208,3 +6201,42 @@ iPadOS folders arm on a dwell.
   strip tabs are 140 pt or wider and the strip scrolls sideways under a drag, so it needs its own
   pass. A touch menu item "Split with" was not added: a row's Open in Other Pane already pairs it
   with the page on screen.
+
+## Private tabs lock when you leave (2026-12-02)
+
+Owner: "support for private mode we should hide the web view content when in the app switcher
+and require touch id or face id respectively (watch the copy on devices as each is available)
+to open the private mode once there's at least one tab in it or whatever safari does now. also a
+cold start never starts in private tabs ever". Research: docs/research/private-lock.md.
+
+- **Safari's default, no setting** (`FixedChoices.privateTabsLock`): Safari has a toggle ("Require
+  Face ID to Unlock Private Browsing"), on by default. Plain keeps the default and drops the
+  toggle: few turn it off, and a device with no passcode never locks anyway.
+- **When it locks** (`PrivateLock`, one for the app, as private tabs are): the app goes to the
+  background, or no window shows private any more (Safari's "switch away from Private
+  Browsing"). Only while a private tab has a page (Safari: a window with no page loaded stays
+  open) and the device can ask (`canEvaluatePolicy(.deviceOwnerAuthentication)`). Not copied:
+  Safari's exception for a page playing audio or video, and its unstated "may not lock
+  immediately" delay; the owner asked for the lock, so it closes every time.
+- **The app switcher:** every window that shows private puts up a cover as its scene resigns
+  active, locked or not (`FixedChoices.privateCoverInSwitcher`): the private Night (drawn dark in
+  both appearances) with the private mark, the private start screen's look and its low glow, so
+  the switcher shows a quiet private card, not a blank. It sits on the window, over sheets and
+  the switcher. Regular windows are untouched.
+- **The locked screen** (`PrivateShield`) is the cover with Safari's title, "Private Browsing is
+  Locked", a Horizon button named for what will ask (`PrivateLockRules.unlockTitle`, read on the
+  device when the lock closes: "Unlock with Face ID", "Unlock with Touch ID", "Unlock with Optic
+  ID", or "Unlock" when nothing is enrolled, locked out or Face ID is denied to Plain), and Leave
+  Private. Unlock uses `.deviceOwnerAuthentication`, so a failed biometric falls back to the
+  passcode. The screen fades out on success (`Motion.privateUncover`); no haptic for the result
+  on screen, `failed` for a failure, none for a cancel. The field cannot open under it.
+- **Leave Private and New Private Tab while locked:** Leave Private needs no unlock (Safari's
+  swipe to the regular tabs). A new private tab opens behind the locked screen: one lock for all
+  private tabs.
+- **Cold start is never private:** private tabs are never written down and the launch picture
+  skips private pages, so a relaunch, a link, the widget, Handoff, Spotlight, scene restoration
+  and a fold during launch all land in regular tabs. The New Private Tab shortcut (App Intent)
+  still opens an empty private tab when it launches the app: the user asked for that tab, and
+  nothing earlier comes back.
+- **`NSFaceIDUsageDescription`:** "Face ID unlocks your private tabs after you leave Plain, so
+  nobody else can see them." A standard key, not one App Review rejects.

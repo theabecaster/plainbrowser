@@ -176,6 +176,14 @@ and the pill's halo over dark pages are under "Device pass").
   right under Plain's at every moment, with no stutter at 120 Hz. Design review polish: with the
   header no longer under it, the expanded band over plain page reads flatter (less tint).
 
+- **Private lock with real Face ID and Touch ID (2026-12-02, privlock lane):** on the Duo (Face
+  ID), open a private page, swipe up to the app switcher: the card shows the private mark, not
+  the page. Leave and come back: "Unlock with Face ID"; the first tap asks to allow Face ID
+  (`NSFaceIDUsageDescription`), then Face ID; looking away falls back to the passcode. Cancel stays
+  locked. On a Touch ID iPhone (SE) the button reads "Unlock with Touch ID". With Face ID turned
+  off for Plain in Settings the button reads "Unlock" and the passcode asks. The simulator has no
+  passcode, so these run on a device only.
+
 - **⌥⌘W on an iPhone (2026-12-01, tab-menus lane):** with a hardware keyboard on the Duo, three
   tabs open, ⌥⌘W asks "Close 2 Other Tabs". The iPad simulator passes; XCUITest's typed ⌥⌘W
   reached no key command on the iPhone simulator.

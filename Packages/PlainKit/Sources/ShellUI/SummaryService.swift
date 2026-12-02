@@ -37,7 +37,22 @@ final class SummaryService {
         if arguments.contains("-PlainTestSummaries") {
             // Slower when the test leaves the app mid-summary, so the summary is still on its way.
             let leaves = arguments.contains("-PlainAIGoesAwayInBackground")
-            model = ScriptedSummaryModel(pace: .milliseconds(leaves ? 400 : 40))
+            let scriptedModel = ScriptedSummaryModel(pace: .milliseconds(leaves ? 400 : 40))
+            // `-PlainSummaryFailure declined|busy|tooLong|…`: the model fails before writing, so
+            // a test or a capture sees that failure's line.
+            if let index = arguments.firstIndex(of: "-PlainSummaryFailure"), index + 1 < arguments.count {
+                scriptedModel.failure = switch arguments[index + 1] {
+                case "declined": .declined
+                case "unsupportedLanguage": .unsupportedLanguage
+                case "unavailable": .unavailable
+                case "busy": .busy
+                case "timedOut": .timedOut
+                case "tooLong": .contextExceeded
+                default: .failed
+                }
+                scriptedModel.failsBeforeWriting = true
+            }
+            model = scriptedModel
             scripted = ScriptedBrowsing()
             return
         }
@@ -86,6 +101,10 @@ final class SummaryService {
             guard let self, !Task.isCancelled else { return }
             if answer != availability {
                 availability = answer
+                // A model that changed may write in other languages: ask again.
+                languageSupport = [:]
+                languageChecks = []
+                languageGeneration += 1
                 onAvailabilityChange()
             }
             // The model downloading or preparing can finish while Plain is open: look again now
@@ -98,6 +117,32 @@ final class SummaryService {
     }
 
     var isAvailable: Bool { availability.isAvailable }
+
+    /// The model's answer per language (`Locale.Language.minimalIdentifier`), and the checks on
+    /// their way.
+    private var languageSupport: [String: Bool] = [:]
+    private var languageChecks: Set<String> = []
+    /// Bumped when the model's answer changes: a check started before then is dropped.
+    private var languageGeneration = 0
+
+    /// Whether the model writes in `language`: a dictionary read, cheap enough for every rules
+    /// pass. Nil while unknown, and the first ask starts a check off the main thread; a "no"
+    /// recomputes the rules, so Summarize Page leaves the menu (a "yes" changes nothing).
+    func supports(_ language: Locale.Language) -> Bool? {
+        guard isAvailable else { return nil }
+        let key = language.minimalIdentifier
+        if let known = languageSupport[key] { return known }
+        guard languageChecks.insert(key).inserted else { return nil }
+        let generation = languageGeneration
+        Task { [weak self, model] in
+            let answer = await model.supports(language: key)
+            guard let self, generation == languageGeneration else { return }
+            languageChecks.remove(key)
+            languageSupport[key] = answer
+            if !answer { onAvailabilityChange() }
+        }
+        return nil
+    }
 
     /// A Browse for Me run's readers: a fresh hidden browsing context (its own in-memory store).
     func makeBrowsing() -> any ResultsReading & PageReading {

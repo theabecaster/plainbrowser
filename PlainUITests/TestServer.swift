@@ -501,6 +501,16 @@ final class TestServer: @unchecked Sendable {
             // fingers both land on the page (GestureTests).
             return ("200 OK", html("Plain Pinch", "<h1>Pinch</h1><div role=\"img\" aria-label=\"Pinch area\" "
                 + "style=\"width:80%;height:360px;margin:24px auto;background:#E8EEF9\"></div>"))
+        case "/pinch-article":
+            // The article with the pinch block high in it: pinch to summarize (GestureTests).
+            let paragraphs = (1...12).map {
+                "<p>Paragraph \($0) of the article. Reading on a phone should feel calm: the text sets the pace, the "
+                    + "margins give it room, and nothing moves unless you ask it to.</p>"
+            }
+            let body = "<article><h1>Pinch Article</h1><p class=\"byline\">By Plain Tester</p>"
+                + "<div role=\"img\" aria-label=\"Pinch area\" style=\"width:80%;height:360px;margin:24px auto;background:#E8EEF9\"></div>"
+                + paragraphs.joined() + "</article>"
+            return ("200 OK", html("Pinch Article", body))
         case "/long":
             let paragraphs = (1...80).map {
                 "<p>Paragraph \($0). A browser shows pages, and Plain promises nothing extra: the page gets the screen, and the chrome steps aside while you read.</p>"

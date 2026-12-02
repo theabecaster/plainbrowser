@@ -6,16 +6,16 @@ import TabGalleryUI
 import UIKit
 import WebEngine
 
-// MARK: - Safari's other gestures: history lists, pinch to the overview, Close All, VoiceOver
+// MARK: - Safari's other gestures: history lists, pinch to summarize, Close All, VoiceOver
 
 /// The page's history from a long press on Back or Forward, the tabs button's Close All Tabs, the
-/// pinch in to the tab overview on wide screens, and the bar's gestures as VoiceOver actions
+/// pinch in that summarizes the page (Arc Search's), and the bar's gestures as VoiceOver actions
 /// (docs/research/gestures.md). Each follows the rule of the control it stands for.
 extension BrowserViewController {
     /// Called once from `viewDidLoad`, after the buttons are built.
     func installGestures() {
-        let delegate = PinchToOverview(browser: self)
-        let pinch = UIPinchGestureRecognizer(target: delegate, action: #selector(PinchToOverview.pinched(_:)))
+        let delegate = PinchToSummarize(browser: self)
+        let pinch = UIPinchGestureRecognizer(target: delegate, action: #selector(PinchToSummarize.pinched(_:)))
         pinch.delegate = delegate
         // It only watches: WebKit's own pinch zoom gets every touch, as before.
         pinch.cancelsTouchesInView = false
@@ -158,23 +158,27 @@ extension BrowserViewController {
         updateButtons()
     }
 
-    // MARK: Pinch in: the tab overview
+    // MARK: Pinch in: summarize the page
 
-    /// A pinch in may open the overview: on a wide screen (the top bar's: the Duo's inner screen,
-    /// as Safari on iPad), with the page at its smallest zoom so WebKit's own zoom keeps every
-    /// other pinch, and wherever Show All Tabs would open it.
-    var pinchMayOpenOverview: Bool {
-        guard chromeOnTop, !isEditingAddress, !isShowingGallery, presentedViewController == nil,
-              currentRules().menuShowAllTabs, let scroll = pageScrollView else { return false }
-        return scroll.zoomScale <= scroll.minimumZoomScale * 1.01
+    /// The page a pinch in would summarize, or nil: on every screen (owner, 2026-12-02), wherever
+    /// Summarize Page is in the menu, with the page on screen at its smallest zoom so WebKit's own
+    /// zoom keeps every other pinch, and nothing over it. In a split, only the focused pane's
+    /// page: `touches` (in this view) must all be on it.
+    func pinchSummaryTarget(touches: [CGPoint]) -> TabID? {
+        guard !isEditingAddress, !isShowingGallery, presentedViewController == nil, let tab = currentTab,
+              let scroll = pageScrollView, scroll.window != nil,
+              scroll.zoomScale <= scroll.minimumZoomScale * 1.01 else { return nil }
+        let frame = scroll.convert(scroll.bounds, to: view)
+        guard !touches.isEmpty, touches.allSatisfy({ frame.contains($0) }), currentRules().summarizePage else { return nil }
+        return tab.id
     }
 
-    func pinchOpensOverview() {
-        guard pinchMayOpenOverview else { return }
-        Signposts.signposter.emitEvent(Signposts.pinchToOverview)
-        // The page is back at its size before its card takes its picture.
-        if let scroll = pageScrollView { scroll.setZoomScale(scroll.minimumZoomScale, animated: false) }
-        presentGallery(source: "pinch")
+    /// The pinch closed past the line and lifted, on the same page it started on.
+    func pinchSummarizes(_ tab: TabID) {
+        guard currentTab?.id == tab, rules.summarizePage, presentedViewController == nil, !isEditingAddress,
+              !isShowingGallery else { return }
+        Signposts.signposter.emitEvent(Signposts.summaryPinch)
+        summarizePage(from: .pinch)
     }
 
     // MARK: VoiceOver and Switch Control
@@ -219,17 +223,28 @@ extension BrowserViewController {
     }
 }
 
-/// Watches two fingers on the page for the pinch in to the overview. It never takes touches from
-/// WebKit: it recognizes alongside every other gesture and decides only when the fingers lift.
-final class PinchToOverview: NSObject, UIGestureRecognizerDelegate {
+/// Watches two fingers on the page for the pinch in that summarizes it. It never takes touches
+/// from WebKit: it recognizes alongside every other gesture, and WebKit's own bounce below the
+/// smallest zoom is the page shrinking under the fingers. It ticks when the pinch closes past
+/// the line (armed) and again, lighter, if it opens back (disarmed), and decides when the
+/// fingers lift. Per frame it compares one number; it begins only at the smallest zoom, so a
+/// pinch that starts zoomed in stays WebKit's zoom all the way through.
+final class PinchToSummarize: NSObject, UIGestureRecognizerDelegate {
     private weak var browser: BrowserViewController?
+    /// The page the pinch began on: it summarizes only that one.
+    private var target: TabID?
+    private var armed = false
 
     init(browser: BrowserViewController) {
         self.browser = browser
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        browser?.pinchMayOpenOverview ?? false
+        guard let browser else { return false }
+        let touches = (0..<gestureRecognizer.numberOfTouches).map { gestureRecognizer.location(ofTouch: $0, in: browser.view) }
+        target = browser.pinchSummaryTarget(touches: touches)
+        armed = false
+        return target != nil
     }
 
     func gestureRecognizer(
@@ -239,8 +254,25 @@ final class PinchToOverview: NSObject, UIGestureRecognizerDelegate {
     }
 
     @objc func pinched(_ pinch: UIPinchGestureRecognizer) {
-        guard pinch.state == .ended, pinch.scale < CGFloat(FixedChoices.pinchToOverviewScale) else { return }
-        browser?.pinchOpensOverview()
+        switch pinch.state {
+        case .changed:
+            if !armed, pinch.scale < CGFloat(FixedChoices.pagePinchArmScale) {
+                armed = true
+                Haptic.threshold.play(in: pinch.view)
+            } else if armed, pinch.scale > CGFloat(FixedChoices.pagePinchDisarmScale) {
+                armed = false
+                Haptic.selection.play(in: pinch.view)
+            }
+        case .ended:
+            defer { target = nil; armed = false }
+            guard armed, let target else { return }
+            browser?.pinchSummarizes(target)
+        case .cancelled, .failed:
+            target = nil
+            armed = false
+        default:
+            break
+        }
     }
 }
 #endif

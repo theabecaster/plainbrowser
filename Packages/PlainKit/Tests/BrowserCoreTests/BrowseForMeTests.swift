@@ -149,12 +149,23 @@ import Testing
     }
 
     @Test func failuresSayWhatHappenedInPlainWords() {
-        let all: [SummaryFailure] = [.noResults, .nothingReadable, .offline, .declined, .unsupportedLanguage, .unavailable, .busy, .failed]
-        for failure in all {
-            #expect(failure.message.hasSuffix("."))
-            #expect(!failure.message.contains("Error"))
+        let subjects: [SummarySubject] = [.search("tides"), .page(title: "Tides", url: URL(string: "https://sea.example")!)]
+        for failure in SummaryFailure.allCases {
+            for subject in subjects {
+                let message = failure.message(for: subject)
+                // One short sentence of Plain's: no error text, no system feature's name.
+                #expect(message.hasSuffix("."))
+                #expect(!message.dropLast().contains(". "), "one sentence: \(message)")
+                #expect(message.count <= 52, "short: \(message)")
+                #expect(!message.contains("Error"))
+                #expect(!message.contains("Apple Intelligence"), "\(failure)")
+            }
         }
-        #expect(SummaryFailure.offline.canRetry)
-        #expect(!SummaryFailure.declined.canRetry)
+        #expect(SummaryFailure.declined.message(for: subjects[1]) == "This page can't be summarized.")
+        #expect(SummaryFailure.declined.message(for: subjects[0]) == "This search can't be summarized.")
+        // Try Again only where a second try can help.
+        let retries = SummaryFailure.allCases.filter(\.canRetry)
+        #expect(Set(retries) == [.nothingReadable, .pageTooSlow, .offline, .busy, .tookTooLong, .failed])
+        #expect(SummaryFailure.allCases.filter(\.keepsWrittenPoints) == [.busy, .tookTooLong, .failed])
     }
 }

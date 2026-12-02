@@ -44,8 +44,10 @@ public enum SummaryModelError: Error, Equatable {
     /// The model can't run now (assets missing, Apple Intelligence unavailable).
     case unavailable
     /// The system held the model back for now (rate limited, for example while Plain was in the
-    /// background): a second try can work.
+    /// background, or a request still running): a second try can work.
     case busy
+    /// The model took longer than the system allows: a second try can work.
+    case timedOut
     case failed
 }
 
@@ -67,6 +69,9 @@ public enum SummaryKind: Sendable, Equatable {
 @MainActor public protocol SummaryModel: AnyObject, Sendable {
     /// Whether the model can run now. Reads the system's answer; the caller keeps it.
     func availability() async -> AIAvailability
+    /// Whether the model writes in `language` (a BCP 47 identifier, e.g. a page's language), so
+    /// Summarize Page is left out where it could only fail. Read off the main thread.
+    func supports(language: String) async -> Bool
     /// Loads the model and its instructions for `kind` ahead of a request that is a few seconds
     /// away (Browse for Me prewarms while the pages load).
     func prewarm(_ kind: SummaryKind)

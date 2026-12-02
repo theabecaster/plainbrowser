@@ -15,7 +15,7 @@ final class StripSplitDragTests: XCTestCase {
 
     private func url(_ path: String) -> String { "http://" + server.address(path) }
 
-    private func launch() throws -> XCUIApplication {
+    private func launch(_ extra: [String] = []) throws -> XCUIApplication {
         continueAfterFailure = false
         server = try TestServer()
         try server.start()
@@ -27,7 +27,7 @@ final class StripSplitDragTests: XCTestCase {
         let app = XCUIApplication.isolated()
         app.launchArguments += [
             "-PlainInMemoryStore", "-PlainTabLayout", "above", "-PlainOpen", ["/a", "/b", "/c"].map(url).joined(separator: ","),
-        ]
+        ] + extra
         app.launch()
         XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 8))
         let width = app.windows.firstMatch.frame.width
@@ -117,6 +117,23 @@ final class StripSplitDragTests: XCTestCase {
         wait("page B alone", timeout: 10) { self.heading(app, "B").exists && !self.heading(app, "A").exists }
         Thread.sleep(forTimeInterval: 1)
         shot("parked")
+    }
+
+    /// A tab moved in the strip, once the tip's time has come (forced here): the one-time tip
+    /// over the strip says a tab dropped on another makes a split.
+    func testSplitTipAfterATabDrag() throws {
+        let app = try launch(["-PlainShowTip", "split"])
+        loadTabs(app)
+        let from = tab(app, "Plain Test A"), to = tab(app, "Plain Test C")
+        // Past C's far edge, not its middle: a move, not a split.
+        middle(from).press(
+            forDuration: 0.8, thenDragTo: to.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)),
+            withVelocity: .default, thenHoldForDuration: 0.4
+        )
+        XCTAssertTrue(app.staticTexts["Drop a Tab on Another"].waitForExistence(timeout: 5), "the split tip shows after a drag")
+        XCTAssertEqual(splits(app).count, 0, "a move made no split")
+        Thread.sleep(forTimeInterval: 0.8)
+        shot("split-tip")
     }
 
     func testASplitEntryRefusesATab() throws {

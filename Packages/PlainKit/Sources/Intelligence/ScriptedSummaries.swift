@@ -13,6 +13,8 @@ import Reader
     public var pace: Duration
     /// Thrown after the first point, when set.
     public var failure: SummaryModelError?
+    /// `failure` comes before any words instead (a prompt over the room, a refusal up front).
+    public var failsBeforeWriting = false
     /// Each request the model was asked to write, for tests.
     public private(set) var requests: [SummaryRequest] = []
     public private(set) var prewarmed: [SummaryKind] = []
@@ -29,6 +31,13 @@ import Reader
 
     public func availability() async -> AIAvailability { answer }
 
+    /// Languages the scripted model doesn't write in (tests); every other one is supported.
+    public var unsupportedLanguages: Set<String> = []
+
+    public func supports(language: String) async -> Bool {
+        !unsupportedLanguages.contains(Locale(identifier: language).language.languageCode?.identifier ?? language)
+    }
+
     public func prewarm(_ kind: SummaryKind) { prewarmed.append(kind) }
 
     /// Four characters a token, like English.
@@ -41,9 +50,11 @@ import Reader
         let script = Self.script(for: request)
         let pace = pace
         let failure = failure
+        let failsBeforeWriting = failsBeforeWriting
         return AsyncThrowingStream { continuation in
             let task = Task { @MainActor in
                 do {
+                    if failsBeforeWriting, let failure { throw failure }
                     var draft = SummaryDraft()
                     for (sectionIndex, section) in script.sections.enumerated() {
                         draft.sections.append(SummaryDraft.Section(heading: section.heading))
@@ -115,6 +126,8 @@ private extension Array where Element: Hashable {
     public var emptyHosts: Set<String>
     /// When set, every results page fails with it.
     public var resultsError: (any Error)?
+    /// When set, every source page fails with it (after its delay).
+    public var pageError: (any Error)?
     /// Pages being read now, and the most at once, for tests of the memory bound.
     public private(set) var reading = 0
     public private(set) var mostAtOnce = 0
@@ -161,6 +174,7 @@ private extension Array where Element: Hashable {
             cancelledReads += 1
             throw error
         }
+        if let pageError { throw pageError }
         if emptyHosts.contains(host) { return nil }
         let paragraph = "This page about \(host) explains the topic in clear steps, with examples and a short history. "
         return ReaderText(title: "Page at \(host)", text: String(repeating: paragraph, count: 12), url: url)

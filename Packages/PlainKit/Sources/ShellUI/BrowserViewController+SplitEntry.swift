@@ -7,6 +7,13 @@ import UIKit
 // MARK: - A split as one tab entry (docs/research/split-tab-entry.md)
 
 extension BrowserViewController {
+    /// A tab dragged to a new place in the strip or the sidebar: a step toward the drag-to-split
+    /// tip, shown over the list the drag landed in.
+    func tabDraggedInList() {
+        let list = [duo.sidebar?.view, duo.strip?.view].compactMap { $0 }.first { $0.window != nil && !$0.isHidden && $0.alpha > 0 }
+        tabsUI.splitTip.tabDragged(in: list, browser: self)
+    }
+
     /// Separate Tabs, from a split's entry in the strip or the sidebar: its two tabs are tabs of
     /// their own again. When the split is on screen, the focused page takes the window.
     func separateSplit(_ id: UUID) {

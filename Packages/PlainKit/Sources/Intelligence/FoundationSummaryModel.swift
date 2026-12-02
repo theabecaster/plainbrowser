@@ -45,6 +45,11 @@ public final class FoundationSummaryModel: SummaryModel {
         }
     }
 
+    public func supports(language: String) async -> Bool {
+        let model = model
+        return await Task.detached(priority: .utility) { model.supportsLocale(Locale(identifier: language)) }.value
+    }
+
     public var contextTokens: Int { model.contextSize }
 
     public func prewarm(_ kind: SummaryKind) {
@@ -127,9 +132,13 @@ public final class FoundationSummaryModel: SummaryModel {
             case .unsupportedLanguageOrLocale: return .unsupportedLanguage
             case .contextSizeExceeded: return .contextExceeded
             case .rateLimited: return .busy
+            case .timeout: return .timedOut
+            // Capability, transcript and guide errors are Plain's own mistakes: the generic line.
             default: return .failed
             }
         }
+        // A fresh session per request makes this rare (a prewarmed session reused too soon).
+        if let error = error as? LanguageModelSession.Error, error == .concurrentRequests { return .busy }
         if error is SystemLanguageModel.Error { return .unavailable }
         return .failed
     }

@@ -1004,6 +1004,9 @@ import Testing
         translatable.isForeignLanguage = true
         translatable.isUnreadLanguage = true
         #expect(!ControlRules(translatable).summarizePage, "Translate Page helps there")
+        var unsupported = article
+        unsupported.isSummaryLanguage = false
+        #expect(!ControlRules(unsupported).summarizePage, "the model can't write in the page's language: it could only fail")
         var start = ChromeState()
         start.hasTab = true
         start.isAIAvailable = true

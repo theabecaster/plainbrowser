@@ -38,6 +38,19 @@ public nonisolated enum IntroGate {
     private static let seenThisLaunch = OSAllocatedUnfairLock(initialState: false)
 }
 
+/// What the intro taught on this phone, so a later one-time tip doesn't teach it again
+/// (the shell's `FeatureTips`).
+public nonisolated enum IntroTaught {
+    /// User-defaults key: the summaries step showed "Pinch in on a page to summarize it."
+    public static let pinchKey = "PlainIntroTaughtPinch"
+
+    public static var pinchToSummarize: Bool { TestIsolation.defaults.bool(forKey: pinchKey) }
+
+    public static func markPinch(defaults: UserDefaults = TestIsolation.defaults) {
+        defaults.set(true, forKey: pinchKey)
+    }
+}
+
 /// The intro's default-browser step and the empty-tab card share one switch:
 /// `FixedChoices.defaultBrowserPromptsEnabled`, plus a Debug launch argument to see them.
 public nonisolated enum DefaultBrowserPrompts {

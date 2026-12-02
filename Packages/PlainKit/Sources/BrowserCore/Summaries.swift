@@ -93,6 +93,11 @@ public struct SummaryDraft: Sendable, Equatable {
         self.sections = sections
     }
 
+    /// At least one point has text: something worth reading (a heading alone is not).
+    public var hasPoints: Bool {
+        sections.contains { $0.points.contains { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
+    }
+
     /// Nothing written yet.
     public var isEmpty: Bool {
         title.isEmpty && sections.allSatisfy { $0.heading.isEmpty && $0.points.allSatisfy(\.text.isEmpty) }
@@ -124,14 +129,23 @@ public struct SummaryDraft: Sendable, Equatable {
 }
 
 /// Why a summary couldn't be written. Each has Plain's own sentence (docs/ui-reference.md,
-/// wording: never the model's or WebKit's text).
-public enum SummaryFailure: Sendable, Equatable {
+/// wording: never the model's or WebKit's text, and never the system feature's name: the user
+/// asked for a summary, and the line says what happened to it).
+public enum SummaryFailure: Sendable, Equatable, CaseIterable {
     /// The results page gave no results to read.
     case noResults
+    /// The results page couldn't be read: the engine showed a challenge (a captcha) or took too
+    /// long. Searching by hand gets past it.
+    case resultsUnreadable
     /// No result page could be read within the time budget.
     case nothingReadable
     /// Summarize Page found no text on the page.
     case pageUnreadable
+    /// Summarize Page's read of the page ran out of time.
+    case pageTooSlow
+    /// The page is too long for the model even cut down to the last fitting step
+    /// (`FixedChoices.summaryContextRetryScales`).
+    case tooLong
     /// The phone is offline.
     case offline
     /// The model declined the topic (Apple's guardrails) or refused.
@@ -142,32 +156,49 @@ public enum SummaryFailure: Sendable, Equatable {
     /// or can't run here).
     case unavailable
     /// The system held the model back for now (rate limited, for example while Plain was in the
-    /// background).
+    /// background, or another request still running).
     case busy
+    /// The model took longer than the system allows.
+    case tookTooLong
     /// Anything else.
     case failed
 
-    public var message: String {
-        switch self {
+    /// One sentence that says what happened to a summary of `subject`. The button under it
+    /// (Try Again, Search Instead) is the next step, so the line never repeats it.
+    public func message(for subject: SummarySubject) -> String {
+        let isPage = if case .page = subject { true } else { false }
+        return switch self {
         case .noResults: "No results to read for this search."
+        case .resultsUnreadable: "Plain couldn't read the search results."
         case .nothingReadable: "None of the results could be read in time."
         case .pageUnreadable: "This page has no text to summarize."
-        case .offline: "You're offline. Connect to the internet and try again."
-        case .declined: "Apple Intelligence can't summarize this."
-        case .unsupportedLanguage: "Apple Intelligence doesn't support this language yet."
-        case .unavailable: "Apple Intelligence isn't available right now."
-        case .busy: "Apple Intelligence is busy. Try again in a moment."
+        case .pageTooSlow: "This page took too long to read."
+        case .tooLong: "This page is too long to summarize."
+        case .offline: "You're offline."
+        case .declined: isPage ? "This page can't be summarized." : "This search can't be summarized."
+        case .unsupportedLanguage:
+            isPage ? "Summaries don't support this page's language yet." : "Summaries don't support this language yet."
+        case .unavailable: "Summaries aren't available right now."
+        case .busy: "Summaries are busy right now."
+        case .tookTooLong: "The summary took too long."
         case .failed: "The summary couldn't be written."
         }
     }
 
-    /// A second try can help: a slow network or a passing failure. The model's own answers
-    /// (declined, unsupported, unavailable) would come out the same.
+    /// A second try can help: a slow network, a busy model or a passing failure. The model's own
+    /// answers (declined, unsupported, unavailable, too long) would come out the same.
     public var canRetry: Bool {
         switch self {
-        case .nothingReadable, .offline, .failed, .busy: true
-        case .noResults, .pageUnreadable, .declined, .unsupportedLanguage, .unavailable: false
+        case .nothingReadable, .pageTooSlow, .offline, .busy, .tookTooLong, .failed: true
+        case .noResults, .resultsUnreadable, .pageUnreadable, .tooLong, .declined, .unsupportedLanguage, .unavailable: false
         }
+    }
+
+    /// Ended part way, the points already written are still worth reading: the answer's room ran
+    /// out, the model ran out of time or was held back. A declined or unsupported summary is
+    /// never shown.
+    public var keepsWrittenPoints: Bool {
+        self == .failed || self == .tookTooLong || self == .busy
     }
 }
 

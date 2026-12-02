@@ -18,9 +18,9 @@ final class GestureUIState {
         manager.levelsOfUndo = 1
         return manager
     }()
-    /// The pinch in on a page that opens the tab overview on wide screens (`+Gestures`).
+    /// The pinch in on a page that summarizes it (`+Gestures`).
     var pinch: UIPinchGestureRecognizer?
-    var pinchDelegate: PinchToOverview?
+    var pinchDelegate: PinchToSummarize?
     /// The Back and Forward menus as last applied, so a pass changes them only when they change.
     var historyMenus: (back: Bool, forward: Bool) = (false, false)
 }

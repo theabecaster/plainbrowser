@@ -79,6 +79,7 @@ extension BrowserViewController {
         state.isForeignLanguage = tab.translationTarget != nil
         if let language = tab.pageLanguage {
             state.isUnreadLanguage = !PageLanguage.isRead(language.maximalIdentifier, preferred: Locale.preferredLanguages)
+            state.isSummaryLanguage = session.summaries.supports(language) != false
         }
         state.isTranslated = tab.translation != .original
         state.darkPages = tab.darkPages.page

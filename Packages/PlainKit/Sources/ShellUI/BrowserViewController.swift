@@ -1624,7 +1624,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if pageInset.pending != nil { applyPendingInset() }
 
         let tracking = scrollView.isTracking
-        if tracking { trackPull(top - offset) }
+        // Two fingers are a zoom (or the pinch to summarize, whose bounce below the smallest zoom
+        // moves the page down): never a pull, so the refresh arrow stays away.
+        if tracking { trackPull(scrollView.isZooming || scrollView.isZoomBouncing ? 0 : top - offset) }
         // Only the user's scrolling moves the bar: a page's own scroll, a zoom or the rise at the
         // end (`applyPendingInset`) leave it alone.
         guard tracking || scrollView.isDecelerating else { return }

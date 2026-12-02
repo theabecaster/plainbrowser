@@ -57,6 +57,8 @@ final class TabsUIState {
     var pendingToast: (() -> Void)?
     /// The one-time hint for the tabs slot's long press.
     let tip = TabsTipPresenter()
+    /// The drag-to-split tip over the strip or the sidebar (`FeatureTips`).
+    let splitTip = SplitTipPresenter()
     /// The edge swipe back that closes a link-opened tab on its first page.
     let openerSwipe = OpenerEdgeSwipe()
     /// The swipe in from the sidebar's edge while it is hidden (`SidebarEdgeSwipe`).

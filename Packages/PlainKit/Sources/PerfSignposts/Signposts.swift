@@ -631,8 +631,8 @@ public enum Signposts {
     public static let historyMenu: StaticString = "nav.historyMenu"
     /// Event: a page picked from that list (message: the offset, negative is back).
     public static let historyJump: StaticString = "nav.historyJump"
-    /// Event: a pinch in on a page at its smallest zoom opened the tab overview (wide screens).
-    public static let pinchToOverview: StaticString = "gallery.pinch"
+    /// Event: a pinch in on a page at its smallest zoom, lifted past the line, summarizes it.
+    public static let summaryPinch: StaticString = "summary.pinch"
     /// Event: the system's undo (shake, three-finger swipe, ⌘Z) reopened the last closed tab.
     public static let undoCloseTab: StaticString = "tab.undoClose"
     /// Interval: the refresh arrow spinning after a pull, until the page's load ends.

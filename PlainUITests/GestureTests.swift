@@ -2,8 +2,9 @@ import XCTest
 
 /// Safari's gestures and keys in Plain (docs/research/gestures.md): the hardware keyboard's
 /// shortcuts, the history list on a long press of Back and Forward, Close All Tabs from the tabs
-/// button, the system's undo for a close, pull to refresh, and on the Duo's inner screen the pinch
-/// in to the overview and the trailing edge going forward before it opens the side pane.
+/// button, the system's undo for a close, pull to refresh, the pinch in that summarizes a page
+/// (every screen), and on the Duo's inner screen the trailing edge going forward before it opens
+/// the side pane.
 @MainActor
 final class GestureTests: XCTestCase {
     private var server: TestServer!
@@ -233,23 +234,48 @@ final class GestureTests: XCTestCase {
         try XCTSkipUnless(width >= 600, "needs the Duo's inner screen (window is \(Int(width)) pt wide)")
     }
 
-    func testPinchInOnAPageOpensTheOverview() throws {
-        let app = try launch()
-        try skipUnlessWide(app)
-        // Two tabs: with a sidebar the overview needs another tab to show (Show All Tabs' rule).
-        // By touch, not keys: the simulator's folded Duo drops typed keys now and then.
-        go(app, to: "/a", heading: "Page A")
-        app.buttons["tabs"].firstMatch.press(forDuration: 1.0)
-        let newTab = app.buttons["menu.newTab"]
-        XCTAssertTrue(newTab.waitForExistence(timeout: 3))
-        newTab.tap()
-        go(app, to: "/pinch", heading: "Pinch")
-        // On a block in the page's middle, not on the web view: the web view runs under the top
-        // bar, and a pinch spread over all of it put a finger on the bar, so the page saw one.
+    // MARK: Pinch in: summarize (every screen)
+
+    /// A pinch in on an article at its smallest zoom summarizes it, on a phone and on a wide
+    /// screen alike (it no longer opens the tab overview there).
+    func testPinchInOnAnArticleSummarizesIt() throws {
+        let app = try launch(["-PlainTestSummaries"])
+        go(app, to: "/pinch-article", heading: "Pinch Article")
+        // Summarize Page needs Reader to have checked the page.
+        Thread.sleep(forTimeInterval: 1.5)
+        // On a block in the page, not on the web view: the web view runs under the bars, and a
+        // pinch spread over all of it put a finger on a bar, so the page saw one.
         let area = app.webViews.images["Pinch area"]
         XCTAssertTrue(area.waitForExistence(timeout: 3))
         area.pinch(withScale: 0.4, velocity: -1)
-        XCTAssertTrue(app.scrollViews["tabGallery"].waitForExistence(timeout: 3), "the pinch in shows all tabs")
+        XCTAssertTrue(app.staticTexts["Summary"].waitForExistence(timeout: 4), "the pinch in summarizes the article")
+        XCTAssertTrue(app.staticTexts["The short answer"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.scrollViews["tabGallery"].exists, "no tab overview from a pinch")
+    }
+
+    /// A page with no article: the pinch is WebKit's bounce and nothing else.
+    func testPinchInOnAPageWithoutAnArticleDoesNothing() throws {
+        let app = try launch(["-PlainTestSummaries"])
+        go(app, to: "/pinch", heading: "Pinch")
+        let area = app.webViews.images["Pinch area"]
+        XCTAssertTrue(area.waitForExistence(timeout: 3))
+        area.pinch(withScale: 0.4, velocity: -1)
+        XCTAssertFalse(app.staticTexts["Summary"].waitForExistence(timeout: 2))
+        XCTAssertFalse(app.scrollViews["tabGallery"].exists)
+    }
+
+    /// A pinch that starts zoomed in stays WebKit's zoom, even when it closes past the smallest
+    /// zoom on the way.
+    func testPinchStartingZoomedInStaysZoom() throws {
+        let app = try launch(["-PlainTestSummaries"])
+        go(app, to: "/pinch-article", heading: "Pinch Article")
+        Thread.sleep(forTimeInterval: 1.5)
+        let area = app.webViews.images["Pinch area"]
+        XCTAssertTrue(area.waitForExistence(timeout: 3))
+        area.pinch(withScale: 2.5, velocity: 2)
+        Thread.sleep(forTimeInterval: 0.8)
+        area.pinch(withScale: 0.2, velocity: -1)
+        XCTAssertFalse(app.staticTexts["Summary"].waitForExistence(timeout: 2), "a zoom out is not a summary")
     }
 
     func testTrailingEdgeGoesForwardBeforeItOpensTheSidePane() throws {

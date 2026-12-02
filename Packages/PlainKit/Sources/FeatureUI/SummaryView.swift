@@ -4,6 +4,7 @@ import DesignSystem
 import Observation
 import PerfSignposts
 import SwiftUI
+import TipKit
 
 /// What the summary screen shows, fed by the shell from the summary pipeline. Structure changes
 /// (a stage, a source's state, a new section or point) show at once; the words of a point that is
@@ -21,6 +22,9 @@ import SwiftUI
     /// Browse for Me's way out: the ordinary search for the same words.
     @ObservationIgnored public var onSearchInstead: ((String) -> Void)?
     @ObservationIgnored public var onDone: () -> Void = {}
+    /// A one-time tip under the title (the shell's pinch-to-summarize tip), set before the sheet
+    /// shows so the summary never moves down for it.
+    @ObservationIgnored public var tip: (any Tip)?
 
     @ObservationIgnored private var pending: SummaryProgress?
     @ObservationIgnored private var flush: Task<Void, Never>?
@@ -90,6 +94,13 @@ public struct SummaryView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     header
+                    if let tip = model.tip {
+                        // On a paper card, as the sheet's other cards, with the accent's glyph.
+                        TipView(tip)
+                            .tipBackground(Style.card)
+                            .tint(Style.accent)
+                            .accessibilityIdentifier("summaryTip")
+                    }
                     if showsReading { readingList.transition(.opacity) }
                     if !progress.draft.isEmpty { summary.transition(.opacity) }
                     if case .failed(let failure) = progress.stage { failureView(failure).transition(.opacity) }
@@ -260,7 +271,7 @@ public struct SummaryView: View {
 
     private func failureView(_ failure: SummaryFailure) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(failure.message)
+            Text(failure.message(for: progress.subject))
                 .font(.body)
                 .foregroundStyle(Style.ink)
                 .accessibilityIdentifier("summaryFailure")

@@ -6,6 +6,7 @@ import Intelligence
 import PerfSignposts
 import Reader
 import SwiftUI
+import TipKit
 import UIKit
 import WebEngine
 
@@ -95,14 +96,20 @@ extension BrowserViewController {
         startRun(input, on: screen)
     }
 
-    func summarizePage() {
+    /// Where Summarize Page came from: the menu (the pinch tip may show in its sheet) or the
+    /// pinch (which retires that tip).
+    enum SummarizeSource { case menu, pinch }
+
+    func summarizePage(from source: SummarizeSource = .menu) {
         guard let tab = currentTab, let page = session.pool.webView(for: tab), let url = pageAddress else { return }
         // A page Screen Time covers has no text to give.
         guard pageContentIsReadable(tab) else { return Haptic.nothingThere.play() }
         let title = tab.title.isEmpty ? BrowseForMe.siteName(url) : tab.title
         guard let screen = presentSummary(
-            SummaryProgress(subject: .page(title: title, url: url), stage: .writing), isPrivate: tab.isPrivate
+            SummaryProgress(subject: .page(title: title, url: url), stage: .writing), isPrivate: tab.isPrivate,
+            tip: source == .menu && presentedViewController == nil ? PinchToSummarizeTip.forMenuSummary() : nil
         ) else { return }
+        if source == .pinch { PinchToSummarizeTip.pinchUsed() }
         // Weak: a page closed meanwhile has no text to give.
         let input = SummaryRun.Input.page(title: title, url: url) { [weak self, weak page, weak tab] in
             // Read again on each run (Try Again too): a limit that came meanwhile covers it.
@@ -115,10 +122,11 @@ extension BrowserViewController {
 
     /// Shows the summary sheet with its first state and wires its actions, or nil when another
     /// sheet is up (nothing then starts out of sight). Replaces a summary kept from before.
-    private func presentSummary(_ progress: SummaryProgress, isPrivate: Bool) -> SummaryScreenModel? {
+    private func presentSummary(_ progress: SummaryProgress, isPrivate: Bool, tip: (any Tip)? = nil) -> SummaryScreenModel? {
         guard presentedViewController == nil else { return nil }
         cancelSummary()
         let screen = SummaryScreenModel(progress: progress)
+        screen.tip = tip
         screen.onDone = { [weak self] in self?.closeSheet() }
         screen.onOpenSource = { [weak self] url, background in self?.openSummarySource(url, background: background) }
         screen.onRetry = { [weak self, weak screen] in
@@ -169,6 +177,9 @@ extension BrowserViewController {
             guard let screen else { return }
             let before = screen.progress.stage
             screen.apply(progress)
+            // The model went away under the run: read its state again, so the entries leave now
+            // (and come back by themselves once it is ready), not on the next return to the app.
+            if progress.stage == .failed(.unavailable), before != progress.stage { self?.session.summaries.refresh() }
             // Done or failed, once, while the sheet shows it: the user waited (haptics plan, §4.8).
             // Behind a source, the sheet says so when it comes back.
             guard let self, let haptic = progress.stage.outcomeHaptic(after: before), self.isShowingSummarySheet else { return }

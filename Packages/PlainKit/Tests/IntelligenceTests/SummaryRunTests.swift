@@ -125,7 +125,7 @@ import Testing
         let (blockedRun, blockedRecorder) = browse(browsing: blocked)
         blockedRun.start()
         await blockedRun.finished()
-        #expect(blockedRecorder.reports.last?.stage == .failed(.noResults))
+        #expect(blockedRecorder.reports.last?.stage == .failed(.resultsUnreadable))
     }
 
     /// The model went away on the way (switched-off features): the run stops at once and its last
@@ -151,6 +151,7 @@ import Testing
     /// Held back by the system (rate limited): a second try can work.
     @Test func aBusyModelOffersTryAgain() async throws {
         let model = ScriptedSummaryModel(pace: .milliseconds(1), failure: .busy)
+        model.failsBeforeWriting = true
         let (run, recorder) = browse(model: model)
         run.start()
         await run.finished()
@@ -234,7 +235,7 @@ import Testing
 
     /// The page takes 600 s: the run ends only by giving it up at `pageRead` (a run that waited
     /// hits the time limit).
-    @Test(.timeLimit(.minutes(1))) func aPageThatNeverAnswersSaysItHasNoText() async throws {
+    @Test(.timeLimit(.minutes(1))) func aPageThatNeverAnswersSaysItWasTooSlow() async throws {
         let recorder = Recorder()
         var budgets = Self.budgets
         budgets.pageRead = .milliseconds(200)
@@ -247,7 +248,7 @@ import Testing
         ) { recorder.reports.append($0) }
         run.start()
         await run.finished()
-        #expect(recorder.reports.last?.stage == .failed(.pageUnreadable))
+        #expect(recorder.reports.last?.stage == .failed(.pageTooSlow))
     }
 
     /// The page answers only when the test lets it: a run that ends while the page still hasn't
@@ -269,7 +270,7 @@ import Testing
         run.start()
         await run.finished()
         // Only the test answers the page, and it hasn't yet: the run ended without the page.
-        #expect(recorder.reports.last?.stage == .failed(.pageUnreadable))
+        #expect(recorder.reports.last?.stage == .failed(.pageTooSlow))
         #expect(!page.fellBack, "the run ended before the page's fallback answer")
         page.answer()
     }
@@ -310,6 +311,72 @@ import Testing
         #expect(last.stage == .done)
         #expect(last.citedSources.map(\.site) == ["handbook.example"])
         #expect(last.draft.sections.flatMap(\.points).allSatisfy { $0.sources == [1] })
+    }
+
+    // MARK: Failures with their own line
+
+    func summarizePage(
+        model: ScriptedSummaryModel, read: @escaping @MainActor @Sendable () async throws -> ReaderText?
+    ) -> (SummaryRun, Recorder) {
+        let recorder = Recorder()
+        let run = SummaryRun(
+            .page(title: "Tides", url: URL(string: "https://sea.example/tides")!, read: read), model: model, budgets: Self.budgets
+        ) { recorder.reports.append($0) }
+        return (run, recorder)
+    }
+
+    static let article = ReaderText(
+        title: "Tides", text: String(repeating: "The sea rises and falls twice a day. ", count: 40), url: URL(string: "https://sea.example/tides")
+    )
+
+    /// The model keeps saying the prompt is over its room: half, then a quarter, then one line.
+    @Test func aPageTooLongForEveryStepSaysSo() async throws {
+        let model = ScriptedSummaryModel(pace: .milliseconds(1), failure: .contextExceeded)
+        model.failsBeforeWriting = true
+        let (run, recorder) = summarizePage(model: model) { Self.article }
+        run.start()
+        await run.finished()
+        #expect(model.requests.count == 1 + FixedChoices.summaryContextRetryScales.count)
+        #expect(recorder.reports.last?.stage == .failed(.tooLong))
+    }
+
+    /// A page read that fails (a script error) can be tried again; one with too little text can't.
+    @Test func aPageReadThatFailsOffersTryAgain() async throws {
+        let (run, recorder) = summarizePage(model: ScriptedSummaryModel()) { throw URLError(.unknown) }
+        run.start()
+        await run.finished()
+        #expect(recorder.reports.last?.stage == .failed(.failed))
+        let (empty, emptyRecorder) = summarizePage(model: ScriptedSummaryModel()) { nil }
+        empty.start()
+        await empty.finished()
+        #expect(emptyRecorder.reports.last?.stage == .failed(.pageUnreadable))
+    }
+
+    /// Out of time after a point was written: the point stays. Busy after a point: the line.
+    @Test func aModelOutOfTimeKeepsWhatItWrote() async throws {
+        let (run, recorder) = summarizePage(model: ScriptedSummaryModel(pace: .milliseconds(1), failure: .timedOut)) { Self.article }
+        run.start()
+        await run.finished()
+        let last = try #require(recorder.reports.last)
+        #expect(last.stage == .done)
+        #expect(last.draft.hasPoints)
+
+        let early = ScriptedSummaryModel(pace: .milliseconds(1), failure: .timedOut)
+        early.failsBeforeWriting = true
+        let (earlyRun, earlyRecorder) = summarizePage(model: early) { Self.article }
+        earlyRun.start()
+        await earlyRun.finished()
+        #expect(earlyRecorder.reports.last?.stage == .failed(.tookTooLong))
+    }
+
+    /// Every source read failed because the connection went: "offline", not "in time".
+    @Test func sourcesLostToTheConnectionSayOffline() async throws {
+        let browsing = ScriptedBrowsing(resultsDelay: .milliseconds(5), pageDelay: .milliseconds(5))
+        browsing.pageError = URLError(.notConnectedToInternet)
+        let (run, recorder) = browse(browsing: browsing)
+        run.start()
+        await run.finished()
+        #expect(recorder.reports.last?.stage == .failed(.offline))
     }
 
     // MARK: Prompt

@@ -1266,6 +1266,13 @@ public enum FixedChoices {
     /// A prompt the model counts over its room is cut to this share of the room it would need:
     /// a tenth below the count, since cutting at paragraph ends removes less than asked.
     public static let summaryRefitMargin = 0.9
+    /// The model still says the prompt is over its room (its count and the real prompt disagree):
+    /// the text is fitted again to these shares of its room, in turn, before the page counts as
+    /// too long. Half, then a quarter: each step costs one more model start (about a second
+    /// before any words), and a quarter of a page's share still holds its opening and a spread
+    /// of its paragraphs. Was a single half (2026-11-27); the second step keeps a long page from
+    /// failing for a miscount.
+    public static let summaryContextRetryScales: [Double] = [0.5, 0.25]
     /// A result's title read from a results page at most (characters): a long headline, never a
     /// whole snippet.
     public static let browseResultTitleLength = 300
@@ -1318,10 +1325,24 @@ public enum FixedChoices {
     /// A long press on Back or Forward lists this many pages of the tab's history, nearest first,
     /// as Safari's does. More scrolls off a phone's menu and is never reached by hand.
     public static let historyMenuLimit = 15
-    /// On a wide screen a pinch in on a page already at its smallest zoom opens the tab overview,
-    /// as on Safari for iPad: the fingers must close to this share of their start. Less is
-    /// WebKit's own zoom bounce, which a reader makes all the time.
-    public static let pinchToOverviewScale = 0.7
+    /// A pinch in on a page already at its smallest zoom summarizes it, as Arc Search's does
+    /// (owner, 2026-12-02: on every screen; it was the tab overview on wide screens, as Safari on
+    /// iPad): the fingers must close to this share of their start, where a tick says it is armed.
+    /// Less is WebKit's own zoom bounce, which a reader makes all the time.
+    public static let pagePinchArmScale = 0.7
+    /// An armed pinch opened back past this share is disarmed (a lighter tick). The gap to
+    /// `pagePinchArmScale` keeps fingers resting near the line from ticking again and again.
+    public static let pagePinchDisarmScale = 0.78
+    /// The pinch-to-summarize tip shows in the summary sheet when Summarize Page was chosen from
+    /// the menu after this many earlier times: the user wants summaries, and the gesture saves
+    /// the trip to the menu. Not the first time (they are still finding the feature). TipKit's
+    /// event rule takes only a literal, so `PinchToSummarizeTip.rules` repeats this number.
+    public static let pinchTipMenuSummaries = 2
+    /// The drag-to-split tip shows after this many tab drags in the strip or the sidebar on a
+    /// screen where a split can show: the user moves tabs there, so dropping one on another is
+    /// the next thing worth knowing. Three, so a single tidy-up doesn't bring it.
+    /// `SplitDragTip.rules` repeats this number (TipKit takes a literal).
+    public static let splitTipDrags = 3
     /// The trailing edge swipe on the Duo's inner screen goes forward while the page has somewhere
     /// forward, as every browser's does, and opens the side pane only where forward has nothing
     /// to do. Back's edge already works this way (the opener swipe takes over only without

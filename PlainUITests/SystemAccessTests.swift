@@ -240,7 +240,7 @@ final class SystemAccessTests: XCTestCase {
         app.activate()
         let failure = app.staticTexts["summaryFailure"]
         XCTAssertTrue(failure.waitForExistence(timeout: 5))
-        XCTAssertEqual(failure.label, "Apple Intelligence isn't available right now.")
+        XCTAssertEqual(failure.label, "Summaries aren't available right now.")
         XCTAssertFalse(app.buttons["summaryTryAgain"].exists)
         shot("a1-summary-ended")
         app.buttons["Done"].tap()

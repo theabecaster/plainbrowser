@@ -134,6 +134,43 @@ final class SummaryTests: XCTestCase {
         app.buttons["Done"].tap()
     }
 
+    /// A failure is one line of Plain's, with Try Again only where a second try can help.
+    func testFailureLinesSayWhatHappened() throws {
+        for (failure, line, retries) in [
+            ("declined", "This page can't be summarized.", false), ("busy", "Summaries are busy right now.", true),
+        ] {
+            let app = try launch(["-PlainTestSummaries", "-PlainSummaryFailure", failure])
+            go(app, to: "/article", heading: "The Quiet Page")
+            Thread.sleep(forTimeInterval: 1)
+            openPageMenu(app)
+            let summarize = app.buttons["menu.summarize"]
+            XCTAssertTrue(summarize.waitForExistence(timeout: 3))
+            summarize.tap()
+            let message = app.staticTexts["summaryFailure"]
+            XCTAssertTrue(message.waitForExistence(timeout: 8))
+            XCTAssertEqual(message.label, line)
+            XCTAssertEqual(app.buttons["summaryTryAgain"].exists, retries)
+            Thread.sleep(forTimeInterval: 0.6)
+            shot("f-\(failure)")
+            app.terminate()
+        }
+    }
+
+    /// The pinch tip in the sheet of a summary chosen from the menu (forced here: its time is
+    /// after a few menu summaries).
+    func testPinchTipInTheSummarySheet() throws {
+        let app = try launch(["-PlainTestSummaries", "-PlainShowTip", "pinch"])
+        go(app, to: "/article", heading: "The Quiet Page")
+        Thread.sleep(forTimeInterval: 1)
+        openPageMenu(app)
+        let summarize = app.buttons["menu.summarize"]
+        XCTAssertTrue(summarize.waitForExistence(timeout: 3))
+        summarize.tap()
+        XCTAssertTrue(app.staticTexts["Pinch to Summarize"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["The short answer"].waitForExistence(timeout: 15))
+        shot("t1-pinch-tip")
+    }
+
     /// Without the on-device model, neither entry is there, and nothing says why.
     func testEntriesLeftOutWithoutTheModel() throws {
         let app = try launch(["-PlainAIUnavailable"])

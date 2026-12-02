@@ -71,6 +71,7 @@ final class SideTabs: SideTabsDataSource {
         } else {
             engineTabs.move(id, to: tabIndex)
         }
+        host?.tabDraggedInList()
     }
 
     func separateSplit(_ id: UUID) {
@@ -84,6 +85,7 @@ final class SideTabs: SideTabsDataSource {
     /// A tab dragged onto another's row: the two show as one split; a drawer closes to show it.
     func combine(_ tab: UUID, onto target: UUID) -> Bool {
         guard let host, host.combineTabs(tab, onto: target) else { return false }
+        SplitDragTip.splitByDrag()
         host.collapseFloatingSidebar()
         return true
     }

@@ -43,14 +43,22 @@ struct TabsMenuTip: Tip {
 
     /// Tips stay off under UI tests and perf runs (any `-Plain…` launch argument), where a popover
     /// would cover the buttons the tests tap.
+    /// Debug builds take `-PlainShowTip pinch|split`: that one tip shows whenever its moment
+    /// comes, in an isolated store, for the captures.
     static var isEnabled: Bool {
-        !ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("-Plain") }
+        let arguments = ProcessInfo.processInfo.arguments
+        #if DEBUG
+        if FeatureTips.forcedTip(arguments) != nil, TestIsolation.mode(for: arguments) != .off { return true }
+        #endif
+        return !arguments.contains { $0.hasPrefix("-Plain") }
     }
 
     /// TipKit's datastore: the app's own normally; in an isolated test run a temporary folder, so
     /// a test that ever turns tips on never counts toward, or uses up, the owner's tip.
     static var configuration: [Tips.ConfigurationOption] {
         guard let folder = TestIsolation.folder("Tips") else { return [] }
+        // TipKit refuses a datastore folder that isn't there yet.
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return [.datastoreLocation(.url(folder))]
     }
 }
@@ -67,7 +75,7 @@ final class TabsTipPresenter {
     /// Starts listening, once, after launch.
     func start(in browser: BrowserViewController) {
         guard task == nil, TabsMenuTip.isEnabled else { return }
-        try? Tips.configure(TabsMenuTip.configuration)
+        FeatureTips.configureOnce()
         task = Task { [weak self, weak browser] in
             for await shouldDisplay in TabsMenuTip().shouldDisplayUpdates {
                 guard let self, let browser else { return }
@@ -96,7 +104,8 @@ final class TabsTipPresenter {
     /// Call when the screen settles (the gallery or a sheet closed, the buttons changed).
     func showIfPossible(in browser: BrowserViewController) {
         guard wantsToShow, popover == nil, browser.presentedViewController == nil, !browser.isShowingGallery,
-              !browser.isEditingAddress, browser.rules.tabsSlot == .tabs, browser.view.window != nil else { return }
+              !browser.isEditingAddress, browser.rules.tabsSlot == .tabs, browser.view.window != nil,
+              FeatureTips.claimLaunchSlot() else { return }
         let source: any UIPopoverPresentationControllerSourceItem = browser.usesVerticalBar
             ? (browser.barItems[.tabs] ?? browser.buttonBar.button(.tabs))
             : browser.buttonBar.button(.tabs)

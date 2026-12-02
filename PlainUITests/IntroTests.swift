@@ -195,6 +195,8 @@ final class IntroTests: XCTestCase {
         let app = launch(["-PlainAIAvailability", "available"])
         reachBrowseForMe(app)
         XCTAssertTrue(app.staticTexts["introAIAvailableLine"].waitForExistence(timeout: 3))
+        // Where summaries run, the gesture that gets one from a page.
+        XCTAssertTrue(app.descendants(matching: .any)["introPinchHint"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.buttons["introTurnOnAI"].exists, "an available model needs no setup button")
         let demo = app.buttons["introBrowseDemo"]
         XCTAssertTrue(demo.waitForExistence(timeout: 3))
@@ -236,6 +238,7 @@ final class IntroTests: XCTestCase {
         reachBrowseForMe(app)
         let notNow = app.buttons["introAINotNow"]
         XCTAssertTrue(notNow.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.descendants(matching: .any)["introPinchHint"].exists, "no pinch hint while summaries are off")
         notNow.tap()
         assertSearchFieldFocused(app)
     }

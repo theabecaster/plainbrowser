@@ -130,13 +130,23 @@ public struct SummaryBudgets: Sendable {
             await read(found)
             guard !Task.isCancelled else { return }
             let read = numberReadSources()
-            guard !read.isEmpty else { return finish(.failed(.nothingReadable)) }
+            // Nothing read because the connection went: say that, not "in time".
+            guard !read.isEmpty else { return finish(.failed(readsWentOffline ? .offline : .nothingReadable)) }
             update { $0.stage = .writing }
             await write(SummaryRequest(subject: progress.subject, sources: read))
         case .page(let title, let url, let read):
-            let text = try? await abandoning(after: budgets.pageRead) { try await read() }
+            // Three endings, each its own line: the read ran out of time (outer nil), it failed
+            // (a script error: a second try can work), or it found too little text (inner nil).
+            let answer: ReaderText??
+            do {
+                answer = try await abandoning(after: budgets.pageRead) { try await read() }
+            } catch {
+                guard !Task.isCancelled else { return }
+                return finish(.failed(.failed))
+            }
             guard !Task.isCancelled else { return }
-            guard let text = text ?? nil, text.text.count >= FixedChoices.browseMinimumText else {
+            guard let answer else { return finish(.failed(.pageTooSlow)) }
+            guard let text = answer, text.text.count >= FixedChoices.browseMinimumText else {
                 return finish(.failed(.pageUnreadable))
             }
             let source = SourceText(number: 1, title: title, site: BrowseForMe.siteName(url), text: text.text)
@@ -153,7 +163,10 @@ public struct SummaryBudgets: Sendable {
             finish(.failed(.noResults))
             return nil
         }
-        var offline = false
+        // Why the results pages gave nothing: offline first; then an engine that answered with no
+        // results (the search has none); else none could be read (a challenge, a timeout, a load
+        // error), which searching by hand gets past.
+        var offline = false, unreadable = false, answered = false
         for page in BrowseForMe.resultsPages(for: query, engine: engine) {
             update { $0.stage = .searching(engine: page.engineName) }
             let signposter = Signposts.signposter
@@ -163,16 +176,17 @@ public struct SummaryBudgets: Sendable {
                 let organic = BrowseForMe.organicResults(links ?? [], engineHosts: page.engineHosts)
                 signposter.endInterval(Signposts.summaryResults, state, "\(organic.count) results")
                 if !organic.isEmpty { return organic }
+                if links == nil { unreadable = true } else { answered = true }
             } catch is CancellationError {
                 signposter.endInterval(Signposts.summaryResults, state, "cancelled")
                 return nil
             } catch {
                 signposter.endInterval(Signposts.summaryResults, state, "failed")
-                if let error = error as? URLError, Self.offlineCodes.contains(error.code) { offline = true }
+                if let error = error as? URLError, Self.offlineCodes.contains(error.code) { offline = true } else { unreadable = true }
             }
             if Task.isCancelled { return nil }
         }
-        finish(.failed(offline ? .offline : .noResults))
+        finish(.failed(offline ? .offline : answered ? .noResults : unreadable ? .resultsUnreadable : .noResults))
         return nil
     }
 
@@ -201,7 +215,7 @@ public struct SummaryBudgets: Sendable {
         await withTaskGroup(of: (Int, ReaderText?).self) { group in
             for index in progress.sources.indices {
                 let url = startReading(index)
-                group.addTask { await Self.readOne(index, url, with: pages) }
+                group.addTask { await self.readOne(index, url, with: pages) }
             }
             group.addTask {
                 try? await Task.sleep(until: deadline, clock: clock)
@@ -237,7 +251,7 @@ public struct SummaryBudgets: Sendable {
                         update { $0.sources.append(SummarySource(url: result.url, title: result.title)) }
                         let index = progress.sources.count - 1
                         let url = startReading(index)
-                        group.addTask { await Self.readOne(index, url, with: pages) }
+                        group.addTask { await self.readOne(index, url, with: pages) }
                     }
                 }
                 if inFlight == 0 { break }
@@ -252,10 +266,19 @@ public struct SummaryBudgets: Sendable {
         }
     }
 
-    /// One source's text, or nil when it can't be read (a failure is a skip, not an error).
-    private static func readOne(_ index: Int, _ url: URL, with pages: any PageReading) async -> (Int, ReaderText?) {
-        (index, try? await pages.text(of: url))
+    /// One source's text, or nil when it can't be read (a failure is a skip, not an error). A
+    /// read that failed because the connection went is noted, for the line if nothing is read.
+    private func readOne(_ index: Int, _ url: URL, with pages: any PageReading) async -> (Int, ReaderText?) {
+        do {
+            return (index, try await pages.text(of: url))
+        } catch {
+            if let error = error as? URLError, Self.offlineCodes.contains(error.code) { readsWentOffline = true }
+            return (index, nil)
+        }
     }
+
+    /// A source read failed because the phone went offline.
+    private var readsWentOffline = false
 
     /// Reads in flight now.
     private var inFlight = 0
@@ -294,7 +317,7 @@ public struct SummaryBudgets: Sendable {
         signposter.endInterval(Signposts.summaryFit, fitState)
         guard !Task.isCancelled else { return }
         let writeState = signposter.beginInterval(Signposts.summaryWrite)
-        var retried = false
+        var smaller = FixedChoices.summaryContextRetryScales[...]
         while true {
             do {
                 for try await draft in model.write(fitted) {
@@ -309,17 +332,25 @@ public struct SummaryBudgets: Sendable {
                 signposter.endInterval(Signposts.summaryWrite, writeState, "done")
                 guard !Task.isCancelled else { return }
                 return finish(.done)
-            } catch SummaryModelError.contextExceeded where !retried && progress.draft.isEmpty {
-                // The estimate was off for this text: once more with half the room.
-                retried = true
-                fitted = await fit(request, condense: condense, scale: 0.5)
+            } catch SummaryModelError.contextExceeded where !progress.draft.hasPoints {
+                // A heading alone is not worth keeping: the smaller try starts clean.
+                if !progress.draft.isEmpty { update { $0.draft = SummaryDraft() } }
+                // The estimate was off for this text: again with less room, a step at a time.
+                guard let scale = smaller.popFirst(), !Task.isCancelled else {
+                    signposter.endInterval(Signposts.summaryWrite, writeState, "too long")
+                    guard !Task.isCancelled else { return }
+                    // A page's text is all one source: past the last step it is simply too long.
+                    // A search's room is shared by its sources, so this is a plain failure there.
+                    return finish(.failed(SummaryKind(request.subject) == .page ? .tooLong : .failed))
+                }
+                fitted = await fit(request, condense: condense, scale: scale)
             } catch {
                 signposter.endInterval(Signposts.summaryWrite, writeState, "failed")
                 guard !Task.isCancelled, !(error is CancellationError) else { return }
                 let failure = Self.failure(for: error)
-                // A summary cut short (the answer's room ran out) is still worth reading; one the
-                // model declined is not shown at all.
-                if failure == .failed, !progress.draft.isEmpty { return finish(.done) }
+                // A summary cut short (the answer's room or the model's time ran out) is still
+                // worth reading when it has a point; one the model declined is not shown at all.
+                if failure.keepsWrittenPoints, progress.draft.hasPoints { return finish(.done) }
                 update { $0.draft = SummaryDraft() }
                 return finish(.failed(failure))
             }
@@ -335,7 +366,8 @@ public struct SummaryBudgets: Sendable {
         case .unsupportedLanguage: .unsupportedLanguage
         case .unavailable: .unavailable
         case .busy: .busy
-        default: .failed
+        case .timedOut: .tookTooLong
+        case .contextExceeded, .failed, nil: .failed
         }
     }
 

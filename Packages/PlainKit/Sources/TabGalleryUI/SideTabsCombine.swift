@@ -202,7 +202,9 @@ extension SideTabsViewController {
             guard var state = separatePinch, let cell = splitCell(state.split) else { return }
             let armed: Bool
             let progress: CGFloat
-            if let start = state.startSpan, let span = Self.span(of: pinch) {
+            if let start = state.startSpan {
+                // A finger lifting first leaves one touch: the pinch keeps where the two left it.
+                guard let span = Self.span(of: pinch) else { return }
                 let travel = span - start
                 armed = SidebarCombine.separateArmed(travel: travel, wasArmed: state.isArmed)
                 progress = SidebarCombine.spread(travel: travel) / CGFloat(FixedChoices.sidebarSeparateTravel)

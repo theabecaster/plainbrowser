@@ -118,28 +118,16 @@ final class SidebarSplitDragTests: XCTestCase {
         shot("combined")
     }
 
-    /// ⌘Z separates a combine, then (after a pinch apart) rejoins: needs a hardware keyboard that
-    /// reaches the simulator, as TabCloseTests' ⌘Z test.
-    func testCommandZUndoesCombine() throws {
-        let app = try launch()
-        loadRows(app)
-        drag(row(app, "Plain Test A"), onto: tile(row(app, "Plain Test C")))
-        let split = splits(app).firstMatch
-        wait("one split") { split.exists && self.rows(app).count == 1 }
-        Thread.sleep(forTimeInterval: 0.6)
-        app.typeKey("z", modifierFlags: .command)
-        wait("three rows after the undo") { self.rows(app).count == 3 && !split.exists }
-    }
-
     func testDroppingBetweenRowsStillReorders() throws {
         let app = try launch()
         loadRows(app)
         let a = row(app, "Plain Test A"), c = row(app, "Plain Test C")
-        // Under the last row: between rows, never onto one.
-        let gap = tile(c, dy: 1).withOffset(CGVector(dx: 0, dy: 6))
-        drag(a, onto: gap, rest: 0.5)
-        wait("A moved to the end, three rows, no split") {
-            self.splits(app).count == 0 && self.rows(app).count == 3 && a.frame.minY > c.frame.minY
+        // The top quarter of the first row: the gap above it, never onto it. (Upward, away from
+        // the row's menu, which XCUITest's long press shows under the row.)
+        let gap = tile(a, dy: 0.1)
+        drag(c, onto: gap, rest: 0.5)
+        wait("C moved to the top, three rows, no split") {
+            self.splits(app).count == 0 && self.rows(app).count == 3 && c.frame.minY < a.frame.minY
         }
     }
 

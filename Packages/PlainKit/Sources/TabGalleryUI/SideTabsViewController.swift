@@ -541,7 +541,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         _ collectionView: UICollectionView, willEndContextMenuInteraction configuration: UIContextMenuConfiguration,
         animator: (any UIContextMenuInteractionAnimating)?
     ) {
-        MenuPresence.ended(configuration)
+        MenuPresence.ended(configuration, after: animator)
     }
 
     /// Close Other Tabs for the row at `indexPath` (a split's: both halves stay), asking first

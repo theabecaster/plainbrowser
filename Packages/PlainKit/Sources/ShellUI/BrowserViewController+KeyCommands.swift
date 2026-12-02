@@ -229,6 +229,16 @@ extension BrowserViewController {
     /// browser (so the system's undo finds the last close). Never takes them from a field, a
     /// page's form or a sheet. Runs on the next turn, after UIKit has settled who has them.
     func claimKeyFocusIfFree() {
+        // A menu holds the keys while it is up (a sidebar row's, lifted by the drag that just
+        // made a split): the claim would find them taken and give up, and once the menu goes
+        // nothing holds them, so ⌘Z reached no one. The claim waits for the menu to end.
+        if MenuPresence.isOpen {
+            Task { [weak self] in
+                await MenuPresence.untilClosed()
+                self?.claimKeyFocusIfFree()
+            }
+            return
+        }
         DispatchQueue.main.async { [weak self] in
             guard let self, view.window?.isKeyWindow == true, presentedViewController == nil,
                   !isEditingAddress, KeyFocusProbe.current() == nil else { return }

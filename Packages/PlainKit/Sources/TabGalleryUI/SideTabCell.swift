@@ -62,6 +62,16 @@ enum SideTabMetrics {
     }
 }
 
+extension MenuPresence {
+    /// A menu's end, once its dismissal has finished: until then the menu still holds the keys,
+    /// and whatever waits for it (the browser taking the keys back, the Page Appearance offer)
+    /// would find it still there.
+    static func ended(_ token: AnyObject, after animator: (any UIContextMenuInteractionAnimating)?) {
+        guard let animator else { return ended(token) }
+        animator.addCompletion { MainActor.assumeIsolated { ended(token) } }
+    }
+}
+
 extension UIView {
     /// A sidebar row's `frame` (left to right, in this row's coordinates) placed for the row's
     /// writing direction (`SideTabMetrics.placed`).
@@ -431,7 +441,7 @@ final class SideActionRow: UIControl {
         animator: (any UIContextMenuInteractionAnimating)?
     ) {
         super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
-        MenuPresence.ended(configuration)
+        MenuPresence.ended(configuration, after: animator)
     }
 
     func set(symbolName: String, title: String) {

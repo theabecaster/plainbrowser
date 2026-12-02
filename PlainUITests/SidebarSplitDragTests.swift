@@ -190,6 +190,34 @@ final class SidebarSplitDragTests: XCTestCase {
         shot("separated")
     }
 
+    /// ⌘Z undoes Split Tabs and ⇧⌘Z does it again; the same for Separate Tabs. Each step's
+    /// opposite is registered as it runs, so the user can go back and forth. The drag's lifted
+    /// menu held the keys at the drop: the browser takes them back once it ends.
+    func testUndoAndRedoASplitAndASeparate() throws {
+        let app = try launch()
+        loadRows(app)
+        drag(row(app, "Plain Test A"), onto: tile(row(app, "Plain Test C")))
+        let split = splits(app).firstMatch
+        let isSplit = { self.splits(app).count == 1 && self.rows(app).count == 1 }
+        let isSeparate = { self.splits(app).count == 0 && self.rows(app).count == 3 }
+        wait("one split", until: isSplit)
+        Thread.sleep(forTimeInterval: 0.6)
+        try app.typeKeyReachingPlain("z", modifierFlags: .command)
+        wait("Undo Split: three tabs", until: isSeparate)
+        try app.typeKeyReachingPlain("z", modifierFlags: [.command, .shift])
+        wait("Redo Split: one split again", until: isSplit)
+        XCTAssertEqual(split.label, "Split, Plain Test C and Plain Test A", "the same two, the same sides")
+
+        parkSplit(app, split)
+        split.pinch(withScale: 8, velocity: 8)
+        wait("separated", until: isSeparate)
+        Thread.sleep(forTimeInterval: 0.6)
+        try app.typeKeyReachingPlain("z", modifierFlags: .command)
+        wait("Undo Separate: one split", until: isSplit)
+        try app.typeKeyReachingPlain("z", modifierFlags: [.command, .shift])
+        wait("Redo Separate: three tabs", until: isSeparate)
+    }
+
     // MARK: Captures
 
     /// The rows in right-to-left (titled, then the rail) and at the largest accessibility size,

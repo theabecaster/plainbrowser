@@ -35,12 +35,15 @@ import Testing
         #expect(!IntroGate.shouldShow(arguments: ["-PlainTestStore", "-PlainRespectIntroSeen"], defaults: defaults))
     }
 
-    @Test func defaultBrowserPromptsAreOffUntilTheEntitlement() {
+    @Test func defaultBrowserPromptsAreOnExceptInTestRuns() {
         let defaults = freshDefaults()
-        #expect(!DefaultBrowserPrompts.isEnabled(arguments: []))
-        #expect(DefaultBrowserPrompts.isEnabled(arguments: ["-PlainForceDefaultBrowserPrompts"]))
+        #expect(DefaultBrowserPrompts.isEnabled(arguments: []))
+        #expect(!DefaultBrowserPrompts.isEnabled(arguments: ["-PlainInMemoryStore"]))
+        #expect(!DefaultBrowserPrompts.isEnabled(arguments: ["-PlainTestStore"]))
+        #expect(DefaultBrowserPrompts.isEnabled(arguments: ["-PlainInMemoryStore", "-PlainForceDefaultBrowserPrompts"]))
         let forced = ["-PlainForceDefaultBrowserPrompts"]
-        #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: [], defaults: defaults, introSeenThisLaunch: false))
+        #expect(DefaultBrowserPrompts.showsEmptyTabCard(arguments: [], defaults: defaults, introSeenThisLaunch: false))
+        #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: ["-PlainInMemoryStore"], defaults: defaults, introSeenThisLaunch: false))
         #expect(DefaultBrowserPrompts.showsEmptyTabCard(arguments: forced, defaults: defaults, introSeenThisLaunch: false))
         // Not in the launch whose intro ended on the same offer.
         #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: forced, defaults: defaults, introSeenThisLaunch: true))

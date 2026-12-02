@@ -89,7 +89,8 @@ them.
     (conditional) requests. Signpost `signIn.passkeyUnavailable`.
 - **Default browser, ready for the grant:** `CFBundleURLTypes` declares http and https, the scene
   delegate opens web links other apps hand over (at launch, while running, and while the first-run
-  intro is up, which then waits for the next launch), and `Plain/Plain-WebBrowser.entitlements` holds the key.
+  intro is up, which then waits for the next launch), and `Plain/Plain.entitlements` holds the key
+  (granted 2026-12-02).
 
 ## Apple's default-browser requirements, checked
 
@@ -104,14 +105,19 @@ From [Preparing your app to be the default web browser](https://developer.apple.
 | Info.plist keys browsers may not have (`NSPhotoLibraryUsageDescription`, `NSLocationAlways*`, `NSHomeKitUsageDescription`, `NSBluetoothAlwaysUsageDescription`, `NSHealth*`) | None. Plain has `NSPhotoLibraryAddUsageDescription` (add-only) and `NSLocationWhenInUseUsageDescription`, which are different keys. |
 | Universal links for specific domains are ignored once entitled | Plain claims none. |
 
-## When Apple grants it
+## When Apple grants it (done 2026-12-02)
 
-1. Copy the `com.apple.developer.web-browser` key from `Plain/Plain-WebBrowser.entitlements`
-   into `Plain/Plain.entitlements` (the app's entitlements since v0.2, which hold the App Group),
-   then `xcodegen generate`. Automatic signing picks the entitlement up from the App ID once
-   Apple has added it.
-2. Set `FixedChoices.passkeysEnabled` and `FixedChoices.defaultBrowserPromptsEnabled` to true.
-3. In `PlainUITests/SignInTests.testLoginFieldBringsUpTheKeyboard`, turn the skip into a failure.
+1. The `com.apple.developer.web-browser` key is in `Plain/Plain.entitlements`. Automatic signing
+   picks it up only once the capability is ticked on the App ID (developer portal, Identifiers,
+   Additional Capabilities, "Default Web Browser"); until then provisioning fails with "doesn't
+   include the Default Web Browser capability".
+   Apple granted it to `dev.abrahamgonzalez.plainbrowser` only, so Plain Dev (`.dev`) signs with
+   `Plain/Plain.dev.entitlements`, without it: device checks of sign-in and the default browser
+   use the TestFlight app.
+2. `FixedChoices.passkeysEnabled` and `FixedChoices.defaultBrowserPromptsEnabled` are true.
+   Isolated test runs keep the prompts off unless a test forces them.
+3. `PlainUITests/SignInTests.testLoginFieldBringsUpTheKeyboard` fails without the AutoFill
+   button. The passkey toast's UI test is gone (WebEngine's SignInTests still cover the fallback).
 4. Run the device checks below, then move the `docs/feedback.md` entry to Done.
 
 ## Device checks (the Duo, with 1Password and iCloud Keychain)

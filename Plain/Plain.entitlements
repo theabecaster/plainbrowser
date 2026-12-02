@@ -4,8 +4,11 @@
   The app's entitlements. The App Group is shared with the widget extension: the app writes the
   favorites file there (PlainShared.AppGroup), the widgets and App Intents read it. The id follows
   the bundle suffix (PLAIN_APP_GROUP in project.yml): Plain Dev has a group of its own.
-  When Apple grants the web-browser entitlement, its key from Plain-WebBrowser.entitlements moves
-  in here (see that file).
+  com.apple.developer.web-browser (granted by Apple 2026-12-02): Plain can be chosen as the
+  default browser, and its WKWebView gets passkeys (WebAuthn) and AutoFill for every site,
+  service workers and full script access on all domains. On iOS it is the only key needed for
+  passkeys. Granted to this bundle id only: Plain Dev signs with Plain.dev.entitlements.
+  docs/research/sign-in.md, docs/decisions.md ("Sign-in").
 -->
 <plist version="1.0">
 <dict>
@@ -13,5 +16,7 @@
 	<array>
 		<string>$(PLAIN_APP_GROUP)</string>
 	</array>
+	<key>com.apple.developer.web-browser</key>
+	<true/>
 </dict>
 </plist>

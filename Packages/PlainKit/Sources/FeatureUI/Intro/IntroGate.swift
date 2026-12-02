@@ -44,11 +44,14 @@ public nonisolated enum DefaultBrowserPrompts {
     /// User-defaults key: the empty-tab card was dismissed, so it stays away.
     public static let cardDismissedKey = "PlainDefaultBrowserCardDismissed"
 
-    /// `-PlainForceDefaultBrowserPrompts` (Debug builds) shows both while the entitlement is missing.
+    /// Off in an isolated test run (`TestIsolation`, the UI and perf tests), as the intro is, so
+    /// their empty tabs have no card. `-PlainForceDefaultBrowserPrompts` (Debug builds) shows both
+    /// anyway: the prompts' own tests and screenshots.
     public static func isEnabled(arguments: [String] = ProcessInfo.processInfo.arguments) -> Bool {
         #if DEBUG
         if arguments.contains("-PlainForceDefaultBrowserPrompts") { return true }
         #endif
+        guard TestIsolation.mode(for: arguments) == .off else { return false }
         return FixedChoices.defaultBrowserPromptsEnabled
     }
 

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Plain Dev's entitlements (PLAIN_BUNDLE_SUFFIX=.dev: scripts/install-duo.sh, perf-gate.sh
+  --device). The same as Plain.entitlements without com.apple.developer.web-browser: Apple granted
+  that key to dev.abrahamgonzalez.plainbrowser only, and signing Plain Dev with it fails
+  provisioning. So Plain Dev can't be the default browser, and its passkeys and web AutoFill
+  don't work; check those in the TestFlight app.
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>$(PLAIN_APP_GROUP)</string>
+	</array>
+</dict>
+</plist>

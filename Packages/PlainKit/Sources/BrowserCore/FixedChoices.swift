@@ -122,24 +122,22 @@ public enum FixedChoices {
     /// never again after it is finished or skipped. No permission prompts in it: those wait until
     /// a site needs them.
     public static let introShownOnce = true
-    /// The intro's default-browser step and the empty-tab "Set as Default Browser" card. Off until
-    /// Apple grants Plain the default-browser entitlement (`com.apple.developer.web-browser`):
-    /// without it Plain cannot be chosen as the default, so the prompts would point at a choice
-    /// that is not there. Both are built and tested; turn this on when the entitlement lands.
-    public static let defaultBrowserPromptsEnabled = false
+    /// The intro's default-browser step and the empty-tab "Set as Default Browser" card. On since
+    /// Apple granted Plain the default-browser entitlement (`com.apple.developer.web-browser`,
+    /// 2026-12-02): without it Plain could not be chosen as the default, so the prompts would have
+    /// pointed at a choice that was not there.
+    public static let defaultBrowserPromptsEnabled = true
 
     // MARK: Sign-in (docs/research/sign-in.md)
 
-    /// Passkeys (WebAuthn) in web pages. Off until Apple grants Plain the
-    /// `com.apple.developer.web-browser` entitlement and the build signs with
-    /// `Plain/Plain-WebBrowser.entitlements`: without it WebKit refuses every passkey request for
-    /// sites other than the app's own. With it `WKWebView` handles passkeys for every site itself
-    /// (on iOS no second key is needed; `...web-browser.public-key-credential` is macOS only).
-    /// While off, pages are told this browser has no passkey authenticator, so sites offer their
-    /// password sign-in instead of a passkey button that can only fail, and a request a site makes
-    /// anyway gets one short toast that says why. Turn it on in the same change as the
-    /// entitlement.
-    public static let passkeysEnabled = false
+    /// Passkeys (WebAuthn) in web pages. On since the app signs with the
+    /// `com.apple.developer.web-browser` entitlement (`Plain/Plain.entitlements`, granted
+    /// 2026-12-02): `WKWebView` handles passkeys for every site itself (on iOS no second key is
+    /// needed; `...web-browser.public-key-credential` is macOS only). Off, pages are told this
+    /// browser has no passkey authenticator, so sites offer their password sign-in instead of a
+    /// passkey button that can only fail, and a request a site makes anyway gets one short toast
+    /// that says why: the fallback for a build signed without the entitlement.
+    public static let passkeysEnabled = true
     /// Passwords come from iOS AutoFill (the Passwords app and every password manager the user
     /// turned on in Settings), in the keyboard's suggestion bar, as in Safari. On web fields the
     /// system shows it only to apps with the web-browser entitlement (docs/research/sign-in.md),

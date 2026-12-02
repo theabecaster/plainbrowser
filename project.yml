@@ -72,8 +72,10 @@ targets:
       base:
         # PLAIN_BUNDLE_SUFFIX and PLAIN_DISPLAY_SUFFIX: project settings above.
         PRODUCT_BUNDLE_IDENTIFIER: dev.abrahamgonzalez.plainbrowser$(PLAIN_BUNDLE_SUFFIX)
-        # The App Group shared with the widget extension (docs/development.md, "Widgets and App Group").
-        CODE_SIGN_ENTITLEMENTS: Plain/Plain.entitlements
+        # The App Group shared with the widget extension (docs/development.md, "Widgets and App Group"),
+        # and the web-browser entitlement, which Apple granted to the TestFlight app's id only:
+        # Plain Dev (.dev) signs with Plain/Plain.dev.entitlements, which leaves it out.
+        CODE_SIGN_ENTITLEMENTS: Plain/Plain$(PLAIN_BUNDLE_SUFFIX).entitlements
         PRODUCT_NAME: Plain
         # The name under the icon.
         APP_DISPLAY_NAME: Plain$(PLAIN_DISPLAY_SUFFIX)

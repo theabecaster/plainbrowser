@@ -774,8 +774,10 @@ Research and sources: `docs/research/sign-in.md`.
   passkeys for every site (Apple staff, forum 837755); the `.public-key-credential` key is macOS
   only. It also lets AutoFill's "Passwords" button show on web login fields: measured on the iOS
   27.2 simulator, a bare `WKWebView` in a plain app gets no button while a native field in the
-  same app and Safari do. `Plain/Plain-WebBrowser.entitlements` holds the key, unused by the build
-  until Apple grants it (signing with a managed entitlement the team lacks fails provisioning).
+  same app and Safari do. Apple granted it on 2026-12-02 and the key is in
+  `Plain/Plain.entitlements` (signing with a managed entitlement the team lacks fails provisioning,
+  so it waited in a file of its own until then). Passkeys and the default-browser prompts are on
+  from that build.
 - **No password store of Plain's own** (`FixedChoices.passwordsFromSystemAutoFill`). Firefox,
   DuckDuckGo, Brave and Chrome keep one and register as an AutoFill provider so they can offer
   "save password", which `WKWebView` can't trigger for other apps. Plain leaves passwords to the

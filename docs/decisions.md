@@ -6222,7 +6222,9 @@ swapped for a second and misaligned".
   Not the right-to-left clearance change (0de235c5): in left-to-right left is leading.
 - **Fix at the root** (`ButtonBar.placeInLandingSlot`): any button that comes back inside an
   animation is first put, without animation, in the slot it lands in (beside the nearest shown
-  button before it, on that button's line), so it fades in where it ends up. The phone bar's
+  button before it, on that button's line), so it fades in where it ends up. The placing waits for
+  the bar's layout pass and goes in stack order (`placeArrivals`), so Back and Forward arriving
+  in the same change (an unfold from the start screen) land in order (Codex review). The phone bar's
   `prepareArrival` now uses the same placement.
 - **Guard.** With `-PlainBarLog` the bar log watches Back and Forward as drawn, every frame
   (`BarLog.watchOrder`, presentation layers in the window): a frame where Back does not lead or

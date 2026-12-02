@@ -69,7 +69,11 @@ public enum BarLog {
         init(bar: ButtonBar) { self.bar = bar }
 
         @objc func tick(_ link: CADisplayLink) {
-            guard let bar else { return link.invalidate() }
+            guard let bar else {
+                link.invalidate()
+                BarLog.orderWatch = nil
+                return
+            }
             let now = BarLog.orderFault(in: bar)
             guard now != fault else { return }
             fault = now

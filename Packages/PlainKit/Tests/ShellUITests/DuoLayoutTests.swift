@@ -664,6 +664,41 @@ struct TopChromeGeometryTests {
         #expect(669 - corner.rowClearance.trailing == 538)
         #expect(corner.chromeShare(of: Self.portrait, collapsed: false) < 0.08)
     }
+
+    /// Owner, 2026-12-02 (Duo inner upright): "the address bar is too tall make it way shorter
+    /// elegant to fit its content only". Before the status region arrives (the first layout pass
+    /// at launch, a rotation's passes while the regions are still the last orientation's, read in
+    /// its axes), the bar dropped its row under the 82 pt safe area: a 132 pt top area against
+    /// Safari's 84. The region is now assumed where the safe area is that tall, and it gives the
+    /// same row as the reported one, in both orientations; under a status bar across the width
+    /// (iPad) nothing is assumed.
+    @Test func aTallSafeAreaWithoutARegionKeepsTheRowBesideTheStatusItems() throws {
+        for (width, reported) in [(CGFloat(669), CGRect(x: 525, y: 0, width: 144, height: 82)), (951, CGRect(x: 807, y: 0, width: 144, height: 82))] {
+            func read(_ occlusions: [CGRect]) -> (rect: CGRect, source: StatusCorner.Source)? {
+                StatusCorner.read(
+                    width: width, safeTop: 82, safeLeft: 0, safeRight: 0, adaptedTop: 82, adaptedLeft: 16, adaptedRight: 16,
+                    occlusions: occlusions
+                )
+            }
+            let real = try #require(read([reported]))
+            #expect(real.source == .statusRegion)
+            // Nothing yet, or the last orientation's region in these axes (Device Hub: 0,0 82x144).
+            for early in [[CGRect](), [CGRect(x: 0, y: 0, width: 82, height: 144)]] {
+                let assumed = try #require(read(early))
+                #expect(assumed.source == .assumed)
+                #expect(assumed.rect == real.rect, "the same row before and after the region arrives")
+            }
+            let bar = TopChromeGeometry(width: width, safeTop: 82, corner: real.rect, stripHeight: 0)
+            #expect(bar.rowTop == 26 && bar.rowBottom == 70)
+            // The whole top area, the screen's edge to the page: under Safari's 84 pt there.
+            #expect(bar.expandedInset == 74)
+            #expect(bar.expandedInset < 84)
+        }
+        // iPad: a status bar across the width is never taken for a corner.
+        #expect(StatusCorner.read(
+            width: 1032, safeTop: 32, safeLeft: 0, safeRight: 0, adaptedTop: 32, adaptedLeft: 0, adaptedRight: 0, occlusions: [CGRect]()
+        ) == nil)
+    }
 }
 
 /// The Duo's inner screen as the system reports it, both orientations. Device Hub's iPhone Duo

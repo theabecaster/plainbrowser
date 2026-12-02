@@ -68,6 +68,9 @@ enum StatusCorner {
         case camera
         /// The guide's reach across, the camera's row up and down.
         case guideAndCamera
+        /// Nothing reported yet under a safe area tall enough to hold the row beside the items:
+        /// the region assumed at the top-right (`FixedChoices.statusRegionAssumedWidth`).
+        case assumed
     }
 
     /// The corner from everything the system reports, in order:
@@ -78,6 +81,9 @@ enum StatusCorner {
     ///    the camera's middle at 47.8), where a guide band from the screen's top to the safe
     ///    area's (0–81) would put the row above the items.
     /// 3. The camera alone.
+    /// 4. None of them under a safe area tall enough to hold the row beside the items
+    ///    (`FixedChoices.statusZoneAssumedMinimumTop`): the region assumed (`assumedRegion`), so the
+    ///    row never drops under the whole safe area while the regions are on their way.
     static func read(
         width: CGFloat, safeTop: CGFloat, safeLeft: CGFloat, safeRight: CGFloat,
         adaptedTop: CGFloat, adaptedLeft: CGFloat, adaptedRight: CGFloat, occlusions: [Region]
@@ -98,8 +104,19 @@ enum StatusCorner {
         case let (nil, camera?):
             return (camera, .camera)
         case (nil, nil):
-            return nil
+            return assumedRegion(width: width, safeTop: safeTop).map { ($0, .assumed) }
         }
+    }
+
+    /// The status items' row where the system has reported nothing yet but the safe area's top is
+    /// tall enough to hold the row beside them: the region the Duo's inner screen reports, assumed
+    /// at the top-right (`FixedChoices.statusRegionAssumedWidth`), read as `statusRegion` reads
+    /// a reported one. Nil under a status bar that spans the width (iPad, 24 to 32 pt).
+    static func assumedRegion(width: CGFloat, safeTop: CGFloat) -> CGRect? {
+        guard width > 0, safeTop >= CGFloat(FixedChoices.statusZoneAssumedMinimumTop) else { return nil }
+        let regionWidth = CGFloat(FixedChoices.statusRegionAssumedWidth)
+        let region = Region(frame: CGRect(x: width - regionWidth, y: 0, width: regionWidth, height: safeTop))
+        return statusRegion(in: [region], width: width, safeTop: safeTop)
     }
 
     /// `read` with plain frames (no margins), for tests.

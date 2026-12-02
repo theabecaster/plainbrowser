@@ -178,7 +178,9 @@ and the two-finger scrub closes the search field or the overview.
   under the status items. In the row only the tab on screen is a plate (a solid card ringed in
   Lagoon, with its close button); the others are flat on the band with a hairline between them.
   In the sidebar's titled rows every tab is its own plate (the others a veil with a hairline). Where the status items keep
-  to a corner (the inner screen) the bar sits on their row. Behind the row and the strip is one
+  to a corner (the inner screen) the bar sits on their row, in both orientations, from the first
+  frame (their region is assumed at the top-right until the system reports it): the top area is
+  the row and its gap, 74 pt there (Safari 84), 82 under the iPad's status bar (Safari 86). Behind the row and the strip is one
   band of Liquid Glass across the pages, from the top edge, as Safari has there; the address
   pill floats on it in its own glass, and the buttons beside it are bare glyphs in ink with no
   capsule behind them (owner, 2026-11-29), each a 44 pt target with the pointer's highlight and

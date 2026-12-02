@@ -254,6 +254,13 @@ base URL, and that sets a boundary there"; docs/research/safari-duo-top.md).
 | Expanded | a glass band across the pages from the top edge to under the row and the tab row (Tab Layout Above, one tab too), with both on it: Back and Forward as bare glyphs, the pill in its glass, Tabs, New Tab and More as bare glyphs | a fresh page's first line starts under the band (`contentInset.top`, the expanded band's bottom); it scrolls under the glass |
 | Pill (reading) | the status items fade out as the collapse begins (the Duo's inner screen, owner 2026-12-01, as Safari; they come back as it ends), and the band's bottom rises to Safari's slim band (45 pt on the device; 54 on iPad, under its status bar), 1:1 with the collapse; the pill's text shrinks into the site's host ("apple.com", no "www.") in that band; the buttons rise and fade; the strip rides up on the band's bottom edge and goes under the row band's line, then is hidden | the band's bottom |
 
+- The expanded top area hugs its row (owner, 2026-12-02: "make it way shorter elegant to fit its
+  content only"): from the screen's edge to the page it is the row and its 4 pt gap, on the status
+  items' row where they keep to a corner (the Duo's inner screen: 74 pt in both orientations,
+  Safari 84), under a status bar that spans the width (iPad portrait: 82, Safari 86). Under a
+  safe area tall enough to hold the row beside the status items, the row never drops under the
+  whole safe area: before the system reports their region (launch, mid-rotation) it is assumed
+  at the top-right (`StatusCorner.assumedRegion`), so no frame shows a 132 pt bar.
 - The page's obscured top (`obscuredContentInsets.top`) is the band's visible bottom at every
   frame (owner, 2026-12-02): a fixed or sticky header sits just under the bar while it collapses,
   regrows, follows the finger or pushes the page, never under it. Whatever WebKit paints above

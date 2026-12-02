@@ -6208,3 +6208,63 @@ iPadOS folders arm on a dwell.
   strip tabs are 140 pt or wider and the strip scrolls sideways under a drag, so it needs its own
   pass. A touch menu item "Split with" was not added: a row's Open in Other Pane already pairs it
   with the page on screen.
+
+## Back and Forward never swap on the top bar (2026-12-02, portraitbar lane)
+
+Owner, on the device (build 2612020059): "the top bar mode the back and forward buttons were
+swapped for a second and misaligned".
+
+- **Cause.** The top bar always shows Forward (dimmed without history); the phone bar hides it
+  until there is somewhere forward. A hidden arranged view keeps the frame it last had: zero, at
+  the leading group's top-leading corner, if it never showed. On the unfold the top bar comes in
+  inside the system's transition animation, Forward un-hides there, and the stack animated it from
+  that stale frame: for the transition it grew out of Back's corner, over Back and above its line.
+  Not the right-to-left clearance change (0de235c5): in left-to-right left is leading.
+- **Fix at the root** (`ButtonBar.placeInLandingSlot`): any button that comes back inside an
+  animation is first put, without animation, in the slot it lands in (beside the nearest shown
+  button before it, on that button's line), so it fades in where it ends up. The phone bar's
+  `prepareArrival` now uses the same placement.
+- **Guard.** With `-PlainBarLog` the bar log watches Back and Forward as drawn, every frame
+  (`BarLog.watchOrder`, presentation layers in the window): a frame where Back does not lead or
+  the two leave one center line logs `swap` or `misaligned`. `TopBarOrderTests` runs launch,
+  history, Back, Forward, the collapse and the regrow, the switcher, a new tab, a tab switch,
+  Tab Layout Left, Right and Above, and rotations, and fails on any such frame. The fold and
+  unfold need Device Hub, so they are checked with 30 fps strips (`-PlainTopWalk` gained
+  `layout:<above|left|right>`).
+
+## The top area hugs its row in portrait (2026-12-02, portraitbar lane)
+
+Owner, 2026-12-02: "in portrait side tabs mode the address bar is too tall make it way shorter
+elegant to fit its content only. it's way too tall now", then: "I'm talking about the whole top
+bar area." Target: the whole area from the screen's top edge to the page, no taller than Safari's
+on the same screen.
+
+- **Measured (simulator, Left and Right, at rest; edge to page):**
+
+  | Screen | Plain before | Safari | Plain after |
+  |---|---|---|---|
+  | Duo inner upright (669 × 951) | 74 settled; 132 (row 84–128) before the status region arrives | 84 | 74 from the first frame |
+  | Duo inner on its side (951 × 669) | 74 settled; the same 132 before the region | 84 | 74 |
+  | iPad Pro 13 portrait | 82 | 86 | 82 (unchanged) |
+
+  Settled, Plain was already shorter than Safari: one 44 pt row on the status items' row, the
+  compact 36 pt pill in it, 4 pt under it. What made it tall was the reading before the system
+  reports the status items' region: at launch the first layout passes see no region, and a
+  rotation's passes see the last orientation's region in the new axes (Device Hub: 0,0 82 × 144
+  in portrait). Both read as "no corner", which drops the row under the 82 pt safe area: a 132
+  pt top area (170 with a strip). In the simulator it lasts 10 to 100 ms; on the device, where
+  the portrait region was never verified, it can be what stays.
+- **Chosen:** under a safe area tall enough to hold the row beside the status items
+  (`FixedChoices.statusZoneAssumedMinimumTop`, 64 pt: the Duo's is 81 or 82, iPad's status bar 24
+  to 32), a reading with no region assumes the region the inner screen reports in both
+  orientations: 144 pt at the top-right, the safe area's height
+  (`FixedChoices.statusRegionAssumedWidth`, `StatusCorner.assumedRegion`, source `assumed` in the
+  `duo` log). It gives exactly the row the reported region gives (26–70), so nothing moves when
+  the region arrives, and the bar is the same 74 pt from the first frame, upright and on its
+  side. The collapse is unchanged (the status items still fade with it, to Safari's 45 pt band).
+- **Rejected:** a shorter row (44 pt is the touch target; the drawn pill is already the 36 pt
+  compact one); hiding the status items at rest (a system change the owner did not ask for);
+  sharing the row with the status items under a full-width status bar (iPad: they span the
+  width, and 82 is already under Safari's 86).
+- **Not verified:** the device's portrait reading. The `duo` log's `status zone:` and `top
+  chrome:` lines (source `assumed` or `statusRegion`) settle it on the owner's Duo.

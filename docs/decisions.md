@@ -6216,8 +6216,13 @@ cold start never starts in private tabs ever". Research: docs/research/private-l
   background, or no window shows private any more (Safari's "switch away from Private
   Browsing"). Only while a private tab has a page (Safari: a window with no page loaded stays
   open) and the device can ask (`canEvaluatePolicy(.deviceOwnerAuthentication)`). Not copied:
-  Safari's exception for a page playing audio or video, and its unstated "may not lock
-  immediately" delay; the owner asked for the lock, so it closes every time.
+  Safari's unstated "may not lock immediately" delay.
+- **Media holds the lock, as Safari** (owner, 2026-12-02: "Match Safari";
+  `FixedChoices.privateLockWaitsForMedia`): while a private tab plays audio or video (picture in
+  picture and AirPlay too), leaving does not lock. Once nothing plays, the next return (before
+  its first frame) or the next leave locks. The app-switcher cover stays on regardless: Plain's
+  cover is about the snapshot, not the lock, and Safari's snapshot with media playing is a
+  device-pass check.
 - **The app switcher:** every window that shows private puts up a cover as its scene resigns
   active, locked or not (`FixedChoices.privateCoverInSwitcher`): the private Night (drawn dark in
   both appearances) with the private mark, the private start screen's look and its low glow, so
@@ -6235,8 +6240,8 @@ cold start never starts in private tabs ever". Research: docs/research/private-l
   private tabs.
 - **Cold start is never private:** private tabs are never written down and the launch picture
   skips private pages, so a relaunch, a link, the widget, Handoff, Spotlight, scene restoration
-  and a fold during launch all land in regular tabs. The New Private Tab shortcut (App Intent)
-  still opens an empty private tab when it launches the app: the user asked for that tab, and
-  nothing earlier comes back.
+  and a fold during launch all land in regular tabs. **The one stated exception** (owner,
+  2026-12-02: "Keep it"): the New Private Tab shortcut (App Intent) still opens an empty private
+  tab when it launches the app: the user asked for that tab, and nothing earlier comes back.
 - **`NSFaceIDUsageDescription`:** "Face ID unlocks your private tabs after you leave Plain, so
   nobody else can see them." A standard key, not one App Review rejects.

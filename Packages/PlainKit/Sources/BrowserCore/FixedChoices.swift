@@ -1282,6 +1282,11 @@ public enum FixedChoices {
     /// No setting: a private page is worth one glance or touch, and a switch to turn the
     /// protection off is one few would look for (owner, 2026-12-02; docs/research/private-lock.md).
     public static let privateTabsLock = true
+    /// While a private tab plays audio or video (picture in picture and AirPlay too), leaving
+    /// doesn't lock, as in Safari: the music or the podcast keeps going and the user comes back
+    /// to it. The lock closes at the next return or leave once nothing plays (owner, 2026-12-02:
+    /// "Match Safari").
+    public static let privateLockWaitsForMedia = true
     /// While the app is not active (the app switcher, Control Center, a call), a window showing
     /// private tabs is covered with the private Night and the mark: the system's snapshot of the
     /// app shows nothing of them, locked or not.

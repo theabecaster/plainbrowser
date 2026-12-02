@@ -182,7 +182,7 @@ and the pill's halo over dark pages are under "Device pass").
   (`NSFaceIDUsageDescription`), then Face ID; looking away falls back to the passcode. Cancel stays
   locked. On a Touch ID iPhone (SE) the button reads "Unlock with Touch ID". With Face ID turned
   off for Plain in Settings the button reads "Unlock" and the passcode asks. The simulator has no
-  passcode, so these run on a device only.
+  passcode, so these run on a device only. Media: play a private video in picture in picture, or audio, leave and come back: still open; compare the app-switcher card with Safari's in the same state (Plain shows the private cover).
 
 - **⌥⌘W on an iPhone (2026-12-01, tab-menus lane):** with a hardware keyboard on the Duo, three
   tabs open, ⌥⌘W asks "Close 2 Other Tabs". The iPad simulator passes; XCUITest's typed ⌥⌘W

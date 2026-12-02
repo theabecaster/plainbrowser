@@ -20,6 +20,11 @@ public final class PrivateLock {
 
     /// Whether any private tab of the app has a page. Set by `AppStores`.
     var hasPrivatePages: () -> Bool = { false }
+    /// Whether a private tab plays audio or video (picture in picture and AirPlay included):
+    /// Safari's private windows don't lock then. Set by `AppStores`.
+    var privateMediaPlays: () -> Bool = { false }
+    /// A lock that private media held off: tried again as the app comes back.
+    private var heldByMedia = false
     private var locked = false
     /// What the locked screen's button names, read when the lock closes.
     public private(set) var biometry: PrivateLockBiometry = .none
@@ -35,6 +40,7 @@ public final class PrivateLock {
     private let debugAnswer: Outcome
     #endif
     private var observer: (any NSObjectProtocol)?
+    private var returnObserver: (any NSObjectProtocol)?
 
     init(arguments: [String] = ProcessInfo.processInfo.arguments) {
         #if DEBUG
@@ -52,6 +58,16 @@ public final class PrivateLock {
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.lock(reason: "left app") }
+        }
+        // Playback that held the lock has stopped by now: it closes before the first frame back.
+        returnObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, heldByMedia else { return }
+                heldByMedia = false
+                lock(reason: "after media")
+            }
         }
     }
 
@@ -78,6 +94,13 @@ public final class PrivateLock {
     private func lock(reason: StaticString) {
         generation += 1
         guard !locked else { return }
+        // Safari: private windows don't lock while they play audio or video. The next return
+        // (or leaving again) locks once nothing plays.
+        if FixedChoices.privateLockWaitsForMedia, privateMediaPlays(), hasPrivatePages() {
+            heldByMedia = true
+            Signposts.signposter.emitEvent(Signposts.privateLock, "held by media")
+            return
+        }
         let (canAuthenticate, biometry) = Self.authentication(debug: debugBiometryValue)
         guard PrivateLockRules.locks(hasPrivatePages: hasPrivatePages(), canAuthenticate: canAuthenticate) else { return }
         self.biometry = biometry

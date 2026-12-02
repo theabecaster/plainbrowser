@@ -45,12 +45,16 @@ now. also a cold start never starts in private tabs ever"
   ask: "Unlock with Face ID", "Unlock with Touch ID", "Unlock with Optic ID", or "Unlock" when
   only the passcode can (`PrivateLockRules`). Leave Private beside it, as Safari's swipe to the
   regular tabs.
-- **Not copied:** the audio and video exception (a private page playing on keeps the lock: the
-  lock is what the owner asked for) and the "may not lock immediately" grace (no delay is
-  documented; locking at once is the safe reading).
+- **Media, as Safari** (owner, 2026-12-02: "Match Safari"): while a private tab plays audio or
+  video (picture in picture and AirPlay too), leaving does not lock. Once nothing plays, the
+  next return (before its first frame) or the next leave locks. The app-switcher cover stays on
+  while media plays: Safari's snapshot in that case could not be checked (the simulator has no
+  passcode, so Safari never locks there); it is a device-pass check.
+- **Not copied:** the "may not lock immediately" grace (no delay is documented; locking at once
+  is the safe reading).
 - **Cold start:** private tabs are never written down, so a launch is never private. The one
-  launch that opens a private tab is the user's own New Private Tab shortcut (App Intent): a new
-  empty tab, nothing kept.
+  stated exception is the user's own New Private Tab shortcut (App Intent): a new empty tab,
+  nothing kept (owner, 2026-12-02: "Keep it").
 
 ## Sources
 

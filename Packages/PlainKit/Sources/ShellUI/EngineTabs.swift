@@ -100,6 +100,12 @@ final class EngineTabs {
         engineTabs[id]?.isBusy ?? false
     }
 
+    /// A private tab plays audio or video, or shows one in picture in picture (the private lock
+    /// waits for it, as Safari's does).
+    var playsPrivateMedia: Bool {
+        engineTabs.values.contains { $0.isPrivate && ($0.isPlayingMedia || $0.isInPictureInPicture) }
+    }
+
     /// Another window changed the store (archive, reopen, a closed window): engine tabs whose tab
     /// left it go, and the lists reload.
     func storeChangedElsewhere() {

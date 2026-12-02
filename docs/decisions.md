@@ -5769,6 +5769,12 @@ bar of the page hides for a while until the tabs bar shows and the page goes und
   measurable; the device's `testPageScrollHitches` is the hitch check.
 - `TopBand.accessibilityFrame` is the glass as drawn, so VoiceOver outlines the visible band and
   the tests read the bar's visible bottom.
+- **Regression found after the merge (SplitEntryTests, Duo inner):** a reopened split came back
+  with the strip hidden. Setting a page's obscured top can lay the view out at once, and that
+  pass ran `applyTopBand` again inside the first one, whose tail then hid the strip with its
+  progress already at 0. The obscured top is now set last in `applyTopBand` and alone (no scroll
+  range or viewport change per frame); it is computed from the bar's state, never kept from
+  another geometry; `keepPageTopUnderBar` reads each page's own inset as WebKit's top.
 
 ## Downloads list: kept, findable, files only when finished (2026-12-01, downloads lane)
 

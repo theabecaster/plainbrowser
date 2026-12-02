@@ -1591,7 +1591,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         if let bar {
             if !duo.top.isPushingPages, scrollView.keepPageTopUnderBar(
-                webKitTop: pageObscuredTop(bar), previousY: last?.offsetY, stepBefore: last.flatMap { last in
+                webKitTop: (scrollView.superview as? WKWebView)?.obscuredContentInsets.top ?? pageObscuredTop(bar), previousY: last?.offsetY, stepBefore: last.flatMap { last in
                     // Only a step of a move still under way: the last callback a few frames ago at most.
                     CACurrentMediaTime() - last.time <= FixedChoices.pageTopEaseFrameGap ? last.offsetY - last.previousOffsetY : nil
                 }

@@ -125,6 +125,15 @@ and the pill's halo over dark pages are under "Device pass").
   120 s there and passed on a test Mac. CI is advisory; raise the runners' allowance if it
   matters.
 
+### Sidebar split gestures (2026-12-02, dragsplit lane review)
+
+- **The strip (tabs on the bar)** has no drag-onto-a-tab split yet: the sidebar's rule turned
+  horizontal, but strip tabs are 140 pt or wider and the strip scrolls under a drag.
+- **Separate's landing:** on release the right icon stands on the row below, then the rows'
+  diffable insert takes over from there with a fade; hand the icon's place to the new row so it
+  lands without the cut.
+- **Undo and redo:** Undo Split / Undo Separate register no redo.
+
 ### Switcher site cards and archive notice (2026-12-01, cards-archive lane design review)
 
 - **Cascade, a never-shown card's title:** the next card covers most of the focused one, so a
@@ -152,6 +161,13 @@ and the pill's halo over dark pages are under "Device pass").
   the strip under it everywhere else.
 
 ## Device pass (owner)
+
+- **Sidebar drag to split, pinch to separate (2026-12-02, dragsplit lane):** on the Duo's inner
+  screen, drag a tab onto another tab's row and rest: a tick as the row arms, a drop on release,
+  the two side by side. Rest on a split's row: one bump. Pinch a split's row apart: a firm tap as
+  it arms, silent release, two rows. Then ⌘Z (keyboard) or a shake: the split comes apart again /
+  back together. XCUITest's ⌘Z reached no key command on the iPad simulator, so undo is unchecked
+  there.
 
 - **⌥⌘W on an iPhone (2026-12-01, tab-menus lane):** with a hardware keyboard on the Duo, three
   tabs open, ⌥⌘W asks "Close 2 Other Tabs". The iPad simulator passes; XCUITest's typed ⌥⌘W

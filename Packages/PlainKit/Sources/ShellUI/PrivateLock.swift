@@ -131,6 +131,8 @@ public final class PrivateLock {
     /// Whether the device can ask at all (a passcode is set), and what it asks with.
     private static func authentication(debug: PrivateLockBiometry?) -> (Bool, PrivateLockBiometry) {
         if let debug { return (true, debug) }
+        // A test run never asks for the owner's face or passcode: only `-PlainPrivateLock` locks.
+        if TestIsolation.isActive { return (false, .none) }
         let context = LAContext()
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return (false, .none) }
         // Enrolled and usable now; else the passcode asks and the button says "Unlock".

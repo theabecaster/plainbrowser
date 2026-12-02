@@ -127,8 +127,8 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(waitForGone(unlockButton(app)))
     }
 
-    /// An empty private tab has nothing to hide: it never locks. Without a passcode (the
-    /// simulator as it is) nothing locks either.
+    /// An empty private tab has nothing to hide: it never locks. A test run without
+    /// `-PlainPrivateLock` never locks either (as a device with no passcode: `PrivateLockRules`).
     func testNoLockWithoutAPageOrAPasscode() throws {
         var app = try launch(["-PlainPrivate", "-PlainPrivateLock", "faceID"])
         Thread.sleep(forTimeInterval: 1)
@@ -140,7 +140,7 @@ final class PrivateLockTests: XCTestCase {
         app = try launchPrivatePage(nil)
         leaveAndReturn(app)
         Thread.sleep(forTimeInterval: 1)
-        XCTAssertFalse(unlockButton(app).exists, "no passcode, no lock")
+        XCTAssertFalse(unlockButton(app).exists, "a test run never asks for the owner's face")
         XCTAssertTrue(waitForGone(app.otherElements["privateShield"]), "the cover goes once active")
     }
 

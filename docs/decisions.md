@@ -6071,4 +6071,5 @@ window to its profile" in "Profiles, no tab groups" (2026-11-27).
   `reopenNeverMovesAWindowToAnotherProfile`, `aLoadedWindowTakesItsPagesProfile`,
   `aTabOfAnotherProfileNeverOpensASplit`); `ProfilesTests.testTheWindowsProfileChangesOnlyByAnExplicitPick`
   (the pick, a look at another list, its last card closed with no toast and no ⌘Z, a link from
-  another app, Work's Reopen from its list; D9 on a wide card menu).
+  another app, Work's Reopen from its list). D9's card menu stays covered by the store tests: a
+  card's long press holds XCUITest's idle wait for a minute on the iPad.

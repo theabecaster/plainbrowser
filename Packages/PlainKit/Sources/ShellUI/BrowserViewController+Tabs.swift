@@ -70,7 +70,7 @@ extension BrowserViewController {
         var moves: [UIMenuElement] = []
         if rules.menuPreviousTab.isVisible {
             let previous = UIAction(
-                title: "Previous Tab", subtitle: "Or swipe the address bar right", image: UIImage(systemName: "chevron.backward.square"),
+                title: "Previous Tab", subtitle: "Or swipe the bar right", image: UIImage(systemName: "chevron.backward.square"),
                 attributes: rules.menuPreviousTab.isEnabled ? [] : .disabled
             ) { [weak self] _ in self?.tabsUI.swipe.switchTab(side: -1) }
             previous.accessibilityIdentifier = "menu.previousTab"
@@ -78,7 +78,7 @@ extension BrowserViewController {
         }
         if rules.menuNextTab.isVisible {
             let next = UIAction(
-                title: "Next Tab", subtitle: "Or swipe the address bar left", image: UIImage(systemName: "chevron.forward.square"),
+                title: "Next Tab", subtitle: "Or swipe the bar left", image: UIImage(systemName: "chevron.forward.square"),
                 attributes: rules.menuNextTab.isEnabled ? [] : .disabled
             ) { [weak self] _ in self?.tabsUI.swipe.switchTab(side: 1) }
             next.accessibilityIdentifier = "menu.nextTab"
@@ -86,7 +86,7 @@ extension BrowserViewController {
         }
         if rules.menuShowAllTabs {
             let all = UIAction(
-                title: "Show All Tabs", subtitle: "Or swipe up from the address bar", image: UIImage(systemName: "square.grid.2x2")
+                title: "Show All Tabs", subtitle: "Or swipe up on the bar", image: UIImage(systemName: "square.grid.2x2")
             ) { [weak self] _ in self?.presentGallery(source: "menu") }
             all.accessibilityIdentifier = "menu.allTabs"
             moves.append(all)

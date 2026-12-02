@@ -575,10 +575,20 @@ final class PerfTests: XCTestCase {
     /// numbers compare across layouts and with the rows before the button.
     private func openNewTab(_ app: XCUIApplication) {
         XCTAssertTrue(app.buttons["more"].firstMatch.waitForExistence(timeout: 3))
-        if app.barHasNewTab { return app.buttons["newTab"].firstMatch.tap() }
+        // A bar that has a "+" (the Duo) can be mid-change as the page arrives: the "+" is in the
+        // tree but not hittable yet (fading back in as the search sheet leaves). Wait for it
+        // rather than fall to the tabs menu, whose long press lands on the same moving bar.
+        let plus = app.buttons["newTab"].firstMatch
+        if plus.exists {
+            let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: plus)
+            _ = XCTWaiter().wait(for: [hittable], timeout: 3)
+        }
+        if app.barHasNewTab { return plus.tap() }
         app.buttons["tabs"].firstMatch.press(forDuration: 1)
         let item = app.buttons["menu.newTab"]
-        XCTAssertTrue(item.waitForExistence(timeout: 3))
+        guard item.waitForExistence(timeout: 3) else {
+            return XCTFail("the tabs menu did not open (the bar's +: exists \(plus.exists), hittable \(plus.exists && plus.isHittable))")
+        }
         item.tap()
     }
 

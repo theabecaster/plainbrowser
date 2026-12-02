@@ -120,6 +120,12 @@ and the pill's halo over dark pages are under "Device pass").
 - **Combine's armed look on device:** XCUITest's synthetic drag keeps the lift's menu up until the
   drop, so the armed row and the preview's flight into the slot were never captured; check both
   on the Duo.
+- **⌘Z after a combine by drag does nothing in the simulator** (iPad Pro, 2026-12-02, sidebarrows
+  lane): the key reaches Plain (`typeKeyReachingPlain` did not skip) but the split stays; the same
+  on dev 29c82bf5, so it predates the redo. Undo and redo themselves are covered by
+  `SplitUndoTests`. Find why the ⌘Z shortcut does not run after the drop (key focus after the
+  drag session, or `allowsShortcut`), then add the UI test back (undo, ⇧⌘Z, for a combine and a
+  separate).
 
 ### Switcher site cards and archive notice (2026-12-01, cards-archive lane design review)
 

@@ -533,9 +533,9 @@ final class StateRulesTests: XCTestCase {
         XCTAssertTrue(waitForTabCount(gallery, 3))
         // Back to the New Tab on screen (⌘⇧\ again), then Page A with ⌘1, the list's first tab
         // (in the cascade the New Tab cards lie over its card): the empty tabs stay where they are.
-        app.typeKey("\\", modifierFlags: [.command, .shift])
+        try app.typeKeyReachingPlain("\\", modifierFlags: [.command, .shift])
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
-        app.typeKey("1", modifierFlags: .command)
+        try app.typeKeyReachingPlain("1", modifierFlags: .command)
         waitForPage(app, "Page A")
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
         app.buttons["tabs"].tap()

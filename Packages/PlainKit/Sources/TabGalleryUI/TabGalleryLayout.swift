@@ -308,32 +308,31 @@ struct TabGalleryMetrics: Equatable {
 
     // MARK: Split cards (docs/research/tab-model-2026-11-30.md, section 6.1)
 
-    /// Each of `count` cards' slot in the grid: its index, except that a split's left half
-    /// (`splitStarts`, by index; its right half is the next card) never takes a row's last
-    /// column: a hole is left there, so a split's two halves share a row as one card, two units
-    /// wide. The cascade has no split cards.
-    func gridSlots(count: Int, splitStarts: Set<Int>) -> [Int] {
-        guard style == .grid, !splitStarts.isEmpty, columns > 1 else { return Array(0..<max(0, count)) }
+    /// Each of `count` cards' slot: its entry's place. A split's right half (`rightHalves`, by
+    /// index; its left half is the card before it) shares its left half's slot: a split is one
+    /// card, one unit wide (owner, 2026-12-01: "One card wide, same scale"). Every other card
+    /// has a slot of its own.
+    static func entrySlots(count: Int, rightHalves: Set<Int>) -> [Int] {
         var slots: [Int] = []
-        slots.reserveCapacity(count)
-        var slot = 0
+        slots.reserveCapacity(max(0, count))
+        var slot = -1
         for index in 0..<max(0, count) {
-            if splitStarts.contains(index), index + 1 < count, gridColumn(slot) == columns - 1 { slot += 1 }
+            if !(index > 0 && rightHalves.contains(index)) { slot += 1 }
             slots.append(slot)
-            slot += 1
         }
         return slots
     }
 
-    /// The column of grid slot `slot` on its page (a lone centered row counts as one row).
-    func gridColumn(_ slot: Int) -> Int {
-        (slot % max(1, cardsPerPage)) % max(1, columns)
+    /// A split card's half: its width, half a card's less the seam's share
+    /// (`FixedChoices.switcherSplitSeam`), so each pane shows at the scale of a whole page on any
+    /// other card.
+    var splitHalfWidth: CGFloat {
+        max(1, ((cardWidth - CGFloat(FixedChoices.switcherSplitSeam)) / 2).rounded(.down))
     }
 
-    /// How far each half of a split card moves toward the other from its slot, so the two pages
-    /// meet at a seam (`FixedChoices.switcherSplitSeam`) instead of the grid's gap.
-    var splitHalfShift: CGFloat {
-        max(0, (Self.spacing - CGFloat(FixedChoices.switcherSplitSeam)) / 2)
+    /// How far a half's center sits from its card's center.
+    var splitHalfOffset: CGFloat {
+        (cardWidth - splitHalfWidth) / 2
     }
 
     // MARK: Scrolling

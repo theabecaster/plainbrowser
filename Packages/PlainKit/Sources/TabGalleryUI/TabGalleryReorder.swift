@@ -120,7 +120,7 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
     /// The slot under `location` (in the gallery's view): the card whose uncovered part is under
     /// the finger in the cascade, the nearest card in the grid.
     func slot(at location: CGPoint) -> Int? {
-        let count = order.count
+        let count = slotCount
         guard count > 0, metrics.width > 0 else { return nil }
         let offset = scrollView.contentOffset.x + motion.scrollShift
         guard let range = metrics.candidateRange(offset: offset, count: count) else { return nil }
@@ -145,13 +145,12 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
     }
 
     private func moveReorder(toward location: CGPoint) {
-        guard let current = reorder, var target = slot(at: location) else { return }
-        // Never between a split card's halves: the card moves past the split whole.
+        guard let current = reorder, let slot = slot(at: location) else { return }
+        // The slot is a card's place: a split card is one, so the tab lands before its left
+        // half, never between its halves.
         let others = order.filter { $0 != current.id }
-        if target > 0, target < others.count, isSplitCard(others[target]), isSplitCard(others[target - 1]),
-           splitPartner(of: others[target - 1]) == others[target] {
-            target += 1
-        }
+        let otherSlots = slotMap(others)
+        let target = others.firstIndex { (otherSlots[$0] ?? 0) >= slot } ?? others.count
         guard target != current.slot else { return }
         reorder = (current.id, target)
         // Everyone else keeps their order around the dragged card's new place.
@@ -169,9 +168,7 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
     }
 
     private func applyArrangement(_ arranged: [UUID]) {
-        var slots: [UUID: Int] = [:]
-        for (slot, id) in arranged.enumerated() { slots[id] = slot }
-        applySlots(slots)
+        applySlots(slotMap(arranged))
     }
 
     private func applySlots(_ slots: [UUID: Int]) {
@@ -204,7 +201,7 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
         if autoScroll == nil {
             autoScroll = AutoScroller(view: view) { [weak self] delta in
                 guard let self else { return }
-                let maxOffset = metrics.maxOffset(for: order.count)
+                let maxOffset = metrics.maxOffset(for: slotCount)
                 let x = min(max(scrollView.contentOffset.x + delta, 0), maxOffset)
                 scrollView.contentOffset.x = x
                 if let location = autoScroll?.location { moveReorder(toward: location) }

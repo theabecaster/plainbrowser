@@ -14,25 +14,19 @@ struct SplitCardLayoutTests {
     )
 
     @Test func withoutSplitsEachCardHasItsIndex() {
-        #expect(grid.gridSlots(count: 5, splitStarts: []) == [0, 1, 2, 3, 4])
+        #expect(TabGalleryMetrics.entrySlots(count: 5, rightHalves: []) == [0, 1, 2, 3, 4])
     }
 
-    @Test func aSplitThatWouldStraddleARowLeavesAHole() throws {
-        try #require(grid.columns == 4)
-        // Cards 3 and 4 are a split: 3 would take the row's last column.
-        #expect(grid.gridSlots(count: 6, splitStarts: [3]) == [0, 1, 2, 4, 5, 6])
-        // A split that fits its row moves nothing.
-        #expect(grid.gridSlots(count: 6, splitStarts: [1]) == [0, 1, 2, 3, 4, 5])
-        // Two splits in a row of four.
-        #expect(grid.gridSlots(count: 4, splitStarts: [0, 2]) == [0, 1, 2, 3])
+    @Test func aSplitsHalvesShareOneSlot() {
+        // Cards 1 and 2 are a split, and 4 and 5.
+        #expect(TabGalleryMetrics.entrySlots(count: 6, rightHalves: [2, 5]) == [0, 1, 1, 2, 3, 3])
+        // A right half with no card before it is a card of its own.
+        #expect(TabGalleryMetrics.entrySlots(count: 2, rightHalves: [0]) == [0, 1])
     }
 
-    @Test func theHalvesMeetAtTheSeam() {
-        #expect(grid.splitHalfShift == (TabGalleryMetrics.spacing - 4) / 2)
-    }
-
-    @Test func theCascadeHasNoSplitCards() {
-        let phone = TabGalleryMetrics(width: 402, height: 874, isCompactWidth: true, titleLineHeight: 20)
-        #expect(phone.gridSlots(count: 4, splitStarts: [0]) == [0, 1, 2, 3])
+    @Test func theHalvesFillOneCardAtTheSeam() {
+        let width = grid.splitHalfWidth * 2 + CGFloat(FixedChoices.switcherSplitSeam)
+        #expect(abs(width - grid.cardWidth) <= 1, "two halves and the seam are one card's width")
+        #expect(abs(grid.splitHalfOffset - (grid.cardWidth - grid.splitHalfWidth) / 2) < 0.001)
     }
 }

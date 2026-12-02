@@ -298,10 +298,10 @@ public final class TabGalleryViewController: UIViewController {
             topChrome: dataSource.profileCount > 1 ? GalleryProfileButton.reserve : 0,
             // A zoom measured the cards where they are: what the tab count decides (a lone card
             // centered, the sparse grid) waits for its end (`setTransitionLock`).
-            centeredRow: isTransitionLocked ? metrics.centeredRow : (order.count == 1 ? 1 : 0),
+            centeredRow: isTransitionLocked ? metrics.centeredRow : (slotCount == 1 ? 1 : 0),
             pageTopInset: pageTopInset,
             occludedTop: occludedTop(within: clip),
-            tabCount: isTransitionLocked ? metrics.tabCount : order.count
+            tabCount: isTransitionLocked ? metrics.tabCount : slotCount
         )
         if next != metrics { apply(next) }
         if !didFocusSelection, bounds.width > 0 {
@@ -340,12 +340,12 @@ public final class TabGalleryViewController: UIViewController {
         let anchor = metrics.width > 0 ? focusedSlot() : nil
         let oldThumbnail = CGSize(width: metrics.cardWidth, height: metrics.thumbnailHeight)
         metrics = next
-        // A new width or style (a fold, a rotation, the sparse grid): split cards and their holes
-        // follow it, before anything is placed.
+        // A new width or style (a fold, a rotation): split cards follow it (the cascade has
+        // none), before anything is placed.
         let previousPairs = pairs
         pairs = splitHalves(in: order, style: next.style)
         slots = restingSlots()
-        slotOrder = Self.slotOrder(slots)
+        slotOrder = makeSlotOrder(slots)
         if previousPairs != pairs {
             for (id, card) in cards where previousPairs[id] != pairs[id] { configure(card, id: id) }
         }
@@ -369,7 +369,7 @@ public final class TabGalleryViewController: UIViewController {
     }
 
     /// Resting places: one per card, and one per hole a split card leaves.
-    private var slotCount: Int { slotOrder.count }
+    var slotCount: Int { slotOrder.count }
 
     private func updateContentSize() {
         let size = CGSize(width: metrics.contentWidth(for: slotCount), height: max(1, metrics.height))
@@ -413,9 +413,9 @@ public final class TabGalleryViewController: UIViewController {
             }
             let slot = CGFloat(index) + motion.slotOffset(id)
             var placement = metrics.placement(slot: slot, offset: offset)
-            // A split card's halves meet at its seam.
+            // A split card's halves share its slot, side by side at the seam.
             if metrics.style == .grid, let half = pairs[id] {
-                placement.center.x += (half.isLeft ? metrics.splitHalfShift : -metrics.splitHalfShift) / 2
+                placement.center.x += half.isLeft ? -metrics.splitHalfOffset : metrics.splitHalfOffset
             }
             let appear = motion.appearance(id)
             let scale = placement.scale * (0.92 + 0.08 * appear)
@@ -447,13 +447,17 @@ public final class TabGalleryViewController: UIViewController {
                 let fraction = visible / max(1, halfWidth * 2)
                 card.setHeader(titleAlpha: CardTitle.alpha(visibleFraction: fraction), visibleWidth: visible / scale)
             } else {
-                card.setHeader(titleAlpha: 1, visibleWidth: metrics.cardWidth)
+                card.setHeader(titleAlpha: 1, visibleWidth: card.size.width)
             }
         }
 
         let range = metrics.candidateRange(offset: offset, count: slotCount)
         if let range {
-            for index in range { if let id = slotOrder[index] { place(id) } }
+            for index in range {
+                guard let id = slotOrder[index] else { continue }
+                place(id)
+                if let partner = pairs[id]?.partner { place(partner) }
+            }
         }
         if reorder != nil || motion.hasMovingCards {
             // Cards moving between places, and every card while a reorder shuffles slots: their
@@ -505,10 +509,13 @@ public final class TabGalleryViewController: UIViewController {
         let lo = max(0, range.lowerBound - 4), hi = min(slotCount - 1, range.upperBound + 4)
         guard lo <= hi else { return }
         for index in lo...hi {
-            guard let id = slotOrder[index], let item = items[id] else { continue }
+            guard let first = slotOrder[index] else { continue }
+            for id in [first] + [pairs[first]?.partner].compactMap({ $0 }) {
+            guard let item = items[id] else { continue }
             pipeline.warm(thumbnailKey(for: item)) { [dataSource] in await dataSource.thumbnail(for: id) }
             let iconKey = faviconKey(for: item)
             pipeline.warm(iconKey) { [weak self, dataSource] in await self?.loadIcon(iconKey, for: id, from: dataSource) }
+            }
         }
     }
 
@@ -528,37 +535,33 @@ public final class TabGalleryViewController: UIViewController {
         let previousSlots = slots
         let oldSelection = selectedID
         order = tabs.map(\.id)
+        // Split cards for the style the cards will have (the grid; the cascade has none): a
+        // split's two tabs are one card, one slot.
+        var next = metrics
+        let previousPairs = pairs
+        pairs = splitHalves(in: order, style: next.style)
         // A lone card sits centered (the New Tab button is under it, in the bar): in the grid,
         // going to or from it moves every card at once, so the change crossfades instead of
         // sliding from slot to slot.
-        var next = metrics
-        // What the tab count decides in the grid: a lone card centered, a few tabs on a wide
+        // What the card count decides in the grid: a lone card centered, a few cards on a wide
         // screen larger and centered. A zoom under way measured the cards where they are, so
         // these wait for its end (`setTransitionLock` reads the tabs again).
+        let entryCount = order.count - pairs.count / 2
         if !isTransitionLocked {
-            next.centeredRow = order.count == 1 ? 1 : 0
-            next.tabCount = order.count
+            next.centeredRow = entryCount == 1 ? 1 : 0
+            next.tabCount = entryCount
         }
-        // Split cards and their holes from the geometry the cards will have.
-        let previousPairs = pairs
-        pairs = splitHalves(in: order, style: next.style)
         var nextItems: [UUID: TabGalleryItem] = [:]
         nextItems.reserveCapacity(tabs.count)
-        var nextSlots: [UUID: Int] = [:]
-        nextSlots.reserveCapacity(tabs.count)
-        let starts = Set(order.indices.filter { pairs[order[$0]]?.isLeft == true })
-        let gridSlots = next.gridSlots(count: order.count, splitStarts: starts)
-        for (index, tab) in tabs.enumerated() {
-            nextItems[tab.id] = tab
-            nextSlots[tab.id] = gridSlots[index]
-        }
+        for tab in tabs { nextItems[tab.id] = tab }
+        var nextSlots = slotMap(order)
         if let current = reorder {
             if nextItems[current.id] != nil {
                 // A drag is under way (a title changed meanwhile): the cards keep making room.
                 var arranged = order.filter { $0 != current.id }
                 let slot = min(current.slot, arranged.count)
                 arranged.insert(current.id, at: slot)
-                for (index, id) in arranged.enumerated() { nextSlots[id] = index }
+                nextSlots = slotMap(arranged)
                 reorder = (current.id, slot)
             } else {
                 cancelReorder()
@@ -566,7 +569,7 @@ public final class TabGalleryViewController: UIViewController {
         }
         items = nextItems
         slots = nextSlots
-        slotOrder = Self.slotOrder(nextSlots)
+        slotOrder = makeSlotOrder(nextSlots)
         selectedID = dataSource.selectedTabID
         let centeredRow = next.centeredRow
         // The sparse grid coming, going or changing its rows moves every card as well: one
@@ -735,11 +738,12 @@ public final class TabGalleryViewController: UIViewController {
         return state
     }
 
-    /// A card's size: a split card's halves are each wider by the grid gap they close, so the
-    /// split's outer edges stay on the columns' edges (design review, round 2).
+    /// A card's size: a split card's halves share one card's width at the seam, so each pane
+    /// shows at a whole page's scale on any other card (owner, 2026-12-01: "One card wide, same
+    /// scale").
     private func cardSize(for id: UUID) -> CGSize {
         guard metrics.style == .grid, pairs[id] != nil else { return metrics.cardSize }
-        return CGSize(width: metrics.cardSize.width + metrics.splitHalfShift, height: metrics.cardSize.height)
+        return CGSize(width: metrics.splitHalfWidth, height: metrics.cardSize.height)
     }
 
     private func configure(_ card: TabCardView, id: UUID) {
@@ -812,9 +816,13 @@ public final class TabGalleryViewController: UIViewController {
 
     private func thumbnailKey(for item: TabGalleryItem) -> ThumbnailPipeline.Key {
         let scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : 3
-        let aspect = Int((metrics.thumbnailAspect * 1000).rounded(.up))
+        // A split card's half is half a card wide and as tall: its pane's picture is decoded
+        // for that shape, never cropped to a whole card's.
+        let isHalf = metrics.style == .grid && pairs[item.id] != nil
+        let width = isHalf ? metrics.splitHalfWidth : metrics.cardWidth
+        let aspect = Int(((isHalf ? metrics.thumbnailHeight / width : metrics.thumbnailAspect) * 1000).rounded(.up))
         return .init(
-            id: item.id, revision: item.thumbnailRevision, pixelWidth: Int(metrics.cardWidth * scale),
+            id: item.id, revision: item.thumbnailRevision, pixelWidth: Int(width * scale),
             maxAspectPermille: aspect, kind: .thumbnail
         )
     }
@@ -968,10 +976,24 @@ public final class TabGalleryViewController: UIViewController {
         return result
     }
 
-    private static func slotOrder(_ slots: [UUID: Int]) -> [UUID?] {
+    /// The card in each slot: a split's left half stands for its card (its right half shares
+    /// the slot).
+    private func makeSlotOrder(_ slots: [UUID: Int]) -> [UUID?] {
         guard let last = slots.values.max() else { return [] }
         var result = [UUID?](repeating: nil, count: last + 1)
-        for (id, slot) in slots where slot >= 0 { result[slot] = id }
+        for (id, slot) in slots where slot >= 0 && pairs[id]?.isLeft != false { result[slot] = id }
+        return result
+    }
+
+    /// Each card's slot for tabs in `ids`' order: a split's right half shares its left half's.
+    func slotMap(_ ids: [UUID]) -> [UUID: Int] {
+        let rights = Set(ids.indices.filter { index in
+            index > 0 && pairs[ids[index]].map { !$0.isLeft && $0.partner == ids[index - 1] } == true
+        })
+        let slots = TabGalleryMetrics.entrySlots(count: ids.count, rightHalves: rights)
+        var result: [UUID: Int] = [:]
+        result.reserveCapacity(ids.count)
+        for (index, id) in ids.enumerated() { result[id] = slots[index] }
         return result
     }
 
@@ -1186,7 +1208,7 @@ public final class TabGalleryViewController: UIViewController {
         if scrollView.isScrollEnabled == locked { scrollView.isScrollEnabled = !locked }
         // A tab count that changed mid-run left the grid as the run measured it: now it takes
         // its new shape, in the one crossfade such a change always gets.
-        if !locked, metrics.tabCount != order.count || metrics.centeredRow != (order.count == 1 ? 1 : 0) {
+        if !locked, metrics.tabCount != slotCount || metrics.centeredRow != (slotCount == 1 ? 1 : 0) {
             reloadTabs(animated: true)
         }
     }
@@ -1262,15 +1284,9 @@ public final class TabGalleryViewController: UIViewController {
     func tabItem(_ id: UUID) -> TabGalleryItem? { items[id] }
     func slotOf(_ id: UUID) -> Int? { slots[id] }
     func setSlot(_ slot: Int, for id: UUID) { slots[id] = slot }
-    func refreshSlotOrder() { slotOrder = Self.slotOrder(slots) }
-    /// Each card's resting slot, holes before split cards included.
-    func restingSlots() -> [UUID: Int] {
-        let starts = Set(order.indices.filter { pairs[order[$0]]?.isLeft == true })
-        let slots = metrics.gridSlots(count: order.count, splitStarts: starts)
-        var result: [UUID: Int] = [:]
-        for (index, id) in order.enumerated() { result[id] = slots[index] }
-        return result
-    }
+    func refreshSlotOrder() { slotOrder = makeSlotOrder(slots) }
+    /// Each card's resting slot: a split's halves share one.
+    func restingSlots() -> [UUID: Int] { slotMap(order) }
 
     func hideDraggedCard(_ card: TabCardView, hidden: Bool) {
         if hidden {

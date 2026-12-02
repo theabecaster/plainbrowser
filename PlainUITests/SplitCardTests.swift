@@ -113,6 +113,8 @@ final class SplitCardTests: XCTestCase {
         XCTAssertEqual(c.frame.midY, b.frame.midY, accuracy: 1, "one row")
         let seam = b.frame.minX - c.frame.maxX
         XCTAssertLessThan(seam, 10, "the halves read as one card (seam \(seam))")
+        // One card wide (owner, 2026-12-01: "One card wide, same scale").
+        XCTAssertEqual(b.frame.maxX - c.frame.minX, a.frame.width, accuracy: 3, "the split takes one card's width")
         shot("split-card")
         // A tap on a half brings the split back with that half focused.
         c.tap()

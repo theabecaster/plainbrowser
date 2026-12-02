@@ -72,12 +72,11 @@ public final class PrivateLock {
         }
     }
 
-    /// A window went away for good: it shows nothing.
-    func windowClosed(_ window: AnyObject) {
-        showing.remove(ObjectIdentifier(window))
-    }
+    /// Bumped by every event that locks: an unlock that was asking before it is stale.
+    private var generation = 0
 
     private func lock(reason: StaticString) {
+        generation += 1
         guard !locked else { return }
         let (canAuthenticate, biometry) = Self.authentication(debug: debugBiometryValue)
         guard PrivateLockRules.locks(hasPrivatePages: hasPrivatePages(), canAuthenticate: canAuthenticate) else { return }
@@ -92,6 +91,7 @@ public final class PrivateLock {
         guard locked, !isUnlocking else { return locked ? .cancelled : .unlocked }
         isUnlocking = true
         defer { isUnlocking = false }
+        let asked = generation
         let outcome: Outcome
         #if DEBUG
         if debugBiometry != nil {
@@ -108,6 +108,8 @@ public final class PrivateLock {
         case .cancelled: Signposts.signposter.emitEvent(Signposts.privateLock, "cancelled")
         case .failed: Signposts.signposter.emitEvent(Signposts.privateLock, "failed")
         }
+        // The app left, or the last window left private, while the sheet was up: that lock stands.
+        guard asked == generation else { return .cancelled }
         if outcome == .unlocked { setLocked(false) }
         return outcome
     }

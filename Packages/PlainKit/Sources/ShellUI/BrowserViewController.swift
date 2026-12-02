@@ -826,6 +826,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     // MARK: Address bar
 
     func pillTapped() {
+        // Locked private tabs open nothing until they are unlocked (⌘L comes here too).
+        guard !isPrivateLocked else { return }
         // A collapsed bar first comes back, as Safari's does; the next tap edits. A bar already
         // springing back out takes the tap as an edit.
         let restingProgress = snap.isRunning ? snap.target : collapse.progress

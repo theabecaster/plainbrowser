@@ -453,6 +453,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
+        // This window shows nothing now; another may stay in front (iPad, the Duo's two screens).
+        browser?.privateSceneDidLeave()
         // Also a scene that goes to the background without ever becoming active (a launch the
         // system made in the background): its splash never played, and never will.
         launchSplash?.sceneDidLeave()
@@ -499,7 +501,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneDidDisconnect(_ scene: UIScene) {
         launchSplash?.sceneDidLeave()
         CommandInbox.shared.handler = nil
-        browser?.privateSceneDidDisconnect()
+        browser?.privateSceneDidLeave()
         session?.sceneDidDisconnect()
     }
 }

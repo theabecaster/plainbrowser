@@ -6,7 +6,10 @@ import UIKit
 
 /// The window's side of the private lock (`PrivateLock`, docs/state-rules.md, "Private lock").
 final class PrivateLockUIState {
-    /// On top of the window while it covers or locks private tabs.
+    /// The shield's own window, above the browser's and any alert or sheet it presents later,
+    /// while it covers or locks private tabs. Key while it shows, so keyboard shortcuts never
+    /// reach the browser under it.
+    var window: UIWindow?
     var shield: PrivateShield?
     /// The scene resigned active (the app switcher, Control Center, a call, the unlock sheet):
     /// private tabs are covered until it is active again.
@@ -14,18 +17,35 @@ final class PrivateLockUIState {
     var observer: (any NSObjectProtocol)?
 }
 
+/// Holds the shield; the status bar reads light on its Night.
+private final class PrivateShieldController: UIViewController {
+    let shield: PrivateShield
+    init(shield: PrivateShield) {
+        self.shield = shield
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() { view = shield }
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+}
+
 extension BrowserViewController {
     var privateLock: PrivateLock { session.stores.privateLock }
 
-    /// The window shows private tabs: the switcher's private list while the switcher is up, else
-    /// the mode on screen (a private tab, or a split of them).
+    /// The window shows private tabs: the mode on screen (a private tab, or a split of them), or
+    /// the switcher's private list over a regular screen. A private screen under the switcher's
+    /// regular list counts: it shows again the moment the switcher leaves.
     var showsPrivateContent: Bool {
-        if isShowingGallery, let tabs = tabsUI.galleryTabs { return tabs.isShowingPrivateTabs }
-        return showsPrivateMode
+        if showsPrivateMode { return true }
+        guard isShowingGallery, let tabs = tabsUI.galleryTabs else { return false }
+        return tabs.isShowingPrivateTabs
     }
 
     /// The window's private tabs are behind the locked screen: nothing may open the field or the
-    /// keyboard over it.
+    /// keyboard under it.
     var isPrivateLocked: Bool { privateLockUI.shield?.look == .locked }
 
     /// Hears the lock open and close in any window.
@@ -55,18 +75,20 @@ extension BrowserViewController {
         updatePrivateShield(animated: true)
     }
 
-    /// The scene is gone: this window shows nothing private any more.
-    public func privateSceneDidDisconnect() {
-        privateLock.windowClosed(self)
+    /// The scene went to the background (another window may stay in front) or away for good: it
+    /// shows nothing private now; the last window to stop showing private locks it.
+    public func privateSceneDidLeave() {
+        privateLock.window(self, showsPrivate: false)
     }
 
     /// Puts up, changes or takes down the shield for what the window shows now. Called whenever
     /// the mode on screen or the switcher's list changes, and as the scene comes and goes.
     func updatePrivateShield(animated: Bool) {
         let shows = showsPrivateContent
-        // Only an active window says what it shows: a window going to the background still
-        // shows its private tabs; leaving the app locks them on its own.
+        // Only an active window says what it shows: one going to the background says so in
+        // `privateSceneDidLeave`; the unlock sheet's own inactivity changes nothing.
         if !privateLockUI.isInactive { privateLock.window(self, showsPrivate: shows) }
+        // Locked wins over the cover: an inactive locked window's snapshot is the locked screen.
         let look: PrivateShield.Look? = if shows, privateLock.isLocked {
             .locked
         } else if shows, privateLockUI.isInactive, FixedChoices.privateCoverInSwitcher {
@@ -75,13 +97,10 @@ extension BrowserViewController {
             nil
         }
         guard let look else { return removePrivateShield(animated: animated) }
-        let shield = privateLockUI.shield ?? makePrivateShield()
-        guard let window = view.window else { return }
-        if shield.superview !== window || window.subviews.last !== shield {
-            shield.frame = window.bounds
-            window.addSubview(shield)
-        }
+        guard let scene = view.window?.windowScene else { return }
+        let shield = privateLockUI.shield ?? makePrivateShield(in: scene)
         shield.alpha = 1
+        shield.isUserInteractionEnabled = true
         let wasLocked = shield.look == .locked
         shield.set(look, biometry: privateLock.biometry)
         shield.setUnlocking(privateLock.isUnlocking)
@@ -89,30 +108,38 @@ extension BrowserViewController {
             // The field and its keyboard never stay up over the locked screen.
             if isEditingAddress { endAddressEditing() }
             view.window?.endEditing(true)
+            if privateLockUI.window?.isKeyWindow == false { privateLockUI.window?.makeKey() }
             if !wasLocked { UIAccessibility.post(notification: .screenChanged, argument: shield) }
         }
     }
 
-    private func makePrivateShield() -> PrivateShield {
+    private func makePrivateShield(in scene: UIWindowScene) -> PrivateShield {
         let shield = PrivateShield()
-        shield.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         shield.onUnlock = { [weak self] in self?.unlockPrivateTabs() }
         shield.onLeave = { [weak self] in self?.leavePrivateFromLock() }
+        let window = UIWindow(windowScene: scene)
+        // Above the browser's alerts and sheets, which live in its own window.
+        window.windowLevel = .alert + 1
+        window.rootViewController = PrivateShieldController(shield: shield)
+        window.isHidden = false
+        privateLockUI.window = window
         privateLockUI.shield = shield
         return shield
     }
 
     private func removePrivateShield(animated: Bool) {
-        guard let shield = privateLockUI.shield else { return }
+        guard let shield = privateLockUI.shield, let window = privateLockUI.window else { return }
         privateLockUI.shield = nil
-        guard animated, shield.window != nil else {
-            shield.removeFromSuperview()
+        privateLockUI.window = nil
+        if window.isKeyWindow { view.window?.makeKey() }
+        guard animated else {
+            window.isHidden = true
             return
         }
         // The private tabs come back where they were: the shield fades, nothing moves.
         shield.isUserInteractionEnabled = false
         Motion.animate(Motion.privateUncover, changes: { shield.alpha = 0 }) {
-            shield.removeFromSuperview()
+            window.isHidden = true
         }
     }
 
@@ -128,11 +155,12 @@ extension BrowserViewController {
         }
     }
 
-    /// The locked screen's Leave Private: the regular tabs, with no unlock. In the switcher its
-    /// list turns to the regular tabs; else Leave Private as on any private tab.
+    /// The locked screen's Leave Private: the regular tabs, with no unlock. The switcher's
+    /// private list over a regular screen turns to the regular list; else Leave Private as on
+    /// any private tab (the switcher, if up, gives way to it).
     private func leavePrivateFromLock() {
         Signposts.signposter.emitEvent(Signposts.privateLock, "leave")
-        if isShowingGallery, let tabs = tabsUI.galleryTabs, tabs.isShowingPrivateTabs, !showsPrivateMode {
+        if !showsPrivateMode, isShowingGallery, let tabs = tabsUI.galleryTabs, tabs.isShowingPrivateTabs {
             tabs.setShowingPrivateTabs(false)
             tabsUI.gallery?.showList(tick: true)
         } else {

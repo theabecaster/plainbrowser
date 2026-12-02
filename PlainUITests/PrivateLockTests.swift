@@ -94,13 +94,34 @@ final class PrivateLockTests: XCTestCase {
     /// Switching away from private in the app locks it too (Safari).
     func testLeavingPrivateInTheAppLocks() throws {
         let app = try launchPrivatePage()
+        // The switcher's Tabs side over a private screen is not leaving yet: the page is under it.
         app.buttons["tabs"].firstMatch.tap()
         let regular = app.buttons["galleryRegular"]
         XCTAssertTrue(regular.waitForExistence(timeout: 3))
-        XCTAssertFalse(unlockButton(app).exists, "the private list shows while unlocked")
         regular.tap()
         Thread.sleep(forTimeInterval: 0.6)
         app.buttons["galleryPrivate"].tap()
+        Thread.sleep(forTimeInterval: 0.6)
+        XCTAssertFalse(unlockButton(app).exists, "still in private: no lock")
+        app.terminate()
+
+        // Leave Private does leave: back to private asks again.
+        let fresh = try launchPrivatePage()
+        lockAfterLeavingPrivate(fresh)
+    }
+
+    private func lockAfterLeavingPrivate(_ app: XCUIApplication) {
+        app.buttons["more"].firstMatch.tap()
+        let leave = app.buttons["more.leavePrivate"]
+        XCTAssertTrue(leave.waitForExistence(timeout: 3))
+        leave.tap()
+        Thread.sleep(forTimeInterval: 0.6)
+        XCTAssertFalse(unlockButton(app).exists, "a regular tab shows as it is")
+        app.closeSearchSheet()
+        app.buttons["tabs"].firstMatch.tap()
+        let privateSide = app.buttons["galleryPrivate"]
+        XCTAssertTrue(privateSide.waitForExistence(timeout: 3))
+        privateSide.tap()
         XCTAssertTrue(unlockButton(app).waitForExistence(timeout: 3), "back to private asks again")
         unlockButton(app).tap()
         XCTAssertTrue(waitForGone(unlockButton(app)))

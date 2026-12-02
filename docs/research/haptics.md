@@ -257,7 +257,7 @@ Columns: interaction | haptic | exact moment | strength | where (file, function)
 | …release while armed (reload starts) | none: already announced (rule 3) | — | — | `BVC.swift` `refresh()` | G |
 | …prepare | **change**: prepare `.threshold` once when the pull passes 40 pt (the flag in §3.1 makes the per-frame call cheap) | — | — | `BVC.swift` `trackPull` | G |
 | Edge swipe from the leading or trailing edge (back, forward, side pane) | none: WebKit's or the system's interactive pop. The page follows the finger | — | — | G `BVC+Gestures.swift` | G |
-| Pinch in to the overview (inner screen) | none: the gallery zoom is the event, and a pinch is continuous | — | — | G `PinchToOverview.pinched` | G |
+| Pinch in to summarize (every screen, 2026-12-02; was the overview) | `.threshold` as it closes past 70 % (armed), `.selection` if it opens back past 78 %; the lift that summarizes is silent, the sheet's outcome haptic follows | `PinchToSummarize.pinched` `.changed` | medium / tick | same | — |
 
 ### 4.2 Page sheet (More)
 

@@ -3480,7 +3480,7 @@ before/after: docs/research/gestures.md; the table: docs/ui-reference.md, "Gestu
   always winning (a Safari user's forward swipe silently did something else on the inner screen);
   a two-stage edge (invisible difference); the pane only from More (the swipe in is how the pane
   feels attached to the edge). Back's edge already reads this way.
-- **Pinch in to the overview, inner screen only**, as Safari keeps it to the iPad. A watcher
+- **Pinch in to the overview, inner screen only** (superseded 2026-12-02: the pinch summarizes the page on every screen), as Safari keeps it to the iPad. A watcher
   recognizer (no touches cancelled, simultaneous with all) that starts only at the page's
   smallest zoom and acts at release below 70% (`pinchToOverviewScale`). The page is put back to
   its size before its card takes the picture.
@@ -6475,3 +6475,46 @@ the tabs button's long-press menu when the "+" was not hittable that instant; th
 same bar then opened no menu. Not reproduced in four Release runs on the open Duo simulator.
 The test now waits up to 3 s for a "+" that is in the tree to become hittable before falling back,
 and the fallback's failure names the "+" state, so a repeat says which it was.
+
+## Summaries: every failure in Plain's words, pinch to summarize, tips for updaters (2026-12-02)
+
+Owner: a summary failed with "Apple Intelligence can't summarize this"; "we shouldn't expose the
+Apple intelligence part", each error explained concisely, and Arc Search's pinch to summarize.
+
+- **Every failure path mapped** (iOS 27.2 SDK): `LanguageModelError` (guardrail, refusal,
+  unsupported language, context size, rate limited, timeout; capability, transcript and guide
+  errors are Plain's own mistakes), `LanguageModelSession.Error.concurrentRequests`,
+  `SystemLanguageModel.Error.assetsUnavailable`, and Plain's own steps (results page blocked or
+  slow, sources lost to the connection, the page read timing out, failing or finding no text).
+  Each has one line (`SummaryFailure.message(for:)`, per page or search where it reads
+  differently), none names Apple Intelligence, and Try Again shows only where a second try can
+  help. `GenerationError`, deprecated in 27, is not mapped: Plain runs on 27.2 and anything
+  unknown gets the generic line.
+- **Too long is retried, then said:** the fit's half-size retry became half, then a quarter
+  (`summaryContextRetryScales`); a page over that is "This page is too long to summarize." A
+  summary cut short by the model's time or a busy model keeps its written points, as one cut by the answer's
+  room did; a heading alone is not kept.
+- **No dead entry:** Summarize Page leaves the menu on a page whose language the model doesn't
+  write in (`SummaryModel.supports(language:)`, asked once per language off the main thread),
+  and the model saying "unavailable" mid-run reads availability again at once, so the entries
+  leave without a trip out of the app.
+- **Pinch to summarize, every screen** (owner: option B). A pinch in on a page at its smallest
+  zoom, wherever Summarize Page shows, closed past 70 % and lifted, summarizes it. It replaces
+  the inner screen's pinch to the tab overview (Safari on iPad); the tabs button, its long press
+  and the keyboard still open the overview. The recognizer is the old watcher, renamed: it
+  cancels no touches, begins only at the smallest zoom (so a pinch that starts zoomed in stays
+  WebKit's zoom) and only with every finger on the focused pane's page, keeps the tab it began
+  on, and compares one number per frame. WebKit's bounce is the page shrinking under the
+  fingers; a firm tap marks armed, a tick disarmed, with a gap (70 % / 78 %) so resting fingers
+  don't buzz. Rejected: a three-finger pinch (unreliable next to WebKit's zoom), a fold
+  animation like Arc's (a snapshot view in the hot path for no new information).
+- **Taught once:** the intro's summaries step says "Pinch in on a page to summarize it." where
+  summaries are ready, in the status line's type and ink, one entrance step after it. Updaters
+  get one-time TipKit tips at the moment they help (docs/state-rules.md, "Teaching gestures"):
+  the pinch tip in the summary sheet after two earlier menu summaries
+  (`pinchTipMenuSummaries`), the split tip over the strip or sidebar after three earlier tab
+  drags where a split can show (`splitTipDrags`). At most one tip per launch, the tabs tip
+  included (`FeatureTips.claimLaunchSlot`). Rejected: a what's-new sheet (an interruption the
+  user didn't ask for, and most of what it would say is already visible). Default browser,
+  passkeys and AutoFill need no tip: the empty-tab card reaches updaters, the rest appears in
+  the system's sheets when a site asks.

@@ -49,7 +49,7 @@ Status before (dev at eea68b6) and after this lane.
 | Long press Tabs: New Tab, New Private Tab, Close Tab, Close All | Safari | New Tab, New Private Tab, Previous/Next, Show All, Reopen, Archive, windows, Close Tab. **No Close All** | Close All N Tabs under Close Tab, confirmed first |
 | Long press a link or image: preview, Open in New Tab / Background / Other Pane / New Window, Copy, Share, Save | All | Yes (`LinkMenu`) | Unchanged |
 | Drag a link to another app or window | iPad Safari; iPhone apps since iOS 15 | No (WebKit keeps drag off on iPhone-class devices) | Not changed: turning it on needs WebKit SPI or reaching into WKContentView's interactions; the strip and rail as drop targets are the strip lane's. Open in New Window and Open in Other Pane cover the Duo |
-| Pinch in on a page: the tab overview | iPad Safari | **No** | Yes on the inner screen (the top bar's screens), page at its smallest zoom, fingers closed to 70% |
+| Pinch in on a page: the tab overview | iPad Safari | **No** | Was on the inner screen until 2026-12-02; now the same pinch summarizes the page on every screen (Arc Search's pinch to summarize, owner's choice) |
 | Swipe down to dismiss sheets | System | Yes (system sheets, the search field's swipe down) | Unchanged |
 | Swipe a card to close in the switcher | Safari (sideways), Arc (up) | Yes (up, Arc) | Unchanged |
 | Shake / three-finger swipe: Undo Close Tab | Safari | **No** | Yes, and ⌘Z: the last hand close, the same batch as the Reopen toast |
@@ -70,11 +70,12 @@ Status before (dev at eea68b6) and after this lane.
   also opens from More (Show Side Pane), History and Find on Page, so it is never only behind the
   gesture. A two-stage edge (a short swipe forward, a long one the pane) was rejected: the
   difference is invisible and the wrong one fires under a hurried thumb.
-- **Pinch to the overview and WebKit's zoom.** The recognizer only watches (it cancels no
+- **Pinch to summarize and WebKit's zoom.** The recognizer only watches (it cancels no
   touches and recognizes with every other gesture) and starts only with the page at its smallest
   zoom, so any zoom in and the zoom back out stay WebKit's. It acts when the fingers lift having
-  closed to 70%: WebKit's own rubber band below the smallest zoom is a smaller squeeze. Only on the
-  top bar's screens (the Duo's inner screen), as Safari keeps it to the iPad.
+  closed to 70%: WebKit's own rubber band below the smallest zoom is a smaller squeeze. On every
+  screen, wherever Summarize Page is offered (2026-12-02; until then it opened the tab overview on
+  the top bar's screens, as Safari on iPad).
 - **System gestures.** Nothing new sits on the screen's edges except the existing edge swipes:
   the home indicator, Control Center and the notification shade are untouched; the bottom-edge tap
   takes touches only while the bar is hidden, as before.

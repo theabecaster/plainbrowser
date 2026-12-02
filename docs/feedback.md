@@ -4,6 +4,19 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Summary errors in plain words, and pinch to summarize (2026-12-02):** built, to check on the
+  device. Owner: a summary failed with an "Apple Intelligence" error; "we shouldn't expose the
+  Apple intelligence part", every error handled with a short explanation, and Arc Search's pinch
+  to summarize. Every way a summary can fail now has one line of Plain's that says what happened
+  ("This page can't be summarized.", "Summaries are busy right now.", "This page is too long to
+  summarize."…), with Try Again only where it can help; none names Apple Intelligence. Summarize
+  Page no longer shows on a page in a language the model can't write. A pinch in on an article
+  at its smallest zoom summarizes it, on every screen (the inner screen's pinch to all tabs is
+  gone, your choice); a firm tap says it is armed. The intro says so where summaries are ready,
+  and people who update get a one-time tip in the summary sheet after a few summaries from the
+  menu; the drag-to-split tip shows once over the strip or sidebar after a few tab drags. To
+  check on the device: the pinch feel on a real article, and that zooming in and out never
+  summarizes. (Summary-errors lane.)
 - **Private tabs hidden in the app switcher and locked behind Face ID or Touch ID (2026-12-02):**
   built, to check on the device. Owner: "support for private mode we should hide the web view
   content when in the app switcher and require touch id or face id respectively (watch the copy

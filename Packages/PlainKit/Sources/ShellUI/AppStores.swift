@@ -22,6 +22,8 @@ public final class AppStores {
     let downloads: DownloadCoordinator
     /// Each profile's history database (Personal's is the main one), opened once for every window.
     public let profileData: ProfileDatabases
+    /// The private tabs' lock: one for the app, as the private tabs are (`PrivateLock`).
+    public let privateLock = PrivateLock()
     private var loading: Task<Bool, Never>?
     private var preparingBlocker: Task<Void, Never>?
     private var didPruneFiles = false
@@ -44,6 +46,8 @@ public final class AppStores {
         downloads = DownloadCoordinator(
             directory: folders.directory, stagingDirectory: folders.staging, store: StorageDownloadStore(database: database)
         )
+        // A private tab with a page is what the lock hides; empty private tabs have nothing to.
+        privateLock.hasPrivatePages = { [tabs] in tabs.store.tabs.values.contains { $0.isPrivate && $0.url != nil } }
     }
 
     /// Loads the per-site choices once; later windows wait for the same load. Returns whether Dark

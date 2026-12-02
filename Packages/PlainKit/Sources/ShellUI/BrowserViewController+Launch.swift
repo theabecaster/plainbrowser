@@ -276,6 +276,7 @@ extension BrowserViewController {
     public func appDidReturn(awayFrom leftAt: Date, now: Date) {
         let showsPage = currentTab.map { !session.tabs.isEmpty($0.id) } ?? false
         let occupied = isEditingAddress || isShowingGallery || presentedViewController != nil || view.window == nil
+            || isPrivateLocked
             || currentTab?.isBusy == true
         guard let opening = LaunchRules.onReturn(awayFrom: leftAt, now: now, showsPage: showsPage, isOccupied: occupied)
         else { return }

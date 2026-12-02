@@ -1,0 +1,161 @@
+#if canImport(UIKit)
+import BrowserCore
+import Foundation
+import LocalAuthentication
+import PerfSignposts
+import UIKit
+
+/// The private tabs' lock, one for the app, as the private tabs are the app's
+/// (docs/decisions.md, "Private tabs lock when you leave"). It locks when the app goes to the
+/// background and when no window shows private any more (Safari: "when Safari isn't running in
+/// the foreground, when you switch away from Private Browsing, and when the device locks"), and
+/// only while a private tab has a page and the device has a passcode. Each window draws its own
+/// locked screen (`PrivateShield`) from `isLocked` and hears `didChange`.
+@MainActor
+public final class PrivateLock {
+    /// Posted (object: the lock) when `isLocked` changes.
+    public static let didChange = Notification.Name("plain.privateLock.didChange")
+
+    public enum Outcome: Sendable { case unlocked, cancelled, failed }
+
+    /// Whether any private tab of the app has a page. Set by `AppStores`.
+    var hasPrivatePages: () -> Bool = { false }
+    private var locked = false
+    /// What the locked screen's button names, read when the lock closes.
+    public private(set) var biometry: PrivateLockBiometry = .none
+    /// An unlock is asking: a second tap waits for it.
+    public private(set) var isUnlocking = false
+    /// The windows whose screen shows private tabs while they are active.
+    private var showing = Set<ObjectIdentifier>()
+    #if DEBUG
+    /// `-PlainPrivateLock faceID|touchID|opticID|none` (test runs): the lock behaves as on a
+    /// device with that enrolled and a passcode, and `-PlainPrivateLockAnswer fail|cancel` is
+    /// what the next unlock gets (else it unlocks). The simulator has no passcode.
+    private let debugBiometry: PrivateLockBiometry?
+    private let debugAnswer: Outcome
+    #endif
+    private var observer: (any NSObjectProtocol)?
+
+    init(arguments: [String] = ProcessInfo.processInfo.arguments) {
+        #if DEBUG
+        func value(after flag: String) -> String? {
+            arguments.firstIndex(of: flag).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
+        }
+        debugBiometry = value(after: "-PlainPrivateLock").flatMap(PrivateLockBiometry.init(rawValue:))
+        debugAnswer = switch value(after: "-PlainPrivateLockAnswer") {
+        case "fail": .failed
+        case "cancel": .cancelled
+        default: .unlocked
+        }
+        #endif
+        observer = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.lock(reason: "left app") }
+        }
+    }
+
+    /// Locked, and still something to hide: the last private page closing ends the lock with it.
+    public var isLocked: Bool {
+        if locked, !hasPrivatePages() { setLocked(false) }
+        return locked
+    }
+
+    /// A window's screen shows private tabs, or stopped showing them. The last window to stop
+    /// locks them (switching away from private, as Safari).
+    func window(_ window: AnyObject, showsPrivate: Bool) {
+        let id = ObjectIdentifier(window)
+        if showsPrivate {
+            showing.insert(id)
+        } else if showing.remove(id) != nil, showing.isEmpty {
+            lock(reason: "left private")
+        }
+    }
+
+    /// A window went away for good: it shows nothing.
+    func windowClosed(_ window: AnyObject) {
+        showing.remove(ObjectIdentifier(window))
+    }
+
+    private func lock(reason: StaticString) {
+        guard !locked else { return }
+        let (canAuthenticate, biometry) = Self.authentication(debug: debugBiometryValue)
+        guard PrivateLockRules.locks(hasPrivatePages: hasPrivatePages(), canAuthenticate: canAuthenticate) else { return }
+        self.biometry = biometry
+        Signposts.signposter.emitEvent(Signposts.privateLock, "\(reason)")
+        setLocked(true)
+    }
+
+    /// Asks Face ID, Touch ID or Optic ID, falling back to the passcode
+    /// (`.deviceOwnerAuthentication`). Unlocks every window.
+    public func unlock() async -> Outcome {
+        guard locked, !isUnlocking else { return locked ? .cancelled : .unlocked }
+        isUnlocking = true
+        defer { isUnlocking = false }
+        let outcome: Outcome
+        #if DEBUG
+        if debugBiometry != nil {
+            try? await Task.sleep(for: .milliseconds(150))
+            outcome = debugAnswer
+        } else {
+            outcome = await Self.evaluate()
+        }
+        #else
+        outcome = await Self.evaluate()
+        #endif
+        switch outcome {
+        case .unlocked: Signposts.signposter.emitEvent(Signposts.privateLock, "unlocked")
+        case .cancelled: Signposts.signposter.emitEvent(Signposts.privateLock, "cancelled")
+        case .failed: Signposts.signposter.emitEvent(Signposts.privateLock, "failed")
+        }
+        if outcome == .unlocked { setLocked(false) }
+        return outcome
+    }
+
+    private func setLocked(_ value: Bool) {
+        guard locked != value else { return }
+        locked = value
+        NotificationCenter.default.post(name: Self.didChange, object: self)
+    }
+
+    private var debugBiometryValue: PrivateLockBiometry? {
+        #if DEBUG
+        debugBiometry
+        #else
+        nil
+        #endif
+    }
+
+    /// Whether the device can ask at all (a passcode is set), and what it asks with.
+    private static func authentication(debug: PrivateLockBiometry?) -> (Bool, PrivateLockBiometry) {
+        if let debug { return (true, debug) }
+        let context = LAContext()
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return (false, .none) }
+        // Enrolled and usable now; else the passcode asks and the button says "Unlock".
+        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else { return (true, .none) }
+        return switch context.biometryType {
+        case .faceID: (true, .faceID)
+        case .touchID: (true, .touchID)
+        case .opticID: (true, .opticID)
+        default: (true, .none)
+        }
+    }
+
+    private static func evaluate() async -> Outcome {
+        await withCheckedContinuation { continuation in
+            let context = LAContext()
+            context.localizedFallbackTitle = nil
+            context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: PrivateLockRules.unlockReason) { success, error in
+                if success {
+                    continuation.resume(returning: .unlocked)
+                    return
+                }
+                switch (error as? LAError)?.code {
+                case .userCancel, .appCancel, .systemCancel, .userFallback: continuation.resume(returning: .cancelled)
+                default: continuation.resume(returning: .failed)
+                }
+            }
+        }
+    }
+}
+#endif

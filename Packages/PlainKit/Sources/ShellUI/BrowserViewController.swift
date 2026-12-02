@@ -85,6 +85,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     let darkPagesUI = DarkPagesUIState()
     /// What launch opened to: the last tab's picture and the fresh search's frost (`+Launch`).
     let launchUI = LaunchUIState()
+    /// The private lock's shield over this window (`BrowserViewController+PrivateLock`).
+    let privateLockUI = PrivateLockUIState()
     /// What the focused address bar offers before typing, and whether it edits the page's
     /// address (`+AddressFocus`).
     let focusUI = AddressFocusState()
@@ -210,6 +212,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         view.tintColor = Palette.accent
         // The switcher shows the status items whatever the bar behind it is doing.
         tabsUI.onGalleryChange = { [weak self] in self?.reconcileStatusItems() }
+        startPrivateLock()
         defer { updateStartScreen() }
 
         panes.install(in: self)
@@ -1102,6 +1105,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// Opens the search sheet with the field focused (a new tab, the last tab closed).
     func beginAddressEditing() {
+        // Locked private tabs open nothing until they are unlocked.
+        guard !isPrivateLocked else { return }
         // The drawer over the bar steps back: the field and its rows take the screen.
         collapseFloatingSidebar()
         focusUI.intent = nil

@@ -212,8 +212,13 @@ final class GalleryTabs: TabGalleryDataSource {
     }
 
     func setShowingPrivateTabs(_ isPrivate: Bool) {
+        guard isShowingPrivateTabs != isPrivate else { return }
         isShowingPrivateTabs = isPrivate
+        onListModeChange?()
     }
+
+    /// The list turned private or regular.
+    var onListModeChange: (() -> Void)?
 
     /// The store's entries, without making engine tabs or gallery items.
     /// Counts cards: where a split shows as one (a wide window), a split counts one, as it is one

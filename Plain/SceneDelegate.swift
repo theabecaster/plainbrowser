@@ -364,6 +364,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         takeCommandInbox(in: windowScene)
         launchSplash?.sceneDidBecomeActive()
         browser?.sceneDidBecomeActive()
+        browser?.privateSceneDidBecomeActive()
     }
 
     private func takeCommandInbox(in windowScene: UIWindowScene) {
@@ -374,6 +375,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneWillEnterForeground(_ scene: UIScene) {
+        // Locked while away: the locked screen takes the cover's place before the first frame.
+        browser?.privateSceneWillEnterForeground()
         guard let leftAt, let browser else { return }
         self.leftAt = nil
         browser.appDidReturn(awayFrom: leftAt, now: options.now)
@@ -435,6 +438,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneWillResignActive(_ scene: UIScene) {
         launchSplash?.sceneDidLeave()
+        // Private tabs are covered before the system's snapshot (the app switcher).
+        browser?.privateSceneWillResignActive()
         // Final once the saved tabs are in; written each time so the next launch finds it.
         guard let session else { return }
         SceneState.set(session.windowID.uuidString, forKey: Windows.windowIDKey, in: scene.session)
@@ -494,6 +499,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneDidDisconnect(_ scene: UIScene) {
         launchSplash?.sceneDidLeave()
         CommandInbox.shared.handler = nil
+        browser?.privateSceneDidDisconnect()
         session?.sceneDidDisconnect()
     }
 }

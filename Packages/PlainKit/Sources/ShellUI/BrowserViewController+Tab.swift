@@ -673,6 +673,9 @@ extension BrowserViewController {
     func setPrivateChrome(_ isPrivate: Bool) {
         data.isPrivate = isPrivate
         pullIndicator.isPrivate = isPrivate
+        // The lock hears every change of mode on screen (leaving private locks it; arriving
+        // while locked shows the locked screen).
+        defer { updatePrivateShield(animated: true) }
         guard pill.isPrivateTint != isPrivate else { return }
         pill.isPrivateTint = isPrivate
         Motion.animate(Motion.quick) {

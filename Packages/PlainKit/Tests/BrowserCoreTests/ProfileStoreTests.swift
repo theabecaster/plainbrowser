@@ -149,6 +149,19 @@ import Testing
         let back = store.reopenClosed(batch, fallbackWindow: first, profile: Profile.defaultID)
         #expect(Set(back) == [p, w])
         #expect(store.windows[0].panes == [p] && store.profileID(of: first) == Profile.defaultID)
+        // The reverse: Work's list in the switcher reopens the window it closed, Personal focused.
+        let third = store.addWindow()
+        store.select(p, pickingProfile: true)
+        store.mergeWindow(first, into: third)
+        store.open(url("q"), in: third)
+        let fourth = store.addWindow()
+        let w2 = store.open(url("w2"), in: fourth, profile: work)
+        let p2 = store.open(url("p2"), in: fourth, profile: Profile.defaultID)
+        store.select(p2, pickingProfile: true)
+        store.closeWindow(fourth)
+        let mixed = try #require(store.recentlyClosed.last?.id)
+        #expect(Set(store.reopenClosed(mixed, fallbackWindow: third, profile: work)) == [w2, p2])
+        #expect(store.window(third)?.selectedTabID == w2 && store.profileID(of: third) == work)
     }
 
     /// A window whose page is another profile's than the saved one (a link's tab made before the

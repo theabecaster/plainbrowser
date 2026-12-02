@@ -948,6 +948,12 @@ public final class TabStore {
                 || (profile == closed.entry.profileID && windowID == fallbackWindow)
         }
         toShow = toShow.filter(showable)
+        // The profile asked for comes first: a closed window's batch reopened from a list of one
+        // of its profiles shows a tab of that profile.
+        if let profile, !toShow.contains(where: { $0.entry.profileID == profile }),
+           let pick = batch.tabs.first(where: { reopened.contains($0.entry.id) && $0.entry.profileID == profile && showable($0) }) {
+            toShow = [pick]
+        }
         if toShow.isEmpty, let first = batch.tabs.first(where: { reopened.contains($0.entry.id) && showable($0) }) {
             toShow = [first]
         }

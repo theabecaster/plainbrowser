@@ -65,13 +65,16 @@ final class TabReorderTests: XCTestCase {
         return last
     }
 
-    /// Holds `title`'s tab, then moves it onto `target`'s and lets go.
+    /// Holds `title`'s tab, then moves it past `target`'s middle, to its far edge, and lets go.
+    /// Resting on a tab's middle would make one split with it (`StripSplitDragTests`).
     private func drag(_ app: XCUIApplication, _ title: String, onto target: String, hold: TimeInterval = 0.8,
                       velocity: XCUIGestureVelocity = .default, settle: TimeInterval = 0.4) {
         let from = tab(app, title), to = tab(app, target)
         XCTAssertTrue(from.waitForExistence(timeout: 3), "\(title) is not in the strip")
         XCTAssertTrue(to.exists, "\(target) is not in the strip")
-        from.press(forDuration: hold, thenDragTo: to, withVelocity: velocity, thenHoldForDuration: settle)
+        let edge: CGFloat = to.frame.midX > from.frame.midX ? 0.92 : 0.08
+        from.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: hold, thenDragTo: to.coordinate(withNormalizedOffset: CGVector(dx: edge, dy: 0.5)),
+                   withVelocity: velocity, thenHoldForDuration: settle)
     }
 
     private func assertAlive(_ app: XCUIApplication, _ step: String, file: StaticString = #filePath, line: UInt = #line) {

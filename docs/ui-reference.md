@@ -65,8 +65,8 @@ principle 3); with nothing to do a gesture bumps, a key does nothing.
 | Long press the pill | The page sheet | A page | More |
 | Long press a link or image | Preview and its menu | Every page | — |
 | Swipe a card up | Close the tab (Reopen toast) | The gallery | The card's menu |
-| Drag a tab onto the middle of another tab's row and rest | The two become one split: the row's tab on the left, the dragged one on the right, focused, and the split shows. Between two rows the drag reorders, as before | The sidebar, where a split can show | A row's menu: Open in Other Pane; VoiceOver: Split with… |
-| Pinch apart on a split's row | Separate Tabs: two rows again, the left half in the row's place | The sidebar | The row's menu: Separate Tabs |
+| Drag a tab onto the middle of another tab's row and rest | The two become one split: the row's tab on the left, the dragged one on the right, focused, and the split shows. Between two rows the drag reorders, as before | The sidebar and the strip, where a split can show | A row's or a tab's menu: Open in Other Pane; VoiceOver (the sidebar): Split with… |
+| Pinch apart on a split's row or entry | Separate Tabs: two rows (tabs) again, the left half in the split's place | The sidebar and the strip | The menu: Separate Tabs |
 | Shake, three-finger swipe left, ⌘Z | Undo Close Tab: the last hand close | After a close, outside a field | The Reopen toast; Reopen Closed Tab |
 | ⌘T / ⌘⇧N | New Tab (of the list on screen) / New Private Tab | Always | Tabs menu |
 | ⌘W / ⌘⇧T | Close Tab / Reopen Closed Tab | Where the menu offers them | Tabs menu |

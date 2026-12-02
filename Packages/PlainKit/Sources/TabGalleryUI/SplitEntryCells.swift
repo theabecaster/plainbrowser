@@ -112,6 +112,10 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
 
     private let highlight = UIView()
     private let leadingDivider = StripLook.makeDivider()
+    /// Parked, a small plate under the two icons ties them into one mark, as the sidebar's split
+    /// row's plate does (design review, 2026-12-01: flat on the band they read as two badges). On
+    /// screen the entry's own plate holds them, and this one steps out.
+    private let iconPlate = UIView()
     private let icons = SplitIcons(side: SplitStripCell.tileSize, iconSide: SplitStripCell.iconSize)
     private let title = UILabel()
     private lazy var closeButton = SplitEntryLook.closeSplitButton(textStyle: .caption2) { [weak self] in self?.actions?.closeSplit() }
@@ -121,8 +125,10 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
     var showsLeadingDivider = false {
         didSet { leadingDivider.alpha = showsLeadingDivider ? 1 : 0 }
     }
-    private static let tileSize: CGFloat = 18
+    static let tileSize: CGFloat = 18
     private static let iconSize: CGFloat = 14
+    /// How far the icons' plate reaches past them.
+    private static let iconPlateInset: CGFloat = 3
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -133,6 +139,10 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
         highlight.layer.cornerRadius = Radius.large
         highlight.layer.cornerCurve = .continuous
         contentView.addSubview(highlight)
+        iconPlate.layer.cornerCurve = .continuous
+        iconPlate.layer.borderWidth = TabPlateEdge.hairline
+        iconPlate.isUserInteractionEnabled = false
+        contentView.addSubview(iconPlate)
         contentView.addSubview(icons)
         title.font = UIFont.preferredFont(forTextStyle: .footnote)
         title.lineBreakMode = .byTruncatingTail
@@ -151,6 +161,16 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
         super.prepareForReuse()
         split = nil
         showsLeadingDivider = false
+        setSeparation(0)
+    }
+
+    /// A pinch spreading the entry apart (`TabStripCombine`): the two icons part by `spread`
+    /// points, and the title steps back as they cross it. 0 puts them back.
+    func setSeparation(_ spread: CGFloat) {
+        icons.setParting(spread)
+        let progress = min(1, max(0, spread / CGFloat(FixedChoices.sidebarSeparateTravel)))
+        title.alpha = 1 - progress
+        iconPlate.alpha = split?.isOnScreen == true ? 0 : 1 - progress
     }
 
     /// A press on a parked split shows a faint plate.
@@ -172,6 +192,8 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
         UIView.performWithoutAnimation {
             highlight.backgroundColor = split.isOnScreen ? StripLook.plateFill(private: left.isPrivate) : .clear
             highlight.layer.borderWidth = split.isOnScreen ? TabPlateEdge.onScreen : 0
+            iconPlate.backgroundColor = left.isPrivate ? Palette.privateTabPlate : Palette.tabPlate
+            iconPlate.alpha = split.isOnScreen ? 0 : 1
         }
         resolveBorder()
         closeButton.isHidden = !split.isOnScreen
@@ -185,10 +207,37 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
     private func resolveBorder() {
         let color = split?.isOnScreen == true ? Palette.accentOnGlass : Palette.tabPlateEdge
         highlight.layer.borderColor = color.resolvedColor(with: traitCollection).cgColor
+        iconPlate.layer.borderColor = Palette.tabPlateEdge.resolvedColor(with: traitCollection).cgColor
     }
 
     /// A tap on the entry focuses the half used last (owner, 2026-12-01): nothing to read.
     func takeTouchedHalf() -> Int? { nil }
+
+    /// The joined icons' and the title's frames in an entry of `bounds`: as a tab's tile and title
+    /// (`StripTabContent`), the joined icons standing for the tile; mirrored in right to left (the
+    /// close at the leading, left, end, the icons at the trailing one).
+    static func contentFrames(
+        in bounds: CGRect, closeWidth: CGFloat, titleWidth: CGFloat, rightToLeft: Bool
+    ) -> (icons: CGRect, title: CGRect) {
+        let groupWidth = tileSize * 2 + SplitIcons.joint
+        let frames = StripTabContent.frames(in: bounds, closeWidth: closeWidth, titleWidth: titleWidth, tile: groupWidth)
+        var icons = CGRect(x: frames.tile.minX, y: (bounds.height - tileSize) / 2, width: groupWidth, height: tileSize)
+        var title = frames.title
+        if rightToLeft {
+            icons.origin.x = bounds.width - frames.tile.maxX
+            title.origin.x = bounds.width - frames.title.maxX
+        }
+        return (icons, title)
+    }
+
+    /// Where the right icon of an entry of `bounds` showing `title` stands, in its coordinates: a
+    /// combine's drop lands there before the entry's cell has laid out.
+    static func rightIconFrame(in bounds: CGRect, title: String, onScreen: Bool, rightToLeft: Bool) -> CGRect {
+        let font = UIFont.preferredFont(forTextStyle: .footnote).withWeight(onScreen ? .semibold : .regular)
+        let width = ceil((title as NSString).size(withAttributes: [.font: font]).width)
+        let icons = contentFrames(in: bounds, closeWidth: onScreen ? Metrics.tapTarget : 0, titleWidth: width, rightToLeft: rightToLeft).icons
+        return CGRect(x: icons.maxX - tileSize, y: icons.minY, width: tileSize, height: tileSize)
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -198,20 +247,15 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
         highlight.frame = bounds.insetBy(dx: 0, dy: max(0, (bounds.height - TabStripViewController.tabHeight) / 2))
         let closeWidth: CGFloat = split?.isOnScreen == true ? Metrics.tapTarget : 0
         closeButton.frame = CGRect(x: rightToLeft ? 0 : bounds.width - closeWidth, y: 0, width: closeWidth, height: bounds.height)
-        let groupWidth = icons.width
         let fitted = title.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: bounds.height)).width
-        // As a tab's tile and title (`StripTabContent`), the joined icons standing for the tile.
-        let frames = StripTabContent.frames(in: bounds, closeWidth: closeWidth, titleWidth: fitted, tile: groupWidth)
-        icons.frame = CGRect(x: frames.tile.minX, y: (bounds.height - icons.height) / 2, width: groupWidth, height: icons.height)
+        let frames = Self.contentFrames(in: bounds, closeWidth: closeWidth, titleWidth: fitted, rightToLeft: rightToLeft)
+        icons.frame = frames.icons
         title.frame = frames.title
-        title.textAlignment = .left
-        if rightToLeft {
-            // Mirrored: the close at the leading (left) end, the icons at the trailing one.
-            icons.frame.origin.x = bounds.width - frames.tile.maxX
-            title.frame.origin.x = bounds.width - frames.title.maxX
-            title.textAlignment = .right
-        }
+        title.textAlignment = rightToLeft ? .right : .left
         icons.semanticContentAttribute = .forceLeftToRight
+        iconPlate.frame = icons.frame.insetBy(dx: -Self.iconPlateInset, dy: -Self.iconPlateInset)
+        // Concentric with the tiles' own corners.
+        iconPlate.layer.cornerRadius = (Self.tileSize * CGFloat(FixedChoices.siteIconCornerShare)).rounded() + Self.iconPlateInset
     }
 }
 
@@ -243,6 +287,13 @@ final class SplitIcons: UIView {
             tiles[half].show(item, from: source)
             tiles[half].alpha = SplitEntryLook.alpha(half: half, of: split)
         }
+    }
+
+    /// The two icons `points` apart beyond their joint, each moving half (a pinch on the strip's
+    /// entry, `SplitStripCell.setSeparation`); 0 joins them again.
+    func setParting(_ points: CGFloat) {
+        tiles[0].transform = CGAffineTransform(translationX: -points / 2, y: 0)
+        tiles[1].transform = CGAffineTransform(translationX: points / 2, y: 0)
     }
 
     /// The two tiles' frames as they show now, transforms included.

@@ -110,8 +110,9 @@ and the pill's halo over dark pages are under "Device pass").
 
 ### Sidebar split gestures (2026-12-02, dragsplit lane review)
 
-- **The strip (tabs on the bar)** has no drag-onto-a-tab split yet: the sidebar's rule turned
-  horizontal, but strip tabs are 140 pt or wider and the strip scrolls under a drag.
+- **Strip combine, the landing** (stripsplit design review, polish): the whole lifted tab
+  shrinks into the split's right icon; fading its title and plate early would let the icon carry
+  the landing.
 - **The armed look while pinching:** the split's plate stays whole while its right icon is already
   a row below; a parting outline at the threshold would say what letting go does.
 - **Combine's armed look on device:** XCUITest's synthetic drag keeps the lift's menu up until the
@@ -147,6 +148,10 @@ and the pill's halo over dark pages are under "Device pass").
 
 ## Device pass (owner)
 
+- **Strip combine, armed under the finger (2026-12-02, stripsplit lane):** the lifted tab covers
+  most of the armed tab in the simulator (XCUITest rests at its center). On the Duo's inner
+  screen, rest a dragged tab on another's middle: check the Lagoon ring, joined icons and dashed
+  slot read around a real finger, with a tick as it arms and a drop on release.
 - **Private lock with real Face ID and Touch ID (2026-12-02, privlock lane):** on the Duo (Face
   ID), open a private page, swipe up to the app switcher: the card shows the private mark, not
   the page. Leave and come back: "Unlock with Face ID"; the first tap asks to allow Face ID
@@ -349,8 +354,6 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
   not each split's.
 - The switcher's split card does not drag (Separate Tabs first); the strip and the sidebar move
   a split whole.
-- A parked split in the strip: the two joined icons read as two badges once the selection
-  outline is gone; a shared backing would tie them (design review, 2026-12-01).
 - The sidebar rail's split row: the two icons fill the rail; slightly smaller icons with more
   inset would show the row's plate (design review, 2026-12-01).
 - A page in a narrow pane renders its text smaller than full width (WebKit's pane layout), so a

@@ -1415,6 +1415,7 @@ public enum FixedChoices {
     public static let splitEntryMenuTitleLimit = 24
 
     // MARK: Sidebar: drag to split, pinch apart to separate (owner, 2026-12-02)
+    // The strip uses the same values along its row (`TabStripCombine`, 2026-12-02).
 
     /// A tab dragged over another row combines onto it (one split) while the finger is in the
     /// middle of the row: this share of the row's height (22 of 44 pt). The quarters above and

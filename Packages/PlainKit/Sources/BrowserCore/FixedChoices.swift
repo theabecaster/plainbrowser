@@ -1383,6 +1383,26 @@ public enum FixedChoices {
     /// Characters of a page's title in the entry's Close "<title>" items: two fit a menu's width
     /// on the Duo's inner screen without wrapping.
     public static let splitEntryMenuTitleLimit = 24
+
+    // MARK: Sidebar: drag to split, pinch apart to separate (owner, 2026-12-02)
+
+    /// A tab dragged over another row combines onto it (one split) while the finger is in the
+    /// middle of the row: this share of the row's height (22 of 44 pt). The quarters above and
+    /// below are the gap between rows, where the drag reorders as before. iOS Reminders draws the
+    /// same line between "into a group" and "between two lists".
+    public static let sidebarCombineBand: Double = 0.5
+    /// The finger rests this long in a row's middle before the row arms to combine: a sweep across
+    /// the list never arms a row on its way, and the wait is short enough not to feel like one.
+    /// iPadOS's folder-on-hold waits longer (about half a second) because it then also opens.
+    public static let sidebarCombineDwell: Double = 0.2
+    /// A pinch apart on a split's row arms to separate it once the fingers are this many points
+    /// further apart than they started: clearly more than a two-finger touch's wobble, and in
+    /// points rather than scale, so fingers that land close together and fingers that land wide
+    /// need the same travel. It disarms `hapticThresholdHysteresis` back.
+    public static let sidebarSeparateTravel: Double = 28
+    /// A trackpad's pinch reports no fingers, only a scale: it arms past this one and disarms 0.1
+    /// back.
+    public static let sidebarSeparateTrackpadScale: Double = 1.35
     /// A split takes one entry's space on every wide surface (owner, 2026-12-01: "One card wide,
     /// same scale"; "the tab bar tabs should also only take one tab space on the bar on top and
     /// the side view tabs should also only take the same space as a single tab"): one card in the

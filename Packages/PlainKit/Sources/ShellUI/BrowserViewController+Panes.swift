@@ -504,7 +504,7 @@ extension BrowserViewController {
 
     /// After a pane change in the store (split, close, swap, a tab moved): the layout, the focused
     /// pane's tab and the other pane follow it.
-    private func reconcilePanes(focusBefore: Int) {
+    func reconcilePanes(focusBefore: Int) {
         updateDuoLayout()
         view.layoutIfNeeded()
         if let id = session.tabs.selectedID {

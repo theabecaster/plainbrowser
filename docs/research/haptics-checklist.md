@@ -57,6 +57,7 @@ two-hit pattern. A *bump* is a faint soft impact, at most one a second.
 - [ ] `[run 1]` Side pane Find: Return past the last match ticks as it wraps to the first; Return with no matches bumps; Return while results are still coming stays silent.
 - [ ] `[divider]` Side pane divider: drag from Narrow toward the page: one tick passing Half, a firm tap where the pane would take the whole width, a tick if you pull back; letting go after the firm tap is silent. Drag the pane thin: a firm tap where it would close. A fast throw toward the edge closes it with one light tap. Leaving Narrow by itself is silent. Double tap the handle at Narrow: one soft bump.
 - [ ] `[run 2]` Strip and sidebar reorder: a tick per place and one drop. Sidebar resize: a firm tap as the titles come in, a tick as they go, and a flick that carries them in: one light tap.
+- [ ] `[dragsplit]` Sidebar: drag a tab and rest it on another tab's row: a tick as the row arms; let go: one drop as they become a split. Rest it on a split's row: one soft bump, and letting go changes nothing. Pinch a split's row apart: a firm tap as it arms, a tick if you pinch back; letting go after the firm tap is silent.
 - [ ] `[run 1]` Fold and unfold, rotation: silent.
 
 ## Search

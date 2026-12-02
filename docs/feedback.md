@@ -4,6 +4,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Sidebar: drag a tab onto another to make a split, and a gesture to separate (2026-12-02):**
+  built, to check on the device. Owner: "the sidebar mode should allow me to hover a tab over
+  another one and make them one split session as well as some other gesture to split them back
+  into individuals". Drag a tab's row onto the middle of another tab's row and rest a moment: the
+  row arms (a tick, its tile steps aside for the dragged one); let go and the two are one split on
+  screen, the row's tab on the left. Between rows the drag still reorders. A pinch apart on a
+  split's row separates it (a firm tap when it arms). ⌘Z undoes either. (Dragsplit lane;
+  docs/decisions.md, "Sidebar: drag a tab onto another to split, pinch apart to separate".)
+
 - **A place to see downloads, and downloads handled properly (2026-12-01):** fixed, to check on
   the device. Owner: "do we have a place where users can see downloads? can we handle them
   properly?" Downloads (in the page sheet, and the toast's Show) now keeps finished downloads

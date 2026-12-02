@@ -12,12 +12,111 @@ extension BrowserViewController {
     func separateSplit(_ id: UUID) {
         Signposts.signposter.emitEvent(Signposts.splitSeparate)
         if isEditingAddress { endAddressEditing() }
+        let pair = session.tabs.splits(private: showsPrivateMode).first { $0.id == id }
         let collapse = beginPaneCollapse()
         session.tabs.separate(id)
         settlePanesWithStore()
         updatePageInsets()
         tabsDidChange()
         collapse?()
+        // ⌘Z or a shake puts them back together, as an entry (owner, 2026-12-02).
+        if let pair, pair.tabs.count == 2 {
+            registerUndoSplitChange(String(localized: "Separate Tabs")) { browser in
+                browser.session.tabs.pair(pair.tabs[0], pair.tabs[1], focused: pair.focused, show: false)
+                browser.settlePanesWithStore()
+                browser.tabsDidChange()
+            }
+        }
+    }
+
+    /// A tab dragged onto another's row in the sidebar (owner, 2026-12-02: "hover a tab over
+    /// another one and make them one split session"), or VoiceOver's Split With: `target` keeps
+    /// its place as the left pane, `tab` joins it as the right one, focused (it is the one the
+    /// user carried, and Open in Other Pane puts its tab there too), and the split shows. False
+    /// when the two can't be one split (D9, F14, a split already): nothing changes.
+    @discardableResult
+    func combineTabs(_ tab: TabID, onto target: TabID) -> Bool {
+        guard canSplit else { return false }
+        let signposter = Signposts.signposter
+        let interval = signposter.beginInterval(Signposts.splitOpen, id: signposter.makeSignpostID(), "combine")
+        defer { signposter.endInterval(Signposts.splitOpen, interval) }
+        if isEditingAddress { endAddressEditing() }
+        let expand = beginPaneExpand()
+        let focusBefore = session.tabs.focusedPane
+        guard session.tabs.pair(target, tab, focused: 1, show: true) else { return false }
+        reconcilePanes(focusBefore: focusBefore)
+        updatePageInsets()
+        expand?()
+        if let split = session.tabs.shownSplit?.id {
+            registerUndoSplitChange(String(localized: "Split Tabs")) { browser in browser.separateSplit(split) }
+        }
+        return true
+    }
+
+    /// The other tabs `tab` could become one split with now (VoiceOver's Split With): the shown
+    /// list's tabs of no split, of its mode and the window's profile, not `tab`.
+    func combineCandidates(for tab: TabID) -> [TabID] {
+        guard canSplit, session.tabs.split(of: tab) == nil, let entry = session.tabs.entry(tab) else { return [] }
+        return session.tabs.entries(private: entry.isPrivate, profile: entry.profileID).map(\.id).filter { id in
+            id != tab && session.tabs.split(of: id) == nil
+        }
+    }
+
+    /// One undo for a change of a split from the list (combine, separate), on the browser's
+    /// undo manager, as a close's: ⌘Z, a shake or the Edit menu.
+    private func registerUndoSplitChange(_ name: String, _ undoChange: @escaping @MainActor (BrowserViewController) -> Void) {
+        let undo = gestureUI.closeUndo
+        undo.removeAllActions()
+        undo.registerUndo(withTarget: self) { browser in
+            MainActor.assumeIsolated { undoChange(browser) }
+        }
+        undo.setActionName(name)
+        claimKeyFocusIfFree()
+    }
+
+    /// Call before a change that may open a split (a tab dragged onto another's row); run what
+    /// it returns after the panes follow the store. The mirror of `beginPaneCollapse`: the page
+    /// that was on screen alone narrows from the window to its pane while the other pane slides
+    /// in from its own edge, in one short spring. When neither page was on screen, the panes
+    /// cross-fade. Under Reduce Motion everything cross-fades.
+    func beginPaneExpand() -> (() -> Void)? {
+        guard duo.layout?.splitShown == false, view.window != nil, !isShowingGallery else { return nil }
+        let host = panes.view
+        let alone = currentTab?.id
+        let slot = panes.slots[session.tabs.focusedPane].view!
+        let from = slot.convert(slot.bounds, to: host)
+        let picture = host.snapshotView(afterScreenUpdates: false)
+        return { [weak self] in
+            guard let self, duo.layout?.splitShown == true, panes.shown.count == 2 else { return }
+            view.layoutIfNeeded()
+            let ids = panes.shown.map { duo.slotTabs[$0] ?? session.tabs.panes[$0] }
+            guard !Motion.prefersCrossfade, let alone, let staying = ids.firstIndex(of: alone) else {
+                // Neither page was on screen: the window's picture fades over the new pair.
+                guard let picture else { return }
+                picture.frame = host.bounds
+                picture.isUserInteractionEnabled = false
+                host.addSubview(picture)
+                Motion.animate(Motion.quick, changes: { picture.alpha = 0 }) { picture.removeFromSuperview() }
+                return
+            }
+            let stays = panes.slots[panes.shown[staying]].view!
+            let arrives = panes.slots[panes.shown[1 - staying]].view!
+            guard let container = stays.superview else { return }
+            let rest = stays.frame
+            let arrivesRest = arrives.frame
+            // The arriving pane comes in from the edge it rests against.
+            let fromLeading = arrivesRest.midX < rest.midX
+            UIView.performWithoutAnimation {
+                stays.frame = host.convert(from, to: container)
+                arrives.transform = CGAffineTransform(
+                    translationX: fromLeading ? -arrivesRest.maxX : container.bounds.width - arrivesRest.minX, y: 0
+                )
+            }
+            Motion.animate(Motion.reflow, changes: {
+                stays.frame = rest
+                arrives.transform = .identity
+            })
+        }
     }
 
     /// Call before a change that may end the split on screen (a half closing, Separate Tabs);

@@ -65,3 +65,67 @@ public struct SidebarDrag: Equatable, Sendable {
         return candidates.min { abs($0.width - projected) < abs($1.width - projected) } ?? .hidden
     }
 }
+
+/// Where a tab dragged in the sidebar would go: between two rows (the reorder), onto a row (a
+/// split with it), or onto a row it can't pair with (owner, 2026-12-02: "hover a tab over
+/// another one and make them one split").
+public enum SidebarDropIntent: Equatable, Sendable {
+    /// Between rows: the drag reorders, as before.
+    case between
+    /// Onto the row at `row`: the two become one split once the finger has rested there
+    /// (`FixedChoices.sidebarCombineDwell`).
+    case combine(row: Int)
+    /// Onto a row that can't take it (a split, or the dragged row is a split): no drop.
+    case refuse(row: Int)
+
+    /// The row the finger is on, when it is onto one.
+    public var row: Int? {
+        switch self {
+        case .between: nil
+        case .combine(let row), .refuse(let row): row
+        }
+    }
+}
+
+/// The rule behind `SidebarDropIntent`, free of UIKit so `swift test` checks it.
+public enum SidebarCombine {
+    /// What the finger at `y` (in the list's content) means over the row at `row`, whose frame
+    /// runs from `rowMinY` for `rowHeight`: its middle band (`FixedChoices.sidebarCombineBand`)
+    /// is onto it, the rest is between rows. `splitsShow`: a split can show here (elsewhere every
+    /// place is between rows); `isDragged`: the row is the dragged one's own; `pairs`: neither
+    /// row is a split, so the two can become one. `isHeld`: the finger is already onto this row:
+    /// it stays onto it until it leaves the whole row, not just the band, so a finger resting on
+    /// the band's edge never flips between the two (the rows hold still while it is onto one).
+    public static func intent(
+        y: CGFloat, row: Int, rowMinY: CGFloat, rowHeight: CGFloat, isDragged: Bool, splitsShow: Bool, pairs: Bool,
+        isHeld: Bool = false
+    ) -> SidebarDropIntent {
+        guard splitsShow, !isDragged, rowHeight > 0 else { return .between }
+        let band = isHeld ? rowHeight : rowHeight * CGFloat(FixedChoices.sidebarCombineBand)
+        let top = rowMinY + (rowHeight - band) / 2
+        guard y >= top, y <= top + band else { return .between }
+        return pairs ? .combine(row: row) : .refuse(row: row)
+    }
+
+    /// How far apart a split's two icons stand while a pinch spreads them by `travel` points:
+    /// they follow the fingers until the pinch arms, then rubber-band (a third of the finger).
+    public static func spread(travel: CGFloat) -> CGFloat {
+        let arm = CGFloat(FixedChoices.sidebarSeparateTravel)
+        let travel = max(0, travel)
+        return travel <= arm ? travel : arm + (travel - arm) / 3
+    }
+
+    /// Whether a pinch that has spread `travel` points is armed to separate, given whether it was:
+    /// it arms at `sidebarSeparateTravel` and disarms `hapticThresholdHysteresis` back, so fingers
+    /// resting on the line never chatter.
+    public static func separateArmed(travel: CGFloat, wasArmed: Bool) -> Bool {
+        let arm = CGFloat(FixedChoices.sidebarSeparateTravel)
+        return wasArmed ? travel > arm - FixedChoices.hapticThresholdHysteresis : travel >= arm
+    }
+
+    /// The same for a trackpad's pinch, which reports only a scale.
+    public static func separateArmed(scale: CGFloat, wasArmed: Bool) -> Bool {
+        let arm = CGFloat(FixedChoices.sidebarSeparateTrackpadScale)
+        return wasArmed ? scale > arm - 0.1 : scale >= arm
+    }
+}

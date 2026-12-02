@@ -362,6 +362,10 @@ Columns: interaction | haptic | exact moment | strength | where (file, function)
 | Strip / sidebar reorder: pickup | none of ours: system drag lift | — | system | `collectionView(_:itemsForBeginning…)` | S, I |
 | …destination index changes | **add** `.selection` | `collectionView(_:dropSessionDidUpdate:withDestinationIndexPath:)` when the index path differs from the last one | tick | `TabStripViewController.swift`, `SideTabsViewController.swift` drop delegate | S |
 | …drop | **add** `.drop` | `didReorder(_:)` (diffable reorder transaction) | rigid 0.6 | `SideTabsViewController.swift` `didReorder`, strip equivalent | S |
+| Sidebar: a dragged tab rests on another row's middle and the row arms to combine (owner, 2026-12-02) | **add** `.selection`, as a reorder's new place | the dwell's end (`FixedChoices.sidebarCombineDwell`) | tick | `TabGalleryUI/SideTabsCombine.swift` `dwellEnded` | — |
+| …the row can't take it (a split's row, or the dragged row is a split) | **add** `.nothingThere`, once per row | the dwell's end | soft bump | same | — |
+| …dropped on the armed row: one split | **add** `.drop` | `performCombine` | rigid 0.6 | same | — |
+| Sidebar: a pinch apart on a split's row crosses its line (separate) | **add** `.threshold` in, `.selection` back; the release that separates is silent (rule 3) | `separatePinched` `.changed` | medium / tick | same | — |
 | Link or tab dropped on the strip or sidebar (opens a tab) | **add** `.drop` | in the drop handler | rigid 0.6 | I `TabDrag.swift`, strip and sidebar drop | I |
 | Sidebar resize drag crosses rail ↔ titles | **add** `.threshold` into expanded, `.selection` back to rail. Key it to the existing `showsTitles` flip | `sidebarResized` `.changed`, when `duo.sidebar?.showsTitles` changes value | medium / tick | `ShellUI/BVC+SideTabs.swift` `sidebarResized` | S |
 | …a flick carries the titles past where the finger left them | **add** `.tap` in (a commit that never armed), `.selection` out | `.ended`, as the spring starts | light / tick | same | — |

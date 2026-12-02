@@ -1,0 +1,208 @@
+import XCTest
+
+/// The sidebar's split gestures (owner, 2026-12-02: "the sidebar mode should allow me to hover a
+/// tab over another one and make them one split session as well as some other gesture to split
+/// them back into individuals"): a tab dragged onto the middle of another row becomes one split
+/// with it, the target on the left, the dragged tab on the right and focused; between two rows the
+/// drag still reorders; a split's row refuses a tab; a pinch apart on a split's row separates it;
+/// ⌘Z undoes both.
+///
+/// They need a window a split fits in: the Duo's inner screen unfolded (`scripts/duo-fold.sh <sim>
+/// Open`) or an iPad, which the test turns to landscape itself. Elsewhere they skip.
+@MainActor
+final class SidebarSplitDragTests: XCTestCase {
+    private var server: TestServer!
+
+    private func url(_ path: String) -> String { "http://" + server.address(path) }
+
+    private func launch(pages: [String] = ["/a", "/b", "/c"], privatePages: [String] = []) throws -> XCUIApplication {
+        continueAfterFailure = false
+        if server == nil {
+            server = try TestServer()
+            try server.start()
+            addTeardownBlock { [server] in server?.stop() }
+        }
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        }
+        let app = XCUIApplication.isolated()
+        var arguments = ["-PlainInMemoryStore", "-PlainTabLayout", "left", "-PlainSidebar", "expanded"]
+        if !pages.isEmpty { arguments += ["-PlainOpen", pages.map(url).joined(separator: ",")] }
+        if !privatePages.isEmpty { arguments += ["-PlainOpenPrivate", privatePages.map(url).joined(separator: ",")] }
+        app.launchArguments += arguments
+        app.launch()
+        XCTAssertTrue(app.buttons["addressPill"].waitForExistence(timeout: 8))
+        let width = app.windows.firstMatch.frame.width
+        try XCTSkipUnless(width >= 900, "needs a window a split fits in (window is \(Int(width)) pt wide)")
+        return app
+    }
+
+    private func wait(
+        _ what: String, timeout: TimeInterval = 8, file: StaticString = #filePath, line: UInt = #line, until condition: @escaping () -> Bool
+    ) {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
+        if XCTWaiter().wait(for: [expectation], timeout: timeout) != .completed {
+            shot("failed")
+            XCTFail(what, file: file, line: line)
+        }
+    }
+
+    private func shot(_ name: String) {
+        for screen in XCUIScreen.screens {
+            let image = screen.screenshot()
+            let size = image.image.size
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = XCUIScreen.screens.count > 1 ? "\(name)@\(Int(size.width))x\(Int(size.height))" : name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
+    private func sidebar(_ app: XCUIApplication) -> XCUIElement { app.otherElements["sideTabs"] }
+
+    private func rows(_ app: XCUIApplication) -> XCUIElementQuery {
+        sidebar(app).descendants(matching: .any).matching(identifier: "sideTab")
+    }
+
+    private func splits(_ app: XCUIApplication) -> XCUIElementQuery {
+        sidebar(app).descendants(matching: .any).matching(identifier: "sideSplit")
+    }
+
+    private func row(_ app: XCUIApplication, _ title: String) -> XCUIElement {
+        rows(app).matching(NSPredicate(format: "label == %@ OR label == %@", title, "Private, \(title)")).firstMatch
+    }
+
+    private func heading(_ app: XCUIApplication, _ name: String) -> XCUIElement {
+        app.webViews.staticTexts["Page \(name)"]
+    }
+
+    /// The point on a row where its tile is: the row is as wide as the titled sidebar, and the
+    /// rail clips it, so its middle can be under the page.
+    private func tile(_ element: XCUIElement, dy: CGFloat = 0.5) -> XCUICoordinate {
+        element.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: dy)).withOffset(CGVector(dx: 26, dy: 0))
+    }
+
+    /// Shows each tab once, `names` in that order: a tab opened behind another loads its page
+    /// (and gets its title) only when it first shows.
+    private func loadRows(_ app: XCUIApplication, _ names: [String] = ["A", "B", "C"], file: StaticString = #filePath, line: UInt = #line) {
+        wait("\(names.count) rows", timeout: 30, file: file, line: line) { self.rows(app).count == names.count }
+        for (index, name) in names.enumerated() {
+            rows(app).element(boundBy: index).tap()
+            wait("page \(name) shows", timeout: 20, file: file, line: line) { self.heading(app, name).exists }
+        }
+        wait("titled rows", timeout: 20, file: file, line: line) {
+            names.allSatisfy { self.row(app, "Plain Test \($0)").exists }
+        }
+    }
+
+    /// Holds `from`'s row, moves onto the middle of `onto`'s and rests there past the dwell, then
+    /// lets go.
+    private func drag(_ from: XCUIElement, onto: XCUICoordinate, rest: TimeInterval = 0.8) {
+        tile(from).press(forDuration: 0.8, thenDragTo: onto, withVelocity: .slow, thenHoldForDuration: rest)
+    }
+
+    // MARK: Combine
+
+    func testDraggingATabOntoAnotherRowMakesASplit() throws {
+        let app = try launch()
+        loadRows(app)
+        let a = row(app, "Plain Test A"), c = row(app, "Plain Test C")
+        drag(a, onto: tile(c))
+        let split = splits(app).firstMatch
+        wait("one split row and B's row") { split.exists && self.rows(app).count == 1 }
+        XCTAssertEqual(split.label, "Split, Plain Test C and Plain Test A", "the target on the left, the dragged tab on the right")
+        let pageC = heading(app, "C"), pageA = heading(app, "A")
+        wait("pages C and A side by side", timeout: 10) { pageC.exists && pageA.exists && pageC.frame.maxX <= pageA.frame.minX }
+        wait("A, the dragged tab, has the focus") { (app.buttons["addressPill"].value as? String)?.hasSuffix("/a") == true }
+        shot("combined")
+
+        // ⌘Z separates them again (needs a hardware keyboard that reaches the simulator).
+        app.typeKey("z", modifierFlags: .command)
+        wait("three rows after the undo") { self.rows(app).count == 3 && !split.exists }
+    }
+
+    func testDroppingBetweenRowsStillReorders() throws {
+        let app = try launch()
+        loadRows(app)
+        let a = row(app, "Plain Test A"), b = row(app, "Plain Test B"), c = row(app, "Plain Test C")
+        // The line between B and C: the gap, not a row's middle.
+        let gap = tile(c, dy: 0)
+        drag(a, onto: gap, rest: 0.5)
+        wait("A moved past B, three rows, no split") {
+            self.splits(app).count == 0 && self.rows(app).count == 3 && a.frame.minY > b.frame.minY
+        }
+        XCTAssertTrue(c.exists)
+    }
+
+    func testASplitRowRefusesATab() throws {
+        let app = try launch(pages: ["/a", "/b", "/c", "/d"])
+        loadRows(app, ["A", "B", "C", "D"])
+        drag(row(app, "Plain Test B"), onto: tile(row(app, "Plain Test C")))
+        let split = splits(app).firstMatch
+        wait("one split") { split.exists && self.rows(app).count == 2 }
+        // Onto the split's row: refused, nothing changes.
+        drag(row(app, "Plain Test A"), onto: tile(split))
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(splits(app).count, 1)
+        XCTAssertEqual(split.label, "Split, Plain Test C and Plain Test B", "the split keeps its two tabs")
+        XCTAssertTrue(row(app, "Plain Test A").exists && rows(app).count == 2, "A is still a tab of its own")
+        // The split dragged onto a tab: no split of three; it moves as one, or stays.
+        drag(split, onto: tile(row(app, "Plain Test D")))
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(splits(app).count, 1)
+        XCTAssertEqual(rows(app).count, 2)
+    }
+
+    func testAPrivateTabCombinesInThePrivateList() throws {
+        let app = try launch(pages: [], privatePages: ["/a", "/b"])
+        loadRows(app, ["A", "B"])
+        drag(row(app, "Plain Test A"), onto: tile(row(app, "Plain Test B")))
+        let split = splits(app).firstMatch
+        wait("one private split") { split.exists && self.rows(app).count == 0 }
+        XCTAssertEqual(split.label, "Private, Split, Plain Test B and Plain Test A")
+        shot("combined-private")
+    }
+
+    // MARK: Separate
+
+    /// Shows B alone, so the split is parked and the sidebar back at its titled width: XCUITest
+    /// pinches at an element's middle, which the rail (a split on screen) leaves under the page.
+    private func parkSplit(_ app: XCUIApplication, _ split: XCUIElement) {
+        row(app, "Plain Test B").tap()
+        wait("page B alone, the rows titled", timeout: 10) {
+            self.heading(app, "B").exists && !self.heading(app, "A").exists && split.frame.width > 200
+        }
+        Thread.sleep(forTimeInterval: 1)
+    }
+
+    func testPinchApartOnASplitRowSeparatesIt() throws {
+        let app = try launch()
+        loadRows(app)
+        drag(row(app, "Plain Test A"), onto: tile(row(app, "Plain Test C")))
+        let split = splits(app).firstMatch
+        wait("one split") { split.exists && self.rows(app).count == 1 }
+        parkSplit(app, split)
+        split.pinch(withScale: 3, velocity: 3)
+        wait("three rows, no split") { self.rows(app).count == 3 && !split.exists }
+        // The page on screen stays.
+        XCTAssertTrue(heading(app, "B").exists && !heading(app, "A").exists)
+        shot("separated")
+
+        // ⌘Z puts them back together.
+        app.typeKey("z", modifierFlags: .command)
+        wait("one split again") { self.splits(app).count == 1 && self.rows(app).count == 1 }
+    }
+
+    func testASmallPinchLeavesTheSplit() throws {
+        let app = try launch()
+        loadRows(app)
+        drag(row(app, "Plain Test A"), onto: tile(row(app, "Plain Test C")))
+        let split = splits(app).firstMatch
+        wait("one split") { split.exists && self.rows(app).count == 1 }
+        parkSplit(app, split)
+        split.pinch(withScale: 1.05, velocity: 0.5)
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(split.exists && rows(app).count == 1, "a pinch under the line changes nothing")
+    }
+}

@@ -47,6 +47,15 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
 
     /// The close button was tapped.
     var onClose: (() -> Void)?
+    /// VoiceOver's Split With: offer the tabs this one can become one split with. Nil where a
+    /// split can't show.
+    var onSplitWith: (() -> Void)? {
+        didSet { updateAccessibilityActions() }
+    }
+    /// A dragged tab is onto this row and armed to combine (`setCombineArmed`).
+    private(set) var isCombineArmed = false
+    /// Where the dragged tab's icon will join: the trailing half of the split's joined icons.
+    private let joinSlot = CAShapeLayer()
 
     private let mark = UIView()
     private let tile = SiteIconView(side: SideTabMetrics.tileSize, iconSide: SideTabMetrics.iconSize)
@@ -69,6 +78,11 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
         mark.isUserInteractionEnabled = false
         contentView.addSubview(mark)
         contentView.addSubview(tile)
+        joinSlot.fillColor = UIColor.clear.cgColor
+        joinSlot.lineWidth = 1.5
+        joinSlot.lineDashPattern = [3, 2]
+        joinSlot.opacity = 0
+        contentView.layer.addSublayer(joinSlot)
 
         titleLabel.font = UIFont.preferredFont(forTextStyle: .subheadline)
         titleLabel.adjustsFontForContentSizeCategory = true
@@ -104,6 +118,8 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
         super.prepareForReuse()
         shownID = nil
         tile.transform = .identity
+        isCombineArmed = false
+        joinSlot.opacity = 0
     }
 
     /// Shows `item`. `isFocused`: the focused pane shows it (the Lagoon mark); `isInOtherPane`: the
@@ -138,12 +154,70 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
         accessibilityLabel = item.displayTitle
         accessibilityValue = isFocused ? "Selected" : (isInOtherPane ? "In other pane" : nil)
         accessibilityTraits = isFocused ? [.button, .selected] : .button
-        accessibilityCustomActions = [
+        updateAccessibilityActions()
+    }
+
+    private func updateAccessibilityActions() {
+        var actions = [
             UIAccessibilityCustomAction(name: "Close Tab") { [weak self] _ in
                 self?.onClose?()
                 return true
             },
         ]
+        // The drag onto another row, for VoiceOver and Switch Control (owner, 2026-12-02).
+        if onSplitWith != nil {
+            actions.append(UIAccessibilityCustomAction(name: String(localized: "Split with…")) { [weak self] _ in
+                self?.onSplitWith?()
+                return true
+            })
+        }
+        accessibilityCustomActions = actions
+    }
+
+    // MARK: Combine (a dragged tab onto this row)
+
+    /// The tile's place and size as the left half of a split's joined icons (`SplitSideCell`):
+    /// armed, the tile moves there and the dragged tab's slot shows beside it, so the row
+    /// previews the split it becomes and the drop lands where its icon will be.
+    static func joinedTileFrames(rowHeight: CGFloat) -> (left: CGRect, right: CGRect) {
+        let side = SplitSideCell.tileSize
+        let width = side * 2 + SplitIcons.joint
+        let x = ((SideTabMetrics.rail - width) / 2).rounded()
+        let y = ((rowHeight - side) / 2).rounded()
+        return (CGRect(x: x, y: y, width: side, height: side), CGRect(x: x + side + SplitIcons.joint, y: y, width: side, height: side))
+    }
+
+    /// Where the dragged tab lands in this row when it combines, in the cell's coordinates.
+    var joinSlotFrame: CGRect { Self.joinedTileFrames(rowHeight: bounds.height).right }
+
+    /// A dragged tab is onto this row and will combine on release: the row takes the on-screen
+    /// mark's Lagoon edge, its tile steps into the left half of a split's joined icons and an
+    /// empty slot shows where the dragged one will join. Under Reduce Motion it cross-fades.
+    func setCombineArmed(_ armed: Bool) {
+        guard armed != isCombineArmed else { return }
+        isCombineArmed = armed
+        let frames = Self.joinedTileFrames(rowHeight: bounds.height)
+        let home = SideTabMetrics.tileFrame(rowHeight: bounds.height)
+        let scale = frames.left.width / home.width
+        let joined = CGAffineTransform(translationX: frames.left.midX - home.midX, y: 0).scaledBy(x: scale, y: scale)
+        joinSlot.path = UIBezierPath(roundedRect: frames.right, cornerRadius: Radius.small).cgPath
+        let changes = {
+            self.tile.transform = armed ? joined : .identity
+            self.mark.alpha = armed ? 1 : (self.markState == .none ? SideTabMetrics.titleAlpha(visibleWidth: self.visibleWidth) : 1)
+            self.mark.layer.borderWidth = armed ? TabPlateEdge.onScreen : self.restingBorderWidth
+            self.resolveBorder()
+        }
+        // The slot fades with the layer's own implicit fade.
+        joinSlot.opacity = armed ? 1 : 0
+        Motion.animate(Motion.sidePaneArm, crossfading: contentView, changes: changes)
+    }
+
+    private var restingBorderWidth: CGFloat {
+        switch markState {
+        case .none: TabPlateEdge.hairline
+        case .focused: TabPlateEdge.onScreen
+        case .otherPane: TabPlateEdge.otherPane
+        }
     }
 
     private func applyMark() {
@@ -169,11 +243,13 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
 
     private func resolveBorder() {
         let color: UIColor = switch markState {
+        case _ where isCombineArmed: Palette.accentOnGlass
         case .focused: Palette.accentOnGlass
         case .otherPane: .separator
         case .none: Palette.tabPlateEdge
         }
         mark.layer.borderColor = color.resolvedColor(with: traitCollection).cgColor
+        joinSlot.strokeColor = Palette.accentOnGlass.resolvedColor(with: traitCollection).cgColor
     }
 
     /// The sidebar shows `width` of the row now. Sets a frame and two opacities; inside an
@@ -182,7 +258,7 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
         visibleWidth = width
         mark.frame = SideTabMetrics.markFrame(rowHeight: contentView.bounds.height, visibleWidth: width)
         let alpha = SideTabMetrics.titleAlpha(visibleWidth: width)
-        if markState == .none { mark.alpha = alpha }
+        if markState == .none, !isCombineArmed { mark.alpha = alpha }
         titleLabel.alpha = alpha
         closeButton.alpha = alpha
         // Behind the clip in the rail: no taps there.

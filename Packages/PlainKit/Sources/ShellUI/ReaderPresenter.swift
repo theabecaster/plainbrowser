@@ -80,6 +80,13 @@ final class ReaderPresenter: NSObject, WKNavigationDelegate {
         Motion.animate(Motion.urlFocus, changes: { webView.alpha = 0 }, completion: remove)
     }
 
+    /// The top of the obscured insets alone (`followBandWithPages`).
+    func setObscuredTop(_ top: CGFloat) {
+        insets?.obscured.top = top
+        guard let webView, webView.obscuredContentInsets.top != top else { return }
+        webView.obscuredContentInsets.top = top
+    }
+
     func setInsets(obscured: UIEdgeInsets, minimumViewport: UIEdgeInsets, maximumViewport: UIEdgeInsets) {
         insets = (obscured, minimumViewport, maximumViewport)
         guard let webView else { return }

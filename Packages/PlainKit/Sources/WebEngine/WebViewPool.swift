@@ -901,6 +901,13 @@ public final class WebViewPool {
         }
     }
 
+    /// Sets only the top of the tab's obscured insets (the top bar's band as drawn, every frame
+    /// of its motion): the viewport insets and the scroll view stay as they are.
+    public func setObscuredTop(_ top: CGFloat, for tab: Tab) {
+        guard let webView = slots[tab.id]?.webView, webView.obscuredContentInsets.top != top else { return }
+        webView.obscuredContentInsets.top = top
+    }
+
     /// Discards every tab that is not on screen (Firefox's fix for watchdog kills). Called on
     /// `UIApplication.didReceiveMemoryWarningNotification`.
     public func handleMemoryWarning() {

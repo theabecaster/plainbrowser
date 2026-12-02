@@ -643,7 +643,10 @@ extension BrowserViewController {
         let pillCenter = geometry.rowTop + TopChromeGeometry.rowHeight / 2 + pillMove.translationY
         // The pill's text as drawn: its offset from the pill's center scales with the pill.
         let text = pill.hostTextPlacement
-        followBandWithPages(geometry.pageObscuredTop(reading: driver, strip: strip), geometry: geometry)
+        // Last, once the band and the strip are placed: a change of a page's obscured top can
+        // lay the view out at once, and a pass that comes back here must find this one finished,
+        // or this one's tail would undo it (the strip left hidden with its progress at 0).
+        defer { followBandWithPages(geometry.pageObscuredTop(reading: driver, strip: strip), geometry: geometry) }
         top.band.apply(
             progress: reading, translation: geometry.bandTranslation(reading: driver, strip: strip),
             pillSize: pill.drawnSize, pillCenterOffset: pillCenter - geometry.hostCenterY,
@@ -673,12 +676,13 @@ extension BrowserViewController {
         let top = duo.top
         if let last = top.pageObscuredTop, abs(last - obscuredTop) < 0.01 { return }
         top.pageObscuredTop = obscuredTop
-        if let tab = currentTab { applyTopBarInsets(geometry, to: tab) }
-        let insets = topBarInsets(geometry)
-        engineUI.reader.setInsets(obscured: insets.obscured, minimumViewport: insets.minimum, maximumViewport: insets.maximum)
+        // The obscured top alone: nothing here may move a page or its scroll range (that would
+        // call back into the bar from inside its own frame); the layout paths set the rest.
+        if let tab = currentTab { session.pool.setObscuredTop(obscuredTop, for: tab) }
+        engineUI.reader.setObscuredTop(obscuredTop)
         let panes = session.tabs.panes
         for index in shownPanes where index != session.tabs.focusedPane {
-            if let id = panes[index], let tab = session.tabs.existingTab(id) { applyTopBarInsets(geometry, to: tab) }
+            if let id = panes[index], let tab = session.tabs.existingTab(id) { session.pool.setObscuredTop(obscuredTop, for: tab) }
         }
     }
 

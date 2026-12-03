@@ -224,6 +224,8 @@ final class PrivateLockTests: XCTestCase {
         try startServer()
         var app = try launch([
             "-PlainTestStore", "-PlainResetStore", "-PlainPrivateLock", "faceID", "-PlainOpenPrivate", "http://" + server.address("/a"),
+            // A regular page too, so every launch has the Tabs button.
+            "-PlainOpen", "http://" + server.address("/c"),
         ])
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 10))
         // A second page in the same tab: its history comes back too.

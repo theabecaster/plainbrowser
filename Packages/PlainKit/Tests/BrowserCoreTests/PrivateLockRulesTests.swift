@@ -32,7 +32,7 @@ import Testing
     /// Private tabs from the last launch come back off screen, at the end of their window's
     /// private list (the first window when theirs is gone), never into the regular list, and a
     /// tab already open stays as it is.
-    @Test func restoredPrivateTabsJoinTheirWindowOffScreen() {
+    @MainActor @Test func restoredPrivateTabsJoinTheirWindowOffScreen() {
         let store = TabStore(session: .empty, now: { Date(timeIntervalSince1970: 0) })
         let window = store.windows[0].id
         let regular = store.open(URL(string: "https://a.example/"))

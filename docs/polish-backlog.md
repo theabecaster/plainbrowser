@@ -123,6 +123,10 @@ and the pill's halo over dark pages are under "Device pass").
   launch: regular tabs, and the Private side is locked with the pages behind it (signed out).
   A news site's muted autoplay video: leave and return, locked. Close a private tab with others
   open (strip, ×, ⌘W): never asks.
+  Also (lead, 2026-12-03): on the inner screen in landscape the locked screen's centred column
+  sits on the crease (simulator capture); judge it in book pose. And a private split survives a
+  relaunch as a split. The device perf gate did not run for build 2612031229 (owner away): run it
+  on the next device session.
 
 - **Sidebar drag to split, pinch to separate (2026-12-02, dragsplit lane):** on the Duo's inner
   screen, drag a tab onto another tab's row and rest: a tick as the row arms, a drop on release,

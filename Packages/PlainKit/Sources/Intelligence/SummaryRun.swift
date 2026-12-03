@@ -30,15 +30,20 @@ public struct SummaryBudgets: Sendable {
     public var reading: Duration
     public var firstSourceGrace: Duration
     public var pageRead: Duration
+    public var retryBackoff: Duration
+    public var recoveryWindow: Duration
 
     public init(
         results: Duration = FixedChoices.browseResultsTimeout, reading: Duration = FixedChoices.browseReadBudget,
-        firstSourceGrace: Duration = FixedChoices.browseFirstSourceGrace, pageRead: Duration = FixedChoices.summaryPageReadTimeout
+        firstSourceGrace: Duration = FixedChoices.browseFirstSourceGrace, pageRead: Duration = FixedChoices.summaryPageReadTimeout,
+        retryBackoff: Duration = FixedChoices.summaryRetryBackoff, recoveryWindow: Duration = FixedChoices.summaryRecoveryWindow
     ) {
         self.results = results
         self.reading = reading
         self.firstSourceGrace = firstSourceGrace
         self.pageRead = pageRead
+        self.retryBackoff = retryBackoff
+        self.recoveryWindow = recoveryWindow
     }
 }
 
@@ -53,8 +58,14 @@ public struct SummaryBudgets: Sendable {
     public enum Input: Sendable {
         case search(String, engine: SearchEngine)
         /// Summarize Page: `read` gets the page's text (`ReaderExtractor.text`), within
-        /// `FixedChoices.summaryPageReadTimeout`.
-        case page(title: String, url: URL, read: @MainActor @Sendable () async throws -> ReaderText?)
+        /// `FixedChoices.summaryPageReadTimeout`. When the text is too thin to summarize, `settle`
+        /// waits for a page still loading (up to `FixedChoices.summaryLoadWait`) and says whether
+        /// a second read is worth it: true only when it was loading and still shows the same
+        /// page. Both reads and the wait share the one read timeout.
+        case page(
+            title: String, url: URL, read: @MainActor @Sendable () async throws -> ReaderText?,
+            settle: (@MainActor @Sendable () async -> Bool)? = nil
+        )
     }
 
     private let input: Input
@@ -82,7 +93,7 @@ public struct SummaryBudgets: Sendable {
         switch input {
         case .search(let query, let engine):
             progress = SummaryProgress(subject: .search(query), stage: .searching(engine: engine.name))
-        case .page(let title, let url, _):
+        case .page(let title, let url, _, _):
             progress = SummaryProgress(subject: .page(title: title, url: url), stage: .writing)
         }
     }
@@ -91,6 +102,7 @@ public struct SummaryBudgets: Sendable {
 
     public func start() {
         guard task == nil else { return }
+        startedAt = .now
         let signposter = Signposts.signposter
         signpost = (signposter.beginInterval(Signposts.summary), signposter.beginInterval(Signposts.summaryFirstWords))
         model.prewarm(SummaryKind(progress.subject))
@@ -134,12 +146,21 @@ public struct SummaryBudgets: Sendable {
             guard !read.isEmpty else { return finish(.failed(readsWentOffline ? .offline : .nothingReadable)) }
             update { $0.stage = .writing }
             await write(SummaryRequest(subject: progress.subject, sources: read))
-        case .page(let title, let url, let read):
+        case .page(let title, let url, let read, let settle):
             // Three endings, each its own line: the read ran out of time (outer nil), it failed
             // (a script error: a second try can work), or it found too little text (inner nil).
             let answer: ReaderText??
             do {
-                answer = try await abandoning(after: budgets.pageRead) { try await read() }
+                answer = try await abandoning(after: budgets.pageRead) {
+                    let first = try await read()
+                    // Too thin, perhaps because the page is still loading: wait for it, read again.
+                    guard (first?.text.count ?? 0) < FixedChoices.browseMinimumText, let settle, await settle() else {
+                        return first
+                    }
+                    try Task.checkCancellation()
+                    Signposts.signposter.emitEvent(Signposts.summaryRecovery, "loading")
+                    return try await read()
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 return finish(.failed(.failed))
@@ -344,6 +365,21 @@ public struct SummaryBudgets: Sendable {
                     return finish(.failed(SummaryKind(request.subject) == .page ? .tooLong : .failed))
                 }
                 fitted = await fit(request, condense: condense, scale: scale)
+            } catch let error where retryReason(after: error) != nil {
+                // Busy or out of time before a point: once more after a short wait, if still early.
+                let reason = retryReason(after: error) ?? ""
+                retried = true
+                if !progress.draft.isEmpty { update { $0.draft = SummaryDraft() } }
+                try? await Task.sleep(for: budgets.retryBackoff)
+                guard !Task.isCancelled else {
+                    signposter.endInterval(Signposts.summaryWrite, writeState, "cancelled")
+                    return
+                }
+                guard ContinuousClock.now - startedAt < budgets.recoveryWindow else {
+                    signposter.endInterval(Signposts.summaryWrite, writeState, "failed")
+                    return finish(.failed(Self.failure(for: error)))
+                }
+                signposter.emitEvent(Signposts.summaryRecovery, "\(reason, privacy: .public)")
             } catch {
                 signposter.endInterval(Signposts.summaryWrite, writeState, "failed")
                 guard !Task.isCancelled, !(error is CancellationError) else { return }
@@ -359,6 +395,24 @@ public struct SummaryBudgets: Sendable {
 
     /// Whether the first words reached the screen (the first-words interval then ends there).
     private var firstWordsShown = false
+    /// When the run started, for `FixedChoices.summaryRecoveryWindow`.
+    private var startedAt = ContinuousClock.now
+    /// The run's one model retry (busy or out of time before a point) is spent.
+    private var retried = false
+
+    /// Whether a model that failed with `error` before writing a point gets its one more try:
+    /// only when it was busy or ran out of time, once a run, and early enough in the run.
+    /// The signpost's reason, or nil for no retry.
+    private func retryReason(after error: any Error) -> String? {
+        guard !retried, !progress.draft.hasPoints, ContinuousClock.now - startedAt < budgets.recoveryWindow else {
+            return nil
+        }
+        switch error as? SummaryModelError {
+        case .busy: return "busy"
+        case .timedOut: return "timeout"
+        default: return nil
+        }
+    }
 
     static func failure(for error: any Error) -> SummaryFailure {
         switch error as? SummaryModelError {

@@ -15,6 +15,9 @@ import Reader
     public var failure: SummaryModelError?
     /// `failure` comes before any words instead (a prompt over the room, a refusal up front).
     public var failsBeforeWriting = false
+    /// Only the first this many writes fail; the ones after write the summary (a busy model
+    /// that frees up, for the retry).
+    public var failingWrites = Int.max
     /// Each request the model was asked to write, for tests.
     public private(set) var requests: [SummaryRequest] = []
     public private(set) var prewarmed: [SummaryKind] = []
@@ -49,7 +52,7 @@ import Reader
         requests.append(request)
         let script = Self.script(for: request)
         let pace = pace
-        let failure = failure
+        let failure = requests.count <= failingWrites ? failure : nil
         let failsBeforeWriting = failsBeforeWriting
         return AsyncThrowingStream { continuation in
             let task = Task { @MainActor in

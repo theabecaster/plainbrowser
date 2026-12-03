@@ -258,6 +258,9 @@ public enum Signposts {
     public static let summaryFirstWords: StaticString = "summary.firstWords"
     /// Interval: the model writing, from the prompt sent until the last words.
     public static let summaryWrite: StaticString = "summary.write"
+    /// Event: a summary recovering before it would fail (message: "loading", the page's text
+    /// read again after its load; "busy" or "timeout", the model asked once more).
+    public static let summaryRecovery: StaticString = "summary.recovery"
     /// Event: the summary screen opened for Browse for Me or Summarize Page.
     public static let summaryShow: StaticString = "summary.show"
     /// Event: Back from a source's first page brought its summary back.

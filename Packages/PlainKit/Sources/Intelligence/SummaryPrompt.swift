@@ -15,18 +15,29 @@ public nonisolated enum SummaryPrompt {
         switch kind {
         case .browse:
             return common + " " + """
-                Answer the person's search from the numbered sources. After each point, list the \
-                numbers of the sources it comes from. When sources disagree, say so. Group the \
-                points under short headings, most useful first. Write in the language of the search.
+                Answer the person's search from the numbered sources. When sources disagree, say \
+                so. Group the points under short headings, most useful first. Write in the language \
+                of the search.
+                """ + "\n" + layout + " " + """
+                End each point with the numbers of the sources it comes from in brackets, like [1] \
+                or [1, 3].
                 """
         case .page:
             return common + " " + """
                 Summarize the page for someone deciding whether to read it: what it says, its key \
                 facts and its conclusion. Group the points under short headings, in the page's \
                 order. Write in the page's language.
-                """
+                """ + "\n" + layout
         }
     }
+
+    /// The answer's layout, read back by `SummaryText`. The answer is text, not a generated type:
+    /// Apple's permissive guardrails apply only to text (2026-12-03).
+    static let layout = """
+        Layout: 1 to \(FixedChoices.summaryMaxSections) sections. Each section is a line starting \
+        with "## " and a heading of 2 to 5 words, then 1 to \(FixedChoices.summaryMaxPoints) \
+        points, each on its own line starting with "- ". Nothing else.
+        """
 
     /// The prompt: the search (or the page's title) and then each source, numbered and fenced.
     public static func prompt(_ request: SummaryRequest) -> String {

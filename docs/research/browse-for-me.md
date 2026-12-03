@@ -90,7 +90,9 @@ From the iOS 27.2 SDK interface unless linked.
     whole `PartiallyGenerated` value so far, with every property optional.
   - Properties generate in the order they are declared, which shapes both the animation and the
     quality. [WWDC25 286](https://developer.apple.com/videos/play/wwdc2025/286/)
-- **Guided generation.**
+- **Guided generation.** No longer used for summaries (2026-12-03): with a generated type the
+  permissive guardrails do not apply and the model refused ordinary news. See
+  docs/research/notes.md, "On-device model: guardrails and refusals".
   - `@Generable` with `@Guide(description:, .count(1...4))` caps an array's size.
   - Keep property names short, and add guides only where needed: the schema is in the prompt.
   - `maximumResponseTokens` is a runaway guard only; a tight cap produces broken output.

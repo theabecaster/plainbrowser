@@ -6,8 +6,9 @@ import os
 
 /// Apple's on-device model (`SystemLanguageModel.default`), never Private Cloud Compute
 /// (`FixedChoices.summariesOnDeviceOnly`). docs/research/browse-for-me.md has the facts this
-/// follows: snapshots stream (not deltas), properties generate in declared order, the schema
-/// counts against the context, the context size is read at run time.
+/// follows: snapshots stream (not deltas), the context size is read at run time. The answer is
+/// plain text in a fixed line layout (`SummaryPrompt`, read by `SummaryText`), not a generated
+/// type: see `write`.
 ///
 /// Each request gets a fresh session: a summary has no history, and a used session's transcript
 /// would eat the context. A prewarmed session waits for the request it was made for.
@@ -15,7 +16,7 @@ import os
 public final class FoundationSummaryModel: SummaryModel {
     /// Summaries transform content the user chose (pages they asked to read), which is what
     /// Apple's permissive guardrails are for: news about a war or an illness is not refused.
-    /// Made on first use, after launch: making it reads the device's eligibility (about 5 ms on
+    /// They apply only to text answers, so `write` asks for text (2026-12-03). Made on first use, after launch: making it reads the device's eligibility (about 5 ms on
     /// the main thread), which the browser's first frame must not wait for.
     private lazy var model = SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)
     private var prewarmed: (kind: SummaryKind, session: LanguageModelSession)?
@@ -77,31 +78,49 @@ public final class FoundationSummaryModel: SummaryModel {
         let prompt = SummaryPrompt.prompt(request)
         do {
             let instructions = try await model.tokenCount(for: Instructions(SummaryPrompt.instructions(kind)))
-            let schema = try await model.tokenCount(for: GeneratedSummary.generationSchema)
             let body = try await model.tokenCount(for: Prompt(prompt))
-            return instructions + schema + body
+            return instructions + body
         } catch {
             logger.error("token count failed: \(String(describing: type(of: error)), privacy: .public)")
             return nil
         }
     }
 
+    /// The answer is text, read into a draft by `SummaryText`: Apple's permissive guardrails
+    /// apply only to text answers. With a generated type the default guardrails ran and the
+    /// model refused ordinary news (2026-12-03, docs/decisions.md). The stream is read and each
+    /// snapshot parsed off the main thread; drafts are yielded in order.
     public func write(_ request: SummaryRequest) -> AsyncThrowingStream<SummaryDraft, any Error> {
         let session = session(for: SummaryKind(request.subject))
         let prompt = SummaryPrompt.prompt(request)
+        // A search cites its sources by number; a page's own summary cites nothing.
+        let citing = SummaryKind(request.subject) == .browse ? request.sources.count : 0
+        let sources = request.sources.map(\.text)
         let logger = logger
         return AsyncThrowingStream { continuation in
-            let task = Task { @MainActor in
+            let task = Task.detached(priority: .userInitiated) {
                 do {
                     let options = GenerationOptions(
                         samplingMode: .greedy, maximumResponseTokens: FixedChoices.summaryResponseTokens
                     )
-                    let stream = session.streamResponse(to: prompt, generating: GeneratedSummary.self, options: options)
-                    for try await snapshot in stream {
+                    var text = ""
+                    for try await snapshot in session.streamResponse(to: prompt, options: options) {
                         try Task.checkCancellation()
-                        continuation.yield(Self.draft(snapshot.content))
+                        text = snapshot.content
+                        continuation.yield(SummaryText.draft(from: text, citing: citing))
                     }
-                    continuation.finish()
+                    try Task.checkCancellation()
+                    switch SummaryText.ending(of: text, citing: citing, sources: sources) {
+                    case .summary(let draft):
+                        continuation.yield(draft)
+                        continuation.finish()
+                    case .declined:
+                        logger.error("summary failed: declined in text")
+                        continuation.finish(throwing: SummaryModelError.declined)
+                    case .empty:
+                        logger.error("summary failed: no points")
+                        continuation.finish(throwing: SummaryModelError.failed)
+                    }
                 } catch is CancellationError {
                     continuation.finish(throwing: CancellationError())
                 } catch {
@@ -114,18 +133,7 @@ public final class FoundationSummaryModel: SummaryModel {
         }
     }
 
-    static func draft(_ partial: GeneratedSummary.PartiallyGenerated) -> SummaryDraft {
-        SummaryDraft(
-            sections: (partial.sections ?? []).map { section in
-                SummaryDraft.Section(
-                    heading: section.heading ?? "",
-                    points: (section.points ?? []).map { SummaryDraft.Point(text: $0.text ?? "", sources: $0.sources ?? []) }
-                )
-            }
-        )
-    }
-
-    static func map(_ error: any Error) -> SummaryModelError {
+    nonisolated static func map(_ error: any Error) -> SummaryModelError {
         if let error = error as? LanguageModelError {
             switch error {
             case .guardrailViolation, .refusal: return .declined
@@ -142,31 +150,5 @@ public final class FoundationSummaryModel: SummaryModel {
         if error is SystemLanguageModel.Error { return .unavailable }
         return .failed
     }
-}
-
-/// The answer's shape. Properties generate in this order, so each heading shows before its points
-/// and each point's citations right after its text. No title: the screen's headline is the search
-/// or the page's title, and the first bullet comes sooner without one. Names are short: the schema
-/// is part of the prompt.
-@available(iOS 27, macOS 27, *)
-@Generable struct GeneratedSummary {
-    @Guide(description: "Sections, most useful first", .count(1...4))
-    var sections: [GeneratedSection]
-}
-
-@available(iOS 27, macOS 27, *)
-@Generable struct GeneratedSection {
-    @Guide(description: "A heading of 2 to 5 words")
-    var heading: String
-    @Guide(.count(1...4))
-    var points: [GeneratedPoint]
-}
-
-@available(iOS 27, macOS 27, *)
-@Generable struct GeneratedPoint {
-    @Guide(description: "One or two plain sentences")
-    var text: String
-    @Guide(description: "The numbers of the sources this point comes from")
-    var sources: [Int]
 }
 #endif

@@ -8,7 +8,9 @@ import Testing
 /// sources the screen shows, the time budget, the memory bound, cancelling and failures.
 @MainActor @Suite struct SummaryRunTests {
     /// Short budgets, so a run takes well under a second.
-    static let budgets = SummaryBudgets(results: .seconds(2), reading: .milliseconds(1_500), firstSourceGrace: .milliseconds(500))
+    static let budgets = SummaryBudgets(
+        results: .seconds(2), reading: .milliseconds(1_500), firstSourceGrace: .milliseconds(500), retryBackoff: .milliseconds(10)
+    )
 
     final class Recorder {
         var reports: [SummaryProgress] = []
@@ -379,6 +381,122 @@ import Testing
         #expect(recorder.reports.last?.stage == .failed(.offline))
     }
 
+    // MARK: Recovery (2026-12-03)
+
+    func page(_ model: ScriptedSummaryModel, budgets: SummaryBudgets = Self.budgets, recorder: Recorder) -> SummaryRun {
+        let text = ReaderText(title: "Tides", text: String(repeating: "The tide comes in twice a day. ", count: 40))
+        return SummaryRun(.page(title: "Tides", url: URL(string: "https://sea.example/tides")!) { text }, model: model, budgets: budgets) {
+            recorder.reports.append($0)
+        }
+    }
+
+    @Test func aBusyModelIsAskedOnceMoreAndWrites() async throws {
+        for failure in [SummaryModelError.busy, .timedOut] {
+            let model = ScriptedSummaryModel(pace: .milliseconds(1), failure: failure)
+            model.failsBeforeWriting = true
+            model.failingWrites = 1
+            let recorder = Recorder()
+            let run = page(model, recorder: recorder)
+            run.start()
+            await run.finished()
+            #expect(model.requests.count == 2)
+            #expect(recorder.reports.last?.stage == .done)
+            #expect(recorder.reports.last?.draft.hasPoints == true)
+            // The failure never reached the screen.
+            #expect(!recorder.stages.contains { if case .failed = $0 { true } else { false } })
+        }
+    }
+
+    @Test func aModelBusyTwiceSaysSoAfterOneRetry() async throws {
+        let model = ScriptedSummaryModel(pace: .milliseconds(1), failure: .busy)
+        model.failsBeforeWriting = true
+        let recorder = Recorder()
+        let run = page(model, recorder: recorder)
+        run.start()
+        await run.finished()
+        #expect(model.requests.count == 2)
+        #expect(recorder.reports.last?.stage == .failed(.busy))
+    }
+
+    @Test func noRetryPastTheWindowOrForADeclinedTopic() async throws {
+        var late = Self.budgets
+        late.recoveryWindow = .zero
+        let busy = ScriptedSummaryModel(pace: .milliseconds(1), failure: .busy)
+        busy.failsBeforeWriting = true
+        let busyRecorder = Recorder()
+        let busyRun = page(busy, budgets: late, recorder: busyRecorder)
+        busyRun.start()
+        await busyRun.finished()
+        #expect(busy.requests.count == 1)
+        #expect(busyRecorder.reports.last?.stage == .failed(.busy))
+
+        let declined = ScriptedSummaryModel(pace: .milliseconds(1), failure: .declined)
+        declined.failsBeforeWriting = true
+        let declinedRecorder = Recorder()
+        let declinedRun = page(declined, recorder: declinedRecorder)
+        declinedRun.start()
+        await declinedRun.finished()
+        #expect(declined.requests.count == 1)
+        #expect(declinedRecorder.reports.last?.stage == .failed(.declined))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancellingDuringTheBackoffStopsQuietly() async throws {
+        var slow = Self.budgets
+        slow.retryBackoff = .seconds(30)
+        let model = ScriptedSummaryModel(pace: .milliseconds(1), failure: .busy)
+        model.failsBeforeWriting = true
+        let recorder = Recorder()
+        let run = page(model, budgets: slow, recorder: recorder)
+        run.start()
+        while model.requests.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        try await Task.sleep(for: .milliseconds(50))
+        let reported = recorder.reports.count
+        run.cancel()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(model.requests.count == 1)
+        #expect(recorder.reports.count == reported)
+        #expect(!run.isRunning)
+    }
+
+    @MainActor final class Reads {
+        var count = 0
+    }
+
+    @Test func aThinPageStillLoadingIsReadAgainAfterItsLoad() async throws {
+        let reads = Reads()
+        let full = ReaderText(title: "Tides", text: String(repeating: "The tide comes in twice a day. ", count: 40))
+        let recorder = Recorder()
+        let model = ScriptedSummaryModel(pace: .milliseconds(1))
+        let run = SummaryRun(
+            .page(title: "Tides", url: URL(string: "https://sea.example/tides")!, read: {
+                reads.count += 1
+                return reads.count == 1 ? ReaderText(title: "Tides", text: "Loading…") : full
+            }, settle: { true }),
+            model: model, budgets: Self.budgets
+        ) { recorder.reports.append($0) }
+        run.start()
+        await run.finished()
+        #expect(reads.count == 2)
+        #expect(recorder.stages == [.writing, .done])
+        #expect(model.requests.first?.sources.first?.text == full.text)
+    }
+
+    @Test func aThinPageNotLoadingSaysItHasNoText() async throws {
+        let reads = Reads()
+        let recorder = Recorder()
+        let run = SummaryRun(
+            .page(title: "Thin", url: URL(string: "https://thin.example")!, read: {
+                reads.count += 1
+                return ReaderText(title: "Thin", text: "Sign in")
+            }, settle: { false }),
+            model: ScriptedSummaryModel(pace: .milliseconds(1)), budgets: Self.budgets
+        ) { recorder.reports.append($0) }
+        run.start()
+        await run.finished()
+        #expect(reads.count == 1)
+        #expect(recorder.reports.last?.stage == .failed(.pageUnreadable))
+    }
+
     // MARK: Prompt
 
     @Test func pagesGoInThePromptNeverTheInstructions() {
@@ -396,5 +514,9 @@ import Testing
             SourceText(number: 1, title: "T", site: "t.example", text: "Body"),
         ]))
         #expect(!page.contains("[1]"))
+        // The answer's layout, which `SummaryText` reads back; only a search's points cite.
+        #expect(SummaryPrompt.instructions(.page).contains("\"## \""))
+        #expect(SummaryPrompt.instructions(.browse).contains("[1, 3]"))
+        #expect(!SummaryPrompt.instructions(.page).contains("[1, 3]"))
     }
 }

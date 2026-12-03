@@ -40,8 +40,11 @@ enum SplitEntryLook {
 
     /// A half's opacity: the half without the focus steps back while the split is on screen, the
     /// same language as the dim over the unfocused pane. Off screen neither half is ahead.
-    static func alpha(half: Int, of split: TabListSplit) -> CGFloat {
-        split.isOnScreen && split.focused != half ? FixedChoices.splitEntryUnfocusedAlpha : 1
+    /// In dark the step back is smaller (`FixedChoices.splitEntryUnfocusedAlphaDark`): a dimmed
+    /// tile's letter fades into a dark plate much sooner.
+    static func alpha(half: Int, of split: TabListSplit, dark: Bool) -> CGFloat {
+        guard split.isOnScreen, split.focused != half else { return 1 }
+        return dark ? FixedChoices.splitEntryUnfocusedAlphaDark : FixedChoices.splitEntryUnfocusedAlpha
     }
 
 
@@ -162,6 +165,8 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
         split = nil
         showsLeadingDivider = false
         setSeparation(0)
+        StripLook.restoreAfterLeaving(self)
+        setEdgeFade(1)
     }
 
     /// A pinch spreading the entry apart (`TabStripCombine`): the two icons part by `spread`
@@ -170,8 +175,28 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
         icons.setParting(spread)
         let progress = min(1, max(0, spread / CGFloat(FixedChoices.sidebarSeparateTravel)))
         title.alpha = 1 - progress
-        iconPlate.alpha = split?.isOnScreen == true ? 0 : 1 - progress
+        parting = progress
+        applyIconPlateAlpha()
     }
+
+    /// How far a pinch has parted the icons (0 to 1), and how much of the icons the row's cut
+    /// edge leaves (`setEdgeFade`).
+    private var parting: CGFloat = 0
+    private var edgeFade: CGFloat = 1
+
+    private func applyIconPlateAlpha() {
+        iconPlate.alpha = split?.isOnScreen == true ? 0 : (1 - parting) * edgeFade
+    }
+
+    /// Under the "+N" chip at a cut edge the joined icons and their plate fade (`StripEdgeFading`).
+    func setEdgeFade(_ alpha: CGFloat) {
+        guard alpha != edgeFade else { return }
+        edgeFade = alpha
+        icons.alpha = alpha
+        applyIconPlateAlpha()
+    }
+
+    var edgeIconFrame: CGRect { iconPlate.frame }
 
     /// A press on a parked split shows a faint plate.
     override var isHighlighted: Bool {
@@ -187,13 +212,13 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
         let focused = split.focused == 1 ? right : left
         title.text = focused.compactTitle
         title.font = UIFont.preferredFont(forTextStyle: .footnote).withWeight(split.isOnScreen ? .semibold : .regular)
-        title.textColor = split.isOnScreen ? Palette.textPrimary : (left.isPrivate ? Palette.privateInactiveTitle : Palette.textSecondary)
+        title.textColor = split.isOnScreen ? Palette.textPrimary : (left.isPrivate ? Palette.privateInactiveTitle : StripLook.flatTitle)
         icons.show(split: split, left: left, right: right, from: source)
         UIView.performWithoutAnimation {
             highlight.backgroundColor = split.isOnScreen ? StripLook.plateFill(private: left.isPrivate) : .clear
             highlight.layer.borderWidth = split.isOnScreen ? TabPlateEdge.onScreen : 0
             iconPlate.backgroundColor = left.isPrivate ? Palette.privateTabPlate : Palette.tabPlate
-            iconPlate.alpha = split.isOnScreen ? 0 : 1
+            applyIconPlateAlpha()
         }
         resolveBorder()
         closeButton.isHidden = !split.isOnScreen
@@ -207,7 +232,9 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
     private func resolveBorder() {
         let color = split?.isOnScreen == true ? Palette.accentOnGlass : Palette.tabPlateEdge
         highlight.layer.borderColor = color.resolvedColor(with: traitCollection).cgColor
-        iconPlate.layer.borderColor = Palette.tabPlateEdge.resolvedColor(with: traitCollection).cgColor
+        // The tabs' stronger hairline: a plate's own edge nearly vanished around the joined icons
+        // on the light band (design review).
+        iconPlate.layer.borderColor = StripLook.hairline.resolvedColor(with: traitCollection).cgColor
     }
 
     /// A tap on the entry focuses the half used last (owner, 2026-12-01): nothing to read.
@@ -274,6 +301,16 @@ final class SplitIcons: UIView {
         super.init(frame: .zero)
         isUserInteractionEnabled = false
         for tile in tiles { addSubview(tile) }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (icons: SplitIcons, _) in icons.applyAlpha() }
+    }
+
+    /// The split shown, for the halves' opacity in the current mode.
+    private var split: TabListSplit?
+
+    private func applyAlpha() {
+        guard let split else { return }
+        let dark = traitCollection.userInterfaceStyle == .dark
+        for (half, tile) in tiles.enumerated() { tile.alpha = SplitEntryLook.alpha(half: half, of: split, dark: dark) }
     }
 
     @available(*, unavailable)
@@ -283,10 +320,9 @@ final class SplitIcons: UIView {
     var height: CGFloat { side }
 
     func show(split: TabListSplit, left: TabGalleryItem, right: TabGalleryItem, from source: any SideTabsDataSource) {
-        for (half, item) in [left, right].enumerated() {
-            tiles[half].show(item, from: source)
-            tiles[half].alpha = SplitEntryLook.alpha(half: half, of: split)
-        }
+        self.split = split
+        for (half, item) in [left, right].enumerated() { tiles[half].show(item, from: source) }
+        applyAlpha()
     }
 
     /// The two icons `points` apart beyond their joint, each moving half (a pinch on the strip's
@@ -472,7 +508,9 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragH
     }
 
     private func resolveBorder() {
-        let color = split?.isOnScreen == true ? Palette.accentOnGlass : Palette.tabPlateEdge
+        // Parked, the tabs' stronger hairline: with a plate's own edge the pair's plate read too
+        // faint on light paper to hold the two icons as one row (design review).
+        let color = split?.isOnScreen == true ? Palette.accentOnGlass : StripLook.hairline
         mark.layer.borderColor = color.resolvedColor(with: traitCollection).cgColor
         partedPlate.strokeColor = Palette.accentOnGlass.resolvedColor(with: traitCollection).cgColor
     }

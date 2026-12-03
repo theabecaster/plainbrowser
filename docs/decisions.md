@@ -6544,3 +6544,29 @@ browser. Fixed with `UIApplication.isDefault(.webBrowser)` (docs/research/notes.
 - **The intro** leaves out its offer when the answer is already "default", or drops it when the
   answer comes in before that step is on screen (never from under the user).
 - **Plain Dev** (no entitlement) keeps the prompts off and never asks.
+
+## The strip and sidebar's last polish: ink, leaving, the cut edge, the landing (2026-12-03, stripfix lane)
+
+Eight backlog items from the strip-on-band, stripsplit, tab-menus and split-entry reviews.
+
+- **Ink.** A flat tab's title in the strip is the label's ink at 0.62 (light) and 0.78 (dark),
+  one step over the system's secondary ink (0.6); dark matches Night's inactive title, so both
+  modes scan alike (`FixedChoices.tabStripFlatTitleInk`). The hairlines that tell flat tabs
+  apart (between two flat tabs, around a parked split's joined icons in the strip, around a
+  parked split's row in the sidebar) are the plate edge's color at 0.2 and 0.24 instead of 0.12
+  and 0.14 (`tabListHairlineInk`). A plate's own edge is unchanged.
+- **A tab closed leaves its content first.** Its title, tile and plate fade in
+  `Motion.tabContentLeave` (0.1 s, linear) while its width narrows in the list's own update, so
+  no cramped outlined remnant shows. An entry another takes the place of still cross-fades.
+- **The cut edge.** Each icon fades on its own as it nears a faded edge, gone before it reaches
+  the clear room under the "+N" chip and whole a fade's length (40 pt) past it. Rejected: a wider
+  clear room for the chip, which cut more of the row for every tab, not just the icon.
+- **The combine's landing.** The held tab is drawn in two parts, its icon and the rest (plate,
+  title, the list's ground, drawn into the picture rather than by UIKit). On a combine the icon
+  lands on the split's right icon at that icon's size, and the rest fades in the flight's first
+  `Motion.tabContentLeave`. The sidebar's held rows stay one picture.
+- **The strip's menus report to `MenuPresence`,** as the sidebar's do, so the Page Appearance
+  offer waits for them.
+- **A split's unfocused half in dark** steps back to 0.78, not 0.55
+  (`splitEntryUnfocusedAlphaDark`): over a dark plate a dimmed tile's letter faded out, and the
+  rail has no title to name the half.

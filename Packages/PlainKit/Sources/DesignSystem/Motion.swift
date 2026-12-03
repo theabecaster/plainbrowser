@@ -18,6 +18,12 @@ public enum Motion {
     public static let searchSheet = Spring(duration: 0.28, bounce: 0)
     /// Small state changes: a row highlight, an armed indicator.
     public static let quick = Animation.snappy(duration: 0.15)
+    /// A strip tab's content leaving ahead of its shape: a tab closed fades its title, tile and
+    /// plate out in this time while its width narrows in the list's update (about 0.3 s), and a
+    /// tab dropped onto another to combine fades its title and plate while it flies, so only
+    /// its icon lands in the split's icon (design reviews: a cramped outlined remnant; a whole
+    /// tab shrinking into an icon). Linear, about a third of the move.
+    public static let tabContentLeave: TimeInterval = 0.1
     /// The private cover and the locked screen leaving once the private tabs may show: a short
     /// fade, no movement, so the page appears where it was (Safari's blur clears the same way).
     public static let privateUncover = Animation.easeOut(duration: 0.25)

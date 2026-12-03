@@ -94,6 +94,8 @@ final class StripSplitDragTests: XCTestCase {
     /// Holds `from`, moves onto the middle of `onto` and rests there past the dwell, then lets go.
     private func drag(_ from: XCUIElement, onto: XCUIElement, rest: TimeInterval = 0.8) {
         middle(from).press(forDuration: 0.8, thenDragTo: middle(onto), withVelocity: .slow, thenHoldForDuration: rest)
+        // The drop's moment, to find the landing in a recording made alongside (`simctl io recordVideo`).
+        print("[ssd] dropped \(Date().timeIntervalSince1970)")
     }
 
     private func combine(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {

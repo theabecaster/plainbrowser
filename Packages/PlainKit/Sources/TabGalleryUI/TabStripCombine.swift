@@ -160,11 +160,28 @@ extension TabStripViewController {
             let icon = SplitStripCell.rightIconFrame(in: CGRect(origin: .zero, size: frame.size), title: split.tabs.first { $0.id == split.primaryTabID }?.compactTitle ?? "",
                                                      onScreen: true, rightToLeft: view.effectiveUserInterfaceLayoutDirection == .rightToLeft)
                 .offsetBy(dx: frame.minX, dy: frame.minY)
-            let scale = icon.width / drop.previewSize.width
-            coordinator.drop(drop.dragItem, to: UIDragPreviewTarget(
-                container: collectionView, center: CGPoint(x: icon.midX, y: icon.midY), transform: CGAffineTransform(scaleX: scale, y: scale)
-            ))
+            if let held = heldLanding, let rest = held.rest, let tile = held.iconFrame, tile.width > 0 {
+                // The held tab's own icon lands on the split's right icon, at its size; the plate
+                // and the title fade in the flight's first third (`Motion.tabContentLeave`), so
+                // the icon carries the landing (design review).
+                let scale = icon.width / tile.width
+                let center = CGPoint(
+                    x: icon.midX - (tile.midX - held.size.width / 2) * scale, y: icon.midY - (tile.midY - held.size.height / 2) * scale
+                )
+                coordinator.drop(drop.dragItem, to: UIDragPreviewTarget(
+                    container: collectionView, center: center, transform: CGAffineTransform(scaleX: scale, y: scale)
+                ))
+                UIView.animate(withDuration: Motion.tabContentLeave, delay: 0, options: [.curveLinear, .beginFromCurrentState]) {
+                    rest.alpha = 0
+                }
+            } else {
+                let scale = icon.width / drop.previewSize.width
+                coordinator.drop(drop.dragItem, to: UIDragPreviewTarget(
+                    container: collectionView, center: CGPoint(x: icon.midX, y: icon.midY), transform: CGAffineTransform(scaleX: scale, y: scale)
+                ))
+            }
         }
+        heldLanding = nil
         Haptic.drop.play(in: view)
     }
 

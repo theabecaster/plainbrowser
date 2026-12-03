@@ -32,6 +32,9 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     /// the drag's session, to check the finger is still on it when the dwell ends.
     var combineTarget: SidebarCombineTarget?
     var combineSession: (any UIDropSession)?
+    /// The tab the last drag held, its icon drawn apart for a combine's landing; each drag sets
+    /// its own, and a combine's drop lets it go.
+    var heldLanding: HeldTab?
     /// The drag's last x along the row and which way it last moved (1 right, -1 left).
     var combineLastX: CGFloat?
     var combineDirection: CGFloat = 0
@@ -279,6 +282,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         layoutOverflowCue()
         updateOverflowCue()
         updateDividers()
+        updateEdgeIcons()
         // The first layout with tabs: the focused one comes into view (a strip built while the
         // twentieth tab is on screen shows it, not the first).
         if needsFocusScroll, collectionView.bounds.width > 0, let focusedID, let indexPath = diffable.indexPath(for: focusedID) {
@@ -291,6 +295,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {
         updateFade(force: false)
         updateOverflowCue()
+        updateEdgeIcons()
     }
 
     /// A row that scrolls comes to rest with a whole entry at its leading edge, never a sliver of
@@ -373,6 +378,32 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         fadeMask.colors = [leading, leading, solid, solid, trailing, trailing]
         fadeMask.locations = [0, room, stop, 1 - stop, 1 - room, 1].map { NSNumber(value: Double($0)) }
         CATransaction.commit()
+    }
+
+    /// A tab the faded edge cuts showed a sliver of its icon beside the "+N" chip (flat tabs have
+    /// no tile under their icons; design review, 2026-12-01). Each icon fades on its own as it
+    /// nears a faded edge, gone before it reaches the clear room under the chip, so the chip
+    /// stands alone there and the cut tab's title alone trails into the fade. Per scroll frame:
+    /// a few rects for the cells in view.
+    private func updateEdgeIcons() {
+        guard let collectionView else { return }
+        for case let cell as StripDividing in collectionView.visibleCells { applyEdgeFade(to: cell) }
+    }
+
+    private func applyEdgeFade(to cell: StripDividing) {
+        let icon = cell.contentView.convert(cell.edgeIconFrame, to: fade)
+        // The mask's edges, physical: left, then right (`updateFade`).
+        cell.setEdgeFade(Self.edgeFade(icon: icon, width: fade.bounds.width, left: fadedEdges.leading, right: fadedEdges.trailing))
+    }
+
+    /// How much of an icon at `icon` (in the strip's coordinates) shows with the left or right edge
+    /// faded: none while any of it is in the clear room under a chip, all once it is a fade's
+    /// length clear of that room, linear between.
+    static func edgeFade(icon: CGRect, width: CGFloat, left: Bool, right: Bool) -> CGFloat {
+        var alpha: CGFloat = 1
+        if left { alpha = min(alpha, (icon.minX - countRoom) / fadeLength) }
+        if right { alpha = min(alpha, (width - countRoom - icon.maxX) / fadeLength) }
+        return min(1, max(0, alpha))
     }
 
     /// The two counts sit in the faded edges, centered in the strip's height.
@@ -661,6 +692,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
            let after = shown.firstIndex(where: { $0.contains(swap.tab) }), shown[after].id != swap.old {
             flow.replaced = (IndexPath(item: before, section: Self.regularSection), IndexPath(item: after, section: Self.regularSection))
         }
+        if animated { fadeOutLeaving(old.itemIdentifiers, staying: Set(order)) }
         let apply: () -> Void = { [weak self] in
             guard let self else { return }
             defer { flow.replaced = nil }
@@ -674,6 +706,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
                 updateFade(force: false)
                 updateOverflowCue()
                 updateDividers()
+                updateEdgeIcons()
                 guard focusMoved || countChanged || modeChanged else { return }
                 scrollFocusedIntoViewIfNeeded(animated: animated)
             }
@@ -690,6 +723,18 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             // collection view in its update, and later width changes (the hold's release, a
             // rotation) never laid out (30 fps strips, unit tests).
             apply()
+        }
+    }
+
+    /// An entry closed narrows to nothing in the list's update; its title, tile and plate leave
+    /// first (`Motion.tabContentLeave`), so it never shows as a cramped outlined remnant (design
+    /// review). An entry another takes the place of (`crossfadeEntry`) cross-fades instead.
+    private func fadeOutLeaving(_ old: [UUID], staying: Set<UUID>) {
+        for id in old where !staying.contains(id) && id != crossfadeEntry?.old {
+            guard let cell = diffable.indexPath(for: id).flatMap({ collectionView.cellForItem(at: $0) }) else { continue }
+            UIView.animate(withDuration: Motion.tabContentLeave, delay: 0, options: [.curveLinear, .beginFromCurrentState]) {
+                cell.contentView.alpha = 0
+            }
         }
     }
 
@@ -715,7 +760,9 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     }
 
     public func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
-        (cell as? StripDividing)?.showsLeadingDivider = showsDivider(before: indexPath.item)
+        guard let cell = cell as? StripDividing else { return }
+        cell.showsLeadingDivider = showsDivider(before: indexPath.item)
+        applyEdgeFade(to: cell)
     }
 
     /// `entry` without what the strip never draws (the thumbnail's revision).
@@ -792,6 +839,22 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         }
     }
 
+    /// A tab's menu shows and ends: what pops up on its own (the Page Appearance offer) waits
+    /// while it is open (`MenuPresence`), as for the sidebar's rows.
+    public func collectionView(
+        _ collectionView: UICollectionView, willDisplayContextMenu configuration: UIContextMenuConfiguration,
+        animator: (any UIContextMenuInteractionAnimating)?
+    ) {
+        MenuPresence.opened(configuration)
+    }
+
+    public func collectionView(
+        _ collectionView: UICollectionView, willEndContextMenuInteraction configuration: UIContextMenuConfiguration,
+        animator: (any UIContextMenuInteractionAnimating)?
+    ) {
+        MenuPresence.ended(configuration, after: animator)
+    }
+
     /// Close Other Tabs for the tab or split at `indexPath` (a split's: both halves stay), asking
     /// first from the tab when it would close more than one.
     private func closeOthersAction(keeping id: UUID, at indexPath: IndexPath) -> UIAction? {
@@ -825,7 +888,9 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         // A split moves as one; outside the list it carries its focused half's page.
         let tab = entry.tabs.first { $0.id == entry.primaryTabID }
         let item = TabDrag.item(id: id, tab: tab, newWindow: dataSource.newWindowActivity(for: entry.primaryTabID))
-        item.previewProvider = heldTab(at: indexPath)
+        let held = heldTab(at: indexPath)
+        heldLanding = held
+        item.previewProvider = held?.provider
         return [item]
     }
 
@@ -956,6 +1021,10 @@ final class OutsideTouchRecognizer: UIGestureRecognizer {
 /// A row's cell with the hairline between two flat tabs at its leading edge, in the gap before it.
 protocol StripDividing: UICollectionViewCell {
     var showsLeadingDivider: Bool { get set }
+    /// The site icon (a split's joined icons with their plate), in the cell's coordinates.
+    var edgeIconFrame: CGRect { get }
+    /// How much of the icon shows at a cut edge, under its "+N" chip (1 everywhere else).
+    func setEdgeFade(_ alpha: CGFloat)
 }
 
 /// What the row's tab and split cells draw alike.
@@ -966,13 +1035,32 @@ enum StripLook {
         FixedChoices.tabStripPlateSolid ? Palette.surface : (isPrivate ? Palette.privateTabPlate : Palette.tabPlate)
     }
 
+    /// A flat tab's title: one step over the secondary ink (`FixedChoices.tabStripFlatTitleInk`).
+    static let flatTitle = UIColor(
+        light: UIColor(white: 0, alpha: FixedChoices.tabStripFlatTitleInk.light),
+        dark: UIColor(white: 1, alpha: FixedChoices.tabStripFlatTitleInk.dark)
+    )
+
+    /// The hairlines that tell flat tabs apart (`FixedChoices.tabListHairlineInk`): the plates'
+    /// edge color at a stronger opacity.
+    static let hairline = UIColor(
+        light: UIColor(rgb: 0x0A2133, alpha: FixedChoices.tabListHairlineInk.light),
+        dark: UIColor(rgb: 0xFFF6E6, alpha: FixedChoices.tabListHairlineInk.dark)
+    )
+
     /// The hairline between two flat tabs, hidden until the row asks for it.
     static func makeDivider() -> UIView {
         let divider = UIView()
-        divider.backgroundColor = Palette.tabPlateEdge
+        divider.backgroundColor = hairline
         divider.isUserInteractionEnabled = false
         divider.alpha = 0
         return divider
+    }
+
+    /// A cell taken back from a close's leaving fade (`fadeOutLeaving`) shows its content again.
+    static func restoreAfterLeaving(_ cell: UICollectionViewCell) {
+        cell.contentView.layer.removeAllAnimations()
+        cell.contentView.alpha = 1
     }
 
     /// In the middle of the gap before the cell (its leading side: the right in right to left),
@@ -998,6 +1086,7 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
     private let closeButton = UIButton(type: .system)
     private let divider = StripLook.makeDivider()
     var closeControls: [UIView] { [closeButton] }
+    var landingIcon: UIView? { tile }
     private var isInOtherPane = false
     private var isOnScreen = false
     private var isPrivate = false
@@ -1016,6 +1105,13 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
     var showsLeadingDivider = false {
         didSet { divider.alpha = showsLeadingDivider ? 1 : 0 }
     }
+
+    /// Under the "+N" chip at a cut edge the tile fades (`StripEdgeFading`).
+    func setEdgeFade(_ alpha: CGFloat) {
+        if tile.alpha != alpha { tile.alpha = alpha }
+    }
+
+    var edgeIconFrame: CGRect { tile.frame }
 
     /// The title's font: semibold on the tab on screen.
     static func titleFont(focused: Bool) -> UIFont {
@@ -1065,6 +1161,8 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
         showsLeadingDivider = false
         isCombineArmed = false
         joinSlot.opacity = 0
+        StripLook.restoreAfterLeaving(self)
+        setEdgeFade(1)
     }
 
     /// A press on a flat tab shows a faint plate under it (the system's pointer highlight does
@@ -1100,7 +1198,7 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
         // On Night a tab not on screen is a step brighter than the secondary ink, so a crowded
         // private row still scans (design review, round 2).
         titleLabel.textColor = isFocused
-            ? Palette.textPrimary : (item.isPrivate ? Palette.privateInactiveTitle : Palette.textSecondary)
+            ? Palette.textPrimary : (item.isPrivate ? Palette.privateInactiveTitle : StripLook.flatTitle)
         resolveBorder()
         closeButton.isHidden = !isFocused
         // No hand on each tab: the row lists one mode, the band says which (design review,

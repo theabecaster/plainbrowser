@@ -334,5 +334,14 @@ enum Schema {
                 t.column("finishedAt", .datetime).notNull().indexed()
             }
         }
+
+        // A closed split's own focused half (docs/decisions.md, "A reopened split keeps its
+        // focus"): a parked split has no pane focus to go by, so reopening it brought back its left
+        // half. Rows written before read false, and their split falls back to the window's focus.
+        migrator.registerMigration("v15.closedSplitFocus") { db in
+            try db.alter(table: closedTab) { t in
+                t.add(column: "splitFocused", .boolean).notNull().defaults(to: false)
+            }
+        }
     }
 }

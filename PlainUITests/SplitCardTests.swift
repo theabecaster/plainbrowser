@@ -14,7 +14,9 @@ final class SplitCardTests: XCTestCase {
 
     private func url(_ path: String) -> String { "http://" + server.address(path) }
 
-    private func launch(pages: [String] = ["/a", "/b", "/c"], extra: [String] = []) throws -> XCUIApplication {
+    /// `dragsCards`: the cards keep their drag lift (a test that drags); otherwise a card's menu
+    /// opens without it, which XCUITest would wait 60 s on (`TestIsolation.disablesMenuDrag`).
+    private func launch(pages: [String] = ["/a", "/b", "/c"], extra: [String] = [], dragsCards: Bool = false) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
             server = try TestServer()
@@ -26,7 +28,7 @@ final class SplitCardTests: XCTestCase {
             addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
         }
         let app = XCUIApplication.isolated()
-        var arguments = ["-PlainTabLayout", "above", "-PlainUITestNoMenuDrag"] + extra
+        var arguments = ["-PlainTabLayout", "above"] + (dragsCards ? [] : ["-PlainUITestNoMenuDrag"]) + extra
         if !pages.isEmpty { arguments += ["-PlainOpen", pages.map(url).joined(separator: ",")] }
         app.launchArguments += arguments
         app.launch()
@@ -172,6 +174,34 @@ final class SplitCardTests: XCTestCase {
             self.cards(app).count == 2 && !self.card(app, "Plain Test A").exists
                 && app.buttons.matching(identifier: "closeSplit").count == 1
         }
+    }
+
+    /// The split card drags as one, by either half, as the strip and the sidebar move a split
+    /// whole: dropped on A's place, both halves land there together, still one card, and the list
+    /// keeps them side by side.
+    func testTheSplitCardDragsAsOne() throws {
+        let app = try launch(dragsCards: true)
+        openSplit(app)
+        openSwitcher(app)
+        let c = card(app, "Plain Test C"), b = card(app, "Plain Test B"), a = card(app, "Plain Test A")
+        wait("three pages as cards") { a.exists && b.exists && c.exists }
+        XCTAssertLessThan(a.frame.midX, c.frame.midX, "A comes first")
+        // Picked up by its right half, held on A's place long enough for a picture of the lift.
+        b.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).press(
+            forDuration: 1.0, thenDragTo: a.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.6)),
+            withVelocity: .slow, thenHoldForDuration: 2.0
+        )
+        wait("the split card sits before A, whole", timeout: 8) {
+            c.frame.maxX <= b.frame.minX && b.frame.maxX < a.frame.minX + 1
+                && app.buttons.matching(identifier: "closeSplit").count == 1
+        }
+        shot("split-card-dragged")
+        // The strip reads the same list: the split's entry first, then A.
+        app.buttons["galleryDone"].tap()
+        let strip = app.otherElements["tabStrip"]
+        let entry = strip.descendants(matching: .any).matching(identifier: "stripSplit").firstMatch
+        let tabA = strip.descendants(matching: .any).matching(identifier: "stripTab").firstMatch
+        wait("the strip shows the split before A") { entry.exists && tabA.exists && entry.frame.maxX <= tabA.frame.minX }
     }
 
     // MARK: Relaunch

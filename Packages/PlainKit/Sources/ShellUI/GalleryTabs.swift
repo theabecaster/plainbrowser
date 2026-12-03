@@ -112,6 +112,10 @@ final class GalleryTabs: TabGalleryDataSource {
     func swapSplit(_ id: UUID) {
         host?.swapSplit(id)
     }
+
+    func moveSplit(_ id: UUID, to index: Int) {
+        engineTabs.moveSplit(id, to: index)
+    }
     /// The archive of the list shown: each profile's is counted, and Archived Tabs presents the
     /// shown one's. Private tabs are never archived.
     var canShowArchive: Bool {

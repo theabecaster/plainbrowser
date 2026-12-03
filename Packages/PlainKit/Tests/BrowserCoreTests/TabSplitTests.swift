@@ -360,6 +360,61 @@ import Testing
         #expect(store.windows[0].splits.contains { $0.id == id }, "a parked split comes back too")
     }
 
+    /// A parked split comes back from a closed batch with the half that was its own focus, not
+    /// the left one (it had no pane focus to record).
+    @Test func aParkedSplitReopensWithItsOwnFocusedHalf() {
+        let (store, window, t) = splitStore()
+        store.select(t[2])
+        #expect(store.windows[0].splits[0].focused == 1, "parked with b focused")
+        store.closeAllTabs(in: window)
+        store.reopenLastClosed()
+        #expect(store.windows[0].splits.first { $0.tabs == [t[0], t[1]] }?.focused == 1)
+        #expect(store.windows[0].panes == [t[2]], "the tab on screen shows again, the split stays parked")
+    }
+
+    /// A parked split closed alone (Close Split on its entry) shows again with its focused half.
+    @Test func aParkedSplitClosedAloneShowsAgainOnItsFocusedHalf() {
+        let (store, window, t) = splitStore()
+        store.focusPane(0, in: window)
+        store.select(t[2])
+        store.close([t[0], t[1]])
+        store.reopenLastClosed()
+        #expect(store.windows[0].panes == [t[0], t[1]])
+        #expect(store.windows[0].focusedPane == 0, "a was its focus")
+        store.focusPane(1, in: window)
+        store.select(t[3])
+        store.close([t[0], t[1]])
+        store.reopenLastClosed()
+        #expect(store.windows[0].panes == [t[0], t[1]])
+        #expect(store.windows[0].focusedPane == 1, "b was its focus")
+    }
+
+    /// Private tabs opened before the saved session was read come back into the loaded store with
+    /// their splits: the one on screen shows with its focused half, a parked one stays an entry.
+    @Test func privateTabsOpenedBeforeTheSessionLoadsKeepTheirSplits() {
+        let early = makeStore()
+        let source = early.windows[0].id
+        let p = ["p", "q", "r", "s"].map { early.open(url($0), isPrivate: true) }
+        early.select(p[0])
+        early.split(source, showing: p[1])
+        early.focusPane(0, in: source)
+        early.select(p[2])
+        early.split(source, showing: p[3])
+        #expect(early.windows[0].splits.count == 2)
+
+        let loaded = makeStore()
+        let window = loaded.windows[0].id
+        let a = loaded.open(url("a"))
+        loaded.adoptPrivateTabs(of: source, from: early, into: window)
+        let restored = loaded.windows[0]
+        #expect(restored.tabIDs == [a])
+        #expect(restored.privateTabIDs == early.windows[0].privateTabIDs)
+        #expect(Set(restored.splits.map(\.tabs)) == [[p[0], p[1]], [p[2], p[3]]])
+        #expect(restored.splits.first { $0.tabs == [p[0], p[1]] }?.focused == 0, "the parked split keeps its focus")
+        #expect(restored.panes == [p[2], p[3]], "the split on screen shows again")
+        #expect(restored.focusedPane == 1)
+    }
+
     @Test func closeAllKeepsAPinnedHalfOnScreen() {
         let (store, window, t) = splitStore()
         store.setPinned(true, for: t[0])

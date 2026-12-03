@@ -5,7 +5,7 @@ import UIKit
 /// The profile switcher over the cards (docs/state-rules.md §6): the shown profile's name and a
 /// chevron on a glass capsule, a menu of the profiles under it. Shown only with a second profile.
 final class GalleryProfileButton: UIView {
-    let button = UIButton(type: .system)
+    let button = MenuReportingButton(type: .system)
     private let glass = Glass.makeView(shape: .capsule, interactive: true, tint: Palette.glassTintOnPaper)
 
     static let height: CGFloat = 36

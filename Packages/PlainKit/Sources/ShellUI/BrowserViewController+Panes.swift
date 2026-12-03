@@ -579,11 +579,15 @@ extension BrowserViewController {
         defer { signposter.endInterval(Signposts.splitClose, interval) }
         // A pane goes away: the soft close, as the pane starts leaving (haptics plan, §4.2).
         Haptic.close.play(in: view)
+        // The same motion as the entry's Close: the page left widens from its pane while a picture
+        // of the closed pane closes toward its edge.
+        let collapse = beginPaneCollapse()
         let focusBefore = session.tabs.focusedPane
         session.tabs.closePane(focusBefore)
         reconcilePanes(focusBefore: focusBefore)
         // The remaining pane keeps index 0; its page needs its insets as the focused pane.
         updatePageInsets()
+        collapse?()
     }
 
     func swapPanes() {

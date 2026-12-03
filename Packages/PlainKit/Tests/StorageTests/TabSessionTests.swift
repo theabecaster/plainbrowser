@@ -66,6 +66,27 @@ import Testing
         #expect(restored.emptyHalfTabIDs == [empty])
     }
 
+    /// A closed split's own focused half is written with it: reopened after a relaunch, a parked
+    /// split comes back focused on that half, not the left one.
+    @Test func aClosedSplitsFocusRoundTripsThroughTheDatabase() async throws {
+        let database = try AppDatabase.inMemory()
+        let store = try await makeStore(database)
+        let window = store.windows[0].id
+        let a = store.open(url("a")), b = store.open(url("b")), c = store.open(url("c"))
+        store.select(a)
+        store.split(window, showing: b)
+        store.select(c)
+        store.closeAllTabs(in: window)
+        await store.flush()
+
+        let restored = try await makeStore(database)
+        let closed = try #require(restored.recentlyClosed.last)
+        #expect(closed.tabs.first { $0.entry.id == b }?.splitFocused == true)
+        #expect(closed.tabs.first { $0.entry.id == a }?.splitFocused == false)
+        restored.reopenLastClosed()
+        #expect(restored.windows[0].splits.first { $0.tabs == [a, b] }?.focused == 1)
+    }
+
     @Test func laterChangesUpdateAndRemoveRows() async throws {
         let database = try AppDatabase.inMemory()
         let store = try await makeStore(database)

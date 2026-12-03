@@ -194,15 +194,10 @@ public final class AppTabs {
         store = loaded
         wireStore()
         // Empty tabs come back like any tab (state rules, principle 7).
-        // Private tabs opened before the session loaded stay (the store never saves them).
+        // Private tabs opened before the session loaded stay (the store never saves them), with
+        // their splits.
         for window in current.windows {
-            let target = remapped[window.id] ?? window.id
-            for entry in current.tabs(in: window.id, private: true) {
-                loaded.open(entry.url, title: entry.title, in: target, isPrivate: true, id: entry.id)
-            }
-            if let id = current.selectedTabID(in: window.id), current.tabs[id]?.isPrivate == true {
-                loaded.select(id)
-            }
+            loaded.adoptPrivateTabs(of: window.id, from: current, into: remapped[window.id] ?? window.id)
         }
         isLoaded = true
         unbound = []

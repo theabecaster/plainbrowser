@@ -160,6 +160,7 @@ struct ClosedTabRecord: Hashable, Codable, FetchableRecord, PersistableRecord {
     var wasFocused: Bool
     var splitID: UUID?
     var splitSide: Int?
+    var splitFocused: Bool
     var url: URL?
     var title: String?
     var openerID: UUID?
@@ -182,6 +183,7 @@ struct ClosedTabRecord: Hashable, Codable, FetchableRecord, PersistableRecord {
         wasFocused = tab.wasFocused
         splitID = tab.splitID
         splitSide = tab.splitSide
+        splitFocused = tab.splitFocused
         url = tab.entry.url
         title = tab.entry.title
         openerID = tab.entry.openerID
@@ -201,7 +203,7 @@ struct ClosedTabRecord: Hashable, Codable, FetchableRecord, PersistableRecord {
                 thumbnail: thumbnailFile.map { TabThumbnail(fileName: $0, revision: thumbnailRevision ?? 0) }
             ),
             windowID: windowID, index: windowIndex, previousTabID: previousTabID, pane: pane,
-            wasFocused: wasFocused, splitID: splitID, splitSide: splitSide
+            wasFocused: wasFocused, splitID: splitID, splitSide: splitSide, splitFocused: splitFocused
         )
     }
 }

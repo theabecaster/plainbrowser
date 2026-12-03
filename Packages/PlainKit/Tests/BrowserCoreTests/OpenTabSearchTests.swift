@@ -73,6 +73,21 @@ import Testing
         #expect(index.matches(.init("new"), in: [tab], limit: 2).count == 1)
     }
 
+    /// A warm-up adopts only words that are current for the tabs as they are now.
+    @Test func adoptKeepsOnlyCurrentWords() async {
+        var tab = tab("https://example.com/", "Old name")
+        let warmed = await OpenTabSearch.Index.warmed([tab])
+        var index = OpenTabSearch.Index()
+        index.adopt(warmed, current: [tab])
+        #expect(index.matches(.init("old"), in: [tab], limit: 2).count == 1)
+        // The tab was renamed after the warm-up read it: its words are not taken.
+        tab.title = "New name"
+        var fresh = OpenTabSearch.Index()
+        fresh.adopt(warmed, current: [tab])
+        #expect(fresh.matches(.init("new"), in: [tab], limit: 2).count == 1)
+        #expect(fresh.matches(.init("old"), in: [tab], limit: 2).isEmpty)
+    }
+
     @Test func tabsLeadTheRowsAndTakePageRowsPlaces() {
         let tabs = OpenTabSearch.matches("git", in: [tab("https://github.com/", "GitHub"), tab("https://gitlab.com/", "GitLab")], limit: 2)
         let suggestions: [AddressBarSuggestion] = [

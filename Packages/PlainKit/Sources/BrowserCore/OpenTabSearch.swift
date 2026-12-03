@@ -137,10 +137,16 @@ public enum OpenTabSearch {
             return index
         }
 
-        /// Takes the tabs `other` folded that this index has not (a warm-up that landed after
-        /// typing began keeps what typing folded).
-        public mutating func adopt(_ other: Index) {
-            folded.merge(other.folded) { mine, _ in mine }
+        /// Takes from `other` (a warm-up) the folded tabs that are current for `tabs` (the tabs as
+        /// the store has them now) where this index has none current: whichever of the two folded
+        /// a tab's present title and address wins, so neither an older warm-up nor an older
+        /// keystroke's words stay in place of current ones.
+        public mutating func adopt(_ other: Index, current tabs: [Candidate]) {
+            for tab in tabs {
+                if let mine = folded[tab.id], mine.url == tab.url, mine.title == tab.title { continue }
+                guard let theirs = other.folded[tab.id], theirs.url == tab.url, theirs.title == tab.title else { continue }
+                folded[tab.id] = theirs
+            }
         }
 
         private mutating func fold(_ candidate: Candidate) -> Folded {
@@ -207,7 +213,9 @@ public enum OpenTabSearch {
                 current = String.UnicodeScalarView()
             }
         }
-        for scalar in text.precomposedStringWithCanonicalMapping.unicodeScalars {
+        // Scalars as written, as SQLite reads them: a precomposed Latin letter loses its accent,
+        // a separate combining mark is dropped, a precomposed non-Latin letter stays itself.
+        for scalar in text.unicodeScalars {
             switch scalar.properties.generalCategory {
             case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
                  .decimalNumber, .letterNumber, .otherNumber, .privateUse:
@@ -218,7 +226,7 @@ public enum OpenTabSearch {
                     current.append(contentsOf: lower.unicodeScalars)
                 }
             case .nonspacingMark, .spacingMark, .enclosingMark:
-                // A mark NFC could not join to its letter: FTS5 drops it inside a word.
+                // A combining mark: FTS5 drops it inside a word.
                 continue
             default:
                 flush()

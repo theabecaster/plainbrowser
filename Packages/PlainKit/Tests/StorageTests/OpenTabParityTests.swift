@@ -28,6 +28,7 @@ import Testing
         ("https://ru.example/moskva", "Москва и Йошкар-Ола"),
         ("https://vi.example/", "Tiếng Việt Đà Nẵng"),
         ("https://ja.example/", "東京タワー"),
+        ("https://el.example/decomposed", "Αθη\u{301}να e\u{301}te\u{301}"),
     ]
 
     static let queries = [
@@ -37,7 +38,7 @@ import Testing
         "über", "uber str", "strasse", "localhost", "localhost:8080", "192.168", "192.168.1.10/st",
         "nandu", "ñu", "inbox (3", "doc", "documentation uikit", "dev apple", "x=1", "two", "frag", "l",
         "lo", "e", "ex", "xn", "a\u{0}b", "tips\ttips", "the swift", "the programming",
-        "αθηνα", "αθήνα", "ΑΘΉΝΑ", "ακρο", "москва", "йош", "иош", "tieng", "tiếng viet", "da nang", "đà", "東京", "タワー",
+        "αθηνα", "αθήνα", "ΑΘΉΝΑ", "ακρο", "москва", "йош", "иош", "tieng", "tiếng viet", "da nang", "đà", "東京", "タワー", "ete", "e\u{301}te", "été",
     ]
 
     @Test func openTabsMatchWhatHistoryWouldMatch() throws {

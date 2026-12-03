@@ -77,6 +77,14 @@ public final class TabSearchModel {
         self.archive = isPrivate ? nil : archive
         self.onOpen = onOpen
         self.onRestore = onRestore
+        // The tabs' words fold off the main thread while the sheet rises, before the first
+        // keystroke needs them.
+        let tabs = openTabs()
+        Task { [weak self] in
+            let warmed = await OpenTabSearch.Index.warmed(tabs)
+            guard let self else { return }
+            index.adopt(warmed, current: self.openTabs())
+        }
     }
 
     /// The tabs changed while the sheet is up: the open results follow at once.

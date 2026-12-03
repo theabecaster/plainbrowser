@@ -112,6 +112,7 @@ final class TabSearchTests: XCTestCase {
         XCTAssertEqual(row.label, "Plain Test A", "it is page A's tab, never the one on screen")
         XCTAssertTrue((row.value as? String)?.hasPrefix("Switch to Tab") == true)
         XCTAssertFalse(app.buttons["suggestion.tab.1"].exists, "page B is on screen: not offered")
+        mark("switch row tap")
         row.tap()
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 5), "page A's tab shows")
         _ = openGallery(app)
@@ -160,6 +161,7 @@ final class TabSearchTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 3))
         XCTAssertTrue(row.label.hasPrefix("Plain Test A"))
         XCTAssertEqual(app.buttons.matching(identifier: "tabSearch.open").count, 1)
+        mark("sheet row tap")
         row.tap()
         XCTAssertTrue(app.otherElements["tabSearchSheet"].waitForNonExistence(timeout: 4))
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 4), "the card opened")
@@ -256,6 +258,11 @@ final class TabSearchTests: XCTestCase {
         field.typeText(" zzz")
         Thread.sleep(forTimeInterval: 1.2)
         shot("tabfind-5-sheet-none")
+    }
+
+    /// A wall-clock mark in the log, to find a touch in a screen recording (motion frame strips).
+    private func mark(_ name: String) {
+        print("MOTION MARK \(name) \(Date().timeIntervalSince1970)")
     }
 
     private func shot(_ name: String) {

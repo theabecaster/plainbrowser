@@ -866,6 +866,9 @@ extension BrowserViewController: GalleryHost {
         tabsUI.gallery?.reloadTabs(animated: false)
         // Search Tabs follows: a tab closed, moved or renamed under it.
         tabsUI.tabSearch?.tabsChanged()
+        // Tabs restored or renamed while the field is up: their words fold off the main thread
+        // before the next keystroke needs them.
+        if isEditingAddress { warmOpenTabSearch() }
         // Another window's archive pass moved tabs of the list shown here.
         offerArchiveNotice()
         duo.sidebar?.reloadTabs()

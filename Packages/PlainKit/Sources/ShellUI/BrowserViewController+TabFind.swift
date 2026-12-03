@@ -42,7 +42,8 @@ extension BrowserViewController {
         guard !candidates.isEmpty else { return }
         Task { [weak self] in
             let warmed = await OpenTabSearch.Index.warmed(candidates)
-            self?.focusUI.openTabs.adopt(warmed)
+            guard let self else { return }
+            focusUI.openTabs.adopt(warmed, current: openTabCandidates(isPrivate: pill.isPrivateTint))
         }
     }
 

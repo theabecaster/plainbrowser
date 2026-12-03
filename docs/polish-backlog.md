@@ -84,6 +84,8 @@ and the pill's halo over dark pages are under "Device pass").
 
 ## New
 
+- **Perf gate: `testKeystrokeToSuggestions` is fragile** (2026-12-03, device row 2c0aab7b). Its 4.6 ms median read RSD 49% (about 2 ms of jitter on a tiny value), so the gate reran it, and the rerun lost the search field ("No matches found for ... TextField") and recorded nothing. The lead shipped on judgment: every metric was in budget. Fix: give the RSD rule a floor in absolute ms for metrics under the target, and have the test re-find or re-open the field before each measured keystroke.
+
 ### Tab menus (2026-12-01, tab-menus lane design review)
 
 - The Page Appearance offer waits for the sidebar's menus (`MenuPresence`, 2026-12-02); the top

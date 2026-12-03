@@ -148,22 +148,22 @@ extension BrowserViewController {
                     tabsUI.tabSearch?.tabsChanged()
                     return Haptic.nothingThere.play()
                 }
-                closeSheet { [weak self] in
-                    guard let self, isShowingGallery, session.tabs.entry(id) != nil else { return }
-                    galleryOpenTab(id)
-                }
+                // The card zooms into its page while the sheet slides away: the motion answers
+                // the tap at once instead of after the sheet has gone.
+                closeSheet()
+                guard isShowingGallery else { return }
+                galleryOpenTab(id)
             },
             onRestore: { [weak self] archived in
                 guard let self else { return }
                 let tab = session.tabs.restoreArchived(archived)
-                closeSheet { [weak self] in
-                    guard let self else { return }
-                    if isShowingGallery {
-                        tabsUI.gallery?.reloadTabs(animated: false)
-                        galleryOpenTab(tab.id)
-                    } else {
-                        show(tab)
-                    }
+                // Back in the list, then the same zoom as an open tab's, while the sheet leaves.
+                closeSheet()
+                if isShowingGallery {
+                    tabsUI.gallery?.reloadTabs(animated: false)
+                    galleryOpenTab(tab.id)
+                } else {
+                    show(tab)
                 }
             },
             onDone: { [weak self] in self?.closeSheet() }

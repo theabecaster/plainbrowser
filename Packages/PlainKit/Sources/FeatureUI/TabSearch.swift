@@ -186,7 +186,6 @@ public struct TabSearchView: View {
     public var body: some View {
         NavigationStack {
             List {
-                SheetSearchRow(prompt: "Title or Address", text: $model.query, focus: $fieldFocused, identifier: "tabSearchField")
                 if !model.open.isEmpty {
                     Section {
                         ForEach(model.open) { row in
@@ -230,6 +229,13 @@ public struct TabSearchView: View {
                 }
             }
             .paperSheet()
+            // The field stays put above the results, outside the list: rows coming and going
+            // under it never rebuild it, so the keyboard never drops mid-typing.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                SheetSearchRow(prompt: "Title or Address", text: $model.query, focus: $fieldFocused, identifier: "tabSearchField")
+                    .padding(.horizontal, Spacing.l)
+                    .padding(.vertical, Spacing.s)
+            }
             .overlay {
                 if model.isIdle {
                     PaperEmptyState(

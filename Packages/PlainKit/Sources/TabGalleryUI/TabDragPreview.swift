@@ -68,25 +68,26 @@ enum TabDragPreview {
         guard let cell, let parameters, cell.bounds.width > 0, cell.bounds.height > 0 else { return nil }
         let closes = (cell as? TabDragHeldCell)?.closeControls ?? []
         let wasHidden = closes.map(\.layer.isHidden)
+        // The icon whole in both pictures, even when a cut edge had faded it
+        // (`StripDividing.setEdgeFade`): away from the edge the tab shows it whole.
+        let landing = (cell as? TabDragHeldCell)?.landingIcon
+        let landingAlpha = landing?.layer.opacity ?? 1
         let format = UIGraphicsImageRendererFormat(for: cell.traitCollection)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for close in closes { close.layer.isHidden = true }
+        landing?.layer.opacity = 1
         let image = UIGraphicsImageRenderer(bounds: cell.bounds, format: format).image { cell.layer.render(in: $0.cgContext) }
+        let iconImage = landing.map { icon in
+            UIGraphicsImageRenderer(bounds: icon.bounds, format: format).image { icon.layer.render(in: $0.cgContext) }
+        }
         for (close, hidden) in zip(closes, wasHidden) { close.layer.isHidden = hidden }
+        landing?.layer.opacity = landingAlpha
         CATransaction.commit()
         let whole: () -> UIDragPreview? = { UIDragPreview(view: UIImageView(image: image), parameters: parameters) }
-        guard let icon = (cell as? TabDragHeldCell)?.landingIcon, !icon.isHidden, icon.bounds.width > 0 else {
+        guard let icon = landing, let iconImage, !icon.isHidden, icon.bounds.width > 0 else {
             return HeldTab(whole: whole, icon: nil)
         }
-        // Whole, even when a cut edge had faded it (`StripDividing.setEdgeFade`).
-        let iconAlpha = icon.layer.opacity
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        icon.layer.opacity = 1
-        let iconImage = UIGraphicsImageRenderer(bounds: icon.bounds, format: format).image { icon.layer.render(in: $0.cgContext) }
-        icon.layer.opacity = iconAlpha
-        CATransaction.commit()
         let iconParameters = UIDragPreviewParameters()
         let corner = (icon.bounds.width * CGFloat(FixedChoices.siteIconCornerShare)).rounded()
         iconParameters.visiblePath = UIBezierPath(roundedRect: icon.bounds, cornerRadius: corner)

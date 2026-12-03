@@ -86,9 +86,11 @@ public enum TabDrag {
 }
 
 extension TabStripViewController {
-    /// The drag is over: the page area's drop target lets go now (`TabDrag.didEnd`).
+    /// The drag is over: the page area's drop target lets go now (`TabDrag.didEnd`), and the
+    /// held tab's pictures go.
     public func collectionView(_ collectionView: UICollectionView, dragSessionDidEnd session: any UIDragSession) {
         TabDrag.sessionDidEnd(session)
+        heldLanding = nil
     }
 }
 

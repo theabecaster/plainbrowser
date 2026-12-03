@@ -316,6 +316,8 @@ extension BrowserViewController {
             self.tabsDidChange()
             self.sessionDidLoadForCommands()
             self.tabsUI.tip.start(in: self)
+            // Is Plain the default browser? Asked only when due, off the main thread.
+            self.refreshDefaultBrowserStatus()
             // Idle tabs move to the archive once both the saved tabs and the settings are in.
             self.archiveIdleTabs()
         }

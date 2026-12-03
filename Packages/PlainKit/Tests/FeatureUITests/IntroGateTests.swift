@@ -45,6 +45,9 @@ import Testing
         #expect(!DefaultBrowserPrompts.isEnabled(arguments: ["-PlainTestStore"], entitled: true))
         #expect(DefaultBrowserPrompts.isEnabled(arguments: ["-PlainInMemoryStore", "-PlainForceDefaultBrowserPrompts"], entitled: false))
         let forced = ["-PlainForceDefaultBrowserPrompts"]
+        // The card waits for the system's first answer, then shows while Plain isn't the default.
+        #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true))
+        DefaultBrowserStatus.record(.notDefault, defaults: defaults)
         #expect(DefaultBrowserPrompts.showsEmptyTabCard(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true))
         #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: ["-PlainInMemoryStore"], defaults: defaults, introSeenThisLaunch: false, entitled: true))
         #expect(WebBrowserEntitlement.isGranted(bundleID: "dev.abrahamgonzalez.plainbrowser"))
@@ -54,6 +57,15 @@ import Testing
         #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: forced, defaults: defaults, introSeenThisLaunch: true))
         DefaultBrowserPrompts.dismissEmptyTabCard(defaults: defaults)
         #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: forced, defaults: defaults, introSeenThisLaunch: false))
+    }
+
+    /// The prompts' tests force them on and never ask the system (the simulator's answer would decide).
+    @Test func forcedPromptsNeverAskTheSystem() {
+        let defaults = freshDefaults()
+        #expect(!DefaultBrowserPrompts.asksSystem(arguments: ["-PlainForceDefaultBrowserPrompts"], defaults: defaults, entitled: true))
+        #expect(DefaultBrowserPrompts.showsEmptyTabCard(
+            arguments: ["-PlainForceDefaultBrowserPrompts"], defaults: defaults, introSeenThisLaunch: false, entitled: true
+        ))
     }
     #endif
 

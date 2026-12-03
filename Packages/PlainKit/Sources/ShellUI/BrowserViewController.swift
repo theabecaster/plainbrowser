@@ -348,6 +348,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         archiveIdleTabs()
         // Another app may have copied a link (checked without reading it).
         refreshCopiedLink()
+        // Back from Settings after Set as Default Browser: the card goes if Plain is the default.
+        refreshDefaultBrowserStatus()
     }
 
     private func layOut() {

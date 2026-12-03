@@ -48,7 +48,8 @@ final class TabsUIState {
     /// The start screen's shortcuts as last applied, so they are rebuilt only when they change.
     var startShortcuts: [StartShortcut]?
     /// Whether the default-browser card may show on a regular start screen
-    /// (`DefaultBrowserPrompts.showsEmptyTabCard()`), read once; false once it is closed.
+    /// (`DefaultBrowserPrompts.showsEmptyTabCard()`), read once and again on
+    /// `DefaultBrowserPrompts.changed` (closed, retired, or the system's first answer).
     var defaultBrowserCardAllowed: Bool?
     /// The private start screen is on screen: drawn dark, it wants the light status bar.
     var prefersLightStatusBar = false
@@ -731,13 +732,21 @@ extension BrowserViewController: GalleryHost {
         )
     }
 
-    /// The card was closed (here or in another window): it goes, and the empty tabs' cards are
-    /// drawn again without it.
-    func defaultBrowserCardDismissed() {
-        guard tabsUI.defaultBrowserCardAllowed != false else { return }
-        tabsUI.defaultBrowserCardAllowed = false
+    /// The card was closed (here or in another window), retired (Plain is the default), or the
+    /// system's first answer let it show: it leaves or arrives with its usual motion, and the empty
+    /// tabs' cards are drawn again.
+    func defaultBrowserPromptsChanged() {
+        let allowed = DefaultBrowserPrompts.showsEmptyTabCard()
+        guard allowed != tabsUI.defaultBrowserCardAllowed else { return }
+        tabsUI.defaultBrowserCardAllowed = allowed
         updateStartOffer(animated: true)
         scheduleStartLookRefresh()
+    }
+
+    /// Asks the system whether Plain is the default, when an answer is due (after the launch, and
+    /// back from Settings after the card's button): never on the launch path or the main thread.
+    func refreshDefaultBrowserStatus() {
+        Task { await DefaultBrowserPrompts.refreshStatusIfDue() }
     }
 
     /// The start screen while typing (state rules §3): with a query, the mark and its shortcuts

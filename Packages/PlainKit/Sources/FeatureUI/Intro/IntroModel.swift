@@ -94,6 +94,13 @@ final class IntroModel {
         }
     }
 
+    /// The system said Plain already is the default browser: the default-browser step leaves the
+    /// intro, unless it is on screen (a step never goes from under the user).
+    func dropDefaultBrowserStep() {
+        guard step != .defaultBrowser, !didFinish else { return }
+        steps.removeAll { $0 == .defaultBrowser }
+    }
+
     var isLastStep: Bool { step == steps.last }
 
     /// The splash ended: show the first step.

@@ -20,7 +20,7 @@ public final class IntroViewController: UIViewController {
     public var onFinish: (() -> Void)?
 
     private let model = IntroModel(
-        defaultBrowserStep: DefaultBrowserPrompts.isEnabled(),
+        defaultBrowserStep: DefaultBrowserPrompts.offersIntroStep(),
         iconStep: AppIcons.isSupported,
         icon: AppIcons.current
     )
@@ -42,6 +42,7 @@ public final class IntroViewController: UIViewController {
     private var firstAnswer: Task<Void, Never>?
     private var aiCheck: Task<Void, Never>?
     private var foregroundObserver: (any NSObjectProtocol)?
+    private var defaultBrowserObserver: (any NSObjectProtocol)?
 
     /// - Parameter aiAvailability: the model's availability, read once before the first step
     ///   (it decides whether the Browse for Me step shows) and again while that step needs it.
@@ -52,6 +53,7 @@ public final class IntroViewController: UIViewController {
 
     isolated deinit {
         if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
+        if let defaultBrowserObserver { NotificationCenter.default.removeObserver(defaultBrowserObserver) }
         firstAnswer?.cancel()
         aiCheck?.cancel()
     }
@@ -111,6 +113,15 @@ public final class IntroViewController: UIViewController {
             forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkAI() }
+        }
+        // The system's answer (asked after the splash): Plain already the default, no offer.
+        defaultBrowserObserver = NotificationCenter.default.addObserver(
+            forName: DefaultBrowserPrompts.changed, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !DefaultBrowserPrompts.offersIntroStep() else { return }
+                self.model.dropDefaultBrowserStep()
+            }
         }
     }
 
@@ -226,6 +237,9 @@ public final class IntroViewController: UIViewController {
         view.removeGestureRecognizer(splashTap)
         if let splashInterval { Signposts.signposter.endInterval(Signposts.introSplash, splashInterval) }
         splashInterval = nil
+        // Is Plain the default browser already (picked before its first launch)? Asked off the
+        // main thread, out of the launch; the answer is in long before the last step.
+        if model.steps.contains(.defaultBrowser) { Task { await DefaultBrowserPrompts.refreshStatusIfDue() } }
         // The first step waits a moment at most for the model's answer; without it the intro goes
         // on with no Browse for Me step. The answer is almost always in by now.
         guard model.aiAvailability == nil, let firstAnswer else {

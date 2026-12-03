@@ -127,6 +127,15 @@ public enum FixedChoices {
     /// 2026-12-02): without it Plain could not be chosen as the default, so the prompts would have
     /// pointed at a choice that was not there.
     public static let defaultBrowserPromptsEnabled = true
+    /// How old the system's "is Plain the default?" answer gets before Plain asks again while the
+    /// card can still show: 180 days. The system answers an app at most four times a year
+    /// (`UIApplication.isDefault(_:)`), so the scheduled asks take two and leave two for the
+    /// return from Settings after the card's button (the ask that matters most).
+    public static let defaultBrowserRecheckInterval: TimeInterval = 180 * 24 * 60 * 60
+    /// After a rate-limit error without a retry date, or any other failure, Plain waits a day
+    /// before asking again (meanwhile the last answer, or else the card, stands): failures don't
+    /// repeat on every return to the app.
+    public static let defaultBrowserRetryFallback: TimeInterval = 24 * 60 * 60
 
     // MARK: Sign-in (docs/research/sign-in.md)
 

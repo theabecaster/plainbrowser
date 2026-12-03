@@ -71,22 +71,159 @@ public nonisolated enum DefaultBrowserPrompts {
         return FixedChoices.defaultBrowserPromptsEnabled
     }
 
-    /// Whether the empty start screen should show the card: prompts on, not dismissed before,
-    /// and not in the launch that showed the intro, whose last step was the same offer (two
-    /// default-browser prompts back to back).
+    /// Whether the empty start screen should show the card: prompts on, not closed (or retired
+    /// because Plain is the default) before, not in the launch that showed the intro, whose last
+    /// step was the same offer (two default-browser prompts back to back), and not before the
+    /// system's first answer (`DefaultBrowserStatus`), so a phone where Plain already is the
+    /// default never sees it.
     public static func showsEmptyTabCard(
         arguments: [String] = ProcessInfo.processInfo.arguments, defaults: UserDefaults = TestIsolation.defaults,
         introSeenThisLaunch: Bool = IntroGate.wasSeenThisLaunch, entitled: Bool = WebBrowserEntitlement.isPresent
     ) -> Bool {
-        isEnabled(arguments: arguments, entitled: entitled) && !introSeenThisLaunch && !defaults.bool(forKey: cardDismissedKey)
+        guard isEnabled(arguments: arguments, entitled: entitled), !introSeenThisLaunch,
+              !defaults.bool(forKey: cardDismissedKey) else { return false }
+        return !(asksSystem(arguments: arguments, defaults: defaults, entitled: entitled)
+            && DefaultBrowserStatus.isAwaitingFirstAnswer(defaults: defaults))
     }
 
-    /// Remembers the card was closed, and tells every window's start screen.
+    /// Whether the intro has its default-browser step: prompts on, and Plain not known to be the
+    /// default already.
+    public static func offersIntroStep(
+        arguments: [String] = ProcessInfo.processInfo.arguments, defaults: UserDefaults = TestIsolation.defaults,
+        entitled: Bool = WebBrowserEntitlement.isPresent
+    ) -> Bool {
+        isEnabled(arguments: arguments, entitled: entitled) && DefaultBrowserStatus.cached(defaults: defaults) != true
+    }
+
+    /// Whether Plain asks the system if it is the default: only while an offer could still show
+    /// (prompts on, the card neither closed nor retired). Never with
+    /// `-PlainForceDefaultBrowserPrompts`: the prompts' own tests and screenshots show them
+    /// whatever the simulator would answer.
+    public static func asksSystem(
+        arguments: [String] = ProcessInfo.processInfo.arguments, defaults: UserDefaults = TestIsolation.defaults,
+        entitled: Bool = WebBrowserEntitlement.isPresent
+    ) -> Bool {
+        #if DEBUG
+        if arguments.contains("-PlainForceDefaultBrowserPrompts") { return false }
+        #endif
+        return isEnabled(arguments: arguments, entitled: entitled) && !defaults.bool(forKey: cardDismissedKey)
+    }
+
+    /// Remembers the card was closed (or retired: Plain is the default), and tells every window's
+    /// start screen.
     public static func dismissEmptyTabCard(defaults: UserDefaults = TestIsolation.defaults) {
         defaults.set(true, forKey: cardDismissedKey)
-        NotificationCenter.default.post(name: cardDismissed, object: nil)
+        NotificationCenter.default.post(name: changed, object: nil)
     }
 
-    /// Posted when the card was closed.
-    public static let cardDismissed = Notification.Name("PlainDefaultBrowserCardDismissed")
+    /// Posted when the card was closed or retired, or the system's answer came in: every window's
+    /// start screen reads `showsEmptyTabCard()` again, and the intro `offersIntroStep()`.
+    public static let changed = Notification.Name("PlainDefaultBrowserPromptsChanged")
+}
+
+/// Whether Plain is the default browser, as the system last said (`UIApplication.isDefault(_:)`,
+/// iOS 18.2+). The system answers an app at most four times a year, then throws a rate-limit
+/// error with a retry date (docs/research/notes.md), so Plain asks sparingly and keeps the answer
+/// with its date: once while nothing is known, on the return from Settings after an offer sent the
+/// user there, and when the last answer is `FixedChoices.defaultBrowserRecheckInterval` old. Never
+/// on the launch path, and the call itself runs off the main thread.
+///
+/// "Is the default" retires the card for good, as closing it does, so someone who later picks
+/// another browser is not asked again. While rate-limited (or after any other failure) the last
+/// answer stands; with none, the offer shows.
+public nonisolated enum DefaultBrowserStatus {
+    /// What one call to the system gave.
+    public enum Reading: Sendable, Equatable {
+        case isDefault, notDefault
+        /// Rate-limited, with the date Plain may ask again when the system gave one.
+        case rateLimited(retry: Date?)
+        /// Any other failure.
+        case unavailable
+    }
+
+    /// User-defaults keys: the last answer (Bool), when it came, when Plain may ask again after a
+    /// failure, and that an offer sent the user to Settings (ask on the way back).
+    public static let isDefaultKey = "PlainDefaultBrowserIsDefault"
+    public static let answeredAtKey = "PlainDefaultBrowserAnsweredAt"
+    public static let retryAtKey = "PlainDefaultBrowserRetryAt"
+    public static let askOnReturnKey = "PlainDefaultBrowserAskOnReturn"
+
+    /// The last answer; nil before the first.
+    public static func cached(defaults: UserDefaults = TestIsolation.defaults) -> Bool? {
+        defaults.object(forKey: answeredAtKey) == nil ? nil : defaults.bool(forKey: isDefaultKey)
+    }
+
+    /// Nothing known yet and nothing failed: the card waits for the first answer.
+    public static func isAwaitingFirstAnswer(defaults: UserDefaults = TestIsolation.defaults) -> Bool {
+        defaults.object(forKey: answeredAtKey) == nil && defaults.object(forKey: retryAtKey) == nil
+    }
+
+    /// Whether to ask now: never before a retry date; otherwise when nothing is known, after an
+    /// offer sent the user to Settings, or when the last answer is old.
+    public static func isDue(now: Date = .now, defaults: UserDefaults = TestIsolation.defaults) -> Bool {
+        if let retry = defaults.object(forKey: retryAtKey) as? Date, now < retry { return false }
+        if defaults.object(forKey: askOnReturnKey) != nil { return true }
+        guard let answered = defaults.object(forKey: answeredAtKey) as? Date else { return true }
+        return now.timeIntervalSince(answered) >= FixedChoices.defaultBrowserRecheckInterval
+    }
+
+    /// An offer opened Settings: ask again when Plain comes back. Kept as the time it was asked
+    /// for, so an answer read before then doesn't count as the one on the return.
+    public static func markAskOnReturn(now: Date = .now, defaults: UserDefaults = TestIsolation.defaults) {
+        defaults.set(now, forKey: askOnReturnKey)
+    }
+
+    /// Keeps what the system said. Returns true when Plain is the default (the caller retires the
+    /// card). A failure keeps the last answer and waits for the retry date (or a fixed while).
+    /// `askedAt`: when the read started; a return from Settings asked for after it still stands.
+    @discardableResult
+    public static func record(
+        _ reading: Reading, now: Date = .now, askedAt: Date? = nil, defaults: UserDefaults = TestIsolation.defaults
+    ) -> Bool {
+        switch reading {
+        case .isDefault, .notDefault:
+            defaults.set(reading == .isDefault, forKey: isDefaultKey)
+            defaults.set(now, forKey: answeredAtKey)
+            defaults.removeObject(forKey: retryAtKey)
+            let returnAsked = defaults.object(forKey: askOnReturnKey) as? Date
+            if let returnAsked, returnAsked <= (askedAt ?? now) { defaults.removeObject(forKey: askOnReturnKey) }
+            return reading == .isDefault
+        case .rateLimited(let retry):
+            defaults.set(retry ?? now.addingTimeInterval(FixedChoices.defaultBrowserRetryFallback), forKey: retryAtKey)
+        case .unavailable:
+            defaults.set(now.addingTimeInterval(FixedChoices.defaultBrowserRetryFallback), forKey: retryAtKey)
+        }
+        return false
+    }
+
+    /// Asks the system when `asking` (an offer can still show) and an answer is due, records it,
+    /// and retires the card when Plain is the default; then posts `DefaultBrowserPrompts.changed`.
+    /// One call at a time across windows. `read` is the system call (tests inject it); it runs on
+    /// a utility-priority task, off the main thread. Returns whether it asked.
+    @discardableResult
+    public static func refreshIfDue(
+        asking: Bool, now: @escaping @Sendable () -> Date = { .now }, defaults: UserDefaults = TestIsolation.defaults,
+        read: @escaping @Sendable () -> Reading
+    ) async -> Bool {
+        guard asking else { return false }
+        // Claimed before the due check, and released only after the answer is kept: a second
+        // window never reads a stale "due" and asks again.
+        let claimed = inFlight.withLock { busy in
+            defer { busy = true }
+            return !busy
+        }
+        guard claimed else { return false }
+        defer { inFlight.withLock { $0 = false } }
+        let askedAt = now()
+        guard isDue(now: askedAt, defaults: defaults) else { return false }
+        let reading = await Task.detached(priority: .utility) { read() }.value
+        if record(reading, now: now(), askedAt: askedAt, defaults: defaults) {
+            DefaultBrowserPrompts.dismissEmptyTabCard(defaults: defaults)
+        } else {
+            NotificationCenter.default.post(name: DefaultBrowserPrompts.changed, object: nil)
+        }
+        return true
+    }
+
+    private static let inFlight = OSAllocatedUnfairLock(initialState: false)
 }

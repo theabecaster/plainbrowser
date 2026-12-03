@@ -120,9 +120,10 @@ extension BrowserViewController {
         registerForTraitChanges(traits) { (controller: BrowserViewController, _) in
             controller.scheduleStartLookRefresh(page: true)
         }
-        // The default-browser card closed, in any window.
-        NotificationCenter.default.addObserver(forName: DefaultBrowserPrompts.cardDismissed, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.defaultBrowserCardDismissed() }
+        // The default-browser card closed, in any window, or the system said whether Plain is the
+        // default.
+        NotificationCenter.default.addObserver(forName: DefaultBrowserPrompts.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.defaultBrowserPromptsChanged() }
         }
         // Reduce Transparency flattens the paper: a setting, not a trait.
         NotificationCenter.default.addObserver(

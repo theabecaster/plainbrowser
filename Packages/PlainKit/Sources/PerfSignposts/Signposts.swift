@@ -537,6 +537,9 @@ public enum Signposts {
     public static let defaultBrowserPrompt: StaticString = "defaultBrowser.open"
     /// The start screen's default-browser card was closed.
     public static let defaultBrowserCardClose: StaticString = "defaultBrowser.cardClose"
+    /// Interval (off the main thread): asking the system whether Plain is the default browser;
+    /// the end's message is the answer.
+    public static let defaultBrowserCheck: StaticString = "defaultBrowser.check"
 
     // MARK: Duo layouts (M3)
 

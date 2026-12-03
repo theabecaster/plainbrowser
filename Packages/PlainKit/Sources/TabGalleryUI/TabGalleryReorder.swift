@@ -40,7 +40,11 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
         guard let (touched, _) = dragCard(interaction), let id = reorderGroup(touched).first, let slot = order.firstIndex(of: id)
         else { return }
         // The lifted preview stands in for the card (both halves of a split card) while it moves.
-        Signposts.signposter.emitEvent(Signposts.galleryReorder, isSplitCard(id) ? "lift split" : "lift")
+        if isSplitCard(id) {
+            Signposts.signposter.emitEvent(Signposts.galleryReorder, "lift split")
+        } else {
+            Signposts.signposter.emitEvent(Signposts.galleryReorder, "lift")
+        }
         reorder = (id, slot)
         hideDraggedCards(id, hidden: true)
         dismissToastForReorder()

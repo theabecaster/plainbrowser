@@ -84,7 +84,7 @@ final class TabSearchTests: XCTestCase {
         item.tap()
         let sheet = app.otherElements["tabSearchSheet"]
         XCTAssertTrue(sheet.waitForExistence(timeout: 4), "the Search Tabs sheet opened")
-        let field = app.textFields["tabSearchField"]
+        let field = app.searchFields["tabSearchField"]
         XCTAssertTrue(field.waitForExistence(timeout: 3))
         let focused = NSPredicate { _, _ in field.hasKeyboardFocus }
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: focused, object: nil)], timeout: 3), .completed,
@@ -246,7 +246,7 @@ final class TabSearchTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.6)
         shot("tabfind-2-more-menu")
         app.buttons["gallery.searchTabs"].tap()
-        let field = app.textFields["tabSearchField"]
+        let field = app.searchFields["tabSearchField"]
         XCTAssertTrue(field.waitForExistence(timeout: 4))
         Thread.sleep(forTimeInterval: 1.2)
         shot("tabfind-3-sheet-empty")

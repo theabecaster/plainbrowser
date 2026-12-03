@@ -6800,8 +6800,8 @@ pull-down tab search; Chrome iOS's switch-to-tab button and tab-grid search mode
   as a prefix phrase in the title or the address, FTS5 `unicode61` words with diacritics folded).
   `OpenTabParityTests` runs the history query's own pattern on an FTS5 table over the same pages
   and checks the two agree. A tab's words are folded once and again only when its title or address
-  changes (`OpenTabSearch.Index`), so a keystroke reads the store and compares words: about
-  0.1 ms for 500 tabs on a Mac. Tabs never touch the database (private tabs never could).
+  changes (`OpenTabSearch.Index`), so a keystroke reads the store and compares words:
+  under 2 ms for 500 tabs on a Mac in Debug once folded; the folding (about 10 ms for 500 tabs) runs off the main thread as the field takes focus (`warmOpenTabSearch`). Tabs never touch the database (private tabs never could).
 - **Which tabs.** A regular field: the window's profile's regular tabs in every window of that
   profile; another window's row says "Switch to Window" and a tap brings that window forward with
   the tab shown (`AppTabs.requestShow` → that window's `showRequestedTab`, which closes its field,

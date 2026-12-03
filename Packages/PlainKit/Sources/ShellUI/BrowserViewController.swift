@@ -879,6 +879,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // First, so a preconnect to the suggestion host overlaps the sheet opening.
         data.prepareForTyping()
         sheet.session += 1
+        // Never on the launch path: the first keystroke there folds the few tabs itself.
+        if tabsUI.isLaunchDone { warmOpenTabSearch() }
         applyEditingLayout(true, animated: didFocusAtLaunch)
         if let text = textField.text, !text.isEmpty, focusUI.selectsAllOnOpen {
             // A keyboard that composes (Japanese, Chinese, Korean) needs UIKit's own replacement

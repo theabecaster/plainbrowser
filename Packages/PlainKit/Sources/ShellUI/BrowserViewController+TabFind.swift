@@ -35,6 +35,17 @@ extension BrowserViewController {
         return result
     }
 
+    /// The field took focus: the open tabs' words are folded off the main thread, so the first
+    /// keystroke only compares them (500 tabs fold in about 10 ms on a Mac in Debug).
+    func warmOpenTabSearch() {
+        let candidates = openTabCandidates(isPrivate: pill.isPrivateTint)
+        guard !candidates.isEmpty else { return }
+        Task { [weak self] in
+            let warmed = await OpenTabSearch.Index.warmed(candidates)
+            self?.focusUI.openTabs.adopt(warmed)
+        }
+    }
+
     /// The open tabs matching `query`, best first, at most `FixedChoices.maxTabSuggestions`.
     func openTabMatches(for query: String, isPrivate: Bool) -> [OpenTabSearch.Match] {
         let signposter = Signposts.signposter

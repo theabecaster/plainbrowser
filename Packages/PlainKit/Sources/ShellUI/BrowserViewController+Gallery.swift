@@ -848,7 +848,6 @@ extension BrowserViewController: GalleryHost {
             guard let self else { return }
             tabsUI.isIconReloadScheduled = false
             tabsUI.gallery?.reloadTabs(animated: false)
-        tabsUI.tabSearch?.tabsChanged()
             duo.sidebar?.reloadTabs()
             duo.strip?.reloadTabs()
         }
@@ -865,6 +864,8 @@ extension BrowserViewController: GalleryHost {
         scheduleStartLookRefresh()
         updatePageTabCount()
         tabsUI.gallery?.reloadTabs(animated: false)
+        // Search Tabs follows: a tab closed, moved or renamed under it.
+        tabsUI.tabSearch?.tabsChanged()
         // Another window's archive pass moved tabs of the list shown here.
         offerArchiveNotice()
         duo.sidebar?.reloadTabs()

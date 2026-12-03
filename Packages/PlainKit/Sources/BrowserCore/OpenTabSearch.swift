@@ -128,6 +128,21 @@ public enum OpenTabSearch {
             return Array(found.prefix(limit))
         }
 
+        /// An index with `candidates` folded, made off the caller's actor ahead of the first
+        /// keystroke (the field taking focus), so that keystroke only compares words.
+        @concurrent
+        public static func warmed(_ candidates: [Candidate]) async -> Index {
+            var index = Index()
+            for candidate in candidates { _ = index.fold(candidate) }
+            return index
+        }
+
+        /// Takes the tabs `other` folded that this index has not (a warm-up that landed after
+        /// typing began keeps what typing folded).
+        public mutating func adopt(_ other: Index) {
+            folded.merge(other.folded) { mine, _ in mine }
+        }
+
         private mutating func fold(_ candidate: Candidate) -> Folded {
             if let known = folded[candidate.id], known.url == candidate.url, known.title == candidate.title { return known }
             let address = OpenTabSearch.searchableAddress(candidate.url)
@@ -180,29 +195,44 @@ public enum OpenTabSearch {
     }
 
     /// Words as FTS5's `unicode61` tokenizer with `remove_diacritics 2` makes them: runs of
-    /// letters, digits (and private-use characters), lowercased, diacritics removed.
+    /// letters, digits (and private-use characters), case-folded, diacritics removed only from
+    /// Latin letters ("Café" is "cafe", "Αθήνα" stays "αθήνα", "й" stays "й"), as SQLite does.
     static func words(of text: String) -> [String] {
         guard !text.isEmpty else { return [] }
-        let folded = text.folding(options: .diacriticInsensitive, locale: nil).lowercased()
         var words: [String] = []
         var current = String.UnicodeScalarView()
-        for scalar in folded.unicodeScalars {
+        func flush() {
+            if !current.isEmpty {
+                words.append(String(current))
+                current = String.UnicodeScalarView()
+            }
+        }
+        for scalar in text.precomposedStringWithCanonicalMapping.unicodeScalars {
             switch scalar.properties.generalCategory {
             case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
                  .decimalNumber, .letterNumber, .otherNumber, .privateUse:
-                current.append(scalar)
+                let lower = String(scalar).lowercased()
+                if isLatin(scalar) {
+                    current.append(contentsOf: lower.folding(options: .diacriticInsensitive, locale: nil).unicodeScalars)
+                } else {
+                    current.append(contentsOf: lower.unicodeScalars)
+                }
             case .nonspacingMark, .spacingMark, .enclosingMark:
-                // A mark left after folding belongs to its letter (FTS5 drops it).
+                // A mark NFC could not join to its letter: FTS5 drops it inside a word.
                 continue
             default:
-                if !current.isEmpty {
-                    words.append(String(current))
-                    current = String.UnicodeScalarView()
-                }
+                flush()
             }
         }
-        if !current.isEmpty { words.append(String(current)) }
+        flush()
         return words
+    }
+
+    /// Latin letters, whose diacritics `unicode61` removes (Basic Latin through Latin Extended-B,
+    /// and Latin Extended Additional).
+    private static func isLatin(_ scalar: Unicode.Scalar) -> Bool {
+        let value = scalar.value
+        return value < 0x250 || (0x1E00...0x1EFF).contains(value)
     }
 
     /// The address as history indexes it (Storage's `HistoryPlace.searchableAddress`): no

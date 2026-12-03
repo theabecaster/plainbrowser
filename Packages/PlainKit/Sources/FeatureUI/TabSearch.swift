@@ -128,6 +128,9 @@ public final class TabSearchModel {
             return
         }
         isArchiveLoaded = false
+        // Rows for the old text never stay tappable under the new one.
+        archived = []
+        archiveFailed = false
         archiveTask = Task { [weak self] in
             try? await Task.sleep(for: FixedChoices.historySearchDelay)
             guard !Task.isCancelled else { return }
@@ -235,8 +238,14 @@ public struct TabSearchView: View {
             .sheetTitle("Search Tabs", onDone: onDone)
         }
         .tint(Style.accent)
-        // The field is what the sheet is for: the keyboard comes up with it.
-        .task { fieldFocused = true }
+        // The field is what the sheet is for: the keyboard comes up with it, rising with the
+        // sheet. A focus asked for before the list has its row is dropped, so it is asked again
+        // once the sheet is in place.
+        .onAppear { fieldFocused = true }
+        .task {
+            try? await Task.sleep(for: .milliseconds(300))
+            if !fieldFocused { fieldFocused = true }
+        }
     }
 
     private func copyLinkButton(_ url: URL) -> some View {

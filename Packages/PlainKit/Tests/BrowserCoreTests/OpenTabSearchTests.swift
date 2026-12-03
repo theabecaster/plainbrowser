@@ -99,12 +99,16 @@ import Testing
     @Test func aKeystrokeOverFiveHundredTabsIsCheap() {
         let tabs = (0..<500).map { tab("https://site\($0).example.com/path/\($0)", "Page number \($0) about things", ago: Double($0)) }
         var index = OpenTabSearch.Index()
-        _ = index.matches(.init("pa"), in: tabs, limit: 2)
         let clock = ContinuousClock()
-        let elapsed = clock.measure {
-            for text in ["pag", "page", "page n", "page nu", "site4"] { _ = index.matches(.init(text), in: tabs, limit: 2) }
+        // The first keystroke folds every tab's words.
+        let cold = clock.measure { _ = index.matches(.init("pa"), in: tabs, limit: 2) }
+        var warm: [Duration] = []
+        for text in ["pag", "page", "page n", "page nu", "site4"] {
+            warm.append(clock.measure { _ = index.matches(.init(text), in: tabs, limit: 2) })
         }
-        // Five keystrokes; generous for a Debug build on a loaded test Mac.
-        #expect(elapsed < .milliseconds(25), "\(elapsed)")
+        print("OpenTabSearch 500 tabs: first keystroke \(cold), then \(warm)")
+        // Generous for a Debug build on a loaded test Mac; the phone's numbers come from the A/B.
+        #expect(cold < .milliseconds(40), "\(cold)")
+        #expect(warm.max()! < .milliseconds(8), "\(warm)")
     }
 }

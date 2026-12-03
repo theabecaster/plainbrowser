@@ -24,6 +24,10 @@ import Testing
         ("https://xn--caf-dma.example/", "Ñandú ñu"),
         ("https://docs.swift.org/swift-book/", "The Swift Programming Language (6)"),
         ("https://mail.example.com/inbox", "Inbox (3) - mail"),
+        ("https://el.example/athina", "Αθήνα — Ακρόπολη"),
+        ("https://ru.example/moskva", "Москва и Йошкар-Ола"),
+        ("https://vi.example/", "Tiếng Việt Đà Nẵng"),
+        ("https://ja.example/", "東京タワー"),
     ]
 
     static let queries = [
@@ -33,6 +37,7 @@ import Testing
         "über", "uber str", "strasse", "localhost", "localhost:8080", "192.168", "192.168.1.10/st",
         "nandu", "ñu", "inbox (3", "doc", "documentation uikit", "dev apple", "x=1", "two", "frag", "l",
         "lo", "e", "ex", "xn", "a\u{0}b", "tips\ttips", "the swift", "the programming",
+        "αθηνα", "αθήνα", "ΑΘΉΝΑ", "ακρο", "москва", "йош", "иош", "tieng", "tiếng viet", "da nang", "đà", "東京", "タワー",
     ]
 
     @Test func openTabsMatchWhatHistoryWouldMatch() throws {

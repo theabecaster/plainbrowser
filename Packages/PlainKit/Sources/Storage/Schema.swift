@@ -31,6 +31,7 @@ enum Schema {
     static let readingListSearch = "readingListSearch"
     static let profile = "profile"
     static let downloadEntry = "downloadEntry"
+    static let trackerBlock = "trackerBlock"
 
     static func register(in migrator: inout DatabaseMigrator) {
         migrator.registerMigration("v1.history") { db in
@@ -341,6 +342,22 @@ enum Schema {
         migrator.registerMigration("v15.closedSplitFocus") { db in
             try db.alter(table: closedTab) { t in
                 t.add(column: "splitFocused", .boolean).notNull().defaults(to: false)
+            }
+        }
+
+        // The Privacy Report's last 30 days (docs/decisions.md, "Privacy Report"): which tracker
+        // was blocked on which site on which day, nothing more (no addresses, no counts of
+        // visits). Regular tabs only; written through the history writer, so Clear History
+        // removes it in order with history. Existing users start with an empty report.
+        migrator.registerMigration("v16.trackerBlock") { db in
+            try db.create(table: trackerBlock) { t in
+                // `PrivacyReportDay.number(for:)`.
+                t.column("day", .integer).notNull()
+                t.column("site", .text).notNull()
+                t.column("tracker", .text).notNull()
+                // The last time it was blocked there that day: Clear History's ranges go by it.
+                t.column("lastBlockedAt", .datetime).notNull().indexed()
+                t.primaryKey(["day", "site", "tracker"])
             }
         }
     }

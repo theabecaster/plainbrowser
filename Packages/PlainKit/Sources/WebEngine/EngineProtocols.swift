@@ -146,6 +146,17 @@ public protocol SitePageZoomStore: AnyObject {
 public protocol UserContentRules: AnyObject {
     func apply(to controller: WKUserContentController, forMainFrameURL mainFrameURL: URL?, isPrivate: Bool)
     func release(_ controller: WKUserContentController)
+    /// The Privacy Report counts on a page only while this holds the token it had when the page
+    /// committed: every bundled blocking list attached, unchanged since (`ContentBlocker`). Nil:
+    /// nothing is counted.
+    func countingToken(for controller: WKUserContentController) -> Int?
+    /// Judges a page's failed loads; nil turns the Privacy Report's page script off.
+    var trackerJudge: (any TrackerJudging)? { get }
+}
+
+extension UserContentRules {
+    public func countingToken(for controller: WKUserContentController) -> Int? { nil }
+    public var trackerJudge: (any TrackerJudging)? { nil }
 }
 
 /// User scripts the shell adds to every tab's own `WKUserContentController` (Reader's readerable

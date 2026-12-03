@@ -64,6 +64,9 @@ public final class ContentBlocker {
     public private(set) var ruleLists: [WKContentRuleList] = []
     /// True once `prepare()` has finished.
     public private(set) var isReady = false
+    /// The Privacy Report's judge of pages' failed loads, over the index built from these lists.
+    /// It loads the index the first time a page reports, never at launch.
+    public let trackerJudge: (any TrackerJudging)? = TrackerJudge()
 
     private let store: WKContentRuleListStore
     private let allowListStore: any SiteAllowListStore
@@ -93,7 +96,12 @@ public final class ContentBlocker {
         var isPrivate = false
         var cookieBannersOff = false
         var attached: [WKContentRuleList] = []
+        /// Bumped whenever `attached` changes (`countingToken(for:)`).
+        var generation = 0
     }
+
+    /// The identifiers of the bundled blocking lists, once the manifest is read.
+    private var blockingIdentifiers: Set<String> = []
 
     /// - Parameters:
     ///   - allowListStore: persists the sites where blocking is off.
@@ -146,6 +154,7 @@ public final class ContentBlocker {
 
         let ordered = Self.compileOrder(manifest.lists)
         for list in manifest.lists { listKinds[list.identifier] = list.kind }
+        blockingIdentifiers = Set(manifest.lists.filter { $0.kind == .blocking }.map(\.identifier))
         let currentIdentifiers = Set(manifest.lists.map(\.identifier))
 
         // 1. Every list already compiled is attached at once.
@@ -343,7 +352,26 @@ public final class ContentBlocker {
         for list in wanted where !state.attached.contains(where: { $0 === list }) {
             controller.add(list)
         }
+        if wanted.count != state.attached.count || zip(wanted, state.attached).contains(where: { $0 !== $1 }) {
+            state.generation += 1
+        }
         state.attached = wanted
+    }
+
+    /// For the Privacy Report: a token while exactly the bundled blocking lists of this version
+    /// are attached to `controller` (all compiled, none off for the page's site, no older version
+    /// standing in), nil otherwise. It changes whenever what is attached changes, so a page whose
+    /// token at commit still holds when its failed loads arrive was blocked by these lists for
+    /// its whole life (`TrackerIndex` describes exactly them).
+    public func countingToken(for controller: WKUserContentController) -> Int? {
+        guard !blockingIdentifiers.isEmpty, let state = controllers.object(forKey: controller) else { return nil }
+        let attachedBlocking = Set(state.attached.compactMap(\.identifier).filter {
+            (listKinds[$0] ?? .blocking) == .blocking
+        })
+        guard attachedBlocking == blockingIdentifiers else { return nil }
+        // A stand-in from an older version has an identifier the manifest doesn't name.
+        guard state.attached.allSatisfy({ $0.identifier.map { listKinds[$0] != nil } ?? false }) else { return nil }
+        return state.generation
     }
 
     private func syncAllControllers() {

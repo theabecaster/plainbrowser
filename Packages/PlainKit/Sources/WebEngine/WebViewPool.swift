@@ -374,6 +374,8 @@ public final class WebViewPool {
         controller.addUserScript(DarkPages.frameScript)
         if translator != nil { controller.addUserScript(PageTranslation.languageScript) }
         if !accessWatch.isEmpty { controller.addUserScript(AccessRequestWatch.script) }
+        // Its message handler is added by the tab's `Slot`, which judges the reports.
+        if contentRules?.trackerJudge != nil { controller.addUserScript(UserScripts.blockedLoads) }
     }
 
     /// Dark pages for the tabs of one kind, built from its choices once per change of them.
@@ -1819,6 +1821,7 @@ extension WebViewPool {
             controller.add(messages, contentWorld: UserScripts.world, name: UserScripts.subframePressHandlerName)
             controller.add(messages, contentWorld: UserScripts.world, name: SignInScripts.passkeyHandlerName)
             controller.add(messages, contentWorld: UserScripts.world, name: DarkPages.handlerName)
+            controller.add(messages, contentWorld: UserScripts.world, name: UserScripts.blockedLoadsHandlerName)
             controller.addScriptMessageHandler(
                 TranslationMessageHandler(slot: self), contentWorld: PageTranslation.world, name: PageTranslation.handlerName
             )
@@ -1857,6 +1860,40 @@ extension WebViewPool {
 
         func forgetSubframes() {
             subframes.removeAll()
+        }
+
+        /// Bumped when a main-frame document commits, so a judgement of the old page's loads
+        /// that lands later is dropped.
+        private var trackerDocument = 0
+        /// The content rules' counting token when this document committed; nil: not counted.
+        private var trackerToken: Int?
+
+        /// A new main-frame document: its tracker count starts empty, counted only while the
+        /// blocking lists stay as they are now.
+        func beginTrackerDocument(rules: (any UserContentRules)?) {
+            trackerDocument &+= 1
+            trackerToken = rules?.countingToken(for: controller)
+            tab?.set(\.blockedTrackers, PageTrackers())
+        }
+
+        /// The page's script reported failed loads (`UserScripts.blockedLoadsSource`). They are
+        /// judged off the main thread; the trackers among them join the page's count if the page
+        /// and its lists are still the same.
+        func receiveBlockedLoads(_ loads: [BlockedLoad], pageHost: String, pageIsSecure: Bool) {
+            guard !loads.isEmpty, let rules = tab?.pool?.contentRules, let judge = rules.trackerJudge,
+                  let token = trackerToken, rules.countingToken(for: controller) == token
+            else { return }
+            let document = trackerDocument
+            Task { [weak self] in
+                let found = await judge.trackers(in: loads, pageHost: pageHost, pageIsSecure: pageIsSecure)
+                guard !found.isEmpty, let self, self.trackerDocument == document,
+                      rules.countingToken(for: self.controller) == token, let tab = self.tab
+                else { return }
+                var trackers = tab.blockedTrackers
+                let new = trackers.add(found)
+                tab.set(\.blockedTrackers, trackers)
+                if !new.isEmpty { tab.onTrackersBlocked?(pageHost, new) }
+            }
         }
 
         /// When a finger last went down inside an iframe, in milliseconds since 1970 (the page's
@@ -2164,6 +2201,22 @@ extension WebViewPool {
                     slot?.receiveSubframePress(at: time, imageSource: press["src"] as? String, link: press["href"] as? String)
                 }
                 if message.body as? String == "typed" { slot?.contentMode.subframeTyped = true }
+                return
+            }
+            if message.name == UserScripts.blockedLoadsHandlerName {
+                // The main document's script only; a report from a page that already left (a
+                // cross-site navigation's other process can speak after the new commit) is dropped.
+                guard message.frameInfo.isMainFrame, let body = message.body as? [[Any]],
+                      let pageURL = message.webView?.url, let host = pageURL.host(),
+                      host == message.frameInfo.securityOrigin.host
+                else { return }
+                let loads = body.prefix(FixedChoices.blockedLoadsPerPage).compactMap { load -> BlockedLoad? in
+                    guard let url = load.first as? String, url.utf16.count <= FixedChoices.blockedLoadAddressLimit else { return nil }
+                    return BlockedLoad(url: url, resourceType: load.dropFirst().first as? String)
+                }
+                slot?.receiveBlockedLoads(
+                    Array(loads), pageHost: host, pageIsSecure: message.frameInfo.securityOrigin.protocol == "https"
+                )
                 return
             }
             if message.name == SignInScripts.passkeyHandlerName {

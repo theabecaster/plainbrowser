@@ -114,9 +114,14 @@ public protocol AddressBarData: AnyObject {
     /// `observer` runs on the main thread each time the settings in effect change (read at launch,
     /// or saved). Every window adds one: the data is the app's.
     func observeSettings(_ observer: @escaping () -> Void)
+    /// Trackers newly blocked on a page of `host` in a regular tab of `profile`: the Privacy
+    /// Report's last 30 days, written through that profile's history writer.
+    func trackersBlocked(_ trackers: [String], onHost host: String, profile: ProfileID)
 }
 
 extension AddressBarData {
+    public func trackersBlocked(_ trackers: [String], onHost host: String, profile: ProfileID) {}
+
     public func focusContent() async -> FocusContent {
         FocusContent(favorites: await favorites())
     }
@@ -447,6 +452,16 @@ public final class LiveAddressBarData: AddressBarData {
         lastRecord = Task {
             await previous?.value
             await self.database(for: profile)?.historyRecorder.record(visit)
+        }
+    }
+
+    public func trackersBlocked(_ trackers: [String], onHost host: String, profile: ProfileID) {
+        guard database != nil, !trackers.isEmpty else { return }
+        let at = Date()
+        let previous = lastRecord
+        lastRecord = Task {
+            await previous?.value
+            await self.database(for: profile)?.recordBlockedTrackers(trackers, onHost: host, at: at)
         }
     }
 

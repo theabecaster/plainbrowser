@@ -239,6 +239,8 @@ extension AppDatabase {
             arguments: [now.addingTimeInterval(-FixedChoices.faviconMaxAge)]
         )
         report.removedFavicons = db.changesCount
+
+        try PrivacyReportRows.prune(now: now, in: db)
         return report
     }
 }

@@ -1166,6 +1166,23 @@ public enum FixedChoices {
     /// makes and drops dozens of frames, and a real page's own frames are a handful).
     public static let subframesKept = 32
 
+    // MARK: Privacy Report
+
+    /// The report covers the last 30 days, as Safari's Privacy Report does: long enough to show
+    /// a pattern, short enough that it is about how you browse now. Older days are deleted.
+    public static let privacyReportDays = 30
+    /// The failed loads one page reports at most: a real page's blocked trackers are a few dozen
+    /// addresses; past this a page can't make the app do more work.
+    public static let blockedLoadsPerPage = 100
+    /// The longest address a page reports: tracker pixels carry long queries, but an address
+    /// longer than this is not worth matching (it is left out, never cut: a cut address could
+    /// match a rule the real one doesn't).
+    public static let blockedLoadAddressLimit = 4_096
+    /// A page's failed loads are sent together this long after the first one: one message for a
+    /// burst instead of one per load, and time for a Content Security Policy report about the
+    /// same load to arrive first (a load the page's own policy refused is not Plain's to count).
+    public static let blockedLoadBatchDelay: Duration = .milliseconds(500)
+
     // MARK: Search sheet, find bar and tips
 
     /// The favorites strip fades its edge over this width where more favorites wait, so a cut tile

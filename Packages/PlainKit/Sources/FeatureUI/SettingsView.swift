@@ -15,13 +15,20 @@ public struct SettingsView: View {
     @State private var appIcon = AppIcons.current
     /// The App Icon row shows only where the icon can change (`AppIconSupport`).
     private let showsAppIcon: Bool
+    /// The window's profile's Privacy Report; nil leaves its row out.
+    @State private var privacyReport: PrivacyReportModel?
 
     /// - Parameter showsAppIcon: whether the icon can change here; the system's answer unless a
     ///   caller (a preview, a test) says otherwise.
-    public init(model: SettingsModel, showsAppIcon: Bool = AppIcons.isSupported, onDone: (() -> Void)? = nil) {
+    ///   - privacyReport: the window's profile's last 30 days, for the Privacy Report row.
+    public init(
+        model: SettingsModel, showsAppIcon: Bool = AppIcons.isSupported, privacyReport: (any PrivacyReportStoring)? = nil,
+        onDone: (() -> Void)? = nil
+    ) {
         self.model = model
         self.showsAppIcon = showsAppIcon
         self.onDone = onDone
+        _privacyReport = State(initialValue: privacyReport.map(PrivacyReportModel.init(store:)))
     }
 
     public var body: some View {
@@ -102,6 +109,20 @@ public struct SettingsView: View {
                         }
                     }
 
+                    // What blocking did, above the button that erases it.
+                    if let privacyReport {
+                        Section {
+                            NavigationLink {
+                                PrivacyReportView(model: privacyReport)
+                            } label: {
+                                ValueLabel("Privacy Report", value: privacyReport.summary.map { Wording.trackers($0.trackerCount) } ?? "")
+                            }
+                            .accessibilityIdentifier("settings.privacyReport")
+                        } footer: {
+                            SettingsFooter(Wording.privacyReportSettingsFooter)
+                        }
+                    }
+
                     Section {
                         Button(role: .destructive) {
                             confirmingClear = true
@@ -145,6 +166,11 @@ public struct SettingsView: View {
         }
         .tint(Style.accent)
         .task { await model.load() }
+        .task { await privacyReport?.load() }
+        // Clear History and Data empties the report too.
+        .onChange(of: model.isClearing) { _, clearing in
+            if !clearing { Task { await privacyReport?.load() } }
+        }
     }
 }
 

@@ -120,7 +120,19 @@ public final class FeatureSheets {
     func settings(isTabLayoutAvailable: Bool = true, onDone: @escaping () -> Void) -> UIViewController? {
         guard let model = makeSettingsModel() else { return nil }
         model.isTabLayoutAvailable = isTabLayoutAvailable
-        return Self.sheet(SettingsView(model: model, onDone: onDone), identifier: "settingsSheet")
+        let view = SettingsView(model: model, privacyReport: makePrivacyReportStore(), onDone: onDone)
+        return Self.sheet(view, identifier: "settingsSheet")
+    }
+
+    /// The window's profile's Privacy Report, after the trackers the shell has queued are written.
+    func makePrivacyReportStore() -> ShellPrivacyReportStore? {
+        activeDatabase.map { ShellPrivacyReportStore(database: $0, settle: settleHistory) }
+    }
+
+    /// A page's Privacy Report; `showsLast30Days` is false in a private tab, which never shows them.
+    func pagePrivacyReport(_ page: PageTrackersReport, showsLast30Days: Bool, onDone: @escaping () -> Void) -> UIViewController? {
+        let model = showsLast30Days ? makePrivacyReportStore().map(PrivacyReportModel.init(store:)) : nil
+        return Self.sheet(PagePrivacyReportView(page: page, model: model, onDone: onDone), identifier: "privacyReportSheet")
     }
 
     /// History. `onOpen` gets the page the user tapped.
@@ -235,6 +247,17 @@ nonisolated struct ShellHistoryStore: HistoryStoring {
     func clearHistory(since start: Date?) async throws {
         await settle()
         try await database.clearHistory(since: start)
+    }
+}
+
+/// The Privacy Report's last 30 days of the window's profile, read off the main thread.
+nonisolated struct ShellPrivacyReportStore: PrivacyReportStoring {
+    let database: AppDatabase
+    let settle: @MainActor @Sendable () async -> Void
+
+    func privacyReport() async throws -> PrivacyReportSummary {
+        await settle()
+        return try await database.privacyReport()
     }
 }
 

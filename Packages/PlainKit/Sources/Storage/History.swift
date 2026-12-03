@@ -35,12 +35,15 @@ public enum HistoryChange: Hashable, Sendable {
     case title(String, url: URL, visitedAt: Date? = nil)
     /// The user typed `input` in the address bar and picked the suggestion for `url`.
     case pick(input: String, url: URL, at: Date)
+    /// Trackers were blocked on `site` (`PrivacyReportSite`) at `at`: the Privacy Report.
+    case trackers([String], site: String, at: Date)
 
-    var url: URL {
+    var url: URL? {
         switch self {
         case .visit(let visit): visit.url
         case .title(_, let url, _): url
         case .pick(_, let url, _): url
+        case .trackers: nil
         }
     }
 
@@ -121,6 +124,8 @@ extension AppDatabase {
                         url: visit.url, title: visit.title, at: visit.visitedAt, weight: visit.kind.weight, in: db)
                 case .pick(let input, let url, let date):
                     try InputHistory.recordPick(input: input, url: url, at: date, in: db)
+                case .trackers(let trackers, let site, let date):
+                    try PrivacyReportRows.record(trackers, site: site, at: date, in: db)
                 case .title(let title, let url, let visitedAt):
                     guard !title.isEmpty else { continue }
                     // Name the visit, so the History screen shows the title.
@@ -181,8 +186,11 @@ extension AppDatabase {
                     try db.execute(sql: "INSERT INTO \(index)(\(index)) VALUES('delete-all')")
                 }
                 try db.execute(sql: "DELETE FROM \(Schema.inputHistory)")
+                try db.execute(sql: "DELETE FROM \(Schema.trackerBlock)")
                 return
             }
+            // The Privacy Report's rows touched in the cleared time go with it.
+            try db.execute(sql: "DELETE FROM \(Schema.trackerBlock) WHERE lastBlockedAt >= ?", arguments: [start])
             // Picks made in the cleared time go with it.
             try db.execute(sql: "DELETE FROM \(Schema.inputHistory) WHERE lastUsedAt >= ?", arguments: [start])
             let urls = try String.fetchAll(

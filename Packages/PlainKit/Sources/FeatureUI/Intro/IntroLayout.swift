@@ -49,7 +49,7 @@ enum IntroLayout {
         min(max(value, low), high)
     }
 
-    private static func isBand(_ step: IntroModel.Step) -> Bool {
+    static func isBand(_ step: IntroModel.Step) -> Bool {
         step == .inside || step == .icon || step == .blocking || step == .browseForMe
     }
 

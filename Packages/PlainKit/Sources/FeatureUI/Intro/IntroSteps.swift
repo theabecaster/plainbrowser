@@ -27,6 +27,9 @@ struct StepView: View {
     @Bindable var model: IntroModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    /// The regular layouts' headline, for VoiceOver after a layout change (`IntroWideSteps`).
+    @AccessibilityFocusState var headingFocused: Bool
+    @Environment(\.introPartsShowAtOnce) var rebuiltByLayoutChange
 
     /// A regular-by-regular window (an iPad) is taller than the step needs: the step keeps to the
     /// top, capped, so the window, the headline and the button stay together.

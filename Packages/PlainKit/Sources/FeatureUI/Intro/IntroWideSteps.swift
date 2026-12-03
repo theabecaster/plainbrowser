@@ -44,6 +44,7 @@ extension StepView {
         .foregroundStyle(IntroStyle.text)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("intro.\(step.rawValue)")
+        .onAppear(perform: refocusAfterLayoutChange)
     }
 
     /// The one-column group: the words, the picture, its notes and (when it all fits) the buttons.
@@ -76,10 +77,25 @@ extension StepView {
         .foregroundStyle(IntroStyle.text)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("intro.\(step.rawValue)")
+        .onAppear(perform: refocusAfterLayoutChange)
+    }
+
+    /// Rebuilt by a fold, an unfold or a rotation on this step: VoiceOver's element is gone, so
+    /// its focus goes to the step's headline once the new arrangement is on screen.
+    private func refocusAfterLayoutChange() {
+        guard rebuiltByLayoutChange, UIAccessibility.isVoiceOverRunning else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(150))
+            headingFocused = true
+        }
     }
 
     private var wordsColumn: some View {
         VStack(spacing: 0) {
+            // Beside a band, the words center on the room under it, level with the picture.
+            if IntroLayout.isBand(step) {
+                Color.clear.frame(height: IntroLayout.windowTop + IntroLayout.windowHeight(step, safeHeight: model.safeHeight))
+            }
             // Centered in the room above the buttons; it scrolls only where it can't fit.
             ViewThatFits(in: .vertical) {
                 VStack(spacing: 0) {
@@ -120,11 +136,20 @@ extension StepView {
                 // The tall window and the mark (the view controller's) are the picture.
                 Spacer(minLength: 0)
             case .blocking:
-                // The mock page takes the room it is given (it clips, at least 220 pt).
-                IntroStepPicture(step: step, model: model)
-                    .padding(.vertical, 20)
-                    .frame(maxHeight: .infinity)
-                    .accessibilitySortPriority(2)
+                // The mock page takes the room it is given (it clips, at least 220 pt); a window
+                // too short for that scrolls.
+                ViewThatFits(in: .vertical) {
+                    IntroStepPicture(step: step, model: model)
+                        .padding(.vertical, 20)
+                        .frame(maxHeight: .infinity)
+                    ScrollView {
+                        IntroStepPicture(step: step, model: model)
+                            .padding(.vertical, 16)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .scrollIndicators(.hidden)
+                }
+                .accessibilitySortPriority(2)
             default:
                 ViewThatFits(in: .vertical) {
                     VStack(spacing: 0) {
@@ -162,6 +187,7 @@ extension StepView {
             switch step {
             case .promise:
                 DisplayText(lead: "The web, ", emphasis: "plainly", trail: ".")
+                    .accessibilityFocused($headingFocused)
                     .entrance(1)
                 Text("Nothing in the way of the page.")
                     .font(.title3)
@@ -171,9 +197,11 @@ extension StepView {
                     .entrance(2)
             case .inside:
                 DisplayText(lead: "Built to stay\n", emphasis: "out of your way", trail: "")
+                    .accessibilityFocused($headingFocused)
                     .entrance(1)
             case .icon:
                 DisplayText(lead: "Pick your ", emphasis: "icon", trail: "")
+                    .accessibilityFocused($headingFocused)
                     .entrance(1)
                 Text("For your Home Screen. Change it any time in Settings.")
                     .font(.body)
@@ -183,12 +211,15 @@ extension StepView {
                     .entrance(2)
             case .blocking:
                 DisplayText(lead: "The page, minus the ", emphasis: "junk", trail: "")
+                    .accessibilityFocused($headingFocused)
                     .entrance(1)
             case .browseForMe:
                 DisplayText(lead: "Let Plain ", emphasis: "browse", trail: " for you")
+                    .accessibilityFocused($headingFocused)
                     .entrance(1)
             case .defaultBrowser:
                 DisplayText(lead: "Make Plain your ", emphasis: "default", trail: "")
+                    .accessibilityFocused($headingFocused)
                     .entrance(2)
             }
         }

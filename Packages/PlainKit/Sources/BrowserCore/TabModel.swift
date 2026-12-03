@@ -191,13 +191,17 @@ public struct ClosedTab: Hashable, Sendable, Codable {
     /// left, 1 right): reopening the batch makes them a split again.
     public var splitID: UUID?
     public var splitSide: Int?
+    /// It was its split's focused half (`TabSplit.focused`), on screen or parked: the split comes
+    /// back with that half focused, not with the window's focus (a parked split has none of it).
+    public var splitFocused: Bool
 
     public init(
         entry: TabEntry, windowID: WindowID, index: Int, previousTabID: TabID?, pane: Int? = nil, wasFocused: Bool = false,
-        splitID: UUID? = nil, splitSide: Int? = nil
+        splitID: UUID? = nil, splitSide: Int? = nil, splitFocused: Bool = false
     ) {
         self.splitID = splitID
         self.splitSide = splitSide
+        self.splitFocused = splitFocused
         self.entry = entry
         self.windowID = windowID
         self.index = index

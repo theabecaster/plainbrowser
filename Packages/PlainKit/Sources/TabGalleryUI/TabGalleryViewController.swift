@@ -64,8 +64,13 @@ public final class TabGalleryViewController: UIViewController {
     private var dragStartOffset: CGFloat = 0
     /// Where the scroll is heading after a release, so a release with no speed still snaps.
     private var snapTarget: CGFloat?
-    /// The tab being dragged to a new place, and where it would land.
+    /// The tab being dragged to a new place, and where it would land (its index among the other
+    /// tabs). A split card drags as one: `id` is its left half, and its right half rides along.
     var reorder: (id: UUID, slot: Int)?
+    /// The tabs the drag lifted (`reorderGroup` at the lift). A drag whose card changes under it
+    /// (its split separated or swapped elsewhere, a fold to the cascade, which has no split cards)
+    /// is cancelled rather than dropping a different pair or half of one.
+    var reorderCarried: [UUID] = []
     var autoScroll: AutoScroller?
     /// The card a drag lifted: hidden until its preview lands.
     private var liftedID: UUID?
@@ -349,6 +354,7 @@ public final class TabGalleryViewController: UIViewController {
         if previousPairs != pairs {
             for (id, card) in cards where previousPairs[id] != pairs[id] { configure(card, id: id) }
         }
+        if let reorder, reorderGroup(reorder.id) != reorderCarried { cancelReorder() }
         // The cascade's flicks slow down sooner than a list's (`FixedChoices.galleryCascadeDeceleration`,
         // UIKit's `.fast`; it honors only its two rates).
         let deceleration = next.style == .cascade
@@ -429,10 +435,10 @@ public final class TabGalleryViewController: UIViewController {
             let transform = scale == 1 ? CGAffineTransform.identity : CGAffineTransform(scaleX: scale, y: scale)
             if card.transform != transform { card.transform = transform }
             if card.alpha != appear { card.alpha = appear }
-            let bodyAlpha: CGFloat = liftedID == id ? 0 : 1
+            let bodyAlpha: CGFloat = isLifted(id) ? 0 : 1
             if card.body.alpha != bodyAlpha { card.body.alpha = bodyAlpha }
             // Later tabs lie on top; a card being dragged rides above everything.
-            let z = reorder?.id == id ? 10_000 : slot
+            let z = reorder.map { reorderGroup($0.id).contains(id) } == true ? 10_000 : slot
             if card.layer.zPosition != z { card.layer.zPosition = z }
 
             if metrics.style == .cascade {
@@ -463,7 +469,7 @@ public final class TabGalleryViewController: UIViewController {
             // Cards moving between places, and every card while a reorder shuffles slots: their
             // slot can be far from their index.
             motion.forEachMovingCard { id, _ in place(id) }
-            if let reorder { place(reorder.id) }
+            if let reorder { reorderGroup(reorder.id).forEach(place) }
         }
         for (id, card) in cards where !shown.contains(id) && !card.isSwiping && heldCards[id] == nil {
             recycle(card, id: id)
@@ -484,7 +490,9 @@ public final class TabGalleryViewController: UIViewController {
             card = TabCardView()
             card.body.addInteraction(UIContextMenuInteraction(delegate: self))
             let drag = UIDragInteraction(delegate: self)
-            drag.isEnabled = true
+            // Isolated UI tests that only open a card's menu turn the lift off, so XCUITest does
+            // not wait 60 s for idle under the menu (`TestIsolation.disablesMenuDrag`).
+            drag.isEnabled = !TestIsolation.disablesMenuDrag
             card.body.addInteraction(drag)
             scrollView.addSubview(card)
         }
@@ -556,11 +564,12 @@ public final class TabGalleryViewController: UIViewController {
         for tab in tabs { nextItems[tab.id] = tab }
         var nextSlots = slotMap(order)
         if let current = reorder {
-            if nextItems[current.id] != nil {
+            if nextItems[current.id] != nil, reorderGroup(current.id) == reorderCarried {
                 // A drag is under way (a title changed meanwhile): the cards keep making room.
-                var arranged = order.filter { $0 != current.id }
+                let carried = reorderGroup(current.id)
+                var arranged = order.filter { !carried.contains($0) }
                 let slot = min(current.slot, arranged.count)
-                arranged.insert(current.id, at: slot)
+                arranged.insert(contentsOf: carried, at: slot)
                 nextSlots = slotMap(arranged)
                 reorder = (current.id, slot)
             } else {
@@ -1313,6 +1322,72 @@ public final class TabGalleryViewController: UIViewController {
         card.body.alpha = hidden ? 0 : 1
     }
 
+    /// The tabs a drag of `id`'s card carries, in list order: a split card's two halves (left,
+    /// right), else the tab alone.
+    func reorderGroup(_ id: UUID) -> [UUID] {
+        guard let half = pairs[id] else { return [id] }
+        return half.isLeft ? [id, half.partner] : [half.partner, id]
+    }
+
+    /// The split whose card `id`'s card is half of, if any.
+    func splitOfCard(_ id: UUID) -> UUID? { pairs[id]?.split.id }
+
+    /// Hides or shows the body of every card a drag of `id` carries (a split card's two halves).
+    /// The lift is recorded on the first, its left half.
+    func hideDraggedCards(_ id: UUID, hidden: Bool) {
+        for carried in reorderGroup(id).reversed() {
+            if let card = cards[carried] { hideDraggedCard(card, hidden: hidden) }
+        }
+    }
+
+    /// Whether `id`'s card is hidden for a drag: the lifted card, or its split card's other half.
+    private func isLifted(_ id: UUID) -> Bool {
+        guard let liftedID else { return false }
+        return liftedID == id || pairs[id]?.partner == liftedID
+    }
+
+    /// The lifted split card's page previews, side by side as they show: one picture for the drag
+    /// to carry (a drag preview is one view), with each half's rounded preview as its visible
+    /// shape. Nil for a lone card.
+    func splitDragPreview(for id: UUID) -> UITargetedDragPreview? {
+        let group = reorderGroup(id)
+        guard group.count == 2, let left = cards[group[0]], let right = cards[group[1]] else { return nil }
+        let frames = [left, right].map { $0.thumbnailContainer.convert($0.thumbnailContainer.bounds, to: scrollView) }
+        let union = frames[0].union(frames[1])
+        let picture = UIView(frame: CGRect(origin: .zero, size: union.size))
+        picture.isUserInteractionEnabled = false
+        let path = UIBezierPath()
+        for (card, frame) in zip([left, right], frames) {
+            // Drawn from the layers, not a screen snapshot: under the lift's menu the screen holds
+            // no picture of the cards (a snapshot came out black).
+            let container = card.thumbnailContainer
+            let format = UIGraphicsImageRendererFormat(for: container.traitCollection)
+            let image = UIGraphicsImageRenderer(bounds: container.bounds, format: format).image { context in
+                container.layer.render(in: context.cgContext)
+            }
+            let snapshot = UIImageView(image: image)
+            snapshot.frame = frame.offsetBy(dx: -union.minX, dy: -union.minY)
+            picture.addSubview(snapshot)
+            // The cards may be scaled: the corner follows the preview's size on screen.
+            let radius = Radius.large * frame.width / max(1, card.thumbnailContainer.bounds.width)
+            path.append(UIBezierPath(roundedRect: snapshot.frame, cornerRadius: radius))
+        }
+        let parameters = UIDragPreviewParameters()
+        parameters.visiblePath = path
+        let target = UIDragPreviewTarget(container: scrollView, center: CGPoint(x: union.midX, y: union.midY))
+        return UITargetedDragPreview(view: picture, parameters: parameters, target: target)
+    }
+
+    /// Where a dropped split card lands: the middle of its two previews, in the gallery's scroll
+    /// view. Nil for a lone card.
+    func splitDropCenter(for id: UUID) -> CGPoint? {
+        let group = reorderGroup(id)
+        guard group.count == 2, let left = cards[group[0]], let right = cards[group[1]] else { return nil }
+        let union = [left, right].map { $0.thumbnailContainer.convert($0.thumbnailContainer.bounds, to: scrollView) }
+            .reduce(CGRect.null) { $0.union($1) }
+        return CGPoint(x: union.midX, y: union.midY)
+    }
+
     /// Keeps the dropped card hidden through the reload, until the drop preview lands on it.
     func keepDraggedCardHidden(_ id: UUID?) {
         liftedID = id
@@ -1321,6 +1396,7 @@ public final class TabGalleryViewController: UIViewController {
     /// The dragged tab left the list (closed elsewhere): the drag's state goes with it.
     func cancelReorder() {
         reorder = nil
+        reorderCarried = []
         liftedID = nil
         autoScroll?.stop()
         autoScroll = nil
@@ -1482,6 +1558,22 @@ extension TabGalleryViewController: UIContextMenuInteractionDelegate {
         dismissalPreviewForItemWithIdentifier identifier: any NSCopying
     ) -> UITargetedPreview? {
         card(for: interaction).map { cardPreview($0.1) }
+    }
+
+    /// A card's menu shows and ends: what pops up on its own (the Page Appearance offer) waits
+    /// while it is open (`MenuPresence`).
+    public func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration,
+        animator: (any UIContextMenuInteractionAnimating)?
+    ) {
+        MenuPresence.opened(configuration)
+    }
+
+    public func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration,
+        animator: (any UIContextMenuInteractionAnimating)?
+    ) {
+        MenuPresence.ended(configuration, after: animator)
     }
 
     /// A cascade card partly under its neighbours comes to rest in the middle as its menu lifts,

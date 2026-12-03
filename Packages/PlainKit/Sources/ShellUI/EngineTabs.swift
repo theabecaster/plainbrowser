@@ -416,6 +416,9 @@ final class EngineTabs {
         store.moveSplit(
             split, in: window, to: index, among: entries(private: entry.isPrivate, profile: entry.profileID).map(\.id)
         )
+        // The other lists follow (a split card dragged in the switcher: the strip and the
+        // sidebar show the new order).
+        scheduleChange()
     }
 
     /// Closes a tab. Its state file and thumbnail stay for Reopen Closed Tab (a private tab keeps
@@ -529,6 +532,8 @@ final class EngineTabs {
     func move(_ id: TabID, to index: Int) {
         guard let entry = store.tabs[id] else { return }
         store.move(id, to: index, among: entries(private: entry.isPrivate, profile: entry.profileID).map(\.id))
+        // The other lists follow (a card dragged in the switcher: the strip and the sidebar).
+        scheduleChange()
     }
 
     /// Brings an archived tab back at the end of the list and shows it.

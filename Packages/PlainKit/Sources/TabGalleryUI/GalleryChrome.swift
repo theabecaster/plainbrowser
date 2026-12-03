@@ -9,7 +9,7 @@ import UIKit
 /// fits the rest, centered (UX audit, 2026-11-27: a hidden-in-place More left the row
 /// off-centre). Text is capped at the pill's size; a long press shows the Large Content Viewer.
 final class GalleryBottomBar: UIView {
-    let menuButton = UIButton(type: .system)
+    let menuButton = MenuReportingButton(type: .system)
     let modeSwitch = GalleryModeSwitch()
     let newTabButton = UIButton(type: .system)
     let doneButton = UIButton(type: .system)
@@ -731,6 +731,27 @@ extension UIFont {
     func withWeight(_ weight: UIFont.Weight) -> UIFont {
         let descriptor = fontDescriptor.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: weight]])
         return UIFont(descriptor: descriptor, size: pointSize)
+    }
+}
+
+/// A button whose menu reports its opening and its end to `MenuPresence`, so what pops up on its
+/// own (the Page Appearance offer) waits while the menu is open: the switcher's More and profile
+/// menus.
+final class MenuReportingButton: UIButton {
+    override func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration,
+        animator: (any UIContextMenuInteractionAnimating)?
+    ) {
+        super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
+        MenuPresence.opened(configuration)
+    }
+
+    override func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration,
+        animator: (any UIContextMenuInteractionAnimating)?
+    ) {
+        super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
+        MenuPresence.ended(configuration, after: animator)
     }
 }
 #endif

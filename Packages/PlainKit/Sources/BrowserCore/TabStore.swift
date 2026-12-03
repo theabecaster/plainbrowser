@@ -756,6 +756,22 @@ public final class TabStore {
         return true
     }
 
+    /// Private tabs a window had before the saved session was read, put back in `window`: the
+    /// store read from disk never holds them (`early` is the store of that first moment, `source`
+    /// its window). They come back in their order with their splits whole, and the private tab
+    /// that was on screen shows again (its split with it, that half focused). Pairing waits until
+    /// every tab is in, as a split needs both of its halves.
+    public func adoptPrivateTabs(of source: WindowID, from early: TabStore, into window: WindowID) {
+        guard let earlyWindow = early.window(source), windowIndex(window) != nil else { return }
+        for entry in early.tabs(in: source, private: true) where tabs[entry.id] == nil {
+            open(entry.url, title: entry.title, in: window, inBackground: true, isPrivate: true, id: entry.id)
+        }
+        for split in earlyWindow.splits where split.tabs.count == 2 && split.tabs.allSatisfy({ early.tabs[$0]?.isPrivate == true }) {
+            pair(split.tabs[0], split.tabs[1], focused: split.focused, in: window, show: false)
+        }
+        if let id = early.selectedTabID(in: source), early.tabs[id]?.isPrivate == true, tabs[id] != nil { select(id) }
+    }
+
     /// Swap Sides for a split, on screen (as `swapPanes`) or not.
     public func swapSplit(_ split: UUID, in window: WindowID) {
         guard let index = windowIndex(window), let position = windows[index].splits.firstIndex(where: { $0.id == split })
@@ -974,12 +990,17 @@ public final class TabStore {
             if closed.pane != nil { toShow.append(closed) }
         }
         // Splits closed whole are splits again, before anything shows (a tab shown brings its split).
+        // Each comes back with the half that was its own focus, parked or on screen; a batch saved
+        // before that was recorded falls back to the window's focus, then the left half.
+        var focusedHalf: [TabID: TabID] = [:]
         for (splitID, halves) in Dictionary(grouping: batch.tabs.filter { $0.splitID != nil }, by: { $0.splitID! }) {
             let sides = halves.sorted { ($0.splitSide ?? 0) < ($1.splitSide ?? 0) }.map(\.entry.id)
             guard sides.count == 2, sides.allSatisfy(reopened.contains), let windowID = windowOfTab[sides[0]],
                   let index = windowIndex(windowID) else { continue }
-            let focused = halves.first { $0.wasFocused }.flatMap { sides.firstIndex(of: $0.entry.id) } ?? 0
+            let focused = (halves.first { $0.splitFocused } ?? halves.first { $0.wasFocused })
+                .flatMap { sides.firstIndex(of: $0.entry.id) } ?? 0
             windows[index].splits.append(TabSplit(id: splitID, tabs: sides, focused: focused))
+            for side in sides { focusedHalf[side] = sides[focused] }
             settleSplits(index)
         }
         // Openers are checked once the whole batch is back: a child may come before its opener.
@@ -1007,7 +1028,8 @@ public final class TabStore {
         // other tab shows as a tab chosen by hand, never into a pane beside a page it was not
         // paired with.
         for closed in toShow.sorted(by: { !$0.wasFocused && $1.wasFocused }) {
-            let id = closed.entry.id
+            // A half shows its split with the split's own focused half focused.
+            let id = focusedHalf[closed.entry.id] ?? closed.entry.id
             guard let windowID = windowOfTab[id], let index = windowIndex(windowID) else { continue }
             show(id, inPane: nil, windowIndex: index, alone: true)
         }
@@ -1364,7 +1386,8 @@ public final class TabStore {
                     previousTabID: position > 0 ? window.tabIDs[position - 1] : nil,
                     pane: split != nil && !whole ? nil : window.panes.firstIndex(of: id),
                     wasFocused: window.selectedTabID == id,
-                    splitID: whole ? split?.id : nil, splitSide: whole ? split?.tabs.firstIndex(of: id) : nil
+                    splitID: whole ? split?.id : nil, splitSide: whole ? split?.tabs.firstIndex(of: id) : nil,
+                    splitFocused: whole && split.map { $0.tabs.firstIndex(of: id) == $0.focused } == true
                 ))
             }
         }
@@ -1392,7 +1415,8 @@ public final class TabStore {
                 entry: entry, windowID: window.id, index: position,
                 previousTabID: position > 0 ? ids[position - 1] : nil,
                 pane: window.panes.firstIndex(of: id), wasFocused: window.selectedTabID == id,
-                splitID: split?.id, splitSide: split?.tabs.firstIndex(of: id)
+                splitID: split?.id, splitSide: split?.tabs.firstIndex(of: id),
+                splitFocused: split.map { $0.tabs.firstIndex(of: id) == $0.focused } ?? false
             )
         }
         pushClosed(batch)

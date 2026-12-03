@@ -178,6 +178,9 @@ public protocol TabGalleryDataSource: AnyObject {
     /// The split card's menu: Separate Tabs, Swap Sides.
     func separateSplit(_ id: UUID)
     func swapSplit(_ id: UUID)
+    /// A split card dragged to a new place: its two tabs move together, left then right, so the
+    /// left one sits at `index` among the other tabs (the list without the split's two).
+    func moveSplit(_ id: UUID, to index: Int)
 }
 
 public extension TabGalleryDataSource {
@@ -187,6 +190,7 @@ public extension TabGalleryDataSource {
     func closeSplit(_ id: UUID) {}
     func separateSplit(_ id: UUID) {}
     func swapSplit(_ id: UUID) {}
+    func moveSplit(_ id: UUID, to index: Int) {}
 }
 
 extension TabGalleryDataSource {

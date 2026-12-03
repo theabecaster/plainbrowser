@@ -52,9 +52,12 @@ now. also a cold start never starts in private tabs ever"
   passcode, so Safari never locks there); it is a device-pass check.
 - **Not copied:** the "may not lock immediately" grace (no delay is documented; locking at once
   is the safe reading).
-- **Cold start:** private tabs are never written down, so a launch is never private. The one
-  stated exception is the user's own New Private Tab shortcut (App Intent): a new empty tab,
-  nothing kept (owner, 2026-12-02: "Keep it").
+- **Cold start:** a launch is never private. The one stated exception is the user's own New
+  Private Tab shortcut (App Intent): a new empty tab (owner, 2026-12-02: "Keep it"). Since
+  2026-12-03 the private tabs themselves come back, locked, behind the switcher's Private side
+  (docs/decisions.md, "Private tabs come back, locked"), and the locked screen asks Face ID by
+  itself once per appearance (Safari waits for a tap; banking and password apps ask at once,
+  which the owner asked for).
 
 ## Sources
 

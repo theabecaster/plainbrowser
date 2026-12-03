@@ -518,5 +518,9 @@ import Testing
         #expect(SummaryPrompt.instructions(.page).contains("\"## \""))
         #expect(SummaryPrompt.instructions(.browse).contains("[1, 3]"))
         #expect(!SummaryPrompt.instructions(.page).contains("[1, 3]"))
+        // Both kinds define the decline mark `SummaryText` reads as the model declining.
+        for kind in [SummaryKind.page, .browse] {
+            #expect(SummaryPrompt.instructions(kind).contains("reply with only \(FixedChoices.summaryDeclineMark) and nothing else"))
+        }
     }
 }

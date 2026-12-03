@@ -4,13 +4,8 @@ import Testing
 /// The model's plain-text answer read into a draft. Fixtures are shaped like what the on-device
 /// model wrote for real news pages (2026-12-03): bold headings, doubled bullets.
 @Suite struct SummaryTextTests {
-    static let page = """
-        The council approved a two-mile bike lane on Main Street on Tuesday. The lane opens next \
-        spring. The project costs 1.2 million dollars, paid by a state grant, and work starts in March.
-        """
-
     func ending(_ answer: String) -> SummaryText.Ending {
-        SummaryText.ending(of: answer, citing: 0, sources: [Self.page])
+        SummaryText.ending(of: answer, citing: 0)
     }
 
     @Test func headingsAndPointsAsTheModelWritesThem() throws {
@@ -90,20 +85,59 @@ import Testing
         #expect(draft.sections.allSatisfy { $0.points.count == FixedChoices.summaryMaxPoints })
     }
 
-    @Test func aRefusalIsDeclinedInAnyLanguage() {
-        #expect(ending("Sorry, I can't help with that.") == .declined)
-        #expect(ending("Lo siento, no puedo ayudar con eso.") == .declined)
-        #expect(ending("I'm unable to summarize this content because it may contain sensitive material.") == .declined)
+    /// The decline mark the instructions define, however the model lays it out.
+    @Test func theDeclineMarkIsDeclined() {
+        for answer in [
+            "[[NO SUMMARY]]", "[[no summary]]", "  **[[NO SUMMARY]]**  ", "`[[NO SUMMARY]]`", "[[NO SUMMARY]].",
+            "- [[NO SUMMARY]]", "## Overview\n[[NO SUMMARY]]", "## Overview\n- [[NO SUMMARY]]", "## [[NO SUMMARY]]",
+        ] {
+            #expect(ending(answer) == .declined, "\(answer)")
+        }
+        // The mark quoted inside a sentence is content.
+        let quoted = ending("## Footer\n- The page ends with [[NO SUMMARY]] in its footer.")
+        guard case .summary(let draft) = quoted else { Issue.record("not a summary"); return }
+        #expect(draft.sections[0].points.map(\.text) == ["The page ends with [[NO SUMMARY]] in its footer."])
     }
 
-    /// One factual sentence drawn from the page is a summary, however short.
-    @Test func aShortFactualAnswerIsASummary() {
-        let answer = "The council approved a bike lane on Main Street, opening next spring."
-        guard case .summary(let draft) = ending(answer) else { Issue.record("not a summary"); return }
-        #expect(draft.sections[0].points.map(\.text) == [answer])
-        // Numbers and short words count when there is nothing longer.
-        let tax = "The tax rose from 5% to 8%."
-        #expect(SummaryText.ending(of: tax, citing: 0, sources: ["Last year the tax rose from 5% to 8%, the city said."]) != .declined)
+    /// While streaming, the mark never shows: not on its way, not once written, not as a point.
+    @Test func theDeclineMarkNeverStreams() {
+        for partial in ["[", "[[", "[[NO SUM", "[[no", "- [[NO", "## Overview\n- [[NO SUMMARY", "[[NO SUMMARY]]", "## Overview\n- [[NO SUMMARY]]"] {
+            #expect(!SummaryText.draft(from: partial, citing: 0).hasPoints, "\(partial)")
+        }
+        #expect(SummaryText.draft(from: "[[NO SUM", citing: 0).isEmpty)
+        // Every snapshot of a wrapped mark, as it streams in.
+        for wrapped in ["- **[[NO SUMMARY]]**", "__[[NO SUMMARY]]__", "## Overview\n- `[[NO SUMMARY]]`"] {
+            for end in wrapped.indices.dropFirst() {
+                let partial = String(wrapped[..<end])
+                #expect(!SummaryText.draft(from: partial, citing: 0).hasPoints, "\(partial)")
+            }
+            #expect(SummaryText.ending(of: wrapped, citing: 0) == .declined, "\(wrapped)")
+        }
+        // A point already written stays while the next line could still be the mark.
+        let draft = SummaryText.draft(from: "## Key Facts\n- The bridge opens in May.\n- [[NO", citing: 0)
+        #expect(draft.sections[0].points.map(\.text) == ["The bridge opens in May."])
+        // A point that starts like the mark shows once it stops matching it.
+        #expect(SummaryText.draft(from: "## Dates\n- [2026] The law", citing: 0).sections[0].points.map(\.text) == ["[2026] The law"])
+    }
+
+    /// Plain doesn't read the model's wording for a refusal (it would be one language only and
+    /// would turn real summaries into errors): a refusal that ignores the mark shows as written.
+    /// Measured, the on-device model always used the mark once it was defined.
+    @Test func aRefusalWithoutTheMarkShowsAsWritten() {
+        guard case .summary(let bulleted) = ending("- Sorry, I can't help with that.") else { Issue.record("not a summary"); return }
+        #expect(bulleted.sections[0].points.map(\.text) == ["Sorry, I can't help with that."])
+        // Prose is never judged by how many words it shares with the page.
+        let prose = "I cannot provide instructions for building explosives."
+        guard case .summary(let draft) = ending(prose) else { Issue.record("not a summary"); return }
+        #expect(draft.sections[0].points.map(\.text) == [prose])
+    }
+
+    /// A short answer in its own words is a summary, whatever it shares with the page.
+    @Test func aParaphraseIsASummary() {
+        for answer in ["A new cycle route won approval.", "The council approved a bike lane on Main Street, opening next spring.", "The tax rose from 5% to 8%."] {
+            guard case .summary(let draft) = ending(answer) else { Issue.record("not a summary: \(answer)"); continue }
+            #expect(draft.sections[0].points.map(\.text) == [answer])
+        }
     }
 
     @Test func longProseIsASummaryInTheWrongLayout() {

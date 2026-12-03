@@ -11,61 +11,60 @@ public nonisolated enum SummaryText {
     /// What a finished answer is.
     public enum Ending: Sendable, Equatable {
         case summary(SummaryDraft)
-        /// One short paragraph with no heading or point: the model's own refusal.
+        /// The model wrote the decline mark (`FixedChoices.summaryDeclineMark`): it won't summarize.
         case declined
         /// Nothing usable: no point at all (headings alone, or nothing written).
         case empty
     }
 
     /// The draft so far, for the screen while the answer streams. Prose before the first
-    /// heading or point (a preamble, or a refusal on its way) is held back. `sourceCount` is the
+    /// heading or point (a preamble) is held back, and so is a last line that may be the decline
+    /// mark on its way (`[[NO SUM`, `- **`); once the mark is written nothing shows. `sourceCount` is the
     /// number of sources a search's answer cites, 0 for a page's own summary (it cites nothing).
     public static func draft(from text: String, citing sourceCount: Int) -> SummaryDraft {
-        parse(text, citing: sourceCount).draft
+        var lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        if lines.contains(where: isDeclineMark) { return SummaryDraft() }
+        // The line being written waits while it is only layout (`- **`) or could still become the mark.
+        if let last = lines.last, !last.allSatisfy(\.isWhitespace),
+           markCore(last).map({ FixedChoices.summaryDeclineMark.lowercased().hasPrefix($0.lowercased()) }) ?? true {
+            lines.removeLast()
+        }
+        return parse(lines, citing: sourceCount).draft
     }
 
-    /// The finished answer, decided once the model stops. An answer without a single heading or
-    /// point is read against `sources` (the texts it was written from): prose drawn from them is
-    /// a summary in the wrong layout and shows as points; prose that isn't (in any language) is
-    /// the model declining ("Sorry, I can't help with that.").
-    public static func ending(of text: String, citing sourceCount: Int, sources: [String]) -> Ending {
-        let parsed = parse(text, citing: sourceCount)
+    /// The finished answer, decided once the model stops. A line that is only the decline mark
+    /// (the whole answer, a point, or under a heading) is the model declining; the mark quoted
+    /// inside a sentence is content. An answer without a heading or point is a summary in the
+    /// wrong layout: each paragraph shows as a point. Plain never guesses a refusal from the
+    /// model's wording or from how much it shares with the page (2026-12-03): wording works in
+    /// one language only, and both turn some real summaries into errors.
+    public static func ending(of text: String, citing sourceCount: Int) -> Ending {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        if lines.contains(where: isDeclineMark) { return .declined }
+        let parsed = parse(lines, citing: sourceCount)
         if parsed.draft.hasPoints { return .summary(parsed.draft) }
         guard !parsed.structured else { return .empty }
         let paragraphs = parsed.prose.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         guard !paragraphs.isEmpty else { return .empty }
-        guard isDrawn(from: sources, paragraphs.joined(separator: " ")) else { return .declined }
         let points = paragraphs.prefix(FixedChoices.summaryMaxPoints).map { point($0, citing: sourceCount) }
         return .summary(SummaryDraft(sections: [SummaryDraft.Section(heading: "", points: points)]))
     }
 
-    /// Whether most of `answer`'s words (`FixedChoices.summaryGroundedShare`) are in the sources.
-    /// Short words ("the", "that") are left out, as every text has them; words in scripts written
-    /// without spaces come from the system's word breaks, so they count too.
-    static func isDrawn(from sources: [String], _ answer: String) -> Bool {
-        func words(_ text: String, minimum: Int) -> Set<String> {
-            var found = Set<String>()
-            text.enumerateSubstrings(in: text.startIndex..<text.endIndex, options: .byWords) { word, _, _, _ in
-                guard let word = word?.lowercased() else { return }
-                if word.count >= minimum || word.contains(where: \.isNumber)
-                    || word.unicodeScalars.contains(where: { $0.value >= 0x2E80 }) {
-                    found.insert(word)
-                }
-            }
-            return found
-        }
-        // Numbers count too ("rose from 5% to 8%"); an answer of short words only is read by all
-        // its words of three letters or more.
-        var minimum = 5
-        var answerWords = words(answer, minimum: minimum)
-        if answerWords.isEmpty {
-            minimum = 3
-            answerWords = words(answer, minimum: minimum)
-        }
-        guard !answerWords.isEmpty else { return false }
-        let sourceWords = words(sources.joined(separator: "\n"), minimum: minimum)
-        let shared = answerWords.filter(sourceWords.contains).count
-        return Double(shared) / Double(answerWords.count) >= FixedChoices.summaryGroundedShare
+    /// Whether a line is the decline mark and nothing else, in any case, once its layout goes.
+    private static func isDeclineMark(_ line: Substring) -> Bool {
+        markCore(line)?.caseInsensitiveCompare(FixedChoices.summaryDeclineMark) == .orderedSame
+    }
+
+    /// A line without its layout (`#` marks, bullets, bold and code marks and a period around
+    /// it, spaces), or nil for a blank line.
+    private static func markCore(_ line: Substring) -> String? {
+        var text = line.trimmingCharacters(in: .whitespaces)
+        if text.hasPrefix("#") { text = text.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces) }
+        text = bullet(text) ?? text
+        // Wrapping marks go from both ends, one at a time, so a half-written `**[[NO SUMMARY]]*`
+        // still reads as the mark.
+        text = text.trimmingCharacters(in: CharacterSet(charactersIn: "*_`.").union(.whitespaces))
+        return text.isEmpty ? nil : text
     }
 
     private struct Parsed {
@@ -76,7 +75,7 @@ public nonisolated enum SummaryText {
         var prose: [String] = []
     }
 
-    private static func parse(_ text: String, citing sourceCount: Int) -> Parsed {
+    private static func parse(_ lines: [Substring], citing sourceCount: Int) -> Parsed {
         var parsed = Parsed()
         var proseParagraph = ""
         /// The raw text of the point being written, so a wrapped line can join it.
@@ -97,7 +96,7 @@ public nonisolated enum SummaryText {
             }
             parsed.draft.sections.append(SummaryDraft.Section(heading: heading))
         }
-        for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
+        for rawLine in lines {
             guard !full else { break }
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.isEmpty {

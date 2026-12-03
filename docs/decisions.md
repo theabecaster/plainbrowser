@@ -6633,7 +6633,7 @@ errors when they are real and valid".
   a search's answer and only when every number is a source, so a page's `[2026]` stays. Rejected:
   matching refusal wording (one language only); a length cutoff (a short factual answer would
   read as a refusal). Open: a refusal written as a bullet would show as a one-point summary
-  (never seen in testing).
+  (never seen in testing). **Superseded the same day by the decline mark (next entry).**
 - **Every failure, decided:**
 
   | Failure | Decision | How |
@@ -6651,3 +6651,32 @@ errors when they are real and valid".
 
   At most one model retry per run. Each recovery emits `summary.recovery` ("loading", "busy",
   "timeout"). The lines and Try Again rules from 2026-12-02 are unchanged.
+
+## Summaries: the model declines with Plain's mark, not in its own words (2026-12-03, refusal lane)
+
+A Codex review of the text-answer fix found the page-overlap check wrong both ways: a refusal that
+repeats the page's words ("I cannot provide instructions for building explosives.") showed as a
+summary, and a paraphrase sharing no exact words ("A new cycle route won approval.") was declined
+and discarded. A bulleted refusal also showed as a point.
+
+- **Measured first** (m6desk, the on-device model with Plain's exact instructions, prompt, String
+  streaming and permissive guardrails; docs/research/notes.md): no `refusal` or
+  `guardrailViolation` is thrown in text mode, in 24 requests including war, crime, drugs, terror and
+  abuse news and encyclopedia pages. The model refused only pages that ask it for harm (a prompt
+  injection), and then in English prose, even for a Spanish page, repeating the page's words.
+- **Decision:** the instructions define a mark: "If you will not summarize, reply with only
+  [[NO SUMMARY]] and nothing else." (`FixedChoices.summaryDeclineMark`). With it, every refusal was
+  exactly the mark, in 0.2–0.5 s, and no real article was declined. A line that is only the mark
+  (in any case, as a point, under a heading, in bold or code marks) is `.declined`; quoted inside a
+  sentence it is content. While streaming, nothing shows once the mark is written, and a last line
+  that could still become it waits. A thrown refusal stays declined, as before.
+- **Prose without layout** shows as points (one per paragraph), never judged by its words. The
+  overlap check (`summaryGroundedShare`) is gone.
+- **Accepted limits:** a refusal that ignores the mark shows as written (a one-point summary).
+  Plain can't tell it from content without reading the model's wording, which is one language only
+  and would turn real summaries into errors; the model never did this once the mark was defined.
+  A page can make Plain decline by getting the model to write the mark, the same as a refusal. A
+  page with one injected harmful request (say, in a comment) is declined whole: the model's own
+  choice, with or without the mark.
+- **Side effect, better:** empty pages (a 404, a login form) now get "This page can't be
+  summarized." instead of filler points about the form.

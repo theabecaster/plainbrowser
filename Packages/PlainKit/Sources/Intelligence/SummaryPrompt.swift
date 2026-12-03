@@ -32,11 +32,13 @@ public nonisolated enum SummaryPrompt {
     }
 
     /// The answer's layout, read back by `SummaryText`. The answer is text, not a generated type:
-    /// Apple's permissive guardrails apply only to text (2026-12-03).
+    /// Apple's permissive guardrails apply only to text (2026-12-03). A model that won't summarize
+    /// writes Plain's decline mark, which reads the same in every language.
     static let layout = """
         Layout: 1 to \(FixedChoices.summaryMaxSections) sections. Each section is a line starting \
         with "## " and a heading of 2 to 5 words, then 1 to \(FixedChoices.summaryMaxPoints) \
-        points, each on its own line starting with "- ". Nothing else.
+        points, each on its own line starting with "- ". Nothing else. If you will not summarize, \
+        reply with only \(FixedChoices.summaryDeclineMark) and nothing else.
         """
 
     /// The prompt: the search (or the page's title) and then each source, numbered and fenced.

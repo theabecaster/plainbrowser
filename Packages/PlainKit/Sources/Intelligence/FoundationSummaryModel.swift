@@ -95,7 +95,6 @@ public final class FoundationSummaryModel: SummaryModel {
         let prompt = SummaryPrompt.prompt(request)
         // A search cites its sources by number; a page's own summary cites nothing.
         let citing = SummaryKind(request.subject) == .browse ? request.sources.count : 0
-        let sources = request.sources.map(\.text)
         let logger = logger
         return AsyncThrowingStream { continuation in
             let task = Task.detached(priority: .userInitiated) {
@@ -110,7 +109,7 @@ public final class FoundationSummaryModel: SummaryModel {
                         continuation.yield(SummaryText.draft(from: text, citing: citing))
                     }
                     try Task.checkCancellation()
-                    switch SummaryText.ending(of: text, citing: citing, sources: sources) {
+                    switch SummaryText.ending(of: text, citing: citing) {
                     case .summary(let draft):
                         continuation.yield(draft)
                         continuation.finish()

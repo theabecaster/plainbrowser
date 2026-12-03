@@ -24,6 +24,9 @@ public actor HistoryRecorder {
     private var lastWrite: Task<Void, Never>?
     /// The last batch write error, kept so a failure is visible in debugging instead of lost.
     public private(set) var lastError: (any Error)?
+    /// Bumped by every delete and clear. An import writes a batch only while it is the one the
+    /// import began with, so cleared history never comes back from an import still running.
+    private(set) var generation = 0
 
     /// A recorder of its own on `database`, for tests that tune the batching. The app uses
     /// `database.historyRecorder`.
@@ -70,6 +73,7 @@ public actor HistoryRecorder {
 
     /// Removes every visit to `url`, including ones not written yet.
     public func deleteHistory(for url: URL) async throws {
+        generation += 1
         pending.removeAll { $0.url == url }
         try await afterPendingWrites { try await AppDatabase.deleteHistory(for: url, in: $0) }
     }
@@ -77,6 +81,7 @@ public actor HistoryRecorder {
     /// Removes visits made at or after `start`, or all history when `start` is nil, including
     /// visits not written yet.
     public func clearHistory(since start: Date? = nil) async throws {
+        generation += 1
         if let start {
             pending.removeAll {
                 switch $0 {
@@ -135,6 +140,25 @@ public actor HistoryRecorder {
         try await afterPendingWrites(operation)
     }
 
+    /// One batch of an import (`AppDatabase.importHistory`): written after the visits buffered now
+    /// and every write already started, unless history was deleted or cleared since the import
+    /// began (`generation`), which throws `HistoryImportStopped`. Checked here, on the actor, so
+    /// a clear that comes after this call runs after the batch and clears it too.
+    func importBatch(
+        generation expected: Int, _ operation: @escaping @Sendable (any DatabaseWriter) async throws -> Int
+    ) async throws -> Int {
+        guard expected == generation else { throw HistoryImportStopped() }
+        startBatchWrite()
+        let previous = lastWrite
+        let writer = writer
+        let task = Task<Int, any Error> {
+            await previous?.value
+            return try await operation(writer)
+        }
+        lastWrite = Task { _ = try? await task.value }
+        return try await task.value
+    }
+
     /// Runs `operation` after every write already started, in the same chain (deletes, maintenance).
     func afterPendingWrites(_ operation: @escaping @Sendable (any DatabaseWriter) async throws -> Void) async throws {
         let previous = lastWrite
@@ -147,3 +171,6 @@ public actor HistoryRecorder {
         try await task.value
     }
 }
+
+/// An import stopped because history was deleted or cleared while it ran.
+public struct HistoryImportStopped: Error, Sendable {}

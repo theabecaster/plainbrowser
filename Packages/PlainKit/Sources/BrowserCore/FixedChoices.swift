@@ -1573,4 +1573,33 @@ public enum FixedChoices {
     /// 8 to 17 ms apart, so 0.1 s leaves room for a dropped frame or two, and a page that rested
     /// and then jumped to its top is never taken for one (code review, round 2).
     public static let pageTopEaseFrameGap: Double = 0.1
+
+    // MARK: Import from another browser (docs/research/import.md)
+
+    /// An imported page stands for the visits the other browser counted; its weight in frecency
+    /// is that count (a site visited daily ranks like one), but no more than this, so one page
+    /// visited thousands of times can't bury everything Plain sees later. 30: a month of daily
+    /// visits.
+    public static let importVisitWeightCap = 30
+    /// Rows written per import transaction: short writes, so a page's visits and the address bar
+    /// never wait long behind an import (about 10-30 ms each on the device).
+    public static let importBatchSize = 500
+    /// An import or a read shows its progress only after this long: a quick one shows no bar at
+    /// all (state rules: a local read shows no spinner).
+    public static let importProgressDelay: TimeInterval = 0.5
+    /// Favorites one import adds at most. Plain's favorites are one flat list
+    /// (`bookmarkFolders`); a few thousand still search in under a millisecond per keystroke.
+    public static let importMaxFavorites = 5_000
+    /// Uncompressed bytes Plain reads from one file in a zip, and from everything picked at once:
+    /// far above any real export (a year of Safari history is a few MB), low enough that a
+    /// hostile zip can't fill memory.
+    public static let importMaxEntryBytes = 256 * 1_024 * 1_024
+    public static let importMaxTotalBytes = 512 * 1_024 * 1_024
+    /// Files read from one zip at most; an export has five or so per profile.
+    public static let importMaxZipEntries = 64
+    /// Records parsed from one file at most (history entries, bookmarks): beyond any real export.
+    public static let importMaxRecords = 1_000_000
+    /// Titles longer than this are cut; addresses longer than this are skipped (no real page has one).
+    public static let importMaxTitleLength = 1_000
+    public static let importMaxURLLength = 8_192
 }

@@ -76,6 +76,11 @@ let package = Package(
             resources: [.copy("Resources/Reader")]
         ),
 
+        // Import from another browser (docs/research/import.md): reads Safari's export, bookmark
+        // files and history files (zip by hand with Apple's Compression), and merges them into a
+        // profile's database. Engine layer: Foundation only, so `swift test` runs it on macOS.
+        .target(name: "BrowserImport", dependencies: ["Storage", "BrowserCore", "PerfSignposts"]),
+
         // On-device AI (docs/research/browse-for-me.md): Browse for Me and Summarize Page. Apple's
         // Foundation Models write; Reader reads the pages, which load in the pool's hidden views.
         .target(
@@ -103,6 +108,8 @@ let package = Package(
                 "TabGalleryUI",
                 // The commands App Intents, widgets and Handoff send to the browser.
                 "PlainShared",
+                // Import from another browser: the system's import sheet and its stream.
+                "BrowserImport",
             ],
             swiftSettings: mainActorByDefault
         ),
@@ -113,7 +120,8 @@ let package = Package(
         ),
         .target(
             name: "FeatureUI",
-            dependencies: ["Storage", "BrowserCore", "DesignSystem", "PerfSignposts"],
+            // BrowserImport: the import screen reads the picked files and runs the import.
+            dependencies: ["Storage", "BrowserCore", "DesignSystem", "PerfSignposts", "BrowserImport"],
             // The app icon colorways' previews for the icon picker (Brand/tools/icon_previews.sh).
             // Read only when the intro or Settings > App Icon shows them.
             resources: [.copy("Resources/AppIcons")],
@@ -130,6 +138,9 @@ let package = Package(
         // The paper texture's generator: seamless, faint, centered on the Paper colors.
         .testTarget(name: "DesignSystemTests", dependencies: ["DesignSystem"]),
         .testTarget(name: "FeatureUITests", dependencies: ["FeatureUI", "Storage", "BrowserCore", "DesignSystem"]),
+        // Import: zip, bookmark and history files (synthetic fixtures built in the tests), and the
+        // merge into a database.
+        .testTarget(name: "BrowserImportTests", dependencies: ["BrowserImport", "Storage", "BrowserCore"]),
         .testTarget(name: "StorageTests", dependencies: ["Storage", .product(name: "GRDB", package: "GRDB.swift")]),
         // WebKit tests; they run on an iOS simulator (xcodebuild) and are empty on macOS.
         .testTarget(name: "ContentBlockingTests", dependencies: ["ContentBlocking"]),

@@ -83,6 +83,54 @@ struct HistoryPlace: Codable, FetchableRecord, MutablePersistableRecord {
         }
     }
 
+    /// Recomputes the place for `url` from its visits: count, last visit, frecency and the title
+    /// of its newest titled visit. A place with no visits left goes, with its address-bar picks;
+    /// a place not yet stored is made (an import). An imported visit (a row with a count, see
+    /// `AppDatabase.importHistory`) stands for that many visits and weighs as many, up to
+    /// `FixedChoices.importVisitWeightCap`.
+    static func rebuild(url: String, in db: Database) throws {
+        let visits = try Row.fetchAll(
+            db,
+            sql: "SELECT visitedAt, kind, count FROM \(Schema.historyVisit) WHERE url = ? ORDER BY visitedAt",
+            arguments: [url]
+        )
+        guard let last: Date = visits.last?["visitedAt"] else {
+            try db.execute(sql: "DELETE FROM \(Schema.historyPlace) WHERE url = ?", arguments: [url])
+            try InputHistory.delete(url: url, in: db)
+            return
+        }
+        var count = 0
+        var frecency: Double?
+        for row in visits {
+            let kind = VisitKind(rawValue: row["kind"]) ?? .link
+            let stands: Int? = row["count"]
+            count += max(1, stands ?? 1)
+            let weight = kind.weight * Double(min(max(1, stands ?? 1), FixedChoices.importVisitWeightCap))
+            frecency = Frecency.adding(visitAt: row["visitedAt"], weight: weight, to: frecency)
+        }
+        // The title the page had at its newest titled visit, so a title seen only in cleared
+        // time is no longer searchable, and a newer local title wins over an older import.
+        let title = try String.fetchOne(
+            db,
+            sql: """
+            SELECT title FROM \(Schema.historyVisit)
+            WHERE url = ? AND title IS NOT NULL AND title != ''
+            ORDER BY visitedAt DESC LIMIT 1
+            """,
+            arguments: [url]
+        )
+        try db.execute(
+            sql: "UPDATE \(Schema.historyPlace) SET visitCount = ?, lastVisitedAt = ?, frecency = ?, title = ? WHERE url = ?",
+            arguments: [count, last, frecency ?? 0, title, url]
+        )
+        guard db.changesCount == 0, let pageURL = URL(string: url) else { return }
+        var place = HistoryPlace(
+            url: pageURL, address: searchableAddress(pageURL), title: title, visitCount: count,
+            lastVisitedAt: last, frecency: frecency ?? 0
+        )
+        try place.insert(db)
+    }
+
     /// The URL as people type it: no scheme, no `www.`, no trailing slash or fragment.
     static func searchableAddress(_ url: URL) -> String {
         var text = url.absoluteString
@@ -190,34 +238,7 @@ extension AppDatabase {
             )
             _ = try HistoryVisit.filter(Column("visitedAt") >= start).deleteAll(db)
             for url in urls {
-                let left = try Row.fetchAll(
-                    db, sql: "SELECT visitedAt, kind FROM \(Schema.historyVisit) WHERE url = ? ORDER BY visitedAt", arguments: [url]
-                ).map { row -> (date: Date, kind: VisitKind) in
-                    (row["visitedAt"], VisitKind(rawValue: row["kind"]) ?? .link)
-                }
-                guard let last = left.last?.date else {
-                    try db.execute(sql: "DELETE FROM \(Schema.historyPlace) WHERE url = ?", arguments: [url])
-                    try InputHistory.delete(url: url, in: db)
-                    continue
-                }
-                let frecency = left.reduce(nil as Double?) {
-                    Frecency.adding(visitAt: $1.date, weight: $1.kind.weight, to: $0)
-                } ?? 0
-                // The title the page had at its newest kept visit, so a title seen only in the
-                // cleared time is no longer searchable.
-                let title = try String.fetchOne(
-                    db,
-                    sql: """
-                    SELECT title FROM \(Schema.historyVisit)
-                    WHERE url = ? AND title IS NOT NULL AND title != ''
-                    ORDER BY visitedAt DESC LIMIT 1
-                    """,
-                    arguments: [url]
-                )
-                try db.execute(
-                    sql: "UPDATE \(Schema.historyPlace) SET visitCount = ?, lastVisitedAt = ?, frecency = ?, title = ? WHERE url = ?",
-                    arguments: [left.count, last, frecency, title, url]
-                )
+                try HistoryPlace.rebuild(url: url, in: db)
             }
         }
     }

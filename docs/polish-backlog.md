@@ -310,6 +310,19 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
 - **Popover growth taps:** a tap in the page sheet's first ~0.15 s on a row near its far corner lands on that row, not its neighbour.
 - **Held tab's ×:** a held strip tab shows its × at the lift and crossfades it away once it moves, with no flicker.
 
+### iCloud sync (2026-12-03, sync lane)
+
+Needs the lead's account steps first (container, iCloud and push capabilities, then the schema
+deployed to Production before TestFlight).
+
+- Two devices on one Apple Account: a favorite, a reading list page and a visit made on one show on
+  the other within a minute of opening Plain there.
+- The tabs menu lists the other device ("On Other Devices") with its open tabs; a tap opens one here.
+- Delete a history entry, then Clear History, on one device: both reach the other.
+- Delete a profile on one device: it and its tabs go on the other.
+- Updater with data on both devices: no duplicate favorites after the first sync.
+- iCloud off for Plain in Settings: Plain works as before, nothing lost.
+
 ## Tabs on the bar (2026-11-30, strip-on-band lane)
 
 - Opening a tab grows it in the collection view's own update animation (about 0.3 s), not

@@ -177,8 +177,8 @@ extension BrowserViewController {
         present(alert, animated: true)
     }
 
-    private func deleteProfile(_ id: ProfileID) {
-        Haptic.close.play()
+    func deleteProfile(_ id: ProfileID, silently: Bool = false) {
+        if !silently { Haptic.close.play() }
         // The page goes first when it is the profile's: its web view is about to be released.
         let wasShown = currentTab.map { !$0.isPrivate && $0.profileID == id } ?? false
         if wasShown { clearPage() }

@@ -326,6 +326,13 @@ public final class AppTabs {
         }
     }
 
+    /// Profiles made or renamed on another device (iCloud sync): the store takes them, and every
+    /// window's lists and switcher follow.
+    public func applyRemoteProfiles(_ profiles: [Profile]) {
+        guard store.applyRemoteProfiles(profiles) else { return }
+        didChange(from: nil)
+    }
+
     /// A window deleted `profile`: every other window drops its tabs and store.
     func profileDeleted(_ profile: ProfileID, from source: EngineTabs) {
         for box in engines {

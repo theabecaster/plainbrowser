@@ -24,6 +24,21 @@ import Testing
         #expect(store.profiles == [renamed, work])
     }
 
+    @Test func profilesFromAnotherDeviceJoinAndClashingNamesSeparateTheSameEverywhere() {
+        let store = makeStore()
+        let mine = store.addProfile(named: "Work")!
+        let theirs = Profile(id: UUID(), name: "Work")
+        #expect(store.applyRemoteProfiles([theirs]))
+        #expect(store.profiles.count == 3)
+        // The larger id gets the number, so every device names the two the same way.
+        let numbered = mine.uuidString > theirs.id.uuidString ? mine : theirs.id
+        #expect(store.profiles.first { $0.id == numbered }?.name == "Work 2")
+        // A rename from there lands; the same list again changes nothing.
+        #expect(store.applyRemoteProfiles([Profile(id: theirs.id, name: "Job")]))
+        #expect(store.profiles.first { $0.id == theirs.id }?.name == "Job")
+        #expect(!store.applyRemoteProfiles([Profile(id: theirs.id, name: "Job")]))
+    }
+
     @Test func namesAreCleanedAndUnique() throws {
         let store = makeStore()
         #expect(store.addProfile(named: "   ") == nil)

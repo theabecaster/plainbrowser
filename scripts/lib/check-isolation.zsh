@@ -126,6 +126,8 @@ typeset -A allowed=(
   # Profiles: each profile's website data store, and its history database, through the isolated run.
   'WKWebsiteDataStore\(forIdentifier|WKWebsiteDataStore\.remove\(forIdentifier|DataStoreIdentifiers' 'WebEngine/AppWebsiteData.swift'
   'ProfileDataLocation\(directory:' 'Plain/SceneDelegate.swift|ShellUI/BrowserSession.swift'
+  # iCloud sync: the user's iCloud only through CloudKitSync, which never starts in an isolated run.
+  'CKContainer|CKSyncEngine\(' 'CloudSync/CloudKitSync.swift'
 )
 for pattern in ${(k)allowed}; do
   while IFS= read -r line; do
@@ -139,7 +141,8 @@ done
 # The files above that reach the system for Plain decide with TestIsolation themselves, and the
 # app makes its sync only through SystemSync.live (isolated stand-ins in a test run).
 for file in Packages/PlainKit/Sources/SystemSync/SpotlightIndex.swift Packages/PlainKit/Sources/SystemSync/SystemSync.swift \
-    Packages/PlainKit/Sources/PlainShared/SharedFavorites.swift Packages/PlainKit/Sources/ShellUI/BrowserViewController+System.swift; do
+    Packages/PlainKit/Sources/PlainShared/SharedFavorites.swift Packages/PlainKit/Sources/ShellUI/BrowserViewController+System.swift \
+    Packages/PlainKit/Sources/CloudSync/CloudKitSync.swift; do
   [[ -f $file ]] || continue
   code_grep 'TestIsolation\.isActive' $file | grep -q . \
     || problems+="$file reaches the system without checking TestIsolation.isActive"

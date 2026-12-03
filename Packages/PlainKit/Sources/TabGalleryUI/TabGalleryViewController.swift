@@ -1135,6 +1135,8 @@ public final class TabGalleryViewController: UIViewController {
             archive.accessibilityIdentifier = "gallery.archive"
             elements.append(archive)
         }
+        // Tabs on the other devices, after the archive: more places the user's tabs are.
+        elements += dataSource.otherDevicesMenuElements()
         if rules.newProfile {
             let profile = UIAction(title: String(localized: "New Profile…"), image: UIImage(systemName: "person.crop.circle.badge.plus")) {
                 [weak self] _ in

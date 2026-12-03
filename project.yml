@@ -31,6 +31,11 @@ settings:
     PLAIN_DISPLAY_SUFFIX: ""
     # Read by both entitlements files and both Info.plists (PlainAppGroup, PlainShared.AppGroup).
     PLAIN_APP_GROUP: group.dev.abrahamgonzalez.plainbrowser$(PLAIN_BUNDLE_SUFFIX)
+    # iCloud sync's container (docs/decisions.md, "iCloud sync"): one for Plain and Plain Dev. Plain
+    # Dev (development signing) uses its Development environment, TestFlight its Production one, so
+    # the two never see each other's data. Read by the entitlements and Info.plist
+    # (PlainCloudContainer, CloudSync.CloudKitSync).
+    PLAIN_CLOUD_CONTAINER: iCloud.dev.abrahamgonzalez.plainbrowser
 packages:
   PlainKit:
     path: Packages/PlainKit
@@ -68,6 +73,9 @@ targets:
         product: PlainShared
       - package: PlainKit
         product: SystemSync
+      # iCloud sync: favorites, the reading list, history, profiles and open tabs.
+      - package: PlainKit
+        product: CloudSync
     settings:
       base:
         # PLAIN_BUNDLE_SUFFIX and PLAIN_DISPLAY_SUFFIX: project settings above.

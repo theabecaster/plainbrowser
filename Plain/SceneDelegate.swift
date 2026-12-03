@@ -1,5 +1,6 @@
 import BrowserCore
 import BrowserKit
+import CloudSync
 import FeatureUI
 import Foundation
 import PerfSignposts
@@ -50,6 +51,12 @@ final class AppServices {
     private weak var followedFavorites: AppDatabase?
     /// Every window's address bar data, so a setting saved in one window reaches the others.
     private let addressBars = NSHashTable<LiveAddressBarData>.weakObjects()
+    /// Every window's browser, for what iCloud sync asks of the app (`AppSyncHost`).
+    let browsers = NSHashTable<BrowserViewController>.weakObjects()
+    /// iCloud sync (docs/decisions.md, "iCloud sync"): nil until it starts, and for good in a build
+    /// without the iCloud container or in an isolated test run.
+    private(set) var cloudSync: CloudKitSync?
+    private lazy var syncHost = AppSyncHost(services: self)
 
     /// The database once it is open; every window waits for the same opening. The daily upkeep and
     /// the system sync start once. Nil when it could not open.
@@ -61,6 +68,7 @@ final class AppServices {
             // Pruning and SQLite upkeep, at most daily, at background priority after launch settles.
             database.scheduleDailyMaintenance()
             self?.startSystemSync(database)
+            self?.startCloudSync(database)
             return database
         }
         opening = task
@@ -90,6 +98,30 @@ final class AppServices {
         }
         systemSync = sync
         followFavorites(of: profileFavorites ?? database, after: FixedChoices.systemSyncLaunchDelay)
+    }
+
+    /// iCloud sync, once per app, `FixedChoices.cloudSyncLaunchDelay` after the database opens and
+    /// at background priority: never on launch's path. It starts only when the app has its iCloud
+    /// container, and syncs only while iCloud is on for Plain (the system's switch, the only one).
+    /// An isolated test run never syncs; `-PlainSyncTracking` there turns on the change tracking
+    /// alone, so perf runs measure its cost.
+    private func startCloudSync(_ database: AppDatabase) {
+        guard cloudSync == nil else { return }
+        if TestIsolation.isActive {
+            guard options.syncTracking else { return }
+            Task.detached(priority: .background) { _ = try? await database.startSyncTracking(markingExisting: false) }
+            return
+        }
+        guard let container = CloudKitSync.containerIdentifier() else { return }
+        let device = UIDevice.current
+        let kind: OtherDevice.Kind = device.userInterfaceIdiom == .pad ? .pad : .phone
+        let sync = CloudKitSync(
+            containerIdentifier: container, main: database, host: syncHost, device: SyncDeviceInfo(name: device.name, kind: kind))
+        cloudSync = sync
+        Task.detached(priority: .background) {
+            try? await Task.sleep(for: FixedChoices.cloudSyncLaunchDelay)
+            sync.start()
+        }
     }
 
     /// Spotlight, the widgets and Shortcuts offer the favorites of the profile of the window the
@@ -287,6 +319,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         TestIsolationMarker.install(in: window)
         self.window = window
         self.browser = browser
+        services.browsers.add(browser)
         browser.onProfileDatabaseChange = { [services] database in services.followFavorites(of: database) }
         LaunchFirstFrame.endAtNextFrame()
         attachDatabase(to: browser)
@@ -381,6 +414,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneWillEnterForeground(_ scene: UIScene) {
+        // Pushes from iCloud can be late: a return to Plain looks for other devices' changes.
+        services.cloudSync?.fetchSoon()
         // Locked while away: the locked screen takes the cover's place before the first frame.
         browser?.privateSceneWillEnterForeground()
         guard let leftAt, let browser else { return }
@@ -498,6 +533,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         launchSplash?.sceneDidLeave()
         // Nothing to save while the intro is up: the browser (and its engine) is not built yet.
         guard browserShown else { return }
+        // This device's open tabs and anything waiting go to iCloud now.
+        services.cloudSync?.willEnterBackground()
         leftAt = Date()
         let data = addressBarData
         Task { await data.flush() }
@@ -588,6 +625,12 @@ nonisolated struct LaunchOptions: Sendable {
     /// `-PlainSeedHistory`: a few visited pages, for screenshots of the focused address bar.
     /// Debug builds only.
     var seedHistory = false
+    /// `-PlainFakeOtherDevices`: two other devices with open tabs, as iCloud sync would have
+    /// fetched them, for UI tests and captures of the tabs menu's On Other Devices. Debug only.
+    var seedOtherDevices = false
+    /// `-PlainSyncTracking` (isolated runs only): iCloud sync's change tracking on, without iCloud,
+    /// so a perf run measures what the triggers cost.
+    var syncTracking: Bool { TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains("-PlainSyncTracking") }
     /// `-PlainSeedSitePermissions <site> camera=true,location=false`: remembered answers for one
     /// site (an origin such as `http://localhost:8080`), for UI tests and screenshots of Site
     /// Settings: a local page can't reach WebKit's prompts (they need a secure page). Debug only.
@@ -608,6 +651,7 @@ nonisolated struct LaunchOptions: Sendable {
         seedArchive = arguments.contains("-PlainSeedArchive")
         seedFullArchive = arguments.contains("-PlainSeedFullArchive")
         seedHistory = arguments.contains("-PlainSeedHistory")
+        seedOtherDevices = arguments.contains("-PlainFakeOtherDevices")
         if let index = arguments.firstIndex(of: "-PlainSeedSitePermissions"), arguments.indices.contains(index + 2) {
             let answers = arguments[index + 2].split(separator: ",").compactMap { pair -> (String, Bool)? in
                 let parts = pair.split(separator: "=")
@@ -713,6 +757,22 @@ nonisolated struct LaunchOptions: Sendable {
                 )
             }
             await database.historyRecorder.flush()
+        }
+        if seedOtherDevices {
+            let tabs: [(String, String, Double)] = [
+                ("https://en.wikipedia.org/wiki/Liquid_glass", "Liquid glass — Wikipedia", 5),
+                ("https://www.nytimes.com/section/food", "Food — The New York Times", 40),
+                ("https://developer.apple.com/documentation/webkit", "WebKit | Apple Developer Documentation", 300),
+            ]
+            let pad = tabs.map {
+                DeviceTab(url: URL(string: $0.0)!, title: $0.1, profileID: Profile.defaultID, lastActiveAt: Date().addingTimeInterval(-$0.2 * 60))
+            }
+            try? await database.saveOtherDevice(OtherDevice(id: "fake-pad", name: "Abe's iPad", kind: .pad, updatedAt: Date(), tabs: pad))
+            let phone = [DeviceTab(
+                url: URL(string: "https://arc.net/blog/farewell")!, title: "A farewell to Arc", profileID: Profile.defaultID,
+                lastActiveAt: Date().addingTimeInterval(-3600))]
+            try? await database.saveOtherDevice(OtherDevice(
+                id: "fake-phone", name: "Abe's iPhone", kind: .phone, updatedAt: Date().addingTimeInterval(-3600), tabs: phone))
         }
         guard seedFavorites else { return }
         let pages: [(String, String)] = [

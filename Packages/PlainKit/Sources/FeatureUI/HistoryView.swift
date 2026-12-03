@@ -34,6 +34,8 @@ public struct HistoryView: View {
             Button(Self.confirmButton(range), role: .destructive) {
                 Task { await model.clear(range) }
             }
+        } message: { _ in
+            if CloudSyncStatus.isOn { Text(CloudSyncStatus.clearsOtherDevices) }
         }
         .alert(model.errorMessage ?? "", isPresented: Binding(
             get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } }

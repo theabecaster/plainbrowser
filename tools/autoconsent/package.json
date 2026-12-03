@@ -8,7 +8,7 @@
     "build": "node build.mjs"
   },
   "dependencies": {
-    "@duckduckgo/autoconsent": "18.15.0"
+    "@duckduckgo/autoconsent": "18.17.0"
   },
   "devDependencies": {
     "esbuild": "0.25.12"

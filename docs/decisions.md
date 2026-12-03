@@ -6286,13 +6286,73 @@ cold start never starts in private tabs ever". Research: docs/research/private-l
 - **Leave Private and New Private Tab while locked:** Leave Private needs no unlock (Safari's
   swipe to the regular tabs). A new private tab opens behind the locked screen: one lock for all
   private tabs.
-- **Cold start is never private:** private tabs are never written down and the launch picture
-  skips private pages, so a relaunch, a link, the widget, Handoff, Spotlight, scene restoration
-  and a fold during launch all land in regular tabs. **The one stated exception** (owner,
-  2026-12-02: "Keep it"): the New Private Tab shortcut (App Intent) still opens an empty private
-  tab when it launches the app: the user asked for that tab, and nothing earlier comes back.
+- **Cold start is never private:** the launch picture skips private pages, so a relaunch, a
+  link, the widget, Handoff, Spotlight, scene restoration and a fold during launch all land in
+  regular tabs. **The one stated exception** (owner, 2026-12-02: "Keep it"): the New Private Tab
+  shortcut (App Intent) still opens an empty private tab when it launches the app. Until
+  2026-12-03 private tabs were never written down; they now come back locked ("Private tabs come
+  back, locked", below).
 - **`NSFaceIDUsageDescription`:** "Face ID unlocks your private tabs after you leave Plain, so
   nobody else can see them." A standard key, not one App Review rejects.
+
+## Private tabs come back, locked (2026-12-03, privpolish lane)
+
+Owner, 2026-12-03: "when I close the app all private mode tabs are gone for good. while I want
+to maintain always opening to regular tab mode, privat tabs should be maintained and only
+accessed through the auth (face id or touch id)"; "auth screen should auto show the face id or
+touch id system prompt"; "when I close a private tab and there's more private tabs it asks me for
+auth even though I never left the app"; "the app sometimes will not ask me for auth to go to
+private tab if I come to foreground from background". Owner's choices (asked by the lead):
+Safari's lock triggers stay; "Tabs only"; locked screen "Buttons low".
+
+- **Tabs only** (`FixedChoices.privateTabsSurviveRelaunch`, `PrivateTabsKeeper`,
+  `Storage/PrivateTabs.swift`): each private tab with a page keeps its address, title and
+  back/forward history (`interactionState`), per window and in order. The sites' data never
+  touches the disk: the private website data store stays non-persistent, so pages come back
+  signed out, as after Safari quits. No thumbnail, no sessionStorage, no split (a private split
+  comes back as its two tabs), no closed-tab batch, no history, Spotlight or Handoff, as before.
+- **Where:** one file, `PrivateTabs.plist` in the tab states' folder, not the database. It is
+  written with complete file protection (`NSFileProtectionComplete`): the system encrypts it with
+  a key that exists only while the device is unlocked. The database keeps the system's default
+  (readable after the first unlock), which background work on regular tabs needs; the private
+  tabs need none, so they get the strongest class. No encryption of our own: a key we kept would
+  sit in the keychain under a weaker class than the file's. A launch while the device is locked
+  cannot read the file: it is read again at `protectedDataDidBecomeAvailable` and is never
+  written over before it was read.
+- **When:** a second after a private tab changes (`FixedChoices.privateTabsSaveDelay`) and at
+  once as the app goes to the background. Read once per launch after the regular session, off its
+  critical path: nothing on screen waits for it.
+- **Gone from disk** when no private tab has a page: the last one closing, Close All Private
+  Tabs, Leave Private from an empty private tab. **Clear History and Data leaves it**, as it
+  leaves the private session on screen (`siteSettingsWereCleared`: "the private session itself
+  goes on"): the file is the private tabs, not history; closing them is how they go.
+- **Locked on the way back:** a launch is regular; the restored tabs lock at once when the device
+  can lock (a passcode is set; without one they come back open, as Safari's: nothing to lock
+  with). The New Private Tab shortcut's new tab opens behind the same lock.
+- **Face ID asks by itself** (`FixedChoices.privateUnlockAsksByItself`): banking and password
+  apps ask as their locked screen appears; Safari waits for a tap on Unlock. The owner asked for
+  the first. Once per appearance of the locked screen, in the window that is active and in front,
+  after the turn that put it up (the screen is drawn first); a cancel or failure never asks again
+  by itself, so the system sheet's own resign and become active can never loop: the button is the
+  retry. The next ask comes with the next appearance (the app leaves and returns, or the window
+  leaves private and comes back). Never for the app-switcher cover. Signpost `privateLock`
+  "auto ask".
+- **The lock follows the settled mode:** a window that stops showing private locks the tabs only
+  if no window shows private at the end of that turn. Closing a private tab clears the page
+  before the next private tab shows, in the same turn; it used to lock the rest (item 4).
+- **Only heard media holds the lock:** a muted autoplay video (news sites) counted as playing,
+  so leaving never locked and on return it played again (item 5). Now only playback that is not
+  muted (volume above zero) or a video in picture in picture holds it (`Tab.isPlayingAudibly`,
+  `UserScripts.mediaSource` hears `volumechange`). WebKit's own playback answer can't tell muted
+  from heard; it counts as heard only when the scripts see nothing playing (a player outside the
+  document, `new Audio()`).
+- **Locked screen, "Buttons low"** (`PrivateShield`): the mark in a soft Horizon disc with a
+  glow, "Private Browsing is Locked" and the hidden-tab count ("3 tabs hidden") in the upper
+  middle (`FixedChoices.privateLockMarkHeight`); a wide Unlock capsule and Leave Private low, in
+  thumb reach, over the private start screen's dawn. One centered column, 360 pt at most
+  (`privateLockColumnWidth`). The cover is the disc alone in the same place, so cover to locked
+  never jumps. It fades in when the user moves to private while locked, and out on unlock
+  (`Motion.privateUncover`).
 
 ## Back and Forward never swap on the top bar (2026-12-02, portraitbar lane)
 

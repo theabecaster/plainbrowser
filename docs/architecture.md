@@ -454,7 +454,10 @@ BrowserCore's `SystemAccess.swift`).
   projected travel passes half the width. A finger grabs a settling page. Past the last tab a New
   Tab card rubber-bands in (80 pt to open). The tabs menu has Next Tab / Previous Tab, naming the
   gesture.
-- **Private tabs:** `TabStore` keeps them in the window's private list and never persists them.
+- **Private tabs:** `TabStore` keeps them in the window's private list and never writes them to
+  the database. `PrivateTabsKeeper` (ShellUI) keeps those with a page for the next launch in one
+  file with complete file protection (`Storage/PrivateTabs.swift`): address, title and
+  `interactionState`, nothing of the sites' data; they come back locked (`PrivateLock`).
   The pool gives them one shared `WKWebsiteDataStore.nonPersistent()` (dropped when the last one
   closes, `endPrivateSession()`), never the warm web view, in-memory per-site choices, no state
   files and memory-only thumbnails. The chrome takes `Palette.privateGlassTint`; history and the

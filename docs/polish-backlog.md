@@ -116,6 +116,13 @@ and the pill's halo over dark pages are under "Device pass").
   locked. On a Touch ID iPhone (SE) the button reads "Unlock with Touch ID". With Face ID turned
   off for Plain in Settings the button reads "Unlock" and the passcode asks. The simulator has no
   passcode, so these run on a device only. Media: play a private video in picture in picture, or audio, leave and come back: still open; compare the app-switcher card with Safari's in the same state (Plain shows the private cover).
+- **Private polish (2026-12-03, privpolish lane):** on the Duo with Face ID: leave Plain from a
+  private page and come back: Face ID asks by itself as the locked screen shows, once; cancel
+  stays locked with no second ask; the button asks again. From a regular tab, the switcher's
+  Private side asks the same way. Quit Plain from the app switcher with private pages open,
+  launch: regular tabs, and the Private side is locked with the pages behind it (signed out).
+  A news site's muted autoplay video: leave and return, locked. Close a private tab with others
+  open (strip, ×, ⌘W): never asks.
 
 - **Sidebar drag to split, pinch to separate (2026-12-02, dragsplit lane):** on the Duo's inner
   screen, drag a tab onto another tab's row and rest: a tick as the row arms, a drop on release,

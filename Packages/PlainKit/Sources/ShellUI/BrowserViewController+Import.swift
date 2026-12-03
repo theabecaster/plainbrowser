@@ -6,7 +6,13 @@ enum BrowserDataImport {
     /// The system's import sheet (BrowserKit) works only for an app with the browser entitlement:
     /// the TestFlight app, not Plain Dev (`WebBrowserEntitlement`). Elsewhere the screen offers
     /// Safari's export and the file picker.
-    static var isAvailable: Bool { WebBrowserEntitlement.isPresent }
+    static var isAvailable: Bool {
+        #if DEBUG
+        // UI tests and captures of Plain Dev's screen in a build that has the entitlement.
+        if ProcessInfo.processInfo.arguments.contains("-PlainImportWithoutSystemSheet") { return false }
+        #endif
+        return WebBrowserEntitlement.isPresent
+    }
     /// User-defaults key: the start screen's Import offer retired (an import ran, or the profile
     /// kept something once), so it never comes back, not even after a clear.
     static let offerRetiredKey = "importOfferRetired"
@@ -118,6 +124,10 @@ extension BrowserViewController {
     /// The system's import sheet: another browser on the device, or "from files" (the picker).
     /// Cancelling it is silent; a failure falls back to the picker.
     private func chooseImportBrowser() {
+        #if DEBUG
+        // UI tests: the synthetic file, as if picked through the system's sheet.
+        if ProcessInfo.processInfo.arguments.contains("-PlainImportFixture") { return chooseImportFiles() }
+        #endif
         Signposts.signposter.emitEvent(Signposts.importChoose, "browser")
         guard let scene = view.window?.windowScene else { return chooseImportFiles() }
         let manager = BEBrowserDataImportManager(scene: scene)

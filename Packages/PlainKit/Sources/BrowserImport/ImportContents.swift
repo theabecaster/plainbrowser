@@ -79,6 +79,8 @@ public struct ImportResult: Sendable, Equatable {
     /// Stopped early: Cancel, or history deleted meanwhile (`historyCleared`).
     public var stopped = false
     public var historyCleared = false
+    /// New favorites past `FixedChoices.importMaxFavorites`, left out.
+    public var overLimit = 0
 
     public init() {}
 
@@ -142,8 +144,11 @@ public nonisolated struct ImportCollector: Sendable {
 /// UI tests' stand-in for a picked file (`-PlainImportFixture`): a synthetic Safari-style
 /// bookmarks file and history file, never anyone's real data.
 public nonisolated enum ImportFixture {
+    /// One moment per launch, so picking the fixture twice is the same export twice.
+    private static let exported = Date()
+
     /// Writes the files into a fresh temporary folder and returns them.
-    public static func write(now: Date = Date()) throws -> [URL] {
+    public static func write(now: Date = exported) throws -> [URL] {
         let folder = FileManager.default.temporaryDirectory.appending(path: "PlainImportFixture-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let bookmarks = """

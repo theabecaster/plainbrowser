@@ -37,9 +37,9 @@ nonisolated struct ZipReader {
         guard entry.flags & 0x1 == 0 else { throw ImportFailure.unreadable }  // encrypted
         guard entry.size <= limit else { throw ImportFailure.tooLarge }
         let local = entry.localHeaderOffset
-        guard local >= 0, local + 30 <= data.count, data.u32(at: local) == 0x0403_4B50 else { throw ImportFailure.unreadable }
+        guard data.fits(local, 30), data.u32(at: local) == 0x0403_4B50 else { throw ImportFailure.unreadable }
         let start = local + 30 + Int(data.u16(at: local + 26)) + Int(data.u16(at: local + 28))
-        guard start >= 0, entry.compressedSize >= 0, start + entry.compressedSize <= data.count else {
+        guard data.fits(start, entry.compressedSize) else {
             throw ImportFailure.unreadable
         }
         let packed = data.subdata(in: start..<start + entry.compressedSize)
@@ -69,7 +69,7 @@ nonisolated struct ZipReader {
         // ZIP64: the locator sits right before the record and points at the ZIP64 record.
         if eocd >= 20, data.u32(at: eocd - 20) == 0x0706_4B50 {
             let record = Int(clamping: data.u64(at: eocd - 12))
-            guard record >= 0, record + 56 <= data.count, data.u32(at: record) == 0x0606_4B50 else {
+            guard data.fits(record, 56), data.u32(at: record) == 0x0606_4B50 else {
                 throw ImportFailure.unreadable
             }
             count = Int(clamping: data.u64(at: record + 32))
@@ -79,7 +79,7 @@ nonisolated struct ZipReader {
         var entries: [Entry] = []
         var offset = directoryOffset
         for _ in 0..<count {
-            guard offset >= 0, offset + 46 <= data.count, data.u32(at: offset) == 0x0201_4B50 else {
+            guard data.fits(offset, 46), data.u32(at: offset) == 0x0201_4B50 else {
                 throw ImportFailure.unreadable
             }
             let flags = data.u16(at: offset + 8)
@@ -180,19 +180,25 @@ nonisolated enum CRC32 {
 }
 
 nonisolated extension Data {
+    /// Whether `length` bytes at `offset` are inside the data, without overflowing on hostile
+    /// offsets (a ZIP64 value clamped to `Int.max`).
+    func fits(_ offset: Int, _ length: Int) -> Bool {
+        offset >= 0 && length >= 0 && offset <= count && length <= count - offset
+    }
+
     /// Little-endian reads at a zero-based offset; out of range reads as 0.
     func u16(at offset: Int) -> UInt16 {
-        guard offset >= 0, offset + 2 <= count else { return 0 }
+        guard fits(offset, 2) else { return 0 }
         return UInt16(self[startIndex + offset]) | UInt16(self[startIndex + offset + 1]) << 8
     }
 
     func u32(at offset: Int) -> UInt32 {
-        guard offset >= 0, offset + 4 <= count else { return 0 }
+        guard fits(offset, 4) else { return 0 }
         return UInt32(u16(at: offset)) | UInt32(u16(at: offset + 2)) << 16
     }
 
     func u64(at offset: Int) -> UInt64 {
-        guard offset >= 0, offset + 8 <= count else { return 0 }
+        guard fits(offset, 8) else { return 0 }
         return UInt64(u32(at: offset)) | UInt64(u32(at: offset + 4)) << 32
     }
 }

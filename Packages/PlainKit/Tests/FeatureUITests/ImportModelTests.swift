@@ -9,8 +9,8 @@ import Testing
 /// the destination said when it matters.
 @MainActor
 @Suite struct ImportModelTests {
-    static let page = ImportedPage(url: URL(string: "https://a.example/")!, title: "A", date: Date(), count: 2)
-    static let contents = ImportContents(
+    nonisolated static let page = ImportedPage(url: URL(string: "https://a.example/")!, title: "A", date: Date(), count: 2)
+    nonisolated static let contents = ImportContents(
         favorites: [ImportedFavorite(url: URL(string: "https://f.example/")!, title: "F")],
         readingList: [],
         historySources: [

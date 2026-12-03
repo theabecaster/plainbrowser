@@ -85,6 +85,12 @@ public final class ImportModel {
         )
     }
 
+    /// The window closed: an import still running stops between batches (what was written stays).
+    isolated deinit {
+        task?.cancel()
+        progressDelay?.cancel()
+    }
+
     /// Reading or writing: the screen holds its rows still and a new file waits.
     public var isBusy: Bool { phase == .reading || phase == .importing }
 
@@ -299,8 +305,11 @@ public final class ImportModel {
         }
         let added = Wording.importAdded(parts.formatted(.list(type: .and)))
         if result.stopped { return Wording.importStopped + " " + added }
-        let already = result.offered - result.added
-        return already > 0 ? added + " " + Wording.importAlreadyThere(already) : added
+        var text = added
+        let already = result.offered - result.added - result.overLimit
+        if already > 0 { text += " " + Wording.importAlreadyThere(already) }
+        if result.overLimit > 0 { text += " " + Wording.importFavoritesLimit }
+        return text
     }
 }
 
@@ -314,6 +323,7 @@ extension Wording {
     static let importNoDoubles = String(localized: "Pages you already have aren't added twice.")
     static let importIntoRegular = String(localized: "They go into your regular favorites, history and reading list, not private browsing.")
     static func importInto(_ profile: String) -> String { String(localized: "Into \(profile).") }
+    static let importFavoritesLimit = String(localized: "Plain keeps up to \(FixedChoices.importMaxFavorites.formatted()) favorites from one import.")
     static let importAllThere = String(localized: "Everything in this file is already in Plain.")
     static let importStopped = String(localized: "Import stopped.")
     static let importStoppedNothing = String(localized: "Import stopped before anything was added.")

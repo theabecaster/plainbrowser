@@ -30,6 +30,9 @@ public final class FeatureSheets {
     private var favoritesModel: FavoritesModel?
     /// The window's import, kept so leaving its screen never stops it (docs/research/import.md).
     private var importModel: ImportModel?
+    /// The database `importModel` writes into: a model kept through a profile switch (it was
+    /// running) is replaced once idle, so the next import goes to the window's profile.
+    private weak var importDatabase: AppDatabase?
     /// Where an import goes now (the window's profile, private or not), read each time the screen
     /// opens; the shell sets it.
     var importDestination: () -> ImportModel.Destination = { .init(profileName: nil, fromPrivateWindow: false) }
@@ -75,11 +78,12 @@ public final class FeatureSheets {
 
     /// The window's import over its profile's data; nil while that is not open.
     func makeImportModel() -> ImportModel? {
-        if let importModel {
+        if let importModel, importModel.isBusy || importDatabase === activeDatabase {
             importModel.update(destination: importDestination())
             return importModel
         }
         guard let database = activeDatabase else { return nil }
+        importDatabase = database
         let model = ImportModel(
             destination: importDestination(), offersSystemImport: BrowserDataImport.isAvailable, database: database
         )

@@ -6,10 +6,13 @@ import XCTest
 /// what came in. Captures each step for the matrix.
 @MainActor
 final class ImportCaptureTests: XCTestCase {
-    private func launch() -> XCUIApplication {
+    /// - Parameter systemSheet: false shows Plain Dev's screen (Export from Safari, Choose File)
+    ///   even in a build with the browser entitlement.
+    private func launch(systemSheet: Bool = true) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore", "-PlainImportFixture"]
+        if !systemSheet { app.launchArguments.append("-PlainImportWithoutSystemSheet") }
         app.launch()
         XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 5))
         return app
@@ -31,18 +34,20 @@ final class ImportCaptureTests: XCTestCase {
 
     /// Choose (the fixture), the summary, Import, the result.
     private func runImport(_ app: XCUIApplication, prefix: String) {
-        let choose = app.buttons["import.chooseFile"]
-        XCTAssertTrue(choose.waitForExistence(timeout: 3))
+        let browser = app.buttons["import.chooseBrowser"]
+        let file = app.buttons["import.chooseFile"]
+        XCTAssertTrue(browser.waitForExistence(timeout: 3) || file.exists, "a way to choose")
+        let choose = browser.exists ? browser : file
         shot("\(prefix)-choose")
         choose.tap()
-        let favorites = app.descendants(matching: .any)["import.count.favorites"]
+        let favorites = app.staticTexts.matching(identifier: "import.count.favorites").firstMatch
         XCTAssertTrue(favorites.waitForExistence(timeout: 5), "the summary shows what the file holds")
         XCTAssertTrue(favorites.label.contains("2 Favorites"), favorites.label)
-        XCTAssertTrue(app.descendants(matching: .any)["import.count.history"].label.contains("3 History Pages"))
-        XCTAssertTrue(app.descendants(matching: .any)["import.count.readingList"].label.contains("1 Reading List Page"))
+        XCTAssertTrue(app.staticTexts.matching(identifier: "import.count.history").firstMatch.label.contains("3 History Pages"))
+        XCTAssertTrue(app.staticTexts.matching(identifier: "import.count.readingList").firstMatch.label.contains("1 Reading List Page"))
         shot("\(prefix)-summary")
         app.buttons["import.start"].tap()
-        let result = app.descendants(matching: .any)["import.result"]
+        let result = app.staticTexts.matching(identifier: "import.result").firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 10))
         XCTAssertTrue(result.label.contains("Added 2 favorites, 3 history pages, and 1 reading list page."), result.label)
         shot("\(prefix)-done")
@@ -60,7 +65,7 @@ final class ImportCaptureTests: XCTestCase {
         app.buttons["import.another"].tap()
         XCTAssertTrue(app.buttons["import.start"].waitForExistence(timeout: 5))
         app.buttons["import.start"].tap()
-        let again = app.descendants(matching: .any)["import.result"]
+        let again = app.staticTexts.matching(identifier: "import.result").firstMatch
         XCTAssertTrue(again.waitForExistence(timeout: 10))
         XCTAssertTrue(again.label.contains("Everything in this file is already in Plain."), again.label)
         app.buttons["BackButton"].tap()
@@ -76,7 +81,8 @@ final class ImportCaptureTests: XCTestCase {
     }
 
     func testStartScreenOffersImportUntilSomethingIsKept() {
-        let app = launch()
+        // Plain Dev's screen: Export from Safari and Choose File.
+        let app = launch(systemSheet: false)
         closeField(app)
         let offer = app.buttons["start.import"]
         XCTAssertTrue(offer.waitForExistence(timeout: 5), "a new profile's start screen offers Import")

@@ -20,11 +20,11 @@ import Testing
             ImportedFavorite(url: url("https://a.example/#/settings"), title: "Settings"),
             ImportedFavorite(url: url("https://a.example/#/inbox"), title: "Inbox twice"),
         ]
-        #expect(try await database.importFavorites(imported) == 2)
+        #expect(try await database.importFavorites(imported).added == 2)
         #expect(try await database.favorites().map(\.title) == ["Mine", "Inbox", "Settings"])
         #expect(try await database.favorites().map(\.position) == [0, 1, 2])
-        #expect(try await database.importFavorites(imported) == 0, "the same file again adds nothing")
-        #expect(try await database.importFavorites([ImportedFavorite(url: url("https://b.example/"), title: nil)], limit: 0) == 0)
+        #expect(try await database.importFavorites(imported).added == 0, "the same file again adds nothing")
+        #expect(try await database.importFavorites([ImportedFavorite(url: url("https://b.example/"), title: nil)], limit: 0) == (0, 1))
     }
 
     @Test func readingListKeepsWhatIsAlreadySavedAndSearchesImports() async throws {
@@ -36,13 +36,13 @@ import Testing
             ImportedReadingItem(url: url("https://news.example/tides"), title: "Tides, Slowly", addedAt: days(3)),
             ImportedReadingItem(url: url("https://news.example/read"), title: "Opened", addedAt: days(4), readAt: days(2)),
         ]
-        #expect(try await database.importReadingList(items) == 2)
+        #expect(try await database.importReadingList(items).added == 2)
         let list = try await database.readingList()
         #expect(list.first { $0.url == url("https://news.example/a") }?.title == "Mine")
         #expect(list.first { $0.url == url("https://news.example/a") }?.isRead == true)
         #expect(list.first { $0.title == "Opened" }?.isRead == true)
         #expect(try await database.readingList(matching: "tides").map(\.title) == ["Tides, Slowly"])
-        #expect(try await database.importReadingList(items) == 0)
+        #expect(try await database.importReadingList(items).added == 0)
     }
 
     @Test func historyKeepsDatesAndWeighsPagesByTheirVisitCount() async throws {
@@ -51,7 +51,7 @@ import Testing
             ImportedPage(url: url("https://daily.example/"), title: "Daily", date: days(2), count: 40),
             ImportedPage(url: url("https://once.example/"), title: "Once", date: days(2), count: 1),
         ]
-        #expect(try await database.importHistory(pages) == 2)
+        #expect(try await database.importHistory(pages).added == 2)
         let visits = try await database.recentVisits(limit: 10)
         #expect(visits.count == 2)
         #expect(visits.allSatisfy { abs($0.visitedAt.timeIntervalSince(days(2))) < 0.01 }, "the History screen shows them on their day")
@@ -72,10 +72,10 @@ import Testing
     @Test func reimportingTheSameExportChangesNothingAndANewerOneReplacesIt() async throws {
         let database = try AppDatabase.inMemory()
         let first = [ImportedPage(url: url("https://a.example/"), title: "A", date: days(5), count: 3)]
-        #expect(try await database.importHistory(first) == 1)
-        #expect(try await database.importHistory(first) == 0)
+        #expect(try await database.importHistory(first).added == 1)
+        #expect(try await database.importHistory(first).added == 0)
         let later = [ImportedPage(url: url("https://a.example/"), title: "A new", date: days(1), count: 5)]
-        #expect(try await database.importHistory(later) == 1)
+        #expect(try await database.importHistory(later).added == 1)
         let (visits, count) = try await database.writer.read { db in
             (
                 try Int.fetchOne(db, sql: "SELECT count(*) FROM historyVisit") ?? 0,
@@ -84,7 +84,7 @@ import Testing
         }
         #expect(visits == 1, "one imported row per page")
         #expect(count == 5, "a later export's count replaces the earlier one, never adds to it")
-        #expect(try await database.importHistory(first) == 0, "an older export changes nothing")
+        #expect(try await database.importHistory(first).added == 0, "an older export changes nothing")
     }
 
     @Test func singleVisitsSkipOnesAlreadyStoredAndLocalVisitsStay() async throws {
@@ -94,8 +94,8 @@ import Testing
             ImportedPage(url: url("https://a.example/"), title: "Theirs, older", date: days(3)),
             ImportedPage(url: url("https://a.example/"), title: "Theirs", date: days(4)),
         ]
-        #expect(try await database.importHistory(visits) == 2)
-        #expect(try await database.importHistory(visits) == 0)
+        #expect(try await database.importHistory(visits).added == 2)
+        #expect(try await database.importHistory(visits).added == 0)
         let place = try await database.writer.read { db in
             try Row.fetchOne(db, sql: "SELECT title, visitCount FROM historyPlace").map { (title: $0["title"] as String, count: $0["visitCount"] as Int) }!
         }
@@ -103,6 +103,14 @@ import Testing
         #expect(place.count == 3)
         #expect(try await database.searchHistory("a.ex").map(\.url) == [url("https://a.example/")])
         #expect(try await database.visits(matching: "Mine", limit: 10).count == 3)
+    }
+
+    @Test func manyVisitsToOnePageRebuildItOncePerBatch() async throws {
+        let database = try AppDatabase.inMemory()
+        let visits = (0..<2_000).map { ImportedPage(url: url("https://busy.example/"), title: "Busy", date: days(Double($0) / 100)) }
+        #expect(try await database.importHistory(visits).added == 2_000)
+        let count = try await database.writer.read { db in try Int.fetchOne(db, sql: "SELECT visitCount FROM historyPlace") }
+        #expect(count == 2_000)
     }
 
     @Test func aPartialClearKeepsAnOlderImportsWeight() async throws {
@@ -141,8 +149,13 @@ import Testing
         await #expect(throws: HistoryImportStopped.self) {
             try await recorder.importBatch(generation: generation) { _ in 1 }
         }
+        // An import whose generation was taken before the clear (when it began, before its
+        // favorites) writes no history.
+        let stale = try await database.importHistory(
+            [ImportedPage(url: url("https://c.example/"), title: nil, date: days(1))], generation: generation)
+        #expect(stale == ImportWrite(added: 0, stop: .historyCleared))
         // A fresh import starts from the new generation.
-        #expect(try await database.importHistory([ImportedPage(url: url("https://b.example/"), title: nil, date: days(1))]) == 1)
+        #expect(try await database.importHistory([ImportedPage(url: url("https://b.example/"), title: nil, date: days(1))]).added == 1)
         #expect(try await database.keptCounts().historyPages == 1, "only the fresh import's page")
     }
 
@@ -156,8 +169,10 @@ import Testing
                 if done == FixedChoices.importBatchSize { withUnsafeCurrentTask { $0?.cancel() } }
             }
         }
-        await #expect(throws: CancellationError.self) { try await task.value }
-        #expect(try await database.keptCounts().historyPages == FixedChoices.importBatchSize, "the written batch stays")
+        let result = try await task.value
+        #expect(result.stop == .cancelled)
+        #expect(result.added == FixedChoices.importBatchSize, "the written batch is counted")
+        #expect(try await database.keptCounts().historyPages == FixedChoices.importBatchSize, "and stays")
     }
 
     @Test func importedPagesAreFoundThroughTheFirstIndexToo() async throws {
@@ -185,6 +200,28 @@ import Testing
         #expect(count["count"] as Int? == nil, "a visit recorded before stands for one")
     }
 
+    /// SQLite narrows the favorites before the exact match, and never drops one the exact match
+    /// keeps: folded letters, percent escapes, LIKE's own characters.
+    @Test func narrowedFavoritesStillMatchLikeBefore() async throws {
+        let database = try AppDatabase.inMemory()
+        _ = try await database.importFavorites([
+            ImportedFavorite(url: url("https://cafe.example/menu"), title: "Café Menu"),
+            ImportedFavorite(url: url("https://www.shop.example/caf%C3%A9"), title: "Shop"),
+            ImportedFavorite(url: url("https://deals.example/"), title: "50% off_today"),
+            ImportedFavorite(url: url("https://other.example/"), title: "Other"),
+        ])
+        let inputs = ["café menu", "cafe", "50% off_", "50_ off", "sh", "ot"]
+        let found = try await database.writer.read { db in
+            try inputs.map { try AppDatabase.favoriteMatches($0, in: db).map(\.title) }
+        }
+        #expect(found[0] == ["Café Menu"])
+        #expect(found[1] == ["Café Menu", "Shop"], "folded, and through the percent escape")
+        #expect(found[2] == ["50% off_today"])
+        #expect(found[3] == [])
+        #expect(found[4] == ["Shop"], "past www.")
+        #expect(found[5] == ["Other"])
+    }
+
     /// Favorites are read whole for each keystroke (`favoriteMatches`): an import's thousands must
     /// still be quick.
     @Test func manyFavoritesStillSearchQuickly() async throws {
@@ -194,12 +231,14 @@ import Testing
         }
         _ = try await database.importFavorites(favorites)
         let clock = ContinuousClock()
-        let elapsed = try await database.writer.read { db in
-            clock.measure {
-                for text in ["s", "si", "sit", "site1", "bookmark 12"] { _ = try? AppDatabase.favoriteMatches(text, in: db) }
-            }
+        let worst = try await database.writer.read { db in
+            ["s", "si", "sit", "site1", "bookmark 12"].map { text in
+                clock.measure { _ = try? AppDatabase.favoriteMatches(text, in: db) }
+            }.max() ?? .zero
         }
-        // Five keystrokes; a debug build on a shared Mac.
-        #expect(elapsed < .milliseconds(150), "\(elapsed)")
+        print("favoriteMatches with \(FixedChoices.importMaxFavorites) favorites, worst keystroke: \(worst)")
+        // The address bar's whole keystroke budget is 16 ms (docs/plan.md); favorites take a
+        // small share of it.
+        #expect(worst < .milliseconds(8), "\(worst)")
     }
 }

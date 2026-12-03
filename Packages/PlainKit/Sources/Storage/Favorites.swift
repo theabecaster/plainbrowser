@@ -114,31 +114,69 @@ extension AppDatabase {
     /// Favorites whose title or address contains every typed word, in favorites order, with the
     /// page's history frecency attached when it has one. Like history, input shorter than
     /// `FixedChoices.minTitleSearchLength` matches only addresses that start with it.
-    static func favoriteMatches(_ text: String, in db: Database) throws -> [PageCandidate] {
+    ///
+    /// At most `limit`, the ones the address bar ranks first (by frecency, then the favorites'
+    /// order), so a short input that matches thousands of imported favorites stops early.
+    static func favoriteMatches(
+        _ text: String, limit: Int = FixedChoices.maxPageSuggestions, in db: Database
+    ) throws -> [PageCandidate] {
         let words = fold(text).split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty else { return [] }
         let addressOnly = text.count < FixedChoices.minTitleSearchLength
-        let rows = try Row.fetchAll(
+        // An import can bring thousands of favorites (`FixedChoices.importMaxFavorites`), so SQLite
+        // narrows them first: a typed ASCII word must appear in the address or title, ignoring
+        // ASCII case (`LIKE`). Rows it can't judge pass through to the exact check below: any
+        // with a character past ASCII (folding could make it match) or a percent escape in the
+        // address (decoded before matching). Words past ASCII skip the narrowing.
+        var filters: [String] = []
+        var arguments: [String] = []
+        func escaped(_ word: String) -> String {
+            word.replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_")
+        }
+        if addressOnly {
+            // The first word starts the address: right after the scheme, or after its `www.`.
+            if let word = words.first, word.allSatisfy(\.isASCII) {
+                filters.append("(url LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\')")
+                arguments += ["%://" + escaped(word) + "%", "%://www." + escaped(word) + "%"]
+            }
+        } else {
+            for word in words where word.allSatisfy(\.isASCII) {
+                filters.append("haystack LIKE ? ESCAPE '\\'")
+                arguments.append("%" + escaped(word) + "%")
+            }
+        }
+        let narrowing = filters.isEmpty ? "" : """
+            WHERE (\(filters.joined(separator: " AND ")))
+               OR haystack GLOB '*[^ -~]*' OR instr(url, '%') > 0
+            """
+        let rows = try Row.fetchCursor(
             db,
             sql: """
-            SELECT f.url, COALESCE(f.title, p.title) AS title, p.frecency
-            FROM \(Schema.favorite) f
-            LEFT JOIN \(Schema.historyPlace) p ON p.url = f.url
-            ORDER BY f.position
-            """
+            SELECT url, title, frecency FROM (
+                SELECT f.url AS url, COALESCE(f.title, p.title) AS title, p.frecency AS frecency, f.position AS position,
+                       f.url || ' ' || COALESCE(f.title, p.title, '') AS haystack
+                FROM \(Schema.favorite) f
+                LEFT JOIN \(Schema.historyPlace) p ON p.url = f.url
+            )
+            \(narrowing)
+            ORDER BY frecency IS NULL, frecency DESC, position
+            """,
+            arguments: StatementArguments(arguments)
         )
-        // Favorites are a short list, so filtering here is cheaper than building a LIKE query.
-        return rows.compactMap { row in
-            guard let url = URL(string: row["url"]) else { return nil }
+        var matches: [PageCandidate] = []
+        while matches.count < limit, let row = try rows.next() {
+            guard let url = URL(string: row["url"]) else { continue }
             let title: String? = row["title"]
             let address = fold(HistoryPlace.searchableAddress(url))
             if addressOnly {
-                guard address.hasPrefix(words[0]) else { return nil }
+                guard address.hasPrefix(words[0]) else { continue }
             } else {
                 let haystack = address + " " + fold(title ?? "")
-                guard words.allSatisfy({ haystack.contains($0) }) else { return nil }
+                guard words.allSatisfy({ haystack.contains($0) }) else { continue }
             }
-            return PageCandidate(url: url, title: title, frecency: row["frecency"], isFavorite: true)
+            matches.append(PageCandidate(url: url, title: title, frecency: row["frecency"], isFavorite: true))
         }
+        return matches
     }
 }

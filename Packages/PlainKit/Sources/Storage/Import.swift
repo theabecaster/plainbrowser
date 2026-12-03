@@ -51,25 +51,53 @@ public struct ImportedPage: Hashable, Sendable {
     }
 }
 
+/// What a batched import wrote, and why it stopped early if it did. Batches already written
+/// stay, so a stopped import still reports them.
+public struct ImportWrite: Sendable, Equatable {
+    public enum Stop: Sendable, Equatable {
+        /// Cancelled between batches.
+        case cancelled
+        /// History was deleted or cleared since the import began.
+        case historyCleared
+    }
+
+    public var added = 0
+    public var stop: Stop?
+
+    public init(added: Int = 0, stop: Stop? = nil) {
+        self.added = added
+        self.stop = stop
+    }
+}
+
 extension AppDatabase {
+    /// The history writer's generation now (`HistoryRecorder`): pass it to `importHistory` from
+    /// when the whole import began, so a clear at any point of it stops its history.
+    public func importGeneration() async -> Int {
+        await historyRecorder.generation
+    }
+
     /// Adds the favorites not already there, after the existing ones in the given order, at most
-    /// `limit`. Returns how many were added. One write: favorites are a short list.
+    /// `limit`. Returns how many were added and how many new ones were over the limit. One write:
+    /// favorites are a short list.
     public func importFavorites(
         _ favorites: [ImportedFavorite], limit: Int = FixedChoices.importMaxFavorites
-    ) async throws -> Int {
-        guard !favorites.isEmpty, limit > 0 else { return 0 }
+    ) async throws -> (added: Int, overLimit: Int) {
+        guard !favorites.isEmpty else { return (0, 0) }
         return try await writer.write { db in
             var known = Set(try String.fetchAll(db, sql: "SELECT url FROM \(Schema.favorite)").map(Self.favoriteKey))
             var next = try Int.fetchOne(db, sql: "SELECT COALESCE(MAX(position) + 1, 0) FROM \(Schema.favorite)") ?? 0
             var added = 0
-            for item in favorites where added < limit {
+            var overLimit = 0
+            for item in favorites {
                 guard known.insert(Self.favoriteKey(item.url.absoluteString)).inserted else { continue }
+                guard added < limit else { overLimit += 1; continue }
                 var favorite = Favorite(id: nil, url: item.url, title: item.title, position: next)
                 try favorite.insert(db)
                 next += 1
                 added += 1
             }
-            return added
+            return (added, overLimit)
         }
     }
 
@@ -84,28 +112,38 @@ extension AppDatabase {
     }
 
     /// Adds the pages not already in the reading list; a page already saved keeps its state and
-    /// copy. Returns how many were added.
-    public func importReadingList(_ items: [ImportedReadingItem]) async throws -> Int {
-        guard !items.isEmpty else { return 0 }
-        var added = 0
+    /// copy. Cancelling stops between batches; what was written is counted.
+    public func importReadingList(_ items: [ImportedReadingItem]) async throws -> ImportWrite {
+        var result = ImportWrite()
         for start in stride(from: 0, to: items.count, by: FixedChoices.importBatchSize) {
-            try Task.checkCancellation()
+            guard !Task.isCancelled else { result.stop = .cancelled; return result }
             let batch = items[start..<min(items.count, start + FixedChoices.importBatchSize)]
-            added += try await writer.write { db in
-                var added = 0
-                for item in batch {
-                    guard try ReadingListItem.filter(Column("url") == item.url).fetchCount(db) == 0 else { continue }
-                    var row = ReadingListItem(
-                        id: nil, url: item.url, address: HistoryPlace.searchableAddress(item.url), title: item.title,
-                        siteName: nil, excerpt: nil, addedAt: item.addedAt, readAt: item.readAt, copyLength: nil
-                    )
-                    try row.insert(db)
-                    added += 1
-                }
-                return added
+            let added: Int
+            do {
+                added = try await Self.writeReadingList(batch, to: writer)
+            } catch is CancellationError {
+                result.stop = .cancelled
+                return result
             }
+            result.added += added
         }
-        return added
+        return result
+    }
+
+    private static func writeReadingList(_ batch: ArraySlice<ImportedReadingItem>, to writer: any DatabaseWriter) async throws -> Int {
+        try await writer.write { db in
+            var added = 0
+            for item in batch {
+                guard try ReadingListItem.filter(Column("url") == item.url).fetchCount(db) == 0 else { continue }
+                var row = ReadingListItem(
+                    id: nil, url: item.url, address: HistoryPlace.searchableAddress(item.url), title: item.title,
+                    siteName: nil, excerpt: nil, addedAt: item.addedAt, readAt: item.readAt, copyLength: nil
+                )
+                try row.insert(db)
+                added += 1
+            }
+            return added
+        }
     }
 
     /// Merges `pages` into history, `FixedChoices.importBatchSize` at a time, each batch its own
@@ -115,27 +153,36 @@ extension AppDatabase {
     /// Never doubles: a page with a `count` keeps one imported row per address, replaced only by
     /// a newer one (a later export); a single visit at the same address and moment as a stored one
     /// is skipped. Visits Plain recorded itself are never touched. A delete or clear of history
-    /// while this runs stops it (`HistoryImportStopped`): what it wrote before is cleared with the
-    /// rest, and nothing after is written. Cancelling stops it between batches.
+    /// since `generation` (`importGeneration()`, taken when the whole import began; now when nil)
+    /// stops it: what it wrote before is cleared with the rest, and nothing after is written.
+    /// Cancelling stops it between batches.
     ///
     /// - Parameter progress: pages handled so far, after each batch.
     public func importHistory(
-        _ pages: [ImportedPage], progress: @Sendable (Int) -> Void = { _ in }
-    ) async throws -> Int {
-        guard !pages.isEmpty else { return 0 }
-        let generation = await historyRecorder.generation
-        var changed = 0
+        _ pages: [ImportedPage], generation: Int? = nil, progress: @Sendable (Int) -> Void = { _ in }
+    ) async throws -> ImportWrite {
+        var result = ImportWrite()
+        guard !pages.isEmpty else { return result }
+        let generation = if let generation { generation } else { await historyRecorder.generation }
         var done = 0
         for start in stride(from: 0, to: pages.count, by: FixedChoices.importBatchSize) {
-            try Task.checkCancellation()
+            guard !Task.isCancelled else { result.stop = .cancelled; return result }
             let batch = Array(pages[start..<min(pages.count, start + FixedChoices.importBatchSize)])
-            changed += try await historyRecorder.importBatch(generation: generation) { writer in
-                try await writer.write { db in try Self.writeImported(batch, in: db) }
+            do {
+                result.added += try await historyRecorder.importBatch(generation: generation) { writer in
+                    try await writer.write { db in try Self.writeImported(batch, in: db) }
+                }
+            } catch is HistoryImportStopped {
+                result.stop = .historyCleared
+                return result
+            } catch is CancellationError {
+                result.stop = .cancelled
+                return result
             }
             done += batch.count
             progress(done)
         }
-        return changed
+        return result
     }
 
     private static func writeImported(_ pages: [ImportedPage], in db: Database) throws -> Int {
@@ -149,6 +196,7 @@ extension AppDatabase {
         let update = try db.cachedStatement(
             sql: "UPDATE \(Schema.historyVisit) SET title = ?, visitedAt = ?, count = ? WHERE id = ?")
         var changed = 0
+        var touched: Set<String> = []
         for page in pages {
             let url = page.url.absoluteString
             if let count = page.count {
@@ -169,9 +217,11 @@ extension AppDatabase {
                 guard !seen else { continue }
                 try insert.execute(arguments: [url, page.title, page.date, VisitKind.link.rawValue, nil])
             }
-            try HistoryPlace.rebuild(url: url, in: db)
+            touched.insert(url)
             changed += 1
         }
+        // Once per page, however many of its visits the batch held (Takeout lists each visit).
+        for url in touched { try HistoryPlace.rebuild(url: url, in: db) }
         return changed
     }
 

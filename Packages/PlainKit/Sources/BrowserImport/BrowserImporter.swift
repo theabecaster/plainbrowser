@@ -23,22 +23,35 @@ public nonisolated enum BrowserImporter {
         var result = ImportResult()
         result.offered = contents.favorites.count + contents.readingList.count + history.count
         let total = Double(max(1, result.offered))
+        // From the start: a clear while favorites or the reading list are written stops the
+        // history too.
+        let generation = await database.importGeneration()
+        func stop(_ reason: ImportWrite.Stop?) -> Bool {
+            guard let reason else { return false }
+            result.stopped = true
+            result.historyCleared = reason == .historyCleared
+            return true
+        }
         do {
             try Task.checkCancellation()
-            result.favorites = try await database.importFavorites(contents.favorites)
+            let favorites = try await database.importFavorites(contents.favorites)
+            result.favorites = favorites.added
+            result.overLimit = favorites.overLimit
             progress(Double(contents.favorites.count) / total)
-            try Task.checkCancellation()
-            result.readingList = try await database.importReadingList(contents.readingList)
-            let before = contents.favorites.count + contents.readingList.count
-            progress(Double(before) / total)
-            result.historyPages = try await database.importHistory(history) { done in
-                progress(Double(before + done) / total)
+            let readingList = try await database.importReadingList(contents.readingList)
+            result.readingList = readingList.added
+            if !stop(readingList.stop) {
+                let before = contents.favorites.count + contents.readingList.count
+                progress(Double(before) / total)
+                let pages = try await database.importHistory(history, generation: generation) { done in
+                    progress(Double(before + done) / total)
+                }
+                result.historyPages = pages.added
+                _ = stop(pages.stop)
             }
         } catch is CancellationError {
-            result.stopped = true
-        } catch is HistoryImportStopped {
-            result.stopped = true
-            result.historyCleared = true
+            // GRDB refuses a write once the task is cancelled; what was written is counted.
+            _ = stop(.cancelled)
         }
         signposter.emitEvent(Signposts.importDone, "added \(result.added) of \(result.offered)")
         return result

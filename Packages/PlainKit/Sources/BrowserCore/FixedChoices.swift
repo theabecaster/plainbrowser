@@ -1573,4 +1573,25 @@ public enum FixedChoices {
     /// 8 to 17 ms apart, so 0.1 s leaves room for a dropped frame or two, and a page that rested
     /// and then jumped to its top is never taken for one (code review, round 2).
     public static let pageTopEaseFrameGap: Double = 0.1
+
+    // MARK: Hide Distracting Items
+
+    /// The largest share of the viewport an item may cover and still be hidden: past it the tap
+    /// is refused, so the page itself (its body, main column or a full-screen dimmer) is never
+    /// what goes. 0.8 leaves a full-width banner, a sidebar or a bottom sheet hideable on a phone,
+    /// and stops at what is effectively the whole screen (Safari never hides the page either).
+    public static let hiddenItemMaxViewportShare: Double = 0.8
+    /// The most items kept per site: more than anyone hides by hand on one site; past it the
+    /// oldest goes, so a site's rule stays small to parse at every page start.
+    public static let hiddenItemsPerSite = 24
+    /// The longest selector kept (characters). A robust one is a short id or class path; a longer
+    /// one is a brittle position path that would hide something else on the next visit.
+    public static let hiddenItemSelectorLimit = 300
+    /// The most stored data (UTF-8 bytes of the sites' selectors) every page's start script
+    /// carries: 16 KB parses in well under a millisecond. Past it the site changed longest ago
+    /// is forgotten.
+    public static let hiddenItemsTotalLimit = 16 * 1024
+    /// How many ancestor steps a position path (`:nth-of-type`) may take from a stable id: farther
+    /// and it depends on layout that changes between pages of a site, so the tap is refused.
+    public static let hiddenItemPathSteps = 4
 }

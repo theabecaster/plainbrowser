@@ -302,6 +302,96 @@ final class StoragePageAppearanceStore: PageAppearanceStore {
     }
 }
 
+/// The items hidden per site (Hide Distracting Items). Every page's start script is built from
+/// them, so they answer from memory, complete at launch: a launch copy in user defaults
+/// (`TestIsolation.defaults`) is read as the app starts, so a restored tab never shows a hidden
+/// item for a moment. Storage is the store of record, read once after the first frame; changes go
+/// to memory and the copy at once, to Storage behind them in order; a change made before the
+/// stored list arrived wins over it. Private tabs never reach it (the pool keeps theirs in
+/// memory). Every window's pool follows it (`observe`).
+final class StorageHiddenItemsStore: HiddenItemsStore {
+    static let launchKey = "PlainHiddenItems"
+    private(set) var choices: HiddenItemsChoices
+    /// Lists set before the stored ones arrived, applied on top of them.
+    private var editsBeforeLoad: [String: [String]] = [:]
+    private var isLoaded = false
+    private var lastWrite: Task<Void, Never>?
+    private let database: DatabaseProvider
+    private let defaults: UserDefaults
+    private var observers: [() -> Void] = []
+
+    init(database: @escaping DatabaseProvider, defaults: UserDefaults = TestIsolation.defaults) {
+        self.database = database
+        self.defaults = defaults
+        choices = Self.launchCopy(defaults.dictionary(forKey: Self.launchKey))
+        onSiteSettingsCleared { [weak self] in self?.removeAll() }
+    }
+
+    /// `observer` runs on the main thread after every change (each window's pool rebuilds its
+    /// scripts and tells its open pages).
+    func observe(_ observer: @escaping () -> Void) {
+        observers.append(observer)
+    }
+
+    /// Clear History and Data: every site shows everything again; the rows go again behind any
+    /// write still queued.
+    func removeAll() {
+        editsBeforeLoad = [:]
+        isLoaded = true
+        replace(with: HiddenItemsChoices())
+        let previous = lastWrite
+        let database = database
+        lastWrite = Task {
+            await previous?.value
+            try? await database()?.clearSiteSettings([.hiddenItems])
+        }
+    }
+
+    /// Reads the stored lists off the main thread. Call once, after the first frame.
+    func load() async {
+        guard !isLoaded, let database = await database() else { return }
+        // A failed read keeps the launch copy (and the next launch reads again).
+        guard let stored = try? await database.siteHiddenItems(), !isLoaded else { return }
+        let order = stored.sorted { $0.value.changed < $1.value.changed }.map(\.key)
+        var loaded = HiddenItemsChoices(sites: stored.mapValues(\.selectors), order: order)
+        for (site, selectors) in editsBeforeLoad { loaded.set(selectors, forSite: site) }
+        editsBeforeLoad = [:]
+        isLoaded = true
+        replace(with: loaded)
+    }
+
+    func setItems(_ selectors: [String], forSite site: String) {
+        var next = choices
+        next.set(selectors, forSite: site)
+        if !isLoaded { editsBeforeLoad[site] = selectors }
+        let evicted = Set(choices.sites.keys).subtracting(next.sites.keys).subtracting([site])
+        let kept = next.sites[site] ?? []
+        replace(with: next)
+        let previous = lastWrite
+        let database = database
+        let now = Date().timeIntervalSince1970
+        lastWrite = Task {
+            await previous?.value
+            try? await database()?.setSiteHiddenItems(kept, forSite: site, changed: now)
+            // Sites the total cap let go of (`FixedChoices.hiddenItemsTotalLimit`).
+            for gone in evicted { try? await database()?.setSiteHiddenItems([], forSite: gone, changed: now) }
+        }
+    }
+
+    /// Puts `next` in effect, keeps the launch copy and tells the observers, when it changed.
+    private func replace(with next: HiddenItemsChoices) {
+        guard next != choices else { return }
+        choices = next
+        defaults.set(["sites": next.sites, "order": next.order] as [String: Any], forKey: Self.launchKey)
+        for observer in observers { observer() }
+    }
+
+    private static func launchCopy(_ stored: [String: Any]?) -> HiddenItemsChoices {
+        guard let stored, let sites = stored["sites"] as? [String: [String]] else { return HiddenItemsChoices() }
+        return HiddenItemsChoices(sites: sites, order: stored["order"] as? [String] ?? [])
+    }
+}
+
 /// The sites where cookie banner handling is off. Every page's first message is answered from
 /// memory, loaded once from Storage after launch; changes go to memory at once and to Storage
 /// behind it, in order. Private tabs never reach it (`CookieBanners` keeps theirs in memory).

@@ -78,6 +78,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     var currentTab: Tab?
     /// The tab's observation, the reader view, the page's error state and the prompt queue.
     let engineUI = EngineUIState()
+    /// Hide Distracting Items (`+HiddenItems`).
+    let hiddenItemsUI = HiddenItemsUIState()
+    /// The window scene's Full Page answer (`+HiddenItems`), made when the window first shows.
+    var fullPageScreenshots: FullPageScreenshots?
     let summaryUI = SummaryUIState()
     /// The gallery, the bar swipe, neighbour previews and the toast.
     let tabsUI = TabsUIState()
@@ -798,6 +802,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     override public func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        // The screenshot editor's Full Page for this window's scene.
+        claimScreenshotService()
         guard !didWarmUp else { return }
         didWarmUp = true
         // A dispatch to the main queue can run before Core Animation commits the first frame.
@@ -2113,6 +2119,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if rules.readLater, let isSaved = marks?.isSaved {
             keep.append(readLaterMenuItem(for: tab, url: url, isSaved: isSaved))
         }
+        // Hide Distracting Items, beside the site's other remembered choices.
+        let hidden = hiddenItemsMenuItems(for: tab, rules: rules)
+        keep += hidden
+        if rules.showHiddenItems { model.onChips.insert("menu.hiddenItems") }
         var siteItems = siteMenuItems(
             for: tab, url: url, desktop: rules.desktopSite, blocking: rules.blockingToggle, darkPages: rules.pageAppearanceMenu
         )

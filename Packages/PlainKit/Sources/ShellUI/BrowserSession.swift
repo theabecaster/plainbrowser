@@ -69,6 +69,7 @@ public final class BrowserSession {
             downloads: stores.downloads,
             pageZooms: stores.pageZooms,
             darkPages: stores.darkPages,
+            hiddenItems: stores.hiddenItems,
             translator: translator,
             // Each profile's icons in its own database (Personal's is the main one).
             iconDatabases: { [profileData = stores.profileData] profile in await profileData.database(for: profile) }
@@ -84,6 +85,9 @@ public final class BrowserSession {
             guard let pool else { return }
             Task { await pool.darkPagesChoicesDidChange() }
         }
+        // Hidden items are the app's too: a pick kept in any window (or read at launch) reaches
+        // this window's pages.
+        stores.hiddenItems.observe { [weak pool] in pool?.hiddenItemsChoicesDidChange() }
         // The page's cookie banner choice: the cookie lists follow it.
         contentRules.cookieBannersOff = { [cookieBanners] url, isPrivate in
             cookieBanners.isOff(for: url, isPrivate: isPrivate)

@@ -108,6 +108,18 @@ public final class WebViewPool {
     let widePanesGetDesktop: Bool
     private let pageZooms: any SitePageZoomStore
     private let darkPages: any PageAppearanceStore
+    /// The items hidden per site (Hide Distracting Items), the app's.
+    let hiddenItems: any HiddenItemsStore
+    /// Private tabs' hidden items, for the private session only.
+    private var privateHiddenItemsStore: LayeredHiddenItemsStore?
+    /// The hidden-items start script per kind of tab (regular, private), with the choices it was
+    /// built from.
+    private var hiddenItemsScripts: [Bool: (choices: HiddenItemsChoices, script: WKUserScript)] = [:]
+    /// How long items Show Hidden Items brings back take to fade in (the shell gives
+    /// `Motion.crossfadeDuration`).
+    public var hiddenItemsReturnFade: TimeInterval = 0.2
+    /// The choices the pages were last told, per kind of tab (which sites changed).
+    var appliedHiddenItems: [Bool: HiddenItemsChoices] = [:]
     let contentRules: (any UserContentRules)?
     private let pageScripts: (any PageScripts)?
     /// Translate Page's engine, from the shell. Without one, pages are never offered translation.
@@ -236,6 +248,7 @@ public final class WebViewPool {
         pageZooms: any SitePageZoomStore = InMemorySitePageZoomStore(),
         passkeysEnabled: Bool = FixedChoices.passkeysEnabled && WebBrowserEntitlement.isPresent,
         darkPages: any PageAppearanceStore = InMemoryPageAppearanceStore(),
+        hiddenItems: any HiddenItemsStore = InMemoryHiddenItemsStore(),
         translator: (any PageTranslator)? = nil,
         iconDatabases: FaviconService.Databases? = nil,
         allowsSyntheticPresses: Bool? = nil,
@@ -254,6 +267,7 @@ public final class WebViewPool {
         self.contentModes = contentModes
         self.pageZooms = pageZooms
         self.darkPages = darkPages
+        self.hiddenItems = hiddenItems
         self.contentRules = contentRules
         self.pageScripts = pageScripts
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -372,6 +386,7 @@ public final class WebViewPool {
         pageScripts?.install(in: controller)
         controller.addUserScript(darkPagesScript(isPrivate: isPrivate))
         controller.addUserScript(DarkPages.frameScript)
+        controller.addUserScript(hiddenItemsScript(isPrivate: isPrivate))
         if translator != nil { controller.addUserScript(PageTranslation.languageScript) }
         if !accessWatch.isEmpty { controller.addUserScript(AccessRequestWatch.script) }
     }
@@ -395,6 +410,57 @@ public final class WebViewPool {
     func darkPagesSource(isPrivate: Bool) -> String {
         darkPagesScript(isPrivate: isPrivate).source
     }
+
+    /// Hidden items for the tabs of one kind, built from its choices once per change of them.
+    func hiddenItemsScript(isPrivate: Bool) -> WKUserScript {
+        let choices = hiddenItemsChoices(isPrivate: isPrivate)
+        if let cached = hiddenItemsScripts[isPrivate], cached.choices == choices { return cached.script }
+        let script = HiddenItems.userScript(choices: choices)
+        hiddenItemsScripts[isPrivate] = (choices, script)
+        return script
+    }
+
+    /// The sites' hidden items for one kind of tab (private tabs: the session's own lists over the
+    /// regular ones).
+    public func hiddenItemsChoices(isPrivate: Bool) -> HiddenItemsChoices {
+        (isPrivate ? privateHiddenItems() : hiddenItems).choices
+    }
+
+    /// Where a tab's hidden items are kept: the app's store, or the private session's.
+    func hiddenItemsStore(isPrivate: Bool) -> any HiddenItemsStore {
+        isPrivate ? privateHiddenItems() : hiddenItems
+    }
+
+    private func privateHiddenItems() -> any HiddenItemsStore {
+        if let privateHiddenItemsStore { return privateHiddenItemsStore }
+        let store = LayeredHiddenItemsStore(base: hiddenItems)
+        privateHiddenItemsStore = store
+        return store
+    }
+
+    /// Swaps the hidden-items script in every controller for one built from the current choices
+    /// (WebKit removes user scripts only all at once: every other script goes back as it was).
+    func rebuildHiddenItemsScripts() {
+        hiddenItemsScripts = [:]
+        var controllers: [(WKUserContentController, Bool)] = slots.values.map { ($0.controller, $0.tab?.isPrivate ?? false) }
+        if let warm { controllers.append((warm.controller, false)) }
+        for (controller, isPrivate) in controllers {
+            let others = controller.userScripts.filter { !HiddenItems.isHiddenItemsScript($0) }
+            controller.removeAllUserScripts()
+            others.forEach(controller.addUserScript)
+            controller.addUserScript(hiddenItemsScript(isPrivate: isPrivate))
+        }
+    }
+
+    /// Every web view with its tab, for the hidden-items updates.
+    var tabWebViews: [(tab: Tab, webView: WKWebView)] {
+        slots.values.compactMap { slot in slot.tab.map { ($0, slot.webView) } }
+    }
+
+    /// The pool's private session, for a pick that must not outlive it.
+    var privateSessionMark: Int { privateSessionGeneration }
+    /// Clear History and Data's count, for a pick that must not outlive it.
+    var siteSettingsMark: Int { siteSettingsGeneration }
 
     /// The dark-pages script per kind of tab (regular, private), with the choices it was built from.
     private var darkPagesScripts: [Bool: (choices: PageAppearanceChoices, script: WKUserScript)] = [:]
@@ -527,6 +593,8 @@ public final class WebViewPool {
         useStore(of: isPrivate, profile: profile, in: configuration)
         let controller = WKUserContentController()
         controller.addUserScript(darkPagesScript(isPrivate: isPrivate))
+        // A preview shows the site as its tab would: without the items hidden there.
+        controller.addUserScript(hiddenItemsScript(isPrivate: isPrivate))
         configuration.userContentController = controller
         let webView = WKWebView(frame: .zero, configuration: configuration)
         applyBaseInterfaceStyle(to: webView)
@@ -802,6 +870,8 @@ public final class WebViewPool {
         privateSiteChoices = nil
         privatePasskeyNoticeSites = []
         privatePageAppearanceStore = nil
+        privateHiddenItemsStore = nil
+        hiddenItemsScripts[true] = nil
         // Private answers go with the session; a read still on its way is dropped.
         siteAnswers = siteAnswers.filter { !$0.key.hasPrefix(Self.privateAnswersPrefix) }
         askedWhileOff = askedWhileOff.filter { !$0.key.hasPrefix(Self.privateAnswersPrefix) }
@@ -821,6 +891,8 @@ public final class WebViewPool {
         siteSettingsGeneration += 1
         privateSiteChoices = nil
         privatePageAppearanceStore = nil
+        privateHiddenItemsStore = nil
+        hiddenItemsChoicesDidChange()
         Task { await darkPagesChoicesDidChange() }
     }
 

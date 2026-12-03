@@ -33,6 +33,9 @@ struct PageSheetModel {
     }
 
     var address: Address?
+    /// Chips that open a menu and show in the accent, as a kept favorite does (Hidden Items),
+    /// by their accessibility identifier.
+    var onChips: Set<String> = []
     /// Big captioned tiles for the most used page actions, at most four.
     var tiles: [UIAction] = []
     var rows: [Row] = []
@@ -67,6 +70,8 @@ final class PageSheetController: UIViewController {
     /// nothing again.
     private var checkedSize: CGSize?
     private var copyToken = 0
+    /// The current model's chips shown in the accent (`PageSheetModel.onChips`).
+    private var onChips: Set<String> = []
     private weak var copyButton: UIButton?
 
     init(build: @escaping () -> PageSheetModel) {
@@ -234,6 +239,7 @@ final class PageSheetController: UIViewController {
         UIView.performWithoutAnimation {
             stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
             if let address = model.address { stack.addArrangedSubview(addressRow(address)) }
+            onChips = model.onChips
             if !model.tiles.isEmpty { stack.addArrangedSubview(tilesRow(model.tiles)) }
             for row in model.rows { stack.addArrangedSubview(view(for: row)) }
             view.layoutIfNeeded()
@@ -371,7 +377,7 @@ final class PageSheetController: UIViewController {
             return button
         case .chips(let actions):
             let card = Self.card()
-            let row = UIStackView(arrangedSubviews: actions.map { chip($0) })
+            let row = UIStackView(arrangedSubviews: actions.map { chip($0, on: onChips) })
             row.distribution = .fillEqually
             row.translatesAutoresizingMaskIntoConstraints = false
             card.addSubview(row)
@@ -455,7 +461,7 @@ final class PageSheetController: UIViewController {
     }
 
     /// A small captioned button inside a card (History, Favorites, Settings; the tabs' places).
-    private func chip(_ element: UIMenuElement) -> UIButton {
+    private func chip(_ element: UIMenuElement, on onChips: Set<String> = []) -> UIButton {
         var configuration = UIButton.Configuration.plain()
         configuration.image = element.image
         configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
@@ -463,6 +469,7 @@ final class PageSheetController: UIViewController {
         configuration.imagePadding = Spacing.xs
         // Kept (a favorite, saved for later): in the accent, as the tiles show a mode that is on.
         let isOn = (element as? UIAction)?.state == .on
+            || (element as? UIMenu).map { menu in menu.accessibilityIdentifier.map(onChips.contains) ?? false } == true
         configuration.baseForegroundColor = isOn ? Palette.accentOnPaper : Palette.ink
         configuration.attributedTitle = AttributedString(Self.caption(element.title), attributes: AttributeContainer([
             .font: Self.gridFont(.footnote),
@@ -478,6 +485,7 @@ final class PageSheetController: UIViewController {
             button.showsMenuAsPrimaryAction = true
             button.accessibilityIdentifier = menu.accessibilityIdentifier
             button.accessibilityLabel = [menu.title, menu.subtitle].compactMap { $0 }.joined(separator: ", ")
+            if isOn { button.accessibilityTraits.insert(.selected) }
         } else if let action = element as? UIAction {
             button.addAction(perform(action, dismisses: true), for: .primaryActionTriggered)
             Self.identify(button, as: action)
@@ -581,6 +589,7 @@ final class PageSheetController: UIViewController {
             "Archived Tabs": String(localized: "Archive"), "Add to Favorites": String(localized: "Favorite"),
             "Remove from Favorites": String(localized: "Favorite"),
             "Remove from Reading List": String(localized: "Saved"), "Summarize Page": String(localized: "Summarize"),
+            "Hide Distracting Items": String(localized: "Hide Items"), "Hidden Items": String(localized: "Hidden"),
         ]
         return captions[title] ?? title
     }

@@ -200,6 +200,7 @@ final class Harness {
         pageZooms: any SitePageZoomStore = InMemorySitePageZoomStore(),
         passkeysEnabled: Bool = false,
         darkPages: any PageAppearanceStore = InMemoryPageAppearanceStore(),
+        hiddenItems: any HiddenItemsStore = InMemoryHiddenItemsStore(),
         pageScripts: (any PageScripts)? = nil,
         translator: (any PageTranslator)? = nil,
         syntheticPresses: Bool = true,
@@ -228,6 +229,7 @@ final class Harness {
             pageZooms: pageZooms,
             passkeysEnabled: passkeysEnabled,
             darkPages: darkPages,
+            hiddenItems: hiddenItems,
             translator: translator,
             allowsSyntheticPresses: syntheticPresses,
             widePanesGetDesktop: widePanesGetDesktop

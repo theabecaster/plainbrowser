@@ -26,6 +26,7 @@ enum Schema {
     static let darkPagesOff = "darkPagesOff"
     static let sitePageAppearance = "sitePageAppearance"
     static let cookieBannersOff = "cookieBannersOff"
+    static let siteHiddenItems = "siteHiddenItems"
     static let readingListItem = "readingListItem"
     static let readingListCopy = "readingListCopy"
     static let readingListSearch = "readingListSearch"
@@ -341,6 +342,17 @@ enum Schema {
         migrator.registerMigration("v15.closedSplitFocus") { db in
             try db.alter(table: closedTab) { t in
                 t.add(column: "splitFocused", .boolean).notNull().defaults(to: false)
+            }
+        }
+
+        // The items hidden per site with Hide Distracting Items (docs/decisions.md, "Hide
+        // Distracting Items"): each site's CSS selectors, a JSON array of strings, in the order
+        // they were hidden. A new table: nothing moves in.
+        migrator.registerMigration("v16.siteHiddenItems") { db in
+            try db.create(table: siteHiddenItems) { t in
+                t.primaryKey("site", .text)
+                t.column("selectors", .text).notNull()
+                t.column("changed", .double).notNull()
             }
         }
     }

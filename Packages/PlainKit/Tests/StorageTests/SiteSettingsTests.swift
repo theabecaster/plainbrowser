@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 @testable import Storage
+import GRDB
 import Testing
 
 @Suite struct SiteSettingsTests {
@@ -79,6 +80,40 @@ import Testing
         #expect(try await database.cookieBannersOffSites() == ["a.example", "b.example"])
         try await database.setCookieBannersOff(false, forSite: "a.example")
         #expect(try await database.cookieBannersOffSites() == ["b.example"])
+    }
+
+    @Test func hiddenItemsAreRememberedPerSite() async throws {
+        let database = try AppDatabase.inMemory()
+        #expect(try await database.siteHiddenItems().isEmpty)
+        try await database.setSiteHiddenItems(["#ad", ".promo > aside"], forSite: "a.example", changed: 10)
+        try await database.setSiteHiddenItems(["#banner"], forSite: "b.example", changed: 11)
+        var stored = try await database.siteHiddenItems()
+        #expect(stored["a.example"]?.selectors == ["#ad", ".promo > aside"], "kept in the order hidden")
+        #expect(stored["a.example"]?.changed == 10)
+        // A second list replaces the first; an empty one forgets the site.
+        try await database.setSiteHiddenItems(["#ad"], forSite: "a.example", changed: 12)
+        try await database.setSiteHiddenItems([], forSite: "b.example", changed: 13)
+        stored = try await database.siteHiddenItems()
+        #expect(stored.count == 1)
+        #expect(stored["a.example"]?.selectors == ["#ad"])
+        try await database.clearSiteSettings()
+        #expect(try await database.siteHiddenItems().isEmpty, "Clear History and Data forgets them")
+    }
+
+    /// An updater's database (v15) migrates with an empty table; nothing else changes.
+    @Test func hiddenItemsMigrateFromTheLastRelease() async throws {
+        let queue = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(queue, upTo: "v15.closedSplitFocus")
+        try await queue.write { db in
+            try db.execute(sql: "INSERT INTO cookieBannersOff (site) VALUES ('kept.example')")
+        }
+        try AppDatabase.migrator.migrate(queue)
+        let (count, kept) = try await queue.read { db in
+            (try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM siteHiddenItems") ?? -1,
+             try String.fetchAll(db, sql: "SELECT site FROM cookieBannersOff"))
+        }
+        #expect(count == 0)
+        #expect(kept == ["kept.example"])
     }
 
     /// Clear History and Data forgets every site's choices; a partial clear only its kinds.

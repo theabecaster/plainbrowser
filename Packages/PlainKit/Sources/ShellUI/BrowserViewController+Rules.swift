@@ -52,6 +52,7 @@ extension BrowserViewController {
         state.canGoForward = tab.canGoForward
         state.isReaderOpen = isShowingReader
         state.isFindOpen = isFindOpen
+        state.isHidingItems = isHidingItems
         // Tabs of other profiles count: the switcher is the way to them.
         state.others = tabs.otherTabCount(besides: tab.id) + tabs.otherProfilesTabCount
         // The list the bar swipe moves through: every tab of the on-screen tab's list.
@@ -74,6 +75,7 @@ extension BrowserViewController {
             state.isWebPage = scheme == "http" || scheme == "https"
             state.isRecordable = LiveAddressBarData.isRecordable(url)
             state.isCookieBannersOff = session.cookieBanners.isOff(for: url, isPrivate: tab.isPrivate)
+            state.hiddenItemCount = session.pool.hiddenItemCount(for: tab)
         }
         state.isPDF = tab.isPDF
         state.isForeignLanguage = tab.translationTarget != nil
@@ -115,6 +117,8 @@ extension BrowserViewController {
     /// Applies the rules to the bar: each control shown, dimmed or hidden in place, and the tabs
     /// slot's face. Called whenever the tab on screen or the tab list changes.
     func updateButtons() {
+        // Picking ends as Done once its page is no longer the one on screen.
+        endHidingItemsIfLeft()
         rules = currentRules()
         // The reader follows the page's translation (Translate Page acts on both).
         syncReaderTranslation()

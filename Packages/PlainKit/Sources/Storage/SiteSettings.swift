@@ -207,6 +207,40 @@ extension AppDatabase {
     /// Forgets every choice of `kinds` for every site, in one transaction (Clear History and Data
     /// clears them all; docs/privacy.md). The default page appearance is a setting, not a site's
     /// choice, and stays.
+    // MARK: Hidden items per site
+
+    /// Every site's hidden items (Hide Distracting Items): its selectors in the order they were
+    /// hidden, and when the site's list last changed (seconds since 1970). Read once at launch.
+    public func siteHiddenItems() async throws -> [String: (selectors: [String], changed: Double)] {
+        try await writer.read { db in
+            var sites: [String: (selectors: [String], changed: Double)] = [:]
+            for row in try Row.fetchAll(db, sql: "SELECT site, selectors, changed FROM \(Schema.siteHiddenItems)") {
+                let text: String = row["selectors"]
+                guard let selectors = try? JSONDecoder().decode([String].self, from: Data(text.utf8)) else { continue }
+                sites[row["site"]] = (selectors, row["changed"])
+            }
+            return sites
+        }
+    }
+
+    /// Replaces `site`'s hidden items; an empty list forgets the site (Show Hidden Items).
+    public func setSiteHiddenItems(_ selectors: [String], forSite site: String, changed: Double) async throws {
+        try await writer.write { db in
+            if selectors.isEmpty {
+                try db.execute(sql: "DELETE FROM \(Schema.siteHiddenItems) WHERE site = ?", arguments: [site])
+                return
+            }
+            let text = String(decoding: try JSONEncoder().encode(selectors), as: UTF8.self)
+            try db.execute(
+                sql: """
+                    INSERT INTO \(Schema.siteHiddenItems) (site, selectors, changed) VALUES (?, ?, ?)
+                    ON CONFLICT(site) DO UPDATE SET selectors = excluded.selectors, changed = excluded.changed
+                    """,
+                arguments: [site, text, changed]
+            )
+        }
+    }
+
     public func clearSiteSettings(_ kinds: [SiteSetting] = SiteSetting.allCases) async throws {
         try await writer.write { [self] db in
             for kind in kinds {
@@ -229,6 +263,7 @@ public enum SiteSetting: Sendable, CaseIterable {
     case blockingAllowList
     case pageAppearances
     case cookieBannersOff
+    case hiddenItems
 
     var table: String {
         switch self {
@@ -238,6 +273,7 @@ public enum SiteSetting: Sendable, CaseIterable {
         case .blockingAllowList: Schema.blockingAllowList
         case .pageAppearances: Schema.sitePageAppearance
         case .cookieBannersOff: Schema.cookieBannersOff
+        case .hiddenItems: Schema.siteHiddenItems
         }
     }
 }

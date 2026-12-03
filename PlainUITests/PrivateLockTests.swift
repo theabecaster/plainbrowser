@@ -277,6 +277,38 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertFalse(kept.firstMatch.exists, "no private tab came back")
     }
 
+    /// A private split comes back as a split after a relaunch, locked like the other private
+    /// tabs (owner, 2026-12-03). Wide windows only (a split needs two panes): an iPad.
+    func testRelaunchKeepsAPrivateSplit() throws {
+        try startServer()
+        var app = try launch([
+            "-PlainTestStore", "-PlainResetStore", "-PlainPrivateLock", "faceID", "-PlainSplit",
+            "-PlainOpen", "http://" + server.address("/c"),
+            "-PlainOpenPrivate", "http://" + server.address("/a") + ",http://" + server.address("/b"),
+        ])
+        let a = app.webViews.staticTexts["Page A"], b = app.webViews.staticTexts["Page B"]
+        XCTAssertTrue(b.waitForExistence(timeout: 10))
+        let split = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true"), object: a)
+        try XCTSkipUnless(XCTWaiter.wait(for: [split], timeout: 15) == .completed, "no split here: a wide window only")
+        XCUIApplication.leaveForAnotherApp()
+        Thread.sleep(forTimeInterval: 2)
+        app.terminate()
+
+        app = try launch(["-PlainTestStore", "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "cancel,unlock"])
+        app.closeSearchSheet()
+        app.buttons["tabs"].firstMatch.tap()
+        let privateSide = app.buttons["galleryPrivate"]
+        XCTAssertTrue(privateSide.waitForExistence(timeout: 3))
+        privateSide.tap()
+        tapUnlock(app)
+        XCTAssertTrue(waitForGone(unlockButton(app)), "unlocked")
+        let splitClose = app.buttons.matching(identifier: "closeSplit").firstMatch
+        XCTAssertTrue(splitClose.waitForExistence(timeout: 3), "the private split came back as one split card")
+        app.descendants(matching: .any).matching(identifier: "tabCard").firstMatch.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 10), "its left page")
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitForExistence(timeout: 10), "and its right page, side by side")
+    }
+
     /// The locked screen asks by itself once per appearance: a cancel stays locked with no second
     /// ask (no loop as the system's sheet comes and goes); the button asks again. The next
     /// return asks by itself again, and a yes opens the page with no tap.

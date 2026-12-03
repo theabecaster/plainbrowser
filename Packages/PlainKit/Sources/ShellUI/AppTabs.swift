@@ -229,7 +229,7 @@ public final class AppTabs {
         privateTabs.snapshot = { [weak self] savedState in
             guard let self else { return [] }
             return store.windows.map { window in
-                SavedPrivateWindow(id: window.id, tabs: store.tabs(in: window.id, private: true).compactMap { entry in
+                let tabs: [SavedPrivateTab] = store.tabs(in: window.id, private: true).compactMap { entry in
                     guard let url = entry.url else { return nil }
                     // The window's engine tab knows its history now; a tab never shown since the
                     // launch keeps the history it came back with.
@@ -238,7 +238,12 @@ public final class AppTabs {
                         id: entry.id, url: url, title: entry.title, createdAt: entry.createdAt,
                         lastActiveAt: entry.lastActiveAt, interactionState: state
                     )
-                })
+                }
+                // Private splits come back as splits, as regular ones do; one whose half has no
+                // page comes back as the other tab alone.
+                let kept = Set(tabs.map(\.id))
+                let splits = window.splits.filter { $0.tabs.count == 2 && $0.tabs.allSatisfy(kept.contains) }
+                return SavedPrivateWindow(id: window.id, tabs: tabs, splits: splits)
             }
         }
         privateTabs.restore = { [weak self] windows in
@@ -252,7 +257,11 @@ public final class AppTabs {
                         lastActiveAt: $0.lastActiveAt
                     )
                 }
-                store.restorePrivateTabs(entries, in: store.window(window.id) != nil ? window.id : fallback)
+                let target = store.window(window.id) != nil ? window.id : fallback
+                store.restorePrivateTabs(entries, in: target)
+                for split in window.splits ?? [] where split.tabs.count == 2 {
+                    store.pair(split.tabs[0], split.tabs[1], focused: split.focused, in: target, show: false)
+                }
             }
             didChange(from: nil)
             onPrivateTabsRestored?()

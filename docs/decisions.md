@@ -6309,8 +6309,10 @@ Safari's lock triggers stay; "Tabs only"; locked screen "Buttons low".
   `Storage/PrivateTabs.swift`): each private tab with a page keeps its address, title and
   back/forward history (`interactionState`), per window and in order. The sites' data never
   touches the disk: the private website data store stays non-persistent, so pages come back
-  signed out, as after Safari quits. No thumbnail, no sessionStorage, no split (a private split
-  comes back as its two tabs), no closed-tab batch, no history, Spotlight or Handoff, as before.
+  signed out, as after Safari quits. A private split comes back as a split, its sides and its
+  focused half kept, as regular splits do (owner, 2026-12-03); one whose other half had no page
+  comes back as the tab alone. No thumbnail, no sessionStorage, no closed-tab batch, no history,
+  Spotlight or Handoff, as before.
 - **Where:** one file, `PrivateTabs.plist` in the tab states' folder, not the database. It is
   written with complete file protection (`NSFileProtectionComplete`): the system encrypts it with
   a key that exists only while the device is unlocked. The database keeps the system's default

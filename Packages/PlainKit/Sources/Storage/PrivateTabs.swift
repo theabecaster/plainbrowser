@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 
 /// One private tab as a relaunch brings it back (docs/decisions.md, "Private tabs come back,
@@ -22,14 +23,19 @@ public struct SavedPrivateTab: Codable, Sendable, Hashable {
     }
 }
 
-/// A window's private tabs, in their list's order.
+/// A window's private tabs, in their list's order, and its private splits (both halves with a
+/// page: a split whose other half had none comes back as the tab alone).
 public struct SavedPrivateWindow: Codable, Sendable, Hashable {
     public var id: UUID
     public var tabs: [SavedPrivateTab]
+    /// Each split's two tabs (left, right) and its focused half. Optional: files written before
+    /// splits were kept have none.
+    public var splits: [TabSplit]?
 
-    public init(id: UUID, tabs: [SavedPrivateTab]) {
+    public init(id: UUID, tabs: [SavedPrivateTab], splits: [TabSplit] = []) {
         self.id = id
         self.tabs = tabs
+        self.splits = splits.isEmpty ? nil : splits
     }
 }
 

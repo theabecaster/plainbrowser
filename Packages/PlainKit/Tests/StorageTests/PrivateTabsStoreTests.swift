@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 @testable import Storage
 import Testing
@@ -24,6 +25,19 @@ import Testing
         let windows = [SavedPrivateWindow(id: UUID(), tabs: [tab("a"), tab("b")])]
         #expect(await store.write(windows))
         #expect(await store.read() == .windows(windows))
+    }
+
+    /// A private split comes back as a split: its two tabs, their sides and its focused half.
+    @Test func keepsSplits() async {
+        let (store, folder) = makeStore()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (a, b, c) = (tab("a"), tab("b"), tab("c"))
+        let split = TabSplit(tabs: [b.id, a.id], focused: 1)
+        let windows = [SavedPrivateWindow(id: UUID(), tabs: [a, b, c], splits: [split])]
+        #expect(await store.write(windows))
+        guard case .windows(let read) = await store.read() else { return #expect(Bool(false)) }
+        #expect(read.first?.splits == [split])
+        #expect(read.first?.splits?.first?.tabs == [b.id, a.id] && read.first?.splits?.first?.focused == 1)
     }
 
     /// The last private tab gone: nothing of them stays on disk.

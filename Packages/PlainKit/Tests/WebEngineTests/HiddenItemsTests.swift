@@ -127,6 +127,27 @@ struct HiddenItemsTests {
         #expect(try await display("promo-box", webView) == "block")
     }
 
+    /// A finger's tap: taken on the lift (WebKit holds back the click of a tap that changed what
+    /// shows); a press that moved (a scroll) takes nothing.
+    @Test func aTapIsTakenOnTheLift() async throws {
+        let store = InMemoryHiddenItemsStore()
+        let harness = try await Harness(hiddenItems: store, route: Self.route)
+        defer { harness.cleanUp() }
+        let (_, webView, session) = try await picking(harness, store: store)
+        let press = { (query: String, dx: Int) in """
+            const r = document.querySelector('\(query)').getBoundingClientRect();
+            const x = r.left + r.width / 2, y = r.top + r.height / 2;
+            const at = (type, dx) => dispatchEvent(new PointerEvent(type, { clientX: x + dx, clientY: y, pointerId: 7,
+              isPrimary: true, pointerType: 'touch', bubbles: true }));
+            at('pointerdown', 0); at('pointerup', \(dx));
+            """ }
+        _ = try await webView.evaluateJavaScript(press("#promo-box", 40))
+        async let pick = harness.pool.nextHiddenItem(in: session)
+        _ = try await webView.evaluateJavaScript(press("aside", 0))
+        #expect(await pick == .hidden(selector: "aside.sidebar-ad", unlocksScroll: false), "the moved press took nothing; the tap did")
+        await harness.pool.endHidingItems(session, keep: false)
+    }
+
     @Test func cancelBringsEverythingBack() async throws {
         let store = InMemoryHiddenItemsStore()
         let harness = try await Harness(hiddenItems: store, route: Self.route)

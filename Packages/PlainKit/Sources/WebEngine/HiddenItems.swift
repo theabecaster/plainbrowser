@@ -306,7 +306,7 @@ enum HiddenItems {
     static let pickerSource = """
         const engine = globalThis.__plainHidden;
         const P = engine.picker = {
-          on: false, opts: null, overlay: null, pickStyle: null, target: null, queue: [], waiting: null,
+          on: false, opts: null, overlay: null, pickStyle: null, target: null, queue: [], waiting: null, down: null, tappedAt: 0,
           session: [], textTotal: 0,
         };
         const itemTags = new Set(['iframe', 'img', 'video', 'picture', 'svg', 'canvas', 'embed', 'object', 'aside',
@@ -450,9 +450,13 @@ enum HiddenItems {
         };
         const stop = (e) => { if (P.on) e.stopImmediatePropagation(); };
         const block = (e) => { if (P.on) { e.preventDefault(); e.stopImmediatePropagation(); } };
+        // A press: its item is outlined at once. The tap itself is taken on the lift, not on the
+        // click: WebKit holds back the click of a tap that changed what shows (the outline), as
+        // it does for hover menus.
         const onDown = (e) => {
           if (!P.on) return;
           e.stopImmediatePropagation();
+          P.down = e.isPrimary ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null;
           P.target = P.candidate(P.at(e.clientX, e.clientY));
           outline(P.target);
         };
@@ -461,23 +465,38 @@ enum HiddenItems {
           e.stopImmediatePropagation();
           // A finger that moves scrolls; a pointer that hovers (iPad trackpad) shows what a click takes.
           if (e.pointerType === 'touch') return;
+          if (P.down) return;
           P.target = P.candidate(P.at(e.clientX, e.clientY));
           outline(P.target);
         };
-        const onCancel = (e) => { if (!P.on) return; e.stopImmediatePropagation(); P.target = null; outline(null); };
+        const onCancel = (e) => {
+          if (!P.on) return;
+          e.stopImmediatePropagation();
+          P.down = null; P.target = null; outline(null);
+        };
+        const onUp = (e) => {
+          if (!P.on) return;
+          e.stopImmediatePropagation();
+          const down = P.down;
+          P.down = null;
+          if (!down || down.id !== e.pointerId || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 10) return;
+          P.tappedAt = Date.now();
+          take(P.target);
+        };
         const onScroll = () => { if (P.on && P.target && !P.target.refused) outline(P.target); };
         const onClick = (e) => {
           if (!P.on) return;
           e.preventDefault();
           e.stopImmediatePropagation();
+          // The lift already took this tap.
+          if (P.tappedAt && Date.now() - P.tappedAt < 1000) return;
           // VoiceOver and keyboards click without a press first: the item comes from the click.
-          let cand = P.target;
-          if (!cand) {
-            const point = (e.clientX || e.clientY) ? P.at(e.clientX, e.clientY) : null;
-            let target = point || e.target;
-            while (target && target.getRootNode && target.getRootNode() instanceof ShadowRoot) target = target.getRootNode().host;
-            cand = P.candidate(target);
-          }
+          const point = (e.clientX || e.clientY) ? P.at(e.clientX, e.clientY) : null;
+          let target = point || e.target;
+          while (target && target.getRootNode && target.getRootNode() instanceof ShadowRoot) target = target.getRootNode().host;
+          take(P.candidate(target));
+        };
+        const take = (cand) => {
           P.target = null;
           outline(null);
           if (!cand || cand.refused) { deliver({ refused: true }); return; }
@@ -521,7 +540,7 @@ enum HiddenItems {
           entry.timer = setTimeout(done, o.dissolve);
         };
         const listeners = [
-          ['pointerdown', onDown], ['pointermove', onMove], ['pointercancel', onCancel], ['pointerup', stop],
+          ['pointerdown', onDown], ['pointermove', onMove], ['pointercancel', onCancel], ['pointerup', onUp],
           ['mousedown', stop], ['mouseup', stop], ['mousemove', stop], ['touchstart', stop], ['touchend', stop],
           ['touchmove', stop], ['click', onClick], ['auxclick', block], ['dblclick', block], ['contextmenu', block],
         ];

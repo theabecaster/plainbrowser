@@ -88,9 +88,9 @@ and the pill's halo over dark pages are under "Device pass").
 
 ### Tab menus (2026-12-01, tab-menus lane design review)
 
-- The Page Appearance offer waits for the sidebar's menus (`MenuPresence`, 2026-12-02); the top
-  bar's, the strip's and the switcher's menus do not report there yet. Each owner adds
-  `MenuPresence.opened`/`ended` in its menu's will-display and will-end.
+- The Page Appearance offer waits for the sidebar's and the switcher's menus (`MenuPresence`,
+  2026-12-02 and 2026-12-03); the top bar's and the strip's menus do not report there yet. Each
+  owner adds `MenuPresence.opened`/`ended` in its menu's will-display and will-end.
 
 ### Sidebar split gestures (2026-12-02, dragsplit lane review)
 
@@ -316,11 +316,6 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
 
 ## Split tab entry (2026-11-29, docs/research/split-tab-entry.md)
 
-- A parked split reopened from a closed batch (Close All Tabs, a closed window) comes back with
-  its left half focused, not the half that had the focus: the batch records the window's focus,
-  not each split's.
-- The switcher's split card does not drag (Separate Tabs first); the strip and the sidebar move
-  a split whole.
 - A page in a narrow pane renders its text smaller than full width (WebKit's pane layout), so a
   split card's halves read smaller than a whole-page card although drawn at the pane's own scale.
   Check on the device whether the panes themselves should keep a page's text size.
@@ -329,15 +324,11 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
 - A bar swipe to a neighbour out of a split lands on the neighbour alone: the page slides in the
   focused pane and then takes the window. Check the feel on the device; turning the swipe off
   while a split shows is the alternative.
-- Close Pane (page sheet) ends the split without `beginPaneCollapse`'s motion (it lives in the
-  pane lane's file); the entry's Close and Separate Tabs, Close Tab and the switcher have it.
-- Private tabs opened in the first moment before the saved session loads come back without
-  their split.
-- UI tests: a long press on a strip tab or a split's entry leaves XCUITest waiting 60 s for the
-  app to idle while the menu is up (seen before this lane too: the strip's drag interaction).
-  `SplitEntryTests` pays it once or twice a test.
-- Device pass: the collapse motion when a half closes (the page widens, the closed pane's picture
-  closes toward its edge) and the strip staying put through it, on the Duo's inner screen.
+- Device pass: the collapse motion when a half closes or Close Pane ends the split (the page
+  widens, the closed pane's picture closes toward its edge) and the strip staying put through
+  it, on the Duo's inner screen.
+- Device pass: the switcher's split card dragged to a new place (it lifts as one picture of both
+  pages and lands between them), on the Duo's inner screen.
 
 - The page-top hold through a resize (`PageScrollMark.holdsTop`) ends when the page fits its new
   width. A page at its top that a user zoom or wide content keeps from fitting is held until

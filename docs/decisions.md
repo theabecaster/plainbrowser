@@ -6544,3 +6544,34 @@ browser. Fixed with `UIApplication.isDefault(.webBrowser)` (docs/research/notes.
 - **The intro** leaves out its offer when the answer is already "default", or drops it when the
   answer comes in before that step is on screen (never from under the user).
 - **Plain Dev** (no entitlement) keeps the prompts off and never asks.
+
+## Split polish: focus on reopen, early private splits, the switcher's split card drags (2026-12-03, splitpolish lane)
+
+- **A reopened split keeps its own focus.** A closed tab now records whether it was its split's
+  focused half (`ClosedTab.splitFocused`, column `closedTab.splitFocused`, migration
+  `v15.closedSplitFocus`). Reopening a batch rebuilds each split with that half focused, and a
+  half that shows brings its split with the focused half focused. Before, the batch only had the
+  window's focus, which a parked split never holds, so it came back on its left half. Rows
+  written before read false and fall back to the window's focus, then the left half.
+- **Private tabs opened before the saved session loads keep their splits.** The load put them
+  back one by one and dropped their splits (the store read from disk never holds private tabs).
+  `TabStore.adoptPrivateTabs(of:from:into:)` now puts them back in the background, pairs each
+  private split once both halves are in, and shows the private tab that was on screen (its split
+  with it). A private tab no longer takes the screen from the regular tab the user was on.
+- **The switcher's split card drags as one**, by either half, as the strip and the sidebar move
+  a split whole: same lift, slots, auto-scroll and haptics as a single card. The drag carries the
+  left half and the right one rides along; the cards make room for one card; the drop moves both
+  tabs together (`TabStore.moveSplit`). The lift is one picture of both pages (a drag preview is
+  one view), each half's rounded page its visible shape, and the drop lands between them.
+  Rejected: a lift of the touched half only (it would read as pulling the split apart).
+- **Close Pane collapses like the entry's Close.** The page sheet's Close Pane runs
+  `beginPaneCollapse`: the page left widens from its pane while a picture of the closed pane
+  closes toward its edge.
+- **The switcher's menus report to `MenuPresence`**: a card's menu (the gallery's context menu
+  delegate) and the More and profile buttons (`MenuReportingButton`), so the Page Appearance offer
+  waits for them as it does for the sidebar's.
+- **UI tests: the switcher's card lift is off with `-PlainUITestNoMenuDrag`**, as the strip's and
+  the sidebar's have been since 2026-11-29, so a test that only opens a card's menu does not wait
+  60 s for idle under it. The strip and entry stall the split-entry lane logged was that same
+  cause, closed by the 2026-11-29 switch: `SplitEntryTests` passes it, and only its drag test
+  (which needs the lift) goes without. Users keep every drag.

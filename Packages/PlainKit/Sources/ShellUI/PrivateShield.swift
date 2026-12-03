@@ -47,7 +47,7 @@ final class PrivateShield: UIView {
 
         // The mark in a soft disc of its own light: Horizon, faint, with a glow around it.
         disc.backgroundColor = Palette.privateAccent.withAlphaComponent(0.12)
-        disc.layer.borderColor = Palette.privateAccent.withAlphaComponent(0.22).cgColor
+        disc.layer.borderColor = Palette.privateAccent.withAlphaComponent(0.1).cgColor
         disc.layer.borderWidth = 0.5
         disc.layer.shadowColor = Palette.privateAccent.cgColor
         disc.layer.shadowOpacity = 0.32
@@ -97,7 +97,7 @@ final class PrivateShield: UIView {
 
         var leave = UIButton.Configuration.plain()
         leave.title = "Leave Private"
-        leave.baseForegroundColor = Palette.privateInactiveTitle
+        leave.baseForegroundColor = Palette.privateGlyph.withAlphaComponent(0.65)
         leave.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16)
         leave.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var attributes = attributes
@@ -143,8 +143,13 @@ final class PrivateShield: UIView {
         markPlace.priority = .defaultHigh
         let discSize = disc.widthAnchor.constraint(equalToConstant: 88)
         self.discSize = discSize
+        // Centred on the window, not its safe area: the Duo's outer screen has a side inset
+        // (the status bar's column) that would push the column off the middle. The safe area
+        // still bounds it.
+        let middle = column.centerXAnchor.constraint(equalTo: centerXAnchor)
+        middle.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            column.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
+            middle,
             column.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: Spacing.xl),
             column.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -Spacing.xl),
             width,

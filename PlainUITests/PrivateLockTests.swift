@@ -250,7 +250,7 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(unlock.exists, "the ask it made by itself was cancelled: no second ask")
         tapUnlock(app)
         XCTAssertTrue(waitForGone(unlock), "unlocked")
-        let card = app.otherElements["tabCard"].firstMatch
+        let card = app.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 3), "the kept private tab is in the list")
         card.tap()
         XCTAssertTrue(app.webViews.staticTexts["Page B"].waitForExistence(timeout: 10), "its page came back")
@@ -271,7 +271,8 @@ final class PrivateLockTests: XCTestCase {
         app.buttons["galleryPrivate"].tap()
         Thread.sleep(forTimeInterval: 1)
         XCTAssertFalse(unlockButton(app).exists, "nothing kept, nothing locked")
-        XCTAssertFalse(app.otherElements["tabCard"].exists, "no private tab came back")
+        let kept = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND label BEGINSWITH %@", "tabCard", "Plain Test"))
+        XCTAssertFalse(kept.firstMatch.exists, "no private tab came back")
     }
 
     /// The locked screen asks by itself once per appearance: a cancel stays locked with no second

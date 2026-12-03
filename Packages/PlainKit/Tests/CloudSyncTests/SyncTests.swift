@@ -74,6 +74,53 @@ import Testing
         #expect(try await a.database.favorite(for: url("page"))?.title == "New")
     }
 
+    @Test func anOrderThatArrivesBeforeItsFavoritesStillPlacesThem() async throws {
+        let (a, b) = try await pair()
+        for name in ["one", "two", "three"] { try await a.database.addFavorite(url: url(name), title: name) }
+        let three = try await a.database.favorite(for: url("three"))!
+        try await a.database.moveFavorite(id: three.id!, to: 0)
+        await a.send(to: server)
+        // The order first, then each favorite on its own.
+        let unseen = server.takeUnseen("B")
+        let order = unseen.modified.filter { $0.recordType == SyncRecordType.favoritesOrder }
+        await b.coordinator.fetched(modifications: order, deletions: [])
+        for record in unseen.modified where record.recordType == SyncRecordType.favorite {
+            await b.coordinator.fetched(modifications: [record], deletions: [])
+        }
+        #expect(try await b.database.favorites().map(\.title) == ["three", "one", "two"])
+    }
+
+    @Test func anotherAccountNeverReceivesWhatWasHereBefore() async throws {
+        let a = try FakeDevice("A", server: server)
+        try await a.database.addFavorite(url: url("old"), title: "Old")
+        try await a.database.insertTestTab(url: url("old-tab"), title: "Old tab")
+        try await a.database.apply([.visit(HistoryVisit(url: url("page"), title: "P", visitedAt: Date().addingTimeInterval(-60)))])
+        await a.start(account: "first")
+        await a.coordinator.stop()
+        await a.start(account: "second")
+        try await a.database.addFavorite(url: url("new"), title: "New")
+        try await a.database.apply([.visit(HistoryVisit(url: url("page"), title: "P", visitedAt: Date()))])
+        await a.send(to: server)
+        let order = try #require(server.records(ofType: SyncRecordType.favoritesOrder).first)
+        #expect(order.encryptedValues["urls"] as? [String] == [url("new").absoluteString])
+        #expect(server.records(ofType: SyncRecordType.favorite).count == 1)
+        let page = try #require(server.records(ofType: SyncRecordType.historyPage).first)
+        let visits = try JSONDecoder().decode([SyncedVisit].self, from: page.encryptedValues["visits"] as! Data)
+        #expect(visits.count == 1)
+    }
+
+    @Test func aTitleThatLoadsAfterItsVisitReachesTheOtherDevice() async throws {
+        let (a, b) = try await pair()
+        let visit = HistoryVisit(url: url("late"), title: nil, visitedAt: Date())
+        try await a.database.apply([.visit(visit)])
+        await a.sync(server)
+        await b.sync(server)
+        try await a.database.apply([.title("Late Title", url: url("late"), visitedAt: visit.visitedAt)])
+        await a.sync(server)
+        await b.sync(server)
+        #expect(try await b.database.recentVisits(limit: 1).first?.title == "Late Title")
+    }
+
     // MARK: Reading list
 
     @Test func readStateSyncs() async throws {

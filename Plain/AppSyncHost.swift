@@ -23,6 +23,13 @@ final class AppSyncHost: SyncHost, @unchecked Sendable {
             let ordered = profiles.sorted { $0.position < $1.position }
             services?.stores.tabs.applyRemoteProfiles(ordered.map { Profile(id: $0.id, name: $0.name) })
         }
+        await savedTabs()
+    }
+
+    /// Returns once the tab list (with the profile list) is written: the engine's state, saved
+    /// after this, must never be ahead of what is on disk.
+    private func savedTabs() async {
+        await database(for: Profile.defaultID)?.tabSession.flush()
     }
 
     func deleteRemoteProfile(_ id: ProfileID) async {
@@ -32,6 +39,7 @@ final class AppSyncHost: SyncHost, @unchecked Sendable {
             let browser = browsers.first { $0.shows(profile: id) } ?? browsers.first
             browser?.deleteProfileFromOtherDevice(id)
         }
+        await savedTabs()
     }
 
     func profileIDs() async -> [ProfileID] {

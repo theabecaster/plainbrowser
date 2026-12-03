@@ -24,7 +24,7 @@ import Testing
         let marked = try await database.startSyncTracking()
         #expect(marked == 3) // the favorite, the favorites' order, the page
         #expect(try await database.syncOutbox().allSatisfy { $0.changedAt == Date(timeIntervalSince1970: 0) })
-        for change in try await database.syncOutbox() { try await database.markSyncSent(change.entity, changedAt: change.changedAt) }
+        for change in try await database.syncOutbox() { try await database.markSyncSent(change.entity, revision: change.revision) }
 
         try await database.saveForLater(SavedPage(url: page, title: "Read"))
         try await database.historyRecorder.record(HistoryVisit(url: page, title: "A", visitedAt: Date()))
@@ -39,11 +39,14 @@ import Testing
         try await database.addFavorite(url: page, title: "A")
         let entity = SyncEntity(.favorite, page.absoluteString)
         let first = try #require(try await database.pendingSyncChange(entity))
-        try await Task.sleep(for: .milliseconds(5))
+        // Changed again at once (the same millisecond, likely): a newer revision all the same.
         let favorite = try #require(try await database.favorite(for: page))
         try await database.renameFavorite(id: favorite.id!, title: "B")
-        try await database.markSyncSent(entity, changedAt: first)
-        #expect(try await database.pendingSyncChange(entity) != nil)
+        try await database.markSyncSent(entity, revision: first.revision)
+        let second = try #require(try await database.pendingSyncChange(entity))
+        #expect(second.revision > first.revision)
+        try await database.markSyncSent(entity, revision: second.revision)
+        #expect(try await database.pendingSyncChange(entity) == nil)
     }
 
     @Test func appliedChangesAreNotSentBack() async throws {
@@ -114,7 +117,7 @@ import Testing
                 try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM favorite")
             )
         }
-        #expect(Set(tables) == ["syncOutbox", "syncRecord", "syncLoser", "syncHistoryClear", "syncDevice", "syncState"])
+        #expect(Set(tables) == ["syncOutbox", "syncRecord", "syncLoser", "syncExcluded", "syncHistoryClear", "syncDevice", "syncState"])
         #expect(favorites == 1)
     }
 
@@ -124,7 +127,7 @@ import Testing
         let session = TabSession(windows: [], tabs: [], recentlyClosed: [], profiles: [.personal, work])
         try await database.writer.write { db in try TabSessionWriter.writeSession(session, over: nil, in: db) }
         try await database.startSyncTracking()
-        for change in try await database.syncOutbox() { try await database.markSyncSent(change.entity, changedAt: change.changedAt) }
+        for change in try await database.syncOutbox() { try await database.markSyncSent(change.entity, revision: change.revision) }
         var renamed = work
         renamed.name = "Job"
         let next = TabSession(windows: [], tabs: [], recentlyClosed: [], profiles: [.personal, renamed])

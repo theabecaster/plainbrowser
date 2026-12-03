@@ -33,8 +33,14 @@ extension BrowserViewController {
     }
 
     private func otherDevicesMenu(_ devices: [OtherDevice]) -> [UIMenuElement] {
-        let menus = devices.enumerated().map { index, device -> UIMenuElement in
-            let tabs = device.tabs.filter { ["http", "https"].contains($0.url.scheme?.lowercased()) }
+        // Only pages Plain can open; a device with none is not listed.
+        let openable = devices.compactMap { device -> OtherDevice? in
+            var device = device
+            device.tabs = device.tabs.filter { ["http", "https"].contains($0.url.scheme?.lowercased()) }
+            return device.tabs.isEmpty ? nil : device
+        }
+        let menus = openable.enumerated().map { index, device -> UIMenuElement in
+            let tabs = device.tabs
             let actions = tabs.map { tab -> UIMenuElement in
                 let host = tab.url.host(percentEncoded: false).map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
                 let title = tab.title.flatMap { $0.isEmpty ? nil : $0 } ?? host ?? tab.url.absoluteString

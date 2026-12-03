@@ -39,6 +39,8 @@ public protocol SyncHost: AnyObject, Sendable {
 /// How the coordinator hands work to CloudKit: CKSyncEngine's pending changes in the app
 /// (`CloudKitSync`), a recorder in tests.
 public protocol SyncTransport: AnyObject, Sendable {
+    /// Asks for a fetch soon (a zone iCloud said was missing).
+    func fetchSoon()
     func addPending(saves: [CKRecord.ID], deletes: [CKRecord.ID])
     func removePending(saves: [CKRecord.ID])
     func addPending(zoneSaves: [CKRecordZone.ID], zoneDeletes: [CKRecordZone.ID])
@@ -54,8 +56,21 @@ public actor SyncCoordinator {
     private let device: SyncDeviceInfo
     private let now: @Sendable () -> Date
     private var deviceID: String?
-    /// Each record's outbox stamp and value fingerprint as it was built for sending.
-    private var inflight: [CKRecord.ID: (changedAt: Date?, hash: String?)] = [:]
+    /// What each record carried when it was built for sending (or queued for deletion): the
+    /// change's revision (acknowledged exactly, never a newer one), when it was written, and the
+    /// value's fingerprint.
+    private struct Sent {
+        var revision: Int64?
+        var modifiedAt: Date?
+        var hash: String?
+    }
+    private var inflight: [CKRecord.ID: Sent] = [:]
+    /// A fetched change could not be written here: the engine's state is not saved for the rest
+    /// of this launch, so the next launch fetches those changes again.
+    public private(set) var mustRefetch = false
+    /// Profile zones iCloud said were missing: after the next fetch, a profile still here gets its
+    /// zone back; one deleted on another device (its record's deletion came in that fetch) does not.
+    private var missingZones: Set<CKRecordZone.ID> = []
     private var lastDeviceSend: Date?
     private var deviceSendScheduled: Task<Void, Never>?
     private var pushScheduled: Task<Void, Never>?
@@ -194,13 +209,13 @@ public actor SyncCoordinator {
                 guard let payload = read else {
                     if let name = try? await database.syncRecordName(for: entity, creating: false) {
                         let id = CKRecord.ID(recordName: name, zoneID: zone)
-                        inflight[id] = (change.changedAt, nil)
+                        if inflight[id] == nil { inflight[id] = Sent(revision: change.revision) }
                         deletes.append(id)
                         if entity.kind == .profile, let gone = UUID(uuidString: entity.key), gone != Profile.defaultID {
                             zoneDeletes.append(SyncZone.profile(gone))
                         }
                     } else {
-                        try? await database.markSyncSent(entity, changedAt: change.changedAt)
+                        try? await database.markSyncSent(entity, revision: change.revision)
                     }
                     continue
                 }
@@ -214,13 +229,12 @@ public actor SyncCoordinator {
                 // The same value as last sent or applied: nothing to send (an echo of a fetched change).
                 if let last = try? await database.syncLastHash(recordName: name), last == payload.fingerprint,
                    (try? await database.syncSystemFields(recordName: name)) != nil {
-                    try? await database.markSyncSent(entity, changedAt: change.changedAt)
+                    try? await database.markSyncSent(entity, revision: change.revision)
                     // iCloud holds this value already: records merged into it can go.
                     let losers = (try? await database.takeSyncLosers(winner: name)) ?? []
                     deletes += losers.map { CKRecord.ID(recordName: $0, zoneID: zone) }
                     continue
                 }
-                inflight[id] = (change.changedAt, payload.fingerprint)
                 saves.append(id)
             }
             transport.addPending(saves: saves, deletes: deletes)
@@ -262,11 +276,11 @@ public actor SyncCoordinator {
             transport?.addPending(saves: [], deletes: [id])
             return nil
         }
+        // The snapshot this send carries: acknowledged exactly when it lands.
         let pending = try? await database.pendingSyncChange(entity)
-        let changedAt = inflight[id]?.changedAt ?? pending
-        inflight[id] = (changedAt, payload.fingerprint)
         // This device's tabs carry when they were sent: other devices age them out by it.
-        let modifiedAt = entity.kind == .device ? now() : (changedAt ?? now())
+        let modifiedAt = entity.kind == .device ? now() : (pending?.changedAt ?? now())
+        inflight[id] = Sent(revision: pending?.revision, modifiedAt: modifiedAt, hash: payload.fingerprint)
         let systemFields = try? await database.syncSystemFields(recordName: id.recordName)
         return SyncRecordCodec.record(
             for: payload, id: id, type: SyncRecordCodec.recordType(of: entity.kind), modifiedAt: modifiedAt,
@@ -282,12 +296,13 @@ public actor SyncCoordinator {
             guard let (_, database) = await database(for: id.zoneID) else { continue }
             let sent = inflight.removeValue(forKey: id)
             let losers = (try? await database.saveSyncSystemFields(
-                SyncRecordCodec.encodeSystemFields(record), recordName: id.recordName, hash: sent?.hash)) ?? []
+                SyncRecordCodec.encodeSystemFields(record), recordName: id.recordName, hash: sent?.hash,
+                modifiedAt: sent?.modifiedAt)) ?? []
             if !losers.isEmpty {
                 transport?.addPending(saves: [], deletes: losers.map { CKRecord.ID(recordName: $0, zoneID: id.zoneID) })
             }
             if let entity = try? await database.syncEntity(forRecordName: id.recordName) {
-                try? await database.markSyncSent(entity, changedAt: sent?.changedAt ?? .distantPast)
+                if let revision = sent?.revision { try? await database.markSyncSent(entity, revision: revision) }
                 if entity.kind == .device { lastDeviceSend = now() }
             }
         }
@@ -307,7 +322,7 @@ public actor SyncCoordinator {
         let sent = inflight.removeValue(forKey: id)
         if let entity = try? await database.syncEntity(forRecordName: id.recordName) {
             try? await database.forgetSyncRecord(id.recordName)
-            try? await database.markSyncSent(entity, changedAt: sent?.changedAt ?? .distantPast)
+            if let revision = sent?.revision { try? await database.markSyncSent(entity, revision: revision) }
         }
     }
 
@@ -321,10 +336,11 @@ public actor SyncCoordinator {
             transport?.addPending(saves: [id], deletes: [])
         case .zoneNotFound, .userDeletedZone:
             if let profile = SyncZone.profileID(of: id.zoneID), profile != Profile.defaultID {
-                // A profile's zone goes only when the profile is deleted (on another device).
+                // Deleted with its profile on another device, or lost (a reset): the next fetch
+                // tells which. Nothing here is deleted for it; only the profile's record does that.
                 inflight[id] = nil
-                transport?.removePending(saves: [id])
-                await host?.deleteRemoteProfile(profile)
+                missingZones.insert(id.zoneID)
+                transport?.fetchSoon()
             } else {
                 transport?.addPending(zoneSaves: [id.zoneID], zoneDeletes: [])
                 if let (_, database) = await database(for: id.zoneID) {
@@ -354,7 +370,8 @@ public actor SyncCoordinator {
             guard let (_, database) = await database(for: id.zoneID),
                   let entity = try? await database.syncEntity(forRecordName: id.recordName)
             else { return }
-            try? await database.markSyncSent(entity, changedAt: inflight.removeValue(forKey: id)?.changedAt ?? .distantPast)
+            inflight[id] = nil
+            try? await database.markSyncSent(entity, revision: nil)
         }
     }
 
@@ -382,14 +399,14 @@ public actor SyncCoordinator {
                 guard let (_, database) = await database(for: record.recordID.zoneID) else { continue }
                 if case .profile(let id, let name, let position) = payload {
                     let entity = SyncEntity(.profile, id.uuidString)
-                    let pending = try? await database.pendingSyncChange(entity)
-                    if !(pending.map { $0 > modifiedAt } ?? false) {
-                        profiles.append(RemoteProfile(id: id, name: name, position: position))
-                    }
+                    let localWins = (try? await database.syncLocalWins(entity, over: payload, modifiedAt: modifiedAt)) ?? false
+                    if !localWins { profiles.append(RemoteProfile(id: id, name: name, position: position)) }
                 }
-                try? await database.applySyncRecord(
-                    recordName: record.recordID.recordName, payload: payload, modifiedAt: modifiedAt,
-                    systemFields: SyncRecordCodec.encodeSystemFields(record), now: now())
+                await applyRetrying {
+                    try await database.applySyncRecord(
+                        recordName: record.recordID.recordName, payload: payload, modifiedAt: modifiedAt,
+                        systemFields: SyncRecordCodec.encodeSystemFields(record), now: self.now())
+                }
             }
         }
         if !profiles.isEmpty { await host?.applyRemoteProfiles(profiles) }
@@ -405,17 +422,47 @@ public actor SyncCoordinator {
                 }
             default:
                 guard let (_, database) = await database(for: id.zoneID) else { continue }
-                try? await database.applySyncDeletion(recordName: id.recordName)
+                await applyRetrying { try await database.applySyncDeletion(recordName: id.recordName) }
             }
         }
         if devicesChanged { await host?.otherDevicesChanged() }
+    }
+
+    /// Writes a fetched change, trying twice more; when it still fails, the engine's state stops
+    /// being saved (`mustRefetch`), so the change is fetched again next launch, never skipped.
+    private func applyRetrying(_ write: @Sendable () async throws -> Void) async {
+        for attempt in 0..<3 {
+            do {
+                try await write()
+                return
+            } catch {
+                if attempt < 2 { try? await Task.sleep(for: .milliseconds(200)) }
+            }
+        }
+        mustRefetch = true
+    }
+
+    /// A fetch ended: zones iCloud said were missing come back for profiles still here.
+    public func didFetch() async {
+        guard !missingZones.isEmpty else { return }
+        let zones = missingZones
+        missingZones = []
+        let profiles = Set(await host?.profileIDs() ?? [])
+        for zone in zones {
+            guard let profile = SyncZone.profileID(of: zone), profiles.contains(profile) else { continue }
+            transport?.addPending(zoneSaves: [zone], zoneDeletes: [])
+            if let (_, database) = await database(for: zone) { try? await database.markEverythingForSync(now: now()) }
+        }
+        await pushOutbox()
     }
 
     /// A zone was deleted in iCloud. A profile's zone: the profile was deleted on another device.
     /// `plain` or Personal's (never deleted by Plain): saved again with everything in it.
     public func zoneDeleted(_ zone: CKRecordZone.ID) async {
         if let profile = SyncZone.profileID(of: zone), profile != Profile.defaultID {
-            await host?.deleteRemoteProfile(profile)
+            // Deleted with its profile, whose record's deletion deletes it here; otherwise it
+            // comes back after this fetch (`didFetch`).
+            missingZones.insert(zone)
             return
         }
         transport?.addPending(zoneSaves: [zone], zoneDeletes: [])

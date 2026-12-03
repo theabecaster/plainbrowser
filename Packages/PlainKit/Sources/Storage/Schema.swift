@@ -36,6 +36,7 @@ enum Schema {
     static let syncOutbox = "syncOutbox"
     static let syncRecord = "syncRecord"
     static let syncLoser = "syncLoser"
+    static let syncExcluded = "syncExcluded"
     static let syncHistoryClear = "syncHistoryClear"
     static let syncDevice = "syncDevice"
     static let syncState = "syncState"

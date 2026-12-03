@@ -1684,9 +1684,6 @@ public enum FixedChoices {
     /// A device that has not sent its tabs for this long is no longer shown (an old phone, a
     /// device signed out): Chrome hides devices idle for two weeks too.
     public static let otherDeviceLifetime: TimeInterval = 14 * 24 * 3600
-    /// Entities read per page during a first sync, so a large history goes in small transactions
-    /// at background priority and never holds the database writer for long.
-    public static let syncUploadPage = 200
     /// Records per batch sent to iCloud: CloudKit takes at most 400 per request.
     public static let syncBatchSize = 300
 }

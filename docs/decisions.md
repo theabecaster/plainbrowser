@@ -7066,8 +7066,10 @@ entry's bullets).
   and their order, reading list, history pages, history deletes). Deleting a profile deletes its
   zone and its record: deleted everywhere with its data, as Delete Profile says. A profile zone
   that disappears means the profile was deleted elsewhere; Plain never makes it again.
-- **End-to-end encrypted:** every URL, title, name, excerpt, visit list and tab list is in
-  `encryptedValues`. Record names are random, not hashes of URLs (guessable).
+- **Encrypted fields:** every URL, title, name, excerpt, visit list and tab list is in
+  `encryptedValues`: encrypted on the device with keys in the user's iCloud Keychain, end to end
+  only with Advanced Data Protection (Apple's documentation; the privacy page says so). Record
+  names are random, not hashes of URLs (guessable).
 - **Merge rules:** the same URL saved on two devices becomes one record (the smaller record name
   wins everywhere; the other is deleted only after the merged winner is saved). Favorites' titles,
   reading list items (read state included) and profile names: the newer change wins; existing data
@@ -7096,9 +7098,14 @@ entry's bullets).
   names, other devices' tabs) goes. Signing in again merges as a first sync. **A different Apple
   Account** than the one this device synced with before gets only changes from then on: this
   device's existing data is never copied into someone else's account (a fingerprint of the
-  account is kept). The user deleting Plain's iCloud data in Settings (`purged`) keeps it deleted
+  account is kept): what was here then (favorites, reading list, profiles) is never sent to it,
+  and of history and open tabs only what is newer than the switch. The user deleting Plain's iCloud data in Settings (`purged`) keeps it deleted
   there; changes from then on sync. Encrypted data reset: everything is saved again from the
-  device (the local copy is the only one). **Owner pick:** Safari asks Keep or Delete on sign-out;
+  device (the local copy is the only one). A missing profile zone deletes nothing: only the
+  profile record's deletion deletes a profile; a zone still missing after the next fetch for a
+  profile that is still here is made again. Only a confirmed sign-out stops sync; a status iCloud
+  could not tell changes nothing. A fetched change that fails to write stops the engine's state
+  from being saved for the launch, so it is fetched again. **Owner pick:** Safari asks Keep or Delete on sign-out;
   Plain keeps, with no question.
 - **Re-enabling iCloud for Plain merges** this device's data with iCloud's: deletes made while it
   was off don't reach the other devices.

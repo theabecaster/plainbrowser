@@ -73,12 +73,14 @@ public final class CloudKitSync: Sendable {
         let status = (try? await container.accountStatus()) ?? .couldNotDetermine
         let signposter = Signposts.signposter
         guard status == .available else {
+            // Only a confirmed sign-out (or iCloud off for Plain, or restricted) stops sync and
+            // lets go of what it kept: also on a launch after the user signed out while Plain was
+            // not running. A status iCloud could not tell (offline, a moment's outage) changes
+            // nothing.
+            guard status == .noAccount || status == .restricted else { return }
             signposter.emitEvent(Signposts.syncAccount, "unavailable")
-            // Signed out while the app ran: what sync kept goes; the data stays.
-            if state.withLock({ $0 }) != nil {
-                state.withLock { $0 = nil }
-                await coordinator.stop()
-            }
+            state.withLock { $0 = nil }
+            if main.isSyncTracking { await coordinator.stop() }
             return
         }
         guard state.withLock({ $0 }) == nil else { return }
@@ -133,6 +135,11 @@ final class Engine: CKSyncEngineDelegate, SyncTransport, Sendable {
 
     // MARK: SyncTransport
 
+    func fetchSoon() {
+        guard let engine else { return }
+        Task(priority: .utility) { try? await engine.fetchChanges() }
+    }
+
     func addPending(saves: [CKRecord.ID], deletes: [CKRecord.ID]) {
         guard !saves.isEmpty || !deletes.isEmpty else { return }
         engine?.state.add(pendingRecordZoneChanges: saves.map { .saveRecord($0) } + deletes.map { .deleteRecord($0) })
@@ -155,7 +162,9 @@ final class Engine: CKSyncEngineDelegate, SyncTransport, Sendable {
         switch event {
         case .stateUpdate(let update):
             // Written after the fetched changes it follows were applied (events arrive in order
-            // and each is awaited), so a crash refetches rather than skips.
+            // and each is awaited), so a crash refetches rather than skips. Not at all once a
+            // fetched change failed to write: the next launch fetches it again.
+            guard await !coordinator.mustRefetch else { return }
             if let data = try? JSONEncoder().encode(update.stateSerialization) {
                 try? await main.setSyncState(CloudKitSync.engineStateKey, data)
             }
@@ -196,6 +205,7 @@ final class Engine: CKSyncEngineDelegate, SyncTransport, Sendable {
         case .willFetchChanges:
             fetchInterval.withLock { $0 = signposter.beginInterval(Signposts.syncFetch, id: signposter.makeSignpostID()) }
         case .didFetchChanges:
+            await coordinator.didFetch()
             if let interval = fetchInterval.withLock({ state -> OSSignpostIntervalState? in defer { state = nil }; return state }) {
                 signposter.endInterval(Signposts.syncFetch, interval)
             }

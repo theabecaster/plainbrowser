@@ -74,6 +74,8 @@ final class FakeTransport: SyncTransport, Sendable {
     }
     private let state = Mutex(State())
 
+    func fetchSoon() {}
+
     func addPending(saves: [CKRecord.ID], deletes: [CKRecord.ID]) {
         state.withLock { state in
             for id in saves where !state.saves.contains(id) { state.saves.append(id) }

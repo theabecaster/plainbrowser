@@ -137,6 +137,10 @@ public struct ChromeState: Sendable, Equatable {
     public var hasClosed = false
     /// The archive holds at least one tab.
     public var hasArchived = false
+    /// The window's profile keeps nothing yet (no favorites, recent pages or unread reading list)
+    /// and the import offer was never retired: the start screen offers Import from Another
+    /// Browser (docs/research/import.md).
+    public var offersImport = false
     /// The buttons sit in the system's vertical bar (iPhone Duo): it dims instead of hiding.
     public var usesVerticalBar = false
     /// The buttons sit in the top bar of a wide screen (the Duo's inner screen, iPad): Back and
@@ -564,12 +568,14 @@ public struct ControlRules: Sendable, Equatable {
     public var startScreenRecedes: Bool { isStart && state.isEditing && (state.hasQuery || state.showsFocusRows) }
     /// Small shortcuts under the mark on the start screen, only the ones that apply: a private tab
     /// always (a regular one from an empty private tab), Reopen Closed Tab with `closed`, Archived
-    /// Tabs with `archived`.
+    /// Tabs with `archived`, and Import while a regular profile keeps nothing yet (`offersImport`):
+    /// where someone new looks first, gone for good once they keep anything.
     public var startShortcuts: [StartShortcut] {
         guard isStart else { return [] }
         var shortcuts: [StartShortcut] = [moreNewTabOpensPrivate ? .privateTab : .regularTab]
         if offersTabUndo { shortcuts.append(.reopenClosedTab) }
         if state.hasArchived { shortcuts.append(.archivedTabs) }
+        if state.offersImport, !state.isPrivate { shortcuts.append(.importData) }
         return shortcuts
     }
 }
@@ -615,7 +621,7 @@ public enum CloseOthersWording {
 
 /// A shortcut under the start screen's mark.
 public enum StartShortcut: Sendable, Equatable {
-    case privateTab, regularTab, reopenClosedTab, archivedTabs
+    case privateTab, regularTab, reopenClosedTab, archivedTabs, importData
 }
 
 // MARK: - Tab gallery (§6)

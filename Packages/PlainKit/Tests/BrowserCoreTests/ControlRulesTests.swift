@@ -122,6 +122,18 @@ import Testing
         #expect(bare.startShortcuts == [.privateTab])
     }
 
+    /// Import from Another Browser on the start screen while the profile keeps nothing yet, last
+    /// of the shortcuts; never on a private start screen.
+    @Test func aNewProfilesStartScreenOffersImport() {
+        var state = Self.firstRun
+        state.offersImport = true
+        #expect(ControlRules(state).startShortcuts == [.privateTab, .importData])
+        state.hasArchived = true
+        #expect(ControlRules(state).startShortcuts == [.privateTab, .archivedTabs, .importData])
+        state.isPrivate = true
+        #expect(ControlRules(state).startShortcuts == [.regularTab, .archivedTabs])
+    }
+
     /// An empty split pane beside a private page is in the window's private mode: its start
     /// screen and More offer Leave Private, as an empty private tab's do.
     @Test func anEmptyPaneInAPrivateWindowOffersLeavePrivate() {

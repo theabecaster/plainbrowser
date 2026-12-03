@@ -820,6 +820,13 @@ extension BrowserViewController: GalleryHost {
             ) {
                 [weak self] in self?.showArchive()
             }
+        case .importData:
+            EmptyTabView.Shortcut(
+                id: "start.import", title: String(localized: "Import"),
+                accessibilityLabel: String(localized: "Import from Another Browser"), symbol: "square.and.arrow.down"
+            ) {
+                [weak self] in self?.showImport(source: "start")
+            }
         }
     }
 

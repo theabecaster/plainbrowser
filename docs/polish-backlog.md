@@ -105,6 +105,13 @@ and the pill's halo over dark pages are under "Device pass").
 
 ## Device pass (owner)
 
+- **Import through the system's sheet (2026-12-03, import lane):** in the TestFlight app (it has
+  the browser entitlement; the simulator can't show BrowserKit's sheet), Settings > Import from
+  Another Browser > Choose Browser or File…: the system lists Safari; pick it, choose Bookmarks,
+  Reading List and History. Plain comes back with the import screen showing the counts; Import adds
+  them (favorites above the keyboard, History, Reading List). Also from Settings > Apps > Safari >
+  Export Browsing Data > another app, if iOS offers Plain there.
+
 - **Strip combine, armed under the finger (2026-12-02, stripsplit lane):** the lifted tab covers
   most of the armed tab in the simulator (XCUITest rests at its center). On the Duo's inner
   screen, rest a dragged tab on another's middle: check the Lagoon ring, joined icons and dashed

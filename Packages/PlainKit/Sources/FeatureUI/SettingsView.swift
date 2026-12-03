@@ -15,11 +15,17 @@ public struct SettingsView: View {
     @State private var appIcon = AppIcons.current
     /// The App Icon row shows only where the icon can change (`AppIconSupport`).
     private let showsAppIcon: Bool
+    /// The window's import (docs/research/import.md); nil until its profile's data is open.
+    private let importModel: ImportModel?
 
     /// - Parameter showsAppIcon: whether the icon can change here; the system's answer unless a
     ///   caller (a preview, a test) says otherwise.
-    public init(model: SettingsModel, showsAppIcon: Bool = AppIcons.isSupported, onDone: (() -> Void)? = nil) {
+    public init(
+        model: SettingsModel, importModel: ImportModel? = nil, showsAppIcon: Bool = AppIcons.isSupported,
+        onDone: (() -> Void)? = nil
+    ) {
         self.model = model
+        self.importModel = importModel
         self.showsAppIcon = showsAppIcon
         self.onDone = onDone
     }
@@ -100,6 +106,17 @@ public struct SettingsView: View {
                             }
                             .accessibilityIdentifier("settingsAppIcon")
                         }
+                    }
+
+                    // Above Clear History and Data: what comes in, then what goes.
+                    Section {
+                        NavigationLink {
+                            if let importModel { ImportView(model: importModel) }
+                        } label: {
+                            Text("Import from Another Browser")
+                        }
+                        .disabled(importModel == nil)
+                        .accessibilityIdentifier("settings.import")
                     }
 
                     Section {

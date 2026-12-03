@@ -1,4 +1,5 @@
 #if os(iOS)
+import DesignSystem
 import Storage
 import SwiftUI
 
@@ -14,14 +15,18 @@ public struct FavoritesEditor: View {
     @State private var renaming: Favorite?
     @State private var newTitle = ""
     @State private var editMode: EditMode
+    /// Opens Import from Another Browser; the empty list offers it (where people look for the
+    /// bookmarks they had). Nil leaves it out.
+    private let onImport: (() -> Void)?
 
     /// - Parameter startsEditing: opens with the reorder handles showing (from "Edit Favorites"
     ///   on the favorites above the keyboard).
     public init(
         model: FavoritesModel, startsEditing: Bool = false, onOpen: @escaping (URL) -> Void = { _ in },
-        onDone: (() -> Void)? = nil
+        onImport: (() -> Void)? = nil, onDone: (() -> Void)? = nil
     ) {
         self.model = model
+        self.onImport = onImport
         self.onOpen = onOpen
         self.onDone = onDone
         _editMode = State(initialValue: startsEditing ? .active : .inactive)
@@ -50,7 +55,18 @@ public struct FavoritesEditor: View {
                 if model.loadFailed {
                     ReadFailedView(message: Wording.favoritesReadFailed, systemImage: "star") { await model.load() }
                 } else if model.isLoaded, model.favorites.isEmpty {
-                    PaperEmptyState(message: Wording.favoritesEmpty, systemImage: "star", symbolMessage: Wording.favoritesEmptySymbol)
+                    VStack(spacing: Spacing.l) {
+                        PaperEmptyState(message: Wording.favoritesEmpty, systemImage: "star", symbolMessage: Wording.favoritesEmptySymbol)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let onImport {
+                            // The one quiet button of the empty state: bookmarks from the browser
+                            // used before (docs/state-rules.md, Sheets).
+                            Button("Import from Another Browser", action: onImport)
+                                .foregroundStyle(Style.accent)
+                                .accessibilityIdentifier("favorites.import")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .sheetTitle("Favorites") {

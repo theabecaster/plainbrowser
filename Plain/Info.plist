@@ -47,6 +47,9 @@
 	<array>
 		<string>NSUserActivityTypeBrowsingWeb</string>
 		<string>dev.abrahamgonzalez.plainbrowser.window</string>
+		<!-- Import from another browser (BrowserKit): the system launches Plain with another
+		     browser's data. Import only: Plain doesn't export (docs/research/import.md). -->
+		<string>BEBrowserDataExchangeImportActivity</string>
 	</array>
 	<!-- The App Group and the link scheme, from project.yml (they follow the bundle suffix):
 	     PlainShared.AppGroup and PlainLink read them. -->

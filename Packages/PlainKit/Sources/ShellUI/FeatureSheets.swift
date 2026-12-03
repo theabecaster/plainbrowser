@@ -1,4 +1,5 @@
 import BrowserCore
+import BrowserImport
 import FeatureUI
 import Foundation
 import Storage
@@ -27,6 +28,13 @@ public final class FeatureSheets {
     /// read back) before anything the next visit does.
     private var settingsModel: SettingsModel?
     private var favoritesModel: FavoritesModel?
+    /// The window's import, kept so leaving its screen never stops it (docs/research/import.md).
+    private var importModel: ImportModel?
+    /// Where an import goes now (the window's profile, private or not), read each time the screen
+    /// opens; the shell sets it.
+    var importDestination: () -> ImportModel.Destination = { .init(profileName: nil, fromPrivateWindow: false) }
+    /// Wires a new import model's actions (the file picker, the system's sheet) to the window.
+    var prepareImport: (ImportModel) -> Void = { _ in }
 
     /// - Parameter addressBar: gets each saved setting at once, and orders history reads and
     ///   deletes after the visits it has queued.
@@ -61,6 +69,23 @@ public final class FeatureSheets {
         profile = id
         profileDatabase = id == Profile.defaultID ? nil : database
         favoritesModel = nil
+        // A running import keeps the profile it started in; an idle one follows the window.
+        if importModel?.isBusy != true { importModel = nil }
+    }
+
+    /// The window's import over its profile's data; nil while that is not open.
+    func makeImportModel() -> ImportModel? {
+        if let importModel {
+            importModel.update(destination: importDestination())
+            return importModel
+        }
+        guard let database = activeDatabase else { return nil }
+        let model = ImportModel(
+            destination: importDestination(), offersSystemImport: BrowserDataImport.isAvailable, database: database
+        )
+        prepareImport(model)
+        importModel = model
+        return model
     }
 
     /// The window's profile's history and favorites.
@@ -120,7 +145,9 @@ public final class FeatureSheets {
     func settings(isTabLayoutAvailable: Bool = true, onDone: @escaping () -> Void) -> UIViewController? {
         guard let model = makeSettingsModel() else { return nil }
         model.isTabLayoutAvailable = isTabLayoutAvailable
-        return Self.sheet(SettingsView(model: model, onDone: onDone), identifier: "settingsSheet")
+        return Self.sheet(
+            SettingsView(model: model, importModel: makeImportModel(), onDone: onDone), identifier: "settingsSheet"
+        )
     }
 
     /// History. `onOpen` gets the page the user tapped.
@@ -150,13 +177,20 @@ public final class FeatureSheets {
     /// The Favorites sheet: a tap opens a favorite; `startsEditing` opens it with the reorder
     /// handles showing.
     func favoritesEditor(
-        startsEditing: Bool, onOpen: @escaping (URL) -> Void, onDone: @escaping () -> Void
+        startsEditing: Bool, onOpen: @escaping (URL) -> Void, onImport: (() -> Void)? = nil, onDone: @escaping () -> Void
     ) -> UIViewController? {
         guard let database = activeDatabase else { return nil }
         let model = favoritesModel ?? FavoritesModel(store: database)
         favoritesModel = model
-        let view = FavoritesEditor(model: model, startsEditing: startsEditing, onOpen: onOpen, onDone: onDone)
+        let view = FavoritesEditor(model: model, startsEditing: startsEditing, onOpen: onOpen, onImport: onImport, onDone: onDone)
         return Self.sheet(view, identifier: "favoritesSheet")
+    }
+
+    /// Import from Another Browser as a sheet of its own (the start screen, the empty Favorites
+    /// sheet, the system's import), with what `received` holds when the system delivered data.
+    func importSheet(onDone: @escaping () -> Void) -> UIViewController? {
+        guard let model = makeImportModel() else { return nil }
+        return Self.sheet(ImportView(model: model, isSheet: true, onDone: onDone), identifier: "importSheet")
     }
 
     /// Archived tabs. Restores and deletes go to the shell, which hands them to `TabStore`.

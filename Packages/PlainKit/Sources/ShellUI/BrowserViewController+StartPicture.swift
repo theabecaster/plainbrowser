@@ -202,6 +202,7 @@ extension BrowserViewController {
         state.isPrivate = isPrivate
         state.hasClosed = tabs.store.lastClosedBatch(in: profile) != nil
         state.hasArchived = tabs.hasArchivedTabs(in: profile)
+        state.offersImport = profile == tabs.activeProfile && offersImport
         return ControlRules(state).startShortcuts
     }
 

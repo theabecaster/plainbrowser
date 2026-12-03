@@ -6562,10 +6562,14 @@ errors when they are real and valid".
   limits (four sections of four points) moved to the instructions and the reader
   (`summaryMaxSections`, `summaryMaxPoints`). Apple's safety is kept: this is the mode Apple
   documents for summarizing content the user chose, and the model's own refusal still shows.
-- **A refusal in text:** an answer with no heading or point that is one short paragraph
-  (`summaryRefusalMaxCharacters`) is the model declining, and says so in the same line as before.
-  Longer prose is a summary in the wrong layout and shows as points. Headings alone are a plain
-  failure (Try Again). Rejected: matching refusal wording (one language only).
+- **A refusal in text:** an answer with no heading or point is read against the page: when most
+  of its longer words and numbers are in the source (`summaryGroundedShare`), it is a summary in
+  the wrong layout and shows as points; otherwise it is the model declining, and says so in the
+  same line as before. Headings alone are a plain failure (Try Again). Citations are read only in
+  a search's answer and only when every number is a source, so a page's `[2026]` stays. Rejected:
+  matching refusal wording (one language only); a length cutoff (a short factual answer would
+  read as a refusal). Open: a refusal written as a bullet would show as a one-point summary
+  (never seen in testing).
 - **Every failure, decided:**
 
   | Failure | Decision | How |

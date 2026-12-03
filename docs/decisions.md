@@ -6561,10 +6561,12 @@ Eight backlog items from the strip-on-band, stripsplit, tab-menus and split-entr
 - **The cut edge.** Each icon fades on its own as it nears a faded edge, gone before it reaches
   the clear room under the "+N" chip and whole a fade's length (40 pt) past it. Rejected: a wider
   clear room for the chip, which cut more of the row for every tab, not just the icon.
-- **The combine's landing.** The held tab is drawn in two parts, its icon and the rest (plate,
-  title, the list's ground, drawn into the picture rather than by UIKit). On a combine the icon
-  lands on the split's right icon at that icon's size, and the rest fades in the flight's first
-  `Motion.tabContentLeave`. The sidebar's held rows stay one picture.
+- **The combine's landing.** When the target arms, the held tab's preview becomes its site icon
+  alone (the drag item's `previewProvider` swapped; UIKit morphs the lifted picture into it),
+  and back to the whole tab if the finger leaves. The drop then flies only the icon into the
+  split's right icon, at that icon's size. Tried first: fading the plate and title of the
+  preview during the drop flight. It did nothing, since UIKit flies a picture of the preview,
+  not the view (30 fps strip). The sidebar's held rows are unchanged.
 - **The strip's menus report to `MenuPresence`,** as the sidebar's do, so the Page Appearance
   offer waits for them.
 - **A split's unfocused half in dark** steps back to 0.78, not 0.55

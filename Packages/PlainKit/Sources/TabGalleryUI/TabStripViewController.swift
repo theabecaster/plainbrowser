@@ -32,8 +32,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     /// the drag's session, to check the finger is still on it when the dwell ends.
     var combineTarget: SidebarCombineTarget?
     var combineSession: (any UIDropSession)?
-    /// The tab the last drag held, its icon drawn apart for a combine's landing; each drag sets
-    /// its own, and a combine's drop lets it go.
+    /// The tab the last drag held, whole and as its icon alone (an armed combine holds the icon,
+    /// `TabStripCombine`); each drag sets its own, and a combine's drop lets it go.
     var heldLanding: HeldTab?
     /// The drag's last x along the row and which way it last moved (1 right, -1 left).
     var combineLastX: CGFloat?
@@ -890,7 +890,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         let item = TabDrag.item(id: id, tab: tab, newWindow: dataSource.newWindowActivity(for: entry.primaryTabID))
         let held = heldTab(at: indexPath)
         heldLanding = held
-        item.previewProvider = held?.provider
+        item.previewProvider = held?.whole
         return [item]
     }
 
@@ -1036,17 +1036,19 @@ enum StripLook {
     }
 
     /// A flat tab's title: one step over the secondary ink (`FixedChoices.tabStripFlatTitleInk`).
-    static let flatTitle = UIColor(
-        light: UIColor(white: 0, alpha: FixedChoices.tabStripFlatTitleInk.light),
-        dark: UIColor(white: 1, alpha: FixedChoices.tabStripFlatTitleInk.dark)
-    )
+    static let flatTitle = UIColor { @Sendable traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(white: 1, alpha: FixedChoices.tabStripFlatTitleInk.dark)
+            : UIColor(white: 0, alpha: FixedChoices.tabStripFlatTitleInk.light)
+    }
 
     /// The hairlines that tell flat tabs apart (`FixedChoices.tabListHairlineInk`): the plates'
-    /// edge color at a stronger opacity.
-    static let hairline = UIColor(
-        light: UIColor(rgb: 0x0A2133, alpha: FixedChoices.tabListHairlineInk.light),
-        dark: UIColor(rgb: 0xFFF6E6, alpha: FixedChoices.tabListHairlineInk.dark)
-    )
+    /// edge color (`Palette.tabPlateEdge`: 0A2133 light, FFF6E6 dark) at a stronger opacity.
+    static let hairline = UIColor { @Sendable traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 1, green: 246 / 255, blue: 230 / 255, alpha: FixedChoices.tabListHairlineInk.dark)
+            : UIColor(red: 10 / 255, green: 33 / 255, blue: 51 / 255, alpha: FixedChoices.tabListHairlineInk.light)
+    }
 
     /// The hairline between two flat tabs, hidden until the row asks for it.
     static func makeDivider() -> UIView {

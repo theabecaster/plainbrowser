@@ -98,8 +98,18 @@ extension TabStripViewController {
             Signposts.signposter.emitEvent(Signposts.stripCombine, "arm")
             Haptic.selection.play(in: collectionView, at: point)
             (cell as? TabStripCell)?.setCombineArmed(true)
+            setHeldAsIcon(true)
         }
         combineTarget = target
+    }
+
+    /// Armed, the held tab becomes its site icon alone (UIKit morphs the lifted picture into the
+    /// new one), so the icon, not a whole tab, goes into the split's icon slot and lands there;
+    /// disarmed, the whole tab again (design review: a whole tab shrinking into an icon).
+    private func setHeldAsIcon(_ icon: Bool) {
+        guard let held = heldLanding, let iconPreview = held.icon,
+              let item = combineSession?.localDragSession?.items.first else { return }
+        item.previewProvider = icon ? iconPreview : held.whole
     }
 
     /// The drag's finger is still in `id`'s middle band now (held, with its hysteresis), read
@@ -122,6 +132,7 @@ extension TabStripViewController {
             return
         }
         target.timer?.invalidate()
+        if target.isArmed { setHeldAsIcon(false) }
         combineTarget = nil
         combineSession = nil
         guard target.isArmed, let indexPath = diffable.indexPath(for: target.id) else { return }
@@ -150,6 +161,8 @@ extension TabStripViewController {
         crossfadeEntry = nil
         guard combined else {
             cell?.setCombineArmed(false)
+            // The whole tab flies back.
+            if let whole = heldLanding?.whole { drop.dragItem.previewProvider = whole }
             Haptic.nothingThere.play(in: view)
             return
         }
@@ -160,26 +173,12 @@ extension TabStripViewController {
             let icon = SplitStripCell.rightIconFrame(in: CGRect(origin: .zero, size: frame.size), title: split.tabs.first { $0.id == split.primaryTabID }?.compactTitle ?? "",
                                                      onScreen: true, rightToLeft: view.effectiveUserInterfaceLayoutDirection == .rightToLeft)
                 .offsetBy(dx: frame.minX, dy: frame.minY)
-            if let held = heldLanding, let rest = held.rest, let tile = held.iconFrame, tile.width > 0 {
-                // The held tab's own icon lands on the split's right icon, at its size; the plate
-                // and the title fade in the flight's first third (`Motion.tabContentLeave`), so
-                // the icon carries the landing (design review).
-                let scale = icon.width / tile.width
-                let center = CGPoint(
-                    x: icon.midX - (tile.midX - held.size.width / 2) * scale, y: icon.midY - (tile.midY - held.size.height / 2) * scale
-                )
-                coordinator.drop(drop.dragItem, to: UIDragPreviewTarget(
-                    container: collectionView, center: center, transform: CGAffineTransform(scaleX: scale, y: scale)
-                ))
-                UIView.animate(withDuration: Motion.tabContentLeave, delay: 0, options: [.curveLinear, .beginFromCurrentState]) {
-                    rest.alpha = 0
-                }
-            } else {
-                let scale = icon.width / drop.previewSize.width
-                coordinator.drop(drop.dragItem, to: UIDragPreviewTarget(
-                    container: collectionView, center: CGPoint(x: icon.midX, y: icon.midY), transform: CGAffineTransform(scaleX: scale, y: scale)
-                ))
-            }
+            // Armed, the held tab is its icon alone (`setHeldAsIcon`), so this lands the icon on
+            // the split's right icon at that icon's size.
+            let scale = icon.width / drop.previewSize.width
+            coordinator.drop(drop.dragItem, to: UIDragPreviewTarget(
+                container: collectionView, center: CGPoint(x: icon.midX, y: icon.midY), transform: CGAffineTransform(scaleX: scale, y: scale)
+            ))
         }
         heldLanding = nil
         Haptic.drop.play(in: view)

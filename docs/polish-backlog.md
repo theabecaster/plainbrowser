@@ -84,12 +84,11 @@ and the pill's halo over dark pages are under "Device pass").
 
 ## New
 
-- **Perf gate: `testKeystrokeToSuggestions` is fragile** (2026-12-03, device row 2c0aab7b). Its 4.6 ms median read RSD 49% (about 2 ms of jitter on a tiny value), so the gate reran it, and the rerun lost the search field ("No matches found for ... TextField") and recorded nothing. The lead shipped on judgment: every metric was in budget. Fix: give the RSD rule a floor in absolute ms for metrics under the target, and have the test re-find or re-open the field before each measured keystroke.
-
 ### Tab menus (2026-12-01, tab-menus lane design review)
 
-- The Page Appearance offer waits for the sidebar's menus (`MenuPresence`, 2026-12-02); the top
-  bar's, the strip's and the switcher's menus do not report there yet. Each owner adds
+- The Page Appearance offer waits for the sidebar's and the bar's menus (`MenuPresence`,
+  2026-12-02; the bar's buttons, top and bottom, since 2026-12-03 through `MenuReportingButton`);
+  the strip's and the switcher's menus do not report there yet. Each owner adds
   `MenuPresence.opened`/`ended` in its menu's will-display and will-end.
 
 ### Sidebar split gestures (2026-12-02, dragsplit lane review)

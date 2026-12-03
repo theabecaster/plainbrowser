@@ -101,6 +101,9 @@ import Testing
         let answer = "The council approved a bike lane on Main Street, opening next spring."
         guard case .summary(let draft) = ending(answer) else { Issue.record("not a summary"); return }
         #expect(draft.sections[0].points.map(\.text) == [answer])
+        // Numbers and short words count when there is nothing longer.
+        let tax = "The tax rose from 5% to 8%."
+        #expect(SummaryText.ending(of: tax, citing: 0, sources: ["Last year the tax rose from 5% to 8%, the city said."]) != .declined)
     }
 
     @Test func longProseIsASummaryInTheWrongLayout() {

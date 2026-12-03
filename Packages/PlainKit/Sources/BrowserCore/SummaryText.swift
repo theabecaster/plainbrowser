@@ -43,17 +43,27 @@ public nonisolated enum SummaryText {
     /// Short words ("the", "that") are left out, as every text has them; words in scripts written
     /// without spaces come from the system's word breaks, so they count too.
     static func isDrawn(from sources: [String], _ answer: String) -> Bool {
-        func words(_ text: String) -> Set<String> {
+        func words(_ text: String, minimum: Int) -> Set<String> {
             var found = Set<String>()
             text.enumerateSubstrings(in: text.startIndex..<text.endIndex, options: .byWords) { word, _, _, _ in
                 guard let word = word?.lowercased() else { return }
-                if word.count >= 5 || word.unicodeScalars.contains(where: { $0.value >= 0x2E80 }) { found.insert(word) }
+                if word.count >= minimum || word.contains(where: \.isNumber)
+                    || word.unicodeScalars.contains(where: { $0.value >= 0x2E80 }) {
+                    found.insert(word)
+                }
             }
             return found
         }
-        let answerWords = words(answer)
+        // Numbers count too ("rose from 5% to 8%"); an answer of short words only is read by all
+        // its words of three letters or more.
+        var minimum = 5
+        var answerWords = words(answer, minimum: minimum)
+        if answerWords.isEmpty {
+            minimum = 3
+            answerWords = words(answer, minimum: minimum)
+        }
         guard !answerWords.isEmpty else { return false }
-        let sourceWords = words(sources.joined(separator: "\n"))
+        let sourceWords = words(sources.joined(separator: "\n"), minimum: minimum)
         let shared = answerWords.filter(sourceWords.contains).count
         return Double(shared) / Double(answerWords.count) >= FixedChoices.summaryGroundedShare
     }

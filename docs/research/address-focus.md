@@ -126,6 +126,9 @@ UIPasteControl], [MacRumors 16.1] (2nd)
   posts to a `WKScriptMessageHandler`, as DuckDuckGo does. **[C]** [DDG
   `ContentBlockerRulesUserScriptsTests.swift`] It costs JS on every page and counts loads seen,
   not loads WebKit blocked. **[I]**
+- Update 2026-12-03: a load a rule list blocks fires a trusted `error` on its element (measured),
+  so a single listener plus a native check against the same compiled rules counts only real
+  blocks. Built as the Privacy Report (docs/decisions.md, "Privacy Report").
 
 ## What Plain takes
 

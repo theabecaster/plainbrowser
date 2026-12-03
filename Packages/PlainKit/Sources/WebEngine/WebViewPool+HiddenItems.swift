@@ -17,7 +17,9 @@ public final class HiddenItemsSession {
     /// The page's scroll lock went with an item hidden this session.
     var unlocksScroll = false
     /// Items hidden this session, so far.
-    public private(set) var hiddenCount = 0
+    public var hiddenCount: Int { picked.count }
+    /// Their selectors, as the page reported them: kept even if the page is gone by Done.
+    private(set) var picked: [String] = []
     fileprivate(set) var isOpen = true
 
     init(site: String, isPrivate: Bool, webView: WKWebView, privateMark: Int, siteMark: Int) {
@@ -29,8 +31,8 @@ public final class HiddenItemsSession {
         linkPreviews = webView.allowsLinkPreview
     }
 
-    fileprivate func noteHidden(unlocks: Bool) {
-        hiddenCount += 1
+    fileprivate func noteHidden(_ selector: String, unlocks: Bool) {
+        if !picked.contains(selector) { picked.append(selector) }
         unlocksScroll = unlocksScroll || unlocks
     }
 }
@@ -95,7 +97,7 @@ extension WebViewPool {
         if result["refused"] as? Bool == true { return .refused }
         guard let selector = result["selector"] as? String else { return nil }
         let unlocks = result["unlock"] as? Bool ?? false
-        session.noteHidden(unlocks: unlocks)
+        session.noteHidden(selector, unlocks: unlocks)
         return .hidden(selector: selector, unlocksScroll: unlocks)
     }
 
@@ -106,12 +108,13 @@ extension WebViewPool {
     public func endHidingItems(_ session: HiddenItemsSession, keep: Bool) async -> Int {
         guard session.isOpen else { return 0 }
         session.isOpen = false
-        guard let webView = session.webView else { return 0 }
-        webView.allowsLinkPreview = session.linkPreviews
-        let answer = try? await webView.evaluateJavaScript(
-            HiddenItems.endSource(keep: keep), in: nil, contentWorld: UserScripts.world
-        )
-        let kept = (answer as? [String]) ?? []
+        if let webView = session.webView {
+            webView.allowsLinkPreview = session.linkPreviews
+            // The page restores what Cancel brings back (or settles what Done keeps); a page already
+            // gone answers nothing, and what was picked is kept from the session's own list.
+            _ = try? await webView.evaluateJavaScript(HiddenItems.endSource(keep: keep), in: nil, contentWorld: UserScripts.world)
+        }
+        let kept = session.picked
         guard keep, !kept.isEmpty else { return 0 }
         guard session.siteMark == siteSettingsMark, !session.isPrivate || session.privateMark == privateSessionMark else {
             return 0

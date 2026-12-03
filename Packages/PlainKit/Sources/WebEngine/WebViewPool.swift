@@ -268,6 +268,8 @@ public final class WebViewPool {
         self.pageZooms = pageZooms
         self.darkPages = darkPages
         self.hiddenItems = hiddenItems
+        // What the first pages get (the launch copy): a later change is told against it.
+        appliedHiddenItems = [false: hiddenItems.choices, true: hiddenItems.choices]
         self.contentRules = contentRules
         self.pageScripts = pageScripts
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -872,6 +874,7 @@ public final class WebViewPool {
         privatePageAppearanceStore = nil
         privateHiddenItemsStore = nil
         hiddenItemsScripts[true] = nil
+        appliedHiddenItems[true] = hiddenItems.choices
         // Private answers go with the session; a read still on its way is dropped.
         siteAnswers = siteAnswers.filter { !$0.key.hasPrefix(Self.privateAnswersPrefix) }
         askedWhileOff = askedWhileOff.filter { !$0.key.hasPrefix(Self.privateAnswersPrefix) }

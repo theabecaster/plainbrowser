@@ -471,7 +471,7 @@ public struct ControlRules: Sendable, Equatable {
     /// page that finished loading, or the reader's article. Not on Start, while loading, on an
     /// error or crashed page (Plain's own message), or on a PDF (iOS shows the document itself).
     public var fullPage: Bool {
-        print && (state.isReaderOpen || state.isWebPage) && !state.isHidingItems
+        print && (state.isReaderOpen || (state.isWebPage && !state.isPDF)) && !state.isHidingItems
     }
 
     /// Hide Distracting Items: on a web page that finished loading, itself (not under the reader,

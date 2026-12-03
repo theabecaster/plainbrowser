@@ -16,6 +16,8 @@ final class HiddenItemsUIState {
     /// The tab the session picks on: anything else on screen ends it.
     var tabID: UUID?
     var taps: Task<Void, Never>?
+    /// The scene leaving the foreground ends picking as Done.
+    var resignObserver: (any NSObjectProtocol)?
     /// Between the tap on the menu item and the page answering.
     var isStarting = false
     lazy var bar = HideItemsBar()
@@ -86,6 +88,12 @@ extension BrowserViewController {
                 return
             }
             hiddenItemsUI.session = started
+            // Leaving the app (the switcher, a call, the lock) ends picking as Done: what went stays.
+            hiddenItemsUI.resignObserver = NotificationCenter.default.addObserver(
+                forName: UIScene.willDeactivateNotification, object: view.window?.windowScene, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.endHidingItems(keep: true) }
+            }
             hiddenItemsUI.taps = Task { [weak self] in await self?.takeTaps(started) }
         }
     }
@@ -135,6 +143,8 @@ extension BrowserViewController {
         hiddenItemsUI.tabID = nil
         hiddenItemsUI.taps?.cancel()
         hiddenItemsUI.taps = nil
+        if let observer = hiddenItemsUI.resignObserver { NotificationCenter.default.removeObserver(observer) }
+        hiddenItemsUI.resignObserver = nil
         hiddenItemsUI.bar.hide()
         setChromeHiddenForFind(false)
         updateButtons()

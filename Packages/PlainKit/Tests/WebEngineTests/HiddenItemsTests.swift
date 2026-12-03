@@ -184,6 +184,40 @@ struct HiddenItemsTests {
         #expect(try await display("late", webView) == "none")
     }
 
+    /// After a relaunch (the store already holds the site), Show Hidden Items reaches the open page.
+    @Test func showHiddenItemsAfterARelaunchReachesTheOpenPage() async throws {
+        let store = InMemoryHiddenItemsStore()
+        store.setItems(["#promo-box"], forSite: "127.0.0.1")
+        let harness = try await Harness(hiddenItems: store, route: Self.route)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/clutter", in: tab)
+        let webView = try #require(harness.pool.existingWebView(for: tab))
+        #expect(try await display("promo-box", webView) == "none")
+        harness.pool.showHiddenItems(on: tab)
+        var shown = false
+        for _ in 0..<40 where !shown {
+            try await Task.sleep(for: .milliseconds(50))
+            shown = try await display("promo-box", webView) == "block"
+        }
+        #expect(shown, "the open page shows it again without a reload")
+    }
+
+    /// The page leaves before Done reaches it: what was picked is still kept.
+    @Test func picksSurviveThePageLeaving() async throws {
+        let store = InMemoryHiddenItemsStore()
+        let harness = try await Harness(hiddenItems: store, route: Self.route)
+        defer { harness.cleanUp() }
+        let (tab, webView, session) = try await picking(harness, store: store)
+        async let pick = harness.pool.nextHiddenItem(in: session)
+        _ = try await webView.evaluateJavaScript("document.getElementById('promo-box').click()")
+        _ = await pick
+        try await harness.load("/b", in: tab)
+        #expect(await harness.pool.endHidingItems(session, keep: true) == 1)
+        #expect(store.choices.sites["127.0.0.1"] == ["#promo-box"])
+    }
+
     @Test func privateTabsKeepTheirItemsInMemoryOnly() async throws {
         let store = InMemoryHiddenItemsStore()
         let harness = try await Harness(hiddenItems: store, route: Self.route)

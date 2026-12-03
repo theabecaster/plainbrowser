@@ -511,6 +511,7 @@ import Testing
         }
         state.condition = .loaded
         state.isPDF = true
+        #expect(!ControlRules(state).fullPage, "an https PDF is already the document")
         state.isWebPage = false
         #expect(!ControlRules(state).fullPage, "a PDF is already the document")
         state = Self.page(condition: .loading)

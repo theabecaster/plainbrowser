@@ -194,23 +194,39 @@ enum HiddenItems {
         // load). Structural only: a hidden element has no size to measure.
         engine.guard = () => {
           const keeps = engine.keeps();
+          const total = document.body ? (document.body.textContent || '').length : 0;
           for (const selector of engine.list) {
             if (selector === unlockMark || engine.dropped.has(selector)) continue;
             let found;
             try { found = document.querySelectorAll(selector); } catch (e) { engine.dropped.add(selector); continue; }
             for (const el of found) {
-              if (engine.isProtected(el, keeps)) { engine.dropped.add(selector); break; }
+              // The page itself, or most of its text (a position path that now lands on the article).
+              if (engine.isProtected(el, keeps) || (total > 2000 && (el.textContent || '').length > total * 0.5)) {
+                engine.dropped.add(selector);
+                break;
+              }
             }
           }
           engine.render();
         };
+        // A page that builds itself later (a single-page app) is checked again, at most once a second.
+        engine.watch = () => {
+          if (engine.watcher || !document.body) return;
+          let pending = 0;
+          engine.watcher = new MutationObserver(() => {
+            if (pending || !engine.list.length) return;
+            pending = setTimeout(() => { pending = 0; engine.guard(); }, 1000);
+          });
+          engine.watcher.observe(document.body, { childList: true, subtree: true });
+        };
         engine.armGuard = () => {
           if (engine.guarded) return;
           engine.guarded = true;
+          const start = () => { engine.guard(); engine.watch(); };
           if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', engine.guard, { once: true });
+            document.addEventListener('DOMContentLoaded', start, { once: true });
           } else {
-            engine.guard();
+            start();
           }
           addEventListener('load', engine.guard, { once: true });
         };

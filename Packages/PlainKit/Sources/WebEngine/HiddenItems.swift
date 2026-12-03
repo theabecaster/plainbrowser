@@ -195,29 +195,36 @@ enum HiddenItems {
         engine.guard = () => {
           const keeps = engine.keeps();
           const total = document.body ? (document.body.textContent || '').length : 0;
+          // Sizes are measured with the rules off for one moment, inside this task: nothing paints
+          // in between, so nothing shows.
+          if (engine.style) engine.style.disabled = true;
           for (const selector of engine.list) {
             if (selector === unlockMark || engine.dropped.has(selector)) continue;
             let found;
             try { found = document.querySelectorAll(selector); } catch (e) { engine.dropped.add(selector); continue; }
             for (const el of found) {
-              // The page itself, or most of its text (a position path that now lands on the article).
-              if (engine.isProtected(el, keeps) || (total > 2000 && (el.textContent || '').length > total * 0.5)) {
+              // The page itself, most of its text or most of the screen (a selector that now lands
+              // on the article or a page-size view).
+              if (engine.isProtected(el, keeps) || (total > 2000 && (el.textContent || '').length > total * 0.5)
+                || engine.tooBig(el)) {
                 engine.dropped.add(selector);
                 break;
               }
             }
           }
+          if (engine.style) engine.style.disabled = false;
           engine.render();
         };
         // A page that builds itself later (a single-page app) is checked again, at most once a second.
         engine.watch = () => {
-          if (engine.watcher || !document.body) return;
+          if (engine.watcher || !document.documentElement) return;
           let pending = 0;
           engine.watcher = new MutationObserver(() => {
             if (pending || !engine.list.length) return;
             pending = setTimeout(() => { pending = 0; engine.guard(); }, 1000);
           });
-          engine.watcher.observe(document.body, { childList: true, subtree: true });
+          // The whole document: a page that swaps its body is watched too.
+          engine.watcher.observe(document.documentElement, { childList: true, subtree: true });
         };
         engine.armGuard = () => {
           if (engine.guarded) return;
@@ -517,7 +524,9 @@ enum HiddenItems {
           outline(null);
           if (!cand || cand.refused) { deliver({ refused: true }); return; }
           const selector = P.selector(cand.el);
-          if (!selector || engine.list.includes(selector) || engine.extra.includes(selector)) {
+          // Already going (a second tap mid-dissolve) or gone: nothing more to do.
+          if (!selector || engine.list.includes(selector) || engine.extra.includes(selector)
+            || P.session.some((entry) => entry.selector === selector || entry.el === cand.el)) {
             deliver({ refused: true });
             return;
           }

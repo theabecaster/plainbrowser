@@ -25,6 +25,9 @@ struct HiddenItemsTests {
                 <div id=cover style="position:fixed;inset:0;opacity:0.01">cover</div>
                 <div id=chip style="position:fixed;bottom:0;left:0;width:120px;height:40px;z-index:5"><span id=chiptext>chip</span></div>
                 """))
+        case "/clutter-big":
+            // The same site, where the saved selector now finds a full-screen view.
+            return .html(Pages.page(title: "Big", body: "<div id=promo-box style='height:100vh'>Now the page</div>"))
         case "/numbers":
             var body = ""
             for i in 0..<400 { body += "<p style='margin:0;height:40px'>Line \(i)</p>" }
@@ -216,6 +219,43 @@ struct HiddenItemsTests {
         try await harness.load("/b", in: tab)
         #expect(await harness.pool.endHidingItems(session, keep: true) == 1)
         #expect(store.choices.sites["127.0.0.1"] == ["#promo-box"])
+    }
+
+    @Test func aSecondTapMidDissolveThenCancelLeavesTheItemAsItWas() async throws {
+        let store = InMemoryHiddenItemsStore()
+        let harness = try await Harness(hiddenItems: store, route: Self.route)
+        defer { harness.cleanUp() }
+        let (_, webView, session) = try await picking(harness, store: store)
+        async let first = harness.pool.nextHiddenItem(in: session)
+        _ = try await webView.evaluateJavaScript("document.getElementById('promo-box').click()")
+        _ = await first
+        async let second = harness.pool.nextHiddenItem(in: session)
+        _ = try await webView.evaluateJavaScript("document.getElementById('promo-box').click()")
+        #expect(await second == .refused, "already going")
+        await harness.pool.endHidingItems(session, keep: false)
+        #expect(try await display("promo-box", webView) == "block")
+        let styles = try await webView.evaluateJavaScript("document.getElementById('promo-box').getAttribute('style')") as? String
+        #expect(styles == "height:80px", "the page's own style, nothing of the dissolve: \(styles ?? "nil")")
+    }
+
+    @Test func aSelectorThatNowFindsMostOfTheScreenIsDropped() async throws {
+        let store = InMemoryHiddenItemsStore()
+        store.setItems(["#promo-box", "#late"], forSite: "127.0.0.1")
+        let harness = try await Harness(hiddenItems: store, route: Self.route)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/clutter-big", in: tab)
+        let webView = try #require(harness.pool.existingWebView(for: tab))
+        #expect(try await display("promo-box", webView) == "block", "a page-size view is never hidden")
+        // A page that swaps its body later is still guarded: a rule that now finds its main column goes.
+        _ = try await webView.evaluateJavaScript("""
+            const body = document.createElement('body');
+            body.innerHTML = '<main id=late><p>New page</p></main>';
+            document.documentElement.replaceChild(body, document.body); 0
+            """)
+        try await Task.sleep(for: .milliseconds(1300))
+        #expect(try await display("late", webView) == "block")
     }
 
     @Test func privateTabsKeepTheirItemsInMemoryOnly() async throws {

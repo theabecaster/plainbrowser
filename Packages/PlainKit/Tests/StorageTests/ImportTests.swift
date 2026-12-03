@@ -232,13 +232,17 @@ import Testing
         _ = try await database.importFavorites(favorites)
         let clock = ContinuousClock()
         let worst = try await database.writer.read { db in
-            ["s", "si", "sit", "site1", "bookmark 12"].map { text in
-                clock.measure { _ = try? AppDatabase.favoriteMatches(text, in: db) }
+            try ["s", "si", "sit", "site1", "bookmark 12"].map { text in
+                var matched = 0
+                let time = try clock.measure { matched = try AppDatabase.favoriteMatches(text, in: db).count }
+                #expect(matched > 0, "\(text)")
+                return time
             }.max() ?? .zero
         }
         print("favoriteMatches with \(FixedChoices.importMaxFavorites) favorites, worst keystroke: \(worst)")
-        // The address bar's whole keystroke budget is 16 ms (docs/plan.md); favorites take a
-        // small share of it.
-        #expect(worst < .milliseconds(8), "\(worst)")
+        // A debug build on a shared Mac (about 3 ms here, under 1 ms optimized); the address bar's
+        // whole keystroke with them and 100k history pages is held to 16 ms at p95 by
+        // OmniboxPerformanceTests.
+        #expect(worst < .milliseconds(4), "\(worst)")
     }
 }

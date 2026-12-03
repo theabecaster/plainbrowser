@@ -103,7 +103,7 @@ struct HistoryPlace: Codable, FetchableRecord, MutablePersistableRecord {
         var frecency: Double?
         for row in visits {
             let kind = VisitKind(rawValue: row["kind"]) ?? .link
-            let stands: Int? = row["count"]
+            let stands: Int? = (row["count"] as Int?).map { min($0, FixedChoices.importMaxVisitCount) }
             count += max(1, stands ?? 1)
             let weight = kind.weight * Double(min(max(1, stands ?? 1), FixedChoices.importVisitWeightCap))
             frecency = Frecency.adding(visitAt: row["visitedAt"], weight: weight, to: frecency)

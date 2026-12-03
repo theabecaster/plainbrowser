@@ -115,10 +115,11 @@ extension AppDatabase {
     /// page's history frecency attached when it has one. Like history, input shorter than
     /// `FixedChoices.minTitleSearchLength` matches only addresses that start with it.
     ///
-    /// At most `limit`, the ones the address bar ranks first (by frecency, then the favorites'
-    /// order), so a short input that matches thousands of imported favorites stops early.
+    /// At most `limit` (`FixedChoices.favoriteMatchLimit`), in the order the address bar ranks
+    /// favorites (by frecency, then the favorites' order), so a short input that matches
+    /// thousands of imported favorites stops early.
     static func favoriteMatches(
-        _ text: String, limit: Int = FixedChoices.maxPageSuggestions, in db: Database
+        _ text: String, limit: Int = FixedChoices.favoriteMatchLimit, in db: Database
     ) throws -> [PageCandidate] {
         let words = fold(text).split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty else { return [] }

@@ -25,6 +25,13 @@ import Testing
         for index in 0..<20 {
             try await database.addFavorite(url: URL(string: "https://\(vocabulary[index]).com/")!, title: vocabulary[index + 20])
         }
+        // A whole imported bookmark collection on top (`FixedChoices.importMaxFavorites`): the
+        // favorites are matched on every keystroke too (docs/research/import.md).
+        let imported = (0..<FixedChoices.importMaxFavorites).map { index in
+            let words = (0..<3).map { _ in vocabulary[Int.random(in: 0..<vocabulary.count, using: &generator)] }
+            return ImportedFavorite(url: URL(string: "https://\(words[0]).com/\(words[1])/\(index)")!, title: words.joined(separator: " "))
+        }
+        _ = try await database.importFavorites(imported)
         // A heavy reading list: years of saving, half of it read, titles from the same words, so
         // its index matches the same keystrokes as history.
         for index in 0..<Self.readingListCount {

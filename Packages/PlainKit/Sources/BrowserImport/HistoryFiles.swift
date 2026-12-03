@@ -19,7 +19,7 @@ nonisolated enum HistoryFile {
         for case let entry as [String: Any] in entries.prefix(limit) {
             // A redirect's first hops: the page it ended on has its own entry.
             if entry["destination_url"] is String { continue }
-            let count = max(1, (entry["visits_count"] as? NSNumber)?.intValue ?? 1)
+            let count = min(max(1, (entry["visits_count"] as? NSNumber)?.intValue ?? 1), FixedChoices.importMaxVisitCount)
             // A page whose only visit failed was never seen.
             if (entry["latest_visit_was_load_failure"] as? Bool) == true, count <= 1 { continue }
             guard let address = entry["url"] as? String, let url = ImportURL.page(address),
@@ -80,10 +80,11 @@ nonisolated enum ImportURL {
 
 nonisolated enum ImportDates {
     /// Microseconds since 1970 (Safari and Takeout), or nil when out of any sensible range.
-    static func micros(_ value: Double) -> Date? { seconds(value / 1_000_000) }
+    static func micros(_ value: Double) -> Date? { value.isFinite ? seconds(value / 1_000_000) : nil }
 
     /// Seconds since 1970 (`ADD_DATE`); some exporters write microseconds or milliseconds.
     static func seconds(_ value: Double) -> Date? {
+        guard value.isFinite else { return nil }
         var seconds = value
         while seconds > 10_000_000_000 { seconds /= 1_000 }
         // 1990 to a day from now: anything else is a broken date.

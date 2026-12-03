@@ -30,9 +30,6 @@ public final class FeatureSheets {
     private var favoritesModel: FavoritesModel?
     /// The window's import, kept so leaving its screen never stops it (docs/research/import.md).
     private var importModel: ImportModel?
-    /// The database `importModel` writes into: a model kept through a profile switch (it was
-    /// running) is replaced once idle, so the next import goes to the window's profile.
-    private weak var importDatabase: AppDatabase?
     /// Where an import goes now (the window's profile, private or not), read each time the screen
     /// opens; the shell sets it.
     var importDestination: () -> ImportModel.Destination = { .init(profileName: nil, fromPrivateWindow: false) }
@@ -72,21 +69,30 @@ public final class FeatureSheets {
         profile = id
         profileDatabase = id == Profile.defaultID ? nil : database
         favoritesModel = nil
-        // A running import keeps the profile it started in; an idle one follows the window.
-        if importModel?.isBusy != true { importModel = nil }
     }
 
     /// The window's import over its profile's data; nil while that is not open.
+    ///
+    /// One per window, whatever its profile: each import writes into the profile the window shows
+    /// when Import is tapped (a running one keeps the database it started with).
     func makeImportModel() -> ImportModel? {
-        if let importModel, importModel.isBusy || importDatabase === activeDatabase {
+        guard activeDatabase != nil else { return nil }
+        if let importModel {
             importModel.update(destination: importDestination())
             return importModel
         }
-        guard let database = activeDatabase else { return nil }
-        importDatabase = database
         let model = ImportModel(
-            destination: importDestination(), offersSystemImport: BrowserDataImport.isAvailable, database: database
+            destination: importDestination(), offersSystemImport: BrowserDataImport.isAvailable,
+            read: { try await ImportReader.read($0) },
+            write: { [weak self] contents, source, progress in
+                // Resolved as the import starts: the window's profile then.
+                guard let database = await self?.activeDatabase else { throw ImportFailure.unreadable }
+                return try await BrowserImporter.run(contents, historySource: source, into: database, progress: progress)
+            }
         )
+        model.currentDestination = { [weak self] in
+            self?.importDestination() ?? .init(profileName: nil, fromPrivateWindow: false)
+        }
         prepareImport(model)
         importModel = model
         return model

@@ -58,6 +58,9 @@ public final class ImportModel {
     @ObservationIgnored public var chooseFiles: () -> Void = {}
     @ObservationIgnored public var chooseFromBrowser: () -> Void = {}
     @ObservationIgnored public var openSafariExport: () -> Void = {}
+    /// Where an import would go now (the window's profile can change while the screen is kept):
+    /// read when the summary shows and when Import starts.
+    @ObservationIgnored public var currentDestination: (() -> Destination)?
 
     public typealias Reader = @Sendable ([URL]) async throws -> ImportContents
     public typealias Writer = @Sendable (ImportContents, HistorySource.ID?, @escaping @Sendable (Double) -> Void) async throws -> ImportResult
@@ -72,17 +75,6 @@ public final class ImportModel {
         self.offersSystemImport = offersSystemImport
         self.read = read
         self.write = write
-    }
-
-    /// Over `database`, with Plain's reader and importer.
-    public convenience init(destination: Destination, offersSystemImport: Bool, database: AppDatabase) {
-        self.init(
-            destination: destination, offersSystemImport: offersSystemImport,
-            read: { try await ImportReader.read($0) },
-            write: { contents, source, progress in
-                try await BrowserImporter.run(contents, historySource: source, into: database, progress: progress)
-            }
-        )
     }
 
     /// The window closed: an import still running stops between batches (what was written stays).
@@ -154,6 +146,7 @@ public final class ImportModel {
 
     public func startImport() {
         guard phase == .ready, let contents else { return }
+        if let currentDestination { destination = currentDestination() }
         begin(.importing)
         progress = 0
         let write = write
@@ -214,6 +207,7 @@ public final class ImportModel {
     }
 
     private func show(_ contents: ImportContents) {
+        if let currentDestination { destination = currentDestination() }
         self.contents = contents
         historySource = contents.defaultHistorySource(profileName: destination.profileName)
         end(.ready)

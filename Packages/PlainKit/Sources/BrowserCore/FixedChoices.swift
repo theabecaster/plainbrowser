@@ -1597,6 +1597,13 @@ public enum FixedChoices {
     public static let importMaxTotalBytes = 512 * 1_024 * 1_024
     /// Files read from one zip at most; an export has five or so per profile.
     public static let importMaxZipEntries = 64
+    /// Favorites one keystroke matches at most, best first: the address bar shows a handful, and
+    /// with an import's thousands a one-letter input would otherwise read them all. Far above
+    /// what the bar shows, so variants of one page collapsing in the merge never empty it.
+    public static let favoriteMatchLimit = 64
+    /// A page's visit count from another browser is held to this: past it, the number means
+    /// nothing more (the weight is capped at `importVisitWeightCap` anyway) and sums stay safe.
+    public static let importMaxVisitCount = 1_000_000
     /// Records parsed from one file at most (history entries, bookmarks): beyond any real export.
     public static let importMaxRecords = 1_000_000
     /// Titles longer than this are cut; addresses longer than this are skipped (no real page has one).

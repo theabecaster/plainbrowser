@@ -128,7 +128,9 @@ public nonisolated struct ImportCollector: Sendable {
         else { return }
         let key = url.absoluteString
         if let kept = pages[key], kept.date >= date { return }
-        pages[key] = ImportedPage(url: url, title: ImportText.title(title), date: date, count: max(1, count))
+        pages[key] = ImportedPage(
+            url: url, title: ImportText.title(title), date: date, count: min(max(1, count), FixedChoices.importMaxVisitCount)
+        )
     }
 
     public func contents() -> ImportContents {
@@ -145,7 +147,7 @@ public nonisolated struct ImportCollector: Sendable {
 /// bookmarks file and history file, never anyone's real data.
 public nonisolated enum ImportFixture {
     /// One moment per launch, so picking the fixture twice is the same export twice.
-    private static let exported = Date()
+    public static let exported = Date()
 
     /// Writes the files into a fresh temporary folder and returns them.
     public static func write(now: Date = exported) throws -> [URL] {

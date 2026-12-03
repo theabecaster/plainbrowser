@@ -200,7 +200,7 @@ extension AppDatabase {
         for page in pages {
             let url = page.url.absoluteString
             if let count = page.count {
-                let count = max(1, count)
+                let count = min(max(1, count), FixedChoices.importMaxVisitCount)
                 if let row = try Row.fetchOne(findImported, arguments: [url]) {
                     let stored: Date = row["visitedAt"]
                     // The same export again, or an older one: nothing to change.

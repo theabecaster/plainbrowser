@@ -111,14 +111,18 @@ extension BrowserViewController {
         ) else { return }
         if source == .pinch { PinchToSummarizeTip.pinchUsed() }
         // Weak: a page closed meanwhile has no text to give.
+        // Whether the page was loading when the last read began: a load that ends during the read
+        // still earns the second read.
+        let loadingAtRead = SummaryLoadFlag()
         let input = SummaryRun.Input.page(title: title, url: url, read: { [weak self, weak page, weak tab] in
             // Read again on each run (Try Again too): a limit that came meanwhile covers it.
             guard let page, let tab, self?.pageContentIsReadable(tab) == true else { return nil }
+            loadingAtRead.value = tab.isLoading
             return try await ReaderExtractor.text(in: page, limit: FixedChoices.summaryMaxPageText)
         }, settle: { [weak self, weak tab] in
             // A page summarized while it loads may not have its text yet: wait for the load, then
             // read again, only if it is still the same page and still readable.
-            guard let tab, tab.isLoading else { return false }
+            guard let tab, loadingAtRead.value || tab.isLoading else { return false }
             let clock = ContinuousClock()
             let deadline = clock.now + FixedChoices.summaryLoadWait
             while tab.isLoading, clock.now < deadline {
@@ -246,5 +250,10 @@ extension BrowserViewController {
         summaryUI.returnTab = nil
         showSummarySheet(screen, signpost: Signposts.summaryShowAgain)
     }
+}
+
+/// A summary's note of whether its page was loading when its text was read (`summarizePage`).
+@MainActor private final class SummaryLoadFlag: Sendable {
+    var value = false
 }
 #endif

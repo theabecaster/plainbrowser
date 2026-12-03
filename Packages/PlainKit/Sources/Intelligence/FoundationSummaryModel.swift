@@ -93,6 +93,9 @@ public final class FoundationSummaryModel: SummaryModel {
     public func write(_ request: SummaryRequest) -> AsyncThrowingStream<SummaryDraft, any Error> {
         let session = session(for: SummaryKind(request.subject))
         let prompt = SummaryPrompt.prompt(request)
+        // A search cites its sources by number; a page's own summary cites nothing.
+        let citing = SummaryKind(request.subject) == .browse ? request.sources.count : 0
+        let sources = request.sources.map(\.text)
         let logger = logger
         return AsyncThrowingStream { continuation in
             let task = Task.detached(priority: .userInitiated) {
@@ -104,10 +107,10 @@ public final class FoundationSummaryModel: SummaryModel {
                     for try await snapshot in session.streamResponse(to: prompt, options: options) {
                         try Task.checkCancellation()
                         text = snapshot.content
-                        continuation.yield(SummaryText.draft(from: text))
+                        continuation.yield(SummaryText.draft(from: text, citing: citing))
                     }
                     try Task.checkCancellation()
-                    switch SummaryText.ending(of: text) {
+                    switch SummaryText.ending(of: text, citing: citing, sources: sources) {
                     case .summary(let draft):
                         continuation.yield(draft)
                         continuation.finish()

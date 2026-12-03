@@ -1293,11 +1293,12 @@ public enum FixedChoices {
     /// schema; 2026-12-03). Four of four fits the answer's room with citations.
     public static let summaryMaxSections = 4
     public static let summaryMaxPoints = 4
-    /// An answer without a single heading or point is the model's own refusal when it is one
-    /// short paragraph under this many characters ("Sorry, I can't help with that."). Longer
-    /// prose is a summary in the wrong layout and is shown as points. Refusals measured on the
-    /// on-device model run under 120 characters; a real summary runs over 400.
-    public static let summaryRefusalMaxCharacters = 280
+    /// An answer without a single heading or point is a summary in the wrong layout when at
+    /// least this share of its words (five letters or more) are in the pages it was written
+    /// from, and the model's own refusal otherwise ("Sorry, I can't help with that." shares
+    /// almost none). A summary reuses the page's names and terms, well over half; a refusal
+    /// shares a word or two at most. Works in any language, unlike matching refusal wording.
+    public static let summaryGroundedShare = 0.5
     /// Summarize Page on a page still loading whose text is too thin to summarize: Plain waits
     /// this long for the load to finish, then reads once more (2026-12-03). Inside
     /// `summaryPageReadTimeout`, so the sheet never waits longer than before.

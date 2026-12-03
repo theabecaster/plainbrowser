@@ -18,22 +18,44 @@ public nonisolated enum SummaryText {
     }
 
     /// The draft so far, for the screen while the answer streams. Prose before the first
-    /// heading or point (a preamble, or a refusal on its way) is held back.
-    public static func draft(from text: String) -> SummaryDraft {
-        parse(text).draft
+    /// heading or point (a preamble, or a refusal on its way) is held back. `sourceCount` is the
+    /// number of sources a search's answer cites, 0 for a page's own summary (it cites nothing).
+    public static func draft(from text: String, citing sourceCount: Int) -> SummaryDraft {
+        parse(text, citing: sourceCount).draft
     }
 
-    /// The finished answer, decided once the model stops.
-    public static func ending(of text: String) -> Ending {
-        let parsed = parse(text)
+    /// The finished answer, decided once the model stops. An answer without a single heading or
+    /// point is read against `sources` (the texts it was written from): prose drawn from them is
+    /// a summary in the wrong layout and shows as points; prose that isn't (in any language) is
+    /// the model declining ("Sorry, I can't help with that.").
+    public static func ending(of text: String, citing sourceCount: Int, sources: [String]) -> Ending {
+        let parsed = parse(text, citing: sourceCount)
         if parsed.draft.hasPoints { return .summary(parsed.draft) }
         guard !parsed.structured else { return .empty }
         let paragraphs = parsed.prose.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         guard !paragraphs.isEmpty else { return .empty }
-        if paragraphs.count == 1, paragraphs[0].count < FixedChoices.summaryRefusalMaxCharacters { return .declined }
-        // A summary in the wrong layout: each paragraph a point, under no heading.
-        let points = paragraphs.prefix(FixedChoices.summaryMaxPoints).map(point)
+        guard isDrawn(from: sources, paragraphs.joined(separator: " ")) else { return .declined }
+        let points = paragraphs.prefix(FixedChoices.summaryMaxPoints).map { point($0, citing: sourceCount) }
         return .summary(SummaryDraft(sections: [SummaryDraft.Section(heading: "", points: points)]))
+    }
+
+    /// Whether most of `answer`'s words (`FixedChoices.summaryGroundedShare`) are in the sources.
+    /// Short words ("the", "that") are left out, as every text has them; words in scripts written
+    /// without spaces come from the system's word breaks, so they count too.
+    static func isDrawn(from sources: [String], _ answer: String) -> Bool {
+        func words(_ text: String) -> Set<String> {
+            var found = Set<String>()
+            text.enumerateSubstrings(in: text.startIndex..<text.endIndex, options: .byWords) { word, _, _, _ in
+                guard let word = word?.lowercased() else { return }
+                if word.count >= 5 || word.unicodeScalars.contains(where: { $0.value >= 0x2E80 }) { found.insert(word) }
+            }
+            return found
+        }
+        let answerWords = words(answer)
+        guard !answerWords.isEmpty else { return false }
+        let sourceWords = words(sources.joined(separator: "\n"))
+        let shared = answerWords.filter(sourceWords.contains).count
+        return Double(shared) / Double(answerWords.count) >= FixedChoices.summaryGroundedShare
     }
 
     private struct Parsed {
@@ -44,7 +66,7 @@ public nonisolated enum SummaryText {
         var prose: [String] = []
     }
 
-    private static func parse(_ text: String) -> Parsed {
+    private static func parse(_ text: String, citing sourceCount: Int) -> Parsed {
         var parsed = Parsed()
         var proseParagraph = ""
         /// The raw text of the point being written, so a wrapped line can join it.
@@ -55,7 +77,7 @@ public nonisolated enum SummaryText {
             openPoint = nil
             let last = parsed.draft.sections.count - 1
             guard last >= 0, parsed.draft.sections[last].points.count < FixedChoices.summaryMaxPoints else { return }
-            parsed.draft.sections[last].points.append(point(raw))
+            parsed.draft.sections[last].points.append(point(raw, citing: sourceCount))
         }
         func startSection(_ heading: String) {
             closePoint()
@@ -143,14 +165,29 @@ public nonisolated enum SummaryText {
 
     /// A point from its raw text: its citations (`[1]`, `[1, 3]`, `[1][3]`) read and removed, an
     /// unfinished one at the end of a streaming answer dropped, bold marks removed.
-    private static func point(_ raw: String) -> SummaryDraft.Point {
+    /// Only a search's answer cites (`sourceCount` > 0), and only brackets whose every number is a
+    /// source are citations: a page's `[2026]` or a search's `[0, 1]` stays as written.
+    private static func point(_ raw: String, citing sourceCount: Int) -> SummaryDraft.Point {
         var text = raw
         var sources: [Int] = []
-        while let range = text.range(of: #"\[\s*\d+(\s*[,;]\s*\d+)*\s*\]"#, options: .regularExpression) {
-            sources += text[range].split { !$0.isNumber }.compactMap { Int($0) }
-            text.removeSubrange(range)
+        if sourceCount > 0 {
+            var searchFrom = text.startIndex
+            while let range = text.range(
+                of: #"\[\s*\d+(\s*[,;]\s*\d+)*\s*\]"#, options: .regularExpression, range: searchFrom..<text.endIndex
+            ) {
+                let numbers = text[range].split { !$0.isNumber }.compactMap { Int($0) }
+                guard numbers.allSatisfy({ (1...sourceCount).contains($0) }) else {
+                    searchFrom = range.upperBound
+                    continue
+                }
+                sources += numbers
+                let lower = range.lowerBound
+                text.removeSubrange(range)
+                searchFrom = lower
+            }
+            // A citation still being written at the end of a streaming answer.
+            if let range = text.range(of: #"\[[\d,;\s]*$"#, options: .regularExpression) { text.removeSubrange(range) }
         }
-        if let range = text.range(of: #"\[[\d,;\s]*$"#, options: .regularExpression) { text.removeSubrange(range) }
         text = stripMarks(text).replacingOccurrences(of: #"\s+([.,;:!?])"#, with: "$1", options: .regularExpression)
         return SummaryDraft.Point(text: text.trimmingCharacters(in: .whitespaces), sources: sources)
     }

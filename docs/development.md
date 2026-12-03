@@ -219,7 +219,9 @@ does not match.
   whichever is larger, worse than its best value in the last 5 passing device rows. Each value is
   the median of 5 iterations; the gate prints each metric's relative standard deviation (RSD), and
   a test whose metric spreads more than 10% (`ratchet.rsdLimit`) reruns once
-  (`test-without-building`), its numbers then counting. A locked or unreachable phone exits 2 with
+  (`test-without-building`), its numbers then counting. A spread whose standard deviation is under
+  the metric's `slack` (`ratchet.rerunFloorSlacks`) is not rerun: a tiny median's jitter reads as a
+  large RSD but stays inside the ratchet's noise floor. A locked or unreachable phone exits 2 with
   a message instead of hanging.
 
 Every perf test runs isolated (see "Test isolation"). The tab tests (`testGalleryOpen`,

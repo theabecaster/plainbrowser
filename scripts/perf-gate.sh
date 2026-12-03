@@ -16,7 +16,8 @@
 #                    `fail` budget, or on the ratchet: a metric more than ratchet.tolerance (plus its
 #                    `slack`) worse than its best value in the last ratchet.window passing device rows.
 #                    A metric whose iterations spread more than ratchet.rsdLimit (relative standard
-#                    deviation) has its test rerun once, and the rerun's numbers count.
+#                    deviation) has its test rerun once, and the rerun's numbers count, unless its
+#                    standard deviation is under ratchet.rerunFloorSlacks times its `slack`.
 #
 # Both compare only with rows of the same OS build (the device's iOS, or the simulator runtime's):
 # an OS update starts a fresh baseline, and the `fail` budgets hold on every OS.
@@ -128,37 +129,47 @@ fi
 # A result bundle's metrics as JSON; an empty list when it can't be read.
 metrics_json() { xcrun xcresulttool get test-results metrics --path $1 2>/dev/null || print -r -- '[]'; }
 
-# "<median> <rsd>" of a metric's iterations, in the budget's units (ms, ms/s, MB); "— —" when it
-# recorded nothing or could not be read. RSD is the sample standard deviation over the mean, in %.
+# "<median> <rsd> <sd>" of a metric's iterations, in the budget's units (ms, ms/s, MB); "— — —"
+# when it recorded nothing or could not be read. SD is the sample standard deviation, RSD is SD
+# over the mean, in %.
 measure() {  # $1 metric, $2 the bundle's metrics JSON
   local out
   out=$(jq -r --arg t "$(budget $1 test)" --argjson k "$(budget $1 scale)" "
     [.[] | select(.testIdentifier | startswith(\$t)) | .testRuns[].metrics[] | select($(budget $1 filter))][0].measurements
-    | if . == null or length == 0 then \"— —\"
+    | if . == null or length == 0 then \"— — —\"
       else (map(. * \$k) | sort) as \$s | (\$s | length) as \$n | (\$s | add / \$n) as \$mean
-        | (if \$n < 2 or \$mean == 0 then 0
-           else ((\$s | map((. - \$mean) * (. - \$mean)) | add) / (\$n - 1) | sqrt) / \$mean * 100 end) as \$rsd
-        | \"\(\$s[\$n / 2 | floor] * 10 | round / 10) \(\$rsd * 1000 | round / 1000)\" end" <<<"$2" 2>/dev/null) || out="— —"
-  [[ $out == <->(|.<->)\ <->(|.<->) ]] || out="— —"
+        | (if \$n < 2 then 0 else (\$s | map((. - \$mean) * (. - \$mean)) | add) / (\$n - 1) | sqrt end) as \$sd
+        | (if \$mean == 0 then 0 else \$sd / \$mean * 100 end) as \$rsd
+        | \"\(\$s[\$n / 2 | floor] * 10 | round / 10) \(\$rsd * 1000 | round / 1000) \(\$sd * 1000 | round / 1000)\" end" <<<"$2" 2>/dev/null) || out="— — —"
+  [[ $out == <->(|.<->)\ <->(|.<->)\ <->(|.<->) ]] || out="— — —"
   print -r -- $out
 }
 failures=()
-typeset -A value rsd
+typeset -A value rsd sd
 json=$(metrics_json $result)
 # The report-only lines below read the first run: a rerun holds only the noisy tests.
 first_json=$json
 for m in $METRICS; do
-  read -r v r <<<"$(measure $m $json)"
-  value[$m]=$v; rsd[$m]=$r
+  read -r v r d <<<"$(measure $m $json)"
+  value[$m]=$v; rsd[$m]=$r; sd[$m]=$d
 done
 
 # Device: a test whose metric spread more than rsdLimit runs once more, and its rerun counts. A
-# rerun that measures nothing fails the gate rather than keeping the noisy value.
+# rerun that measures nothing fails the gate rather than keeping the noisy value. A spread whose
+# SD is under rerunFloorSlacks x the metric's slack is not rerun, whatever its RSD: a tiny median's
+# jitter reads as a large RSD but stays inside the noise the ratchet already allows.
 if [[ $MODE == device ]]; then
   rsd_limit=$(jq -r '.ratchet.rsdLimit * 100' $BUDGETS)
+  floor_slacks=$(jq -r '.ratchet.rerunFloorSlacks' $BUDGETS)
   typeset -U noisy_tests=()
   for m in $METRICS; do
-    [[ ${value[$m]} != "—" ]] && (( ${rsd[$m]} > rsd_limit )) && noisy_tests+=$(budget $m test)
+    [[ ${value[$m]} != "—" ]] || continue
+    (( ${rsd[$m]} > rsd_limit )) || continue
+    if (( ${sd[$m]} < floor_slacks * $(budget $m slack) )); then
+      echo "== not rerunning $m: RSD ${rsd[$m]}% but SD ${sd[$m]} is under ${floor_slacks} x slack $(budget $m slack)"
+      continue
+    fi
+    noisy_tests+=$(budget $m test)
   done
   if (( ${#noisy_tests} )); then
     echo "== rerunning (RSD over ${rsd_limit}%): ${(j:, :)noisy_tests}"
@@ -169,11 +180,11 @@ if [[ $MODE == device ]]; then
     if [[ -d $rerun ]]; then json=$(metrics_json $rerun); else json='[]'; fi
     for m in $METRICS; do
       (( ${noisy_tests[(Ie)$(budget $m test)]} )) || continue
-      read -r v r <<<"$(measure $m $json)"
+      read -r v r d <<<"$(measure $m $json)"
       if [[ $v == "—" ]]; then
         failures+="$m: the rerun recorded no measurement (log: build/perf/$stamp-rerun.log)"
       else
-        value[$m]=$v; rsd[$m]=$r
+        value[$m]=$v; rsd[$m]=$r; sd[$m]=$d
       fi
     done
   fi

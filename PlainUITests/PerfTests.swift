@@ -357,7 +357,9 @@ final class PerfTests: XCTestCase {
 
     /// One keystroke until its local suggestions (history) are on screen (`search.suggestions`).
     /// Two visited pages give the history rows. With "Plain Tes" typed, each iteration types the
-    /// next letter and stops measuring before deleting it, so one keystroke is measured.
+    /// next letter and stops measuring before deleting it, so one keystroke is measured. Before each
+    /// measured keystroke, outside the measured span, the field is found again, and the search
+    /// reopened and "Plain Tes" retyped when it went away (a device rerun once lost the field).
     func testKeystrokeToSuggestions() throws {
         let server = try TestServer()
         try server.start()
@@ -370,24 +372,54 @@ final class PerfTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page B"].waitForExistence(timeout: 10))
         // History is written in batches (FixedChoices.historyFlushInterval, 2 s).
         _ = XCTWaiter.wait(for: [XCTestExpectation(description: "history written")], timeout: 2.5)
-        app.buttons["addressPill"].tap()
-        XCTAssertTrue(field.waitForExistence(timeout: 3))
-        _ = XCTWaiter.wait(for: [XCTestExpectation(description: "keyboard up")], timeout: Self.keyboardWait)
-        // The text finds the visited pages ("Plain Test A", "Plain Test B").
-        field.typeText("Plain Tes")
-        XCTAssertTrue(app.buttons["Plain Test A"].waitForExistence(timeout: 5), "no history suggestion for page A")
         let metric = XCTOSSignpostMetric(
             subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.suggestionsShown)
         )
         let options = self.options
-        options.invocationOptions = [.manuallyStop]
+        options.invocationOptions = [.manuallyStart, .manuallyStop]
         measure(metrics: [metric], options: options) {
+            guard let field = readyKeystrokeQuery(app) else {
+                XCTFail("the search field or its history suggestion did not come back")
+                startMeasuring()
+                stopMeasuring()
+                return
+            }
+            startMeasuring()
             field.typeText("t")
             _ = XCTWaiter.wait(for: [XCTestExpectation(description: "suggestions shown")], timeout: Self.suggestionsWait)
             stopMeasuring()
             field.typeText(XCUIKeyboardKey.delete.rawValue)
             _ = XCTWaiter.wait(for: [XCTestExpectation(description: "suggestions shown")], timeout: Self.suggestionsWait)
         }
+    }
+
+    /// The text `testKeystrokeToSuggestions` types its keystroke after: it finds the visited pages
+    /// ("Plain Test A", "Plain Test B").
+    private static let keystrokeQuery = "Plain Tes"
+
+    /// The search field focused with `keystrokeQuery` in it and the history row for page A on
+    /// screen, found afresh: when the field is gone the address pill reopens the search, when it
+    /// lost focus a tap gives it back, and other text is cleared and the query retyped. Nil when
+    /// that fails.
+    private func readyKeystrokeQuery(_ app: XCUIApplication) -> XCUIElement? {
+        let field = app.textFields["searchField"]
+        if !field.exists {
+            let pill = app.buttons["addressPill"]
+            guard pill.waitForExistence(timeout: 3) else { return nil }
+            pill.tap()
+            guard field.waitForExistence(timeout: 3) else { return nil }
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "keyboard up")], timeout: Self.keyboardWait)
+        } else if !field.hasKeyboardFocus {
+            field.tap()
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "keyboard up")], timeout: Self.keyboardWait)
+        }
+        if field.value as? String != Self.keystrokeQuery {
+            let clear = field.buttons["Clear text"]
+            if clear.exists { clear.tap() }
+            field.typeText(Self.keystrokeQuery)
+        }
+        guard app.buttons["Plain Test A"].waitForExistence(timeout: 5) else { return nil }
+        return field
     }
 
     /// A link tap on a local page until the next page's first contentful paint, as the pages

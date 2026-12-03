@@ -182,9 +182,16 @@ public final class IntroViewController: UIViewController {
             model.mode = mode
             if changed, let step = model.step {
                 // The step's parts are rebuilt in the new arrangement: they show at once, and
-                // VoiceOver finds its place again in it.
+                // VoiceOver finds its place again in it. The regular layouts put it on the
+                // headline themselves (`IntroWideSteps`); the phone's (folded shut) starts the
+                // step over for it, as a step change does, once the rebuilt step is on screen.
                 model.modeChangedOnStep = step
-                UIAccessibility.post(notification: .layoutChanged, argument: nil)
+                if mode == .phone, UIAccessibility.isVoiceOverRunning {
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(150))
+                        UIAccessibility.post(notification: .screenChanged, argument: nil)
+                    }
+                }
             }
         }
         // A fold or unfold changes the traits and the bounds together, so this pass sees it.

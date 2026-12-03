@@ -22,8 +22,9 @@ enum FeatureTips {
         return true
     }
 
-    /// TipKit's store, once per process (the tabs tip's presenter and these share it).
-    @MainActor static func configureOnce() {
+    /// TipKit's store, once per process (the tabs tip's presenter and these share it). `options`:
+    /// the tests' own store.
+    @MainActor static func configureOnce(_ options: [Tips.ConfigurationOption]? = nil) {
         guard !configured, TabsMenuTip.isEnabled else { return }
         configured = true
         #if DEBUG
@@ -35,7 +36,7 @@ enum FeatureTips {
         }
         #endif
         do {
-            try Tips.configure(TabsMenuTip.configuration)
+            try Tips.configure(options ?? TabsMenuTip.configuration)
         } catch {
             logger.error("TipKit configure failed: \(String(describing: error), privacy: .public)")
         }

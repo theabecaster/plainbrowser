@@ -37,7 +37,7 @@ import WebKit
 
         func trackers(in loads: [BlockedLoad], pageHost: String, pageIsSecure: Bool) async -> [BlockedTracker] {
             asked += loads
-            return loads.filter { $0.url.contains("tracker") }.map { BlockedTracker(tracker: "tracker.test", host: pageHost) }
+            return loads.filter { $0.url.contains("tracker") }.map { _ in BlockedTracker(tracker: "tracker.test", host: pageHost) }
         }
     }
 

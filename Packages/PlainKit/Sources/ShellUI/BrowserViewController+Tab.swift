@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
 import DesignSystem
+import FeatureUI
 import Observation
 import os
 import PerfSignposts

@@ -1,8 +1,9 @@
-#if os(iOS)
 import BrowserCore
-import DesignSystem
 import Observation
+#if os(iOS)
+import DesignSystem
 import SwiftUI
+#endif
 
 /// Reads the window's profile's last 30 days (docs/decisions.md, "Privacy Report").
 public nonisolated protocol PrivacyReportStoring: Sendable {
@@ -31,6 +32,7 @@ public final class PrivacyReportModel {
     }
 }
 
+#if os(iOS)
 /// The page's trackers, for the sheet Site Settings opens.
 public struct PageTrackersReport: Sendable {
     public let site: String

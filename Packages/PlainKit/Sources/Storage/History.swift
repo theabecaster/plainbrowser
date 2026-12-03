@@ -164,6 +164,8 @@ extension AppDatabase {
             _ = try HistoryVisit.filter(Column("url") == url).deleteAll(db)
             _ = try HistoryPlace.filter(Column("url") == url).deleteAll(db)
             try InputHistory.delete(url: url.absoluteString, in: db)
+            // The Privacy Report keeps sites, not pages: a page's site goes with it.
+            if let host = url.host() { try PrivacyReportRows.delete(site: PrivacyReportSite.name(forHost: host), in: db) }
         }
     }
 

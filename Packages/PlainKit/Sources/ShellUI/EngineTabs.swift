@@ -106,6 +106,12 @@ final class EngineTabs {
         engineTabs.values.contains { $0.isPrivate && ($0.isPlayingAudibly || $0.isInPictureInPicture) }
     }
 
+    /// A private tab shows an address without a page yet: its first load on its way, or one that
+    /// failed (the error page names the address). The lock hides those too.
+    var showsPrivateAddress: Bool {
+        engineTabs.values.contains { $0.isPrivate && ($0.isLoading || $0.loadError != nil) }
+    }
+
     /// A private tab's back/forward history now, when this window has its engine tab (the
     /// private tabs kept for the next launch, `PrivateTabsKeeper`); nil when it has none.
     func privateHistory(of id: TabID) -> Data?? {

@@ -212,6 +212,17 @@ final class PrivateShield: UIView {
         accessibilityLabel = look == .cover ? "Private tabs hidden" : nil
     }
 
+    /// The disc, the words and the buttons fade in on the Night, which is already opaque
+    /// (`Motion.privateUncover`): the locked screen arriving while the user moves to private.
+    func fadeContentsIn() {
+        let parts: [UIView] = [disc, words, controls]
+        let targets = parts.map(\.alpha)
+        parts.forEach { $0.alpha = 0 }
+        Motion.animate(Motion.privateUncover) {
+            for (part, alpha) in zip(parts, targets) { part.alpha = alpha }
+        }
+    }
+
     /// An unlock is asking: the button waits for it.
     func setUnlocking(_ unlocking: Bool) {
         unlockButton.isEnabled = !unlocking

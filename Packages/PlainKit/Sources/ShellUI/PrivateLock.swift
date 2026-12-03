@@ -87,8 +87,10 @@ public final class PrivateLock {
     func window(_ window: AnyObject, showsPrivate: Bool) {
         let id = ObjectIdentifier(window)
         if showsPrivate {
-            // Private coming back on screen: a lock media held closes now if nothing plays.
-            if showing.insert(id).inserted { retryHeldLock() }
+            // Private coming back on screen: a lock media held closes now if nothing plays. Not
+            // when it only passed through no private screen in this turn (a private tab closing):
+            // the user never left.
+            if showing.insert(id).inserted, !leaveCheckScheduled { retryHeldLock() }
         } else if showing.remove(id) != nil, showing.isEmpty, !leaveCheckScheduled {
             leaveCheckScheduled = true
             DispatchQueue.main.async { [weak self] in

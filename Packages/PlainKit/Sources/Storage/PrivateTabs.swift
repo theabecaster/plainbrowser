@@ -49,7 +49,7 @@ public actor PrivateTabsStore {
         case unavailable
     }
 
-    public let fileURL: URL
+    nonisolated public let fileURL: URL
 
     public init(fileURL: URL) {
         self.fileURL = fileURL

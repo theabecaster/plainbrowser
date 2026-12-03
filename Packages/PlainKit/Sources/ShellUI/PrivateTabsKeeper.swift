@@ -23,6 +23,9 @@ final class PrivateTabsKeeper {
     /// Something changed before the file was read: write once it is.
     private var changedBeforeRead = false
     private var pendingSave: Task<Void, Never>?
+    /// The last write handed to the store: each write waits for the one before, so an older
+    /// snapshot never lands after a newer one.
+    private var lastWrite: Task<Void, Never>?
     /// Saved state of restored tabs that have no engine tab yet: taken when one is made.
     private var restorations: [TabID: TabRestorationState] = [:]
     private var unlockObserver: (any NSObjectProtocol)?
@@ -51,16 +54,15 @@ final class PrivateTabsKeeper {
         switch result {
         case .unavailable:
             readState = .waitingForUnlock
-            guard unlockObserver == nil else { return }
-            unlockObserver = NotificationCenter.default.addObserver(
-                forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, self.readState == .waitingForUnlock else { return }
-                    self.readState = .unread
-                    self.load()
+            if unlockObserver == nil {
+                unlockObserver = NotificationCenter.default.addObserver(
+                    forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.readAgainAfterUnlock() }
                 }
             }
+            // The device may have unlocked between the read and the observer: read again now.
+            if UIApplication.shared.isProtectedDataAvailable { readAgainAfterUnlock() }
         case .windows(let windows):
             readState = .read
             if let unlockObserver { NotificationCenter.default.removeObserver(unlockObserver) }
@@ -79,6 +81,12 @@ final class PrivateTabsKeeper {
                 scheduleSave()
             }
         }
+    }
+
+    private func readAgainAfterUnlock() {
+        guard readState == .waitingForUnlock else { return }
+        readState = .unread
+        load()
     }
 
     /// The saved state of a restored tab, once: its engine tab is being made now.
@@ -111,10 +119,16 @@ final class PrivateTabsKeeper {
         // Tabs gone from the store need no saved state any more.
         let open = Set(windows.flatMap { $0.tabs.map(\.id) })
         restorations = restorations.filter { open.contains($0.key) }
-        guard let store = await database()?.privateTabs else { return }
-        // A write that fails (the device locked meanwhile) is tried again with the next change
-        // or the next time the app leaves.
-        await store.write(windows)
+        let previous = lastWrite
+        let write = Task { [database] in
+            await previous?.value
+            guard let store = await database()?.privateTabs else { return }
+            // A write that fails (the device locked meanwhile) is tried again with the next
+            // change or the next time the app leaves.
+            await store.write(windows)
+        }
+        lastWrite = write
+        await write.value
     }
 }
 #endif

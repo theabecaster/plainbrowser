@@ -114,11 +114,12 @@ extension BrowserViewController {
         let tabCount = session.tabs.entries(private: true).count
         let change = { shield.set(look, biometry: self.privateLock.biometry, tabCount: tabCount) }
         if isNew, animated, look == .locked {
-            // Moving to private while locked: the locked screen fades in, quietly, as it fades
-            // out on unlock. The cover is never animated: it must be up before the snapshot.
+            // Moving to private while locked: the Night is there at once (nothing private may
+            // show through), and the disc, the words and the buttons fade in on it. The cover is
+            // never animated: it must be up before the snapshot.
+            shield.alpha = 1
             change()
-            shield.alpha = 0
-            Motion.animate(Motion.privateUncover) { shield.alpha = 1 }
+            shield.fadeContentsIn()
         } else if animated, !isNew, shield.look != look {
             // The cover turning into the locked screen: the words and buttons fade in around the
             // disc, which stays where it is.
@@ -147,16 +148,19 @@ extension BrowserViewController {
     /// the retry, and the next ask comes with the next appearance.
     private func askToUnlockOnce() {
         guard FixedChoices.privateUnlockAsksByItself, !privateLockUI.askedThisAppearance, !privateLockUI.isInactive,
-              !privateLock.isUnlocking, view.window?.windowScene?.activationState == .foregroundActive else { return }
+              view.window?.windowScene?.activationState == .foregroundActive else { return }
+        // Another window's ask counts for this appearance too: its cancel is this one's.
         privateLockUI.askedThisAppearance = true
+        guard !privateLock.isUnlocking else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            guard isPrivateLocked, !privateLockUI.isInactive, !privateLock.isUnlocking,
+            guard isPrivateLocked, !privateLockUI.isInactive,
                   view.window?.windowScene?.activationState == .foregroundActive else {
                 // Not asked after all: the next time the screen is up and active may ask.
                 privateLockUI.askedThisAppearance = false
                 return
             }
+            guard !privateLock.isUnlocking else { return }
             Signposts.signposter.emitEvent(Signposts.privateLock, "auto ask")
             unlockPrivateTabs()
         }

@@ -122,10 +122,17 @@ public final class AppTabs {
         var changed = false
         for window in windows where !claimed.contains(window) && store.window(window) != nil {
             store.closeWindow(window)
+            closedWindows.insert(window)
             changed = true
         }
-        if changed { didChange(from: nil) }
+        guard changed else { return }
+        didChange(from: nil)
+        // A closed window's private tabs went with it: the kept ones follow.
+        privateTabs.scheduleSave()
     }
+
+    /// Windows closed for good in this launch: private tabs kept for them stay closed.
+    private var closedWindows: Set<WindowID> = []
 
     /// The window `window` became at load (a scene that connected before it).
     func resolved(_ window: WindowID) -> WindowID {
@@ -236,7 +243,9 @@ public final class AppTabs {
         }
         privateTabs.restore = { [weak self] windows in
             guard let self, let fallback = claimedWindows.first ?? store.windows.first?.id else { return }
-            for window in windows {
+            // A window closed for good took its private tabs with it; one merged into another
+            // (no scene names it any more) gives them to the first window, as its regular tabs.
+            for window in windows where !closedWindows.contains(window.id) {
                 let entries = window.tabs.map {
                     TabEntry(
                         id: $0.id, url: $0.url, title: $0.title, isPrivate: true, createdAt: $0.createdAt,
@@ -290,6 +299,9 @@ public final class AppTabs {
             engine.profileDeletedElsewhere(profile)
         }
     }
+
+    /// Any window's private tab shows an address with no page yet (`PrivateLock`).
+    var showsPrivateAddress: Bool { engines.contains { $0.engine?.showsPrivateAddress == true } }
 
     /// Any window's private tab plays media (`PrivateLock`).
     var playsPrivateMedia: Bool { engines.contains { $0.engine?.playsPrivateMedia == true } }

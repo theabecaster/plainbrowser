@@ -49,6 +49,17 @@ final class PrivateLockTests: XCTestCase {
 
     private func unlockButton(_ app: XCUIApplication) -> XCUIElement { app.buttons["privateLock.unlock"] }
 
+    /// Taps Unlock once the ask the locked screen made by itself is over (the button is off while
+    /// an ask is up), so the tap is the retry, never the first ask.
+    private func tapUnlock(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let unlock = unlockButton(app)
+        XCTAssertTrue(unlock.waitForExistence(timeout: 3), file: file, line: line)
+        Thread.sleep(forTimeInterval: 0.8)
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: unlock)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 3), .completed, "the first ask ended", file: file, line: line)
+        unlock.tap()
+    }
+
     // MARK: Tests
 
     /// Leaving the app with a private page locks it; Unlock opens it where it was. (The first
@@ -63,7 +74,7 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["1 tab hidden"].exists, "the count of hidden tabs")
         XCTAssertEqual(unlock.label, "Unlock with Face ID")
         Thread.sleep(forTimeInterval: 0.5)
-        unlock.tap()
+        tapUnlock(app)
         XCTAssertTrue(waitForGone(unlock), "unlocked")
         XCTAssertTrue(waitForGone(app.otherElements["privateShield"]))
         XCTAssertTrue(app.webViews.staticTexts["Page A"].isHittable, "the page is back")
@@ -79,7 +90,7 @@ final class PrivateLockTests: XCTestCase {
         leaveAndReturn(app)
         let unlock = unlockButton(app)
         XCTAssertTrue(unlock.waitForExistence(timeout: 3))
-        unlock.tap()
+        tapUnlock(app)
         Thread.sleep(forTimeInterval: 1)
         XCTAssertTrue(unlock.exists, "a cancel stays locked")
         app.buttons["privateLock.leave"].tap()
@@ -128,7 +139,7 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(privateSide.waitForExistence(timeout: 3))
         privateSide.tap()
         XCTAssertTrue(unlockButton(app).waitForExistence(timeout: 3), "back to private asks again")
-        unlockButton(app).tap()
+        tapUnlock(app)
         XCTAssertTrue(waitForGone(unlockButton(app)))
     }
 
@@ -237,7 +248,7 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(unlock.waitForExistence(timeout: 3), "the kept private tabs are locked")
         Thread.sleep(forTimeInterval: 1)
         XCTAssertTrue(unlock.exists, "the ask it made by itself was cancelled: no second ask")
-        unlock.tap()
+        tapUnlock(app)
         XCTAssertTrue(waitForGone(unlock), "unlocked")
         let card = app.otherElements["tabCard"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 3), "the kept private tab is in the list")
@@ -273,7 +284,7 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(unlock.waitForExistence(timeout: 3), "locked")
         Thread.sleep(forTimeInterval: 2)
         XCTAssertTrue(unlock.exists, "one ask per appearance: a cancel is not asked again")
-        unlock.tap()
+        tapUnlock(app)
         Thread.sleep(forTimeInterval: 1)
         XCTAssertTrue(unlock.exists, "the button asked: cancelled again")
         leaveAndReturn(app)
@@ -352,7 +363,7 @@ final class PrivateLockTests: XCTestCase {
                 shot("lock-2-locked-landscape")
                 XCUIDevice.shared.orientation = .portrait
                 Thread.sleep(forTimeInterval: 1)
-                unlockButton(app).tap()
+                tapUnlock(app)
                 Thread.sleep(forTimeInterval: 0.12)
                 shot("lock-3-unlocking-fade")
                 Thread.sleep(forTimeInterval: 0.6)
@@ -360,6 +371,19 @@ final class PrivateLockTests: XCTestCase {
             }
             app.terminate()
         }
+    }
+
+    /// The lock → unlock motion, for a 30 fps frame strip (`PLAIN_CAPTURE=1`; the run records
+    /// the screen): the locked screen held, then Unlock and the fade back to the page.
+    func testCaptureUnlockMotion() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = try launchPrivatePage(answer: "cancel,unlock")
+        leaveAndReturn(app)
+        XCTAssertTrue(unlockButton(app).waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 2)
+        tapUnlock(app)
+        XCTAssertTrue(waitForGone(app.otherElements["privateShield"]))
+        Thread.sleep(forTimeInterval: 1.5)
     }
 
     private func waitForGone(_ element: XCUIElement, timeout: TimeInterval = 3) -> Bool {

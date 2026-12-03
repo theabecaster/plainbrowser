@@ -47,7 +47,10 @@ public final class AppStores {
             directory: folders.directory, stagingDirectory: folders.staging, store: StorageDownloadStore(database: database)
         )
         // A private tab with a page is what the lock hides; empty private tabs have nothing to.
-        privateLock.hasPrivatePages = { [tabs] in tabs.store.tabs.values.contains { $0.isPrivate && $0.url != nil } }
+        // A first load on its way or a failed one counts: its address shows.
+        privateLock.hasPrivatePages = { [tabs] in
+            tabs.store.tabs.values.contains { $0.isPrivate && $0.url != nil } || tabs.showsPrivateAddress
+        }
         privateLock.privateMediaPlays = { [tabs] in tabs.playsPrivateMedia }
         privateLock.refreshPrivateMedia = { [tabs] in await tabs.refreshPrivateMedia() }
         // Private tabs from the last launch come back locked (when the device can lock them).

@@ -6563,7 +6563,12 @@ browser. Fixed with `UIApplication.isDefault(.webBrowser)` (docs/research/notes.
   left half and the right one rides along; the cards make room for one card; the drop moves both
   tabs together (`TabStore.moveSplit`). The lift is one picture of both pages (a drag preview is
   one view), each half's rounded page its visible shape, and the drop lands between them.
-  Rejected: a lift of the touched half only (it would read as pulling the split apart).
+  Rejected: a lift of the touched half only (it would read as pulling the split apart). The
+  picture is drawn from the cards' layers at the lift: a screen snapshot came out black under
+  the menu. A drag whose card changes under it (separated elsewhere, a fold to the cascade) is
+  cancelled (Codex review). A move from the switcher now tells the other lists at once
+  (`EngineTabs.move`/`moveSplit` schedule a change), so the strip and the sidebar show the new
+  order when the switcher closes; before, they kept the old one until the next change.
 - **Close Pane collapses like the entry's Close.** The page sheet's Close Pane runs
   `beginPaneCollapse`: the page left widens from its pane while a picture of the closed pane
   closes toward its edge.

@@ -80,6 +80,18 @@ import Testing
         #expect(try await rows(database) == 1)
     }
 
+    /// Trackers blocked before a page of their site was deleted, judged after, never bring it back.
+    @Test func lateTrackersNeverOutliveADeletedSite() async throws {
+        let database = try AppDatabase.inMemory()
+        let recorder = HistoryRecorder(database: database, interval: .seconds(60), batchSize: 100)
+        let blocked = Date()
+        try await recorder.deleteHistory(for: URL(string: "https://news.test/a")!)
+        await recorder.recordTrackers(["late.example"], site: "news.test", at: blocked)
+        await recorder.recordTrackers(["other.example"], site: "other.test", at: blocked)
+        await recorder.flush()
+        #expect(try await rows(database) == 1)
+    }
+
     @Test func recordsThroughTheDatabaseWithTheSiteName() async throws {
         let database = try AppDatabase.inMemory()
         await database.recordBlockedTrackers(["a.example"], onHost: "WWW.News.test", at: Date())

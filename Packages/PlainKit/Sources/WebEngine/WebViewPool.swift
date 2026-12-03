@@ -1653,6 +1653,8 @@ public final class WebViewPool {
 
     func applyContentRules(_ slot: Slot, mainFrameURL: URL, isPrivate: Bool) {
         contentRules?.apply(to: slot.controller, forMainFrameURL: mainFrameURL, isPrivate: isPrivate)
+        // Before the page's own navigation starts: its documents begin after this.
+        slot.mainFrameDecidedAt = Date()
     }
 
     /// A WebContent process ended. iOS kills suspended ones under memory pressure all the time;
@@ -1867,23 +1869,33 @@ extension WebViewPool {
         private var trackerDocument = 0
         /// The content rules' counting token when this document committed; nil: not counted.
         private var trackerToken: Int?
+        /// When the last main-frame navigation was allowed (`applyContentRules`), and, from the
+        /// commit, the current document's: a report from a document that began before it is an
+        /// earlier page's, even on the same host.
+        var mainFrameDecidedAt = Date.distantPast
+        private var documentDecidedAt = Date.distantPast
 
         /// A new main-frame document: its tracker count starts empty, counted only while the
         /// blocking lists stay as they are now.
         func beginTrackerDocument(rules: (any UserContentRules)?) {
             trackerDocument &+= 1
             trackerToken = rules?.countingToken(for: controller)
+            documentDecidedAt = mainFrameDecidedAt
             tab?.set(\.blockedTrackers, PageTrackers())
         }
 
         /// The page's script reported failed loads (`UserScripts.blockedLoadsSource`). They are
         /// judged off the main thread; the trackers among them join the page's count if the page
         /// and its lists are still the same.
-        func receiveBlockedLoads(_ loads: [BlockedLoad], pageHost: String, pageIsSecure: Bool) {
-            guard !loads.isEmpty, let rules = tab?.pool?.contentRules, let judge = rules.trackerJudge,
+        func receiveBlockedLoads(_ loads: [BlockedLoad], documentStart: Date, pageHost: String, pageIsSecure: Bool) {
+            // A document starts after its navigation was allowed; a little slack for the clock.
+            guard !loads.isEmpty, documentStart >= documentDecidedAt.addingTimeInterval(-0.02),
+                  let rules = tab?.pool?.contentRules, let judge = rules.trackerJudge,
                   let token = trackerToken, rules.countingToken(for: controller) == token
             else { return }
             let document = trackerDocument
+            // When they were blocked: a clear made while they are judged covers them.
+            let blockedAt = Date()
             Task { [weak self] in
                 let found = await judge.trackers(in: loads, pageHost: pageHost, pageIsSecure: pageIsSecure)
                 guard !found.isEmpty, let self, self.trackerDocument == document,
@@ -1892,7 +1904,7 @@ extension WebViewPool {
                 var trackers = tab.blockedTrackers
                 let new = trackers.add(found)
                 tab.set(\.blockedTrackers, trackers)
-                if !new.isEmpty { tab.onTrackersBlocked?(pageHost, new) }
+                if !new.isEmpty { tab.onTrackersBlocked?(pageHost, new, blockedAt) }
             }
         }
 
@@ -2206,7 +2218,8 @@ extension WebViewPool {
             if message.name == UserScripts.blockedLoadsHandlerName {
                 // The main document's script only; a report from a page that already left (a
                 // cross-site navigation's other process can speak after the new commit) is dropped.
-                guard message.frameInfo.isMainFrame, let body = message.body as? [[Any]],
+                guard message.frameInfo.isMainFrame, let report = message.body as? [String: Any],
+                      let origin = report["origin"] as? Double, let body = report["loads"] as? [[Any]],
                       let pageURL = message.webView?.url, let host = pageURL.host(),
                       host == message.frameInfo.securityOrigin.host
                 else { return }
@@ -2215,7 +2228,7 @@ extension WebViewPool {
                     return BlockedLoad(url: url, resourceType: load.dropFirst().first as? String)
                 }
                 slot?.receiveBlockedLoads(
-                    Array(loads), pageHost: host, pageIsSecure: message.frameInfo.securityOrigin.protocol == "https"
+                    Array(loads), documentStart: Date(timeIntervalSince1970: origin / 1000), pageHost: host, pageIsSecure: message.frameInfo.securityOrigin.protocol == "https"
                 )
                 return
             }

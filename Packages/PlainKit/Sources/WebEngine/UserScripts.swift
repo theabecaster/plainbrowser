@@ -223,7 +223,8 @@ enum UserScripts {
             const loads = queued.filter((load) => !refused.has(origin(load[0])));
             queued = [];
             if (!loads.length) return;
-            try { webkit.messageHandlers.\(blockedLoadsHandlerName).postMessage(loads); } catch (e) {}
+            // The document's start, so the app can tell this page's reports from a page before it.
+            try { webkit.messageHandlers.\(blockedLoadsHandlerName).postMessage({ origin: performance.timeOrigin, loads }); } catch (e) {}
           };
           addEventListener('error', (event) => {
             if (!event.isTrusted) return;

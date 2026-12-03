@@ -72,7 +72,7 @@ import WebKit
         let store = try #require(WKContentRuleListStore(url: url))
         let list = try #require(try await store.compileContentRuleList(
             forIdentifier: "blocked-loads-test",
-            encodedContentRuleList: #"[{"trigger":{"url-filter":"tracker\\.(gif|js)"},"action":{"type":"block"}}]"#
+            encodedContentRuleList: #"[{"trigger":{"url-filter":"tracker\\.gif"},"action":{"type":"block"}},{"trigger":{"url-filter":"tracker\\.js"},"action":{"type":"block"}}]"#
         ))
         return (CountingRules(list: list), url)
     }
@@ -85,7 +85,7 @@ import WebKit
         let tab = harness.pool.makeTab()
         harness.pool.attach(tab, to: harness.container)
         var reported: [String] = []
-        tab.onTrackersBlocked = { _, trackers in reported += trackers }
+        tab.onTrackersBlocked = { _, trackers, _ in reported += trackers }
         try await harness.load("/page", in: tab)
         try await waitUntil("trackers counted") { tab.blockedTrackers.count == 1 }
         let asked = await rules.judge.asked

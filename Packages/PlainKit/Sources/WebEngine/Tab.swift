@@ -155,9 +155,9 @@ public final class Tab: Identifiable {
     /// Called when the title of the page `onVisit` reported last arrives or changes.
     @ObservationIgnored public var onVisitTitleChange: ((URL, String) -> Void)?
     /// Called on the main thread when trackers the page had not had are blocked on it, with the
-    /// page's host: what the Privacy Report's last 30 days record (never for a private tab: the
-    /// shell decides).
-    @ObservationIgnored public var onTrackersBlocked: ((_ pageHost: String, _ trackers: [String]) -> Void)?
+    /// page's host and when the page reported them: what the Privacy Report's last 30 days record
+    /// (never for a private tab: the shell decides).
+    @ObservationIgnored public var onTrackersBlocked: ((_ pageHost: String, _ trackers: [String], _ blockedAt: Date) -> Void)?
 
     @ObservationIgnored weak var pool: WebViewPool?
     /// What a discarded tab restores from.

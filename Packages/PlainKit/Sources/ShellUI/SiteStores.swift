@@ -416,6 +416,13 @@ final class SessionContentRules: UserContentRules {
     func release(_ controller: WKUserContentController) {
         blocker.release(controller)
     }
+
+    // The Privacy Report: forwarded, or the protocol's defaults would turn it off.
+    func countingToken(for controller: WKUserContentController) -> Int? {
+        blocker.countingToken(for: controller)
+    }
+
+    var trackerJudge: (any TrackerJudging)? { blocker.trackerJudge }
 }
 
 /// Adds Reader's readerable check to every tab's controller. The check's source is read off the

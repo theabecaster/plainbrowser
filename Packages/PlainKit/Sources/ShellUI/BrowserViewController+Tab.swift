@@ -437,9 +437,9 @@ extension BrowserViewController {
             self.noteVisit(url: url, title: title)
         }
         // The Privacy Report's last 30 days: regular tabs only, never a private one.
-        tab.onTrackersBlocked = { [weak self, weak tab] host, trackers in
+        tab.onTrackersBlocked = { [weak self, weak tab] host, trackers, blockedAt in
             guard let self, let tab, self.recordsHistory(for: tab) else { return }
-            self.data.trackersBlocked(trackers, onHost: host, profile: tab.profileID)
+            self.data.trackersBlocked(trackers, onHost: host, at: blockedAt, profile: tab.profileID)
         }
         tab.onVisitTitleChange = { [weak self, weak tab] url, title in
             guard let self, let tab, self.recordsHistory(for: tab) else { return }

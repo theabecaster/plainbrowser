@@ -59,7 +59,9 @@ public actor HistoryRecorder {
     /// Queues trackers blocked on `site` (the Privacy Report). Dropped when a clear made since
     /// covers `date`: a page's trackers judged after Clear History never bring that time back.
     public func recordTrackers(_ trackers: [String], site: String, at date: Date = Date()) {
-        guard !trackers.isEmpty, !clears.contains(where: { $0.covers(date) }) else { return }
+        guard !trackers.isEmpty, !clears.contains(where: { $0.covers(date) }),
+              deletedSites[site].map({ date > $0 }) ?? true
+        else { return }
         enqueue(.trackers(trackers, site: site, at: date))
     }
 
@@ -70,6 +72,8 @@ public actor HistoryRecorder {
         func covers(_ date: Date) -> Bool { date <= at && from.map { date >= $0 } ?? true }
     }
     private var clears: [Clear] = []
+    /// When each site's history was last deleted (a page of it), for the same reason.
+    private var deletedSites: [String: Date] = [:]
 
     /// Queues an address-bar pick: the user typed `input` and picked the suggestion for `url`
     /// (adaptive history, see `InputHistory`).
@@ -86,6 +90,7 @@ public actor HistoryRecorder {
     /// Removes every visit to `url`, including ones not written yet.
     public func deleteHistory(for url: URL) async throws {
         let site = url.host().map(PrivacyReportSite.name(forHost:))
+        if let site { deletedSites[site] = Date() }
         pending.removeAll {
             if case .trackers(_, let tracked, _) = $0 { return tracked == site }
             return $0.url == url

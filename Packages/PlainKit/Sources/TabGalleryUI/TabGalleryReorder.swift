@@ -46,6 +46,7 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
             Signposts.signposter.emitEvent(Signposts.galleryReorder, "lift")
         }
         reorder = (id, slot)
+        reorderCarried = reorderGroup(id)
         hideDraggedCards(id, hidden: true)
         dismissToastForReorder()
         // The lift played the system's haptic; ours are the slots and the drop.
@@ -60,6 +61,7 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
         // Cancelled: every card goes back to its place; the lifted preview flies back to its card.
         Signposts.signposter.emitEvent(Signposts.galleryReorder, "cancel")
         self.reorder = nil
+        reorderCarried = []
         restoreSlots()
         hideDraggedCards(reorder.id, hidden: false)
     }
@@ -91,9 +93,10 @@ extension TabGalleryViewController: UIDragInteractionDelegate, UIDropInteraction
     public func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
         autoScroll?.stop()
         autoScroll = nil
-        guard let reorder else { return }
+        guard let reorder, reorderGroup(reorder.id) == reorderCarried else { return }
         Signposts.signposter.emitEvent(Signposts.galleryReorder)
         self.reorder = nil
+        reorderCarried = []
         let moved = order.firstIndex(of: reorder.id) != reorder.slot
         if let split = splitOfCard(reorder.id) {
             // Both halves move together, left then right, to the card's new place.

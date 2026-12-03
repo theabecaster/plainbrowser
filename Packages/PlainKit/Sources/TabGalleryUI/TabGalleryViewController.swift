@@ -67,6 +67,10 @@ public final class TabGalleryViewController: UIViewController {
     /// The tab being dragged to a new place, and where it would land (its index among the other
     /// tabs). A split card drags as one: `id` is its left half, and its right half rides along.
     var reorder: (id: UUID, slot: Int)?
+    /// The tabs the drag lifted (`reorderGroup` at the lift). A drag whose card changes under it
+    /// (its split separated or swapped elsewhere, a fold to the cascade, which has no split cards)
+    /// is cancelled rather than dropping a different pair or half of one.
+    var reorderCarried: [UUID] = []
     var autoScroll: AutoScroller?
     /// The card a drag lifted: hidden until its preview lands.
     private var liftedID: UUID?
@@ -350,6 +354,7 @@ public final class TabGalleryViewController: UIViewController {
         if previousPairs != pairs {
             for (id, card) in cards where previousPairs[id] != pairs[id] { configure(card, id: id) }
         }
+        if let reorder, reorderGroup(reorder.id) != reorderCarried { cancelReorder() }
         // The cascade's flicks slow down sooner than a list's (`FixedChoices.galleryCascadeDeceleration`,
         // UIKit's `.fast`; it honors only its two rates).
         let deceleration = next.style == .cascade
@@ -559,7 +564,7 @@ public final class TabGalleryViewController: UIViewController {
         for tab in tabs { nextItems[tab.id] = tab }
         var nextSlots = slotMap(order)
         if let current = reorder {
-            if nextItems[current.id] != nil {
+            if nextItems[current.id] != nil, reorderGroup(current.id) == reorderCarried {
                 // A drag is under way (a title changed meanwhile): the cards keep making room.
                 let carried = reorderGroup(current.id)
                 var arranged = order.filter { !carried.contains($0) }
@@ -1384,6 +1389,7 @@ public final class TabGalleryViewController: UIViewController {
     /// The dragged tab left the list (closed elsewhere): the drag's state goes with it.
     func cancelReorder() {
         reorder = nil
+        reorderCarried = []
         liftedID = nil
         autoScroll?.stop()
         autoScroll = nil

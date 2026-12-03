@@ -514,7 +514,7 @@ final class ButtonBar: UIView {
 /// round slot of glass, on the ground the bar's glass shows (Paper, or Night in a private tab).
 /// Left to UIKit, the lift took a blurred rectangle with the soft glow under the glass
 /// (`ChromeScrim`) in it.
-final class BarButton: UIButton {
+final class BarButton: MenuReportingButton {
     /// The private tint's ground in place of Paper (`ButtonBar.setPrivate`).
     var isPrivate = false
 

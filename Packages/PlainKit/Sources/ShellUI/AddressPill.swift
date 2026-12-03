@@ -102,7 +102,7 @@ final class AddressPill: UIView {
         var configuration = UIButton.Configuration.plain()
         configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .subheadline, scale: .medium)
         configuration.contentInsets = .zero
-        let button = UIButton(configuration: configuration)
+        let button = MenuReportingButton(configuration: configuration)
         button.maximumContentSizeCategory = .extraExtraExtraLarge
         button.translatesAutoresizingMaskIntoConstraints = false
         button.accessibilityIdentifier = "pill.pageAppearance"
@@ -1299,7 +1299,7 @@ final class AddressPill: UIView {
 }
 
 /// The pill's Reload: its long press's menu opening is an interaction of its own (signpost).
-private final class ReloadButton: UIButton {
+private final class ReloadButton: MenuReportingButton {
     override func contextMenuInteraction(
         _ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration,
         animator: (any UIContextMenuInteractionAnimating)?

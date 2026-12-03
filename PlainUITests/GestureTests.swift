@@ -288,53 +288,62 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["The short answer"].waitForExistence(timeout: 15))
     }
 
-    /// In a split the pinch summarizes only with both fingers on the focused pane's page: a pinch
-    /// with a finger in each pane does nothing, one on the focused page summarizes it. Wide
-    /// screens where a split can show (iPad in landscape).
-    func testPinchInASplitSummarizesOnlyOnTheFocusedPane() throws {
+    /// The pinch article in the first pane and The Quiet Page in the second, focused, both checked
+    /// by Reader. Upright only: on a turned simulator XCUITest's pinch lands a finger off its
+    /// element (on the bar). So a screen whose portrait fits two panes (a 13-inch iPad); skips
+    /// where a split can't show.
+    private func launchSplitOfTwoArticles() throws -> XCUIApplication {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "a split needs a wide screen (iPad)")
-        XCUIDevice.shared.orientation = .landscapeLeft
-        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
         let app = try launch(["-PlainTestSummaries", "-PlainInMemoryStore"])
-        go(app, to: "/article", heading: "The Quiet Page")
+        try XCTSkipUnless(app.windows.firstMatch.frame.width >= 750, "two panes don't fit this screen upright")
+        go(app, to: "/pinch-article", heading: "Pinch Article")
         let tabs = app.buttons["tabs"].firstMatch
         XCTAssertTrue(tabs.waitForExistence(timeout: 2))
         tabs.press(forDuration: 1.0)
         let newTab = app.buttons["menu.newTab"]
         XCTAssertTrue(newTab.waitForExistence(timeout: 3), "New Tab is in the tabs menu")
         newTab.tap()
-        go(app, to: "/pinch-article", heading: "Pinch Article")
-        // Open in Other Pane from the page menu (a long press on the pill): the article in the
-        // first pane, the pinch article in the second, focused.
+        go(app, to: "/article", heading: "The Quiet Page")
+        // Open in Other Pane from the page menu (a long press on the pill).
         let pill = app.buttons["addressPill"].firstMatch
         XCTAssertTrue(pill.waitForExistence(timeout: 2))
         pill.press(forDuration: 1.0)
         let otherPane = app.buttons["menu.otherPane"]
         XCTAssertTrue(otherPane.waitForExistence(timeout: 3), "Open in Other Pane is in the page menu")
         otherPane.tap()
-        let first = app.webViews.staticTexts["The Quiet Page"]
-        let second = app.webViews.staticTexts["Pinch Article"]
+        let first = app.webViews.staticTexts["Pinch Article"]
+        let second = app.webViews.staticTexts["The Quiet Page"]
         wait({ first.exists && second.exists && first.frame.maxX <= second.frame.minX }, timeout: 10, "the two pages side by side")
+        wait({ (pill.value as? String)?.hasSuffix("/article") == true }, "the second pane has the focus")
         // Reader's check of both pages.
         Thread.sleep(forTimeInterval: 1.5)
+        return app
+    }
 
-        // XCUITest's pinch on the window puts its two fingers on a diagonal through the middle:
-        // one in each pane.
-        let window = app.windows.firstMatch
-        window.pinch(withScale: 0.4, velocity: -1)
-        XCTAssertFalse(app.staticTexts["Summary"].waitForExistence(timeout: 2), "a finger in each pane summarizes nothing")
-
-        // The window's pinch may have moved the focus to the first pane (a touch focuses its
-        // pane): a tap gives it back to the pinch article's.
-        second.tap()
-        wait({ (pill.value as? String)?.hasSuffix("/pinch-article") == true }, "the pinch article's pane has the focus")
+    /// In a split, a pinch with both fingers on the focused pane's page summarizes it: the first
+    /// pane's, once a tap gave it the focus (XCUITest finds no hit point inside the second pane's
+    /// page for a pinch).
+    func testPinchInASplitSummarizesTheFocusedPane() throws {
+        let app = try launchSplitOfTwoArticles()
+        app.webViews.staticTexts["Pinch Article"].tap()
+        let pill = app.buttons["addressPill"].firstMatch
+        wait({ (pill.value as? String)?.hasSuffix("/pinch-article") == true }, "the tapped pane has the focus")
         let area = app.webViews.images["Pinch area"]
         XCTAssertTrue(area.waitForExistence(timeout: 3))
-        XCTAssertGreaterThanOrEqual(area.frame.minX, window.frame.midX - 40, "the pinch area is in the second pane")
-        wait({ area.isHittable }, "the pinch area takes touches")
+        XCTAssertLessThan(area.frame.maxX, app.windows.firstMatch.frame.midX + 40, "the pinch area is in the first pane")
         area.pinch(withScale: 0.4, velocity: -1)
         XCTAssertTrue(app.staticTexts["Summary"].waitForExistence(timeout: 4), "both fingers on the focused page summarize it")
         XCTAssertTrue(app.staticTexts["The short answer"].waitForExistence(timeout: 15))
+    }
+
+    /// In a split, a pinch with a finger in each pane summarizes nothing: only the focused pane's
+    /// page counts, with every finger on it.
+    func testPinchAcrossASplitsPanesDoesNothing() throws {
+        let app = try launchSplitOfTwoArticles()
+        // XCUITest's pinch on the window puts its two fingers on a diagonal through the middle:
+        // one in each pane.
+        app.windows.firstMatch.pinch(withScale: 0.4, velocity: -1)
+        XCTAssertFalse(app.staticTexts["Summary"].waitForExistence(timeout: 3), "a finger in each pane summarizes nothing")
     }
 
     /// A pinch that starts zoomed in stays WebKit's zoom, even when it closes past the smallest

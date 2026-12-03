@@ -531,9 +531,12 @@ enum HiddenItems {
           deliver({ selector, unlock });
         };
         // The dissolve: it fades, shrinks a little and blurs, then the style takes it.
+        // The dissolve: it fades, shrinks a little and blurs; then the room it took closes (an item
+        // in the page's flow), so the page moves up instead of jumping; then the style takes it.
         P.hide = (el, selector) => {
           const o = P.opts;
-          const props = ['opacity', 'transform', 'filter', 'transition', 'transform-origin'];
+          const props = ['opacity', 'transform', 'filter', 'transition', 'transform-origin', 'height', 'min-height',
+            'overflow', 'margin-top', 'margin-bottom', 'padding-top', 'padding-bottom', 'box-sizing'];
           const before = props.map((p) => [p, el.style.getPropertyValue(p), el.style.getPropertyPriority(p)]);
           const entry = { el, selector, before, timer: 0 };
           P.session.push(entry);
@@ -544,16 +547,33 @@ enum HiddenItems {
             for (const [p, v, pr] of before) { if (v) el.style.setProperty(p, v, pr); else el.style.removeProperty(p); }
           };
           if (o.dissolve <= 0) { done(); return; }
-          const transform = getComputedStyle(el).transform;
-          el.style.setProperty('transition', 'opacity ' + o.dissolve + 'ms ease-out' + (o.reduce ? '' :
-            ', transform ' + o.dissolve + 'ms ease-out, filter ' + o.dissolve + 'ms ease-out'), 'important');
-          el.style.setProperty('opacity', '0', 'important');
+          const set = (p, v) => el.style.setProperty(p, v, 'important');
+          const style = getComputedStyle(el);
+          const transform = style.transform;
+          const inFlow = (style.position === 'static' || style.position === 'relative') && style.display !== 'inline';
+          const ease = 'cubic-bezier(0.2, 0, 0, 1)';
+          set('transition', 'opacity ' + o.dissolve + 'ms ease-out' + (o.reduce ? '' :
+            ', transform ' + o.dissolve + 'ms ease-out, filter ' + o.dissolve + 'ms ease-out'));
+          set('opacity', '0');
           if (!o.reduce) {
-            el.style.setProperty('transform-origin', 'center', 'important');
-            el.style.setProperty('transform', (transform && transform !== 'none' ? transform + ' ' : '') + 'scale(' + o.scale + ')', 'important');
-            el.style.setProperty('filter', 'blur(' + o.blur + 'px)', 'important');
+            set('transform-origin', 'center');
+            set('transform', (transform && transform !== 'none' ? transform + ' ' : '') + 'scale(' + o.scale + ')');
+            set('filter', 'blur(' + o.blur + 'px)');
           }
-          entry.timer = setTimeout(done, o.dissolve);
+          if (o.reduce || !inFlow) { entry.timer = setTimeout(done, o.dissolve); return; }
+          // Halfway through the fade, the room closes over the same time.
+          entry.timer = setTimeout(() => {
+            set('box-sizing', 'border-box');
+            set('height', el.offsetHeight + 'px');
+            set('overflow', 'hidden');
+            void el.offsetHeight;
+            const closing = ['height', 'min-height', 'margin-top', 'margin-bottom', 'padding-top', 'padding-bottom']
+              .map((p) => p + ' ' + o.dissolve + 'ms ' + ease).join(', ');
+            const rest = (o.dissolve / 2) + 'ms ease-out';
+            set('transition', 'opacity ' + rest + ', transform ' + rest + ', filter ' + rest + ', ' + closing);
+            for (const p of ['height', 'min-height', 'margin-top', 'margin-bottom', 'padding-top', 'padding-bottom']) set(p, '0');
+            entry.timer = setTimeout(done, o.dissolve);
+          }, o.dissolve / 2);
         };
         const listeners = [
           ['pointerdown', onDown], ['pointermove', onMove], ['pointercancel', onCancel], ['pointerup', onUp],

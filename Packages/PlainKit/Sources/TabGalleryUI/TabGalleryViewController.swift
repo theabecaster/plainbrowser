@@ -1358,7 +1358,14 @@ public final class TabGalleryViewController: UIViewController {
         picture.isUserInteractionEnabled = false
         let path = UIBezierPath()
         for (card, frame) in zip([left, right], frames) {
-            guard let snapshot = card.thumbnailContainer.snapshotView(afterScreenUpdates: false) else { return nil }
+            // Drawn from the layers, not a screen snapshot: under the lift's menu the screen holds
+            // no picture of the cards (a snapshot came out black).
+            let container = card.thumbnailContainer
+            let format = UIGraphicsImageRendererFormat(for: container.traitCollection)
+            let image = UIGraphicsImageRenderer(bounds: container.bounds, format: format).image { context in
+                container.layer.render(in: context.cgContext)
+            }
+            let snapshot = UIImageView(image: image)
             snapshot.frame = frame.offsetBy(dx: -union.minX, dy: -union.minY)
             picture.addSubview(snapshot)
             // The cards may be scaled: the corner follows the preview's size on screen.

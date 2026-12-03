@@ -6518,3 +6518,29 @@ Apple intelligence part", each error explained concisely, and Arc Search's pinch
   user didn't ask for, and most of what it would say is already visible). Default browser,
   passkeys and AutoFill need no tip: the empty-tab card reaches updaters, the rest appears in
   the system's sheets when a site asks.
+
+## No default-browser offer when Plain is the default (2026-12-02, defbrowser lane)
+
+Owner: the empty-tab card and the intro's offer still showed when Plain already was the default
+browser. Fixed with `UIApplication.isDefault(.webBrowser)` (docs/research/notes.md).
+
+- **Ask sparingly.** The system answers an app at most four times a year. Plain asks
+  (`DefaultBrowserStatus`) once while nothing is known, on the return from Settings after Set as
+  Default Browser (card or intro), and when the last answer is 180 days old
+  (`defaultBrowserRecheckInterval`: two scheduled asks a year, two left for the returns). Only
+  while an offer can still show (the entitled build, card not closed) and never with
+  `-PlainForceDefaultBrowserPrompts`, so the UI tests don't depend on the simulator's answer.
+- **Off the launch path and the main thread.** The browser asks after its session is restored and
+  on each return to the foreground (a few defaults reads when nothing is due); the intro asks
+  after its splash. The call runs on a utility task, one at a time across windows, timed by the
+  `defaultBrowser.check` signpost.
+- **Kept with its date.** The answer and its date live in the defaults. Rate-limited: Plain waits
+  for the system's retry date (a day without one, `defaultBrowserRetryFallback`) and the last
+  answer stands; with none, the card shows. The card waits only for the very first answer, so a
+  phone where Plain already is the default never sees it.
+- **"Is the default" retires the card for good,** as closing it does, and leaves with the same
+  motion. Plain then stops asking, so someone who later picks another browser is not asked again
+  (rejected: bringing the card back on "not the default"; that is the nag the owner ruled out).
+- **The intro** leaves out its offer when the answer is already "default", or drops it when the
+  answer comes in before that step is on screen (never from under the user).
+- **Plain Dev** (no entitlement) keeps the prompts off and never asks.

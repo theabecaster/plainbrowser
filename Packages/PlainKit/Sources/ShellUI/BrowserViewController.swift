@@ -82,6 +82,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     let hiddenItemsUI = HiddenItemsUIState()
     /// The window scene's Full Page answer (`+HiddenItems`), made when the window first shows.
     var fullPageScreenshots: FullPageScreenshots?
+    #if DEBUG
+    /// UI tests' stand-in for the screenshot editor (`FullPageProbe`).
+    var fullPageProbe: FullPageProbe?
+    #endif
     let summaryUI = SummaryUIState()
     /// The gallery, the bar swipe, neighbour previews and the toast.
     let tabsUI = TabsUIState()

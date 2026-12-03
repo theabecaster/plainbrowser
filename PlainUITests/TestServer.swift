@@ -672,6 +672,15 @@ final class TestServer: @unchecked Sendable {
                 """))
         case "/jquery.overlayad.js":
             return ("200 OK", "window.plainAd = true;")
+        case "/clutter":
+            // Hide Distracting Items (HideItemsTests): a promo box, a sidebar ad, an article.
+            let css = "body{margin:0;font:17px -apple-system}#promo-box{margin:12px;padding:24px;background:#ffd84d;"
+                + "font:700 22px -apple-system;border-radius:12px}aside.sidebar-ad{margin:12px;padding:20px;"
+                + "background:#e0ecff;border-radius:12px}main{padding:0 16px}"
+            let paragraphs = (1...8).map { "<p>Paragraph \($0) of the cluttered article, the part worth reading.</p>" }
+            let body = "<div id=\"promo-box\">Big Promo Box</div><aside class=\"sidebar-ad\">Sidebar Ad</aside>"
+                + "<main><h1>Cluttered Page</h1>" + paragraphs.joined() + "</main>"
+            return ("200 OK", styled("Cluttered Page", css, body))
         case "/article":
             let paragraphs = (1...12).map {
                 "<p>Paragraph \($0) of the article. Reading on a phone should feel calm: the text sets the pace, the "

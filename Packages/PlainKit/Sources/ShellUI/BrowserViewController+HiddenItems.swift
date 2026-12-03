@@ -326,6 +326,11 @@ final class FullPageScreenshots: NSObject, UIScreenshotServiceDelegate {
         _ screenshotService: UIScreenshotService,
         generatePDFRepresentationWithCompletion completionHandler: @escaping (Data?, Int, CGRect) -> Void
     ) {
+        generate(completionHandler)
+    }
+
+    /// The answer: once, always (nil when there is no page to give).
+    func generate(_ completionHandler: @escaping (Data?, Int, CGRect) -> Void) {
         var answered = false
         let answer: (Data?, Int, CGRect) -> Void = { data, page, rect in
             guard !answered else { return }
@@ -352,11 +357,59 @@ final class FullPageScreenshots: NSObject, UIScreenshotServiceDelegate {
     }
 }
 
+#if DEBUG
+/// UI tests only (`-PlainFullPageProbe`): the screenshot editor can't be driven from a test, so a
+/// Darwin notification from the test asks for the same answer, and a tiny element reports it
+/// ("pdf <pages> <page>" or "none").
+final class FullPageProbe {
+    static let argument = "-PlainFullPageProbe"
+    static let notification = "dev.plain.fullPageProbe"
+    let report = UILabel()
+    weak var screenshots: FullPageScreenshots?
+
+    init(in view: UIView, screenshots: FullPageScreenshots) {
+        self.screenshots = screenshots
+        report.frame = CGRect(x: 0, y: 0, width: 2, height: 2)
+        report.alpha = 0.02
+        report.isAccessibilityElement = true
+        report.accessibilityIdentifier = "fullPageProbe"
+        report.accessibilityLabel = "idle"
+        view.addSubview(report)
+        let observer = Unmanaged.passUnretained(self).toOpaque()
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(), observer, { _, observer, _, _, _ in
+                guard let observer else { return }
+                nonisolated(unsafe) let pointer = observer
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { Unmanaged<FullPageProbe>.fromOpaque(pointer).takeUnretainedValue().ask() }
+                }
+            }, Self.notification as CFString, nil, .deliverImmediately
+        )
+    }
+
+    func ask() {
+        report.accessibilityLabel = "asking"
+        screenshots?.generate { [weak self] data, page, _ in
+            let pages = data.flatMap { CGPDFDocument(CGDataProvider(data: $0 as CFData)!)?.numberOfPages } ?? 0
+            self?.report.accessibilityLabel = data == nil ? "none" : "pdf \(pages) \(page)"
+        }
+    }
+}
+#endif
+
 extension BrowserViewController {
     /// Gives this window's scene its Full Page answer (each window its own).
     func claimScreenshotService() {
         guard let scene = view.window?.windowScene, let service = scene.screenshotService else { return }
-        if fullPageScreenshots == nil { fullPageScreenshots = FullPageScreenshots(browser: self) }
+        if fullPageScreenshots == nil {
+            let screenshots = FullPageScreenshots(browser: self)
+            fullPageScreenshots = screenshots
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains(FullPageProbe.argument) {
+                fullPageProbe = FullPageProbe(in: view, screenshots: screenshots)
+            }
+            #endif
+        }
         if service.delegate !== fullPageScreenshots { service.delegate = fullPageScreenshots }
     }
 

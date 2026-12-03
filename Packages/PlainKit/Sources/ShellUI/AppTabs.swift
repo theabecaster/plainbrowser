@@ -51,11 +51,18 @@ public final class AppTabs {
     public init(database: @escaping DatabaseProvider, now: @escaping @Sendable () -> Date = { Date() }) {
         self.database = database
         self.now = now
+        privateTabs = PrivateTabsKeeper(database: database)
         store = TabStore(session: TabSession(windows: []), now: now)
         // A fresh store has one empty window no scene asked for; claims replace it.
         unclaimedPlaceholder = store.windows.first?.id
         wireStore()
+        wirePrivateTabs()
     }
+
+    /// The private tabs kept for the next launch (`PrivateTabsKeeper`).
+    let privateTabs: PrivateTabsKeeper
+    /// Private tabs came back from the last launch (the lock closes over them).
+    var onPrivateTabsRestored: (() -> Void)?
 
     /// The empty window a fresh in-memory store starts with, until a scene claims its own.
     private var unclaimedPlaceholder: WindowID?
@@ -207,6 +214,40 @@ public final class AppTabs {
             closeDiscarded(discarded)
         }
         if let first = claimedWindows.first { adoptOrphans(into: first) }
+        // Off the session's critical path: nothing on screen waits for the private tabs.
+        if FixedChoices.privateTabsSurviveRelaunch { privateTabs.load() }
+    }
+
+    private func wirePrivateTabs() {
+        privateTabs.snapshot = { [weak self] savedState in
+            guard let self else { return [] }
+            return store.windows.map { window in
+                SavedPrivateWindow(id: window.id, tabs: store.tabs(in: window.id, private: true).compactMap { entry in
+                    guard let url = entry.url else { return nil }
+                    // The window's engine tab knows its history now; a tab never shown since the
+                    // launch keeps the history it came back with.
+                    let state = engines.lazy.compactMap { $0.engine?.privateHistory(of: entry.id) }.first ?? savedState(entry.id)
+                    return SavedPrivateTab(
+                        id: entry.id, url: url, title: entry.title, createdAt: entry.createdAt,
+                        lastActiveAt: entry.lastActiveAt, interactionState: state
+                    )
+                })
+            }
+        }
+        privateTabs.restore = { [weak self] windows in
+            guard let self, let fallback = claimedWindows.first ?? store.windows.first?.id else { return }
+            for window in windows {
+                let entries = window.tabs.map {
+                    TabEntry(
+                        id: $0.id, url: $0.url, title: $0.title, isPrivate: true, createdAt: $0.createdAt,
+                        lastActiveAt: $0.lastActiveAt
+                    )
+                }
+                store.restorePrivateTabs(entries, in: store.window(window.id) != nil ? window.id : fallback)
+            }
+            didChange(from: nil)
+            onPrivateTabsRestored?()
+        }
     }
 
     /// Windows no open scene names and no scene shows join `target`.

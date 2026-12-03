@@ -354,6 +354,23 @@ struct CompletenessTests {
         #expect(enabled as? Bool == false)
     }
 
+    /// Muted playback plays but is not heard: the private lock waits only for what is heard
+    /// (`FixedChoices.privateLockWaitsForMedia`), so a news site's muted autoplay never holds it.
+    @Test func mutedPlaybackIsNotHeard() async throws {
+        let harness = try await Harness(route: M4Pages.route)
+        defer { harness.cleanUp() }
+        let tab = try await harness.loadedTab("/media")
+        _ = try await harness.evaluate("document.getElementById('a').muted = true; document.getElementById('a').play(); 0", in: tab)
+        try await waitUntil("playing") { tab.isPlayingMedia }
+        try await Task.sleep(for: .milliseconds(400))
+        await tab.refreshMediaState()
+        #expect(tab.isPlayingMedia && !tab.isPlayingAudibly, "muted: playing, not heard")
+        _ = try await harness.evaluate("document.getElementById('a').muted = false; 0", in: tab)
+        try await waitUntil("heard") { tab.isPlayingAudibly }
+        _ = try await harness.evaluate("document.getElementById('a').muted = true; 0", in: tab)
+        try await waitUntil("muted again") { !tab.isPlayingAudibly }
+    }
+
     @Test func playingMediaIsReportedAndKeepsTheTabFromBeingDiscarded() async throws {
         let harness = try await Harness(route: M4Pages.route)
         defer { harness.cleanUp() }

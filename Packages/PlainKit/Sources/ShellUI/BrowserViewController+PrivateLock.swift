@@ -14,6 +14,10 @@ final class PrivateLockUIState {
     /// The scene resigned active (the app switcher, Control Center, a call, the unlock sheet):
     /// private tabs are covered until it is active again.
     var isInactive = false
+    /// The locked screen asked Face ID by itself in this appearance (`askToUnlockOnce`): it
+    /// never asks again until the screen goes and comes back (the app leaves and returns, or the
+    /// window leaves private and comes back). The unlock sheet's own inactivity is not leaving.
+    var askedThisAppearance = false
     var observer: (any NSObjectProtocol)?
 }
 
@@ -79,6 +83,8 @@ extension BrowserViewController {
     /// shows nothing private now; the last window to stop showing private locks it.
     public func privateSceneDidLeave() {
         privateLock.window(self, showsPrivate: false)
+        // The return is a new appearance of the locked screen: it may ask once more.
+        privateLockUI.askedThisAppearance = false
     }
 
     /// Puts up, changes or takes down the shield for what the window shows now. Called whenever
@@ -96,13 +102,32 @@ extension BrowserViewController {
         } else {
             nil
         }
-        guard let look else { return removePrivateShield(animated: animated) }
+        guard let look else {
+            privateLockUI.askedThisAppearance = false
+            return removePrivateShield(animated: animated)
+        }
         guard let scene = view.window?.windowScene else { return }
+        let isNew = privateLockUI.shield == nil
         let shield = privateLockUI.shield ?? makePrivateShield(in: scene)
-        shield.alpha = 1
         shield.isUserInteractionEnabled = true
         let wasLocked = shield.look == .locked
-        shield.set(look, biometry: privateLock.biometry)
+        let tabCount = session.tabs.entries(private: true).count
+        let change = { shield.set(look, biometry: self.privateLock.biometry, tabCount: tabCount) }
+        if isNew, animated, look == .locked {
+            // Moving to private while locked: the locked screen fades in, quietly, as it fades
+            // out on unlock. The cover is never animated: it must be up before the snapshot.
+            change()
+            shield.alpha = 0
+            Motion.animate(Motion.privateUncover) { shield.alpha = 1 }
+        } else if animated, !isNew, shield.look != look {
+            // The cover turning into the locked screen: the words and buttons fade in around the
+            // disc, which stays where it is.
+            shield.alpha = 1
+            Motion.animate(Motion.privateUncover, changes: change)
+        } else {
+            shield.alpha = 1
+            change()
+        }
         shield.setUnlocking(privateLock.isUnlocking)
         if look == .locked {
             // The field and its keyboard never stay up over the locked screen.
@@ -110,6 +135,30 @@ extension BrowserViewController {
             view.window?.endEditing(true)
             if privateLockUI.window?.isKeyWindow == false { privateLockUI.window?.makeKey() }
             if !wasLocked { UIAccessibility.post(notification: .screenChanged, argument: shield) }
+            askToUnlockOnce()
+        }
+    }
+
+    /// The locked screen asks Face ID (Touch ID, Optic ID, the passcode) by itself, once per
+    /// appearance (`FixedChoices.privateUnlockAsksByItself`): when it is up in this window, the
+    /// window is active and in front, and no ask is already up (one window asks at a time). It
+    /// waits for the end of this turn, so the screen is drawn and the scene settled before the
+    /// system's sheet comes up. A cancel or a failure never asks again by itself: the button is
+    /// the retry, and the next ask comes with the next appearance.
+    private func askToUnlockOnce() {
+        guard FixedChoices.privateUnlockAsksByItself, !privateLockUI.askedThisAppearance, !privateLockUI.isInactive,
+              !privateLock.isUnlocking, view.window?.windowScene?.activationState == .foregroundActive else { return }
+        privateLockUI.askedThisAppearance = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            guard isPrivateLocked, !privateLockUI.isInactive, !privateLock.isUnlocking,
+                  view.window?.windowScene?.activationState == .foregroundActive else {
+                // Not asked after all: the next time the screen is up and active may ask.
+                privateLockUI.askedThisAppearance = false
+                return
+            }
+            Signposts.signposter.emitEvent(Signposts.privateLock, "auto ask")
+            unlockPrivateTabs()
         }
     }
 

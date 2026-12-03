@@ -33,7 +33,8 @@ public struct TabEntry: Identifiable, Hashable, Sendable, Codable {
     public var openerID: TabID?
     /// Pinned tabs sit first in their window and are never archived or closed by Close All Tabs.
     public var isPinned: Bool
-    /// Private tabs live in their own list and are never written to disk.
+    /// Private tabs live in their own list and are never written to the database (a file of
+    /// their own, with complete protection, keeps them for a relaunch: `PrivateTabsStore`).
     public let isPrivate: Bool
     /// The profile whose cookies, history and favorites the tab uses. A private tab records the
     /// profile it was opened from but uses the private session's store, never the profile's.

@@ -1360,8 +1360,31 @@ public enum FixedChoices {
     /// While a private tab plays audio or video (picture in picture and AirPlay too), leaving
     /// doesn't lock, as in Safari: the music or the podcast keeps going and the user comes back
     /// to it. The lock closes at the next return or leave once nothing plays (owner, 2026-12-02:
-    /// "Match Safari").
+    /// "Match Safari"). Only playback the user hears holds it (not muted, volume above zero), or
+    /// a video in picture in picture: a news site's muted autoplay is not "playing" to anyone,
+    /// and holding for it left private open on every return (owner, 2026-12-03, item 5).
     public static let privateLockWaitsForMedia = true
+    /// Private tabs come back after a relaunch, locked, as tabs only: each one's address, title
+    /// and back/forward history, in one file with complete file protection; the sites' data
+    /// (cookies, storage) never touches the disk, so pages come back signed out. The launch is
+    /// still regular (owner, 2026-12-03: "privat tabs should be maintained and only accessed
+    /// through the auth").
+    public static let privateTabsSurviveRelaunch = true
+    /// A private tab's change is written this long after the last one, so a burst of changes
+    /// (a page that redirects twice, closing three tabs) writes once. Leaving the app writes at
+    /// once.
+    public static let privateTabsSaveDelay = Duration.seconds(1)
+    /// The locked screen asks Face ID (Touch ID, Optic ID) by itself, once per appearance, when
+    /// it comes up in the active window: on the return to a private screen, or as the user moves
+    /// to private. A cancel or a failure never asks again by itself; the button is the retry
+    /// (owner, 2026-12-03: "auth screen should auto show the face id or touch id system prompt").
+    public static let privateUnlockAsksByItself = true
+    /// The locked screen's column at most this wide: the Unlock capsule reads as one wide button
+    /// on a phone and stays a button, not a bar, on the Duo's inner screen and an iPad.
+    public static let privateLockColumnWidth: CGFloat = 360
+    /// The locked screen's mark sits this far down the window's height (its centre), in the
+    /// upper middle where the eye lands, leaving the lower part to the buttons in thumb reach.
+    public static let privateLockMarkHeight: CGFloat = 0.36
     /// While the app is not active (the app switcher, Control Center, a call), a window showing
     /// private tabs is covered with the private Night and the mark: the system's snapshot of the
     /// app shows nothing of them, locked or not.

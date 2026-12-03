@@ -152,24 +152,28 @@ enum UserScripts {
     /// The name of the message handler `mediaSource` posts to.
     static let mediaHandlerName = "plainMedia"
 
-    /// Reports whether media plays and whether a video is in picture in picture, per frame, only
-    /// when either changes. Media events don't bubble, so the listeners capture at the window.
-    /// Each frame posts with its own id; the app combines the frames.
+    /// Reports whether media plays, whether any of it can be heard (not muted, volume above
+    /// zero: a muted autoplay video is not), and whether a video is in picture in picture, per
+    /// frame, only when one changes. Media events don't bubble, so the listeners capture at the
+    /// window. Each frame posts with its own id; the app combines the frames.
     static let mediaSource = """
         (() => {
           const id = Math.random().toString(36).slice(2);
           const playing = new Set();
           let pip = null;
-          let sent = 'false,false';
+          let sent = 'false,false,false';
+          const heard = (el) => !el.muted && el.volume > 0;
           const post = () => {
-            const state = { id, playing: playing.size > 0, pip: pip !== null };
-            const key = state.playing + ',' + state.pip;
+            const audible = [...playing].some(heard);
+            const state = { id, playing: playing.size > 0, audible, pip: pip !== null };
+            const key = state.playing + ',' + audible + ',' + state.pip;
             if (key === sent) return;
             sent = key;
             try { webkit.messageHandlers.\(mediaHandlerName).postMessage(state); } catch (e) {}
           };
           const isMedia = (target) => target instanceof HTMLMediaElement;
           addEventListener('playing', (e) => { if (isMedia(e.target)) { playing.add(e.target); post(); } }, true);
+          addEventListener('volumechange', (e) => { if (isMedia(e.target)) post(); }, true);
           for (const type of ['pause', 'ended', 'emptied', 'abort', 'error']) {
             addEventListener(type, (e) => { if (isMedia(e.target)) { playing.delete(e.target); post(); } }, true);
           }

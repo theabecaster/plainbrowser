@@ -2,10 +2,12 @@ import XCTest
 
 /// Locked private browsing (docs/state-rules.md, "Private lock"): private tabs are covered while
 /// the app is not active, lock when the app leaves or the window leaves private, open with Face
-/// ID, Touch ID, Optic ID or the passcode, and a relaunch is never private. The simulator has no
+/// ID, Touch ID, Optic ID or the passcode (asked by itself once per appearance of the locked
+/// screen), and a relaunch brings them back locked behind a regular screen. The simulator has no
 /// passcode, so `-PlainPrivateLock <biometry>` makes the lock act as on a device with that
-/// enrolled, and `-PlainPrivateLockAnswer fail|cancel` answers the unlock. Real Face ID and Touch
-/// ID are device-pass checks (docs/polish-backlog.md).
+/// enrolled, and `-PlainPrivateLockAnswer cancel,unlock` answers the unlocks in turn (the last
+/// one for every later unlock). Real Face ID and Touch ID are device-pass checks
+/// (docs/polish-backlog.md).
 @MainActor
 final class PrivateLockTests: XCTestCase {
     private var server: TestServer!
@@ -49,15 +51,18 @@ final class PrivateLockTests: XCTestCase {
 
     // MARK: Tests
 
-    /// Leaving the app with a private page locks it; Unlock opens it where it was.
+    /// Leaving the app with a private page locks it; Unlock opens it where it was. (The first
+    /// ask, the one the screen makes by itself, is cancelled, so the screen stays to be read.)
     func testLocksAfterLeavingAndUnlocks() throws {
-        let app = try launchPrivatePage()
+        let app = try launchPrivatePage(answer: "cancel,unlock,cancel")
         XCTAssertFalse(unlockButton(app).exists, "not locked while in the app")
         leaveAndReturn(app)
         let unlock = unlockButton(app)
         XCTAssertTrue(unlock.waitForExistence(timeout: 3), "locked after leaving")
         XCTAssertTrue(app.staticTexts["Private Browsing is Locked"].exists)
+        XCTAssertTrue(app.staticTexts["1 tab hidden"].exists, "the count of hidden tabs")
         XCTAssertEqual(unlock.label, "Unlock with Face ID")
+        Thread.sleep(forTimeInterval: 0.5)
         unlock.tap()
         XCTAssertTrue(waitForGone(unlock), "unlocked")
         XCTAssertTrue(waitForGone(app.otherElements["privateShield"]))
@@ -93,7 +98,7 @@ final class PrivateLockTests: XCTestCase {
 
     /// Switching away from private in the app locks it too (Safari).
     func testLeavingPrivateInTheAppLocks() throws {
-        let app = try launchPrivatePage()
+        let app = try launchPrivatePage(answer: "cancel,unlock")
         // The switcher's Tabs side over a private screen is not leaving yet: the page is under it.
         app.buttons["tabs"].firstMatch.tap()
         let regular = app.buttons["galleryRegular"]
@@ -106,7 +111,7 @@ final class PrivateLockTests: XCTestCase {
         app.terminate()
 
         // Leave Private does leave: back to private asks again.
-        let fresh = try launchPrivatePage()
+        let fresh = try launchPrivatePage(answer: "cancel,unlock")
         lockAfterLeavingPrivate(fresh)
     }
 
@@ -150,6 +155,7 @@ final class PrivateLockTests: XCTestCase {
         try startServer()
         let app = try launch([
             "-PlainOpenPrivate", "http://" + server.address("/audio"), "-PlainPrivateLock", "faceID",
+            "-PlainPrivateLockAnswer", "cancel",
         ])
         let play = app.webViews.buttons["Play Audio"]
         XCTAssertTrue(play.waitForExistence(timeout: 10), "the audio page")
@@ -173,6 +179,7 @@ final class PrivateLockTests: XCTestCase {
         try startServer()
         let app = try launch([
             "-PlainOpenPrivate", "http://" + server.address("/audio-tail"), "-PlainPrivateLock", "faceID",
+            "-PlainPrivateLockAnswer", "cancel",
         ])
         let play = app.webViews.buttons["Play Audio"]
         XCTAssertTrue(play.waitForExistence(timeout: 10), "the audio page")
@@ -189,7 +196,7 @@ final class PrivateLockTests: XCTestCase {
     func testCopyPerBiometry() throws {
         let expected = ["touchID": "Unlock with Touch ID", "opticID": "Unlock with Optic ID", "none": "Unlock"]
         for (biometry, label) in expected.sorted(by: { $0.key < $1.key }) {
-            let app = try launchPrivatePage(biometry)
+            let app = try launchPrivatePage(biometry, answer: "cancel")
             leaveAndReturn(app)
             let unlock = unlockButton(app)
             XCTAssertTrue(unlock.waitForExistence(timeout: 3), biometry)
@@ -198,24 +205,120 @@ final class PrivateLockTests: XCTestCase {
         }
     }
 
-    /// A cold start is never private, and never locked: private tabs are never kept.
-    func testColdStartLandsInRegular() throws {
+    /// A relaunch keeps the private tabs, locked, behind a regular screen: a cold start is never
+    /// private. The switcher's Private side shows the locked screen, which asks by itself; the
+    /// unlocked tab has its page and its history back. Closing the last private tab leaves
+    /// nothing for the next launch.
+    func testRelaunchKeepsPrivateTabsLocked() throws {
         try startServer()
         var app = try launch([
             "-PlainTestStore", "-PlainResetStore", "-PlainPrivateLock", "faceID", "-PlainOpenPrivate", "http://" + server.address("/a"),
         ])
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 10))
+        // A second page in the same tab: its history comes back too.
+        app.webViews.links["Go to B"].firstMatch.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitForExistence(timeout: 10))
         XCUIApplication.leaveForAnotherApp()
         Thread.sleep(forTimeInterval: 2)
         app.terminate()
 
-        app = try launch(["-PlainTestStore", "-PlainPrivateLock", "faceID"])
+        app = try launch(["-PlainTestStore", "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "cancel,unlock"])
         Thread.sleep(forTimeInterval: 1)
-        XCTAssertFalse(unlockButton(app).exists, "nothing to unlock after a relaunch")
+        XCTAssertFalse(unlockButton(app).exists, "a relaunch opens regular: nothing over it")
         app.closeSearchSheet()
         let pill = app.buttons["addressPill"]
         XCTAssertTrue(pill.waitForExistence(timeout: 3))
         XCTAssertFalse(pill.label.contains("Private"), "a relaunch is never private: \(pill.label)")
+        app.buttons["tabs"].firstMatch.tap()
+        let privateSide = app.buttons["galleryPrivate"]
+        XCTAssertTrue(privateSide.waitForExistence(timeout: 3))
+        privateSide.tap()
+        let unlock = unlockButton(app)
+        XCTAssertTrue(unlock.waitForExistence(timeout: 3), "the kept private tabs are locked")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(unlock.exists, "the ask it made by itself was cancelled: no second ask")
+        unlock.tap()
+        XCTAssertTrue(waitForGone(unlock), "unlocked")
+        let card = app.otherElements["tabCard"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 3), "the kept private tab is in the list")
+        card.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitForExistence(timeout: 10), "its page came back")
+        app.buttons["back"].firstMatch.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 10), "and its history")
+
+        // The last private tab closed: the next launch has none.
+        app.buttons["tabs"].firstMatch.press(forDuration: 1.0)
+        let close = app.buttons["menu.closeTab"]
+        XCTAssertTrue(close.waitForExistence(timeout: 3))
+        close.tap()
+        Thread.sleep(forTimeInterval: 2)
+        app.terminate()
+        app = try launch(["-PlainTestStore", "-PlainPrivateLock", "faceID"])
+        app.closeSearchSheet()
+        app.buttons["tabs"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["galleryPrivate"].waitForExistence(timeout: 3))
+        app.buttons["galleryPrivate"].tap()
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertFalse(unlockButton(app).exists, "nothing kept, nothing locked")
+        XCTAssertFalse(app.otherElements["tabCard"].exists, "no private tab came back")
+    }
+
+    /// The locked screen asks by itself once per appearance: a cancel stays locked with no second
+    /// ask (no loop as the system's sheet comes and goes); the button asks again. The next
+    /// return asks by itself again, and a yes opens the page with no tap.
+    func testAsksByItselfOncePerAppearance() throws {
+        let app = try launchPrivatePage(answer: "cancel,cancel,unlock")
+        leaveAndReturn(app)
+        let unlock = unlockButton(app)
+        XCTAssertTrue(unlock.waitForExistence(timeout: 3), "locked")
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertTrue(unlock.exists, "one ask per appearance: a cancel is not asked again")
+        unlock.tap()
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(unlock.exists, "the button asked: cancelled again")
+        leaveAndReturn(app)
+        XCTAssertTrue(waitForGone(app.otherElements["privateShield"], timeout: 5), "the return asked by itself and unlocked")
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].isHittable, "the page with no tap")
+    }
+
+    /// Closing a private tab while others remain is not leaving private: nothing locks (owner,
+    /// 2026-12-03, item 4). From the tabs menu, as the strip, the sidebar and ⌘W close, and from
+    /// the switcher.
+    func testClosingAPrivateTabKeepsPrivateOpen() throws {
+        try startServer()
+        let app = try launch([
+            "-PlainOpenPrivate", "http://" + server.address("/a") + ",http://" + server.address("/b") + ",http://" + server.address("/c"),
+            "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "cancel",
+        ])
+        XCTAssertTrue(app.webViews.staticTexts["Page C"].waitForExistence(timeout: 10))
+        app.buttons["tabs"].firstMatch.press(forDuration: 1.0)
+        let close = app.buttons["menu.closeTab"]
+        XCTAssertTrue(close.waitForExistence(timeout: 3))
+        close.tap()
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertFalse(unlockButton(app).exists, "a close that stays in private never locks")
+        XCTAssertFalse(app.otherElements["privateShield"].exists)
+        // The switcher's ×.
+        app.buttons["tabs"].firstMatch.tap()
+        let cardClose = app.buttons["closeTab"].firstMatch
+        XCTAssertTrue(cardClose.waitForExistence(timeout: 3))
+        cardClose.tap()
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertFalse(unlockButton(app).exists, "nor from the switcher")
+    }
+
+    /// A muted video that plays by itself (a news site's autoplay) is not media the user hears:
+    /// it never holds the lock (owner, 2026-12-03, item 5).
+    func testMutedAutoplayDoesNotHoldTheLock() throws {
+        try startServer()
+        let app = try launch([
+            "-PlainOpenPrivate", "http://" + server.address("/autoplay"), "-PlainPrivateLock", "faceID",
+            "-PlainPrivateLockAnswer", "cancel",
+        ])
+        XCTAssertTrue(app.webViews.staticTexts["Playing inline"].waitForExistence(timeout: 10), "the muted video plays")
+        Thread.sleep(forTimeInterval: 1)
+        leaveAndReturn(app)
+        XCTAssertTrue(unlockButton(app).waitForExistence(timeout: 3), "muted playback: locked")
     }
 
     /// Captures for review (`PLAIN_CAPTURE=1`): the cover while Control Center makes the app
@@ -223,7 +326,7 @@ final class PrivateLockTests: XCTestCase {
     func testCaptureLock() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         for biometry in ["faceID", "touchID", "opticID", "none"] {
-            let app = try launchPrivatePage(biometry)
+            let app = try launchPrivatePage(biometry, answer: biometry == "faceID" ? "cancel,unlock" : "cancel")
             if biometry == "faceID" {
                 shot("lock-0-page")
                 // Control Center over the app: it resigns active and the cover goes up.
@@ -244,6 +347,11 @@ final class PrivateLockTests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.5)
             shot("lock-2-locked-\(biometry)")
             if biometry == "faceID" {
+                XCUIDevice.shared.orientation = .landscapeLeft
+                Thread.sleep(forTimeInterval: 1)
+                shot("lock-2-locked-landscape")
+                XCUIDevice.shared.orientation = .portrait
+                Thread.sleep(forTimeInterval: 1)
                 unlockButton(app).tap()
                 Thread.sleep(forTimeInterval: 0.12)
                 shot("lock-3-unlocking-fade")
@@ -254,9 +362,9 @@ final class PrivateLockTests: XCTestCase {
         }
     }
 
-    private func waitForGone(_ element: XCUIElement) -> Bool {
+    private func waitForGone(_ element: XCUIElement, timeout: TimeInterval = 3) -> Bool {
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
-        return XCTWaiter.wait(for: [gone], timeout: 3) == .completed
+        return XCTWaiter.wait(for: [gone], timeout: timeout) == .completed
     }
 
     /// Every screen (the Duo's inner one too; the one that is off is black).

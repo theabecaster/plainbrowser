@@ -12,6 +12,9 @@ public final class AppDatabase: Sendable {
     let writer: any DatabaseWriter
     /// Tab `interactionState` blobs, stored as files next to the database.
     public let tabStates: TabStateStore
+    /// The private tabs a relaunch brings back: one file among the tab states, with complete
+    /// file protection (`PrivateTabsStore`).
+    public let privateTabs: PrivateTabsStore
     /// The one writer of history: page loads record through it, and history deletes go through
     /// it so they are ordered with visits still buffered.
     public let historyRecorder: HistoryRecorder
@@ -66,6 +69,9 @@ public final class AppDatabase: Sendable {
     private init(_ writer: any DatabaseWriter, tabStates: TabStateStore) throws {
         self.writer = writer
         self.tabStates = tabStates
+        // In the tab states' folder (pruning there only touches `.state` files), so an in-memory
+        // database's temporary folder holds its own.
+        privateTabs = PrivateTabsStore(fileURL: tabStates.directory.appending(path: "PrivateTabs.plist"))
         historyRecorder = HistoryRecorder(writer: writer)
         tabSession = TabSessionWriter(writer: writer, tabStates: tabStates)
         maintenance = DatabaseMaintenance(writer: writer, compactionDelay: FixedChoices.compactionDelay)

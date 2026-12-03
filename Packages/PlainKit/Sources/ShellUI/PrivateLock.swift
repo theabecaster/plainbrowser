@@ -37,10 +37,12 @@ public final class PrivateLock {
     private var showing = Set<ObjectIdentifier>()
     #if DEBUG
     /// `-PlainPrivateLock faceID|touchID|opticID|none` (test runs): the lock behaves as on a
-    /// device with that enrolled and a passcode, and `-PlainPrivateLockAnswer fail|cancel` is
-    /// what the next unlock gets (else it unlocks). The simulator has no passcode.
+    /// device with that enrolled and a passcode, and `-PlainPrivateLockAnswer fail|cancel|unlock`
+    /// is what the unlocks get, in turn, the last one for every later unlock (`cancel,unlock`: the
+    /// first ask is cancelled, the next one unlocks; none given: every unlock unlocks). The
+    /// simulator has no passcode.
     private let debugBiometry: PrivateLockBiometry?
-    private let debugAnswer: Outcome
+    private var debugAnswers: [Outcome]
     #endif
     private var observer: (any NSObjectProtocol)?
     private var returnObserver: (any NSObjectProtocol)?
@@ -51,10 +53,12 @@ public final class PrivateLock {
             arguments.firstIndex(of: flag).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
         }
         debugBiometry = value(after: "-PlainPrivateLock").flatMap(PrivateLockBiometry.init(rawValue:))
-        debugAnswer = switch value(after: "-PlainPrivateLockAnswer") {
-        case "fail": .failed
-        case "cancel": .cancelled
-        default: .unlocked
+        debugAnswers = (value(after: "-PlainPrivateLockAnswer") ?? "").split(separator: ",").map { answer in
+            switch answer {
+            case "fail": .failed
+            case "cancel": .cancelled
+            default: .unlocked
+            }
         }
         #endif
         observer = NotificationCenter.default.addObserver(
@@ -77,15 +81,31 @@ public final class PrivateLock {
     }
 
     /// A window's screen shows private tabs, or stopped showing them. The last window to stop
-    /// locks them (switching away from private, as Safari).
+    /// locks them (switching away from private, as Safari), once the change has settled: a step
+    /// on the way that only passes through no private screen (closing a private tab clears the
+    /// page before the next private tab shows, in the same turn) is not leaving private.
     func window(_ window: AnyObject, showsPrivate: Bool) {
         let id = ObjectIdentifier(window)
         if showsPrivate {
             // Private coming back on screen: a lock media held closes now if nothing plays.
             if showing.insert(id).inserted { retryHeldLock() }
-        } else if showing.remove(id) != nil, showing.isEmpty {
-            lock(reason: "left private")
+        } else if showing.remove(id) != nil, showing.isEmpty, !leaveCheckScheduled {
+            leaveCheckScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                leaveCheckScheduled = false
+                if showing.isEmpty { lock(reason: "left private") }
+            }
         }
+    }
+
+    /// A check that the window really left private waits for the end of this turn.
+    private var leaveCheckScheduled = false
+
+    /// Private tabs from the last launch are back (`PrivateTabsKeeper`): they come back locked
+    /// when the device can lock them (a passcode is set), else open, as Safari's do.
+    func lockRestoredTabs() {
+        lock(reason: "relaunch")
     }
 
     /// Bumped by every event that locks: an unlock that was asking before it is stale.
@@ -135,7 +155,8 @@ public final class PrivateLock {
         #if DEBUG
         if debugBiometry != nil {
             try? await Task.sleep(for: .milliseconds(150))
-            outcome = debugAnswer
+            outcome = debugAnswers.first ?? .unlocked
+            if debugAnswers.count > 1 { debugAnswers.removeFirst() }
         } else {
             outcome = await Self.evaluate()
         }

@@ -211,7 +211,8 @@ final class PrivateModeTests: XCTestCase {
         expectPrivateStart(app, "after Close All Private Tabs")
     }
 
-    /// Private tabs are never kept: after a relaunch the app is out of private, on the regular tab.
+    /// A relaunch is never private: the private tabs come back behind the lock (here, with no
+    /// passcode, open), and the app opens out of private, on the regular tab.
     func testRelaunchIsNeverPrivate() throws {
         var app = try launch(["-PlainTestStore", "-PlainResetStore"])
         go(app, to: "/a")

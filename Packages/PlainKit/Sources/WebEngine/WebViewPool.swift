@@ -679,6 +679,17 @@ public final class WebViewPool {
         return tab
     }
 
+    /// A private tab's back/forward list and scroll as they are now (`interactionState`,
+    /// UI-process data: reading it wakes nothing), for the private tabs a relaunch brings back
+    /// (docs/decisions.md, "Private tabs come back, locked"). Nil before it has any.
+    public func interactionState(ofPrivate tab: Tab) -> Data? {
+        guard tab.isPrivate else { return nil }
+        if let slot = slots[tab.id] {
+            return slot.pendingRestore?.interactionState ?? slot.webView.interactionState as? Data
+        }
+        return tab.restoration?.interactionState
+    }
+
     /// Puts `tab`'s page into `container`, filling it, and makes it live. A discarded tab is
     /// restored. Moving an attached tab to another container (the other Duo pane) re-parents the
     /// same web view without a reload.
@@ -1790,7 +1801,7 @@ extension WebViewPool {
         /// Translate Page on the current document.
         var translation = SlotTranslation()
         /// What each frame's media script last reported, by the frame's own id.
-        private var frameMedia: [String: (playing: Bool, pictureInPicture: Bool)] = [:]
+        private var frameMedia: [String: (playing: Bool, audible: Bool, pictureInPicture: Bool)] = [:]
         private var afterRestore: [(WKWebView) -> Void] = []
         /// The back-forward item last reported through `Tab.onVisit`.
         private weak var visitedItem: WKBackForwardListItem?
@@ -1867,9 +1878,9 @@ extension WebViewPool {
         private var mediaGeneration = 0
 
         /// A frame's media script reported (`UserScripts.mediaSource`).
-        func receiveMediaReport(frame id: String, playing: Bool, pictureInPicture: Bool) {
+        func receiveMediaReport(frame id: String, playing: Bool, audible: Bool, pictureInPicture: Bool) {
             if playing || pictureInPicture {
-                frameMedia[id] = (playing, pictureInPicture)
+                frameMedia[id] = (playing, audible, pictureInPicture)
             } else {
                 frameMedia[id] = nil
             }
@@ -1974,6 +1985,10 @@ extension WebViewPool {
             guard let tab else { return }
             let playing = media == .playing || frameMedia.values.contains { $0.playing }
             tab.set(\.isPlayingMedia, playing)
+            // WebKit's answer can't tell muted playback from sound: it counts as heard only when
+            // no frame's script reports the playing elements (a player outside the document).
+            let scriptsSeePlaying = frameMedia.values.contains { $0.playing }
+            tab.set(\.isPlayingAudibly, frameMedia.values.contains { $0.audible } || (media == .playing && !scriptsSeePlaying))
             tab.set(\.isInPictureInPicture, frameMedia.values.contains { $0.pictureInPicture })
         }
 
@@ -2192,7 +2207,8 @@ extension WebViewPool {
             }
             guard let body = message.body as? [String: Any], let id = body["id"] as? String else { return }
             slot?.receiveMediaReport(
-                frame: id, playing: body["playing"] as? Bool ?? false, pictureInPicture: body["pip"] as? Bool ?? false
+                frame: id, playing: body["playing"] as? Bool ?? false, audible: body["audible"] as? Bool ?? false,
+                pictureInPicture: body["pip"] as? Bool ?? false
             )
         }
     }

@@ -33,6 +33,12 @@ public enum PrivateLockRules {
         }
     }
 
+    /// The locked screen's line under its title: how many private tabs the unlock shows, so the
+    /// screen says what it keeps (sentence case, as messages are).
+    public static func hiddenTabs(_ count: Int) -> String {
+        count == 1 ? "1 tab hidden" : "\(count) tabs hidden"
+    }
+
     /// What Touch ID's and the passcode's sheet say under the app's name (Face ID shows the
     /// Info.plist's `NSFaceIDUsageDescription` once, then nothing).
     public static let unlockReason = "Unlock your private tabs."

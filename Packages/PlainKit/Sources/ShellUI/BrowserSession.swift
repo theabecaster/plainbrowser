@@ -166,11 +166,14 @@ public final class BrowserSession {
         tabs.releaseWindow()
     }
 
-    /// Writes the tab list now, with archived tabs past their 30 days cleared. The pool saves
-    /// each tab's page state on its own when the app resigns active.
+    /// Writes the tab list now, with archived tabs past their 30 days cleared, and the private
+    /// tabs kept for the next launch. The pool saves each regular tab's page state on its own
+    /// when the app resigns active.
     public func saveTabs() async {
         tabs.pruneArchive()
         await tabs.flush()
+        // The private tabs with their history as they are now, for the next launch.
+        await tabs.app.privateTabs.saveNow()
     }
 
     /// Whether blocking is on for `url`'s site (in a private tab: the private session's choice).

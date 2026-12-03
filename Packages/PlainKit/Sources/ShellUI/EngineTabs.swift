@@ -103,7 +103,14 @@ final class EngineTabs {
     /// A private tab plays audio or video, or shows one in picture in picture (the private lock
     /// waits for it, as Safari's does).
     var playsPrivateMedia: Bool {
-        engineTabs.values.contains { $0.isPrivate && ($0.isPlayingMedia || $0.isInPictureInPicture) }
+        engineTabs.values.contains { $0.isPrivate && ($0.isPlayingAudibly || $0.isInPictureInPicture) }
+    }
+
+    /// A private tab's back/forward history now, when this window has its engine tab (the
+    /// private tabs kept for the next launch, `PrivateTabsKeeper`); nil when it has none.
+    func privateHistory(of id: TabID) -> Data?? {
+        guard let tab = engineTabs[id] else { return nil }
+        return .some(pool.interactionState(ofPrivate: tab))
     }
 
     /// Asks WebKit what each private tab plays now.
@@ -278,7 +285,8 @@ final class EngineTabs {
         let tab: Tab
         let profile = entry?.profileID ?? activeProfile
         if let entry, entry.isPrivate {
-            tab = pool.makeTab(id: id, isPrivate: true, profile: profile)
+            // A private tab from the last launch comes back with its history.
+            tab = pool.makeTab(id: id, restoring: app.privateTabs.takeRestoration(for: id), isPrivate: true, profile: profile)
         } else if let url = entry?.url {
             tab = pool.makeSavedTab(id: id, url: url, title: entry?.title ?? "", profile: profile)
         } else {
@@ -432,7 +440,7 @@ final class EngineTabs {
         drop(id)
         // A closed half of a split of two profiles leaves the window on the other's profile.
         checkProfile()
-        if wasPrivate { endPrivateSessionIfEmpty() }
+        if wasPrivate { privateTabsChanged() }
     }
 
     /// Closes tabs as one close: one batch, which Reopen brings back together (a split closed
@@ -446,7 +454,7 @@ final class EngineTabs {
         store.close(ids)
         for id in ids { drop(id) }
         checkProfile()
-        if wasPrivate { endPrivateSessionIfEmpty() }
+        if wasPrivate { privateTabsChanged() }
     }
 
     /// Removes an empty tab with no Reopen: a New Tab cancelled, or replaced by Leave Private
@@ -456,7 +464,7 @@ final class EngineTabs {
         store.discard(id, refillingPane: refillingPane)
         drop(id)
         checkProfile()
-        if wasPrivate { endPrivateSessionIfEmpty() }
+        if wasPrivate { privateTabsChanged() }
     }
 
     /// Close All Tabs: every regular tab except pinned ones, or every private tab, as one batch that
@@ -468,7 +476,7 @@ final class EngineTabs {
         let after = Set(entries(private: isPrivate, profile: profile).map(\.id))
         for id in before.subtracting(after) { drop(id) }
         checkProfile()
-        if isPrivate { endPrivateSessionIfEmpty() }
+        if isPrivate { privateTabsChanged() }
     }
 
     /// Close Other Tabs on `id`: the rest of its list (its mode and profile) as one batch; its
@@ -481,6 +489,7 @@ final class EngineTabs {
         let closed = store.closeOtherTabs(keeping: id, confirmed: confirmed)
         for closedID in closed { drop(closedID) }
         checkProfile()
+        if isPrivate { privateTabsChanged() }
         return closed
     }
 
@@ -532,6 +541,7 @@ final class EngineTabs {
     func move(_ id: TabID, to index: Int) {
         guard let entry = store.tabs[id] else { return }
         store.move(id, to: index, among: entries(private: entry.isPrivate, profile: entry.profileID).map(\.id))
+        if entry.isPrivate { app.privateTabs.scheduleSave() }
         // The other lists follow (a card dragged in the switcher: the strip and the sidebar).
         scheduleChange()
     }
@@ -658,6 +668,7 @@ final class EngineTabs {
     private func pageChanged(_ tab: Tab) {
         guard store.tabs[tab.id] != nil else { return }
         store.updatePage(tab.id, url: tab.url, title: tab.title.isEmpty ? nil : tab.title)
+        if tab.isPrivate { app.privateTabs.scheduleSave() }
         // A private tab's entry is never written, so its revision only reaches the gallery.
         if tab.thumbnailRevision > 0 {
             store.setThumbnail(TabThumbnail(fileName: tab.id.uuidString + ".jpg", revision: tab.thumbnailRevision), for: tab.id)
@@ -677,6 +688,12 @@ final class EngineTabs {
     /// Called when the last private tab closed, after the pool dropped the private session: the
     /// session's other private-only state (cookie banner choices) goes with it.
     var privateSessionDidEnd: (() -> Void)?
+
+    /// A private tab closed: the kept private tabs follow, and the last one ends the session.
+    private func privateTabsChanged() {
+        app.privateTabs.scheduleSave()
+        endPrivateSessionIfEmpty()
+    }
 
     private func endPrivateSessionIfEmpty() {
         guard entries(private: true).isEmpty else { return }

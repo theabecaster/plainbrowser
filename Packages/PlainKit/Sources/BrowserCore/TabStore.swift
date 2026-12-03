@@ -772,6 +772,18 @@ public final class TabStore {
         if let id = early.selectedTabID(in: source), early.tabs[id]?.isPrivate == true, tabs[id] != nil { select(id) }
     }
 
+    /// Private tabs a relaunch brings back (docs/decisions.md, "Private tabs come back, locked"),
+    /// at the end of `window`'s private list (the first window when it is gone), in their order,
+    /// off screen: a launch is never private. A tab already in the store stays as it is.
+    public func restorePrivateTabs(_ entries: [TabEntry], in window: WindowID) {
+        guard let index = windowIndex(window) ?? windows.indices.first else { return }
+        for entry in entries where entry.isPrivate && tabs[entry.id] == nil {
+            tabs[entry.id] = entry
+            windowOfTab[entry.id] = windows[index].id
+            windows[index].privateTabIDs.append(entry.id)
+        }
+    }
+
     /// Swap Sides for a split, on screen (as `swapPanes`) or not.
     public func swapSplit(_ split: UUID, in window: WindowID) {
         guard let index = windowIndex(window), let position = windows[index].splits.firstIndex(where: { $0.id == split })

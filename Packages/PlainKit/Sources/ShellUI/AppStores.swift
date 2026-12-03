@@ -50,6 +50,8 @@ public final class AppStores {
         privateLock.hasPrivatePages = { [tabs] in tabs.store.tabs.values.contains { $0.isPrivate && $0.url != nil } }
         privateLock.privateMediaPlays = { [tabs] in tabs.playsPrivateMedia }
         privateLock.refreshPrivateMedia = { [tabs] in await tabs.refreshPrivateMedia() }
+        // Private tabs from the last launch come back locked (when the device can lock them).
+        tabs.onPrivateTabsRestored = { [privateLock] in privateLock.lockRestoredTabs() }
     }
 
     /// Loads the per-site choices once; later windows wait for the same load. Returns whether Dark

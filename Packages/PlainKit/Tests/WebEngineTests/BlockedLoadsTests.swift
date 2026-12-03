@@ -133,11 +133,9 @@ import WebKit
         defer { harness.cleanUp() }
         let tab = harness.pool.makeTab()
         harness.pool.attach(tab, to: harness.container)
-        let url = harness.server.url("/page")
-        tab.load(url)
-        try await waitUntil("commit") { tab.url == url }
+        // Loaded, and its report still waiting for the batch delay: then the lists change.
+        try await harness.load("/page", in: tab)
         rules.generation += 1
-        try await harness.waitForLoad(of: url, in: tab)
         try await Task.sleep(for: FixedChoices.blockedLoadBatchDelay + .milliseconds(700))
         #expect(tab.blockedTrackers.count == 0)
     }

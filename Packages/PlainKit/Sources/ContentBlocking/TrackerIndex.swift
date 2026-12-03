@@ -108,7 +108,9 @@ public final class TrackerIndex: Sendable {
     /// say for certain that one did.
     public func tracker(for load: BlockedLoad, pageHost: String, pageIsSecure: Bool) -> BlockedTracker? {
         guard let host = Self.host(of: load.url, pageIsSecure: pageIsSecure) else { return nil }
-        let page = pageHost.lowercased()
+        // "example.com." is example.com's page: its exceptions apply (none missed by the dot).
+        var page = pageHost.lowercased()
+        while page.hasSuffix(".") { page.removeLast() }
         let url = load.url as NSString
         let range = NSRange(location: 0, length: url.length)
         // The shortest rule domain names the tracker: "doubleclick.net", not "ad.doubleclick.net".

@@ -73,6 +73,7 @@ import Testing
         #expect(try tracker("https://ads.example/a.png", page: "other.test") == "ads.example")
         // A whole-page exception: nothing counted on that site.
         #expect(try tracker("https://ads.example/a.png", page: "trusted.test") == nil)
+        #expect(try tracker("https://ads.example/a.png", page: "Trusted.Test.") == nil, "the same site")
         // A generic exception, except where `unless-domain` rules it out.
         #expect(try tracker("https://ads.example/broad-exception.js") == nil)
         #expect(try tracker("https://ads.example/broad-exception.js", page: "strict.test") == "ads.example")

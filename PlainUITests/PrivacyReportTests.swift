@@ -12,11 +12,32 @@ final class PrivacyReportTests: XCTestCase {
         server = try TestServer()
         try server.start()
         addTeardownBlock { [server] in server?.stop() }
+        try XCTSkipIf(host == nil, "no network address to open the test site at")
         let app = XCUIApplication.isolated()
         app.launch()
         XCTAssertTrue(app.textFields["searchField"].waitForExistence(timeout: 5))
         return app
     }
+
+    /// The Mac's own network address: EasyList allows everything on `localhost` and `127.0.0.1`
+    /// (`@@||localhost^$document`), where the report then rightly counts nothing, so the test
+    /// site is opened at an address of the Mac's network instead. The server listens on every
+    /// interface; the blocked tracker never leaves the simulator.
+    private lazy var host: String? = {
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0, let first = list else { return nil }
+        defer { freeifaddrs(list) }
+        for pointer in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            let entry = pointer.pointee
+            guard let address = entry.ifa_addr, address.pointee.sa_family == UInt8(AF_INET),
+                  entry.ifa_flags & UInt32(IFF_LOOPBACK) == 0, entry.ifa_flags & UInt32(IFF_UP) != 0 else { continue }
+            var name = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(address, socklen_t(address.pointee.sa_len), &name, socklen_t(name.count), nil, 0, NI_NUMERICHOST) == 0
+            else { continue }
+            return String(cString: name)
+        }
+        return nil
+    }()
 
     private func go(_ app: XCUIApplication, to path: String) {
         let field = app.textFields["searchField"]
@@ -24,7 +45,8 @@ final class PrivacyReportTests: XCTestCase {
             app.buttons["addressPill"].tap()
             XCTAssertTrue(field.waitForExistence(timeout: 2))
         }
-        field.typeText(server.address(path) + "\n")
+        let address = host.map { "http://\($0):\(server.port)\(path)" } ?? server.address(path)
+        field.typeText(address + "\n")
     }
 
     private func openPageMenu(_ app: XCUIApplication) {
@@ -88,7 +110,7 @@ final class PrivacyReportTests: XCTestCase {
         shot("p2-page-report")
         last30.tap()
         XCTAssertTrue(app.staticTexts["googletagmanager.com"].waitForExistence(timeout: 3), "the tracker, in the last 30 days")
-        XCTAssertTrue(app.staticTexts["localhost"].exists, "the site it was blocked on")
+        XCTAssertTrue(app.staticTexts[host ?? ""].exists, "the site it was blocked on")
         Thread.sleep(forTimeInterval: 0.8)
         shot("p3-last-30-days")
         app.buttons["Done"].firstMatch.tap()

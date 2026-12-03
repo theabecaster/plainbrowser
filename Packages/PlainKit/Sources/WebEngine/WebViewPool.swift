@@ -1864,6 +1864,8 @@ extension WebViewPool {
             subframes.removeAll()
         }
 
+        static let trackerLog = Logger(subsystem: Signposts.subsystem, category: "privacyReport")
+
         /// Bumped when a main-frame document commits, so a judgement of the old page's loads
         /// that lands later is dropped.
         private var trackerDocument = 0
@@ -1889,9 +1891,16 @@ extension WebViewPool {
         /// and its lists are still the same.
         func receiveBlockedLoads(_ loads: [BlockedLoad], documentStart: Date, pageHost: String, pageIsSecure: Bool) {
             // A document starts after its navigation was allowed; a little slack for the clock.
+            let rules = tab?.pool?.contentRules
+            let current = rules?.countingToken(for: controller)
+            // Why a page's loads count or not, for debugging (not persisted).
+            Self.trackerLog.debug("""
+                \(loads.count) failed loads; document start \(documentStart.timeIntervalSince(self.documentDecidedAt)) s \
+                after its navigation; token \(String(describing: self.trackerToken)), now \(String(describing: current))
+                """)
             guard !loads.isEmpty, documentStart >= documentDecidedAt.addingTimeInterval(-0.02),
-                  let rules = tab?.pool?.contentRules, let judge = rules.trackerJudge,
-                  let token = trackerToken, rules.countingToken(for: controller) == token
+                  let rules, let judge = rules.trackerJudge,
+                  let token = trackerToken, current == token
             else { return }
             let document = trackerDocument
             // When they were blocked: a clear made while they are judged covers them.

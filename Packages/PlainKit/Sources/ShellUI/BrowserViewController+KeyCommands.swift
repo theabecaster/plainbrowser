@@ -111,6 +111,8 @@ extension BrowserViewController {
         if isShowingGallery {
             switch shortcut {
             case .newTab, .newPrivateTab, .showAllTabs, .dismiss: return true
+            // Over the switcher ⌘F searches its tabs (Search Tabs), where More offers it.
+            case .find: return tabsUI.gallery?.canSearchTabs == true
             default: return false
             }
         }
@@ -180,7 +182,11 @@ extension BrowserViewController {
         case .forward:
             goForward()
         case .find:
-            findOnPage()
+            if isShowingGallery {
+                tabsUI.gallery?.searchTabs(source: "key")
+            } else {
+                findOnPage()
+            }
         case .findNext, .findPrevious:
             let delta = shortcut == .findNext ? 1 : -1
             if !isFindOpen, isSidePaneShown, let pane = sidePaneUI.controller {

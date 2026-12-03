@@ -37,6 +37,9 @@ final class EngineTabs {
     /// Called once per main run loop turn after the tab list or a tab's title, address or
     /// thumbnail changed (the gallery reloads).
     var onChange: (() -> Void)?
+    /// Another window's "Switch to Tab" asks this window to show one of its tabs
+    /// (`AppTabs.requestShow`). The browser screen answers whether it did.
+    var onShowRequest: ((TabID) -> Bool)?
     private var changeScheduled = false
     private var dropScheduled = false
     /// The saved session is in the store (after `restoreSession()`).

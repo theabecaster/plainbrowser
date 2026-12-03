@@ -250,11 +250,15 @@ struct SheetHeaderButtonStyle: ButtonStyle {
 struct SheetSearchRow: View {
     let prompt: String
     @Binding var text: String
+    /// The field's focus, for a sheet that opens with the keyboard up (Search Tabs).
+    var focus: FocusState<Bool>.Binding?
+    /// The field's identifier (UI tests).
+    var identifier: String?
 
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-            TextField(prompt, text: $text)
+            field
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
@@ -274,6 +278,11 @@ struct SheetSearchRow: View {
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+    }
+
+    @ViewBuilder private var field: some View {
+        let field = TextField(prompt, text: $text).accessibilityIdentifier(identifier ?? "")
+        if let focus { field.focused(focus) } else { field }
     }
 }
 

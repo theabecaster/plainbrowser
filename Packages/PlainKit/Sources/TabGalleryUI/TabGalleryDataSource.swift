@@ -140,6 +140,11 @@ public protocol TabGalleryDataSource: AnyObject {
     var canShowArchive: Bool { get }
     /// "Archived Tabs" from the gallery menu: the shell presents the archive.
     func showArchive()
+    /// Whether the shell can search the shown list's tabs (and its archive): Search Tabs.
+    var canSearchTabs: Bool { get }
+    /// "Search Tabs" from the gallery menu or ⌘F: the shell presents the Search Tabs sheet over
+    /// the switcher, for the shown list.
+    func searchTabs()
     /// How many tabs of the shown list the archive passes moved since the switcher last said so,
     /// clearing it (the "3 tabs archived · Show" notice shows once per pass). 0: nothing to say.
     func takeArchiveNotice() -> Int
@@ -208,6 +213,8 @@ extension TabGalleryDataSource {
     public func cardCount(private isPrivate: Bool) -> Int { isPrivate == isShowingPrivateTabs ? tabs.count : 0 }
     public var canShowArchive: Bool { false }
     public func showArchive() {}
+    public var canSearchTabs: Bool { false }
+    public func searchTabs() {}
     public func takeArchiveNotice() -> Int { 0 }
     public func returnToPage() {}
     @discardableResult public func reopenOfferedTab() -> UUID? { reopenClosedTab() }

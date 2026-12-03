@@ -10,6 +10,8 @@ import WebEngine
 /// What the browser keeps for tabs besides the tab on screen: the gallery while it shows, the bar
 /// swipe, swipe previews and the toast. One stored property on `BrowserViewController`.
 final class TabsUIState {
+    /// The Search Tabs sheet's model while it is up: tab changes reach its results.
+    weak var tabSearch: TabSearchModel?
     var gallery: TabGalleryViewController? {
         didSet { if (gallery == nil) != (oldValue == nil) { onGalleryChange?() } }
     }
@@ -846,6 +848,7 @@ extension BrowserViewController: GalleryHost {
             guard let self else { return }
             tabsUI.isIconReloadScheduled = false
             tabsUI.gallery?.reloadTabs(animated: false)
+        tabsUI.tabSearch?.tabsChanged()
             duo.sidebar?.reloadTabs()
             duo.strip?.reloadTabs()
         }

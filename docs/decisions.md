@@ -6780,3 +6780,59 @@ iPads the button hung at the bottom under 250 pt of empty paper.
   keeps its toggle's state (it used to show the cluttered page under an "on" toggle when rebuilt);
   VoiceOver gets a layout change. VoiceOver reads Skip and the step count, the headline, the demo,
   then the buttons.
+
+## Find an open tab (2026-12-03, tabfind lane)
+
+Lead's audit: no way to find an open tab. Tabs live a week and spread over profiles and windows;
+Safari, Chrome and Firefox offer open tabs while typing, and Safari and Chrome search the tab
+overview. Research and sources: the lane's plan (Safari's "Switch to Tab" group since iOS 13 and its
+pull-down tab search; Chrome iOS's switch-to-tab button and tab-grid search mode; Firefox's
+"Switch to tab" suggestions; Arc Search searches only its archive).
+
+- **Address bar: "Switch to Tab" rows.** While typing, up to two open tabs that match
+  (`FixedChoices.maxTabSuggestions`) lead the rows, nearest the field: exact address, then
+  addresses that start with the text, then words, each by most recently used. They take page rows'
+  places, so the page rows and tabs stay four together and a page row with a tab's address goes
+  (a page in one place only). A tap shows the tab as a strip tap would (`sideTabsSelect`), with no
+  new motion; nothing new opens. Not before typing: the focused rows are unchanged.
+- **Same matching as history** (`OpenTabSearch`, BrowserCore): `HistoryQuery`'s rules in memory
+  (scheme and `www.` dropped, one letter matches an address's first word, longer text every word
+  as a prefix phrase in the title or the address, FTS5 `unicode61` words with diacritics folded).
+  `OpenTabParityTests` runs the history query's own pattern on an FTS5 table over the same pages
+  and checks the two agree. A tab's words are folded once and again only when its title or address
+  changes (`OpenTabSearch.Index`), so a keystroke reads the store and compares words: about
+  0.1 ms for 500 tabs on a Mac. Tabs never touch the database (private tabs never could).
+- **Which tabs.** A regular field: the window's profile's regular tabs in every window of that
+  profile; another window's row says "Switch to Window" and a tap brings that window forward with
+  the tab shown (`AppTabs.requestShow` → that window's `showRequestedTab`, which closes its field,
+  switcher or sheet first; a disconnected scene gets the store's selection and opens on it). A
+  private field: this window's private tabs only (another window's would switch that window to
+  private with no pick). Never another profile's tab: profiles keep their pages apart and the
+  window's profile changes only by a pick in the switcher ("The window's profile changes only by
+  an explicit pick"). Never an empty tab, never a tab on screen in this window. Every pick checks
+  again and bumps when the tab closed or moved meanwhile.
+- **An address typed exactly as an open tab's:** its Switch to Tab row is first; Return still
+  loads what was typed in the tab on screen. Safari, Chrome and Firefox never take Return over: a
+  second copy is then the user's choice, one row away from not making it.
+- **Switcher: Search Tabs, a sheet from More (and ⌘F).** Not a permanent bar (Safari hides its
+  field, Chrome puts it behind a button) and not a pull-down: the cascade scrolls sideways and its
+  cards lift on a vertical drag, so a pull would fight two gestures, and nothing is added to the
+  switcher's open motion or its perf budget. The sheet is Plain's form sheet (History's and Archived
+  Tabs' paper, header and search row), the field focused with the keyboard up, results live: the
+  list's open tabs that match ("Open Tabs", "Private Tabs"), then its profile's archive
+  (`ProfileArchive`, the archive's FTS search, after `historySearchDelay`). A tap closes the sheet
+  and the card zooms into its page as a tap on it would (the explicit pick of that list's
+  profile); an archived tab comes back into the list first (Archived Tabs' restore). The rule:
+  `GalleryRules.searchTabs`, a second card or (regular) an archived tab. Private searches private
+  tabs only and never the archive.
+- **Rejected:** filtering the cards in place (Safari): archived tabs have no cards, and a filtered
+  cascade loses its order and stacking motion mid-search. A magnifier in the switcher's bar: a
+  fifth control on the phone's capsule, crowding the Private | Tabs switch whose counts already
+  drop on narrow screens (an owner pick). Tabs of other profiles in the address bar (would show
+  Work's pages in Personal and move the window without a pick).
+- **Signposts:** `tabSearch.match` (inside `search.suggestions`), `tabSearch.switch`,
+  `tabSearch.open`, `tabSearch.load`, `tabSearch.pick`.
+- **Tests:** `OpenTabSearchTests`, `OpenTabParityTests`, `TabSearchModelTests`,
+  `ControlRulesTests.gallerySearchTabsNeedsSomethingToFind`; UI `TabSearchTests` (switch from the
+  address bar without a new tab, private and regular apart, Search Tabs opens an open tab, finds and
+  restores an archived one, private side).

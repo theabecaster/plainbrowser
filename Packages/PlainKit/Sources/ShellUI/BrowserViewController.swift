@@ -313,6 +313,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         tabsUI.openerSwipe.install(on: view, browser: self)
         tabsUI.sidebarSwipe.install(on: view, browser: self)
         session.tabs.onChange = { [weak self] in self?.tabsDidChange() }
+        // Another window's "Switch to Tab" picked one of this window's tabs.
+        session.tabs.onShowRequest = { [weak self] id in self?.showRequestedTab(id) ?? false }
         // A site's icon arrived: the lists that show it read their tabs again (once per turn).
         session.pool.favicons.onChange = { [weak self] _ in self?.siteIconsDidChange() }
         wireProfiles()
@@ -1015,6 +1017,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // The address bar's data is the app's: each query carries this window's private state, so
         // another window's tab never decides whether a private query leaves the device.
         let isPrivate = pill.isPrivateTint
+        // Open tabs that match ("Switch to Tab"), from memory on this keystroke; they lead the
+        // rows and take page rows' places (`OpenTabSuggestions`).
+        let tabs = openTabMatches(for: query, isPrivate: isPrivate)
         // Immediate: the body runs now, inside this keystroke's handling, up to the database
         // read, so the read overlaps the rest of UIKit's work on the keystroke instead of waiting
         // for it in the main queue first. Only the rows' arrival waits for the main thread.
@@ -1022,7 +1027,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             var shown = false
             await data.suggestions(for: query, isPrivate: isPrivate) { suggestions in
                 guard let self, !Task.isCancelled else { return }
-                self.sheet.show(suggestions)
+                self.sheet.show(items: Self.rows(tabs: tabs, suggestions: suggestions))
                 if !shown {
                     shown = true
                     signposter.endInterval(Signposts.suggestionsShown, interval)

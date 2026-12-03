@@ -370,6 +370,18 @@ public enum Signposts {
     public static let archiveNotice: StaticString = "archive.notice"
     /// Interval: the Archive screen reads its tabs and puts them in their sections (open, search).
     public static let archiveLoad: StaticString = "archive.load"
+    /// Interval inside `search.suggestions`: the open tabs matched against the typed text (in
+    /// memory, on the keystroke). The message holds how many matched.
+    public static let tabSearchMatch: StaticString = "tabSearch.match"
+    /// Event: a "Switch to Tab" row picked in the address bar ("here", or "window" for a tab of
+    /// another window), or refused ("gone": the tab closed or moved meanwhile).
+    public static let tabSearchSwitch: StaticString = "tabSearch.switch"
+    /// Event: the Search Tabs sheet opened over the switcher (More → Search Tabs, or ⌘F).
+    public static let tabSearchOpen: StaticString = "tabSearch.open"
+    /// Interval: the Search Tabs sheet's results for one query (open tabs and the archive).
+    public static let tabSearchLoad: StaticString = "tabSearch.load"
+    /// Event: a Search Tabs result picked ("open" or "archived").
+    public static let tabSearchPick: StaticString = "tabSearch.pick"
     /// Event: private browsing turned on or off (the gallery, the wide tab list's switch, a split ended by it).
     public static let privateMode: StaticString = "tab.privateMode"
     /// Event: the private tabs locked ("left app", "left private"), or an unlock ended

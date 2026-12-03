@@ -1,0 +1,164 @@
+#if canImport(UIKit)
+import BrowserCore
+import DesignSystem
+import FeatureUI
+import PerfSignposts
+import UIKit
+
+// MARK: - Find an open tab from the address bar ("Switch to Tab")
+
+/// Typing in the address bar offers the open tabs that match as "Switch to Tab" rows
+/// (docs/decisions.md, "Find an open tab"; docs/state-rules.md, "Search field").
+extension BrowserViewController {
+    /// The open tabs the field may offer: private tabs of this window in a private field;
+    /// otherwise the regular tabs of this window's profile, in every window of that profile. Never
+    /// another profile's (its history is its own, and the window's profile changes only by a pick
+    /// in the switcher), never an empty tab, never a tab on screen in this window.
+    func openTabCandidates(isPrivate: Bool) -> [OpenTabSearch.Candidate] {
+        let store = session.tabs.store
+        let here = session.tabs.windowID
+        let onScreen = Set(store.window(here)?.panes.compactMap { $0 } ?? [])
+        func candidates(_ entries: [TabEntry], otherWindow: Bool) -> [OpenTabSearch.Candidate] {
+            entries.compactMap { entry in
+                guard let url = entry.url, !onScreen.contains(entry.id) else { return nil }
+                return OpenTabSearch.Candidate(
+                    id: entry.id, url: url, title: entry.title, lastActiveAt: entry.lastActiveAt, isInOtherWindow: otherWindow
+                )
+            }
+        }
+        if isPrivate { return candidates(store.tabs(in: here, private: true), otherWindow: false) }
+        let profile = store.profileID(of: here)
+        var result = candidates(store.tabs(in: here, profile: profile), otherWindow: false)
+        for window in store.windows where window.id != here && store.profileID(of: window.id) == profile {
+            result += candidates(store.tabs(in: window.id, profile: profile), otherWindow: true)
+        }
+        return result
+    }
+
+    /// The open tabs matching `query`, best first, at most `FixedChoices.maxTabSuggestions`.
+    func openTabMatches(for query: String, isPrivate: Bool) -> [OpenTabSearch.Match] {
+        let signposter = Signposts.signposter
+        let interval = signposter.beginInterval(Signposts.tabSearchMatch)
+        let matches = focusUI.openTabs.matches(
+            OpenTabSearch.Query(query), in: openTabCandidates(isPrivate: isPrivate), limit: FixedChoices.maxTabSuggestions
+        )
+        signposter.endInterval(Signposts.tabSearchMatch, interval, "\(matches.count)")
+        return matches
+    }
+
+    /// The sheet's rows while typing: the open tabs first, then the suggestions left once the
+    /// tabs took their places (`OpenTabSuggestions`).
+    static func rows(tabs: [OpenTabSearch.Match], suggestions: [AddressBarSuggestion]) -> [SheetItem] {
+        let merged = OpenTabSuggestions.merge(tabs: tabs, suggestions: suggestions)
+        return merged.tabs.map { match in
+            SheetItem.openTab(
+                id: match.candidate.id, url: match.candidate.url, title: match.candidate.title,
+                isInOtherWindow: match.candidate.isInOtherWindow
+            )
+        } + merged.rest.map(SheetItem.suggestion)
+    }
+
+    /// A "Switch to Tab" row picked: the tab shows, in this window (as a strip or sidebar tap
+    /// would show it) or in its own window, which comes forward. Checked again first: a tab that
+    /// closed, moved or changed list since the row showed bumps and the field stays.
+    func switchToOpenTab(_ id: TabID) {
+        let signposter = Signposts.signposter
+        let isPrivate = pill.isPrivateTint
+        guard let candidate = openTabCandidates(isPrivate: isPrivate).first(where: { $0.id == id }) else {
+            signposter.emitEvent(Signposts.tabSearchSwitch, "gone")
+            return Haptic.nothingThere.play()
+        }
+        guard candidate.isInOtherWindow else {
+            signposter.emitEvent(Signposts.tabSearchSwitch, "here")
+            endAddressEditing()
+            sideTabsSelect(id)
+            return
+        }
+        let store = session.tabs.store
+        guard let window = store.windowID(of: id) else { return Haptic.nothingThere.play() }
+        signposter.emitEvent(Signposts.tabSearchSwitch, "window")
+        endAddressEditing()
+        let shown = session.tabs.app.requestShow(id)
+        guard shown, let target = Windows.others(than: session.tabs.windowID).first(where: { $0.window == window }) else {
+            Haptic.nothingThere.play()
+            tabsUI.toast.show("That window is gone")
+            return
+        }
+        Windows.activate(target.session) { [weak self] in
+            Haptic.nothingThere.play()
+            self?.tabsUI.toast.show("That window is gone")
+        }
+    }
+
+    /// Another window picked one of this window's tabs ("Switch to Tab"): whatever is up here
+    /// (the field, the switcher, a sheet) gives way and the tab shows as a strip tap shows it.
+    /// The store's guard still applies: a tab of another profile than this window's is refused.
+    func showRequestedTab(_ id: TabID) -> Bool {
+        let store = session.tabs.store
+        guard let entry = store.tabs[id], !entry.isPrivate, store.windowID(of: id) == session.tabs.windowID,
+              entry.profileID == store.profileID(of: session.tabs.windowID)
+        else { return false }
+        if isEditingAddress { endAddressEditing() }
+        if presentedViewController != nil { closeSheet() }
+        if isShowingGallery { dismissGalleryFading() }
+        sideTabsSelect(id)
+        return store.selectedTabID(in: session.tabs.windowID) == id
+    }
+}
+
+// MARK: - Search Tabs over the switcher
+
+extension BrowserViewController {
+    var galleryCanSearchTabs: Bool { sheets.isReady }
+
+    /// The switcher's list as Search Tabs reads it: `profile`'s regular tabs of this window, or
+    /// its private ones; only tabs with a page (an empty tab has nothing to find).
+    func switcherSearchCandidates(private isPrivate: Bool, profile: ProfileID) -> [OpenTabSearch.Candidate] {
+        session.tabs.entries(private: isPrivate, profile: isPrivate ? nil : profile).compactMap { entry in
+            guard let url = entry.url else { return nil }
+            return OpenTabSearch.Candidate(id: entry.id, url: url, title: entry.title, lastActiveAt: entry.lastActiveAt)
+        }
+    }
+
+    /// More → Search Tabs or ⌘F in the switcher: a sheet over it for the list it shows. A pick
+    /// closes the sheet, then the card zooms into its page as a tap on it would (the pick of that
+    /// list's profile); an archived tab comes back into the list first, as from Archived Tabs.
+    func galleryShowTabSearch(private isPrivate: Bool, profile: ProfileID) {
+        guard isShowingGallery else { return }
+        let built = sheets.tabSearch(
+            private: isPrivate, of: profile,
+            openTabs: { [weak self] in self?.switcherSearchCandidates(private: isPrivate, profile: profile) ?? [] },
+            onOpen: { [weak self] id in
+                guard let self else { return }
+                // Still a card of that list (another window may have closed or moved it).
+                guard switcherSearchCandidates(private: isPrivate, profile: profile).contains(where: { $0.id == id }) else {
+                    Signposts.signposter.emitEvent(Signposts.tabSearchSwitch, "gone")
+                    tabsUI.tabSearch?.tabsChanged()
+                    return Haptic.nothingThere.play()
+                }
+                closeSheet { [weak self] in
+                    guard let self, isShowingGallery, session.tabs.entry(id) != nil else { return }
+                    galleryOpenTab(id)
+                }
+            },
+            onRestore: { [weak self] archived in
+                guard let self else { return }
+                let tab = session.tabs.restoreArchived(archived)
+                closeSheet { [weak self] in
+                    guard let self else { return }
+                    if isShowingGallery {
+                        tabsUI.gallery?.reloadTabs(animated: false)
+                        galleryOpenTab(tab.id)
+                    } else {
+                        show(tab)
+                    }
+                }
+            },
+            onDone: { [weak self] in self?.closeSheet() }
+        )
+        guard let (controller, model) = built else { return }
+        tabsUI.tabSearch = model
+        present(controller, signpost: Signposts.tabSearchOpen)
+    }
+}
+#endif

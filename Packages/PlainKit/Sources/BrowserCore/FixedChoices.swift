@@ -492,6 +492,14 @@ public enum FixedChoices {
     public static let minTitleSearchLength = 2
     /// Total rows in the suggestion list; fits above the keyboard on the Duo's outer screen.
     public static let maxAddressBarSuggestions = 8
+    /// Open tabs the address bar offers as "Switch to Tab" rows while typing, nearest the field.
+    /// They take page rows' places (`maxPageSuggestions`), so two leave room for the two best
+    /// pages; four rows show above the keyboard on the Duo's outer screen (docs/decisions.md,
+    /// "Find an open tab").
+    public static let maxTabSuggestions = 2
+    /// Open tabs the Search Tabs sheet lists for one query: more than a screen, and past it the
+    /// section says to type more (an hour of matches nobody scrolls through).
+    public static let tabSearchOpenLimit = 50
 
     /// Recently visited pages the focused address bar shows before typing (Arc shows one, Safari
     /// a row of Frequently Visited). Four read at a glance and leave room for favorites, the page

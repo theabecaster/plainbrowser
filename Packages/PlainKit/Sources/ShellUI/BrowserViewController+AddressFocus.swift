@@ -34,6 +34,9 @@ final class AddressFocusState {
     let dictation = FieldDictation()
     /// Bumped by every visit noted in memory, so a read that started before it never replaces it.
     var visitGeneration = 0
+    /// The open tabs' folded words for "Switch to Tab" rows (`OpenTabSearch.Index`): a tab is
+    /// folded once and again only when its address or title changes.
+    var openTabs = OpenTabSearch.Index()
 }
 
 // MARK: - The focused field's content
@@ -166,6 +169,8 @@ extension BrowserViewController {
             signposter.emitEvent(Signposts.focusAction, "closed")
             endAddressEditing()
             _ = galleryReopen(batch: batch)
+        case .openTab(let id):
+            switchToOpenTab(id)
         case .page, .search:
             return false
         }

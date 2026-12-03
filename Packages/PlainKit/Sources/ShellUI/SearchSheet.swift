@@ -14,6 +14,9 @@ enum SearchPick: Equatable {
     case copiedLink(URL?)
     /// A recently closed batch, reopened where it was.
     case reopen(UUID)
+    /// An open tab ("Switch to Tab"): shown, here or in its window, instead of loading its page
+    /// again.
+    case openTab(UUID)
 }
 
 /// One row of the search sheet: a suggestion while typing, or what the focused field offers
@@ -28,6 +31,9 @@ enum SheetItem: Hashable {
     case closed(batch: UUID, url: URL?, title: String?, count: Int)
     /// One sentence when there is nothing else to show (first run).
     case hint(String)
+    /// An open tab that matches what is typed: "Switch to Tab" (docs/state-rules.md, "Search
+    /// field"). `isInOtherWindow`: the tab is in another window, which a pick brings forward.
+    case openTab(id: UUID, url: URL, title: String?, isInOtherWindow: Bool)
 
     /// A visited page offered before typing: the same row a page suggestion uses.
     static func recent(url: URL, title: String?) -> SheetItem {
@@ -839,6 +845,7 @@ final class SuggestionRow: UIControl {
         case .copiedLink: "copied"
         case .closed(let batch, _, _, _): "closed " + batch.uuidString
         case .hint: "hint"
+        case .openTab(let id, _, _, _): "tab " + id.uuidString
         }
     }
 
@@ -958,6 +965,18 @@ final class SuggestionRow: UIControl {
             pick = .reopen(batch)
             accessibilityIdentifier = "focus.closed.\(index)"
             accessibilityHint = String(localized: "Reopens the closed tab")
+        case .openTab(let id, let url, let tabTitle, let isInOtherWindow):
+            let address = Self.displayAddress(url)
+            let name = tabTitle.flatMap { $0.isEmpty ? nil : $0 } ?? address
+            // What a tap does, then where: the row reads as a tab, not a page to load again.
+            let action = isInOtherWindow ? String(localized: "Switch to Window") : String(localized: "Switch to Tab")
+            setLines(name, "\(action) · \(address)")
+            setSymbol("square.on.square")
+            tint = Palette.accentOnPaper
+            pick = .openTab(id)
+            accessibilityIdentifier = "suggestion.tab.\(index)"
+            accessibilityHint = isInOtherWindow
+                ? String(localized: "Shows this tab in its window") : String(localized: "Shows this open tab")
         case .hint(let sentence):
             setLines(sentence, nil)
             setSymbol("binoculars")
@@ -974,7 +993,10 @@ final class SuggestionRow: UIControl {
             title.textColor = Palette.textPrimary
             title.font = .preferredFont(forTextStyle: .body)
         }
-        if case .closed = item {} else { accessibilityHint = nil }
+        switch item {
+        case .closed, .openTab: break
+        default: accessibilityHint = nil
+        }
         icon.tintColor = tint
         accessibilityLabel = title.text
         accessibilityValue = detail.text

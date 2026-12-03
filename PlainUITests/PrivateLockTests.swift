@@ -286,10 +286,9 @@ final class PrivateLockTests: XCTestCase {
             "-PlainOpen", "http://" + server.address("/c"),
             "-PlainOpenPrivate", "http://" + server.address("/a") + ",http://" + server.address("/b"),
         ])
-        let a = app.webViews.staticTexts["Page A"], b = app.webViews.staticTexts["Page B"]
-        XCTAssertTrue(b.waitForExistence(timeout: 10))
-        let split = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true"), object: a)
-        try XCTSkipUnless(XCTWaiter.wait(for: [split], timeout: 15) == .completed, "no split here: a wide window only")
+        try XCTSkipUnless(app.windows.firstMatch.frame.width >= 700, "a split needs a wide window")
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 15), "the private split shows both pages")
         XCUIApplication.leaveForAnotherApp()
         Thread.sleep(forTimeInterval: 2)
         app.terminate()

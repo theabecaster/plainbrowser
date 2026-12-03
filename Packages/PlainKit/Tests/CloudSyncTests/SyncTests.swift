@@ -1,0 +1,240 @@
+import BrowserCore
+import CloudKit
+@testable import CloudSync
+import Foundation
+@testable import Storage
+import Testing
+
+@Suite struct SyncTests {
+    let server = FakeServer()
+
+    private func url(_ path: String) -> URL { URL(string: "https://example.com/\(path)")! }
+
+    private func pair() async throws -> (FakeDevice, FakeDevice) {
+        let a = try FakeDevice("A", server: server)
+        let b = try FakeDevice("B", server: server)
+        await a.start()
+        await b.start()
+        return (a, b)
+    }
+
+    // MARK: Favorites
+
+    @Test func aFavoriteAddedRenamedAndRemovedOnOneDeviceDoesTheSameOnTheOther() async throws {
+        let (a, b) = try await pair()
+        try await a.database.addFavorite(url: url("one"), title: "One")
+        try await a.database.addFavorite(url: url("two"), title: "Two")
+        await a.sync(server)
+        await b.sync(server)
+        #expect(try await b.database.favorites().map(\.title) == ["One", "Two"])
+
+        let one = try await a.database.favorite(for: url("one"))!
+        try await a.database.renameFavorite(id: one.id!, title: "Uno")
+        try await a.database.moveFavorite(id: one.id!, to: 1)
+        await a.sync(server)
+        await b.sync(server)
+        #expect(try await b.database.favorites().map(\.title) == ["Two", "Uno"])
+
+        try await a.database.removeFavorite(url: url("two"))
+        await a.sync(server)
+        await b.sync(server)
+        #expect(try await b.database.favorites().map(\.title) == ["Uno"])
+        // Nothing B applied goes back as its own change.
+        #expect(try await b.database.syncOutbox().isEmpty)
+    }
+
+    @Test func theSamePageSavedOnTwoDevicesBecomesOneRecord() async throws {
+        let (a, b) = try await pair()
+        try await a.database.addFavorite(url: url("same"), title: "Same")
+        try await b.database.addFavorite(url: url("same"), title: "Same")
+        try await b.database.addFavorite(url: url("b-only"), title: "B")
+        for _ in 0..<3 {
+            await a.sync(server)
+            await b.sync(server)
+        }
+        #expect(server.records(ofType: SyncRecordType.favorite).count == 2)
+        #expect(try await a.database.favorites().map(\.url).sorted { $0.absoluteString < $1.absoluteString }
+            == [url("b-only"), url("same")])
+        #expect(try await b.database.favorites().count == 2)
+    }
+
+    @Test func existingDataMergesAndAnEditElsewhereWinsOverIt() async throws {
+        let a = try FakeDevice("A", server: server)
+        let b = try FakeDevice("B", server: server)
+        // Both had data before sync (an update): A's favorite title is old, B renames it after.
+        try await a.database.addFavorite(url: url("page"), title: "Old")
+        await a.start()
+        await a.sync(server)
+        await b.start()
+        await b.fetch(from: server)
+        let favorite = try await b.database.favorite(for: url("page"))!
+        try await b.database.renameFavorite(id: favorite.id!, title: "New")
+        await b.sync(server)
+        await a.sync(server)
+        #expect(try await a.database.favorite(for: url("page"))?.title == "New")
+    }
+
+    // MARK: Reading list
+
+    @Test func readStateSyncs() async throws {
+        let (a, b) = try await pair()
+        try await a.database.saveForLater(SavedPage(url: url("article"), title: "Article"))
+        await a.sync(server)
+        await b.sync(server)
+        let item = try #require(try await b.database.readingListItem(for: url("article")))
+        #expect(!item.isRead)
+        #expect(!item.hasCopy) // The offline copy stays on the device that saved it.
+        try await b.database.markReadingListRead(url: url("article"))
+        await b.sync(server)
+        await a.sync(server)
+        #expect(try await a.database.readingListItem(for: url("article"))?.isRead == true)
+        try await a.database.removeFromReadingList(url: url("article"))
+        await a.sync(server)
+        await b.sync(server)
+        #expect(try await b.database.readingList().isEmpty)
+    }
+
+    // MARK: History
+
+    @Test func visitsUnionAndADeleteOrClearReachesEveryDevice() async throws {
+        let c = try FakeDevice("C", server: server)
+        let (a, b) = try await pair()
+        let now = Date()
+        try await a.database.apply([.visit(HistoryVisit(url: url("x"), title: "X", visitedAt: now.addingTimeInterval(-60)))])
+        try await b.database.apply([.visit(HistoryVisit(url: url("x"), title: "X", visitedAt: now.addingTimeInterval(-30)))])
+        try await b.database.apply([.visit(HistoryVisit(url: url("y"), title: "Y", visitedAt: now.addingTimeInterval(-10)))])
+        for _ in 0..<2 {
+            await a.sync(server)
+            await b.sync(server)
+        }
+        #expect(try await a.database.recentVisits(limit: 10).count == 3)
+        #expect(try await b.database.recentVisits(limit: 10).count == 3)
+
+        try await a.database.deleteHistory(for: url("x"))
+        await a.sync(server)
+        await b.sync(server)
+        #expect(try await b.database.recentVisits(limit: 10).map(\.url) == [url("y")])
+
+        try await b.database.clearHistory(since: nil)
+        await b.sync(server)
+        await a.sync(server)
+        #expect(try await a.database.recentVisits(limit: 10).isEmpty)
+        // A visit another device recorded before the clear, sent late, never comes back.
+        try await c.database.apply([.visit(HistoryVisit(url: url("z"), title: "Z", visitedAt: now.addingTimeInterval(-5)))])
+        await c.start()
+        await c.fetch(from: server)
+        #expect(try await c.database.recentVisits(limit: 10).isEmpty)
+    }
+
+    @Test func oldVisitsStayOnTheirDevice() async throws {
+        let (a, b) = try await pair()
+        let old = Date().addingTimeInterval(-FixedChoices.historySyncWindow - 3600)
+        try await a.database.apply([.visit(HistoryVisit(url: url("old"), title: "Old", visitedAt: old))])
+        await a.sync(server)
+        await b.sync(server)
+        #expect(try await b.database.recentVisits(limit: 10).isEmpty)
+        #expect(server.records(ofType: SyncRecordType.historyPage).isEmpty)
+    }
+
+    // MARK: Devices and profiles
+
+    @Test func openTabsGoToOtherDevicesAndPrivateNeverDoes() async throws {
+        let (a, b) = try await pair()
+        try await a.database.insertTestTab(url: url("open"), title: "Open")
+        try await a.database.insertTestTab(url: url("archived"), title: "Archived", archived: true)
+        await a.sync(server)
+        await b.sync(server)
+        let devices = try await b.database.otherDevices()
+        #expect(devices.map(\.name) == ["A"])
+        #expect(devices.first?.tabs.map(\.url) == [url("open")])
+        // A device never lists itself.
+        #expect(try await a.database.otherDevices().isEmpty)
+        // Every page-naming field is encrypted.
+        let record = try #require(server.records(ofType: SyncRecordType.device).first)
+        #expect(record["tabs"] == nil && record.encryptedValues["tabs"] != nil)
+    }
+
+    @Test func profilesGoThroughTheAppAndADeletedProfileIsDeletedEverywhere() async throws {
+        let (a, b) = try await pair()
+        let work = UUID()
+        try await a.database.insertTestProfile(id: work, name: "Work", position: 1)
+        a.host.addProfile(work)
+        await a.sync(server)
+        await b.sync(server)
+        #expect(b.host.applied.map(\.name).contains("Work"))
+        try await a.database.deleteTestProfile(id: work)
+        await a.sync(server)
+        #expect(a.transport.zoneDeletes.isEmpty) // sent
+        await b.fetch(from: server)
+        #expect(b.host.deleted == [work])
+    }
+
+    // MARK: Accounts and errors
+
+    @Test func anotherAccountGetsOnlyNewChanges() async throws {
+        let a = try FakeDevice("A", server: server)
+        try await a.database.addFavorite(url: url("mine"), title: "Mine")
+        await a.start(account: "first")
+        await a.coordinator.stop()
+        await a.start(account: "second")
+        #expect(try await a.database.syncOutbox().isEmpty)
+        try await a.database.addFavorite(url: url("new"), title: "New")
+        #expect(try await a.database.syncOutbox().map(\.entity.key).contains(url("new").absoluteString))
+        // Signing out keeps the data.
+        await a.coordinator.stop()
+        #expect(try await a.database.favorites().count == 2)
+        #expect(!a.database.isSyncTracking)
+    }
+
+    @Test func aConflictTakesTheNewerValue() async throws {
+        let (a, b) = try await pair()
+        try await a.database.addFavorite(url: url("c"), title: "A")
+        await a.sync(server)
+        await b.sync(server)
+        // B's later rename reaches the server first; A's older pending rename hits the conflict.
+        let favoriteA = try await a.database.favorite(for: url("c"))!
+        try await a.database.renameFavorite(id: favoriteA.id!, title: "A2")
+        try await Task.sleep(for: .milliseconds(20))
+        let favoriteB = try await b.database.favorite(for: url("c"))!
+        try await b.database.renameFavorite(id: favoriteB.id!, title: "B2")
+        await b.send(to: server)
+        let serverRecord = try #require(server.records(ofType: SyncRecordType.favorite).first)
+        await a.coordinator.pushOutbox()
+        let mine = try #require(await a.coordinator.record(for: serverRecord.recordID))
+        let error = CKError(.serverRecordChanged, userInfo: [CKRecordChangedErrorServerRecordKey: serverRecord])
+        await a.coordinator.sent(saved: [], failedSaves: [(mine, error)], deleted: [], failedDeletes: [])
+        // B's rename is the newer one: it wins on A too, and A sends nothing more for it.
+        #expect(try await a.database.favorite(for: url("c"))?.title == "B2")
+        await a.coordinator.pushOutbox()
+        #expect(try await a.database.syncOutbox().isEmpty)
+        let full = CKError(.quotaExceeded)
+        await a.coordinator.sent(saved: [], failedSaves: [(mine, full)], deleted: [], failedDeletes: [])
+        #expect(a.host.isFull)
+    }
+
+    @Test func recordsRoundTripAndEncryptTheirPages() throws {
+        let id = CKRecord.ID(recordName: "r", zoneID: SyncZone.profile(Profile.defaultID))
+        let payloads: [SyncPayload] = [
+            .favorite(url: url("f"), title: "F"),
+            .favoritesOrder([url("a"), url("b")]),
+            .readingItem(SyncedReadingItem(url: url("r"), title: "R", siteName: "S", excerpt: "E", addedAt: Date(timeIntervalSince1970: 1), readAt: nil)),
+            .historyPage(url: url("h"), title: "H", visits: [SyncedVisit(date: Date(timeIntervalSince1970: 5), kind: .typed)]),
+        ]
+        for payload in payloads {
+            let record = SyncRecordCodec.record(for: payload, id: id, type: "T", modifiedAt: Date(), systemFields: nil)
+            for key in ["url", "title", "urls", "visits"] { #expect(record[key] == nil) }
+            let type = switch payload {
+            case .favorite: SyncRecordType.favorite
+            case .favoritesOrder: SyncRecordType.favoritesOrder
+            case .readingItem: SyncRecordType.readingItem
+            default: SyncRecordType.historyPage
+            }
+            let typed = SyncRecordCodec.record(for: payload, id: id, type: type, modifiedAt: Date(), systemFields: nil)
+            guard case .payload(let decoded, _)? = SyncRecordCodec.decode(typed) else {
+                Issue.record("did not decode \(payload)")
+                continue
+            }
+            #expect(decoded == payload)
+        }
+    }
+}

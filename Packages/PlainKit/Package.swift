@@ -28,6 +28,7 @@ let package = Package(
         // the widget extension), the Spotlight and widget sync (app), the widgets' views (extension).
         .library(name: "PlainShared", targets: ["PlainShared"]),
         .library(name: "SystemSync", targets: ["SystemSync"]),
+        .library(name: "CloudSync", targets: ["CloudSync"]),
         .library(name: "WidgetUI", targets: ["WidgetUI"]),
     ],
     dependencies: [
@@ -92,6 +93,9 @@ let package = Package(
         // The system's copies of the favorites (Spotlight, the App Group file, widget timelines)
         // and the activities the system hands back. Engine layer: it reads Storage, never the UI.
         .target(name: "SystemSync", dependencies: ["Storage", "PlainShared", "BrowserCore"]),
+        // iCloud sync (docs/decisions.md, "iCloud sync"): CKSyncEngine over the GRDB databases.
+        // Engine layer: it reads and writes Storage, never the UI; the app wires it to the shell.
+        .target(name: "CloudSync", dependencies: ["Storage", "BrowserCore", "PerfSignposts"]),
 
         // Layer 3: UI.
         .target(
@@ -132,6 +136,11 @@ let package = Package(
         .target(name: "WidgetUI", dependencies: ["PlainShared", "DesignSystem"]),
 
         .testTarget(name: "BrowserCoreTests", dependencies: ["BrowserCore"]),
+        // Record mapping and every sync rule against a fake transport (no iCloud), on macOS.
+        .testTarget(
+            name: "CloudSyncTests",
+            dependencies: ["CloudSync", "Storage", "BrowserCore", .product(name: "GRDB", package: "GRDB.swift")]
+        ),
         // Links, the shared favorites file, the Spotlight sync with a fake index (macOS), and the
         // widget's timeline and rendered faces (iOS simulator, xcodebuild).
         .testTarget(name: "SystemIntegrationTests", dependencies: ["PlainShared", "SystemSync", "Storage", "WidgetUI"]),

@@ -33,6 +33,12 @@ enum Schema {
     static let profile = "profile"
     static let downloadEntry = "downloadEntry"
     static let trackerBlock = "trackerBlock"
+    static let syncOutbox = "syncOutbox"
+    static let syncRecord = "syncRecord"
+    static let syncLoser = "syncLoser"
+    static let syncHistoryClear = "syncHistoryClear"
+    static let syncDevice = "syncDevice"
+    static let syncState = "syncState"
 
     static func register(in migrator: inout DatabaseMigrator) {
         migrator.registerMigration("v1.history") { db in
@@ -380,6 +386,14 @@ enum Schema {
             try db.alter(table: historyVisit) { t in
                 t.add(column: "count", .integer)
             }
+        }
+
+        // iCloud sync (docs/decisions.md, "iCloud sync"): what changed since the last send, each
+        // synced thing's record, history deletes every device applies, the other devices' tabs and
+        // the engine's state. Triggers mark changes from every writer, only while this database
+        // syncs and never for a change sync itself applies (`SyncFlags`).
+        migrator.registerMigration("v16.sync") { db in
+            try SyncSchema.create(in: db)
         }
     }
 }

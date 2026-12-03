@@ -26,6 +26,8 @@ public final class AppDatabase: Sendable {
     let historyIndex: HistoryIndexState
     /// Clear History and Data's deletes of the permission answers, counted (`sitePermissionClears`).
     let permissionClears = Mutex(0)
+    /// iCloud sync's two switches for this database's change tracking (`Sync.swift`).
+    let syncFlags: SyncFlags
 
     /// Opens (or creates) the database at `url` and migrates it to the current schema. Tab state
     /// files live in a `TabState` folder next to it unless `tabStateDirectory` says otherwise.
@@ -46,16 +48,18 @@ public final class AppDatabase: Sendable {
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true
         )
+        let flags = SyncFlags()
         var configuration = Configuration()
         configuration.label = "Plain.AppDatabase"
         configuration.prepareDatabase { db in
             // WAL (DatabasePool's default) plus NORMAL sync is durable across app crashes and
             // skips an fsync per transaction. Only a power loss can drop the last transaction.
             try db.execute(sql: "PRAGMA synchronous = NORMAL")
+            flags.register(in: db)
         }
         let pool = try DatabasePool(path: url.path, configuration: configuration)
         let states = tabStateDirectory ?? url.deletingLastPathComponent().appending(path: "TabState", directoryHint: .isDirectory)
-        return try AppDatabase(pool, tabStates: TabStateStore(directory: states))
+        return try AppDatabase(pool, tabStates: TabStateStore(directory: states), syncFlags: flags)
     }
 
     /// An empty database in memory, for tests and previews. Tab state files go to a fresh
@@ -63,11 +67,15 @@ public final class AppDatabase: Sendable {
     public static func inMemory() throws -> AppDatabase {
         let states = FileManager.default.temporaryDirectory
             .appending(path: "PlainTabState-\(UUID().uuidString)", directoryHint: .isDirectory)
-        return try AppDatabase(DatabaseQueue(), tabStates: TabStateStore(directory: states))
+        let flags = SyncFlags()
+        var configuration = Configuration()
+        configuration.prepareDatabase { db in flags.register(in: db) }
+        return try AppDatabase(DatabaseQueue(configuration: configuration), tabStates: TabStateStore(directory: states), syncFlags: flags)
     }
 
-    private init(_ writer: any DatabaseWriter, tabStates: TabStateStore) throws {
+    private init(_ writer: any DatabaseWriter, tabStates: TabStateStore, syncFlags: SyncFlags) throws {
         self.writer = writer
+        self.syncFlags = syncFlags
         self.tabStates = tabStates
         // In the tab states' folder (pruning there only touches `.state` files), so an in-memory
         // database's temporary folder holds its own.
@@ -77,6 +85,7 @@ public final class AppDatabase: Sendable {
         maintenance = DatabaseMaintenance(writer: writer, compactionDelay: FixedChoices.compactionDelay)
         try Self.migrator.migrate(writer)
         historyIndex = HistoryIndexState(moving: try writer.read { db in try HistorySearchIndex.isMoving(in: db) })
+        syncFlags.setTracking(try writer.read { db in try Self.readSyncTracking(db) })
     }
 
     static var migrator: DatabaseMigrator {

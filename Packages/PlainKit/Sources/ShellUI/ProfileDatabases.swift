@@ -12,6 +12,9 @@ public final class ProfileDatabases {
     private let main: @Sendable () async -> AppDatabase?
     private let location: ProfileDataLocation
     private var opened: [ProfileID: Task<AppDatabase?, Never>] = [:]
+    /// Profiles deleted in this launch: never opened again (a late sync callback would otherwise
+    /// make a deleted profile's folder anew).
+    private var removed: Set<ProfileID> = []
 
     /// - Parameters:
     ///   - main: the main database, once open (Personal's history and favorites).
@@ -25,6 +28,7 @@ public final class ProfileDatabases {
     /// `id`'s history database; nil while the main database is not open or when it can't open.
     public func database(for id: ProfileID) async -> AppDatabase? {
         if id == Profile.defaultID { return await main() }
+        guard !removed.contains(id) else { return nil }
         if let task = opened[id] { return await task.value }
         let location = location
         let task = Task<AppDatabase?, Never> {
@@ -53,6 +57,7 @@ public final class ProfileDatabases {
     /// it (`LiveAddressBarData.forgetProfile`).
     func remove(_ id: ProfileID) async {
         guard id != Profile.defaultID else { return }
+        removed.insert(id)
         if let database = await opened.removeValue(forKey: id)?.value {
             await database.historyRecorder.flush()
         }

@@ -1263,8 +1263,8 @@ public enum FixedChoices {
     /// and each hidden page costs a fraction of the memory. Reader runs in its own world either
     /// way. A results page that may build its list with script (Bing) keeps it on.
     public static let browseSourcesWithoutJavaScript = true
-    /// Tokens kept for the instructions, the answer's schema and a margin (measured: about 520
-    /// for both with the schema in the prompt).
+    /// Tokens kept for the instructions and a margin (measured: about 520 with the old answer
+    /// schema in the prompt; the plain-text answer since 2026-12-03 needs less, the margin stays).
     public static let summaryReservedTokens = 700
     /// The answer's room in tokens: a title and up to four sections of up to four points, with
     /// citations, is about 600.
@@ -1288,6 +1288,27 @@ public enum FixedChoices {
     /// Summarize Page on a page longer than the context: this share of the room goes to the
     /// page's opening, the rest to paragraphs spread over the remainder.
     public static let summaryOpeningShare = 0.6
+    /// A summary has at most this many sections, each with at most this many points: the
+    /// instructions ask for it, and the parser holds to it (the answer is plain text, not a
+    /// schema; 2026-12-03). Four of four fits the answer's room with citations.
+    public static let summaryMaxSections = 4
+    public static let summaryMaxPoints = 4
+    /// An answer without a single heading or point is the model's own refusal when it is one
+    /// short paragraph under this many characters ("Sorry, I can't help with that."). Longer
+    /// prose is a summary in the wrong layout and is shown as points. Refusals measured on the
+    /// on-device model run under 120 characters; a real summary runs over 400.
+    public static let summaryRefusalMaxCharacters = 280
+    /// Summarize Page on a page still loading whose text is too thin to summarize: Plain waits
+    /// this long for the load to finish, then reads once more (2026-12-03). Inside
+    /// `summaryPageReadTimeout`, so the sheet never waits longer than before.
+    public static let summaryLoadWait = Duration.seconds(3)
+    /// The model was busy (rate limited, another request running) or ran out of time before
+    /// writing a point: Plain waits this long and asks once more, before saying so. A second
+    /// is enough for a concurrent request to end and short enough to stay inside "Writing…".
+    public static let summaryRetryBackoff = Duration.seconds(1)
+    /// The one retry starts only within this time from the run's start: past it, the user has
+    /// waited long enough and the line shows, with Try Again.
+    public static let summaryRecoveryWindow = Duration.seconds(20)
     /// The summary screen redraws the streaming text at most this often: smooth to the eye at
     /// a fraction of the layout work of a redraw per token.
     public static let summaryRedrawInterval = Duration.milliseconds(66)

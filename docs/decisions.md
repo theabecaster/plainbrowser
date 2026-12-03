@@ -6544,3 +6544,42 @@ browser. Fixed with `UIApplication.isDefault(.webBrowser)` (docs/research/notes.
 - **The intro** leaves out its offer when the answer is already "default", or drops it when the
   answer comes in before that step is on screen (never from under the user).
 - **Plain Dev** (no entitlement) keeps the prompts off and never asks.
+
+## Summaries: text answers so news isn't refused; every failure avoided or recovered first (2026-12-03, sumfix lane)
+
+Owner: pinching to summarize a Gizmodo tech-news article showed "This page can't be summarized.",
+and "ensure any other errors are also mitigated or avoided properly while still showing the
+errors when they are real and valid".
+
+- **Cause:** Plain asked the model for a generated type (`@Generable`). Apple's permissive
+  guardrails apply only to text answers; with a generated type the default guardrails run, and the
+  model threw `refusal` on ordinary news (the owner's article and three other current news
+  articles, all four; docs/research/notes.md has the measurements). Not page chrome (the text is
+  Readability's clean article), not Plain's instructions (rewording changed nothing).
+- **Fix:** the answer is text in a fixed line layout (`## heading`, `- point`, a search's points
+  ending `[1, 3]`), read by `SummaryText` (BrowserCore), lenient about what the model really
+  writes (bold headings, doubled bullets). Each snapshot is read off the main thread. The schema's
+  limits (four sections of four points) moved to the instructions and the reader
+  (`summaryMaxSections`, `summaryMaxPoints`). Apple's safety is kept: this is the mode Apple
+  documents for summarizing content the user chose, and the model's own refusal still shows.
+- **A refusal in text:** an answer with no heading or point that is one short paragraph
+  (`summaryRefusalMaxCharacters`) is the model declining, and says so in the same line as before.
+  Longer prose is a summary in the wrong layout and shows as points. Headings alone are a plain
+  failure (Try Again). Rejected: matching refusal wording (one language only).
+- **Every failure, decided:**
+
+  | Failure | Decision | How |
+  |---|---|---|
+  | Declined (refusal, guardrail) | Avoid | Text answers (above). A refusal left is the model's own: shown, no retry (greedy sampling gives the same answer). |
+  | No text on the page | Recover | A thin read while the page is still loading waits for the load (`summaryLoadWait`, inside the 5 s read budget), checks it is the same page, and reads once more. |
+  | Page read too slow | Show | The 5 s budget is the wait; Try Again. |
+  | No results, offline, unavailable mid-run | Show | Real. |
+  | Results unreadable, nothing readable | Recover (as before) | The next engine; replacement results and the grace period. |
+  | Too long | Recover (as before) | Half, then a quarter. |
+  | Unsupported language | Show | The model's detection is the authority; the menu already leaves out declared unsupported languages. Guessing from text could block a supported page. |
+  | Busy (rate limited, concurrent) | Recover | Once more after `summaryRetryBackoff`, only before any point and within `summaryRecoveryWindow` of the start. |
+  | Model out of time | Recover | The same single retry; points written are kept (as before). |
+  | Anything else | Show | Unclassified; Try Again. |
+
+  At most one model retry per run. Each recovery emits `summary.recovery` ("loading", "busy",
+  "timeout"). The lines and Try Again rules from 2026-12-02 are unchanged.

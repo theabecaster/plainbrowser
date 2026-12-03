@@ -111,11 +111,21 @@ extension BrowserViewController {
         ) else { return }
         if source == .pinch { PinchToSummarizeTip.pinchUsed() }
         // Weak: a page closed meanwhile has no text to give.
-        let input = SummaryRun.Input.page(title: title, url: url) { [weak self, weak page, weak tab] in
+        let input = SummaryRun.Input.page(title: title, url: url, read: { [weak self, weak page, weak tab] in
             // Read again on each run (Try Again too): a limit that came meanwhile covers it.
             guard let page, let tab, self?.pageContentIsReadable(tab) == true else { return nil }
             return try await ReaderExtractor.text(in: page, limit: FixedChoices.summaryMaxPageText)
-        }
+        }, settle: { [weak self, weak tab] in
+            // A page summarized while it loads may not have its text yet: wait for the load, then
+            // read again, only if it is still the same page and still readable.
+            guard let tab, tab.isLoading else { return false }
+            let clock = ContinuousClock()
+            let deadline = clock.now + FixedChoices.summaryLoadWait
+            while tab.isLoading, clock.now < deadline {
+                do { try await Task.sleep(for: FixedChoices.hiddenPageReadyPoll) } catch { return false }
+            }
+            return tab.url == url && self?.pageContentIsReadable(tab) == true
+        })
         summaryUI.input = input
         startRun(input, on: screen)
     }

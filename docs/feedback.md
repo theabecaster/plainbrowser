@@ -4,6 +4,16 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **The intro on the inner screen is a blown-up phone (2026-12-03):** built, to check on the
+  device. Owner: "on boarding doesn't have a duo specific inner screen layout. it just looks blown
+  up version of the outer screen". Unfolded in landscape (and on iPads in landscape) the intro is
+  now two columns that meet on the crease: the headline, its line and the buttons on the left, the
+  dawn window with the mark or the step's demo on the right, Skip in the top right corner. Upright
+  (and on iPads upright) it keeps the phone's window and mark, with the step and its buttons
+  together in the middle instead of the button pinned to the bottom. Buttons no longer stretch
+  (320 pt). Folding or unfolding mid-step moves everything at once without replaying the step. To
+  check on the device: both columns, the crease clear in book pose, and an unfold mid-intro.
+  (Introwide lane; docs/decisions.md, "Intro on wide screens".)
 - **Summary errors in plain words, and pinch to summarize (2026-12-02):** built, to check on the
   device. Owner: a summary failed with an "Apple Intelligence" error; "we shouldn't expose the
   Apple intelligence part", every error handled with a short explanation, and Arc Search's pinch

@@ -122,6 +122,19 @@ public enum FixedChoices {
     /// never again after it is finished or skipped. No permission prompts in it: those wait until
     /// a site needs them.
     public static let introShownOnce = true
+    /// The gap between the intro's two columns on a wide screen (`IntroRules.columns`): the
+    /// intro's 24 pt side margin on each column's inner edge, so the words and the picture read
+    /// as two pages. On the Duo's crease it is at least the crease plus `chromeCreaseClearance`
+    /// on each side (40 + 24 = 64 pt).
+    public static let introColumnGutter: Double = 48
+    /// The widest the intro's buttons get where the window is regular both ways (the Duo's inner
+    /// screen, iPads): a button that spans a 440 pt column reads as a banner, not a button
+    /// (Apple's own setup screens keep theirs about this wide). Phones keep the full column.
+    public static let introButtonMaxWidth: Double = 320
+    /// The widest the intro's two columns spread on a wide screen with no fold: past it (an iPad
+    /// Pro 13-inch in landscape, 1376 pt) the words and the picture drift into two islands, so the
+    /// pair keeps to the middle. The Duo's inner screen (951) and an iPad mini (1133) are near it.
+    public static let introWideMaxWidth: Double = 1000
     /// The intro's default-browser step and the empty-tab "Set as Default Browser" card. On since
     /// Apple granted Plain the default-browser entitlement (`com.apple.developer.web-browser`,
     /// 2026-12-02): without it Plain could not be chosen as the default, so the prompts would have

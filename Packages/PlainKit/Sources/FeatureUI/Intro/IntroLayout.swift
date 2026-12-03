@@ -26,6 +26,25 @@ enum IntroLayout {
     /// windows and the Duo's screens are shorter than this, or not regular, and fill their height.
     static let regularMaxHeight: CGFloat = 860
 
+    /// How the intro lays out in the window (`IntroViewController.mode()`): from the size classes,
+    /// the safe area, the text size and the fold, never the device.
+    enum Mode: Equatable {
+        /// Not regular both ways: iPhones and the Duo's outer screen. The phone's layout.
+        case phone
+        /// Regular both ways, one column (the Duo's inner screen upright, iPads upright, the
+        /// accessibility text sizes): the phone's window and mark, the step centered under them.
+        case regular
+        /// Regular both ways and wide (`IntroRules.columns`): the words in the leading column, the
+        /// dawn window and the step's picture in the trailing one. Horizontal spans in the view.
+        case wide(words: ClosedRange<CGFloat>, picture: ClosedRange<CGFloat>)
+
+        var isWide: Bool { if case .wide = self { true } else { false } }
+    }
+
+    /// The room under the promise mark's foot in the wide layout: the mark hangs below the tall
+    /// window's sill with this much paper under it.
+    static let wideFootRoom: CGFloat = 24
+
     private static func clamp(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
         min(max(value, low), high)
     }
@@ -35,8 +54,18 @@ enum IntroLayout {
     }
 
     /// The window's height on each step.
-    static func windowHeight(_ step: IntroModel.Step, safeHeight: CGFloat) -> CGFloat {
-        switch step {
+    static func windowHeight(_ step: IntroModel.Step, safeHeight: CGFloat, wide: Bool = false) -> CGFloat {
+        if wide {
+            // Beside the words the window is the picture: tall on the promise step (down to the
+            // mark's foot), a little taller than the phone's on the default step (the link demo
+            // under it), the same band elsewhere.
+            switch step {
+            case .promise: return max(200, safeHeight - windowTop - (markSize / 2 - markLift) - wideFootRoom)
+            case .defaultBrowser: return clamp(safeHeight * 0.36, 170, 300)
+            default: break
+            }
+        }
+        return switch step {
         case .promise: clamp(safeHeight * 0.40, 200, 360)
         case .defaultBrowser: clamp(safeHeight * 0.28, 170, 280)
         case .inside, .icon, .blocking, .browseForMe: clamp(safeHeight * 0.085, 56, 76)
@@ -57,24 +86,43 @@ enum IntroLayout {
 
     /// The room a step leaves under its top row for the window, and on the promise step for the
     /// part of the mark below the sill.
-    static func reserve(_ step: IntroModel.Step, safeHeight: CGFloat) -> CGFloat {
-        let window = windowTop + windowHeight(step, safeHeight: safeHeight) - topRow
+    static func reserve(_ step: IntroModel.Step, safeHeight: CGFloat, wide: Bool = false) -> CGFloat {
+        let window = windowTop + windowHeight(step, safeHeight: safeHeight, wide: wide) - topRow
         return step == .promise ? window + markSize / 2 - markLift : window
     }
 
     /// The mark at rest on the promise step: on the window's sill.
-    static func promiseMark(safe: CGRect) -> CGRect {
-        let sill = safe.minY + windowTop + windowHeight(.promise, safeHeight: safe.height)
-        return CGRect(x: safe.midX - markSize / 2, y: sill - markSize / 2 - markLift, width: markSize, height: markSize)
+    static func promiseMark(safe: CGRect, mode: Mode = .phone) -> CGRect {
+        let sill = safe.minY + windowTop + windowHeight(.promise, safeHeight: safe.height, wide: mode.isWide)
+        let midX = if case let .wide(_, picture) = mode { (picture.lowerBound + picture.upperBound) / 2 } else { safe.midX }
+        return CGRect(x: midX - markSize / 2, y: sill - markSize / 2 - markLift, width: markSize, height: markSize)
+    }
+
+    /// The mark during the splash: in the middle of the safe area, or of the picture column in the
+    /// wide layout (never on the Duo's crease), from where it settles onto the promise sill.
+    static func splashMark(safe: CGRect, mode: Mode = .phone) -> CGRect {
+        var area = safe
+        if case let .wide(_, picture) = mode {
+            area.origin.x = picture.lowerBound
+            area.size.width = picture.upperBound - picture.lowerBound
+        }
+        let side = min(min(area.width, area.height) * 0.46, 220)
+        return CGRect(x: area.midX - side / 2, y: area.midY - side / 2 - 20, width: side, height: side)
     }
 
     /// The dawn window on a step.
-    static func scene(_ step: IntroModel.Step, safe: CGRect) -> DawnView.Scene {
-        let width = min(safe.width - 2 * windowInset, windowMaxWidth)
+    static func scene(_ step: IntroModel.Step, safe: CGRect, mode: Mode = .phone) -> DawnView.Scene {
+        var width = min(safe.width - 2 * windowInset, windowMaxWidth)
+        var midX = safe.midX
+        if case let .wide(_, picture) = mode {
+            // The picture column's whole width, inset as the phone's window is from the screen.
+            width = picture.upperBound - picture.lowerBound - 2 * windowInset
+            midX = (picture.lowerBound + picture.upperBound) / 2
+        }
         let band = isBand(step)
         return DawnView.Scene(
-            frame: CGRect(x: safe.midX - width / 2, y: safe.minY + windowTop, width: width,
-                          height: windowHeight(step, safeHeight: safe.height)),
+            frame: CGRect(x: midX - width / 2, y: safe.minY + windowTop, width: width,
+                          height: windowHeight(step, safeHeight: safe.height, wide: mode.isWide)),
             cornerRadius: band ? bandCorner : windowCorner,
             rise: rise(step),
             horizon: band ? 0.8 : 0.72

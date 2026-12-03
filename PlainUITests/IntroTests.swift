@@ -301,6 +301,8 @@ final class IntroCaptureTests: XCTestCase {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainInMemoryStore", "-PlainShowIntro", "-PlainForceDefaultBrowserPrompts", "-PlainAlternateIcons", "on"]
+        // `TEST_RUNNER_PLAIN_CAPTURE_AI` adds the Browse for Me step in that state (`available`).
+        if let ai = ProcessInfo.processInfo.environment["PLAIN_CAPTURE_AI"] { app.launchArguments += ["-PlainAIAvailability", ai] }
         app.launch()
         pause(0.5)
         shot("0-splash", app)
@@ -333,6 +335,12 @@ final class IntroCaptureTests: XCTestCase {
         app.switches["introBlockingToggle"].switches.firstMatch.tap()
         pause(1.5)
         next.tap()
+        // Browse for Me where Apple Intelligence can run (`PLAIN_CAPTURE_AI`, below), played out.
+        if app.otherElements["intro.browseForMe"].waitForExistence(timeout: 2) {
+            pause(5.0)
+            shot("6b-browse", app)
+            next.tap()
+        }
         pause(2.0)
         shot("7-default", app)
         app.buttons["introNotNow"].tap()

@@ -715,4 +715,49 @@ public enum IntroRules {
     ) -> Bool {
         hasHinge || hasVerticalBarEdge || (widthRegular && heightRegular)
     }
+
+    /// The intro's two columns on a wide screen: the words and the picture side by side.
+    public struct Columns: Equatable, Sendable {
+        /// The leading column (the words), as a horizontal span in the view's coordinates.
+        public var words: ClosedRange<Double>
+        /// The trailing column (the picture: the dawn window, the mark and the step's demo).
+        public var picture: ClosedRange<Double>
+    }
+
+    /// Two columns where the window is regular both ways and wide enough for two phone-width
+    /// columns (`FixedChoices.splitMinimumPaneWidth` each, DuoLayout's test for a split), at a text
+    /// size below the accessibility sizes: the Duo's inner screen in landscape and iPads in
+    /// landscape. Elsewhere nil: one column (the phone's layout; the inner screen upright, iPads
+    /// upright and the accessibility sizes keep it).
+    ///
+    /// The columns meet at the fold when the window has a vertical one: always while it is folded
+    /// partway (book pose: one column per half, never a gutter across the crease), and flat when
+    /// both sides keep the minimum to its middle (DuoLayout's split rule), else at the middle. The
+    /// gutter is centered on the split and at least as wide as the crease plus
+    /// `chromeCreaseClearance` on each side. Without a fold the two keep to a centered
+    /// `FixedChoices.introWideMaxWidth`, so a large iPad shows one composition, not two islands.
+    /// - Parameters:
+    ///   - safe: the safe area's horizontal span.
+    ///   - fold: the division's horizontal span when it is a vertical crease, else nil.
+    ///   - foldActive: the screen is folded partway (the division is active).
+    public static func columns(
+        safe: ClosedRange<Double>, widthRegular: Bool, heightRegular: Bool, accessibilityText: Bool = false,
+        fold: ClosedRange<Double>? = nil, foldActive: Bool = false
+    ) -> Columns? {
+        let minimum = FixedChoices.splitMinimumPaneWidth
+        guard widthRegular, heightRegular, !accessibilityText, safe.upperBound - safe.lowerBound >= 2 * minimum else { return nil }
+        var span = safe
+        var split = (safe.lowerBound + safe.upperBound) / 2
+        var gutter = FixedChoices.introColumnGutter
+        let middle = fold.map { ($0.lowerBound + $0.upperBound) / 2 }
+        if let fold, let middle,
+           foldActive || (middle - safe.lowerBound >= minimum && safe.upperBound - middle >= minimum) {
+            split = middle
+            gutter = max(gutter, fold.upperBound - fold.lowerBound + 2 * FixedChoices.chromeCreaseClearance)
+        } else {
+            let width = min(safe.upperBound - safe.lowerBound, FixedChoices.introWideMaxWidth)
+            span = (split - width / 2)...(split + width / 2)
+        }
+        return Columns(words: span.lowerBound...(split - gutter / 2), picture: (split + gutter / 2)...span.upperBound)
+    }
 }

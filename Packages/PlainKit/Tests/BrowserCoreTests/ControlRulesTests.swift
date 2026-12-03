@@ -16,6 +16,39 @@ import Testing
         // A hinge says it whatever the window's shape (a Duo folded in landscape, say).
         #expect(IntroRules.showsUnfoldRow(hasHinge: true, hasVerticalBarEdge: false, widthRegular: false, heightRegular: false))
     }
+
+    @Test func twoColumnsOnlyWhereTwoPhoneColumnsFit() {
+        // Phones in either orientation (a Pro Max in landscape is regular width, compact height).
+        #expect(IntroRules.columns(safe: 0...402, widthRegular: false, heightRegular: true) == nil)
+        #expect(IntroRules.columns(safe: 62...894, widthRegular: true, heightRegular: false) == nil)
+        // Regular both ways but upright: the Duo's inner screen (668) and an iPad mini (744).
+        #expect(IntroRules.columns(safe: 0...668, widthRegular: true, heightRegular: true) == nil)
+        #expect(IntroRules.columns(safe: 0...744, widthRegular: true, heightRegular: true) == nil)
+        // At the threshold: 749 is one column, 750 two.
+        #expect(IntroRules.columns(safe: 0...749, widthRegular: true, heightRegular: true) == nil)
+        #expect(IntroRules.columns(safe: 0...750, widthRegular: true, heightRegular: true) != nil)
+        // An accessibility text size keeps one column.
+        #expect(IntroRules.columns(safe: 0...1133, widthRegular: true, heightRegular: true, accessibilityText: true) == nil)
+        // An iPad mini in landscape: 1000 pt in the middle, halves with the gutter between.
+        let pad = IntroRules.columns(safe: 0...1133, widthRegular: true, heightRegular: true)
+        #expect(pad?.words == 66.5...542.5)
+        #expect(pad?.picture == 590.5...1066.5)
+    }
+
+    @Test func columnsMeetOnTheCrease() {
+        // The Duo's inner screen in landscape: the crease at 455.5-495.5, off the safe area's middle.
+        let duo = IntroRules.columns(safe: 0...951, widthRegular: true, heightRegular: true, fold: 455.5...495.5)
+        #expect(duo?.words == 0...443.5)
+        #expect(duo?.picture == 507.5...951)
+        // A crease that would leave a column under a phone's width: the middle instead.
+        let off = IntroRules.columns(safe: 0...951, widthRegular: true, heightRegular: true, fold: 300...340)
+        #expect(off?.words == 0...451.5)
+        #expect(off?.picture == 499.5...951)
+        // Folded partway, the crease splits whatever the sides: never a gutter across it.
+        let book = IntroRules.columns(safe: 0...951, widthRegular: true, heightRegular: true, fold: 300...340, foldActive: true)
+        #expect(book?.words == 0...288)
+        #expect(book?.picture == 352...951)
+    }
 }
 
 @Suite struct ControlRulesTests {

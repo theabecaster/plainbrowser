@@ -267,8 +267,10 @@ struct BlockingDemo: View {
     }
 
     private func startAutoPlay() {
-        guard !model.blockingDemoPlayed else { return }
+        // Rebuilt after it has played (the layout changed with a fold or a rotation): the page
+        // shows the toggle's state, not the cluttered start.
         apply(model.blockingOn, animated: false)
+        guard !model.blockingDemoPlayed else { return }
         autoPlay = Task {
             try? await Task.sleep(for: .seconds(1.3))
             guard !Task.isCancelled, !model.blockingDemoPlayed else { return }

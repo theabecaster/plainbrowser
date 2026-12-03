@@ -66,6 +66,7 @@ ROWS=(
   "17-dark|iPhone-17|portrait|large|dark|normal|"
   "duo-outer-dark|iPhone-Duo|Closed|large|dark|normal|"
   "duo-inner-dark|iPhone-Duo|Open|large|dark|normal|"
+  "duo-inner-portrait-dark|iPhone-Duo|Open+Rotate Right|large|dark|normal|"
   "17-motion|iPhone-17|portrait|large|light|reduce|"
   "17-contrast|iPhone-17|portrait|large|light|contrast|"
   "17-dark-contrast|iPhone-17|portrait|large|dark|contrast|"

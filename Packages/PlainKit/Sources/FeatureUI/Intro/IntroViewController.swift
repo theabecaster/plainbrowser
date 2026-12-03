@@ -30,8 +30,8 @@ public final class IntroViewController: UIViewController {
     private enum MarkPlace { case splash, promise, gone }
     private var markPlace = MarkPlace.splash
     private var splashInterval: OSSignpostIntervalState?
-    /// The bounds and safe area the dawn was last laid out for.
-    private var laidOut: (CGRect, CGRect)?
+    /// The bounds, safe area and mode the dawn was last laid out for.
+    private var laidOut: (CGRect, CGRect, IntroLayout.Mode)?
     private var didStart = false
     /// The window's hierarchy reports a hinge (`UIHingeInteraction`): the phone folds.
     private var hasHinge = false
@@ -70,9 +70,9 @@ public final class IntroViewController: UIViewController {
         // hierarchy that has one (nil elsewhere). It only reads; nothing here follows the angle.
         view.addInteraction(UIHingeInteraction { [weak self] _, update in
             guard let self else { return }
-            let hasHinge = update.hinge != nil
-            guard self.hasHinge != hasHinge else { return }
-            self.hasHinge = hasHinge
+            self.hasHinge = update.hinge != nil
+            // Folding partway or flat again moves the columns onto or off the crease
+            // (`reservedRegions(kind: .division)`, read in the layout pass).
             self.view.setNeedsLayout()
         })
         let ground = IntroPaper.makeGround()
@@ -142,11 +142,58 @@ public final class IntroViewController: UIViewController {
         view.safeAreaLayoutGuide.layoutFrame
     }
 
+    /// UIKit re-runs this when the reserved regions change (the fold): lay out again for them.
+    override public func updateViewConstraints() {
+        super.updateViewConstraints()
+        view.setNeedsLayout()
+    }
+
+    /// The layout for the window now (`IntroLayout.Mode`): from the size classes, the safe area, the
+    /// text size and the fold's region. Never the device, the screen or the orientation.
+    private func mode(safe: CGRect) -> IntroLayout.Mode {
+        let traits = traitCollection
+        let widthRegular = traits.horizontalSizeClass == .regular
+        let heightRegular = traits.verticalSizeClass == .regular
+        guard widthRegular, heightRegular else { return .phone }
+        let division = view.reservedRegions(kind: .division, options: .includeInactive).first
+        // A vertical crease only (book pose); a horizontal one (tabletop) needs no layout of its own.
+        let fold = division.map(\.frame).flatMap { $0.height > $0.width ? Double($0.minX)...Double($0.maxX) : nil }
+        guard let columns = IntroRules.columns(
+            safe: Double(safe.minX)...Double(safe.maxX), widthRegular: widthRegular, heightRegular: heightRegular,
+            accessibilityText: traits.preferredContentSizeCategory.isAccessibilityCategory,
+            fold: fold, foldActive: division?.isActive ?? false
+        ) else { return .regular }
+        let left = CGFloat(columns.words.lowerBound)...CGFloat(columns.words.upperBound)
+        let right = CGFloat(columns.picture.lowerBound)...CGFloat(columns.picture.upperBound)
+        // The words lead: on the right in a right-to-left language.
+        let rightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        return rightToLeft ? .wide(words: right, picture: left) : .wide(words: left, picture: right)
+    }
+
     override public func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         clearWindowControls()
         let safe = contentFrame
         if model.safeHeight != safe.height { model.safeHeight = safe.height }
+        if model.safeMinX != safe.minX { model.safeMinX = safe.minX }
+        let mode = mode(safe: safe)
+        if model.mode != mode {
+            let changed = laidOut != nil
+            model.mode = mode
+            if changed, let step = model.step {
+                // The step's parts are rebuilt in the new arrangement: they show at once, and
+                // VoiceOver finds its place again in it. The regular layouts put it on the
+                // headline themselves (`IntroWideSteps`); the phone's (folded shut) starts the
+                // step over for it, as a step change does, once the rebuilt step is on screen.
+                model.modeChangedOnStep = step
+                if mode == .phone, UIAccessibility.isVoiceOverRunning {
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(150))
+                        UIAccessibility.post(notification: .screenChanged, argument: nil)
+                    }
+                }
+            }
+        }
         // A fold or unfold changes the traits and the bounds together, so this pass sees it.
         let traits = traitCollection
         let canUnfold = IntroRules.showsUnfoldRow(
@@ -156,8 +203,8 @@ public final class IntroViewController: UIViewController {
         if model.canUnfold != canUnfold { model.canUnfold = canUnfold }
         layoutMark()
         // A new size (the Duo unfolding, a rotation) moves the dawn with it, at once.
-        if laidOut.map({ $0.0 != view.bounds || $0.1 != safe }) ?? true {
-            laidOut = (view.bounds, safe)
+        if laidOut.map({ $0.0 != view.bounds || $0.1 != safe || $0.2 != mode }) ?? true {
+            laidOut = (view.bounds, safe, mode)
             if let step = model.step { dawn.apply(scene(step)) }
         }
     }
@@ -281,7 +328,7 @@ public final class IntroViewController: UIViewController {
     // MARK: Steps
 
     private func scene(_ step: IntroModel.Step) -> DawnView.Scene {
-        IntroLayout.scene(step, safe: contentFrame)
+        IntroLayout.scene(step, safe: contentFrame, mode: model.mode)
     }
 
     private func stepChanged(to step: IntroModel.Step?) {
@@ -352,10 +399,9 @@ public final class IntroViewController: UIViewController {
         let target: CGRect
         switch markPlace {
         case .splash:
-            let side = min(min(safe.width, safe.height) * 0.46, 220)
-            target = CGRect(x: safe.midX - side / 2, y: safe.midY - side / 2 - 20, width: side, height: side)
+            target = IntroLayout.splashMark(safe: safe, mode: model.mode)
         case .promise:
-            target = IntroLayout.promiseMark(safe: safe)
+            target = IntroLayout.promiseMark(safe: safe, mode: model.mode)
         case .gone:
             return
         }

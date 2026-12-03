@@ -6680,3 +6680,41 @@ and discarded. A bulleted refusal also showed as a point.
   choice, with or without the mark.
 - **Side effect, better:** empty pages (a 404, a login form) now get "This page can't be
   summarized." instead of filler points about the form.
+
+## Intro on wide screens (2026-12-03, introwide lane)
+
+Owner: "on boarding doesn't have a duo specific inner screen layout. it just looks blown up
+version of the outer screen". On the inner screen in landscape the intro was the phone's column
+in the middle of a 950 pt screen, the crease through its headline, demo and button; upright and on
+iPads the button hung at the bottom under 250 pt of empty paper.
+
+- **Three layouts, from the window** (`IntroLayout.Mode`, set in the view controller's layout pass
+  from the size classes, the safe area, the text size and `reservedRegions(kind: .division)`; never
+  the device): **phone** (not regular both ways: iPhones, the outer screen) is the layout it was,
+  untouched; **wide** (regular both ways, at least two phone-width columns, 750 pt, and a text size
+  below the accessibility sizes: the inner screen and iPads in landscape) is two columns;
+  **regular** (the rest of regular both ways: upright, accessibility sizes) is one column.
+- **Two columns, words and picture,** the way Apple's and well-made apps lay out onboarding on a
+  wide screen. The words lead: the New York headline, its line, the Browse for Me status, and the
+  buttons at the column's foot. The picture is beside them: the dawn window, tall on the promise
+  step with the mark on its sill, shorter on the default step with the link demo under it, a band
+  over the feature sheets, the icon tiles and the demos elsewhere. The rings and Skip stay in the
+  window, white on the sky, so Skip sits in the screen's top trailing corner. Rejected: the window
+  as a band over both columns (Skip would land on paper on the promise step) and the picture
+  leading (the headline wants the reading position).
+- **On the crease** (`IntroRules.columns`, DuoLayout's split rule): the columns meet at the
+  crease's middle when both keep 375 pt, always when the screen is folded partway (one column per
+  half of the book), with the gutter at least the crease plus `chromeCreaseClearance` each side.
+  Elsewhere a 48 pt gutter (`introColumnGutter`) and the pair within 1000 pt in the middle
+  (`introWideMaxWidth`) so a large iPad shows one composition, not two islands.
+- **One column, regular:** the phone's window and mark at the top; the step and its buttons as one
+  group in the middle of the room under them; it scrolls only where it can't fit.
+- **Buttons don't stretch:** 320 pt at most (`introButtonMaxWidth`) where the window is regular.
+- **Same look and motion:** the parts, type, sheets, demos, `IntroMotion` springs, entrances and
+  the lift are the phone's. The splash mark assembles in the picture column on wide (never on the
+  crease) and settles straight onto its sill.
+- **Folding mid-step:** the dawn and the mark move to the new geometry at once; the step's parts
+  are rebuilt in place without arriving again (`IntroModel.modeChangedOnStep`); the blocking demo
+  keeps its toggle's state (it used to show the cluttered page under an "on" toggle when rebuilt);
+  VoiceOver gets a layout change. VoiceOver reads Skip and the step count, the headline, the demo,
+  then the buttons.

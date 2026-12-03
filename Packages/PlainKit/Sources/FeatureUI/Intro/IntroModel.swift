@@ -33,6 +33,15 @@ final class IntroModel {
     /// The safe area's height, set by the view controller: the steps leave room for the dawn
     /// from it (`IntroLayout`).
     var safeHeight: CGFloat = 0
+    /// How the steps lay out (`IntroLayout.Mode`), set by the view controller in the same pass
+    /// that places the dawn and the mark.
+    var mode = IntroLayout.Mode.phone
+    /// The safe area's leading x in the view: the steps (laid out inside the safe area) place the
+    /// wide mode's columns, which are in the view's coordinates, from it.
+    var safeMinX: CGFloat = 0
+    /// The step that was on screen when the mode last changed (a fold, an unfold, a rotation): its
+    /// parts are rebuilt in the new arrangement and show at once instead of arriving again.
+    var modeChangedOnStep: Step?
     /// The window can be a foldable's (`IntroRules.showsUnfoldRow`), set by the view controller
     /// from its traits: only then does "What's inside" promise two pages side by side.
     var canUnfold = false

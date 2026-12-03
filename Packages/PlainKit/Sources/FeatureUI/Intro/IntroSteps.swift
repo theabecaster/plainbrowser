@@ -12,6 +12,8 @@ struct IntroStepsView: View {
         ZStack {
             if let step = model.step {
                 StepView(step: step, model: model)
+                    // Rebuilt by a layout change on this step: its parts show at once.
+                    .environment(\.introPartsShowAtOnce, model.modeChangedOnStep == step)
                     .id(step)
                     .transition(.asymmetric(insertion: .identity, removal: .introLift))
             }
@@ -20,17 +22,29 @@ struct IntroStepsView: View {
     }
 }
 
-private struct StepView: View {
+struct StepView: View {
     let step: IntroModel.Step
     @Bindable var model: IntroModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    /// The regular layouts' headline, for VoiceOver after a layout change (`IntroWideSteps`).
+    @AccessibilityFocusState var headingFocused: Bool
+    @Environment(\.introPartsShowAtOnce) var rebuiltByLayoutChange
 
     /// A regular-by-regular window (an iPad) is taller than the step needs: the step keeps to the
     /// top, capped, so the window, the headline and the button stay together.
-    private var capsHeight: Bool { horizontalSizeClass == .regular && verticalSizeClass == .regular }
+    var capsHeight: Bool { horizontalSizeClass == .regular && verticalSizeClass == .regular }
 
     var body: some View {
+        switch model.mode {
+        case .phone: phoneBody
+        case .regular: regularBody
+        case let .wide(words, picture): wideBody(words: words, picture: picture)
+        }
+    }
+
+    /// iPhones and the Duo's outer screen (and the layout every screen had before the wide ones).
+    private var phoneBody: some View {
         VStack(spacing: 0) {
             topRow
                 // On the promise step it waits for the window to open under it (white on paper otherwise).
@@ -54,7 +68,7 @@ private struct StepView: View {
     }
 
     /// The step rings and Skip, in white on the dawn window's sky.
-    private var topRow: some View {
+    var topRow: some View {
         HStack {
             StepRings(count: model.steps.count, current: model.steps.firstIndex(of: step) ?? 0)
                 .padding(.leading, 30)
@@ -89,7 +103,7 @@ private struct StepView: View {
         }
     }
 
-    @ViewBuilder private var buttons: some View {
+    @ViewBuilder var buttons: some View {
         switch step {
         case .defaultBrowser:
             VStack(spacing: 4) {
@@ -219,7 +233,7 @@ private struct InsideStep: View {
 }
 
 /// A sheet of paper with one feature on it: a small ring with the symbol, a title and one line.
-private struct FeatureRow: View {
+struct FeatureRow: View {
     let symbol: String
     let title: String
     let detail: String
@@ -305,7 +319,7 @@ private struct IconStep: View {
     }
 }
 
-private struct IconTile: View {
+struct IconTile: View {
     let choice: AppIconChoice
     let image: UIImage?
     let selected: Bool
@@ -371,7 +385,6 @@ private struct BlockingStep: View {
 /// buttons change in place when it is turned on or finishes getting ready.
 private struct BrowseForMeStep: View {
     @Bindable var model: IntroModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         // Near the window, with a little more room on a tall screen, and anchored there: when
@@ -403,6 +416,17 @@ private struct BrowseForMeStep: View {
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .padding(.top, 18)
             .entrance(2)
+        BrowseForMeLines(model: model)
+    }
+}
+
+/// The Browse for Me step's lines under its demo: the device's state and, once summaries run, the
+/// pinch hint. Shared by every layout of the step; its lines sit in the step's own stack.
+struct BrowseForMeLines: View {
+    @Bindable var model: IntroModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
         status
             .font(.subheadline)
             .multilineTextAlignment(.center)
@@ -608,12 +632,15 @@ private struct Entrance: ViewModifier {
     let index: Int
     @State private var shown = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The step's parts were rebuilt by a layout change (`IntroModel.modeChangedOnStep`): in place.
+    @Environment(\.introPartsShowAtOnce) private var atOnce
 
     func body(content: Content) -> some View {
         content
-            .opacity(shown ? 1 : 0)
-            .offset(y: shown || reduceMotion ? 0 : IntroMotion.rise)
+            .opacity(shown || atOnce ? 1 : 0)
+            .offset(y: shown || atOnce || reduceMotion ? 0 : IntroMotion.rise)
             .onAppear {
+                guard !atOnce else { return }
                 let animation = reduceMotion
                     ? IntroMotion.crossfade
                     : IntroMotion.enter.delay(IntroMotion.enterDelay + Double(index) * IntroMotion.stagger)
@@ -623,7 +650,12 @@ private struct Entrance: ViewModifier {
 }
 
 extension View {
-    fileprivate func entrance(_ index: Int) -> some View { modifier(Entrance(index: index)) }
+    func entrance(_ index: Int) -> some View { modifier(Entrance(index: index)) }
+}
+
+extension EnvironmentValues {
+    /// The step's parts show at once instead of arriving one after another (`Entrance`).
+    @Entry var introPartsShowAtOnce = false
 }
 
 /// A step leaving: it lifts off like a sheet of paper, rising a little as it fades. Under Reduce

@@ -816,6 +816,16 @@ public enum FixedChoices {
     /// plate's fill against Safari 27's (the recording, 1.5); false gives the veil the sidebar's
     /// rows use.
     public static let tabStripPlateSolid = true
+    /// A flat tab's title in the strip (not on screen, a regular tab): the label's ink at this
+    /// opacity, light and dark. One step over the system's secondary ink (0.6), which read faint
+    /// on the band, most in dark on its grey (design review, 2026-11-30). Dark matches Night's
+    /// inactive title (`Palette.privateInactiveTitle`, 0.78), so the two modes scan alike.
+    public static let tabStripFlatTitleInk: (light: CGFloat, dark: CGFloat) = (0.62, 0.78)
+    /// The hairlines that tell flat tabs apart in the strip and the sidebar: between two flat
+    /// tabs, around a parked split's joined icons, around a parked split's row. Ink at this
+    /// opacity (light, dark), a step over a plate's own edge (0.12, 0.14), which nearly
+    /// disappeared on the band and on light paper (design reviews, 2026-11-29 and 2026-11-30).
+    public static let tabListHairlineInk: (light: CGFloat, dark: CGFloat) = (0.2, 0.24)
     /// D7 A (owner, 2026-11-30): on a wide screen with Tab Layout Above the tab row always shows,
     /// one tab too. With no container of its own the row is part of the bar, and it never appears
     /// or vanishes as tabs open and close (F12; the owner's "closes the tabs bar" of 2026-11-29).
@@ -1437,6 +1447,10 @@ public enum FixedChoices {
     /// opacity, the same language as the dim over the unfocused pane. Enough to tell the halves
     /// apart at a glance, with the title still readable.
     public static let splitEntryUnfocusedAlpha: CGFloat = 0.55
+    /// The same in dark: a dimmed tile over a dark plate loses its letter much sooner than over a
+    /// light one, and the sidebar's rail has no title to name the half (design review,
+    /// 2026-11-29). Still a clear step back from the focused half's full tile.
+    public static let splitEntryUnfocusedAlphaDark: CGFloat = 0.78
 
     /// Characters of a page's title in the entry's Close "<title>" items: two fit a menu's width
     /// on the Duo's inner screen without wrapping.

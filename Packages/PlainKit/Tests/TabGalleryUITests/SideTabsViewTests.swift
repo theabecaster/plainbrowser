@@ -224,6 +224,19 @@ final class SideTabsViewTests: XCTestCase {
         XCTAssertNil(strip.heldItemWidth, "the trailing tab's × keeps nothing under the finger")
     }
 
+    /// A cut tab's icon is gone under the "+N" chip's clear room and whole a fade's length past
+    /// it, at a faded edge only.
+    func testACutTabsIconFadesUnderTheCountChip() {
+        func fade(_ x: CGFloat, left: Bool = true, right: Bool = false) -> CGFloat {
+            TabStripViewController.edgeFade(icon: CGRect(x: x, y: 0, width: 22, height: 22), width: 900, left: left, right: right)
+        }
+        XCTAssertEqual(fade(10), 0, "a sliver under the chip")
+        XCTAssertEqual(fade(52), 0.5, accuracy: 0.001, "half way along the fade")
+        XCTAssertEqual(fade(80), 1, "clear of the fade")
+        XCTAssertEqual(fade(10, left: false), 1, "no fade at an edge with nothing past it")
+        XCTAssertEqual(fade(900 - 32 - 22, left: false, right: true), 0, "the trailing edge alike")
+    }
+
     /// A hairline between two flat tabs, none beside the tab on screen.
     func testDividersSitBetweenFlatTabsOnly() {
         let data = FakeSideTabs(count: 4, cached: true)

@@ -58,18 +58,41 @@ enum TabDragPreview {
     /// (`itemsForBeginning`), its close button left out, in the lifted tab's shape and fill.
     /// Drawn then, while the cell is on screen; the close button is hidden only for that drawing,
     /// inside one transaction, so the screen never shows it gone.
-    static func held(_ cell: UICollectionViewCell?, _ parameters: UIDragPreviewParameters?) -> (() -> UIDragPreview?)? {
+    ///
+    /// A cell with a site icon that can land on its own (`TabDragHeldCell.landingIcon`, the strip's
+    /// tab) also gets a picture of that icon alone, in the tile's own rounded square: armed over a
+    /// tab to combine, the held tab becomes its icon, which then lands in the split's icon
+    /// (`TabStripCombine`). A drag's preview is a picture UIKit takes, so a change mid-flight has
+    /// to be a new preview, not a fade of the old one's parts.
+    static func held(_ cell: UICollectionViewCell?, _ parameters: UIDragPreviewParameters?) -> HeldTab? {
         guard let cell, let parameters, cell.bounds.width > 0, cell.bounds.height > 0 else { return nil }
         let closes = (cell as? TabDragHeldCell)?.closeControls ?? []
         let wasHidden = closes.map(\.layer.isHidden)
+        // The icon whole in both pictures, even when a cut edge had faded it
+        // (`StripDividing.setEdgeFade`): away from the edge the tab shows it whole.
+        let landing = (cell as? TabDragHeldCell)?.landingIcon
+        let landingAlpha = landing?.layer.opacity ?? 1
         let format = UIGraphicsImageRendererFormat(for: cell.traitCollection)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for close in closes { close.layer.isHidden = true }
+        landing?.layer.opacity = 1
         let image = UIGraphicsImageRenderer(bounds: cell.bounds, format: format).image { cell.layer.render(in: $0.cgContext) }
+        let iconImage = landing.map { icon in
+            UIGraphicsImageRenderer(bounds: icon.bounds, format: format).image { icon.layer.render(in: $0.cgContext) }
+        }
         for (close, hidden) in zip(closes, wasHidden) { close.layer.isHidden = hidden }
+        landing?.layer.opacity = landingAlpha
         CATransaction.commit()
-        return { UIDragPreview(view: UIImageView(image: image), parameters: parameters) }
+        let whole: () -> UIDragPreview? = { UIDragPreview(view: UIImageView(image: image), parameters: parameters) }
+        guard let icon = landing, let iconImage, !icon.isHidden, icon.bounds.width > 0 else {
+            return HeldTab(whole: whole, icon: nil)
+        }
+        let iconParameters = UIDragPreviewParameters()
+        let corner = (icon.bounds.width * CGFloat(FixedChoices.siteIconCornerShare)).rounded()
+        iconParameters.visiblePath = UIBezierPath(roundedRect: icon.bounds, cornerRadius: corner)
+        iconParameters.backgroundColor = .clear
+        return HeldTab(whole: whole) { UIDragPreview(view: UIImageView(image: iconImage), parameters: iconParameters) }
     }
 
     /// The same shape for the menu a long press opens before the drag: the tab lifts once, in
@@ -79,15 +102,29 @@ enum TabDragPreview {
     }
 }
 
+/// The tab a drag holds: the whole tab, and, for a tab whose icon can land alone, that icon.
+struct HeldTab {
+    let whole: () -> UIDragPreview?
+    let icon: (() -> UIDragPreview?)?
+}
+
 /// A strip or sidebar cell with close buttons (a split's entry has one per half), which the tab
 /// held in a drag leaves out.
 protocol TabDragHeldCell: UICollectionViewCell {
     var closeControls: [UIView] { get }
+    /// The site icon that carries a combine's landing on its own (the strip's tab); nil draws the
+    /// held tab as one picture.
+    var landingIcon: UIView? { get }
+}
+
+extension TabDragHeldCell {
+    var landingIcon: UIView? { nil }
 }
 
 extension TabStripViewController {
-    /// The tab the finger holds once it moves: the strip's plate without its close button.
-    func heldTab(at indexPath: IndexPath) -> (() -> UIDragPreview?)? {
+    /// The tab the finger holds once it moves: the strip's plate without its close button, its
+    /// icon apart for a combine's landing.
+    func heldTab(at indexPath: IndexPath) -> HeldTab? {
         TabDragPreview.held(collectionView.cellForItem(at: indexPath), liftedTab(at: indexPath))
     }
 
@@ -133,7 +170,7 @@ extension TabStripViewController {
 extension SideTabsViewController {
     /// The tab the finger holds once it moves: the row's mark without its close button.
     func heldTab(at indexPath: IndexPath) -> (() -> UIDragPreview?)? {
-        TabDragPreview.held(collectionView.cellForItem(at: indexPath), liftedTab(at: indexPath))
+        TabDragPreview.held(collectionView.cellForItem(at: indexPath), liftedTab(at: indexPath))?.whole
     }
 
     public func collectionView(

@@ -6580,3 +6580,31 @@ browser. Fixed with `UIApplication.isDefault(.webBrowser)` (docs/research/notes.
   60 s for idle under it. The strip and entry stall the split-entry lane logged was that same
   cause, closed by the 2026-11-29 switch: `SplitEntryTests` passes it, and only its drag test
   (which needs the lift) goes without. Users keep every drag.
+
+## The strip and sidebar's last polish: ink, leaving, the cut edge, the landing (2026-12-03, stripfix lane)
+
+Eight backlog items from the strip-on-band, stripsplit, tab-menus and split-entry reviews.
+
+- **Ink.** A flat tab's title in the strip is the label's ink at 0.62 (light) and 0.78 (dark),
+  one step over the system's secondary ink (0.6); dark matches Night's inactive title, so both
+  modes scan alike (`FixedChoices.tabStripFlatTitleInk`). The hairlines that tell flat tabs
+  apart (between two flat tabs, around a parked split's joined icons in the strip, around a
+  parked split's row in the sidebar) are the plate edge's color at 0.2 and 0.24 instead of 0.12
+  and 0.14 (`tabListHairlineInk`). A plate's own edge is unchanged.
+- **A tab closed leaves its content first.** Its title, tile and plate fade in
+  `Motion.tabContentLeave` (0.1 s, linear) while its width narrows in the list's own update, so
+  no cramped outlined remnant shows. An entry another takes the place of still cross-fades.
+- **The cut edge.** Each icon fades on its own as it nears a faded edge, gone before it reaches
+  the clear room under the "+N" chip and whole a fade's length (40 pt) past it. Rejected: a wider
+  clear room for the chip, which cut more of the row for every tab, not just the icon.
+- **The combine's landing.** When the target arms, the held tab's preview becomes its site icon
+  alone (the drag item's `previewProvider` swapped; UIKit morphs the lifted picture into it),
+  and back to the whole tab if the finger leaves. The drop then flies only the icon into the
+  split's right icon, at that icon's size. Tried first: fading the plate and title of the
+  preview during the drop flight. It did nothing, since UIKit flies a picture of the preview,
+  not the view (30 fps strip). The sidebar's held rows are unchanged.
+- **The strip's menus report to `MenuPresence`,** as the sidebar's do, so the Page Appearance
+  offer waits for them.
+- **A split's unfocused half in dark** steps back to 0.78, not 0.55
+  (`splitEntryUnfocusedAlphaDark`): over a dark plate a dimmed tile's letter faded out, and the
+  rail has no title to name the half.

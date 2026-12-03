@@ -86,9 +86,7 @@ and the pill's halo over dark pages are under "Device pass").
 
 ### Sidebar split gestures (2026-12-02, dragsplit lane review)
 
-- **Strip combine, the landing** (stripsplit design review, polish): the whole lifted tab
-  shrinks into the split's right icon; fading its title and plate early would let the icon carry
-  the landing.- **Combine's armed look on device:** XCUITest's synthetic drag keeps the lift's menu up until the
+- **Combine's armed look on device:** XCUITest's synthetic drag keeps the lift's menu up until the
   drop, so the armed row and the preview's flight into the slot were never captured; check both
   on the Duo.
 
@@ -289,19 +287,12 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
 
 ## Tabs on the bar (2026-11-30, strip-on-band lane)
 
-- Design review (Codex, iPad captures): flat titles and the hairlines between them read faint,
-  most in dark on the grey band; a step stronger secondary ink would scan better.
-- Design review: a tab closed by × narrows to a small outlined remnant with cramped content for
-  a few frames; fade its content out earlier than its width.
 - Opening a tab grows it in the collection view's own update animation (about 0.3 s), not
   `Motion.quick`: inside a `Motion` spring the diffable apply misbehaved (decisions, "Tabs on the
   bar"). Try a custom layout animation if the device shows it slow.
 - The status items fade with the system's own status bar fade, a little slower than the band:
   in the Duo strips the clock is still faint for a frame or two as the band passes it. A shorter
   `FixedChoices.topBarStatusItemsHideAt` or a custom fade if the device shows it.
-- Design review (2026-12-01, above lane): the "+N" chip at the strip's cut edge sits over the
-  cut tab, and with no tile under the icons a sliver of that tab's icon shows beside the chip.
-  Fade the cut tab's icon under the chip, or give the chip its own room.
 - Design review (2026-12-01, above lane): sparse marks (Google's G) read a little smaller than
   solid squares (Stripe, Vercel) at 16 pt. An optical size step for marks with much clear
   space, decided from the pixels with the style, if it shows on the device.
@@ -333,12 +324,6 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
   (B4's drop): the split is one strip entry, which drags as one and does nothing on the pages.
   Swap Sides in the entry's menu (and Swap Panes in the page sheet) trades them. A drag that
   names a half would need the strip's custom drag.
-- Design review (Codex, captures Duo inner and iPad, light, dark, private): nothing must-fix.
-  Should-fix: in the dark sidebar rail the unfocused half's tile letter nearly disappears at
-  `splitEntryUnfocusedAlpha` (the rail has no titles to name it); keep more contrast on the tile
-  there. Should-fix: the parked split's row in the light sidebar has so faint a plate that the
-  pair reads as two stacked tabs; strengthen its hairline or veil a little. Polish: the hairline
-  between the halves of a parked entry in the light strip almost disappears.
 
 ## Won't fix
 

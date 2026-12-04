@@ -1622,6 +1622,31 @@ unchanged apart from the renames.
     `Optional<DatabaseValue>` result, because `Optional` is `DatabaseValueConvertible` in PlainSQLite
     (C7) and not in GRDB. `SyncScenarios` spells the type; ported call sites may need the same.
 
+### Deviations recorded by close-out X (the step 1 close-out as built)
+
+- **X1. What keeps GRDB in step 1, and why.**
+  - `Sources/PlainSQLite/Backend/` (the step 1 backend, internal): K replaces it.
+  - `Tests/StorageTests/Oracle/`: the encoding oracle (plan, step 1: through step 2; F5 keeps
+    the app's records `Codable`), and `ValueProbeTests` with `DateParserTests`, moved there from
+    `Contract/`. They run GRDB 7.12 itself and pin `values.json` and `date-parser.json`, which
+    `PlainSQLiteTests` copy to gate both backends. Step 3 deletes the folder.
+  - Package: `PlainSQLite` and `StorageTests` keep the GRDB product; `Storage` and
+    `CloudSyncTests` drop it.
+- **X2. The probes that only used GRDB as a connection run on PlainSQLite.** `ArgumentProbeTests`
+  and `SQLGateTests`' capture test check the harness against SQLite's own expansion, not GRDB's
+  behavior. On `InMemoryDatabase` they also gate K. `ReaderOpenTests` runs on `DatabasePool`, so
+  K's reader open must pass it too. `HarnessGRDB.swift` is gone. The harness traces and reads a
+  raw connection (`HarnessBackend.attachTrace(connection:)`, `rawRows(connection:)`,
+  `SQLRecorder(onConnection:)`), which the GRDB value probes use.
+- **X3. The encoding oracle's GRDB side is its own connection** (`OracleDatabase`): an
+  `AppDatabase` file made by Plain's migrator, plus a `GRDB.DatabaseQueue` on the same file that
+  registers `plain_sync_tracking` returning false (tracking off, as on a fresh database). Both
+  sides are files now, not in-memory queues. That changes no cell a record writes.
+- **X4. The grep gate is a test**, `Contract/GRDBGateTests` (section 9's rules over the package's
+  Swift files), so it runs with every `swift test`.
+- **X5. Not done here:** the step 1 typed-binding goldens (section 8, "Gate, step 1 to step 2").
+  The lead kept the goldens untouched in X; they need their own commit before K's gate runs.
+
 ## Review notes (round 1, Codex)
 
 Every finding was checked against Plain's code and the GRDB 7.12 source. All 11 hold.

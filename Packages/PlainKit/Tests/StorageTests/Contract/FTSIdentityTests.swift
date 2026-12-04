@@ -44,15 +44,40 @@ import Testing
             let id: Int64 = row["id"], order: Int64 = row["searchOrder"]
             #expect(try rowIDs("historyRanked", "quokka", in: db).isEmpty)
             #expect(try rowIDs("historyRanked", "wombat", in: db) == [order])
+            #expect(try rowIDs("historyLead", "zebrafish", in: db) == [order], "a title change keeps the lead")
             if firstIndex {
                 #expect(try rowIDs("historySearch", "quokka", in: db).isEmpty)
                 #expect(try rowIDs("historySearch", "wombat", in: db) == [id])
             }
         }
+        // The address (so the lead) and the frecency change: the page moves to a new
+        // `searchOrder`, and every index follows it there, under the new text only.
+        let oldOrder = try await database.writer.read { db throws in try key(db)["searchOrder"] as Int64 }
+        try await database.writer.write { db throws in
+            try db.execute(
+                sql: "UPDATE historyPlace SET address = 'yakfarm.example/stripes', frecency = frecency + 1000 WHERE url = ?",
+                arguments: [url.absoluteString])
+            let row = try key(db)
+            let id: Int64 = row["id"], order: Int64 = row["searchOrder"]
+            #expect(order != oldOrder, "the frecency moved the page")
+            #expect(try rowIDs("historyLead", "zebrafish", in: db).isEmpty)
+            #expect(try rowIDs("historyLead", "yakfarm", in: db) == [order])
+            #expect(try rowIDs("historyRanked", "address : zebrafish", in: db).isEmpty)
+            #expect(try rowIDs("historyRanked", "address : yakfarm", in: db) == [order])
+            #expect(try rowIDs("historyRanked", "wombat", in: db) == [order])
+            if firstIndex {
+                #expect(try rowIDs("historySearch", "zebrafish", in: db).isEmpty)
+                #expect(try rowIDs("historySearch", "yakfarm", in: db) == [id])
+                #expect(try rowIDs("historySearch", "wombat", in: db) == [id])
+            } else {
+                try integrity(db, ["historyRanked", "historyLead"])
+            }
+        }
         try await database.deleteHistory(for: url)
         let left = try await database.writer.read { db throws in
-            try rowIDs("historyRanked", "wombat", in: db) + rowIDs("historyLead", "zebrafish", in: db)
-                + (firstIndex ? rowIDs("historySearch", "wombat", in: db) : [])
+            try rowIDs("historyRanked", "wombat", in: db) + rowIDs("historyLead", "yakfarm", in: db)
+                + rowIDs("historyRanked", "yakfarm", in: db)
+                + (firstIndex ? rowIDs("historySearch", "wombat", in: db) + rowIDs("historySearch", "yakfarm", in: db) : [])
         }
         #expect(left.isEmpty)
     }

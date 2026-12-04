@@ -168,19 +168,29 @@ extension StatementArguments: CustomStringConvertible {
 package struct BindingRecord: Sendable, Equatable {
     package var sql: String
     package var values: [DatabaseValue]
+    /// The `sqlite3_stmt` about to run with these values, as a bit pattern (0 when unknown), so a
+    /// harness can join the record to SQLite's trace of the same execution. Identity only: it is
+    /// not part of what was bound, so `==` ignores it.
+    package var statementID: UInt
 
-    package init(sql: String, values: [DatabaseValue]) {
+    package init(sql: String, values: [DatabaseValue], statementID: UInt = 0) {
         self.sql = sql
         self.values = values
+        self.statementID = statementID
+    }
+
+    package static func == (lhs: BindingRecord, rhs: BindingRecord) -> Bool {
+        lhs.sql == rhs.sql && lhs.values == rhs.values
     }
 }
 
 /// The typed binding tap (design section 8): a lossless record of every binding, for the SQL gate.
 ///
-/// **Backend contract:** every backend calls `BindingTap.record(sql:values:)` once per statement
-/// execution, with the output of `extractBindings`, before it binds: in `Statement.start`, in
-/// `Statement.execute`, and for each statement of a multi-statement `Database.execute`. `sql` is
-/// the statement's own SQL text (`Statement.sql`), not the whole multi-statement string.
+/// **Backend contract:** every backend calls `BindingTap.record(sql:values:statement:)` once per
+/// statement execution, with the output of `extractBindings`, before it binds: in
+/// `Statement.start`, in `Statement.execute`, and for each statement of a multi-statement
+/// `Database.execute`. `sql` is the statement's own SQL text (`Statement.sql`), not the whole
+/// multi-statement string; `statement` is the `sqlite3_stmt` that will run.
 ///
 /// Set only by tests; nil in production, where the cost is one relaxed atomic load and a branch.
 package enum BindingTap {
@@ -206,9 +216,9 @@ package enum BindingTap {
     }
 
     @inline(__always)
-    package static func record(sql: @autoclosure () -> String, values: [DatabaseValue]) {
+    package static func record(sql: @autoclosure () -> String, values: [DatabaseValue], statement: OpaquePointer) {
         guard isEnabled.load(ordering: .relaxed) else { return }
         guard let box = tap.withLock({ $0 }) else { return }
-        box.body(BindingRecord(sql: sql(), values: values))
+        box.body(BindingRecord(sql: sql(), values: values, statementID: UInt(bitPattern: statement)))
     }
 }

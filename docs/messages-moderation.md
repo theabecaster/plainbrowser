@@ -35,7 +35,7 @@ Principles, all from the plan:
 | Phase 1: the owner gets each report by email | A push "New report" to the owner's own Plain, and the evidence read with a command on the server (section 6) | Email needs a mail provider, DNS and a secret, and would carry message text outside the server. The server already speaks APNs |
 | Sanctions (warning, 7-day send ban, account ban) in phase 2 | The account ban alone in phase 1; the rest stays in phase 2 | Removing a person from the alpha must be possible from the first report. Auth already defines the banned state |
 
-The lead takes both to the owner with the plan update.
+Both are lead decisions of 2026-12-04, written into plan sections 3 and 10; the owner may revisit.
 
 ## 3. What is not allowed
 

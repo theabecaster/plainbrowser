@@ -70,6 +70,16 @@ Recommended answers first. Owner answers of 2026-12-04 are marked **Decided**.
    see the intro's Messages step once, alone, at a calm startup; the new-user intro is not
    changed. Plan: `docs/research/messages-update-intro.md`.
 
+**Lead decisions, 2026-12-04** (made while the specs were reconciled; the owner may revisit):
+
+- **Delete Account leaves delivered messages on friends' phones** ("Friends keep their copies.").
+  Only a message signed by its sender may erase history, never the server's word (section 9).
+- **After a forced sign-in** (a session that ended, a server restore) a phone returns as a new
+  device, and friends see "added a device" and "removed a device" for that person. That is fine.
+- **Moderation in the alpha:** a report reaches the owner as a "New report" push and is read with
+  a server command, not email; the account ban is in phase 1, the rest of the sanction ladder in
+  phase 2 (section 10).
+
 ## 4. Product shape
 
 ### Where Messages lives
@@ -631,8 +641,8 @@ dropped push, an expired envelope, a key change, a revoked device. UI tests with
   device that receives the unsend. Delete Account removes the account and its server data;
   messages already delivered stay on friends' phones ("Friends keep their copies."), because only
   a message signed by its sender may erase history, never the server's word
-  (`docs/messages-protocol.md` §10). Neither can remove screenshots or notifications already
-  shown, and the app says so. An unsend is a `control`
+  (`docs/messages-protocol.md` §10; lead decision, 2026-12-04, the owner may revisit). Neither can
+  remove screenshots or notifications already shown, and the app says so. An unsend is a `control`
   envelope with the same 30-day life as any other; a device away longer keeps the message.
 - **Deleted stays deleted.** Delete Account removes the account's rows, queues and attachments at
   once, and adds its id to a deletion list kept 35 days, longer than the database's
@@ -663,9 +673,12 @@ owner.
   - **Block**, phase 1: stops delivery both ways at the server and hides the person everywhere.
   - **Limits**, phase 1, on the server: new accounts send at most 20 requests a day; 30 messages a
     minute per account; group adds by strangers become requests.
-  - **Sanctions and review**, phase 1 for the alpha, by hand: the owner gets each report by email
-    and acts within 24 hours. Phase 2: warning, 7-day send ban, account ban (handle reserved), and
-    a private review page on the server.
+  - **Sanctions and review**, phase 1 for the alpha, by hand: each report sends a "New report"
+    push to the owner's own Plain, the owner reads it with a command on the server (no email: it
+    would carry message text off the server) and acts within 24 hours. The account ban (handle
+    reserved) is in phase 1, so a person can be removed from the first report. Phase 2: warning,
+    7-day send ban and a private review page on the server (lead decision, 2026-12-04, the owner
+    may revisit; `docs/messages-moderation.md` §6, §7).
 - **1.1.6 and 1.2 reject anonymous and random chat:** accounts are signed in, there is no
   directory and no random matching.
 - **5.1.1(v):** Delete Account in the app. It revokes the Apple token (`/auth/revoke`, client
@@ -710,12 +723,12 @@ build (phase 2).
 and link, requests; one-to-one and groups; text, cards for Instagram and YouTube first, then every
 tier A platform the legal read clears; the post frame; reply, reactions, edit, unsend, drafts,
 delivery states, retry; mute; push with inline reply; the Share extension; group admins (add,
-remove, leave); block, report with the owner's review by hand, limits, the invite gate, Delete
+remove, leave); block, report with the owner's review by hand, the account ban, limits, the invite gate, Delete
 Account; the update intro for people who finished the intro before Messages, built behind its
 switch until the invite gate lifts (`messages-update-intro.md`).
 
 **Phase 2: the rest of tier 1, then the first public TestFlight.** Photos and videos, mentions,
-search, pins, mark unread, the moderation page and sanctions, the external crypto review and the
+search, pins, mark unread, the moderation page and the rest of the sanctions, the external crypto review and the
 lawyer's read closed, the invite gate lifted.
 
 **Phase 3: the feel.** Reels-style paging through a conversation's videos, voice notes,

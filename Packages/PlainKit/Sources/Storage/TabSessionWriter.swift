@@ -214,7 +214,7 @@ public final class TabSessionWriter: TabPersistence {
 
     /// Writes the rows that differ between `session` and `old` (or the rows on disk when `old` is
     /// nil). Returns ids that left the open tabs or the recently closed stack.
-    private static func writeSession(_ session: TabSession, over old: TabSession?, in db: Database) throws -> Set<TabID> {
+    static func writeSession(_ session: TabSession, over old: TabSession?, in db: Database) throws -> Set<TabID> {
         let new = openRecords(session)
         var gone = Set<TabID>()
         if let old {
@@ -231,9 +231,18 @@ public final class TabSessionWriter: TabPersistence {
         try deleteRows(gone.map(\.uuidString), archived: false, in: db)
 
         if old?.profiles != session.profiles {
-            try ProfileRecord.deleteAll(db)
+            // Row by row, touching only what changed: iCloud sync's triggers then see a rename as
+            // that profile's change alone, never every profile rewritten (docs/decisions.md,
+            // "iCloud sync").
+            let ids = session.profiles.map(\.id.uuidString)
+            try ProfileRecord.filter(!ids.contains(Column("id"))).deleteAll(db)
+            let statement = try db.cachedStatement(sql: """
+                INSERT INTO \(Schema.profile) (id, name, position) VALUES (?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position
+                WHERE name IS NOT excluded.name OR position IS NOT excluded.position
+                """)
             for (position, profile) in session.profiles.enumerated() {
-                try ProfileRecord(profile, position: position).insert(db)
+                try statement.execute(arguments: [profile.id.uuidString, profile.name, position])
             }
         }
 

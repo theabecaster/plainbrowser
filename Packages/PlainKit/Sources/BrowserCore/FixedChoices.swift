@@ -1662,4 +1662,28 @@ public enum FixedChoices {
     /// Titles longer than this are cut; addresses longer than this are skipped (no real page has one).
     public static let importMaxTitleLength = 1_000
     public static let importMaxURLLength = 8_192
+
+    // MARK: iCloud sync (docs/decisions.md, "iCloud sync")
+
+    /// Sync starts this long after the database opens, at background priority: never on launch's
+    /// critical path, after the system sync (5 s) so the two never start in the same moment.
+    public static let cloudSyncLaunchDelay = Duration.seconds(8)
+    /// History visits newer than this sync; older ones stay on the device that made them. A month
+    /// covers "the page I saw on my phone last week" (the reason people sync history) and keeps a
+    /// first sync of a year of history to about a twelfth of it.
+    public static let historySyncWindow: TimeInterval = 30 * 24 * 3600
+    /// The newest visits of one page that its record carries: frecency weighs recent visits most,
+    /// and a page visited hundreds of times a month stays one small record.
+    public static let historySyncVisitsPerPage = 50
+    /// This device's open tabs are sent at most this often while they change: tabs change with
+    /// every page load, other devices only need them when someone looks. Going to the background
+    /// sends at once.
+    public static let deviceTabsPublishInterval: TimeInterval = 60
+    /// The most recent regular tabs a device shares; more would never be read from a menu.
+    public static let deviceTabsLimit = 100
+    /// A device that has not sent its tabs for this long is no longer shown (an old phone, a
+    /// device signed out): Chrome hides devices idle for two weeks too.
+    public static let otherDeviceLifetime: TimeInterval = 14 * 24 * 3600
+    /// Records per batch sent to iCloud: CloudKit takes at most 400 per request.
+    public static let syncBatchSize = 300
 }

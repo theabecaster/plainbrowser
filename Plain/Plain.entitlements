@@ -18,5 +18,18 @@
 	</array>
 	<key>com.apple.developer.web-browser</key>
 	<true/>
+	<!-- iCloud sync (docs/decisions.md, "iCloud sync"): CloudKit in Plain's own container, and
+	     the silent pushes CKSyncEngine hears changes by. Xcode signs App Store builds with the
+	     production push environment. -->
+	<key>com.apple.developer.icloud-container-identifiers</key>
+	<array>
+		<string>$(PLAIN_CLOUD_CONTAINER)</string>
+	</array>
+	<key>com.apple.developer.icloud-services</key>
+	<array>
+		<string>CloudKit</string>
+	</array>
+	<key>aps-environment</key>
+	<string>development</string>
 </dict>
 </plist>

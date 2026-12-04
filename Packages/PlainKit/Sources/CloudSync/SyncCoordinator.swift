@@ -1,0 +1,612 @@
+import BrowserCore
+import CloudKit
+import Foundation
+import PerfSignposts
+import Storage
+
+/// A profile as another device sent it.
+public struct RemoteProfile: Sendable, Hashable {
+    public var id: ProfileID
+    public var name: String
+    public var position: Int
+
+    public init(id: ProfileID, name: String, position: Int) {
+        self.id = id
+        self.name = name
+        self.position = position
+    }
+}
+
+/// What sync asks of the app. The profile list belongs to `TabStore` (one owner), so profile
+/// changes from other devices go through the app, never straight to the database.
+public protocol SyncHost: AnyObject, Sendable {
+    /// Profiles made or renamed on another device. Returns whether the profile list is on disk
+    /// with them (false: the engine's state is not saved, so they are fetched again).
+    func applyRemoteProfiles(_ profiles: [RemoteProfile]) async -> Bool
+    /// A profile deleted on another device: delete it here with its data, as Delete Profile does.
+    /// Returns whether its deletion is on disk.
+    @discardableResult
+    func deleteRemoteProfile(_ id: ProfileID) async -> Bool
+    /// The ids of the profiles there are now.
+    func profileIDs() async -> [ProfileID]
+    /// The database of `id` (Personal's is the main one); nil for a profile deleted meanwhile.
+    func database(for id: ProfileID) async -> AppDatabase?
+    /// Other devices' tabs changed (menus read them when they open; nothing to redraw).
+    func otherDevicesChanged() async
+    /// iCloud is full: the one sync state that needs the user.
+    func iCloudFull() async
+    /// Sync started (true) or stopped (false): Clear History's wording follows it.
+    func syncRunning(_ running: Bool) async
+}
+
+/// How the coordinator hands work to CloudKit: CKSyncEngine's pending changes in the app
+/// (`CloudKitSync`), a recorder in tests.
+public protocol SyncTransport: AnyObject, Sendable {
+    /// Asks for a fetch soon (a zone iCloud said was missing).
+    func fetchSoon()
+    func addPending(saves: [CKRecord.ID], deletes: [CKRecord.ID])
+    func removePending(saves: [CKRecord.ID])
+    func addPending(zoneSaves: [CKRecordZone.ID], zoneDeletes: [CKRecordZone.ID])
+}
+
+/// Every sync rule (docs/decisions.md, "iCloud sync"): which records go out and when, how
+/// fetched records apply, conflicts, account changes. CloudKit's engine only moves records; this
+/// actor decides. Never on the main thread.
+public actor SyncCoordinator {
+    private let main: AppDatabase
+    private weak var host: (any SyncHost)?
+    private weak var transport: (any SyncTransport)?
+    private let device: SyncDeviceInfo
+    private let now: @Sendable () -> Date
+    private var deviceID: String?
+    /// What each record carried when it was built for sending (or queued for deletion): the
+    /// change's revision (acknowledged exactly, never a newer one), when it was written, and the
+    /// value's fingerprint.
+    private struct Sent {
+        var revision: Int64?
+        var modifiedAt: Date?
+        var hash: String?
+    }
+    private var inflight: [CKRecord.ID: Sent] = [:]
+    /// A fetched change could not be written here: the engine's state is not saved for the rest
+    /// of this launch, so the next launch fetches those changes again.
+    public private(set) var mustRefetch = false
+    /// Profile zones iCloud said were missing: after the next fetch, a profile still here gets its
+    /// zone back; one deleted on another device (its record's deletion came in that fetch) does not.
+    private var missingZones: Set<CKRecordZone.ID> = []
+    private var lastDeviceSend: Date?
+    private var deviceSendScheduled: Task<Void, Never>?
+    private var pushScheduled: Task<Void, Never>?
+    private var observers: [ProfileID: Task<Void, Never>] = [:]
+    public private(set) var isRunning = false
+    /// The account syncing now, and every account this device synced with before it.
+    private var account: String?
+    private var previouslySeen: Set<String> = []
+    /// Databases started for `account` in this launch; only those send.
+    private var initialized: Set<ProfileID> = []
+
+    public init(main: AppDatabase, host: any SyncHost, device: SyncDeviceInfo, now: @escaping @Sendable () -> Date = { Date() }) {
+        self.main = main
+        self.host = host
+        self.device = device
+        self.now = now
+    }
+
+    public func attach(_ transport: any SyncTransport) {
+        self.transport = transport
+    }
+
+    // MARK: Starting and stopping
+
+    /// Starts syncing for the account `account` (a fingerprint of its record id). The first time
+    /// for an account, or for the one this device synced with before, existing data merges into
+    /// iCloud; for a different account, only changes from now on go (this device's data is never
+    /// copied into someone else's account).
+    public func start(account: String) async {
+        let signposter = Signposts.signposter
+        let interval = signposter.beginInterval(Signposts.syncInitialUpload, id: signposter.makeSignpostID())
+        var marked = 0
+        defer { signposter.endInterval(Signposts.syncInitialUpload, interval, "\(marked)") }
+        // A read that fails is never taken for "no account before": sync waits for the next start.
+        // Every account this device synced with, written (with this one) before any database
+        // starts: a database that opens later decides by it. Seeded with the account the main
+        // database last started with.
+        var seen: Set<String>
+        do {
+            let data = try await main.syncState(AppDatabase.syncAccountsSeenKey)
+            seen = Set(data.flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? [])
+            if let last = try await main.syncState(AppDatabase.syncAccountKey).flatMap({ String(data: $0, encoding: .utf8) }) {
+                seen.insert(last)
+            }
+            try await main.setSyncState(
+                AppDatabase.syncAccountsSeenKey, try JSONEncoder().encode(Array(seen.union([account])).sorted()))
+            deviceID = try await main.syncDeviceID()
+        } catch {
+            return
+        }
+        self.account = account
+        previouslySeen = seen
+        initialized = []
+        isRunning = true
+        transport?.addPending(zoneSaves: [SyncZone.plain, SyncZone.profile(Profile.defaultID)], zoneDeletes: [])
+        // The main database first: without it (the profile list, other devices' tabs) nothing syncs.
+        guard let mainMarked = await initialize(main, profile: Profile.defaultID) else {
+            isRunning = false
+            return
+        }
+        marked += mainMarked
+        for (profile, database) in await databases() where profile != Profile.defaultID {
+            marked += await initialize(database, profile: profile) ?? 0
+        }
+        // History deletes and page records past their time.
+        for (profile, database) in await databases() where initialized.contains(profile) {
+            guard let names = try? await database.expireSyncHistory(now: now()) else { continue }
+            transport?.addPending(saves: [], deletes: names.map { CKRecord.ID(recordName: $0, zoneID: SyncZone.profile(profile)) })
+        }
+        await host?.syncRunning(true)
+        await pushOutbox()
+    }
+
+    /// Starts `database` for the current account, once per launch; nil when it can't be told or
+    /// written (it then sends nothing, and is tried again on the next push). Each database records
+    /// the account it started with, in the transaction that sets its exclusions, so one that opens
+    /// late (a profile's, even launches later) decides on its own: it takes part with its existing
+    /// data only for the account it synced with before, or, never synced, when this device has
+    /// known no other account. Its zone is saved then (never again: a profile zone that
+    /// disappears was deleted on another device). Returns how many things it marked.
+    private func initialize(_ database: AppDatabase, profile: ProfileID) async -> Int? {
+        guard let account else { return nil }
+        if initialized.contains(profile) { return 0 }
+        let started: String?
+        do {
+            started = try await database.syncState(AppDatabase.syncAccountKey).flatMap { String(data: $0, encoding: .utf8) }
+        } catch {
+            return nil
+        }
+        var marked = 0
+        if started != account || !database.isSyncTracking {
+            let marking = started == account || (started == nil && previouslySeen.isSubset(of: [account]))
+            do {
+                marked = try await database.startSyncTracking(
+                    account: account, markingExisting: marking, resetting: started != account && (started != nil || database.isSyncTracking), now: now())
+            } catch {
+                return nil
+            }
+            transport?.addPending(zoneSaves: [SyncZone.profile(profile)], zoneDeletes: [])
+        }
+        initialized.insert(profile)
+        if observers[profile] == nil {
+            observers[profile] = Task { [weak self] in
+                for await _ in database.syncOutboxChanges() {
+                    await self?.schedulePush()
+                }
+            }
+        }
+        return marked
+    }
+
+    /// The account signed out or changed: sync stops, and everything it kept goes (record names,
+    /// other devices' tabs). Favorites, history and the reading list stay: they are the user's.
+    public func stop() async {
+        isRunning = false
+        account = nil
+        initialized = []
+        for task in observers.values { task.cancel() }
+        observers = [:]
+        pushScheduled?.cancel()
+        deviceSendScheduled?.cancel()
+        inflight = [:]
+        lastDeviceSend = nil
+        for (_, database) in await databases() {
+            try? await database.stopSyncTracking()
+        }
+        await host?.otherDevicesChanged()
+        await host?.syncRunning(false)
+    }
+
+    /// Main first (Personal), then every other profile's database that opens.
+    private func databases() async -> [(ProfileID, AppDatabase)] {
+        var result: [(ProfileID, AppDatabase)] = [(Profile.defaultID, main)]
+        guard let host else { return result }
+        for id in await host.profileIDs() where id != Profile.defaultID {
+            if let database = await host.database(for: id) { result.append((id, database)) }
+        }
+        return result
+    }
+
+    /// The database a fetched change goes to, only once it is started for the current account (a
+    /// change from this account must never reach data kept from another).
+    private func startedDatabase(for zone: CKRecordZone.ID) async -> (ProfileID, AppDatabase)? {
+        guard let (profile, database) = await database(for: zone),
+              await initialize(database, profile: profile) != nil
+        else { return nil }
+        return (profile, database)
+    }
+
+    private func database(for zone: CKRecordZone.ID) async -> (ProfileID, AppDatabase)? {
+        if zone == SyncZone.plain { return (Profile.defaultID, main) }
+        guard let profile = SyncZone.profileID(of: zone) else { return nil }
+        if profile == Profile.defaultID { return (profile, main) }
+        guard let database = await host?.database(for: profile) else { return nil }
+        return (profile, database)
+    }
+
+    // MARK: Sending
+
+    private func schedulePush() {
+        guard isRunning, pushScheduled == nil else { return }
+        pushScheduled = Task { [weak self] in
+            // Coalesces a burst of writes (a page load writes a visit, then its title).
+            try? await Task.sleep(for: .seconds(2))
+            await self?.runScheduledPush()
+        }
+    }
+
+    private func runScheduledPush() async {
+        pushScheduled = nil
+        await pushOutbox()
+    }
+
+    /// Hands every database's outbox to the engine: a save for each thing that holds a value, a
+    /// delete for each that is gone. This device's tabs go at most every
+    /// `FixedChoices.deviceTabsPublishInterval` unless `deviceNow`.
+    public func pushOutbox(deviceNow: Bool = false) async {
+        guard isRunning, let transport else { return }
+        for (profile, database) in await databases() {
+            // Only a database started for this account sends.
+            guard await initialize(database, profile: profile) != nil else { continue }
+            guard let changes = try? await database.syncOutbox() else { continue }
+            var saves: [CKRecord.ID] = []
+            var deletes: [CKRecord.ID] = []
+            var zoneDeletes: [CKRecordZone.ID] = []
+            for change in changes {
+                let entity = change.entity
+                if entity.kind == .device, !deviceNow, !deviceIsDue() {
+                    scheduleDeviceSend()
+                    continue
+                }
+                let zone = SyncZone.zone(for: entity.kind, profile: profile)
+                let known = try? await database.syncRecordName(for: entity, creating: false)
+                // A read that failed is not a deletion: it waits for the next push.
+                guard let snapshot = try? await database.syncSnapshot(for: entity, recordName: known, now: now()) else { continue }
+                let payload: SyncPayload
+                switch snapshot.value {
+                case .excluded:
+                    // Never sent to this account, and never deleted there either.
+                    try? await database.markSyncSent(entity, revision: change.revision)
+                    continue
+                case .gone:
+                    if let known {
+                        let id = CKRecord.ID(recordName: known, zoneID: zone)
+                        if inflight[id] == nil { inflight[id] = Sent(revision: change.revision) }
+                        deletes.append(id)
+                        if entity.kind == .profile, let gone = UUID(uuidString: entity.key), gone != Profile.defaultID {
+                            zoneDeletes.append(SyncZone.profile(gone))
+                        }
+                    } else {
+                        try? await database.markSyncSent(entity, revision: change.revision)
+                    }
+                    continue
+                case .value(let value):
+                    payload = value
+                }
+                let proposed: String? = switch entity.kind {
+                case .device: deviceID
+                case .profile, .historyClear: entity.key
+                default: nil
+                }
+                guard let name = try? await database.syncRecordName(for: entity, creating: true, proposed: proposed) else { continue }
+                let id = CKRecord.ID(recordName: name, zoneID: zone)
+                // The same value as last sent or applied: nothing to send (an echo of a fetched change).
+                if snapshot.lastHash == payload.fingerprint, snapshot.systemFields != nil {
+                    try? await database.markSyncSent(entity, revision: change.revision)
+                    // iCloud holds this value already: records merged into it can go.
+                    let losers = (try? await database.takeSyncLosers(winner: name)) ?? []
+                    deletes += losers.map { CKRecord.ID(recordName: $0, zoneID: zone) }
+                    continue
+                }
+                saves.append(id)
+            }
+            transport.addPending(saves: saves, deletes: deletes)
+            if !zoneDeletes.isEmpty { transport.addPending(zoneSaves: [], zoneDeletes: zoneDeletes) }
+        }
+    }
+
+    private func deviceIsDue() -> Bool {
+        guard let lastDeviceSend else { return true }
+        return now().timeIntervalSince(lastDeviceSend) >= FixedChoices.deviceTabsPublishInterval
+    }
+
+    private func scheduleDeviceSend() {
+        guard deviceSendScheduled == nil else { return }
+        let wait = max(1, FixedChoices.deviceTabsPublishInterval - (lastDeviceSend.map { now().timeIntervalSince($0) } ?? 0))
+        deviceSendScheduled = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            await self?.runDeviceSend()
+        }
+    }
+
+    private func runDeviceSend() async {
+        deviceSendScheduled = nil
+        await pushOutbox(deviceNow: true)
+    }
+
+    /// The record to send for `id`, built from what the database holds now; nil when there is
+    /// nothing to send (it became a delete, or it is unknown here).
+    public func record(for id: CKRecord.ID) async -> CKRecord? {
+        guard let (_, database) = await database(for: id.zoneID),
+              let entity = try? await database.syncEntity(forRecordName: id.recordName)
+        else {
+            transport?.removePending(saves: [id])
+            return nil
+        }
+        // The value, its change and the server's fields from one read: the send acknowledges
+        // exactly the change it carries.
+        guard let snapshot = try? await database.syncSnapshot(for: entity, recordName: id.recordName, now: now()) else { return nil }
+        let payload: SyncPayload
+        switch snapshot.value {
+        case .value(let value): payload = value
+        case .excluded:
+            transport?.removePending(saves: [id])
+            return nil
+        case .gone:
+            transport?.removePending(saves: [id])
+            transport?.addPending(saves: [], deletes: [id])
+            return nil
+        }
+        // This device's tabs carry when they were sent: other devices age them out by it.
+        let modifiedAt = entity.kind == .device ? now() : (snapshot.pending?.changedAt ?? now())
+        inflight[id] = Sent(revision: snapshot.pending?.revision, modifiedAt: modifiedAt, hash: payload.fingerprint)
+        return SyncRecordCodec.record(
+            for: payload, id: id, type: SyncRecordCodec.recordType(of: entity.kind), modifiedAt: modifiedAt,
+            systemFields: snapshot.systemFields, device: device)
+    }
+
+    /// The engine's report of a send.
+    public func sent(
+        saved: [CKRecord], failedSaves: [(CKRecord, CKError)], deleted: [CKRecord.ID], failedDeletes: [(CKRecord.ID, CKError)]
+    ) async {
+        for record in saved {
+            let id = record.recordID
+            guard let (_, database) = await database(for: id.zoneID) else { continue }
+            let sent = inflight.removeValue(forKey: id)
+            let losers = (try? await database.saveSyncSystemFields(
+                SyncRecordCodec.encodeSystemFields(record), recordName: id.recordName, hash: sent?.hash,
+                modifiedAt: sent?.modifiedAt)) ?? []
+            if !losers.isEmpty {
+                transport?.addPending(saves: [], deletes: losers.map { CKRecord.ID(recordName: $0, zoneID: id.zoneID) })
+            }
+            if let entity = try? await database.syncEntity(forRecordName: id.recordName) {
+                if let revision = sent?.revision { try? await database.markSyncSent(entity, revision: revision) }
+                if entity.kind == .device { lastDeviceSend = now() }
+            }
+        }
+        for id in deleted {
+            await forgetDeleted(id)
+        }
+        for (record, error) in failedSaves {
+            await failedSave(record, error)
+        }
+        for (id, error) in failedDeletes where error.code == .unknownItem || error.code == .zoneNotFound {
+            await forgetDeleted(id)
+        }
+    }
+
+    private func forgetDeleted(_ id: CKRecord.ID) async {
+        guard let (_, database) = await database(for: id.zoneID) else { return }
+        let sent = inflight.removeValue(forKey: id)
+        if let entity = try? await database.syncEntity(forRecordName: id.recordName) {
+            try? await database.forgetSyncRecord(id.recordName)
+            if let revision = sent?.revision { try? await database.markSyncSent(entity, revision: revision) }
+        }
+    }
+
+    private func failedSave(_ record: CKRecord, _ error: CKError) async {
+        let id = record.recordID
+        switch error.code {
+        case .serverRecordChanged:
+            // Another device saved it first: merge its value by the rules, then ours goes again on
+            // its change tag.
+            if let server = error.serverRecord { await fetched(modifications: [server], deletions: []) }
+            transport?.addPending(saves: [id], deletes: [])
+        case .zoneNotFound, .userDeletedZone:
+            if let profile = SyncZone.profileID(of: id.zoneID), profile != Profile.defaultID {
+                // Deleted with its profile on another device, or lost (a reset): the next fetch
+                // tells which. Nothing here is deleted for it; only the profile's record does that.
+                inflight[id] = nil
+                missingZones.insert(id.zoneID)
+                transport?.fetchSoon()
+            } else {
+                transport?.addPending(zoneSaves: [id.zoneID], zoneDeletes: [])
+                if let (_, database) = await database(for: id.zoneID) {
+                    try? await database.markEverythingForSync(now: now())
+                }
+                await pushOutbox()
+            }
+        case .unknownItem:
+            // Our copy names a record iCloud no longer has: save it as a new one.
+            guard let (_, database) = await database(for: id.zoneID),
+                  let entity = try? await database.syncEntity(forRecordName: id.recordName)
+            else { return }
+            inflight[id] = nil
+            transport?.removePending(saves: [id])
+            try? await database.forgetSyncRecord(id.recordName)
+            try? await database.markForSync(entity, at: now())
+            await pushOutbox()
+        case .quotaExceeded:
+            await host?.iCloudFull()
+        case .networkFailure, .networkUnavailable, .zoneBusy, .serviceUnavailable, .requestRateLimited,
+             .notAuthenticated, .operationCancelled, .accountTemporarilyUnavailable:
+            break // The engine tries again on its own.
+        case .batchRequestFailed:
+            transport?.addPending(saves: [id], deletes: [])
+        default:
+            // Refused for good (too large, invalid): dropped, so it never blocks the rest.
+            guard let (_, database) = await database(for: id.zoneID),
+                  let entity = try? await database.syncEntity(forRecordName: id.recordName)
+            else { return }
+            // Only the change this request carried; a newer one (a fix) still goes.
+            if let revision = inflight.removeValue(forKey: id)?.revision {
+                try? await database.markSyncSent(entity, revision: revision)
+            }
+        }
+    }
+
+    // MARK: Fetching
+
+    /// Records fetched from iCloud: profiles first (so a profile's data finds its profile),
+    /// changes before deletions (a merged record's deletion then finds nothing to remove).
+    public func fetched(modifications: [CKRecord], deletions: [(CKRecord.ID, String)]) async {
+        let signposter = Signposts.signposter
+        let interval = signposter.beginInterval(Signposts.syncApply, id: signposter.makeSignpostID())
+        defer { signposter.endInterval(Signposts.syncApply, interval, "\(modifications.count + deletions.count)") }
+        var profiles: [RemoteProfile] = []
+        var devicesChanged = false
+        let ordered = modifications.sorted { a, b in
+            (a.recordType == SyncRecordType.profile ? 0 : 1) < (b.recordType == SyncRecordType.profile ? 0 : 1)
+        }
+        for record in ordered {
+            guard let decoded = SyncRecordCodec.decode(record) else { continue }
+            switch decoded {
+            case .device(let other):
+                guard other.id != deviceID else { continue }
+                try? await main.saveOtherDevice(other)
+                devicesChanged = true
+            case .payload(let payload, let modifiedAt):
+                guard let (_, database) = await startedDatabase(for: record.recordID.zoneID) else {
+                    await unavailable(record.recordID.zoneID)
+                    continue
+                }
+                if case .profile(let id, let name, let position) = payload {
+                    let entity = SyncEntity(.profile, id.uuidString)
+                    let localWins = (try? await database.syncLocalWins(entity, over: payload, modifiedAt: modifiedAt)) ?? false
+                    if !localWins { profiles.append(RemoteProfile(id: id, name: name, position: position)) }
+                }
+                await applyRetrying {
+                    try await database.applySyncRecord(
+                        recordName: record.recordID.recordName, payload: payload, modifiedAt: modifiedAt,
+                        systemFields: SyncRecordCodec.encodeSystemFields(record), now: self.now())
+                }
+            }
+        }
+        if !profiles.isEmpty, await host?.applyRemoteProfiles(profiles) == false { mustRefetch = true }
+        for (id, type) in deletions {
+            switch type {
+            case SyncRecordType.device:
+                try? await main.removeOtherDevice(id: id.recordName)
+                devicesChanged = true
+            case SyncRecordType.profile:
+                // Only a profile this account knows (its record was sent or fetched here since the
+                // account started): never one kept from another account.
+                let known: SyncEntity?
+                do { known = try await main.syncEntity(forRecordName: id.recordName) } catch {
+                    mustRefetch = true
+                    continue
+                }
+                guard known != nil else { continue }
+                // The record's name is forgotten only once the profile is gone here, so a deletion
+                // that failed is fetched and done again.
+                if let profile = UUID(uuidString: id.recordName), profile != Profile.defaultID,
+                   await host?.deleteRemoteProfile(profile) == false {
+                    mustRefetch = true
+                    continue
+                }
+                await applyRetrying { try await self.main.applySyncDeletion(recordName: id.recordName) }
+            default:
+                guard let (_, database) = await startedDatabase(for: id.zoneID) else {
+                    await unavailable(id.zoneID)
+                    continue
+                }
+                await applyRetrying { try await database.applySyncDeletion(recordName: id.recordName) }
+            }
+        }
+        if devicesChanged { await host?.otherDevicesChanged() }
+    }
+
+    /// Writes a fetched change, trying twice more; when it still fails, the engine's state stops
+    /// being saved (`mustRefetch`), so the change is fetched again next launch, never skipped.
+    private func applyRetrying(_ write: @Sendable () async throws -> Void) async {
+        for attempt in 0..<3 {
+            do {
+                try await write()
+                return
+            } catch {
+                if attempt < 2 { try? await Task.sleep(for: .milliseconds(200)) }
+            }
+        }
+        mustRefetch = true
+    }
+
+    /// A change for `zone` whose database didn't open: lost unless fetched again, so the engine's
+    /// state stops being saved, unless the profile is gone here (deleted: nothing to write).
+    private func unavailable(_ zone: CKRecordZone.ID) async {
+        guard let profile = SyncZone.profileID(of: zone) else {
+            mustRefetch = true
+            return
+        }
+        if await host?.profileIDs().contains(profile) == true { mustRefetch = true }
+    }
+
+    /// A fetch ended: zones iCloud said were missing come back for profiles still here.
+    public func didFetch() async {
+        guard !missingZones.isEmpty else { return }
+        let zones = missingZones
+        missingZones = []
+        let profiles = Set(await host?.profileIDs() ?? [])
+        for zone in zones {
+            guard let profile = SyncZone.profileID(of: zone), profiles.contains(profile) else { continue }
+            transport?.addPending(zoneSaves: [zone], zoneDeletes: [])
+            if let (_, database) = await database(for: zone) { try? await database.markEverythingForSync(now: now()) }
+        }
+        await pushOutbox()
+    }
+
+    /// A zone was deleted in iCloud. A profile's zone: the profile was deleted on another device.
+    /// `plain` or Personal's (never deleted by Plain): saved again with everything in it.
+    public func zoneDeleted(_ zone: CKRecordZone.ID) async {
+        if let profile = SyncZone.profileID(of: zone), profile != Profile.defaultID {
+            // Deleted with its profile, whose record's deletion deletes it here; otherwise it
+            // comes back after this fetch (`didFetch`).
+            missingZones.insert(zone)
+            return
+        }
+        transport?.addPending(zoneSaves: [zone], zoneDeletes: [])
+        if let (_, database) = await database(for: zone) { try? await database.markEverythingForSync(now: now()) }
+        await pushOutbox()
+    }
+
+    /// The user deleted Plain's data in iCloud (Settings > Apple Account > iCloud): it stays
+    /// deleted there. This device keeps its data and syncs only what changes from now on.
+    public func purged() async {
+        guard isRunning else { return }
+        for (_, database) in await databases() { try? await database.stopSyncTracking() }
+        for task in observers.values { task.cancel() }
+        observers = [:]
+        inflight = [:]
+        transport?.addPending(zoneSaves: [SyncZone.plain, SyncZone.profile(Profile.defaultID)], zoneDeletes: [])
+        // This device's data stays out of the emptied account, as for another account.
+        initialized = []
+        for (profile, database) in await databases() {
+            guard (try? await database.startSyncTracking(account: account, markingExisting: false, now: now())) != nil else { continue }
+            transport?.addPending(zoneSaves: [SyncZone.profile(profile)], zoneDeletes: [])
+            _ = await initialize(database, profile: profile)
+        }
+        await host?.otherDevicesChanged()
+    }
+
+    /// The encryption keys were reset: iCloud's encrypted data is gone. Everything is saved again
+    /// from this device (the local copy is the user's only one).
+    public func encryptedDataReset(_ zone: CKRecordZone.ID) async {
+        transport?.addPending(zoneSaves: [zone], zoneDeletes: [])
+        if let (_, database) = await database(for: zone) { try? await database.markEverythingForSync(now: now()) }
+        await pushOutbox()
+    }
+
+    /// Leaving for the background: this device's tabs go now, whatever the interval.
+    public func willEnterBackground() async {
+        guard isRunning else { return }
+        deviceSendScheduled?.cancel()
+        deviceSendScheduled = nil
+        await pushOutbox(deviceNow: true)
+    }
+}

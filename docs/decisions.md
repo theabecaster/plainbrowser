@@ -7041,3 +7041,82 @@ docs/research/import.md.
   dropped); the start screen's Import shortcut for new profiles (alternative: Settings and the empty
   Favorites sheet only).
 
+
+## iCloud sync (2026-12-03, sync lane)
+
+Owner, 2026-12-03: sync open tabs, favorites, the reading list and history across the user's
+devices through iCloud; private tabs never; the system's iCloud switch is the only off switch.
+Research, the record design and the plan review's resolutions: the lane's plan (kept in this
+entry's bullets).
+
+- **CKSyncEngine over the GRDB databases**, not Core Data or NSPersistentCloudKitContainer: the
+  stores stay as they are. The engine moves records and schedules itself (pushes, retries,
+  batching); a `CloudSync` module (engine layer) holds the rules in one actor
+  (`SyncCoordinator`), tested on macOS against a fake transport (`CloudSyncTests`). Started by the
+  app `FixedChoices.cloudSyncLaunchDelay` (8 s) after the database opens, at background priority.
+  A push-only background launch is not used: the next launch fetches, and each return to the
+  foreground asks for a fetch (iCloud's pushes were late in iOS 26.4 and 27.0), never in Low Power
+  Mode.
+- **Change tracking by SQLite triggers** (`v16.sync`): every writer, the import lane's included,
+  marks what it changed in `syncOutbox`, only while the database syncs and never for a change
+  sync applies (`plain_sync_tracking()`). Records are built at send time from what the database
+  holds then. A send clears only entries that did not change since (revision-conditional), and a
+  fingerprint of the last value sent or applied stops echoes.
+- **Zones:** `plain` (the profile list, each device's open tabs) and one per profile (favorites
+  and their order, reading list, history pages, history deletes). Deleting a profile deletes its
+  zone and its record: deleted everywhere with its data, as Delete Profile says. A profile zone
+  that disappears means the profile was deleted elsewhere; Plain never makes it again.
+- **Encrypted fields:** every URL, title, name, excerpt, visit list and tab list is in
+  `encryptedValues`: encrypted on the device with keys in the user's iCloud Keychain, end to end
+  only with Advanced Data Protection (Apple's documentation; the privacy page says so). Record
+  names are random, not hashes of URLs (guessable).
+- **Merge rules:** the same URL saved on two devices becomes one record (the smaller record name
+  wins everywhere; the other is deleted only after the merged winner is saved). Favorites' titles,
+  reading list items (read state included) and profile names: the newer change wins; existing data
+  of an updater is stamped at the epoch, so any real edit elsewhere wins over it. Favorites' order
+  is one record (the newer order wins; favorites it doesn't name keep their place after). History
+  merges by union of visits.
+- **History syncs a month** (`historySyncWindow`, 30 days, the newest 50 visits of a page): the
+  reason people sync history is "the page I saw on my phone last week", and a year of history
+  would make a first sync twelve times larger. Each device keeps its own year. Deleting an entry or
+  a site and Clear History (any range) write a history delete every device applies, kept a year
+  (`historyMaxAge`) so a device offline for months still applies it; a visit it covers that
+  arrives late never comes back. The confirmations say so while sync runs (Safari does).
+- **Reading list offline copies stay on the device that saved them** (they are large): another
+  device saves the link and opens it live.
+- **Open tabs ("On Other Devices")**: each device sends its regular open tabs (archived tabs and
+  private tabs never; private tabs are never in the database) at most every minute while they
+  change and when it goes to the background (`deviceTabsPublishInterval`), up to 100. Others show
+  them read-only in the tabs menu and the switcher's More, one submenu per device, only the
+  window's profile's tabs, never in private mode; a tap opens the page here in a new tab. Devices
+  silent for 14 days are not shown (`otherDeviceLifetime`). Device names: `UIDevice.name`, which
+  is "iPhone" or "iPad" until Apple grants the user-assigned-device-name entitlement.
+  **Owner pick:** menus (as Other Windows) were chosen over a section under the switcher's cards:
+  no new layout in the cascade, no hot-path cost. Alternative: a quiet "On Other Devices" list
+  below the cards.
+- **Accounts:** sign-out or iCloud off for Plain keeps every local item; what sync kept (record
+  names, other devices' tabs) goes. Signing in again merges as a first sync. **A different Apple
+  Account** than the one this device synced with before gets only changes from then on: this
+  device's existing data is never copied into someone else's account (a fingerprint of the
+  account is kept): what was here then (favorites, reading list, profiles) is never sent to it,
+  and of history and open tabs only what is newer than the switch. The user deleting Plain's iCloud data in Settings (`purged`) keeps it deleted
+  there; changes from then on sync. Encrypted data reset: everything is saved again from the
+  device (the local copy is the only one). A missing profile zone deletes nothing: only the
+  profile record's deletion deletes a profile; a zone still missing after the next fetch for a
+  profile that is still here is made again. Only a confirmed sign-out stops sync; a status iCloud
+  could not tell changes nothing. A fetched change that fails to write stops the engine's state
+  from being saved for the launch, so it is fetched again. **Owner pick:** Safari asks Keep or Delete on sign-out;
+  Plain keeps, with no question.
+- **Re-enabling iCloud for Plain merges** this device's data with iCloud's: deletes made while it
+  was off don't reach the other devices.
+- **Status:** no sync UI. iCloud full is the one state that needs the user: a toast once per
+  launch. Everything else (offline, signed out, rate limits) waits quietly.
+- **Test isolation:** an isolated run never makes the engine or touches iCloud
+  (`CloudKitSync.containerIdentifier`, `check-isolation.zsh`); `-PlainSyncTracking` turns on the
+  triggers alone for perf runs; `-PlainFakeOtherDevices` (Debug) seeds two devices for UI tests.
+- **Entitlements:** iCloud (CloudKit) with `iCloud.dev.abrahamgonzalez.plainbrowser` and push
+  (`aps-environment`), in both entitlements files; `PlainCloudContainer` in Info.plist. Plain Dev
+  uses the container's Development environment, TestFlight its Production one. The account steps
+  (container, capabilities, schema deploy) are the lead's.
+- **Signposts:** `sync.fetch`, `sync.send`, `sync.apply`, `sync.initialUpload`, `sync.account`,
+  `sync.openRemoteTab`.

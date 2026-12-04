@@ -99,6 +99,8 @@ extension BrowserViewController {
         var sections = [opening, moves, windows, later].filter { !$0.isEmpty }.map {
             UIMenu(options: .displayInline, children: $0) as UIMenuElement
         }
+        // Tabs on the user's other devices (iCloud sync), its own titled section when any.
+        sections.append(otherDevicesMenuElement())
         var closes: [UIMenuElement] = []
         if rules.menuCloseTab, let tab = currentTab {
             let close = UIAction(title: "Close Tab", image: UIImage(systemName: "xmark"), attributes: .destructive) { [weak self] _ in

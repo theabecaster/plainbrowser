@@ -132,7 +132,12 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
+		<!-- iCloud sync: CKSyncEngine's silent pushes. -->
+		<string>remote-notification</string>
 	</array>
+	<!-- iCloud sync's container (PLAIN_CLOUD_CONTAINER in project.yml), read by CloudKitSync. -->
+	<key>PlainCloudContainer</key>
+	<string>$(PLAIN_CLOUD_CONTAINER)</string>
 	<!-- iPad: every orientation and no UIRequiresFullScreen, so Plain takes part in Split View,
 	     Slide Over, Stage Manager and freely resizable windows. Its layout follows the window's
 	     size classes and bounds (docs/decisions.md, "iPad: the Duo's inner screen"). -->

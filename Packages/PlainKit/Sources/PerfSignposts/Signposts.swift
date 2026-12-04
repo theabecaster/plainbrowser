@@ -666,6 +666,18 @@ public enum Signposts {
     /// Interval: the refresh arrow spinning after a pull, until the page's load ends.
     public static let pullRefreshing: StaticString = "ptr.refreshing"
 
+    /// Interval: one fetch of iCloud changes, from the sync engine's will-fetch to did-fetch.
+    public static let syncFetch: StaticString = "sync.fetch"
+    /// Interval: one send of local changes to iCloud.
+    public static let syncSend: StaticString = "sync.send"
+    /// Interval: fetched records written into the databases (message: count).
+    public static let syncApply: StaticString = "sync.apply"
+    /// Interval: a first sync queued every entity of the databases (message: count).
+    public static let syncInitialUpload: StaticString = "sync.initialUpload"
+    /// Event: the iCloud account changed (message: "signIn", "signOut", "switch", "unavailable").
+    public static let syncAccount: StaticString = "sync.account"
+    /// Event: a tab from another device was opened here.
+    public static let syncOpenRemoteTab: StaticString = "sync.openRemoteTab"
     /// `StaticString` names as `String`, for `XCTOSSignpostMetric(subsystem:category:name:)`.
     public static func name(_ name: StaticString) -> String {
         name.description

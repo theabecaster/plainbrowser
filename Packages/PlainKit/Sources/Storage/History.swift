@@ -164,9 +164,15 @@ extension AppDatabase {
     static func apply(_ changes: [HistoryChange], to writer: any DatabaseWriter) async throws {
         guard !changes.isEmpty else { return }
         try await writer.write { db in
+            // A history delete from another device covers visits made before it reached here (one
+            // recorded late, still queued in the shell): they never come back (docs/decisions.md,
+            // "iCloud sync"). Usually none, one small read per batch.
+            let clears = try historyClears(in: db)
             for change in changes {
                 switch change {
                 case .visit(var visit):
+                    let address = visit.url.absoluteString
+                    if clears.contains(where: { $0.covers(url: address, at: visit.visitedAt) }) { continue }
                     try visit.insert(db)
                     try HistoryPlace.recordVisit(
                         url: visit.url, title: visit.title, at: visit.visitedAt, weight: visit.kind.weight, in: db)
@@ -209,6 +215,8 @@ extension AppDatabase {
     /// Removes every visit to `url`, written at once (see `HistoryRecorder.deleteHistory`).
     static func deleteHistory(for url: URL, in writer: any DatabaseWriter) async throws {
         try await writer.write { db in
+            // Every device signed in to iCloud deletes it too (docs/decisions.md, "iCloud sync").
+            try SyncSchema.recordHistoryClear(url: url.absoluteString, from: nil, to: Date(), in: db)
             _ = try HistoryVisit.filter(Column("url") == url).deleteAll(db)
             _ = try HistoryPlace.filter(Column("url") == url).deleteAll(db)
             try InputHistory.delete(url: url.absoluteString, in: db)
@@ -226,6 +234,7 @@ extension AppDatabase {
     /// happened.
     static func clearHistory(since start: Date?, in writer: any DatabaseWriter) async throws {
         try await writer.write { db in
+            try SyncSchema.recordHistoryClear(url: nil, from: start, to: Date(), in: db)
             guard let start else {
                 _ = try HistoryVisit.deleteAll(db)
                 _ = try HistoryPlace.deleteAll(db)
@@ -247,10 +256,14 @@ extension AppDatabase {
                 db, sql: "SELECT DISTINCT url FROM \(Schema.historyVisit) WHERE visitedAt >= ?", arguments: [start]
             )
             _ = try HistoryVisit.filter(Column("visitedAt") >= start).deleteAll(db)
-            for url in urls {
-                try HistoryPlace.rebuild(url: url, in: db)
-            }
+            try rebuildPlaces(urls, in: db)
         }
+    }
+
+    /// Rebuilds the pages of `urls` after some of their visits went (`HistoryPlace.rebuild`): a
+    /// page with visits left keeps its row from them; one with none goes, with its picks.
+    static func rebuildPlaces(_ urls: [String], in db: Database) throws {
+        for url in urls { try HistoryPlace.rebuild(url: url, in: db) }
     }
 
     /// Removes every visit to `url`, including visits still buffered in `historyRecorder`.

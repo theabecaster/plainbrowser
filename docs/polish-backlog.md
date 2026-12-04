@@ -84,6 +84,19 @@ and the pill's halo over dark pages are under "Device pass").
 
 ## New
 
+### iCloud sync (2026-12-03, sync lane reviews)
+
+- After an account switch, history from before the switch is kept out of the new account's clears
+  by date (`eligibleSince`). The new account's own older visits, fetched after the switch, fall
+  before that date too, so its later clears leave them. Track each visit's account instead.
+
+- On Other Devices lists devices newest first in the tabs menu, but the switcher's More menu (a
+  menu opening upward) shows them in reverse. Pick one order rule for both (`preferredElementOrder`).
+- The first sync marks every existing thing in one write transaction (an INSERT…SELECT per kind,
+  milliseconds for tens of thousands of pages). Page it if the device gate shows writer contention.
+- iPad's tabs menu says "Or swipe up on the bar" under Show All Tabs where the bar is at the top
+  and the gesture does not apply (existing, seen in the sync lane's captures).
+
 ### Sidebar split gestures (2026-12-02, dragsplit lane review)
 
 - **Combine's armed look on device:** XCUITest's synthetic drag keeps the lift's menu up until the
@@ -309,6 +322,19 @@ On the Duo unless noted. Each is a look, a feel or a number the simulator cannot
 - **Card glass and halo over dark pages (B7):** in a light Plain over a dark page (`pt-app-light-0-suggestion`), does the suggestion card read gold or the pill's halo heavy? If so it is the palette's call for every glass control.
 - **Popover growth taps:** a tap in the page sheet's first ~0.15 s on a row near its far corner lands on that row, not its neighbour.
 - **Held tab's ×:** a held strip tab shows its × at the lift and crossfades it away once it moves, with no flicker.
+
+### iCloud sync (2026-12-03, sync lane)
+
+Needs the lead's account steps first (container, iCloud and push capabilities, then the schema
+deployed to Production before TestFlight).
+
+- Two devices on one Apple Account: a favorite, a reading list page and a visit made on one show on
+  the other within a minute of opening Plain there.
+- The tabs menu lists the other device ("On Other Devices") with its open tabs; a tap opens one here.
+- Delete a history entry, then Clear History, on one device: both reach the other.
+- Delete a profile on one device: it and its tabs go on the other.
+- Updater with data on both devices: no duplicate favorites after the first sync.
+- iCloud off for Plain in Settings: Plain works as before, nothing lost.
 
 ## Tabs on the bar (2026-11-30, strip-on-band lane)
 

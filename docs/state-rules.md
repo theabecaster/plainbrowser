@@ -361,6 +361,7 @@ Duo's outer screen. Without a page (the start screen) it holds the rows from the
 | Archived Tabs | `archived` | Today the archive is reachable only from the gallery, so with no open tabs it cannot be reached. |
 | New Window | where a new window can open (both size classes regular and the app may have several scenes: the Duo's inner screen) | The system has no New Window button on iPhone; the outer screen takes no new windows. |
 | The other windows (one item each: the page it shows, its tab count) | another window exists (connected or in the app switcher) | iPhone has no window list (iPad's Show All Windows); a tap brings that window forward. |
+| On Other Devices (one submenu per device: its name, "N tabs", its symbol; inside, its tabs, most recent first) | iCloud sync runs and another device sent open tabs of the window's profile in the last 14 days (`FixedChoices.otherDeviceLifetime`); never in private mode | Where the window's other tabs already are (as the other windows), so it needs no place of its own; a tap opens the page here in a new tab of the window's profile. The section's title, "On Other Devices", is the menu's only header. Also in the switcher's More menu, for the window's own regular list only (another profile's list or the private one: none). Read when the menu opens, off the main thread. |
 | Close Tab | any tab on screen, an empty one too | An empty tab is a tab (principle 7); its close offers no Reopen. |
 | Close N Other Tabs / Close N Other Private Tabs | The tab's own list (its mode; regular: its profile) has a tab it would close: besides the tab, its split partner and pinned tabs stay (`closableOthers` ≥ 1) | Safari's and Chrome's tab menus have it (tab model F16, 2026-12-01). The rest of that list goes as one batch, never the other mode, another profile or another window. It asks first when it closes more than one ("Close 7 Other Tabs", `CloseOthersWording`, Close All's style); one goes at once. Regular: one Reopen toast ("Tabs closed · Reopen 7 Tabs") and one ⌘Z for the batch; private: nothing comes back. Between Close Tab and Close All. ⌥⌘W, as in Safari. |
 | Close All N Private Tabs | A private tab on screen and 2 or more private tabs in `list` | Every private tab of the window goes and the private session ends, in one step, where Safari and Chrome keep Close All. It asks first, the same question as regular ("Close All 3 Private Tabs", owner D8 = A, 2026-11-30; until then private did not ask here). The window stays private, on a fresh empty private tab with its field (D3 = A, D10 = A; until then the screen went to the regular tab seen last). With one, Close Tab does the same. |
@@ -565,6 +566,16 @@ one toast for the batch, nothing in private.
 | Settings → Appearance | Always shown and enabled: it applies on every screen. Its footer is one sentence for the current choice. |
 | Settings → Tab Layout | Shown only where side tabs can show (width and height both regular) and only once side tabs are built. Elsewhere it would be a choice that changes nothing. |
 | Settings → App Icon, and the intro's icon step | Shown only where the icon can change (`AppIconSupport`: `supportsAlternateIcons`, and not an iPhone app on a Mac, whose Dock icon can't change). Elsewhere the row is not in Settings and the intro goes from What's inside straight to the blocking demo, its step rings one fewer. Decided from the capability, never the device model. |
+
+### iCloud sync (2026-12-03, sync lane)
+
+No sync UI in any normal state: no switch, no status, no spinner. The system's iCloud switch for
+Plain is the only off switch (owner, 2026-12-03). Two things show only because of sync:
+
+| What | When | Why |
+|---|---|---|
+| "iCloud is full, so Plain can't sync. Free up space in Settings." (toast) | iCloud refused a save for want of space; once per launch | The one sync state the user must act on, and only they can. |
+| "History is also cleared on your other devices using iCloud." (in the confirmation of Clear History and Data and of History's Clear) | while sync runs | A clear reaches every device, as Safari says in the same place. |
 
 ## 7. When states overlap
 

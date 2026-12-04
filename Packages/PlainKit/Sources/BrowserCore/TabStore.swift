@@ -534,6 +534,58 @@ public final class TabStore {
         return true
     }
 
+    /// Profiles made or renamed on another device (iCloud sync, docs/decisions.md): new ones join
+    /// the end of the list (the limit is for making one here, not for the user's own profiles from
+    /// elsewhere), known ones take the name. Two profiles with one name (made on two devices
+    /// before they synced) stay two: the one with the larger id gets " 2", the same on every
+    /// device. Returns whether anything changed.
+    @discardableResult
+    public func applyRemoteProfiles(_ remote: [Profile]) -> Bool {
+        var changed = false
+        for incoming in remote {
+            guard let name = Profile.cleanName(incoming.name) else { continue }
+            if let index = profiles.firstIndex(where: { $0.id == incoming.id }) {
+                if profiles[index].name != name {
+                    profiles[index].name = name
+                    changed = true
+                }
+            } else {
+                profiles.append(Profile(id: incoming.id, name: name))
+                changed = true
+            }
+        }
+        changed = Self.separateClashingNames(&profiles) || changed
+        if changed { saveSession() }
+        return changed
+    }
+
+    /// Gives every profile but the first of a name (by id; Personal always keeps its own) a
+    /// numbered name: "Work", "Work 2".
+    static func separateClashingNames(_ profiles: inout [Profile]) -> Bool {
+        var changed = false
+        let order = profiles.indices.sorted { a, b in
+            if profiles[a].isDefault != profiles[b].isDefault { return profiles[a].isDefault }
+            return profiles[a].id.uuidString < profiles[b].id.uuidString
+        }
+        var taken: Set<String> = []
+        for index in order {
+            let key = { (name: String) in name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
+            var name = profiles[index].name
+            var number = 2
+            while taken.contains(key(name)) {
+                let suffix = " \(number)"
+                name = String(profiles[index].name.prefix(FixedChoices.profileNameLimit - suffix.count)) + suffix
+                number += 1
+            }
+            taken.insert(key(name))
+            if name != profiles[index].name {
+                profiles[index].name = name
+                changed = true
+            }
+        }
+        return changed
+    }
+
     /// Deletes a profile and every tab of it: open ones (no recently closed batch: their data is
     /// gone), recently closed ones and archived ones. Personal can't be deleted. Windows on the
     /// profile move to Personal, and a pane that showed one of its tabs shows Personal's most

@@ -155,7 +155,9 @@ public struct SettingsView: View {
                                 Task { await model.clearHistoryAndData() }
                             }
                         } message: {
-                            Text(Wording.clearConfirmMessage)
+                            Text(CloudSyncStatus.isOn
+                                ? Wording.clearConfirmMessage + " " + CloudSyncStatus.clearsOtherDevices
+                                : Wording.clearConfirmMessage)
                         }
                     } footer: {
                         SettingsFooter(Wording.clearFooter)

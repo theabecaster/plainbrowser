@@ -21,12 +21,7 @@ final class SQLRecorder: Sendable {
     /// PlainSQLite (the GRDB oracle probes, `ValueProbeTests`).
     init(onConnection: @escaping @Sendable ((OpaquePointer) -> Void) throws -> Void) throws {
         self.onConnection = onConnection
-        TypedTap.install()
         let handler: @Sendable (RawStatement) -> Void = { [weak self] statement in
-            // Runs inside the trace callback, on the thread that bound the statement: take its
-            // tap record first, so none is left behind for a later statement.
-            var statement = statement
-            if !statement.nested { statement.typed = TypedTap.take(sql: statement.sql) }
             guard let self, !self.muted.withLock({ $0 }), !Self.isHousekeeping(statement) else { return }
             self.statements.withLock { $0.append(statement) }
         }

@@ -18,7 +18,7 @@ struct RawStatement: Sendable {
     /// own SQL. A top-level statement whose SQL starts with a comment is not nested.
     var nested = false
     /// The bindings `PlainSQLite`'s tap recorded for this execution (`TypedTap`), exactly; nil when
-    /// no tap record matched (trigger programs, the engine's own statements).
+    /// the tap did not see it (trigger programs, the engine's own statements).
     var typed: [TypedValue]? = nil
 }
 
@@ -59,6 +59,7 @@ enum HarnessBackend {
         connection: OpaquePointer, _ handler: @escaping @Sendable (RawStatement) -> Void
     ) -> Unmanaged<TraceBox> {
         let box = Unmanaged.passRetained(TraceBox(handler))
+        TypedTap.register(connection: connection)
         _ = sqlite3_trace_v2(connection, UInt32(SQLITE_TRACE_STMT), { _, context, p, x in
             guard let context, let p else { return 0 }
             let box = Unmanaged<TraceBox>.fromOpaque(context).takeUnretainedValue()
@@ -79,7 +80,8 @@ enum HarnessBackend {
                 sqlite3_bind_parameter_name(statement, index).map { String(cString: $0) }
             }
             box.handler(RawStatement(
-                sql: sql, expanded: expanded, parameterNames: names, readonly: sqlite3_stmt_readonly(statement) != 0))
+                sql: sql, expanded: expanded, parameterNames: names, readonly: sqlite3_stmt_readonly(statement) != 0,
+                typed: TypedTap.take(statement: statement, sql: sql)))
             return 0
         }, box.toOpaque())
         return box
@@ -88,6 +90,7 @@ enum HarnessBackend {
     /// Removes the trace `attachTrace(connection:)` installed. The caller releases the token.
     static func detachTrace(connection: OpaquePointer) {
         _ = sqlite3_trace_v2(connection, 0, nil, nil)
+        TypedTap.unregister(connection: connection)
     }
 
     /// Rows of `sql` with every cell's storage class and exact value (`sqlite3_column_bytes`, so

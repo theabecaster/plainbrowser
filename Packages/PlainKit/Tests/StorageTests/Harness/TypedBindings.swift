@@ -1,50 +1,77 @@
 import Foundation
 import PlainSQLite
+import SQLite3
 import Synchronization
 import Testing
 
 /// Joins `PlainSQLite`'s binding tap to the statement trace (design section 8, "Gate, step 1 to
-/// step 2"). The tap is one process-wide hook and scenarios run in parallel, so records are kept
-/// per thread: a backend binds a statement and SQLite traces its first step on the same thread,
-/// inside the same operation, so the trace callback takes the newest record of its own thread
-/// with the same SQL. Records nobody traces (another test's connection, a statement never
-/// stepped) stay behind; a thread's list is cleared when it reaches `limit`.
+/// step 2"), by execution identity:
+/// - **Connection:** only connections a recorder traces are kept (`register`); taps on any other
+///   connection are dropped at once.
+/// - **Statement:** each tap record names its `sqlite3_stmt` (`BindingRecord.statementID`), and
+///   the trace callback receives the same pointer.
+/// - **Execution:** SQLite adds a statement's VM step count to `SQLITE_STMTSTATUS_VM_STEP` only
+///   when a `sqlite3_step` call returns, so the count is the same at the tap (before binding),
+///   at the trace of the first step, and at any further trace inside that step (S0 holds a
+///   DELETE whose triggers make SQLite trace its start twice). The next execution sees a larger
+///   count, so an execution the tap never saw finds no bindings.
+///
+/// The harness owns the process-wide hook: `TypedTap` installs it once and never replaces or
+/// clears it (`TypedTapTests` checks that no other StorageTests file touches it).
 enum TypedTap {
-    private static let pending = Mutex<[UInt: [BindingRecord]]>([:])
-    private static let lastTaken = Mutex<[UInt: BindingRecord]>([:])
-    private static let limit = 256
+    private struct Entry {
+        var connection: UInt
+        var steps: Int32
+        var sql: String
+        var values: [TypedValue]
+    }
+
+    private struct State {
+        var connections: [UInt: Int] = [:]
+        var entries: [UInt: Entry] = [:]
+    }
+
+    private static let state = Mutex(State())
 
     private static let installed: Void = {
         BindingTap._bindingTap = { record in
-            let thread = UInt(bitPattern: pthread_self())
-            pending.withLock { pending in
-                var list = pending[thread, default: []]
-                if list.count >= limit { list.removeAll(keepingCapacity: true) }
-                list.append(record)
-                pending[thread] = list
-            }
+            guard let statement = OpaquePointer(bitPattern: record.statementID),
+                  let handle = sqlite3_db_handle(statement) else { return }
+            let connection = UInt(bitPattern: handle)
+            guard state.withLock({ $0.connections[connection] != nil }) else { return }
+            let entry = Entry(
+                connection: connection, steps: sqlite3_stmt_status(statement, SQLITE_STMTSTATUS_VM_STEP, 0),
+                sql: record.sql, values: record.values.map(typed))
+            state.withLock { $0.entries[record.statementID] = entry }
         }
     }()
 
-    static func install() { _ = installed }
+    /// Starts keeping tap records for `connection` (a recorder attached its trace).
+    static func register(connection: OpaquePointer) {
+        _ = installed
+        state.withLock { $0.connections[UInt(bitPattern: connection), default: 0] += 1 }
+    }
 
-    /// The bindings of the statement SQLite is about to run on this thread, or nil.
-    /// SQLite traces some executions twice (a DELETE whose triggers call a function and write an
-    /// FTS5 table: S0's goldens hold both starts); the second start gets the bindings the first
-    /// took, kept per thread in `lastTaken`.
-    static func take(sql: String) -> [TypedValue]? {
-        let thread = UInt(bitPattern: pthread_self())
-        let key = trimmed(sql)
-        let record: BindingRecord? = pending.withLock { pending in
-            guard var list = pending[thread], let index = list.lastIndex(where: { trimmed($0.sql) == key }) else {
-                return lastTaken.withLock { $0[thread] }.flatMap { trimmed($0.sql) == key ? $0 : nil }
-            }
-            let record = list.remove(at: index)
-            pending[thread] = list.isEmpty ? nil : list
-            lastTaken.withLock { $0[thread] = record }
-            return record
+    /// Stops, and forgets the connection's records, once its last recorder detached.
+    static func unregister(connection: OpaquePointer) {
+        let key = UInt(bitPattern: connection)
+        state.withLock { state in
+            let count = (state.connections[key] ?? 1) - 1
+            state.connections[key] = count > 0 ? count : nil
+            if count <= 0 { state.entries = state.entries.filter { $0.value.connection != key } }
         }
-        return record?.values.map(typed)
+    }
+
+    /// The bindings of the execution SQLite is starting on `statement`, or nil when the tap did
+    /// not see that execution. Called from the trace callback.
+    static func take(statement: OpaquePointer, sql: String) -> [TypedValue]? {
+        let steps = sqlite3_stmt_status(statement, SQLITE_STMTSTATUS_VM_STEP, 0)
+        let key = trimmed(sql)
+        return state.withLock { state in
+            guard let entry = state.entries[UInt(bitPattern: statement)], entry.steps == steps,
+                  trimmed(entry.sql) == key else { return nil }
+            return entry.values
+        }
     }
 
     /// `Statement.sql` is trimmed (C3); `sqlite3_sql` may not be.

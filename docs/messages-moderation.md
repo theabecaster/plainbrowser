@@ -559,7 +559,7 @@ Go tests with the fake clock and a local Postgres; two-worker tests for every ra
 
 Draft 2 (this text):
 
-- Whole-set reconciliation, 2026-12-04 (reconcile lane): the six specs were made consistent, then reviewed together by Codex in four rounds (23, 19, 10 and 6 blocking findings; the limit was four rounds). Every finding was fixed, by narrowing where possible. **Round 4's six fixes were not reviewed again**, so the set is not yet clean by a zero-finding round. Here: a limit on `control` and `self` bundles (4.1); reports of edited messages carry the edit envelopes (5.1, 6.3); the "Report waiting" push has a job (6.1). The round-3 fixes of this spec's own review were covered by these rounds.
+- Whole-set reconciliation, 2026-12-04 (reconcile lane): the six specs were made consistent, then reviewed together by Codex in four rounds (23, 19, 10 and 6 blocking findings; the limit was four rounds). Every finding was fixed, by narrowing where possible. Round 5 reviewed round 4's fixes and found 5 more blocking findings, fixed the same day; round 6's result is in the last line of this entry. Here: a limit on `control` and `self` bundles (4.1); reports of edited messages carry the edit envelopes (5.1, 6.3); the "Report waiting" push has a job (6.1). The round-3 fixes of this spec's own review were covered by these rounds.
 
 - 2026-12-04, round 3 (Codex, 3 blocking, 2 polish; the last round allowed). All three were
   narrowings and are fixed in text, **not re-reviewed**: a ban of a deleted account needs its

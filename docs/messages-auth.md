@@ -764,8 +764,10 @@ The app, the Share extension and the Notification Service Extension share one Ke
   `auth.lock` in the App Group container, and is compare-and-swap: read the item, check it is
   still the token (or the absence) the caller started from, then write or delete. A stale
   `session_invalid` therefore never deletes a newer token. Readers take no lock.
-- The token item's attributes carry the account id. The trust snapshot (protocol) carries the
-  account id too; an extension that finds them different fails closed.
+- The token item's attributes carry the account id and, once the session is bound, its device
+  id, written under the same lock when enrollment or a rebind answers. The trust snapshot
+  (protocol §14) carries both too; an extension that finds either missing or different fails
+  closed.
 - Only the app and the Share extension ever write it. The extension signs in only when no token
   exists (§12), under the same lock, and gives up if a token appeared meanwhile.
 - Test K1 (Swift, two processes simulated by two clients over one lock file).
@@ -1114,7 +1116,7 @@ are listed in the review history.
 
 ## 16. Review history
 
-- **Whole-set reconciliation, 2026-12-04 (reconcile lane): the six specs were made consistent, then reviewed together by Codex in four rounds (23, 19, 10 and 6 blocking findings; the limit was four rounds). Every finding was fixed, by narrowing where possible. **Round 4's six fixes were not reviewed again**, so the set is not yet clean by a zero-finding round.** Here: times in milliseconds (§9.1); invite endpoints left to the wire spec; a removed sign-in method writes a `removed/` deletion-list object before its row goes (§5.5, §4.6); a session's end is its device's end (§7.5); Delete Account writes its object first, and a repeat with the same token confirms by `token_hash` (§8); "incident" is an open report; logs carry no account id; the Share extension never enrolls; first identity is decided by the server's list, not `created`; the passkey-limit string.
+- **Whole-set reconciliation, 2026-12-04 (reconcile lane): the six specs were made consistent, then reviewed together by Codex in four rounds (23, 19, 10 and 6 blocking findings; the limit was four rounds). Every finding was fixed, by narrowing where possible. Round 5 reviewed round 4's fixes and found 5 more blocking findings, fixed the same day; round 6's result is in the last line of this entry.** Here: times in milliseconds (§9.1); invite endpoints left to the wire spec; a removed sign-in method writes a `removed/` deletion-list object before its row goes (§5.5, §4.6); a session's end is its device's end (§7.5); Delete Account writes its object first, and a repeat with the same token confirms by `token_hash` (§8); "incident" is an open report; logs carry no account id; the Share extension never enrolls; first identity is decided by the server's list, not `created`; the passkey-limit string.
 
 - **2026-12-04, draft 1.** Decisions not in the plan: a separate `dev.plainbrowser.com` RP id; a
   server-issued Apple nonce; Plain's own 10-minute freshness on Apple tokens; signup tickets for

@@ -558,6 +558,17 @@ No visible text, no toast, no hint, no first-time explanation: the feel is the e
 3. P6's facts (whether System Haptics or Vibration off silence Core Haptics). Nothing in the plan
    depends on them.
 
+## 13. Plan reviews (Codex, read-only, adversarial)
+
+| Round | Blocking | What changed |
+|---|---|---|
+| 1 | 7 | Rebased the contract on intro-sound revision 5 (`started`, `scene`, `oneShot`, `cancelled`, `ducked`, `stopped`); suffix patterns instead of `seek` before start; one owner for level and holds; one merge for the 60 ms rule across all sources; run and engine generations; bass plucks shortened to 0.12 s so the duty is under 20 %; proofs split into scheduling logs (device) and feel (owner); claims qualified |
+| 2 | 3 | Direct `companion.end(mode)` beside `run.end(mode)`; fatigue by each onset's scene age; active and pending players with revisions |
+| 3 | 2 | One player rebuilt from `now + lead`, submitted stops never moved; `isMuted` as the only level, set before a player starts, so no onset escapes a duck. Fixed in revision 4; the round limit (3) was reached, so these fixes were not reviewed again |
+
+Also after round 3: the reusable update intro (`update-intro.md`, 1 to N slides) puts the glyph
+before Skip; §6 follows it.
+
 ## Sources
 
 - Apple: [CHHapticEngine](https://developer.apple.com/documentation/corehaptics/chhapticengine), [init(audioSession:)](https://developer.apple.com/documentation/corehaptics/chhapticengine/init(audiosession:)), [currentTime](https://developer.apple.com/documentation/corehaptics/chhapticengine/currenttime), [playsHapticsOnly](https://developer.apple.com/documentation/corehaptics/chhapticengine/playshapticsonly), [isAutoShutdownEnabled](https://developer.apple.com/documentation/corehaptics/chhapticengine/isautoshutdownenabled), [StoppedReason](https://developer.apple.com/documentation/corehaptics/chhapticengine/stoppedreason), [CHHapticEvent](https://developer.apple.com/documentation/corehaptics/chhapticevent), [duration](https://developer.apple.com/documentation/corehaptics/chhapticevent/duration), [CHHapticAdvancedPatternPlayer](https://developer.apple.com/documentation/corehaptics/chhapticadvancedpatternplayer), [CHHapticParameterCurve](https://developer.apple.com/documentation/corehaptics/chhapticparametercurve), [AHAP](https://developer.apple.com/documentation/corehaptics/representing-haptic-patterns-in-ahap-files), [MAMusicHapticsManager](https://developer.apple.com/documentation/mediaaccessibility/mamusichapticsmanager), [HIG: Playing haptics](https://developer.apple.com/design/human-interface-guidelines/playing-haptics), WWDC19 [223](https://developer.apple.com/videos/play/wwdc2019/223) and [520](https://developer.apple.com/videos/play/wwdc2019/520), WWDC21 [10278](https://developer.apple.com/videos/play/wwdc2021/10278), [Support 127222](https://support.apple.com/en-gb/127222) (Haptics in Silent Mode), Technical Q&A QA1417 (Ring/Silent switch), [iPhone User Guide: Touch (Vibration)](https://support.apple.com/en-asia/guide/iphone/touch-iph77bcdd132/13.0/ios).

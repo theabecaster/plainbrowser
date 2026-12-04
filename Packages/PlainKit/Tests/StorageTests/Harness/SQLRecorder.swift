@@ -10,15 +10,25 @@ final class SQLRecorder: Sendable {
     private let statements = Mutex<[RawStatement]>([])
     private let muted = Mutex(false)
     private let token: Mutex<Unmanaged<HarnessBackend.TraceBox>?> = Mutex(nil)
-    let writer: any DatabaseWriter
+    /// Runs its argument on the recorded connection, where nothing else uses it.
+    private let onConnection: @Sendable ((OpaquePointer) -> Void) throws -> Void
 
-    init(writer: any DatabaseWriter) throws {
-        self.writer = writer
-        let box = try HarnessBackend.attachTrace(to: writer) { [weak self] statement in
+    convenience init(writer: any DatabaseWriter) throws {
+        try self.init { body in try writer.bootstrapWrite { db in body(db.sqliteConnection) } }
+    }
+
+    /// Records the connection `onConnection` hands over: a connection the test opened without
+    /// PlainSQLite (the GRDB oracle probes, `ValueProbeTests`).
+    init(onConnection: @escaping @Sendable ((OpaquePointer) -> Void) throws -> Void) throws {
+        self.onConnection = onConnection
+        let handler: @Sendable (RawStatement) -> Void = { [weak self] statement in
             guard let self, !self.muted.withLock({ $0 }), !Self.isHousekeeping(statement) else { return }
             self.statements.withLock { $0.append(statement) }
         }
-        token.withLock { $0 = box }
+        try onConnection { connection in
+            let box = HarnessBackend.attachTrace(connection: connection, handler)
+            token.withLock { $0 = box }
+        }
     }
 
     func detach() throws {
@@ -26,7 +36,8 @@ final class SQLRecorder: Sendable {
             defer { value = nil }
             return value
         }) else { return }
-        try HarnessBackend.detachTrace(from: writer, box)
+        try onConnection { connection in HarnessBackend.detachTrace(connection: connection) }
+        box.release()
     }
 
     func take() -> [RawStatement] {
@@ -69,8 +80,11 @@ final class SQLRecorder: Sendable {
     }
 
     /// Turns captured statements into the golden form: decoded arguments, then the normalizer.
+    /// `typed: true` keeps each statement's tapped bindings (raw, not yet normalized) in
+    /// `typedArguments`, so they follow their statement through the sort of an unordered step.
     static func captured(
-        _ raw: [RawStatement], normalizer: Normalizer, ordered: Bool, sourceLocation: SourceLocation = #_sourceLocation
+        _ raw: [RawStatement], normalizer: Normalizer, ordered: Bool, typed: Bool = false,
+        sourceLocation: SourceLocation = #_sourceLocation
     ) -> [CapturedStatement] {
         var list = raw.map { raw in
             var statement = raw
@@ -86,7 +100,7 @@ final class SQLRecorder: Sendable {
             return CapturedStatement(
                 index: 0, kind: SQLGate.kind(of: statement.sql, nested: statement.nested), sql: normalizer.sql(statement.sql), expanded: normalizer.sql(statement.expanded),
                 parameterNames: statement.parameterNames, readonly: statement.readonly,
-                decodedArguments: arguments.map(normalizer.value), typedArguments: nil)
+                decodedArguments: arguments.map(normalizer.value), typedArguments: typed ? raw.typed.map { ordered ? $0 : TypedTap.sortingINLists($0, sql: raw.sql) } : nil)
         }
         if !ordered { list = SQLGate.sortingIndependentRuns(list) }
         for index in list.indices { list[index].index = index }
@@ -217,16 +231,30 @@ final class ScenarioRun {
         var out = Transcript(scenario: name, steps: [])
         for step in steps {
             let result = normalizer.json(step.result)
-            let statements = SQLRecorder.captured(step.statements, normalizer: normalizer, ordered: step.ordered)
+            let statements = SQLRecorder.captured(step.statements, normalizer: normalizer, ordered: step.ordered, typed: true)
             let dumps = step.dumps.mapValues { TableDumper.normalized($0, normalizer) }
             out.steps.append(Transcript.Step(
                 call: step.call, ordered: step.ordered, result: result, statements: statements, dumps: dumps))
+        }
+        // The typed bindings last, with the same normalizer: every placeholder the S0 transcript
+        // uses is numbered already, so this pass never shifts one.
+        for step in out.steps.indices {
+            for index in out.steps[step].statements.indices {
+                out.steps[step].statements[index].typedArguments = out.steps[step].statements[index].typedArguments?
+                    .map(normalizer.typed)
+            }
         }
         return out
     }
 
     func finish(sourceLocation: SourceLocation = #_sourceLocation) throws {
-        let transcript = try transcript()
+        let typed = try transcript()
+        try Step1Bindings.check(typed, sourceLocation: sourceLocation)
+        // The S0 gate, plans and goldens see the transcript as S0 recorded it: no typed bindings.
+        var transcript = typed
+        for step in transcript.steps.indices {
+            for index in transcript.steps[step].statements.indices { transcript.steps[step].statements[index].typedArguments = nil }
+        }
         try? FileManager.default.removeItem(at: database.tabStates.directory)
         ScenarioInputCheck.run(
             scenario: name,

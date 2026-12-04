@@ -12,7 +12,7 @@ import SQLite3
 ///
 /// Step 1: a wrapper over the `GRDB.Database` GRDB hands the closure, created per closure call.
 package final class Database {
-    /// The GRDB connection this wrapper forwards to. Exposed across modules only by GRDBBridge.swift.
+    /// The GRDB connection this wrapper forwards to. Internal to the step 1 backend.
     unowned let grdbDatabase: GRDB.Database
 
     init(grdb: GRDB.Database) {

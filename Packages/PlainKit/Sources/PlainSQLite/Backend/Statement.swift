@@ -61,7 +61,7 @@ package final class Statement {
         let bindings = try arguments.extractBindings(
             forParameterNames: parameterNames, sql: sql, allowingRemainingValues: allowingRemainingValues
         )
-        BindingTap.record(sql: sql, values: bindings)
+        BindingTap.record(sql: sql, values: bindings, statement: grdbStatement.sqliteStatement)
         try grdbStatement.execute(arguments: GRDB.StatementArguments(bindings.map(\.grdbValue)))
     }
 
@@ -73,7 +73,7 @@ package final class Statement {
         let bindings = try arguments.extractBindings(
             forParameterNames: parameterNames, sql: sql, allowingRemainingValues: false
         )
-        BindingTap.record(sql: sql, values: bindings)
+        BindingTap.record(sql: sql, values: bindings, statement: grdbStatement.sqliteStatement)
         cursor = try mapGRDBErrors {
             try GRDB.Row.fetchCursor(grdbStatement, arguments: GRDB.StatementArguments(bindings.map(\.grdbValue)))
         }

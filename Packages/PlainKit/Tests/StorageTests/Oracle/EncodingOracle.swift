@@ -32,6 +32,38 @@ enum OracleCell: Equatable, CustomStringConvertible {
     }
 }
 
+/// One side of the oracle: a fresh database file that Plain's migrator made (`AppDatabase`), and
+/// a GRDB queue of the oracle's own on the same file (plan, step 1: "a separate GRDB
+/// connection"). The queue registers `plain_sync_tracking` as the app does, with tracking off, so
+/// the sync triggers write nothing, as on a fresh `AppDatabase`. The folder goes with the side.
+final class OracleDatabase: Sendable {
+    let app: AppDatabase
+    let queue: DatabaseQueue
+    private let folder: URL
+
+    init() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appending(path: "plain-oracle-\(UUID().uuidString)", directoryHint: .isDirectory)
+        self.folder = folder
+        do {
+            let path = folder.appending(path: "Plain.sqlite")
+            app = try await AppDatabase.openWithoutBackgroundWork(at: path, tabStateDirectory: folder.appending(path: "TabState"))
+            var configuration = Configuration()
+            configuration.prepareDatabase { db in
+                db.add(function: DatabaseFunction("plain_sync_tracking", argumentCount: 0, pure: false) { _ in false })
+            }
+            queue = try DatabaseQueue(path: path.path, configuration: configuration)
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: folder)
+    }
+}
+
 enum EncodingOracle {
     static func json<T: Encodable>(_ value: T) throws -> String {
         let encoder = JSONEncoder()
@@ -48,8 +80,8 @@ enum EncodingOracle {
     }
 
     /// Every row of `table`, in rowid order, every column exactly.
-    static func dump(_ database: AppDatabase, table: String) async throws -> [[OracleCell]] {
-        try await database.grdbWriter.read { db in
+    static func dump(_ database: OracleDatabase, table: String) async throws -> [[OracleCell]] {
+        try await database.queue.read { db in
             let columns = try db.columns(in: table).map(\.name)
             let select = columns.map { "typeof(\(quoted($0))), hex(\(quoted($0))), \(quoted($0))" }.joined(separator: ", ")
             return try GRDB.Row.fetchAll(db, sql: "SELECT \(select) FROM \(quoted(table)) ORDER BY rowid").map { row in
@@ -73,10 +105,10 @@ enum EncodingOracle {
     /// Runs `operation` on each sample through GRDB's record, in one write; per sample, the
     /// record afterwards as JSON, or "error" when the operation threw.
     static func writeOracle<O: MutablePersistableRecord & Codable>(
-        _: O.Type, _ samples: [Data], into database: AppDatabase,
+        _: O.Type, _ samples: [Data], into database: OracleDatabase,
         _ operation: @escaping @Sendable (inout O, GRDB.Database) throws -> Void
     ) async throws -> [String] {
-        try await database.grdbWriter.write { db in
+        try await database.queue.write { db in
             try samples.map { data in
                 var record = try JSONDecoder().decode(O.self, from: data)
                 do { try operation(&record, db) } catch { return "error" }
@@ -87,10 +119,10 @@ enum EncodingOracle {
 
     /// The same through the app's `StoredRecord`, on the PlainSQLite writer.
     static func writeStored<S: StoredRecord & Codable>(
-        _: S.Type, _ samples: [Data], into database: AppDatabase,
+        _: S.Type, _ samples: [Data], into database: OracleDatabase,
         _ operation: @escaping @Sendable (inout S, PlainSQLite.Database) throws -> Void
     ) async throws -> [String] {
-        try await database.writer.write { db in
+        try await database.app.writer.write { db in
             try samples.map { data in
                 var record = try JSONDecoder().decode(S.self, from: data)
                 do { try operation(&record, db) } catch { return "error" }
@@ -102,8 +134,8 @@ enum EncodingOracle {
     // MARK: Reads
 
     /// Each row of `table` decoded by GRDB's record, in rowid order: JSON, or "error".
-    static func readOracle<O: FetchableRecord & Encodable>(_: O.Type, table: String, from database: AppDatabase) async throws -> [String] {
-        try await database.grdbWriter.read { db in
+    static func readOracle<O: FetchableRecord & Encodable>(_: O.Type, table: String, from database: OracleDatabase) async throws -> [String] {
+        try await database.queue.read { db in
             let rowIDs = try Int64.fetchAll(db, sql: "SELECT rowid FROM \(quoted(table)) ORDER BY rowid")
             return rowIDs.map { rowID in
                 do {
@@ -118,8 +150,8 @@ enum EncodingOracle {
     }
 
     /// The same through the app's `StoredRecord` (its projection), on the PlainSQLite writer.
-    static func readStored<S: StoredRecord & Encodable & SendableMetatype>(_: S.Type, from database: AppDatabase) async throws -> [String] {
-        try await database.writer.read { db in
+    static func readStored<S: StoredRecord & Encodable & SendableMetatype>(_: S.Type, from database: OracleDatabase) async throws -> [String] {
+        try await database.app.writer.read { db in
             let table = quoted(S.table.name)
             let rowIDs = try Int64.fetchAll(db, sql: "SELECT rowid FROM \(table) ORDER BY rowid")
             return rowIDs.map { rowID in

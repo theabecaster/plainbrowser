@@ -87,6 +87,19 @@ final class Normalizer {
         value.mapStrings(cell)
     }
 
+    /// A tapped binding: TEXT through `text` (UUIDs and clock times), BLOB through `blobHex`;
+    /// numbers stay exact.
+    func typed(_ value: TypedValue) -> TypedValue {
+        switch value {
+        case .text(let hex):
+            let bytes = Exact.bytes(hex: hex)
+            guard let decoded = String(validating: bytes, as: UTF8.self) else { return value }
+            return .text(hexUTF8: Exact.hex(Array(text(decoded).utf8)))
+        case .blob(let hex): return .blob(hex: blobHex(hex))
+        default: return value
+        }
+    }
+
     func value(_ value: CapturedValue) -> CapturedValue {
         switch value {
         case .text(let v): .text(text(v))

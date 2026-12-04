@@ -13,7 +13,9 @@ Plain (app target: main.swift, AppDelegate, SceneDelegate, Intents/)
   WebEngine  ContentBlocking  Reader  SystemSync  BrowserImport   engine layer
        └── Intelligence (Reader + WebEngine: on-device summaries)
        │              │        │             │
-       └──────────── Storage ────────────────┘            persistence (GRDB), nonisolated
+       └──────────── Storage ────────────────┘            persistence, nonisolated
+                         │
+                    PlainSQLite                           Plain's own SQLite layer (package access)
                          │
                     BrowserCore                           pure rules and models, nonisolated
 
@@ -24,13 +26,14 @@ PlainWidgets (widget extension: the bundle and the controls)
   └─ WidgetUI ── PlainShared, DesignSystem
 ```
 
-The widget extension never links Storage, WebEngine or GRDB: it reads the favorites file the app
+The widget extension never links Storage, PlainSQLite or WebEngine: it reads the favorites file the app
 writes to the App Group (`SharedFavoritesFile`).
 
 | Target | Isolation | Imports | Holds today (M0) |
 |---|---|---|---|
 | `BrowserCore` | nonisolated (`TabStore` MainActor) | Foundation | `AddressBarInput` (URL vs search rules), `SearchEngine`, `TabStore` (tabs, windows, panes, recently closed, auto-archive) and its value types (`TabModel.swift`), `TabPersistence` seam, `ControlRules`/`GalleryRules` (docs/state-rules.md as plain values: which control shows, dims or hides in each state) |
-| `Storage` | nonisolated | GRDB | `AppDatabase` (migrations, async reads/writes), `HistoryVisit`, `TabSessionWriter` (the one tab writer), `loadTabSession`, archive reads and search, `TabStateStore` |
+| `PlainSQLite` | nonisolated | Foundation, SQLite3 (GRDB inside `Backend/` until step 2 of docs/research/grdb-removal.md) | `Database`, `DatabaseWriter` (`DatabasePool` for files, `InMemoryDatabase`), `Row`, `StatementArguments`, value conversions, the `StoredRecord` protocol, `Migrator` (`grdb_migrations` format), observation; all `package` access (docs/research/own-sqlite-design.md) |
+| `Storage` | nonisolated | PlainSQLite | `AppDatabase` (one `DatabaseWriter`, migrations, async reads/writes), `HistoryVisit`, `TabSessionWriter` (the one tab writer), `loadTabSession`, archive reads and search, `TabStateStore` |
 | `WebEngine` | MainActor | WebKit | `WebViewPool` (owns every `WKWebView`: warm-up, tiers, popups, crash recovery), `Tab` (observed page state), `TabWebViewHandler` (navigation/UI delegate), `NavigationRules` (pure policy), `DownloadCoordinator`, `ThumbnailService`, `FaviconService` (site icons: fetched once per site off the main thread, stored per profile, decoded at the size shown; rules in `FaviconRules`), `EngineChoices`, seams in `EngineProtocols`, `PageTranslation` (Translate Page's scripts in their own world, `PageTranslator` seam, `+Translation` on the pool), `PageExport` (print formatter, paginated PDF) |
 | `ContentBlocking` | nonisolated | CryptoKit, WebKit | `ContentBlocker` and `RuleListSource` (content-hash identifiers for compiled lists), `CookieBanners` (DuckDuckGo autoconsent in its own world, per-site off, `SiteCookieBannersStore` seam) |
 | `Reader` | nonisolated; WebKit types MainActor | WebKit, DesignSystem (`PaperTexture` only) | `ReaderExtractor` (Readability in its own content world), `ReaderRenderer` (page template), `ReaderSchemeHandler` (`plain-reader:` scheme), `ReaderArticle` |
@@ -201,8 +204,8 @@ docs/research/system-integration.md has the API facts and choices.
    `OpenPlainIntent`, the controls' action, is compiled into the app and the widget extension and
    runs only in the app (`allowedExecutionTargets`). Open Favorite's entity query reads the App
    Group file, never the database.
-3. **Favorites leave the app one way.** `SystemSync` follows the favorites table through a GRDB
-   `ValueObservation` (`AppDatabase.favoritesChanges`), so no writer calls it. Each change writes
+3. **Favorites leave the app one way.** `SystemSync` follows the favorites table through a
+   database observation (`AppDatabase.favoritesChanges`), so no writer calls it. Each change writes
    the App Group file, replaces Plain's Spotlight domain, reloads widget timelines and updates the
    App Shortcuts' parameters. Operations run one at a time, to the end, in order. What Spotlight
    took is remembered apart (`spotlight.json`, written only on success), so a failed index is

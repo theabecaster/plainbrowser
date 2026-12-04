@@ -193,7 +193,7 @@ struct ComplexityCurveTests {
             }
             let session = TabSession(windows: [WindowSession(id: window, tabIDs: open.map(\.id), panes: [open[0].id], focusedPane: 0)], tabs: open)
             try await seeded.writer.write { db in
-                _ = try TabSessionWriter.apply([.session(session)], written: nil, archiveLimit: 1_000, in: db.grdb) // BRIDGE
+                _ = try TabSessionWriter.apply([.session(session)], written: nil, archiveLimit: 1_000, in: db)
             }
             var reads: [Duration] = []
             var builds: [Duration] = []

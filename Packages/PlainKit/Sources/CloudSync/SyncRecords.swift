@@ -61,8 +61,9 @@ enum FetchedRecord {
 
 /// Plain values to CloudKit records and back. Everything that names a page or a person (URLs,
 /// titles, profile and device names, visit lists, tabs) is in `encryptedValues`: end-to-end
-/// encrypted with keys in the user's iCloud Keychain, unreadable to Apple. Only dates, positions
-/// and kinds are plain fields (CloudKit's own metadata is plain either way).
+/// encrypted on the device with keys in the user's iCloud Keychain (end to end with Advanced Data
+/// Protection). Only dates, positions and kinds are plain fields (CloudKit's own metadata is plain
+/// either way).
 enum SyncRecordCodec {
     private static let encoder = JSONEncoder()
     private static let decoder = JSONDecoder()

@@ -18,28 +18,33 @@ final class AppSyncHost: SyncHost, @unchecked Sendable {
         self.services = services
     }
 
-    func applyRemoteProfiles(_ profiles: [RemoteProfile]) async {
-        await MainActor.run {
+    func applyRemoteProfiles(_ profiles: [RemoteProfile]) async -> Bool {
+        let expected = await MainActor.run { () -> Set<ProfileID> in
             let ordered = profiles.sorted { $0.position < $1.position }
             services?.stores.tabs.applyRemoteProfiles(ordered.map { Profile(id: $0.id, name: $0.name) })
+            return Set(services?.stores.tabs.store.profiles.map(\.id) ?? [])
         }
-        await savedTabs()
+        return await saved { $0 == expected }
     }
 
-    /// Returns once the tab list (with the profile list) is written: the engine's state, saved
-    /// after this, must never be ahead of what is on disk.
-    private func savedTabs() async {
-        await database(for: Profile.defaultID)?.tabSession.flush()
+    /// Whether the tab list on disk, once written, names the profiles `check` expects: the
+    /// engine's state, saved after this, must never be ahead of what is on disk.
+    private func saved(_ check: (Set<ProfileID>) -> Bool) async -> Bool {
+        guard let main = await database(for: Profile.defaultID) else { return false }
+        await main.tabSession.flush()
+        guard let ids = try? await main.savedProfileIDs() else { return false }
+        return check(Set(ids))
     }
 
-    func deleteRemoteProfile(_ id: ProfileID) async {
+    @discardableResult
+    func deleteRemoteProfile(_ id: ProfileID) async -> Bool {
         await MainActor.run {
             guard let browsers = services?.browsers.allObjects else { return }
             // The window that shows the profile deletes it, so its page gives way first.
             let browser = browsers.first { $0.shows(profile: id) } ?? browsers.first
             browser?.deleteProfileFromOtherDevice(id)
         }
-        await savedTabs()
+        return await saved { !$0.contains(id) }
     }
 
     func profileIDs() async -> [ProfileID] {

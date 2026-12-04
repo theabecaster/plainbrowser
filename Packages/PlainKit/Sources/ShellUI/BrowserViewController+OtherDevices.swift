@@ -51,7 +51,7 @@ extension BrowserViewController {
                 return action
             }
             let menu = UIMenu(
-                title: device.name, subtitle: String(localized: "\(tabs.count) tabs"),
+                title: device.name, subtitle: tabs.count == 1 ? String(localized: "1 tab") : String(localized: "\(tabs.count) tabs"),
                 image: UIImage(systemName: Self.symbol(for: device.kind)), children: actions)
             menu.accessibilityIdentifier = "otherDevice.\(index)"
             return menu

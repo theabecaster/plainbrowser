@@ -147,6 +147,22 @@ public struct OtherDevice: Hashable, Sendable, Identifiable {
     }
 }
 
+/// One synced thing as a send reads it, in one database snapshot.
+public struct SyncSnapshot: Sendable {
+    public enum Value: Sendable {
+        case value(SyncPayload)
+        /// Gone here: its record is deleted.
+        case gone
+        /// This device had it before the current account: never sent, never deleted there.
+        case excluded
+    }
+
+    public var value: Value
+    public var pending: SyncChange?
+    public var systemFields: Data?
+    public var lastHash: String?
+}
+
 /// What a synced thing holds now, read when its record is sent. Nil from `syncPayload` means it
 /// is gone here: its record is deleted.
 public enum SyncPayload: Hashable, Sendable {
@@ -664,6 +680,26 @@ extension AppDatabase {
         try await writer.read { db in try Self.payload(for: entity, now: now, in: db) }
     }
 
+    /// Everything a send of `entity` carries, read in one snapshot: the value (or that it is gone,
+    /// or never to be sent), the change waiting here, and the server's system fields.
+    public func syncSnapshot(for entity: SyncEntity, recordName: String?, now: Date = Date()) async throws -> SyncSnapshot {
+        try await writer.read { db in
+            let excluded = try Bool.fetchOne(
+                db, sql: "SELECT EXISTS (SELECT 1 FROM \(Schema.syncExcluded) WHERE kind = ? AND key = ?)",
+                arguments: [entity.kind.rawValue, entity.key]) ?? false
+            let pending = try Row.fetchOne(
+                db, sql: "SELECT revision, kind, key, changedAt FROM \(Schema.syncOutbox) WHERE kind = ? AND key = ?",
+                arguments: [entity.kind.rawValue, entity.key]
+            ).flatMap(Self.change)
+            let row = try recordName.flatMap {
+                try Row.fetchOne(db, sql: "SELECT systemFields, lastHash FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [$0])
+            }
+            let value: SyncSnapshot.Value = excluded
+                ? .excluded : try Self.payload(for: entity, now: now, in: db).map { .value($0) } ?? .gone
+            return SyncSnapshot(value: value, pending: pending, systemFields: row?["systemFields"], lastHash: row?["lastHash"])
+        }
+    }
+
     static func payload(for entity: SyncEntity, now: Date, in db: Database) throws -> SyncPayload? {
         // What this device had before another account: never sent to it.
         let excluded = try Set(String.fetchAll(
@@ -812,12 +848,16 @@ extension AppDatabase {
         } else {
             winner = recordName
         }
+        // The stamp of the value held here stays: the caller compared it already.
+        let stamp = try Date.fetchOne(
+            db, sql: "SELECT modifiedAt FROM \(Schema.syncRecord) WHERE kind = ? AND key = ?",
+            arguments: [entity.kind.rawValue, entity.key])
         try db.execute(
             sql: """
-            INSERT OR REPLACE INTO \(Schema.syncRecord) (kind, key, recordName, systemFields, lastHash)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT OR REPLACE INTO \(Schema.syncRecord) (kind, key, recordName, systemFields, lastHash, modifiedAt)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
-            arguments: [entity.kind.rawValue, entity.key, winner, systemFields, hash]
+            arguments: [entity.kind.rawValue, entity.key, winner, systemFields, hash, stamp]
         )
     }
 
@@ -858,10 +898,14 @@ extension AppDatabase {
         recordName: String, payload: SyncPayload, modifiedAt: Date, systemFields: Data?, now: Date, in db: Database
     ) throws {
         let entity = Self.entity(of: payload)
-        try adopt(recordName, for: entity, systemFields: systemFields, hash: payload.fingerprint, modifiedAt: modifiedAt, in: db)
         // Changed here after the other device wrote it: ours wins and goes next. History merges
-        // instead (union of visits), so it always applies.
+        // instead (union of visits), so it always applies. Compared before the record's
+        // bookkeeping changes.
         let localIsNewer = try localWins(entity, over: payload, modifiedAt: modifiedAt, now: now, in: db)
+        try adopt(recordName, for: entity, systemFields: systemFields, hash: payload.fingerprint, modifiedAt: modifiedAt, in: db)
+        // The current account holds it already: it is no longer this device's alone.
+        try db.execute(
+            sql: "DELETE FROM \(Schema.syncExcluded) WHERE kind = ? AND key = ?", arguments: [entity.kind.rawValue, entity.key])
         if !localIsNewer {
             try db.execute(
                 sql: "UPDATE \(Schema.syncRecord) SET modifiedAt = ? WHERE kind = ? AND key = ?",
@@ -886,8 +930,10 @@ extension AppDatabase {
             }
         case .favoritesOrder(let urls):
             guard !localIsNewer else { break }
-            // Kept, so favorites that arrive after it take their place too.
+            // Kept, so favorites that arrive after it take their place too; an older order
+            // waiting here lost.
             try storeFavoritesOrder(urls.map(\.absoluteString), in: db)
+            try db.execute(sql: "DELETE FROM \(Schema.syncOutbox) WHERE kind = ?", arguments: [SyncKind.favoritesOrder.rawValue])
             try orderFavorites(by: urls.map(\.absoluteString), in: db)
         case .readingItem(let synced):
             guard !localIsNewer else { break }
@@ -940,8 +986,9 @@ extension AppDatabase {
         }
         guard let newest = fresh.last else {
             // No new visit, but the page's title came later (it loaded after the visit was sent).
+            // Only for a visit kept here (never one a history delete took) that is the page's newest.
             if let cleanTitle = title.flatMap({ $0.isEmpty ? nil : $0 }), let incoming = visits.map(\.date).max(),
-               let newestLocal, incoming >= newestLocal.addingTimeInterval(-tolerance) {
+               let newestLocal, abs(incoming.timeIntervalSince(newestLocal)) <= tolerance {
                 try HistoryPlace.filter(Column("url") == url).updateAll(db, Column("title").set(to: cleanTitle))
                 try db.execute(
                     sql: "UPDATE \(Schema.historyVisit) SET title = ? WHERE url = ? AND visitedAt BETWEEN ? AND ?",
@@ -1018,6 +1065,13 @@ extension AppDatabase {
                     break
                 }
             }
+        }
+    }
+
+    /// The profiles the tab list on disk names (to check a profile change was written).
+    public func savedProfileIDs() async throws -> [ProfileID] {
+        try await writer.read { db in
+            try String.fetchAll(db, sql: "SELECT id FROM \(Schema.profile)").compactMap(UUID.init(uuidString:))
         }
     }
 

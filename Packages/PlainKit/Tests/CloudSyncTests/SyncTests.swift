@@ -109,6 +109,25 @@ import Testing
         #expect(visits.count == 1)
     }
 
+    @Test func aPageTheNewAccountHasAlreadySyncsAgainAndIsNeverDeletedThere() async throws {
+        let a = try FakeDevice("A", server: server)
+        let b = try FakeDevice("B", server: server)
+        try await a.database.addFavorite(url: url("shared"), title: "Mine")
+        await a.start(account: "first")
+        await a.coordinator.stop()
+        await a.start(account: "second")
+        try await b.database.addFavorite(url: url("shared"), title: "Theirs")
+        await b.start(account: "second")
+        await b.sync(server)
+        await a.fetch(from: server)
+        let favorite = try #require(try await a.database.favorite(for: url("shared")))
+        try await a.database.renameFavorite(id: favorite.id!, title: "Renamed")
+        await a.sync(server)
+        #expect(server.records(ofType: SyncRecordType.favorite).count == 1)
+        await b.fetch(from: server)
+        #expect(try await b.database.favorite(for: url("shared"))?.title == "Renamed")
+    }
+
     @Test func aTitleThatLoadsAfterItsVisitReachesTheOtherDevice() async throws {
         let (a, b) = try await pair()
         let visit = HistoryVisit(url: url("late"), title: nil, visitedAt: Date())

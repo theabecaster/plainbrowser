@@ -139,19 +139,21 @@ final class FakeHost: SyncHost, Sendable {
         self.main = main
     }
 
-    func applyRemoteProfiles(_ profiles: [RemoteProfile]) async {
+    func applyRemoteProfiles(_ profiles: [RemoteProfile]) async -> Bool {
         state.withLock { state in
             state.applied.append(contentsOf: profiles)
             for profile in profiles where !state.profiles.contains(profile.id) { state.profiles.append(profile.id) }
         }
+        return true
     }
 
-    func deleteRemoteProfile(_ id: ProfileID) async {
+    func deleteRemoteProfile(_ id: ProfileID) async -> Bool {
         state.withLock { state in
             state.deleted.append(id)
             state.profiles.removeAll { $0 == id }
             state.databases[id] = nil
         }
+        return true
     }
 
     func profileIDs() async -> [ProfileID] { state.withLock { $0.profiles } }

@@ -56,8 +56,15 @@ public final class CloudKitSync: Sendable {
     /// so a return to Plain is its own reason to look. Not in Low Power Mode: the engine's own
     /// schedule is enough there.
     public func fetchSoon() {
-        guard !ProcessInfo.processInfo.isLowPowerModeEnabled, let engine = state.withLock({ $0 })?.engine else { return }
-        Task(priority: .utility) { try? await engine.fetchChanges() }
+        Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            // A start that an outage stopped (the account status or record id unknown) is tried
+            // again on each return.
+            guard let engine = state.withLock({ $0 })?.engine else { return await checkAccount() }
+            guard await coordinator.isRunning else { return await startCoordinator() }
+            guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+            try? await engine.fetchChanges()
+        }
     }
 
     /// Leaving for the background: this device's tabs and anything waiting go now.

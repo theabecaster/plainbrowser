@@ -165,11 +165,15 @@ let package = Package(
         // Import: zip, bookmark and history files (synthetic fixtures built in the tests), and the
         // merge into a database.
         .testTarget(name: "BrowserImportTests", dependencies: ["BrowserImport", "Storage", "BrowserCore"]),
-        // GRDB stays for the oracle files (Oracle/: the frozen GRDB copies of the records) until
-        // step 3; PlainSQLite for the records' new conformances and the ported tests.
+        // Goldens and Fixtures: the step-0 oracle of the GRDB removal (docs/research/own-sqlite-design.md,
+        // section 8): transcripts, schema and migration checkpoints, query plans, value probes, and
+        // database files GRDB wrote. GRDB stays for the oracle files (Oracle/: the frozen GRDB copies
+        // of the records) until step 3; PlainSQLite for the harness, the records' new conformances
+        // and the ported tests.
         .testTarget(
             name: "StorageTests",
             dependencies: ["Storage", "PlainSQLite", .product(name: "GRDB", package: "GRDB.swift")],
+            resources: [.copy("Goldens"), .copy("Fixtures")],
             swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
         ),
         // The PlainSQLite contract: backend-agnostic, so the step 1 (GRDB) and step 2 (C API)

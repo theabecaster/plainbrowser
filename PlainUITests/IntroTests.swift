@@ -144,8 +144,11 @@ final class IntroTests: XCTestCase {
         waitForSoundtrack(app, "clip:ending")
         // The ending rings out (about 5 s), then the engine is released.
         waitForSoundtrack(app, "stopped:ended", timeout: 12)
+        // The footprint a moment after the engine is released, for the report.
+        waitForSoundtrack(app, "memOff:")
         let log = soundtrackLog(app)
-        XCTAssertTrue(log.hasSuffix("off"), "the soundtrack is not off at the end: \(log)")
+        print("SOUNDTRACK LOG: \(log)")
+        XCTAssertTrue(log.contains(" off "), "the soundtrack is not off at the end: \(log)")
         XCTAssertTrue(log.contains("playing"), "it never played: \(log)")
         // Each scene in order, and a figure with a step change.
         let scenes = log.split(separator: " ").filter { $0.hasPrefix("scene:") }.map(String.init)
@@ -164,10 +167,10 @@ final class IntroTests: XCTestCase {
         skip.tap()
         assertSearchFieldFocused(app)
         waitForSoundtrack(app, "stopped:ended")
+        waitForSoundtrack(app, " off")
         let log = soundtrackLog(app)
         XCTAssertTrue(log.contains("ending:fade"), log)
         XCTAssertFalse(log.contains("clip:ending"), "an ending chord on Skip: \(log)")
-        XCTAssertTrue(log.hasSuffix("off"), log)
     }
 
     /// Isolated runs make no soundtrack unless they ask: no engine, no log.

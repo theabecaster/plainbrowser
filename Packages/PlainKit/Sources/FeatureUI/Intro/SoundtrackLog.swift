@@ -31,6 +31,12 @@ public enum SoundtrackLog {
             case .playing: record("playing")
             case let .silent(reason): record("silent:\(reason.rawValue)")
             }
+            // The app's footprint once the music has played a while, and once it is gone.
+            guard audibility == .playing || audibility == .off else { return }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(audibility == .playing ? 3 : 1.5))
+                record("\(audibility == .playing ? "memPlaying" : "memOff"):\(footprintMB)")
+            }
         }
         let events = Soundtrack.shared.events()
         Task { @MainActor in
@@ -54,5 +60,16 @@ public enum SoundtrackLog {
     }
 
     private static var value: String { entries.joined(separator: " ") }
+
+    /// The process's physical footprint in MB (what Xcode's memory gauge shows), one decimal.
+    private static var footprintMB: String {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        guard result == KERN_SUCCESS else { return "?" }
+        return String(format: "%.1f", Double(info.phys_footprint) / 1_048_576)
+    }
 }
 #endif

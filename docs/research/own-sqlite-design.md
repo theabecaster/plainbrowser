@@ -1683,6 +1683,21 @@ whole suite: `PLAIN_SQLITE_BACKEND=grdb|native`, default native).
   `CREATE TABLE` it answers `tableExists` true from the cache. Step 2 asks SQLite again, so its
   trace can hold one more schema query after a rollback than GRDB's, and a checkpoint inside the
   next transaction can find the schema table locked where GRDB's does not (seeds 114468, 116800).
+- **K16. Gates after the fuzz fixes and the merge of close-out X.** The connection class is
+  `NativeConnection` (`SQLiteConnection` is a GRDB type name; X's gate reviews collisions). X's
+  gate also allows GRDB in the step 2 bench and `BackendKind.grdb` in PlainSQLiteTests (the
+  step 1 oracle, no bridge). TSan: 15 to 21 reports a run, each an `UnsafeContinuation` resume on a
+  serial queue paired with the awaiting task's frame; a 25-line program without PlainSQLite shows
+  the same report, so they come from Swift 6.3's runtime under TSan. One real report is fixed: an
+  empty `StoredRecord.fetchAll` wrote into the shared empty-array storage. ASan: no error. Under
+  either sanitizer, `aStatementWithNoListenerRecordsNothing` (an exit test) fails because its
+  child process aborts; it passes without one. Release bench after K13 to K16 (11 rounds,
+  median, GRDB then step 2, ratio): cursor decode 0.716/0.671 ms 0.94; record fetchAll 1.433/1.216
+  ms 0.85; 20k inserts 11.24/9.677 ms 0.86; 20k updates 14.98/12.88 ms 0.86; 1k-statement tx
+  0.752/0.659 ms 0.88; 20k lookups 20.64/15.10 ms 0.73; 8 readers 23.38/13.01 ms 0.56; open +
+  migrate 2.355/2.150 ms 0.91; trivial read p50 20.04/8.709 µs 0.43, p95 36.67/14.29 µs 0.39;
+  observation p50 23.46/15.08 µs 0.64, p95 41.50/29.67 µs 0.71; footprint growth 4.625/4.453 MB
+  0.96.
 
 ### Deviations recorded by lane F (the freeze as built)
 

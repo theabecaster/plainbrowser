@@ -556,7 +556,7 @@ so two clients never read one signed body two ways:
 | `text` | `text` (1 to 4,000), `mentions` (optional list of account ids, at most 32) | |
 | `card` | `url` (https, ≤ 2,048 bytes); optional: `title` ≤ 300, `caption` ≤ 1,000, `author` ≤ 100, `handle` ≤ 100, `image` (attachment ref), `video` (bool), `duration_ms`, `pages`, `text` ≤ 4,000 | Platform comes from the recipient's own URL recognizer, never from the body. A `card` with only `url` (and `text`) is a card still being built |
 | `media` | `items` (1 to 10 attachment refs); optional `text` ≤ 4,000 | |
-| `reaction` | `target` (client id), `emoji` (one grapheme, ≤ 32 bytes), `remove` (bool) | Target must exist in the conversation |
+| `reaction` | `target` (client id), `target_author` (account id), `emoji` (one grapheme, ≤ 32 bytes), `remove` (bool) | The target is the message of this conversation with that author and client id (client ids are unique only per sender) |
 | `edit` | `target`; `mode` (`text` or `card_data`); for `text`: the new `text`; for `card_data`: the card's optional members above, and `url` | Only the target's sender account and the target's conversation. `text`: within 15 min of the target's `sender_ts` (by the edit's own `sender_ts`), at most 5, applied in conversation `seq` order (an edit with a lower `seq` than one already applied is dropped). `card_data`: once per target, within 24 h, only when the target is a `card` with only `url`; `url` MUST equal the target's; it fills the card and changes no text. Edits of an unsent target are dropped |
 | `unsend` | `target`; `target_seq` (the target's conversation `seq`, which the bundle also states in the clear so the server can recount, `messages-api.md` §7); optional `previous` (`seq`, `sender` account id, `text` ≤ 500 bytes) | Only the target's sender account; within 24 h of the target's `sender_ts`. `previous` is the conversation's message before the target, as the sender saw it, for rebuilding a notification row (NSE rule 9) |
 | `receipt` | `state` (`delivered` or `read`), `targets` (1 to 100 client ids) | To the targets' senders only. `read` only when the sender's read-receipt switch is on |
@@ -564,7 +564,7 @@ so two clients never read one signed body two ways:
 | `profile` | `name` ≤ 64, `avatar` (attachment ref, optional) | Names and avatars are never sent to the server in the clear |
 | `resend_request` | `targets` (1 to 20 client ids) | §11 |
 | `resend` | `original` (`client_id`, `sender_ts`, `membership_version`, `class`, `notify`, `reply` optional, `body_b64` = the original body bytes, base64url) | §11. The only kind allowed above 15,000 bytes: up to 21,000, in bucket 32,768 (below) |
-| `sync` | `op`: `delete_conversation` (`conversation_id`), `mark_unread` (`conversation_id`, `unread` bool), `prefs` (`read_receipts` bool) | Class `self` only. Keeps the account's own devices in step for actions with no server state |
+| `sync` | `op`: `delete_conversation` (`conversation_id`, `through_seq`: the receiving device deletes messages up to that `seq` and keeps newer ones), `mark_unread` (`conversation_id`, `unread` bool), `prefs` (`read_receipts` bool) | Class `self` only. Keeps the account's own devices in step for actions with no server state |
 | `typing` | `on` (bool) | Class `ephemeral` only; dropped if `sender_ts` is more than 30 s old; never recorded against replay |
 
 **Attachment ref:** `id` (server attachment id), `key` (32 bytes, base64url), `sha256` (of the
@@ -678,12 +678,13 @@ Rules:
    number, and it is valid by the table. A row whose `pred_hash` differs, or a second commit at a version already applied with a
    different hash, is `membership_fork`: refused and logged; the conversation shows "Can't verify
    this group." and accepts nothing more. Recovery in v1 is leaving and making a new group. A
-   `commit` row whose hash equals the commit already held at that version is skipped.
+   `commit` row whose hash equals a commit already in the receive chain is skipped; one that
+   equals a commit held only in the send state is applied as any commit row.
 3. An envelope is accepted only if its `membership_version` and `membership_hash` equal the
    chain's version that covers the row's `seq`, and the sender is a member at that version. Row
    `seq` values of one conversation MUST strictly increase in queue order; a lower or repeated one
-   is refused, except a `commit` row equal to a commit the device already holds, which is skipped
-   (a returning device gets the head commit again at enrollment). The server orders every commit and envelope of a conversation by `seq` into each
+   is refused, except a `commit` row equal to a commit already in the receive chain, which is
+   skipped (a returning device gets the head commit again at enrollment). The server orders every commit and envelope of a conversation by `seq` into each
    device's queue, so an honest server never delivers anything else; any other version is refused
    (`not_member`, or `membership_fork` for the same version with another hash). Pending and held
    envelopes are re-checked against the version that covered their own `seq`.
@@ -806,7 +807,9 @@ moderator's tool MUST check: `H` parses (§8); `body_len` = the body's length an
 `sender_device`'s key from a list of `sender_account` that verifies with that account's key, from
 the server's list history (`messages-api.md` §4; kept 90 days after an account is deleted,
 `messages-operations.md`); `recipient_account` is the reporter; `conversation_id` is the reported
-conversation. An item that fails is shown as "Could not be verified" and never as text. A report
+conversation. An item that fails is shown as "Could not be verified" and never as text. A report of an
+edited message carries the original envelope and each `edit` envelope applied to it, each an item
+checked the same way, so the words shown at the time of the report are proven too. A report
 cannot add or change words without failing these checks. It can omit messages: the up to 20
 messages around each reported one are context, not proof that nothing is missing.
 

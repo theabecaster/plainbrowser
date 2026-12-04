@@ -155,6 +155,7 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 | `expire_auth` | 1 h | Auth's expired sessions, challenges, nonces, signup tickets, held handles, 30-day `pending_handle` accounts (auth) |
 | `expire_keys` | 1 day | Dedup keys after 37 days; idempotency keys after 24 hours; `unread_items` after 30 days (wire §7); `rate_counters` after 2 days; upload counters after 7 days; `deletion_list` rows after 35 days |
 | `expire_reports` | 1 day | Moderation 9 |
+| `report_reminder` | 1 h | Nothing. Moderation 6.1's one "Report waiting" push per report |
 | `expire_history` | 1 day | Conversations (with their commits and counting rows) none of whose listed members' accounts exists; then the list history and identity row of a deleted account that signed no remaining commit, is named in no remaining report, and was deleted more than 90 days ago |
 | `sweep` | 1 day | Bucket objects by age (8.2) |
 
@@ -258,7 +259,9 @@ part's name, and the process retries every 60 seconds; it never serves in betwee
    the object's `tags`. Then every banned account and every tombstone whose account id has no
    object is cleared (an unban made after the restore point).
 3. **Deletions.** List `deleted/`. For each object whose account row exists, run the body of
-   the deletion transaction (5.1) inside this one. Then assert that no listed id has an
+   the deletion transaction (5.1) inside this one. Every object, also one whose account the
+   restored database never had, gets its `deletion_list` row with the object's `token_hash`,
+   so a repeat of Delete Account still confirms (auth §8). Then assert that no listed id has an
    account row.
 4. **Removed sign-in methods.** List `removed/`. For each object, delete the Apple identity
    or passkey of that account whose tag (auth §6.3) equals the object's, if the restored

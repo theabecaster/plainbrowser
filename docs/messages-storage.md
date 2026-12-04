@@ -292,11 +292,14 @@ CREATE INDEX message_on_mentions ON message(conversation_id, sort_key) WHERE men
 CREATE INDEX message_on_reply_to ON message(reply_to_id) WHERE reply_to_id IS NOT NULL;
 
 CREATE TABLE message_evidence (
-  message_id INTEGER PRIMARY KEY REFERENCES message(id) ON DELETE CASCADE,
+  id INTEGER PRIMARY KEY,
+  message_id INTEGER NOT NULL REFERENCES message(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,
   author_device TEXT NOT NULL,
   evidence BLOB NOT NULL,
   keep_until INTEGER NOT NULL
 );
+CREATE INDEX message_evidence_on_message ON message_evidence(message_id, seq);
 CREATE INDEX message_evidence_on_keep ON message_evidence(keep_until);
 
 CREATE TABLE message_edit (
@@ -577,8 +580,9 @@ END;
   `seq` is ignored (D2).
 - `message.reply_to_*`: the target's author and client id are always kept; `reply_to_id` is set
   when the target is present locally ("Original message not available" otherwise).
-- `message_evidence`: one row per received message while it may be reported (D6), deleted at
-  `keep_until` (30 days).
+- `message_evidence`: one row for each received message and one for each text edit applied to
+  it, while it may be reported (D6), deleted at `keep_until` (30 days). A report of an edited
+  message sends them all, so the text on screen is proven (protocol §12).
 - `conversation.preview_message_id`: the list row's preview. Not a foreign key; it is recomputed in
   the same transaction as any change to the newest messages.
 - `conversation.summary_unread`, `summary_last_seq`: this conversation's `unread` and `last_seq`
@@ -625,7 +629,8 @@ END;
   - `conversation.ingest_seq`: the highest `seq` of any `envelope` or `commit` row processed for
     the conversation, whatever its outcome, set in the row's batch. A row whose `seq` is not above
     it is refused (protocol §10 rule 3). A `commit` row equal to a commit already held is
-    skipped before this check (a returning device gets its head commits again). It is not
+    skipped before this check when it is already in the receive chain (`received` 1; a returning
+    device gets its head commits again); one held with `received` 0 is applied and becomes 1. It is not
     `last_seq`, which follows stored messages and the outbox's answers. A rebind keeps it: `seq` belongs to the conversation, not the device.
 - `report_outbox`: a report the user confirmed, as the exact request bytes (manifest, items and
   signature, wire §12), written in one transaction when they tap Send. Because it holds the
@@ -735,10 +740,11 @@ batch.
     server, so it is kept until answered, and the unsend is queued after it (S6.16 keeps the
     order); the local erasure happens at once either way.
 - **S6.6a Deleting a conversation** is one transaction: `cleared_seq = last_seq` and state 3 (a
-  tombstone); its `message` rows deleted (cascading to evidence, edit history, reactions and
+  tombstone; a `sync` from another device uses its `through_seq` instead, deletes only messages
+  up to it, and leaves the conversation active if newer ones remain); its `message` rows deleted (cascading to evidence, edit history, reactions and
   attachment rows, whose files S13.1 removes; the FTS triggers remove the words); its
   `pending_effect`, `draft`, `outbox` and `sent_record` rows (with their audiences) deleted; its
-  `held_envelope` rows deleted by `conversation_server_id`; a `sync` item (`delete_conversation`)
+  `held_envelope` rows deleted by `conversation_server_id`; a `sync` item (`delete_conversation` with `through_seq` = that `cleared_seq`)
   queued for the account's other devices. S10.4's checkpoint follows. Nothing of it can be
   resent afterwards (protocol §11 rule 2).
 - **S6.7 Cursor.** The same transaction sets `account.queue_committed = max(queue_committed,
@@ -811,7 +817,7 @@ batch.
 
   | Answer | Kind `message` | Kinds `edit`, `reaction`, `unsend`, `receipt`, `control` |
   |---|---|---|
-  | accepted, with `seq` | `message.state` sent unless 4, `seq` and `sort_key` set; outbox row deleted; outgoing attachments `sent` and installed (S12.4) | outbox row deleted; for an edit, `last_effect_seq` = `max(last_effect_seq, the answer's seq)` |
+  | accepted, with `seq` | `message.state` sent unless 4, `seq` and `sort_key` set; outbox row deleted; outgoing attachments `sent` and installed (S12.4) | outbox row deleted; for an edit: if the answer's `seq` is above `last_effect_seq`, the edit's content (from the outbox row) is written again and `last_effect_seq` set to it, because an edit from another device may have replaced the optimistic one; if it is below, the newer edit stands. Either way every device ends with the edit of the highest `seq` |
   | `id_reused` (D7, D13) | as accepted, with the answer's `seq`: a bundle from this device with this id is committed. It cannot happen in an honest flow (protocol §14) and is logged | outbox row deleted |
   | stale membership, stale prekey, changed device list | back to `ready`, bundle cleared, resealed at once | same |
   | definitive refusal (blocked, not a member, too large) | outbox `failed`; message failed ("Not Delivered", Retry) | outbox row deleted. An edit or reaction is reverted to its `rollback` state only if no newer own edit or reaction of the same message (or reactor) is applied; otherwise the newer one stands and the refused one is dropped, and an edit's `message_edit` row is removed. An unsend stays erased on this device and the UI says it could not be unsent for everyone (string: D11) |
@@ -827,8 +833,8 @@ batch.
 
 - **S6.18 Self copies merge.** A self copy (class `self`, "sent by you") is handled by its kind:
   - an edit, reaction, unsend or receipt of this account's: from this device, its replay record
-    already exists (S6.13), so it is a replay and changes nothing except, for an edit, setting
-    `last_effect_seq` to its `seq` when higher; from another device, it is an effect under S6.6,
+    already exists (S6.13), so it is a replay and changes nothing except, for an edit, S6.15's
+    acceptance rule with the copy's `seq`; from another device, it is an effect under S6.6,
     with this account as author;
   - a message with client id X is matched on `message_on_client` (conversation, this account's
     contact id, X). No row: inserted as an own message, state sent. A row exists: it fills only
@@ -884,7 +890,7 @@ batch.
      a crash finds them there.
   3. One transaction: insert the `message` (queued) with `ON CONFLICT(conversation_id, author_id,
      client_id) DO NOTHING`. If that changed no row (a self copy committed since step 1), insert
-     nothing else: this is the self-copy-first path. Otherwise insert one outgoing `attachment`
+     only what step 1 inserts (`sent_record`, `sent_audience`): this is the self-copy-first path. Otherwise insert one outgoing `attachment`
      row per payload, the replay record, and the `outbox` row, `source` 1. With `bundle.bin`: the attachments
      `finalized` with its server ids, keys, hashes and `expires_at`, and the outbox `sealed` with
      its exact bytes. Without it: the attachments `local` and the outbox `waiting`, so the app
@@ -1056,8 +1062,10 @@ and the session token are this-device-only Keychain items.
     the same bytes.
   - **Another account.** Every sign-in answer carries the account id. If it is not
     `account.account_id`, this database belongs to someone else: the engine runs S11.6 steps 1 to
-    4 and 6 for the old account as a sign-out (no server call: the token for it is gone) before
-    it creates anything for the new one. A rebind happens only for the same account.
+    4 for the old account as a sign-out, then deletes the marker and publishes `session` as
+    signed in with the next generation. There is no server call and no token deletion: the old
+    token is gone, and the token in the Keychain is the new account's. Only then does it create
+    anything for the new one. A rebind happens only for the same account.
   - **Missing or different** (restored onto another iPhone, or the Keychain was reset), **or the
     device signs in again after its session ended** (a revoked or expired session, a server
     restore; the session is then unbound, and the old device id never binds again, D16): the
@@ -1070,12 +1078,13 @@ and the session token are this-device-only Keychain items.
     Delivered", Retry), never resent: their bundles were sealed by the old device. Queued
     reports (`report_outbox`) are signed again by the new device key, same `report_id` and
     evidence; if the old one had already arrived, the server answers `report_conflict` and the
-    row is deleted. The enrollment list drops the old `device_id` (protocol §5 "Returning"). Blocks are
-    re-sent before anything else (wire §8). The engine registers new device keys (protocol,
+    row is deleted. The enrollment list drops the old `device_id` (protocol §5 "Returning"). The order after
+    sign-in is: read the own list, enroll, re-send blocks (wire §8), then push registration, the
+    stream and the queue. The engine registers new device keys (protocol,
     auth), then in one transaction: sets the new `device_id`, `device_key_hash`,
     `queue_committed = 0`, `queue_acked = 0`; deletes `own_prekey` and `queue_hold`; makes every
-    device removal final (`removed` 2, `removed_at_q` 0: queue numbers start again, and an old
-    position must never make a removed device valid); for every
+    device removal final (`removed` 2, `removed_at_q` 0) and sets every `candidate_q` to 0
+    (queue numbers start again, and an old position must never make a removed device valid); for every
     outbox item not accepted, deletes it and marks its message failed ("Not Delivered", Retry
     with a new client id). Why not resend them: the old bundles are signed by the old device key,
     and the server's duplicate key includes the sender device. Accepted limit: if such a message
@@ -1088,8 +1097,11 @@ and the session token are this-device-only Keychain items.
     after the new device key is in the Keychain under the name `device-key.pending`; (2) the
     request is sent, and repeated unchanged until it is answered (the server replays the stored
     answer, and answers `200` to a session already bound to that device id however much later,
-    wire §3); on `version_conflict` or `too_many_devices` the row and the pending key are
-    replaced with a newly signed request; (3) on `200`, the pending key becomes `device-key`, and
+    wire §3); on a refusal that proves nothing was enrolled (`version_conflict`, `too_many_devices`,
+    `clock_ahead` for a list signed too long ago) the request is signed again for the same
+    pending device; on `session_invalid` the local rebind completes as in step 3 with no
+    session (if the enrollment had committed, that device's session has ended since; if not, the
+    server never saw the id), and the next sign-in is an ordinary return that drops that id; (3) on `200`, the pending key becomes `device-key`, and
     the rebind transaction above also deletes the `pending_rebind` row. At every open, a
     `pending_rebind` row is resumed at step 2 before the binding check runs, and the check treats
     the pending key as this device's.
@@ -1138,7 +1150,8 @@ and the session token are this-device-only Keychain items.
   finishing before the next:
   1. Publish the marker `Messages.deleting` by durable rename. It names the operation (`signOut`
      or `deleteAccount`) and holds what the later steps need once the database is gone: the
-     account id, the handle, this device's id, and, for Sign Out with the account key present,
+     account id, the handle, this device's id, the account's passkey credential ids (to report them
+     unknown after Delete Account, auth §5.1), and, for Sign Out with the account key present,
      the signed device list without this device.
   2. Publish `session` as signed out with the next generation. From here no new record is
      importable.

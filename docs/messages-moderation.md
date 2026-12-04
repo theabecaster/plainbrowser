@@ -133,7 +133,7 @@ sent to Plain."). The request is the wire spec's §12; the signed manifest is pr
 | `category` | 1 to 5 (section 3) |
 | `note` | Optional. At most 280 Unicode scalar values and 1,120 UTF-8 bytes. **Normalized** means: no character that 6.3's output rule escapes, and no Unicode white space at either end; no other change (no Unicode normalization form). The device normalizes before it signs. The server refuses (`400 malformed`) a note that is not normalized or whose UTF-8 bytes do not hash to the manifest's `note_hash` |
 | `reported_account_ids` | 1 to 5 accounts, sorted, unique, none the reporter |
-| items with role `chosen` | 1 to 10 |
+| items with role `chosen` | 1 to 10. An edited message is sent as its original envelope and each applied `edit` envelope, each an item with the message's role (protocol §12) |
 | items with role `context` | 0 to 40: the app offers up to 20 messages around each chosen one |
 | all items | At most 50, each at most 64 KiB (`H`, body and signature together), the request at most 2 MiB (wire) |
 | `created_at`, `manifest_sig` | Protocol §12 |
@@ -184,7 +184,8 @@ unverified report costs at most 2 MiB; 10 a day per account and `max_accounts` b
   data, and `badge` = that account's unread message count as in every alert (plan section 3,
   decision 4); a report never changes the count. At most one such push per 10 minutes; reports in between send none.
 - If a report is still `open` 20 hours after receipt, one more push: "Report waiting". Then
-  none for that report.
+  none for that report. The hourly `report_reminder` job (operations 5.4) sends it and sets the
+  report's `reminded_at` in the same transaction that claims it, so it is sent at most once.
 - A push can fail. The owner runs `plain-server reports list` every day; that routine, not the
   push, is what the response target of section 10 rests on.
 
@@ -217,7 +218,7 @@ Only what the reporter's device sent, plus facts the server already holds.
 
 - The category, the note, the reporter's handle, the line "Selected by the reporter. Messages
   may be missing."
-- Each item in `sender_ts` order: `chosen` or `context`; the sender's handle (or "deleted
+- Each item in `sender_ts` order (an `edit` item prints as "Edit:" under its message): `chosen` or `context`; the sender's handle (or "deleted
   account"); the sender's time; then either the text, or "Could not be verified" and nothing
   else.
 - **An item verifies** when every check of protocol §12 passes: `H` and the body parse, the body

@@ -452,8 +452,8 @@ devices in any conversation, already queued ones become `void`, and no pushes. S
 The blocked side is not told; its sends succeed. A block is mirrored to the account's other
 devices as a `block` row.
 
-**[app]** After every sign-in, before it registers a push token, opens a stream or reads its
-queue, the app calls `GET /v1/blocks` and `PUT`s every account its own database holds as blocked
+**[app]** After every sign-in and enrollment (blocks need a bound session), before it registers a
+push token, opens a stream or reads its queue, the app calls `GET /v1/blocks` and `PUT`s every account its own database holds as blocked
 that the answer lacks. The device's database is the second copy of its blocks, so a block survives
 a server restore (operations 7.5).
 

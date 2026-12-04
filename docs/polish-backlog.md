@@ -86,6 +86,10 @@ and the pill's halo over dark pages are under "Device pass").
 
 ### iCloud sync (2026-12-03, sync lane reviews)
 
+- After an account switch, history from before the switch is kept out of the new account's clears
+  by date (`eligibleSince`). The new account's own older visits, fetched after the switch, fall
+  before that date too, so its later clears leave them. Track each visit's account instead.
+
 - On Other Devices lists devices newest first in the tabs menu, but the switcher's More menu (a
   menu opening upward) shows them in reverse. Pick one order rule for both (`preferredElementOrder`).
 - The first sync marks every existing thing in one write transaction (an INSERT…SELECT per kind,

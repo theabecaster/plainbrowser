@@ -192,6 +192,19 @@ import Testing
         #expect(try await workDatabase.recentVisits(limit: 10).count == 1)
     }
 
+    @Test func aProfileDeletionFromAnAccountThatNeverHadItDeletesNothing() async throws {
+        let a = try FakeDevice("A", server: server)
+        let work = UUID()
+        try await a.database.insertTestProfile(id: work, name: "Work", position: 1)
+        a.host.addProfile(work)
+        await a.start(account: "first")
+        await a.coordinator.stop()
+        await a.start(account: "second")
+        let id = CKRecord.ID(recordName: work.uuidString, zoneID: SyncZone.plain)
+        await a.coordinator.fetched(modifications: [], deletions: [(id, SyncRecordType.profile)])
+        #expect(a.host.deleted.isEmpty)
+    }
+
     @Test func theNewAccountsClearNeverTouchesHistoryKeptFromTheLastAccount() async throws {
         let a = try FakeDevice("A", server: server)
         let b = try FakeDevice("B", server: server)

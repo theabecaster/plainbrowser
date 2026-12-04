@@ -168,7 +168,7 @@ public actor SyncCoordinator {
             let marking = started == account || (started == nil && previouslySeen.isSubset(of: [account]))
             do {
                 marked = try await database.startSyncTracking(
-                    account: account, markingExisting: marking, resetting: started != nil && started != account, now: now())
+                    account: account, markingExisting: marking, resetting: started != account && (started != nil || database.isSyncTracking), now: now())
             } catch {
                 return nil
             }
@@ -496,6 +496,9 @@ public actor SyncCoordinator {
                 try? await main.removeOtherDevice(id: id.recordName)
                 devicesChanged = true
             case SyncRecordType.profile:
+                // Only a profile this account knows (its record was sent or fetched here since the
+                // account started): never one kept from another account.
+                guard (try? await main.syncEntity(forRecordName: id.recordName)) != nil else { continue }
                 try? await main.applySyncDeletion(recordName: id.recordName)
                 if let profile = UUID(uuidString: id.recordName), profile != Profile.defaultID,
                    await host?.deleteRemoteProfile(profile) == false {

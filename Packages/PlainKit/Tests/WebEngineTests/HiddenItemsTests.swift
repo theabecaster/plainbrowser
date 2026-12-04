@@ -294,7 +294,7 @@ struct HiddenItemsTests {
         var shown = false
         for _ in 0..<40 where !shown {
             try await Task.sleep(for: .milliseconds(50))
-            shown = try await display("promo-box", webView) == "block"
+            shown = try await display("promo-box", webView) == "flex"
         }
         #expect(shown)
         try await Task.sleep(for: .milliseconds(400))

@@ -50,6 +50,7 @@ import WebKit
             return .html("""
                 <!doctype html><title>Page</title><body>
                 <img src="/tracker.gif?a=1"><img src="/ok.gif"><script src="/tracker.js"></script>
+                <script>addEventListener('pageshow', (e) => { if (e.persisted) window.restored = true; });</script>
                 </body>
                 """)
         // The page's own policy refuses another origin's image: an error, but not Plain's block.
@@ -95,6 +96,32 @@ import WebKit
 
         try await harness.load("/plain", in: tab)
         #expect(tab.blockedTrackers.count == 0)
+    }
+
+    /// A page back from the back-forward cache loads nothing again, yet shows its count again:
+    /// its script reports what it reported before, as a page shown now.
+    @Test func aPageBackFromTheCacheShowsItsCountAgain() async throws {
+        let (rules, storeURL) = try await makeRules()
+        defer { try? FileManager.default.removeItem(at: storeURL) }
+        let harness = try await Harness(contentRules: rules, route: Self.route)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        var reported: [String] = []
+        tab.onTrackersBlocked = { _, trackers, _ in reported += trackers }
+        try await harness.load("/page", in: tab)
+        try await waitUntil("trackers counted") { tab.blockedTrackers.count == 1 }
+        try await harness.load("/plain", in: tab)
+        #expect(tab.blockedTrackers.count == 0)
+
+        tab.goBack()
+        let page = harness.server.url("/page")
+        try await harness.waitForLoad(of: page, in: tab)
+        let restored = try await harness.evaluate("window.restored === true", in: tab) as? Bool
+        #expect(restored == true, "the page came back from the back-forward cache")
+        try await waitUntil("the count again") { tab.blockedTrackers.count == 1 }
+        // Told again: the 30 days' rows are one per day, site and tracker, so this adds no row.
+        #expect(reported == ["tracker.test", "tracker.test"])
     }
 
     @Test func aLoadThePagesOwnPolicyRefusedIsNotReported() async throws {

@@ -6804,7 +6804,8 @@ days, as Safari does. Research and sources: the lane's plan (WebKit SPI, DuckDuc
   are attached to that web view, unchanged since the page committed
   (`ContentBlocker.countingToken(for:)`), so the error was the block. It undercounts (`fetch`,
   beacons, images never added to the page, iframes, domain-limited and generic rules aren't
-  seen, nor a page restored from the back-forward cache, whose reports carry its old start). One
+  seen). A page back from the back-forward cache sends what it reported again, stamped with when
+  it was shown, so its count shows again; the 30 days' rows are a set, so nothing counts twice. One
   known way to count a load that didn't happen: a page's own script that rewrites a started
   `<script>`'s `src` to a tracker address our rules block outright before the first load fails.
   Only that page can do it, to its own count; catching it would need a MutationObserver on
@@ -6834,3 +6835,17 @@ days, as Safari does. Research and sources: the lane's plan (WebKit SPI, DuckDuc
   remove it in order with history, and a judgement landing after a clear never writes a time it
   covered. 30 days (`FixedChoices.privacyReportDays`), pruned by daily maintenance and left out of
   reads. Never for a private tab: its page count is memory only, and its sheet has no Last 30 Days.
+- **Host names wrap anywhere, never hyphenated** (`HostWrapping`): at the large sizes Text
+  hyphenated "googletagman-ager.com", which reads as another host. A zero-width space between
+  the characters gives every place a break and no word to hyphenate; VoiceOver reads the host.
+
+## Sheet headers keep the title clear of Done and Back (2026-12-03, privreport lane)
+
+- **Cause:** the header gave each side an equal share of what the title left, and the title had
+  layout priority. With one side empty (Done alone), a long title at the accessibility sizes
+  took the empty share and ran into Done (Privacy Report on the SE at AX3: 8 pt apart).
+- **Chosen:** `SheetHeaderLayout` puts the sides in the corners and centers the title on the
+  header, giving it only the width that keeps 12 pt (`Spacing.m`) from the wider side on both
+  sides. The title then scales down to 80% (`SheetHeader.titleScaleFloor`) and only then
+  truncates; it stays one line, at most the accessibility1 size, as before. Every sheet uses it.
+

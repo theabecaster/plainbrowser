@@ -32,7 +32,42 @@ public final class PrivacyReportModel {
     }
 }
 
+/// Host names as the report shows them: they wrap between any two characters and never gain a
+/// hyphen. Text hyphenates a long word at the large sizes ("googletagman-ager.com" reads as a
+/// different host), so a zero-width space between the characters gives every place a break and
+/// no word to hyphenate; VoiceOver and the UI tests read the host itself.
+enum HostWrapping {
+    static func breakable(_ host: String) -> String {
+        host.map(String.init).joined(separator: "\u{200B}")
+    }
+}
+
 #if os(iOS)
+/// A host name (`HostWrapping`), read by VoiceOver as itself.
+struct HostText: View {
+    let host: String
+
+    init(_ host: String) { self.host = host }
+
+    var body: some View {
+        Text(verbatim: HostWrapping.breakable(host)).accessibilityLabel(host)
+    }
+}
+
+/// `ValueLabel` with a host name for its title.
+struct HostValueLabel: View {
+    let host: String
+    let value: String
+
+    var body: some View {
+        LabeledContent {
+            Text(value).foregroundStyle(.secondary)
+        } label: {
+            HostText(host)
+        }
+    }
+}
+
 /// The page's trackers, for the sheet Site Settings opens.
 public struct PageTrackersReport: Sendable {
     public let site: String
@@ -80,7 +115,7 @@ public struct PagePrivacyReportView: View {
                             TrackerRow(name: item.tracker, detail: Self.detail(item))
                         }
                     } header: {
-                        Text(page.site)
+                        HostText(page.site)
                     } footer: {
                         SettingsFooter(page.isPrivate ? Wording.privacyReportPrivateFooter : Wording.privacyReportFooter)
                     }
@@ -137,12 +172,12 @@ public struct PrivacyReportView: View {
                     }
                     Section("Trackers") {
                         ForEach(summary.trackers) { entry in
-                            ValueLabel(entry.name, value: Wording.sites(entry.count))
+                            HostValueLabel(host: entry.name, value: Wording.sites(entry.count))
                         }
                     }
                     Section("Sites") {
                         ForEach(summary.sites) { entry in
-                            ValueLabel(entry.name, value: Wording.trackers(entry.count))
+                            HostValueLabel(host: entry.name, value: Wording.trackers(entry.count))
                         }
                     }
                 }
@@ -170,9 +205,9 @@ private struct TrackerRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(name)
+            HostText(name)
             if let detail {
-                Text(detail)
+                HostText(detail)
                     .font(.footnote)
                     .foregroundStyle(Style.inkSecondary)
                     // Every host at the accessibility sizes, where two lines hold a word or two.

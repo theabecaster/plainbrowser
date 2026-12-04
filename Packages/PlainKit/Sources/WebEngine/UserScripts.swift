@@ -204,7 +204,10 @@ enum UserScripts {
     /// no wrapped `fetch` or `XMLHttpRequest` a page could notice or break on. Each address once
     /// per document, at most `blockedLoadsPerPage`, sent together `blockedLoadBatchDelay` after
     /// the first. A load the page's own Content Security Policy refused (its origin got a
-    /// `securitypolicyviolation`) is left out: Plain didn't block it.
+    /// `securitypolicyviolation`) is left out: Plain didn't block it. A page back from the
+    /// back-forward cache sends what it reported again, stamped with when it was shown: its
+    /// count starts empty at the commit, and the 30 days' rows are one per day, site and tracker,
+    /// so nothing is counted twice.
     static let blockedLoadsSource = """
         (() => {
           const kinds = { IMG: 'image', INPUT: 'image', SCRIPT: 'script', VIDEO: 'media', AUDIO: 'media', SOURCE: 'media', TRACK: 'media' };
@@ -212,6 +215,13 @@ enum UserScripts {
           const seen = new Set();
           let queued = [];
           let timer = 0;
+          // What this document reported, and when it was last shown: a page back from the
+          // back-forward cache reports it again as a page shown now (its count starts empty).
+          const reported = [];
+          let shownAt = performance.timeOrigin;
+          const post = (loads) => {
+            try { webkit.messageHandlers.\(blockedLoadsHandlerName).postMessage({ origin: shownAt, loads }); } catch (e) {}
+          };
           const origin = (url) => { try { return new URL(url).origin; } catch (e) { return null; } };
           addEventListener('securitypolicyviolation', (event) => {
             if (!event.isTrusted || !/^https?:/i.test(event.blockedURI || '')) return;
@@ -223,8 +233,9 @@ enum UserScripts {
             const loads = queued.filter((load) => !refused.has(origin(load[0])));
             queued = [];
             if (!loads.length) return;
-            // The document's start, so the app can tell this page's reports from a page before it.
-            try { webkit.messageHandlers.\(blockedLoadsHandlerName).postMessage({ origin: performance.timeOrigin, loads }); } catch (e) {}
+            reported.push(...loads);
+            // When the document was shown, so the app can tell this page's reports from a page before it.
+            post(loads);
           };
           addEventListener('error', (event) => {
             if (!event.isTrusted) return;
@@ -255,6 +266,11 @@ enum UserScripts {
             if (!timer) timer = setTimeout(flush, \(Int(FixedChoices.blockedLoadBatchDelay / .milliseconds(1))));
           }, true);
           addEventListener('pagehide', () => { if (timer) { clearTimeout(timer); flush(); } });
+          addEventListener('pageshow', (event) => {
+            if (!event.persisted) return;
+            shownAt = performance.timeOrigin + performance.now();
+            if (reported.length) post(reported);
+          });
         })();
         """
 

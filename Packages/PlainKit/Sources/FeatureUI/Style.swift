@@ -100,28 +100,28 @@ struct SheetHeader<Leading: View, Trailing: View>: View {
     /// The header's safe area insets at its sides (the system's vertical bar, a landscape notch).
     @State private var safeInsets = EdgeInsets()
 
+    /// How far the title shrinks before it truncates: a long title at the accessibility sizes
+    /// keeps its last word (most are one or two words) without turning small beside Done.
+    static var titleScaleFloor: CGFloat { 0.8 }
+
     /// The list's card margin: 16 pt, in a compact sheet and in the Duo's regular-width inner
     /// sheet alike (measured, 2026-11-28; the largest iPhones' lists take 20).
     private let margin = Spacing.l
 
     var body: some View {
-        // Each side takes the same share of the width, so the title stays centered whatever the
-        // two sides hold, and takes the room left before it truncates. The clear line makes each
-        // side fill its share, so the side's own alignment puts its control in the corner: with
-        // the ZStack's default (center) alignment Done sat in the middle of the trailing share,
-        // far in from the edge on a wide sheet (owner feedback, Duo inner screen, 2026-11-28).
-        HStack(spacing: Spacing.s) {
-            ZStack(alignment: .leading) { Color.clear.frame(height: 1); side(leading) }
-                .frame(maxWidth: .infinity, alignment: .leading)
+        // The two sides sit in the corners and the title is centered between them, kept clear
+        // of the wider side on both sides (`SheetHeaderLayout`): at the accessibility sizes it
+        // first scales down a little, then truncates, and never meets Done or Back.
+        SheetHeaderLayout(gap: Spacing.m) {
+            side(leading)
             Text(title)
                 .font(.system(.headline, design: .serif))
                 .foregroundStyle(Style.ink)
                 .lineLimit(1)
+                .minimumScaleFactor(Self.titleScaleFloor)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .accessibilityAddTraits(.isHeader)
-                .layoutPriority(1)
-            ZStack(alignment: .trailing) { Color.clear.frame(height: 1); side(trailing) }
-                .frame(maxWidth: .infinity, alignment: .trailing)
+            side(trailing)
         }
         .frame(minHeight: Metrics.tapTarget)
         // Done, Back and Clear line up with the edges of the list's cards. As for the cards, the
@@ -142,10 +142,43 @@ struct SheetHeader<Leading: View, Trailing: View>: View {
     /// the title truncates first. At the accessibility sizes Done wrapped a letter or two per
     /// line ("D / on / e") beside "Archived Tabs".
     private func side(_ content: some View) -> some View {
-        content
+        // In a ZStack, so an empty side is still one (zero-width) part of the layout.
+        ZStack { content }
             .lineLimit(1)
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .fixedSize()
+    }
+}
+
+/// The header's three parts: leading in the leading corner, trailing in the trailing corner, the
+/// title centered on the header (not on the space between the sides) and given only the width
+/// that keeps `gap` from the wider side on both sides, so a long title or a large text size never
+/// pushes it off center or against a button. Laid out by the sides' natural widths.
+struct SheetHeaderLayout: Layout {
+    let gap: CGFloat
+
+    private func sideWidth(_ subviews: Subviews) -> CGFloat {
+        max(subviews[0].sizeThatFits(.unspecified).width, subviews[2].sizeThatFits(.unspecified).width)
+    }
+
+    private func titleWidth(in width: CGFloat, _ subviews: Subviews) -> CGFloat {
+        max(0, width - 2 * (sideWidth(subviews) + gap))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 3 else { return .zero }
+        let width = proposal.width ?? (subviews.map { $0.sizeThatFits(.unspecified).width }.reduce(0, +) + 2 * gap)
+        let title = subviews[1].sizeThatFits(ProposedViewSize(width: titleWidth(in: width, subviews), height: nil))
+        let height = max(title.height, subviews[0].sizeThatFits(.unspecified).height, subviews[2].sizeThatFits(.unspecified).height)
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 3 else { return }
+        let titleProposal = ProposedViewSize(width: titleWidth(in: bounds.width, subviews), height: nil)
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .unspecified)
+        subviews[1].place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: titleProposal)
+        subviews[2].place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
     }
 }
 

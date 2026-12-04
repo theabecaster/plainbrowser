@@ -63,4 +63,87 @@ final class Benchmarks: XCTestCase {
             wait(for: [done], timeout: 30)
         }
     }
+
+    // Lane K additions. Each runs on `PLAIN_SQLITE_BACKEND`'s backend.
+
+    /// Runs `body` as one awaited unit inside `measure`.
+    func measureAsync(_ body: @escaping @Sendable () async throws -> Void) {
+        measure(metrics: metrics) {
+            let done = expectation(description: "done")
+            Task {
+                do { try await body() } catch { XCTFail("\(error)") }
+                done.fulfill()
+            }
+            wait(for: [done], timeout: 60)
+        }
+    }
+
+    /// 1,000 awaited trivial reads, one after the other: the per-read hop and transaction cost.
+    func testThousandAwaitedTrivialReads() throws {
+        let writer = database.writer
+        measureAsync {
+            for _ in 0..<1_000 { _ = try await writer.read { db in try Int.fetchOne(db, sql: "SELECT 1") } }
+        }
+    }
+
+    /// The same on a file pool, where reads run on a reader connection.
+    func testThousandAwaitedTrivialPoolReads() throws {
+        let pool = try TestDatabase(.pool)
+        // XCTest runs on main, where a file pool's bootstrap traps (P1): set up asynchronously.
+        let writer = pool.writer
+        let created = expectation(description: "created")
+        Task {
+            try await writer.write { db in try db.execute(sql: "CREATE TABLE t (x)") }
+            created.fulfill()
+        }
+        wait(for: [created], timeout: 10)
+        measureAsync {
+            for _ in 0..<1_000 { _ = try await writer.read { db in try Int.fetchOne(db, sql: "SELECT 1") } }
+        }
+    }
+
+    /// 20,000 lookups by id in one read, through a cached statement.
+    func testTwentyThousandLookupsByIDInOneRead() throws {
+        let writer = database.writer
+        measureAsync {
+            let total = try await writer.read { db in
+                let statement = try db.cachedStatement(sql: "SELECT name FROM item WHERE id = ?")
+                var total = 0
+                for index in 0..<20_000 {
+                    total += try String.fetchOne(statement, arguments: [index % 10_000 + 1])!.utf8.count
+                }
+                return total
+            }
+            XCTAssertGreaterThan(total, 0)
+        }
+    }
+
+    /// 20,000 cached inserts, then 20,000 cached updates, each in one write transaction.
+    func testTwentyThousandCachedInserts() throws {
+        let writer = database.writer
+        try database.writer.bootstrapWrite { db in try db.execute(sql: "CREATE TABLE bench (id INTEGER PRIMARY KEY, a, b)") }
+        measureAsync {
+            try await writer.write { db in
+                try db.execute(sql: "DELETE FROM bench")
+                for index in 0..<20_000 {
+                    try db.cachedStatement(sql: "INSERT INTO bench (id, a, b) VALUES (?, ?, ?)").execute(arguments: [index, "name \(index)", Double(index)])
+                }
+            }
+        }
+    }
+
+    func testTwentyThousandCachedUpdates() throws {
+        let writer = database.writer
+        try database.writer.bootstrapWrite { db in
+            try db.execute(sql: "CREATE TABLE bench (id INTEGER PRIMARY KEY, a, b)")
+            try db.execute(sql: "WITH RECURSIVE c(x) AS (SELECT 0 UNION ALL SELECT x + 1 FROM c LIMIT 20000) INSERT INTO bench SELECT x, 'a', 0 FROM c")
+        }
+        measureAsync {
+            try await writer.write { db in
+                for index in 0..<20_000 {
+                    try db.cachedStatement(sql: "UPDATE bench SET a = ?, b = ? WHERE id = ?").execute(arguments: ["name \(index)", Double(index), index])
+                }
+            }
+        }
+    }
 }

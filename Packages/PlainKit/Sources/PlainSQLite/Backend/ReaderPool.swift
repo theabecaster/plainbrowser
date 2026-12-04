@@ -315,6 +315,8 @@ final class ReaderPool: @unchecked Sendable {
         var idle: Int, inUse: Int, opened: Int, opening: Int, waiters: Int
     }
 
+    var isClosed: Bool { state.withLock { $0.closed } }
+
     var snapshot: Snapshot {
         state.withLock {
             Snapshot(idle: $0.idle.count, inUse: $0.inUse.count, opened: $0.opened, opening: $0.opening, waiters: $0.waiters.count)

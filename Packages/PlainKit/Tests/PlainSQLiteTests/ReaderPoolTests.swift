@@ -17,9 +17,7 @@ import Testing
             afterPendingIssued: (@Sendable (UInt64) async -> Void)? = nil,
             openReader: (@Sendable () throws -> Void)? = nil
         ) throws {
-            directory = FileManager.default.temporaryDirectory
-                .appending(path: "PlainSQLiteTests-\(UUID().uuidString)", directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            directory = try TestFolders.make("PlainSQLiteTests")
             pool = try NativeDatabasePool(
                 path: directory.appending(path: "db.sqlite").path, label: "ReaderPoolTests", readerCount: readerCount,
                 afterPendingIssued: afterPendingIssued, openReader: openReader, prepare: { _ in }
@@ -29,7 +27,7 @@ import Testing
 
         deinit {
             try? pool.close()
-            try? FileManager.default.removeItem(at: directory)
+            TestFolders.remove(directory)
         }
 
         func count() async throws -> Int {
@@ -122,11 +120,14 @@ import Testing
         #expect(database.pool.readers.snapshot == .init(idle: 1, inUse: 0, opened: 1, opening: 0, waiters: 0))
     }
 
-    /// The hook closes the pool: T2 gets `CancellationError`, exactly once.
+    /// The hook closes the pool: T2 gets `CancellationError`, exactly once. Close waits for the
+    /// held read, so it runs on another queue; the hook returns once the pool is marked closed.
     @Test func aCloseBetweenThePhasesCancelsTheWaiter() async throws {
         let poolBox = Mutex<Pool?>(nil)
         let database = try Pool(readerCount: 1, afterPendingIssued: { _ in
-            try? poolBox.withLock { $0 }!.pool.readers.close()
+            let readers = poolBox.withLock { $0 }!.pool.readers
+            DispatchQueue.global().async { try? readers.close() }
+            while !readers.isClosed { try? await Task.sleep(for: .milliseconds(1)) }
         })
         poolBox.withLock { $0 = database }
         let release = DispatchSemaphore(value: 0)
@@ -139,7 +140,7 @@ import Testing
         release.signal()
         #expect(try await first.value == 1) // the holder finishes; its reader closes on release
         await #expect(throws: DatabaseError.self) { try await database.count() }
-        #expect(database.pool.readers.snapshot.opened == 0)
+        try await database.until { $0.opened == 0 }
         #expect(database.pool.readers.snapshot.waiters == 0)
     }
 
@@ -234,18 +235,31 @@ import Testing
         #expect(try await waiter.value == 1)
     }
 
-    @Test func closeRetiresReadersInUseAndIsIdempotent() async throws {
+    @Test func closeWaitsForReadersInUseAndIsIdempotent() async throws {
         let database = try Pool(readerCount: 2)
         _ = try await database.count()
         let release = DispatchSemaphore(value: 0)
-        let started = Signal()
+        let started = Signal(), closed = Signal()
+        let returned = Atomic<Bool>(false)
         let holding = database.hold(release, started: started)
         await started.wait()
-        try database.pool.close()
-        try database.pool.close()
+        DispatchQueue.global().async {
+            do {
+                try database.pool.close()
+                try database.pool.close()
+            } catch {
+                Issue.record("close threw \(error)")
+            }
+            returned.store(true, ordering: .sequentiallyConsistent)
+            closed.fire()
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        let returnedEarly = returned.load(ordering: .sequentiallyConsistent)
+        #expect(!returnedEarly, "close returned while a read was in progress")
         release.signal()
         #expect(try await holding.value == 1)
-        try await database.until { $0.opened == 0 }
+        await closed.wait()
+        #expect(database.pool.readers.snapshot.opened == 0)
         await #expect(throws: DatabaseError.self) { try await database.count() }
         await #expect(throws: DatabaseError.self) { try await database.pool.write { _ in } }
     }

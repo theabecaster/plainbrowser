@@ -252,7 +252,7 @@ extension AppDatabase {
         profile: ProfileID? = nil, limit: Int = FixedChoices.archiveSearchLimit, offset: Int = 0
     ) async throws -> [ArchivedTab] {
         await tabSession.flush()
-        return try await writer.read { db in
+        return try await grdbWriter.read { db in
             try Self.archived(of: profile)
                 .order(Column("archivedAt").desc)
                 .limit(limit, offset: offset)
@@ -268,7 +268,7 @@ extension AppDatabase {
     ) async throws -> [ArchivedTab] {
         guard let pattern = Self.archivePattern(text) else { return try await archivedTabs(profile: profile, limit: limit) }
         await tabSession.flush()
-        return try await writer.read { db in
+        return try await grdbWriter.read { db in
             try TabRecord.fetchAll(
                 db,
                 sql: """
@@ -287,7 +287,7 @@ extension AppDatabase {
     /// Archived tabs of `profile`, or of every profile.
     public func archivedTabCount(profile: ProfileID? = nil) async throws -> Int {
         await tabSession.flush()
-        return try await writer.read { db in
+        return try await grdbWriter.read { db in
             try Self.archived(of: profile).fetchCount(db)
         }
     }
@@ -303,7 +303,7 @@ extension AppDatabase {
     /// thumbnail files outside this set.
     public func referencedTabIDs() async throws -> Set<TabID> {
         await tabSession.flush()
-        return try await writer.read { db in try Self.referencedTabIDs(db) }
+        return try await grdbWriter.read { db in try Self.referencedTabIDs(db) }
     }
 
     /// Deletes state files that no tab row refers to (left behind by a crash between the two
@@ -321,7 +321,7 @@ extension AppDatabase {
     ///     flushes, so a tab made meanwhile keeps its file. Defaults to now.
     public func removeOrphanedTabStates(alsoKeeping extra: Set<TabID> = [], writtenBefore cutoff: Date? = nil) async throws {
         let started = cutoff ?? Date()
-        let ids = try await writer.read { db in try Self.referencedTabIDs(db) }
+        let ids = try await grdbWriter.read { db in try Self.referencedTabIDs(db) }
         await tabStates.removeOrphans(keeping: ids.union(extra), writtenBefore: started)
     }
 

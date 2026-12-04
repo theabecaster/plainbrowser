@@ -175,137 +175,7 @@ public enum SyncPayload: Hashable, Sendable {
     case device(tabs: [DeviceTab])
 }
 
-/// The two switches of one database's change tracking, read by its triggers through SQL
-/// functions registered on every connection. `tracking`: this database syncs (persisted in
-/// `syncState`, read at open). `applying`: the write under way is sync applying another device's
-/// change, which must not be sent back. Writes are serialized on the one writer connection, so a
-/// flag set for the length of a write transaction holds for exactly that write.
-final class SyncFlags: Sendable {
-    private let tracking = Mutex(false)
-    private let applying = Mutex(false)
-
-    var isTracking: Bool { tracking.withLock { $0 } }
-
-    func setTracking(_ on: Bool) { tracking.withLock { $0 = on } }
-
-    /// Runs `body` with `applying` set; called only inside a write transaction.
-    func whileApplying<T>(_ body: () throws -> T) rethrows -> T {
-        applying.withLock { $0 = true }
-        defer { applying.withLock { $0 = false } }
-        return try body()
-    }
-
-    func register(in db: Database) {
-        db.add(function: DatabaseFunction("plain_sync_tracking", argumentCount: 0, pure: false) { [self] _ in
-            tracking.withLock { $0 } && !applying.withLock { $0 }
-        })
-    }
-}
-
-/// The sync tables and the triggers that fill the outbox.
-enum SyncSchema {
-    static let trackingKey = "tracking"
-    static let deviceIDKey = "deviceID"
-    /// With an account other than the last: history visits and tabs from before this date stay.
-    static let eligibleSinceKey = "eligibleSince"
-    /// The favorites' order last fetched or sent, kept to place favorites that arrive after it.
-    static let favoritesOrderKey = "favoritesOrder"
-    /// Every iCloud account this device synced with (main database), so a database that starts
-    /// syncing late knows whether its data predates the current account.
-    static let accountsSeenKey = "accountsSeen"
-    /// What `stopSyncTracking` keeps: about this device and its data, not the account's state.
-    static let keptKeys = [deviceIDKey, accountKey, eligibleSinceKey, accountsSeenKey]
-    /// A fingerprint of the iCloud account last synced (kept across sign-outs), so a different
-    /// account never receives this device's existing data.
-    static let accountKey = "account"
-
-    static func create(in db: Database) throws {
-        try db.create(table: Schema.syncOutbox) { t in
-            // AUTOINCREMENT: a replaced row gets a new, never reused revision.
-            t.autoIncrementedPrimaryKey("revision")
-            t.column("kind", .text).notNull()
-            t.column("key", .text).notNull()
-            t.column("changedAt", .datetime).notNull()
-            t.uniqueKey(["kind", "key"], onConflict: .replace)
-        }
-        try db.create(table: Schema.syncRecord) { t in
-            t.column("kind", .text).notNull()
-            t.column("key", .text).notNull()
-            t.column("recordName", .text).notNull().unique()
-            // The server's last copy of the record's system fields (change tag), archived.
-            t.column("systemFields", .blob)
-            // The fingerprint of the value last sent or applied: an equal value is not sent again.
-            t.column("lastHash", .text)
-            // When the value it holds was written (here or on another device): last writer wins.
-            t.column("modifiedAt", .datetime)
-            t.primaryKey(["kind", "key"])
-        }
-        // A record merged into another (the same URL under two names): deleted in iCloud once the
-        // record it merged into is saved, so its data is never lost on the way.
-        try db.create(table: Schema.syncLoser) { t in
-            t.primaryKey("recordName", .text)
-            t.column("winnerName", .text).notNull().indexed()
-        }
-        try db.create(table: Schema.syncHistoryClear) { t in
-            t.primaryKey("id", .text)
-            t.column("url", .text)
-            t.column("fromDate", .datetime)
-            t.column("toDate", .datetime).notNull()
-        }
-        // Things this device had before it synced with the current iCloud account, when that
-        // account is not the one it synced with before: they never go to it.
-        try db.create(table: Schema.syncExcluded) { t in
-            t.column("kind", .text).notNull()
-            t.column("key", .text).notNull()
-            t.primaryKey(["kind", "key"])
-        }
-        try db.create(table: Schema.syncDevice) { t in
-            t.primaryKey("id", .text)
-            t.column("name", .text).notNull()
-            t.column("kind", .text).notNull()
-            t.column("updatedAt", .datetime).notNull()
-            t.column("tabs", .blob).notNull()
-        }
-        try db.create(table: Schema.syncState) { t in
-            t.primaryKey("key", .text)
-            t.column("value", .blob).notNull()
-        }
-
-        // Each trigger marks one thing dirty. `plain_sync_tracking()` is false while this database
-        // does not sync and while sync applies a change it fetched.
-        let now = "strftime('%Y-%m-%d %H:%M:%f', 'now')"
-        func mark(_ kind: SyncKind, _ key: String) -> String {
-            "INSERT OR REPLACE INTO \(Schema.syncOutbox) (kind, key, changedAt) VALUES ('\(kind.rawValue)', \(key), \(now));"
-        }
-        func trigger(_ name: String, _ event: String, on table: String, when extra: String = "", _ body: String) throws {
-            let condition = extra.isEmpty ? "plain_sync_tracking()" : "plain_sync_tracking() AND (\(extra))"
-            try db.execute(sql: "CREATE TRIGGER \(name) AFTER \(event) ON \(table) WHEN \(condition) BEGIN \(body) END")
-        }
-        let favorite = Schema.favorite, reading = Schema.readingListItem
-        try trigger("sync_favorite_ai", "INSERT", on: favorite, mark(.favorite, "new.url") + mark(.favoritesOrder, "''"))
-        try trigger("sync_favorite_ad", "DELETE", on: favorite, mark(.favorite, "old.url") + mark(.favoritesOrder, "''"))
-        try trigger("sync_favorite_title", "UPDATE OF title", on: favorite, mark(.favorite, "new.url"))
-        try trigger(
-            "sync_favorite_position", "UPDATE OF position", on: favorite, when: "old.position IS NOT new.position",
-            mark(.favoritesOrder, "''"))
-        try trigger("sync_reading_ai", "INSERT", on: reading, mark(.readingItem, "new.url"))
-        try trigger("sync_reading_ad", "DELETE", on: reading, mark(.readingItem, "old.url"))
-        try trigger(
-            "sync_reading_au", "UPDATE OF title, siteName, excerpt, addedAt, readAt", on: reading, mark(.readingItem, "new.url"))
-        try trigger("sync_visit_ai", "INSERT", on: Schema.historyVisit, mark(.historyPage, "new.url"))
-        try trigger("sync_visit_ad", "DELETE", on: Schema.historyVisit, mark(.historyPage, "old.url"))
-        try trigger("sync_visit_title", "UPDATE OF title", on: Schema.historyVisit, mark(.historyPage, "new.url"))
-        try trigger("sync_profile_ai", "INSERT", on: Schema.profile, mark(.profile, "new.id"))
-        try trigger("sync_profile_ad", "DELETE", on: Schema.profile, mark(.profile, "old.id"))
-        try trigger("sync_profile_au", "UPDATE OF name, position", on: Schema.profile, mark(.profile, "new.id"))
-        // This device's open tabs: any change to an open (not archived) row, or a row leaving them.
-        try trigger("sync_tab_ai", "INSERT", on: Schema.tab, when: "NOT new.isArchived", mark(.device, "''"))
-        try trigger("sync_tab_ad", "DELETE", on: Schema.tab, when: "NOT old.isArchived", mark(.device, "''"))
-        try trigger(
-            "sync_tab_au", "UPDATE OF url, title, isArchived, lastActiveAt, profileID", on: Schema.tab,
-            when: "NOT new.isArchived OR NOT old.isArchived", mark(.device, "''"))
-    }
-
+extension SyncSchema {
     /// Records a history delete for every device, in the delete's own transaction. Only while
     /// this database syncs; the visits it removes mark their pages through the triggers.
     static func recordHistoryClear(url: String?, from: Date?, to: Date, in db: Database) throws {
@@ -337,13 +207,6 @@ extension AppDatabase {
         ).flatMap { String(data: $0, encoding: .utf8) }.flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
     }
 
-    static func readSyncTracking(_ db: Database) throws -> Bool {
-        guard try db.tableExists(Schema.syncState) else { return false }
-        return try Data.fetchOne(
-            db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.trackingKey]
-        ) != nil
-    }
-
     /// Whether this database's changes are being tracked for iCloud.
     public var isSyncTracking: Bool { syncFlags.isTracking }
 
@@ -365,7 +228,7 @@ extension AppDatabase {
         account: String? = nil, markingExisting: Bool = true, resetting: Bool = false, now: Date = Date()
     ) async throws -> Int {
         let flags = syncFlags
-        return try await writer.write { db in
+        return try await grdbWriter.write { db in
             if resetting { try Self.forgetAccountState(in: db) }
             try db.execute(
                 sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
@@ -400,7 +263,7 @@ extension AppDatabase {
     /// Record names are forgotten, so each is saved as a new record.
     @discardableResult
     public func markEverythingForSync(now: Date = Date()) async throws -> Int {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             try db.execute(sql: "DELETE FROM \(Schema.syncRecord) WHERE kind != ?", arguments: [SyncKind.device.rawValue])
             try db.execute(sql: "DELETE FROM \(Schema.syncLoser)")
             return try Self.markEverything(now: now, in: db)
@@ -449,7 +312,7 @@ extension AppDatabase {
     /// This device's id stays too.
     public func stopSyncTracking() async throws {
         let flags = syncFlags
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             flags.setTracking(false)
             try Self.forgetAccountState(in: db)
         }
@@ -472,13 +335,13 @@ extension AppDatabase {
 
     /// A value sync keeps (the engine's state, this device's id).
     public func syncState(_ key: String) async throws -> Data? {
-        try await writer.read { db in
+        try await grdbWriter.read { db in
             try Data.fetchOne(db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [key])
         }
     }
 
     public func setSyncState(_ key: String, _ value: Data?) async throws {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             if let value {
                 try db.execute(
                     sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)", arguments: [key, value])
@@ -490,7 +353,7 @@ extension AppDatabase {
 
     /// This install's device id, made once and kept across sign-outs.
     public func syncDeviceID() async throws -> String {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             if let data = try Data.fetchOne(
                 db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.deviceIDKey]),
                 let id = String(data: data, encoding: .utf8) {
@@ -507,7 +370,7 @@ extension AppDatabase {
 
     /// Things changed here and not sent yet, oldest change first.
     public func syncOutbox(limit: Int = 10_000) async throws -> [SyncChange] {
-        try await writer.read { db in
+        try await grdbWriter.read { db in
             try Row.fetchAll(
                 db, sql: "SELECT revision, kind, key, changedAt FROM \(Schema.syncOutbox) ORDER BY revision LIMIT ?", arguments: [limit]
             ).compactMap(Self.change)
@@ -519,7 +382,7 @@ extension AppDatabase {
     public func syncOutboxChanges() -> AsyncStream<Int> {
         let observation = ValueObservation
             .tracking { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM \(Schema.syncOutbox)") ?? 0 }
-        let writer = writer
+        let writer = grdbWriter
         return AsyncStream { continuation in
             let task = Task {
                 do {
@@ -540,7 +403,7 @@ extension AppDatabase {
 
     /// `entity`'s change waiting to be sent, if any.
     public func pendingSyncChange(_ entity: SyncEntity) async throws -> SyncChange? {
-        try await writer.read { db in
+        try await grdbWriter.read { db in
             try Row.fetchOne(
                 db, sql: "SELECT revision, kind, key, changedAt FROM \(Schema.syncOutbox) WHERE kind = ? AND key = ?",
                 arguments: [entity.kind.rawValue, entity.key]
@@ -558,7 +421,7 @@ extension AppDatabase {
     /// `entity`'s change of `revision` was sent: its outbox entry goes, unless it changed again
     /// since (a newer revision). Nil drops it whatever it holds (refused for good).
     public func markSyncSent(_ entity: SyncEntity, revision: Int64?) async throws {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             if let revision {
                 try db.execute(
                     sql: "DELETE FROM \(Schema.syncOutbox) WHERE kind = ? AND key = ? AND revision = ?",
@@ -573,7 +436,7 @@ extension AppDatabase {
 
     /// Marks `entity` to be sent again (a conflict: ours goes again over the server's).
     public func markForSync(_ entity: SyncEntity, at date: Date = Date()) async throws {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             try db.execute(
                 sql: "INSERT OR IGNORE INTO \(Schema.syncOutbox) (kind, key, changedAt) VALUES (?, ?, ?)",
                 arguments: [entity.kind.rawValue, entity.key, date]
@@ -586,7 +449,7 @@ extension AppDatabase {
     /// `entity`'s record name: the one it has, or a new one (`proposed`, else a random UUID) when
     /// `creating`.
     public func syncRecordName(for entity: SyncEntity, creating: Bool = true, proposed: String? = nil) async throws -> String? {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             if let name = try String.fetchOne(
                 db, sql: "SELECT recordName FROM \(Schema.syncRecord) WHERE kind = ? AND key = ?",
                 arguments: [entity.kind.rawValue, entity.key]) {
@@ -604,7 +467,7 @@ extension AppDatabase {
 
     /// The thing a record name stands for here.
     public func syncEntity(forRecordName name: String) async throws -> SyncEntity? {
-        try await writer.read { db in try Self.entity(forRecordName: name, in: db) }
+        try await grdbWriter.read { db in try Self.entity(forRecordName: name, in: db) }
     }
 
     static func entity(forRecordName name: String, in db: Database) throws -> SyncEntity? {
@@ -617,7 +480,7 @@ extension AppDatabase {
 
     /// The server's last system fields for the record, to save over it without a conflict.
     public func syncSystemFields(recordName: String) async throws -> Data? {
-        try await writer.read { db in
+        try await grdbWriter.read { db in
             try Data.fetchOne(db, sql: "SELECT systemFields FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [recordName])
         }
     }
@@ -628,7 +491,7 @@ extension AppDatabase {
     public func saveSyncSystemFields(
         _ data: Data, recordName: String, hash: String? = nil, modifiedAt: Date? = nil
     ) async throws -> [String] {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             try db.execute(
                 sql: """
                 UPDATE \(Schema.syncRecord) SET systemFields = ?, lastHash = COALESCE(?, lastHash),
@@ -650,7 +513,7 @@ extension AppDatabase {
     /// Records merged into `winner`, now safe to delete in iCloud (the winner is there with the
     /// merged value).
     public func takeSyncLosers(winner: String) async throws -> [String] {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             let losers = try String.fetchAll(
                 db, sql: "SELECT recordName FROM \(Schema.syncLoser) WHERE winnerName = ?", arguments: [winner])
             try db.execute(sql: "DELETE FROM \(Schema.syncLoser) WHERE winnerName = ?", arguments: [winner])
@@ -660,14 +523,14 @@ extension AppDatabase {
 
     /// The fingerprint of the value last sent or applied for the record.
     public func syncLastHash(recordName: String) async throws -> String? {
-        try await writer.read { db in
+        try await grdbWriter.read { db in
             try String.fetchOne(db, sql: "SELECT lastHash FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [recordName])
         }
     }
 
     /// The record is gone from iCloud (deleted there, or by us): forget its name.
     public func forgetSyncRecord(_ name: String) async throws {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             try db.execute(sql: "DELETE FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [name])
         }
     }
@@ -678,7 +541,7 @@ extension AppDatabase {
     public func expireSyncHistory(now: Date = Date()) async throws -> [String] {
         let cutoff = now.addingTimeInterval(-FixedChoices.historySyncWindow)
         let clearCutoff = now.addingTimeInterval(-FixedChoices.historyMaxAge)
-        return try await writer.write { db in
+        return try await grdbWriter.write { db in
             let ids = try String.fetchAll(
                 db, sql: "SELECT id FROM \(Schema.syncHistoryClear) WHERE toDate < ?", arguments: [clearCutoff])
             var names: [String] = []
@@ -711,13 +574,13 @@ extension AppDatabase {
     /// What `entity` holds now, or nil when it is gone here (its record is deleted). A history
     /// page holds its visits in the sync window; with none it is gone.
     public func syncPayload(for entity: SyncEntity, now: Date = Date()) async throws -> SyncPayload? {
-        try await writer.read { db in try Self.payload(for: entity, now: now, in: db) }
+        try await grdbWriter.read { db in try Self.payload(for: entity, now: now, in: db) }
     }
 
     /// Everything a send of `entity` carries, read in one snapshot: the value (or that it is gone,
     /// or never to be sent), the change waiting here, and the server's system fields.
     public func syncSnapshot(for entity: SyncEntity, recordName: String?, now: Date = Date()) async throws -> SyncSnapshot {
-        try await writer.read { db in
+        try await grdbWriter.read { db in
             let excluded = try Bool.fetchOne(
                 db, sql: "SELECT EXISTS (SELECT 1 FROM \(Schema.syncExcluded) WHERE kind = ? AND key = ?)",
                 arguments: [entity.kind.rawValue, entity.key]) ?? false
@@ -820,7 +683,7 @@ extension AppDatabase {
 
     /// Whether this database's value of `entity` wins over a fetched one (`localWins`).
     public func syncLocalWins(_ entity: SyncEntity, over payload: SyncPayload, modifiedAt: Date, now: Date = Date()) async throws -> Bool {
-        try await writer.read { db in try Self.localWins(entity, over: payload, modifiedAt: modifiedAt, now: now, in: db) }
+        try await grdbWriter.read { db in try Self.localWins(entity, over: payload, modifiedAt: modifiedAt, now: now, in: db) }
     }
 
     /// Applies a record fetched from iCloud. When the record holds a URL this database knows
@@ -845,7 +708,7 @@ extension AppDatabase {
             // refilled by a late batch.
             try await historyRecorder.afterBufferedWrites(apply)
         default:
-            try await apply(writer)
+            try await apply(grdbWriter)
         }
     }
 
@@ -1097,7 +960,7 @@ extension AppDatabase {
     /// visits went by a history delete (which arrives on its own): local visits stay.
     public func applySyncDeletion(recordName: String) async throws {
         let flags = syncFlags
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             try flags.whileApplying {
                 guard let entity = try Self.entity(forRecordName: recordName, in: db) else { return }
                 try db.execute(sql: "DELETE FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [recordName])
@@ -1121,7 +984,7 @@ extension AppDatabase {
 
     /// The profiles the tab list on disk names (to check a profile change was written).
     public func savedProfiles() async throws -> [ProfileID: String] {
-        try await writer.read { db in
+        try await grdbWriter.read { db in
             var profiles: [ProfileID: String] = [:]
             for row in try Row.fetchAll(db, sql: "SELECT id, name FROM \(Schema.profile)") {
                 if let id = UUID(uuidString: row["id"]) { profiles[id] = row["name"] }
@@ -1135,7 +998,7 @@ extension AppDatabase {
     /// Stores another device's tabs as it sent them.
     public func saveOtherDevice(_ device: OtherDevice) async throws {
         let tabs = try JSONEncoder().encode(device.tabs)
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             try db.execute(
                 sql: "INSERT OR REPLACE INTO \(Schema.syncDevice) (id, name, kind, updatedAt, tabs) VALUES (?, ?, ?, ?, ?)",
                 arguments: [device.id, device.name, device.kind.rawValue, device.updatedAt, tabs]
@@ -1144,7 +1007,7 @@ extension AppDatabase {
     }
 
     public func removeOtherDevice(id: String) async throws {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             try db.execute(sql: "DELETE FROM \(Schema.syncDevice) WHERE id = ?", arguments: [id])
         }
     }
@@ -1152,7 +1015,7 @@ extension AppDatabase {
     /// Other devices that sent their tabs in `FixedChoices.otherDeviceLifetime`, most recently
     /// updated first, each with its tabs of `profile` (all profiles when nil) that has any.
     public func otherDevices(profile: ProfileID? = nil, now: Date = Date()) async throws -> [OtherDevice] {
-        try await writer.read { db in
+        try await grdbWriter.read { db in
             let rows = try Row.fetchAll(
                 db, sql: "SELECT * FROM \(Schema.syncDevice) WHERE updatedAt >= ? ORDER BY updatedAt DESC",
                 arguments: [now.addingTimeInterval(-FixedChoices.otherDeviceLifetime)]

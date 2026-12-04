@@ -15,7 +15,7 @@ extension AppDatabase {
 
     /// The remembered answer for `permission` on `site`, or nil when the user was never asked.
     public func sitePermission(_ permission: String, forSite site: String) async throws -> Bool? {
-        try await writer.read { db in
+        try await grdbWriter.read { db in
             try Bool.fetchOne(
                 db, sql: "SELECT allowed FROM \(Schema.sitePermission) WHERE site = ? AND permission = ?",
                 arguments: [site, permission]
@@ -25,7 +25,7 @@ extension AppDatabase {
 
     /// Every remembered answer for `site`, permission to answer (Site Settings' rows).
     public func sitePermissions(forSite site: String) async throws -> [String: Bool] {
-        try await writer.read { db in
+        try await grdbWriter.read { db in
             let rows = try Row.fetchAll(
                 db, sql: "SELECT permission, allowed FROM \(Schema.sitePermission) WHERE site = ?", arguments: [site]
             )
@@ -50,7 +50,7 @@ extension AppDatabase {
     public func setSitePermissions(
         _ allowed: Bool, _ permissions: [String], forSite site: String, ifNotClearedSince clears: Int? = nil
     ) async throws {
-        try await writer.write { [self] db in
+        try await grdbWriter.write { [self] db in
             if let clears, self.permissionClears.withLock({ $0 }) != clears { return }
             let insert = try db.cachedStatement(sql: """
                 INSERT INTO \(Schema.sitePermission) (site, permission, allowed) VALUES (?, ?, ?)
@@ -71,7 +71,7 @@ extension AppDatabase {
     /// Every remembered choice, site to mode. Read once at launch: the engine asks on every
     /// navigation start, so the shell answers from memory.
     public func siteContentModes() async throws -> [String: String] {
-        try await writer.read { db in
+        try await grdbWriter.read { db in
             var modes: [String: String] = [:]
             for row in try Row.fetchAll(db, sql: "SELECT site, mode FROM \(Schema.siteContentMode)") {
                 modes[row["site"]] = row["mode"]
@@ -82,7 +82,7 @@ extension AppDatabase {
 
     /// Remembers `mode` for `site`; nil forgets it (the site follows the automatic choice again).
     public func setSiteContentMode(_ mode: String?, forSite site: String) async throws {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             if let mode {
                 try db.execute(
                     sql: """
@@ -102,7 +102,7 @@ extension AppDatabase {
     /// Every remembered page zoom, site to zoom (1 is 100%). Read once at launch: the engine applies
     /// it at every page commit, so the shell answers from memory.
     public func sitePageZooms() async throws -> [String: Double] {
-        try await writer.read { db in
+        try await grdbWriter.read { db in
             var zooms: [String: Double] = [:]
             for row in try Row.fetchAll(db, sql: "SELECT site, zoom FROM \(Schema.sitePageZoom)") {
                 zooms[row["site"]] = row["zoom"]
@@ -113,7 +113,7 @@ extension AppDatabase {
 
     /// Remembers `zoom` for `site`; nil forgets it (the site is back at 100%).
     public func setSitePageZoom(_ zoom: Double?, forSite site: String) async throws {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             if let zoom {
                 try db.execute(
                     sql: """
@@ -131,7 +131,7 @@ extension AppDatabase {
     // MARK: Blocking off per site
 
     public func blockingAllowList() async throws -> Set<String> {
-        try await writer.read { db in
+        try await grdbWriter.read { db in
             try Set(String.fetchAll(db, sql: "SELECT site FROM \(Schema.blockingAllowList)"))
         }
     }
@@ -139,7 +139,7 @@ extension AppDatabase {
     /// Replaces the whole list in one transaction. The list is small (sites the user turned
     /// blocking off on), and the content blocker saves it whole after each change.
     public func saveBlockingAllowList(_ sites: Set<String>) async throws {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             try db.execute(sql: "DELETE FROM \(Schema.blockingAllowList)")
             let insert = try db.cachedStatement(sql: "INSERT INTO \(Schema.blockingAllowList) (site) VALUES (?)")
             for site in sites {
@@ -153,7 +153,7 @@ extension AppDatabase {
     /// Each site's own page appearance. Read once at launch: the engine builds each page's script
     /// from them, so the shell answers from memory.
     public func sitePageAppearances() async throws -> [String: PageAppearance] {
-        try await writer.read { db in
+        try await grdbWriter.read { db in
             var sites: [String: PageAppearance] = [:]
             for row in try Row.fetchAll(db, sql: "SELECT site, appearance FROM \(Schema.sitePageAppearance)") {
                 if let appearance = PageAppearance(rawValue: row["appearance"]) { sites[row["site"]] = appearance }
@@ -164,7 +164,7 @@ extension AppDatabase {
 
     /// Sets `site`'s own page appearance, or clears it (nil: the site follows the default).
     public func setPageAppearance(_ appearance: PageAppearance?, forSite site: String) async throws {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             if let appearance {
                 try db.execute(
                     sql: """
@@ -184,14 +184,14 @@ extension AppDatabase {
     /// The sites where the user turned cookie banner handling off. Read once at launch: every
     /// page's first message is answered from memory.
     public func cookieBannersOffSites() async throws -> Set<String> {
-        try await writer.read { db in
+        try await grdbWriter.read { db in
             try Set(String.fetchAll(db, sql: "SELECT site FROM \(Schema.cookieBannersOff)"))
         }
     }
 
     /// Turns cookie banner handling off for `site` (true) or back on (false).
     public func setCookieBannersOff(_ off: Bool, forSite site: String) async throws {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             if off {
                 try db.execute(
                     sql: "INSERT INTO \(Schema.cookieBannersOff) (site) VALUES (?) ON CONFLICT(site) DO NOTHING",
@@ -213,7 +213,7 @@ extension AppDatabase {
     /// Every site's hidden items (Hide Distracting Items): its selectors in the order they were
     /// hidden, and when the site's list last changed (seconds since 1970). Read once at launch.
     public func siteHiddenItems() async throws -> [String: (selectors: [String], changed: Double)] {
-        try await writer.read { db in
+        try await grdbWriter.read { db in
             var sites: [String: (selectors: [String], changed: Double)] = [:]
             for row in try Row.fetchAll(db, sql: "SELECT site, selectors, changed FROM \(Schema.siteHiddenItems)") {
                 let text: String = row["selectors"]
@@ -226,7 +226,7 @@ extension AppDatabase {
 
     /// Replaces `site`'s hidden items; an empty list forgets the site (Show Hidden Items).
     public func setSiteHiddenItems(_ selectors: [String], forSite site: String, changed: Double) async throws {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             if selectors.isEmpty {
                 try db.execute(sql: "DELETE FROM \(Schema.siteHiddenItems) WHERE site = ?", arguments: [site])
                 return
@@ -243,7 +243,7 @@ extension AppDatabase {
     }
 
     public func clearSiteSettings(_ kinds: [SiteSetting] = SiteSetting.allCases) async throws {
-        try await writer.write { [self] db in
+        try await grdbWriter.write { [self] db in
             for kind in kinds {
                 try db.execute(sql: "DELETE FROM \(kind.table)")
             }

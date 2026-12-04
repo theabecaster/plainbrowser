@@ -20,7 +20,7 @@ public struct Favorite: Hashable, Sendable, Codable, FetchableRecord, MutablePer
 extension AppDatabase {
     /// Favorites in display order.
     public func favorites() async throws -> [Favorite] {
-        try await writer.read { db in
+        try await grdbWriter.read { db in
             try Favorite.order(Column("position")).fetchAll(db)
         }
     }
@@ -28,7 +28,7 @@ extension AppDatabase {
     /// Adds `url` at the end, or returns the existing favorite for it.
     @discardableResult
     public func addFavorite(url: URL, title: String?) async throws -> Favorite {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             if let existing = try Favorite.filter(Column("url") == url).fetchOne(db) { return existing }
             let next = try Int.fetchOne(db, sql: "SELECT COALESCE(MAX(position) + 1, 0) FROM \(Schema.favorite)") ?? 0
             var favorite = Favorite(id: nil, url: url, title: title, position: next)
@@ -39,27 +39,27 @@ extension AppDatabase {
 
     /// The favorite for `url`, or nil when the page is not a favorite.
     public func favorite(for url: URL) async throws -> Favorite? {
-        try await writer.read { db in
+        try await grdbWriter.read { db in
             try Favorite.filter(Column("url") == url).fetchOne(db)
         }
     }
 
     /// Removes the favorite for `url`, if there is one.
     public func removeFavorite(url: URL) async throws {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             _ = try Favorite.filter(Column("url") == url).deleteAll(db)
             try Self.renumberFavorites(in: db, order: nil)
         }
     }
 
     public func renameFavorite(id: Int64, title: String) async throws {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             _ = try Favorite.filter(key: id).updateAll(db, Column("title").set(to: title))
         }
     }
 
     public func removeFavorite(id: Int64) async throws {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             _ = try Favorite.deleteOne(db, key: id)
             try Self.renumberFavorites(in: db, order: nil)
         }
@@ -67,7 +67,7 @@ extension AppDatabase {
 
     /// Moves the favorite with `id` to `index` (clamped), shifting the others.
     public func moveFavorite(id: Int64, to index: Int) async throws {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             var ids = try Int64.fetchAll(db, sql: "SELECT id FROM \(Schema.favorite) ORDER BY position")
             guard let from = ids.firstIndex(of: id) else { return }
             ids.remove(at: from)
@@ -84,7 +84,7 @@ extension AppDatabase {
         let observation = ValueObservation
             .tracking { db in try Favorite.order(Column("position")).fetchAll(db) }
             .removeDuplicates()
-        let writer = writer
+        let writer = grdbWriter
         return AsyncStream { continuation in
             let task = Task {
                 do {

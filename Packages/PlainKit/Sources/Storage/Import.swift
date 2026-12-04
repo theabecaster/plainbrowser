@@ -84,7 +84,7 @@ extension AppDatabase {
         _ favorites: [ImportedFavorite], limit: Int = FixedChoices.importMaxFavorites
     ) async throws -> (added: Int, overLimit: Int) {
         guard !favorites.isEmpty else { return (0, 0) }
-        return try await writer.write { db in
+        return try await grdbWriter.write { db in
             var known = Set(try String.fetchAll(db, sql: "SELECT url FROM \(Schema.favorite)").map(Self.favoriteKey))
             var next = try Int.fetchOne(db, sql: "SELECT COALESCE(MAX(position) + 1, 0) FROM \(Schema.favorite)") ?? 0
             var added = 0
@@ -120,7 +120,7 @@ extension AppDatabase {
             let batch = items[start..<min(items.count, start + FixedChoices.importBatchSize)]
             let added: Int
             do {
-                added = try await Self.writeReadingList(batch, to: writer)
+                added = try await Self.writeReadingList(batch, to: grdbWriter)
             } catch is CancellationError {
                 result.stop = .cancelled
                 return result
@@ -228,7 +228,7 @@ extension AppDatabase {
     /// How many favorites, history pages and reading list pages the database holds; for the
     /// start screen's import offer and tests.
     public func keptCounts() async throws -> (favorites: Int, historyPages: Int, readingList: Int) {
-        try await writer.read { db in
+        try await grdbWriter.read { db in
             (
                 try Favorite.fetchCount(db),
                 try Int.fetchOne(db, sql: "SELECT count(*) FROM \(Schema.historyPlace)") ?? 0,

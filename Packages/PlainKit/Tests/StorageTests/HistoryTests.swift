@@ -14,7 +14,7 @@ func visit(_ url: String, _ title: String? = nil, at offset: TimeInterval = 0) -
     @Test func v1VisitsAreCarriedIntoSearchablePlaces() async throws {
         let queue = try DatabaseQueue()
         // Build the database as the first release left it.
-        try AppDatabase.migrator.migrate(queue, upTo: "v1.history")
+        try AppDatabase.grdbMigrator.migrate(queue, upTo: "v1.history")
         try await queue.write { db in
             for (url, title, offset) in [
                 ("https://github.com/apple/swift", "Swift", 0.0),
@@ -27,7 +27,7 @@ func visit(_ url: String, _ title: String? = nil, at offset: TimeInterval = 0) -
                 )
             }
         }
-        try AppDatabase.migrator.migrate(queue)
+        try AppDatabase.grdbMigrator.migrate(queue)
 
         let places = try await queue.read { db in try HistoryPlace.order(Column("url")).fetchAll(db) }
         #expect(places.map(\.visitCount) == [2, 1])
@@ -46,8 +46,8 @@ func visit(_ url: String, _ title: String? = nil, at offset: TimeInterval = 0) -
         _ = try await AppDatabase.open(at: folder.appending(path: "Plain.sqlite"))
         // Reopening an up-to-date database is a no-op.
         let database = try await AppDatabase.open(at: folder.appending(path: "Plain.sqlite"))
-        let applied = try await database.writer.read { db in try AppDatabase.migrator.appliedMigrations(db) }
-        #expect(applied == AppDatabase.migrator.migrations)
+        let applied = try await database.grdbWriter.read { db in try AppDatabase.grdbMigrator.appliedMigrations(db) }
+        #expect(applied == AppDatabase.grdbMigrator.migrations)
     }
 }
 

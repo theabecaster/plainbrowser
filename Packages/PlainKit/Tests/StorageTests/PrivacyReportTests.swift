@@ -8,7 +8,7 @@ import Testing
     static let day: TimeInterval = 86_400
 
     func rows(_ database: AppDatabase) async throws -> Int {
-        try await database.writer.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM trackerBlock") ?? 0 }
+        try await database.grdbWriter.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM trackerBlock") ?? 0 }
     }
 
     @Test func aggregatesDistinctTrackersAndSites() async throws {
@@ -109,8 +109,8 @@ import Testing
 
     @Test func migratesFromTheLastReleaseSchema() async throws {
         let queue = try DatabaseQueue()
-        try AppDatabase.migrator.migrate(queue, upTo: "v15.closedSplitFocus")
-        try AppDatabase.migrator.migrate(queue)
+        try AppDatabase.grdbMigrator.migrate(queue, upTo: "v15.closedSplitFocus")
+        try AppDatabase.grdbMigrator.migrate(queue)
         let exists = try await queue.read { db in try db.tableExists("trackerBlock") }
         #expect(exists)
     }

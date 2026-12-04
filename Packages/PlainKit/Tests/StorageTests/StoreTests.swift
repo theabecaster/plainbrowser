@@ -112,7 +112,7 @@ import GRDB
 
     @Test func unknownStoredValuesFallBackToDefaults() async throws {
         let database = try AppDatabase.inMemory()
-        try await database.writer.write { db in
+        try await database.grdbWriter.write { db in
             try db.execute(sql: """
                 INSERT INTO setting (key, value) VALUES
                 ('searchEngine', 'altavista'), ('tabLayout', 'ribbon'), ('archiveAfter', 'fortnight'), ('appearance', 'sepia')
@@ -120,7 +120,7 @@ import GRDB
         }
         #expect(try await database.settings() == .defaults)
 
-        try await database.writer.write { db in
+        try await database.grdbWriter.write { db in
             try db.execute(sql: """
                 UPDATE setting SET value = 'custom' WHERE key = 'searchEngine';
                 INSERT INTO setting (key, value) VALUES ('customSearchEngine', '{"name":"Bad","template":"ftp://x/%s"}');
@@ -132,15 +132,15 @@ import GRDB
     /// Before Above/Left/Right, Tab Layout stored "regular" or "sideTabs".
     @Test func olderTabLayoutValuesMapToTheNewOnes() async throws {
         let database = try AppDatabase.inMemory()
-        try await database.writer.write { db in
+        try await database.grdbWriter.write { db in
             try db.execute(sql: "INSERT INTO setting (key, value) VALUES ('tabLayout', 'sideTabs')")
         }
         #expect(try await database.settings().tabLayout == .left)
-        try await database.writer.write { db in
+        try await database.grdbWriter.write { db in
             try db.execute(sql: "UPDATE setting SET value = 'regular' WHERE key = 'tabLayout'")
         }
         #expect(try await database.settings().tabLayout == FixedChoices.defaultTabLayout)
-        try await database.writer.write { db in
+        try await database.grdbWriter.write { db in
             try db.execute(sql: "UPDATE setting SET value = 'right' WHERE key = 'tabLayout'")
         }
         #expect(try await database.settings().tabLayout == .right)

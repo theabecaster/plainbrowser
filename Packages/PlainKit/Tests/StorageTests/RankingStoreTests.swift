@@ -12,7 +12,7 @@ import Testing
             .visit(HistoryVisit(url: URL(string: "https://linked.example/")!, title: nil, visitedAt: t0)),
             .visit(HistoryVisit(url: URL(string: "https://typed.example/")!, title: nil, visitedAt: t0, kind: .typed)),
         ])
-        let places = try await database.writer.read { db in
+        let places = try await database.grdbWriter.read { db in
             try HistoryPlace.order(Column("url")).fetchAll(db)
         }
         let scores = places.map { Frecency.score(key: $0.frecency, now: t0) }
@@ -30,20 +30,20 @@ import Testing
             .visit(HistoryVisit(url: url, title: nil, visitedAt: t0.addingTimeInterval(3600))),
         ])
         try await database.clearHistory(since: t0.addingTimeInterval(60))
-        let place = try #require(try await database.writer.read { db in try HistoryPlace.fetchOne(db) })
+        let place = try #require(try await database.grdbWriter.read { db in try HistoryPlace.fetchOne(db) })
         #expect(abs(Frecency.score(key: place.frecency, now: t0) - FixedChoices.typedVisitWeight) < 1e-9)
     }
 
     @Test func v2VisitsBecomeLinks() async throws {
         let queue = try DatabaseQueue()
-        try AppDatabase.migrator.migrate(queue, upTo: "v2.settings")
+        try AppDatabase.grdbMigrator.migrate(queue, upTo: "v2.settings")
         try await queue.write { db in
             try db.execute(
                 sql: "INSERT INTO historyVisit (url, title, visitedAt) VALUES (?, ?, ?)",
                 arguments: ["https://a.example/", "A", t0]
             )
         }
-        try AppDatabase.migrator.migrate(queue)
+        try AppDatabase.grdbMigrator.migrate(queue)
         let visits = try await queue.read { db in try HistoryVisit.fetchAll(db) }
         #expect(visits.map(\.kind) == [.link])
     }
@@ -75,7 +75,7 @@ import Testing
         let old = URL(string: "https://old.example/")!, new = URL(string: "https://other.example/")!
         try await database.apply((0..<3).map { _ in .pick(input: "o", url: old, at: t0) })
         func uses() async throws -> [String: Double] {
-            try await database.writer.read { db in
+            try await database.grdbWriter.read { db in
                 Dictionary(uniqueKeysWithValues: try Row.fetchAll(db, sql: "SELECT url, useCount FROM inputHistory")
                     .map { (row: Row) -> (String, Double) in (row["url"], row["useCount"]) })
             }
@@ -111,12 +111,12 @@ import Testing
             .pick(input: "b", url: URL(string: "https://b.example/")!, at: t0.addingTimeInterval(3600)),
         ])
         try await database.clearHistory(since: t0.addingTimeInterval(60))
-        let left = try await database.writer.read { db in try String.fetchAll(db, sql: "SELECT input FROM inputHistory") }
+        let left = try await database.grdbWriter.read { db in try String.fetchAll(db, sql: "SELECT input FROM inputHistory") }
         #expect(left == ["a"])
     }
 
     func count(in database: AppDatabase) async throws -> Int {
-        try await database.writer.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM inputHistory") ?? 0 }
+        try await database.grdbWriter.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM inputHistory") ?? 0 }
     }
 }
 
@@ -146,7 +146,7 @@ import Testing
 
     @Test func siteLookupUsesThePartialIndex() async throws {
         let database = try AppDatabase.inMemory()
-        let plan = try await database.writer.read { db in
+        let plan = try await database.grdbWriter.read { db in
             try Row.fetchAll(db, sql: """
                 EXPLAIN QUERY PLAN SELECT url FROM historyPlace INDEXED BY historyPlace_sites
                 WHERE address >= 'g' AND address < 'h' AND instr(address, '/') = 0 AND instr(address, '?') = 0

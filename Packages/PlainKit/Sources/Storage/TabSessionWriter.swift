@@ -38,10 +38,10 @@ public final class TabSessionWriter: TabPersistence {
     private let state = Mutex(State())
 
     init(
-        writer: any DatabaseWriter, tabStates: TabStateStore,
+        writers: StorageWriters, tabStates: TabStateStore,
         delay: Duration = FixedChoices.tabSaveDelay, archiveLimit: Int = FixedChoices.archivedTabLimit
     ) {
-        self.writer = writer
+        writer = writers.grdb
         self.tabStates = tabStates
         self.delay = delay
         self.archiveLimit = archiveLimit

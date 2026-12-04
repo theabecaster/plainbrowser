@@ -14,7 +14,7 @@ import Testing
         try await database.clearHistory(since: nil)
         #expect(try await database.syncOutbox().isEmpty)
         // A history delete without sync leaves no record for other devices either.
-        #expect(try await database.writer.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM syncHistoryClear") } == 0)
+        #expect(try await database.grdbWriter.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM syncHistoryClear") } == 0)
     }
 
     @Test func startingMarksExistingDataAtTheEpochAndTracksEveryWriter() async throws {
@@ -105,12 +105,12 @@ import Testing
 
     @Test func migrationFromTheLastReleaseKeepsEverything() throws {
         let queue = try DatabaseQueue()
-        try AppDatabase.migrator.migrate(queue, upTo: "v15.closedSplitFocus")
+        try AppDatabase.grdbMigrator.migrate(queue, upTo: "v15.closedSplitFocus")
         try queue.write { db in
             try db.execute(sql: "INSERT INTO favorite (url, title, position) VALUES ('https://a.example/', 'A', 0)")
             try db.execute(sql: "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-0000-0000-000000000001', 'Personal', 0)")
         }
-        try AppDatabase.migrator.migrate(queue)
+        try AppDatabase.grdbMigrator.migrate(queue)
         let (tables, favorites) = try queue.read { db in
             (
                 try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'sync%'"),
@@ -125,13 +125,13 @@ import Testing
         let database = try AppDatabase.inMemory()
         let work = Profile(name: "Work")
         let session = TabSession(windows: [], tabs: [], recentlyClosed: [], profiles: [.personal, work])
-        try await database.writer.write { db in try TabSessionWriter.writeSession(session, over: nil, in: db) }
+        try await database.grdbWriter.write { db in try TabSessionWriter.writeSession(session, over: nil, in: db) }
         try await database.startSyncTracking()
         for change in try await database.syncOutbox() { try await database.markSyncSent(change.entity, revision: change.revision) }
         var renamed = work
         renamed.name = "Job"
         let next = TabSession(windows: [], tabs: [], recentlyClosed: [], profiles: [.personal, renamed])
-        try await database.writer.write { db in try TabSessionWriter.writeSession(next, over: session, in: db) }
+        try await database.grdbWriter.write { db in try TabSessionWriter.writeSession(next, over: session, in: db) }
         #expect(try await database.syncOutbox().map(\.entity.key) == [work.id.uuidString])
     }
 

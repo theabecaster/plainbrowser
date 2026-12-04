@@ -228,7 +228,7 @@ struct FakeDevice {
 extension AppDatabase {
     /// An open (or archived) tab row, as the tab writer stores it.
     func insertTestTab(url: URL, title: String, archived: Bool = false, profile: ProfileID = Profile.defaultID) async throws {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             try db.execute(
                 sql: """
                 INSERT INTO tab (id, url, title, position, lastActiveAt, isArchived, profileID)
@@ -240,13 +240,13 @@ extension AppDatabase {
     }
 
     func insertTestProfile(id: ProfileID, name: String, position: Int) async throws {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             try db.execute(sql: "INSERT INTO profile (id, name, position) VALUES (?, ?, ?)", arguments: [id.uuidString, name, position])
         }
     }
 
     func deleteTestProfile(id: ProfileID) async throws {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             try db.execute(sql: "DELETE FROM profile WHERE id = ?", arguments: [id.uuidString])
         }
     }

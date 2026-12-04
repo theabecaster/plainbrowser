@@ -172,6 +172,7 @@ package final class Database {                          // not Sendable; never e
     package func add(function: DatabaseFunction)
     package func checkpoint(_ mode: CheckpointMode) throws
     package func trace(_ body: (@Sendable (TraceEvent) -> Void)?)                     // tests only
+    package var sqliteConnection: OpaquePointer                                       // harness only (F, after S0)
 }
 
 // Backend/Statement.swift

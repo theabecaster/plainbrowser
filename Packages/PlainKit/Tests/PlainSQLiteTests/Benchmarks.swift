@@ -64,7 +64,7 @@ final class Benchmarks: XCTestCase {
         }
     }
 
-    // Lane K additions. Each runs on `PLAIN_SQLITE_BACKEND`'s backend.
+    // Lane K additions.
 
     /// Runs `body` as one awaited unit inside `measure`.
     func measureAsync(_ body: @escaping @Sendable () async throws -> Void) {

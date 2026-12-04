@@ -8,16 +8,15 @@ import Testing
 /// operation, `close()` and `releaseMemory()` racing work, observations starting and stopping
 /// under writes, and a reader pool with more callers than readers.
 ///
-/// Every test runs on `testBackend` (native by default, `PLAIN_SQLITE_BACKEND=grdb` to compare);
-/// the checks of the step 2 backend's own state (reader slots, registered observers) apply to the
-/// native backend only. A hang (a deadlock, or a continuation never resumed) stops the process
-/// with a message; a continuation resumed twice traps by itself.
+/// Tests also check the backend's own state (reader slots, registered observers). A hang (a
+/// deadlock, or a continuation never resumed) stops the process with a message; a continuation
+/// resumed twice traps by itself.
 ///
 ///     swift test --filter FuzzStressTests
 ///     swift test --sanitize=thread --filter FuzzStressTests
 ///     PLAIN_STRESS_SCALE=20 swift test --filter FuzzStressTests
 @Suite struct FuzzStressTests {
-    /// A database of `testBackend`, with the native pool's internals at hand when it is one.
+    /// A database, with the native pool's or connection's internals at hand.
     final class Stress: Sendable {
         let writer: any DatabaseWriter
         let nativePool: NativeDatabasePool?
@@ -25,17 +24,13 @@ import Testing
         private let folder: FuzzFolder?
 
         init(_ kind: WriterKind, readerCount: Int = 5, schema: String) throws {
-            switch (kind, testBackend) {
-            case (.pool, .native):
+            switch kind {
+            case .pool:
                 let folder = try FuzzFolder()
                 let pool = try NativeDatabasePool(path: folder.path("db.sqlite"), label: "PlainSQLiteStress", readerCount: readerCount, prepare: { _ in })
                 (self.folder, nativePool, nativeWriter, writer) = (folder, pool, pool.writer, DatabasePool(native: pool))
-            case (.pool, .grdb):
-                let folder = try FuzzFolder()
-                (self.folder, nativePool, nativeWriter) = (folder, nil, nil)
-                writer = try DatabasePool(path: folder.path("db.sqlite"), label: "PlainSQLiteStress", backend: .grdb) { _ in }
-            case (.memory, let backend):
-                let database = try InMemoryDatabase(label: "PlainSQLiteStress", backend: backend) { _ in }
+            case .memory:
+                let database = try InMemoryDatabase(label: "PlainSQLiteStress") { _ in }
                 (folder, nativePool, writer) = (nil, nil, database)
                 nativeWriter = (database.base as? NativeInMemoryDatabase)?.writer
             }
@@ -81,12 +76,6 @@ import Testing
     static let slowSQL = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c LIMIT 150000) SELECT count(*) FROM c"
 
     static func isExpectedEnd(_ error: any Error) -> Bool { error is CancellationError || error is DatabaseError }
-
-    /// GRDB 7.12's pool observations deadlock under load: `ValueConcurrentObserver.asyncFetch`
-    /// asks the pool for a reader from inside a reader's queue, so with every reader busy
-    /// re-fetching, each waits for one (seen by lane Z on the step 1 backend). The tests that put
-    /// many observations on a pool therefore run on the native backend, and on GRDB in memory only.
-    static func observationsSurviveLoad(_ kind: WriterKind) -> Bool { testBackend == .native || kind == .memory }
 
     // MARK: Snapshots
 
@@ -217,7 +206,7 @@ import Testing
                                 }
                             },
                             // No SQL here: after a failed `write`, SQL in a rollback callback
-                            // throws "Transaction was aborted" on both backends (GRDB's rule).
+                            // throws "Transaction was aborted".
                             onRollback: { _ in rollbacks.withLock { $0[attempt, default: 0] += 1 } }
                         )
                         if mode == 4 { reached.fire() }
@@ -268,10 +257,8 @@ import Testing
         }
         #expect(rows.allSatisfy { $0.1 == "ab" }, "half a transaction was committed: \(rows.filter { $0.1 != "ab" })")
         #expect(Set(rows.map(\.0)) == returned, "committed and returned writes differ: \(Set(rows.map(\.0)).symmetricDifference(returned).sorted())")
-        // The callback checks hold on the step 2 backend. On GRDB, about one cancelled write in
-        // ten thousand leaves its callback pending, and the next write's commit runs it (seen at
-        // PLAIN_STRESS_SCALE=40 on a pool).
-        guard testBackend == .native else { return }
+        // Each callback hears of its own write's end: a cancelled write never has its callback
+        // run by a later write's commit (deviation K13).
         let commitCounts = commits.withLock { $0 }, rollbackCounts = rollbacks.withLock { $0 }
         for attempt in registered.withLock({ $0 }) {
             let expected = returned.contains(attempt) ? (1, 0) : (0, 1)
@@ -341,10 +328,9 @@ import Testing
 
     /// Far more callers than readers: async reads (many cancelled while they wait) and blocking
     /// bootstrap reads together. Every caller gets a value or `CancellationError`, and when the
-    /// dust settles no slot is held. Native backend only: the pool is the step 2 backend's.
+    /// dust settles no slot is held.
     @Test(arguments: [1, 2, 3])
     func readerPoolExhaustion(_ readerCount: Int) async throws {
-        guard testBackend == .native else { return }
         let database = try Stress(.pool, readerCount: readerCount, schema: "CREATE TABLE t (x); INSERT INTO t VALUES (1)")
         let pool = database.nativePool!
         let rounds = 20 * FuzzConfig.stressScale
@@ -400,13 +386,8 @@ import Testing
 
     /// `releaseMemory()` over and over while readers use cached statements and cursors and a
     /// writer inserts: no read fails, none sees the count go down, and no slot leaks.
-    ///
-    /// Native backend only: GRDB 7.12's `DatabasePool.releaseMemory()` deadlocks under this load
-    /// (its barrier waits for readers that wait for the barrier; seen by lane Z on the step 1
-    /// backend).
     @Test(arguments: WriterKind.allCases)
     func releaseMemoryRacesReadsAndWrites(_ kind: WriterKind) async throws {
-        guard testBackend == .native else { return }
         let database = try Stress(kind, schema: "CREATE TABLE t (id INTEGER PRIMARY KEY, x TEXT)")
         let writer = database.writer
         let writes = 300 * FuzzConfig.stressScale
@@ -459,7 +440,6 @@ import Testing
     /// state. Every stopped observation ends, and none stays registered.
     @Test(arguments: WriterKind.allCases)
     func observationsStartAndStopUnderWrites(_ kind: WriterKind) async throws {
-        guard Self.observationsSurviveLoad(kind) else { return }
         let database = try Stress(kind, schema: "CREATE TABLE counter (id INTEGER PRIMARY KEY, value INTEGER NOT NULL); INSERT INTO counter VALUES (1, 0); CREATE TABLE other (x)")
         let writer = database.writer
         let writes = 250 * FuzzConfig.stressScale
@@ -542,7 +522,6 @@ import Testing
     /// `CancellationError`; no write is half done; afterwards every entry point throws.
     @Test(arguments: WriterKind.allCases)
     func closeRacesOperations(_ kind: WriterKind) async throws {
-        guard Self.observationsSurviveLoad(kind) else { return }
         let rounds = 40 * FuzzConfig.stressScale
         try await fuzzDeadline(180 + Double(rounds) * 2, "closeRacesOperations(\(kind))") {
             var rng = FuzzRNG(seed: 17)
@@ -566,8 +545,7 @@ import Testing
                                             try db.execute(sql: "INSERT INTO t VALUES (?, 'b')", arguments: [worker * 1_000 + step])
                                         }
                                     case 3:
-                                        // GRDB's own `releaseMemory()` can deadlock against reads.
-                                        if testBackend == .native { await writer.releaseMemory() }
+                                        await writer.releaseMemory()
                                     default:
                                         let observation = writer.observe(tracking: ["t"], removeDuplicates: false) { db in
                                             try Int.fetchOne(db, sql: "SELECT count(*) FROM t")!
@@ -605,19 +583,17 @@ import Testing
                 }
                 #expect(unexpected.withLock { $0 }.isEmpty, "round \(round): \(unexpected.withLock { $0 })")
 
-                if testBackend == .native {
-                    // Closed for good (K7): every entry point throws, and close stays idempotent.
-                    try writer.close()
-                    await #expect(throws: DatabaseError.self) { try await writer.read { db in try Int.fetchOne(db, sql: "SELECT 1") } }
-                    await #expect(throws: DatabaseError.self) { try await writer.write { db in try db.execute(sql: "SELECT 1") } }
-                    await writer.releaseMemory()
-                    if let pool = database.nativePool {
-                        let deadline = Date().addingTimeInterval(5)
-                        while pool.readers.snapshot != ReaderPool.Snapshot(idle: 0, inUse: 0, opened: 0, opening: 0, waiters: 0), Date() < deadline {
-                            try? await Task.sleep(for: .milliseconds(1))
-                        }
-                        #expect(pool.readers.snapshot == ReaderPool.Snapshot(idle: 0, inUse: 0, opened: 0, opening: 0, waiters: 0), "round \(round): readers left after close")
+                // Closed for good (K7): every entry point throws, and close stays idempotent.
+                try writer.close()
+                await #expect(throws: DatabaseError.self) { try await writer.read { db in try Int.fetchOne(db, sql: "SELECT 1") } }
+                await #expect(throws: DatabaseError.self) { try await writer.write { db in try db.execute(sql: "SELECT 1") } }
+                await writer.releaseMemory()
+                if let pool = database.nativePool {
+                    let deadline = Date().addingTimeInterval(5)
+                    while pool.readers.snapshot != ReaderPool.Snapshot(idle: 0, inUse: 0, opened: 0, opening: 0, waiters: 0), Date() < deadline {
+                        try? await Task.sleep(for: .milliseconds(1))
                     }
+                    #expect(pool.readers.snapshot == ReaderPool.Snapshot(idle: 0, inUse: 0, opened: 0, opening: 0, waiters: 0), "round \(round): readers left after close")
                 }
             }
         }
@@ -632,7 +608,7 @@ import Testing
             for round in 0..<rounds {
                 let folder = try FuzzFolder()
                 let path = folder.path("db.sqlite")
-                let pool = try DatabasePool(path: path, label: "PlainSQLiteStress", backend: testBackend) { _ in }
+                let pool = try DatabasePool(path: path, label: "PlainSQLiteStress") { _ in }
                 try pool.bootstrapWrite { db in try db.execute(sql: "CREATE TABLE t (attempt INTEGER, part TEXT)") }
                 let returned = Mutex<Set<Int>>([])
                 let closeDelay = rng.below(4_000)

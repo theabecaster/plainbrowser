@@ -119,3 +119,27 @@ import Testing
         #expect(count.withLock { $0 } == 200_000)
     }
 }
+
+extension BindingTapTests {
+    /// The tap records application statements only, as it did on GRDB (C8): nothing for the
+    /// backend's own SQL (transactions, schema queries, setup).
+    @Test func bindingTapsSkipTheBackendsOwnSQL() async throws {
+        let database = try TestDatabase(.pool) { db in
+            try db.execute(sql: "PRAGMA synchronous = NORMAL")
+        }
+        try await database.writer.write { db in try db.execute(sql: "CREATE TABLE tapped (a, b)") }
+        let records = try await recording {
+            try await database.writer.write { db in
+                try db.execute(sql: "INSERT INTO tapped VALUES (?, ?)", arguments: [1, "x"])
+                _ = try db.tableExists("tapped")
+                _ = try Row.fetchAll(db.cachedStatement(sql: "SELECT * FROM tapped WHERE a = ?"), arguments: [1])
+            }
+            _ = try await database.writer.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM tapped") }
+        }
+        #expect(records == [
+            BindingRecord(sql: "INSERT INTO tapped VALUES (?, ?)", values: [.integer(1), .text("x")]),
+            BindingRecord(sql: "SELECT * FROM tapped WHERE a = ?", values: [.integer(1)]),
+            BindingRecord(sql: "SELECT count(*) FROM tapped", values: []),
+        ])
+    }
+}

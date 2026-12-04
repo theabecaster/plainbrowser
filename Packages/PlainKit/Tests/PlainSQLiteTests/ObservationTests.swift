@@ -183,8 +183,7 @@ import Testing
 
     /// Commits `sql` while a fetch is held, then releases it (the caller releases too, on every
     /// exit path). The native pool fetches on a reader, so the commit lands during the fetch
-    /// (checked). In memory the fetch holds the one connection, and GRDB's pool holds its writer
-    /// while it starts an observation, so there the write runs right after.
+    /// (checked). In memory the fetch holds the one connection, so there the write runs right after.
     func commit(_ sql: String, whileHeld hold: FetchHold, _ database: TestDatabase, _ kind: WriterKind) async throws {
         defer { hold.release() }
         let writer = database.writer
@@ -193,9 +192,9 @@ import Testing
             try await writer.write { db in try db.execute(sql: sql) }
             done.withLock { $0 = true }
         }
-        let deadline = ContinuousClock.now + .seconds(kind == .pool && testBackend == .native ? 5 : 0.05)
+        let deadline = ContinuousClock.now + .seconds(kind == .pool ? 5 : 0.05)
         while !done.withLock({ $0 }), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
-        if kind == .pool && testBackend == .native { #expect(done.withLock { $0 }, "the commit lands during the fetch") }
+        if kind == .pool { #expect(done.withLock { $0 }, "the commit lands during the fetch") }
         hold.release()
         try await writing.value
     }
@@ -225,7 +224,7 @@ import Testing
         let (values, hold) = blockedCountStream(database, blocking: 2, removeDuplicates: removeDuplicates)
         defer { hold.release() }
         try #require(try await values.wait { $0 == [0] } == [0], "no initial value: \(String(describing: values.error))")
-        // Not awaited before the fetch is held: GRDB may run the fetch inside the write's call.
+        // Not awaited before the fetch is held: the fetch may run inside the write's call.
         let writer = database.writer
         let first = Task { try await writer.write { db in try db.execute(sql: "INSERT INTO syncOutbox VALUES ('a', 'x')") } }
         try #require(await hold.waitUntilHeld(), "the change's fetch never ran: \(String(describing: values.error))")

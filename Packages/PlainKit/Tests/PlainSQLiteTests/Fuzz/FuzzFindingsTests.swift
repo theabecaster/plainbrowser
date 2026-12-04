@@ -3,10 +3,9 @@ import Foundation
 import Synchronization
 import Testing
 
-/// The differences from GRDB 7.12 that the differential fuzzer found in the step 2 backend, each
-/// as its smallest reproducer (lane Z). Every test states GRDB's behavior and passes on both
-/// backends since lane K fixed them (design deviation K13). Z2 is a kept difference (K14); the
-/// fuzzer steers around it unless strict.
+/// The differences from GRDB 7.12 that lane Z's differential fuzzer found in the native backend,
+/// each as its smallest reproducer. Every test states GRDB's behavior, which the native backend
+/// follows since lane K fixed them (design deviation K13). Z2 is a kept difference (K14).
 @Suite struct FuzzFindingsTests {
     /// Z1. A statement that fails outside a transaction rolls its implicit transaction back.
     /// GRDB does not report that to `afterNextTransaction` callbacks: they wait for the next real
@@ -100,15 +99,14 @@ import Testing
     }
 
     /// Z6. A statement run after its `write` was rolled back from inside (`INSERT OR ROLLBACK`)
-    /// throws "Transaction was aborted" on both backends, and SQLite runs it all the same: here
-    /// `PRAGMA foreign_keys = OFF` takes effect (both backends then report 0): SQLite applies a
+    /// throws "Transaction was aborted", and SQLite runs it all the same: here
+    /// `PRAGMA foreign_keys = OFF` takes effect (the connection then reports 0): SQLite applies a
     /// flag pragma when it prepares it. A later insert that breaks the foreign key goes through
     /// on GRDB, which dropped the insert's cached statement when it failed; the step 2 backend
     /// kept it, compiled with the foreign key check, until it followed GRDB's rule.
-    @Test(arguments: BackendKind.allCases)
-    func cachedStatementsFollowAForeignKeysPragma(_ backend: BackendKind) async throws {
+    @Test func cachedStatementsFollowAForeignKeysPragma() async throws {
         // On the fuzzer's schema (seed 7893); a two-table schema did not show it.
-        let writer = try InMemoryDatabase(label: "PlainSQLiteFuzz", backend: backend, prepare: FuzzEnv().prepare)
+        let writer = try InMemoryDatabase(label: "PlainSQLiteFuzz", prepare: FuzzEnv().prepare)
         try writer.bootstrapWrite { db in try db.execute(sql: FuzzSchema.all) }
         let insert: @Sendable (Database) throws -> Void = { db in
             try db.cachedStatement(sql: "INSERT INTO historyVisit (placeID, date, kind) VALUES (?, ?, ?)").execute(arguments: [999, 1, 2])

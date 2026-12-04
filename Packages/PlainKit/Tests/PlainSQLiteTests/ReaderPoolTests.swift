@@ -4,8 +4,7 @@ import Synchronization
 import Testing
 
 /// The step 2 reader pool (design section 2): the waiter state machine, reserved slots, failed
-/// opens, close, memory release and queue hops. Native backend only: the GRDB backend has its own
-/// pool.
+/// opens, close, memory release and queue hops.
 @Suite struct ReaderPoolTests {
     /// A native pool in a temporary folder, with the pool's test hooks.
     final class Pool: Sendable {

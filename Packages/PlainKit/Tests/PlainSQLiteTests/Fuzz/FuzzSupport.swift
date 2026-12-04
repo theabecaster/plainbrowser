@@ -4,16 +4,10 @@ import SQLite3
 import Synchronization
 import Testing
 
-// Shared pieces of the fuzz and stress suites (lane Z): a seeded generator, edge values, a
-// Plain-like schema, exact rendering of values and errors, and a dump of a database's contents
-// that goes through neither backend.
+// Shared pieces of the stress and fuzz-finding suites (lane Z): a seeded generator, a Plain-like
+// schema with custom functions, temporary folders, a raw SQLite connection, and a deadline.
 //
-// Knobs (environment):
-//   PLAIN_FUZZ_SEED       first seed (default 1)
-//   PLAIN_FUZZ_SEQUENCES  sequences per run (default 240)
-//   PLAIN_FUZZ_SECONDS    keep generating new seeds for this long instead (long runs)
-//   PLAIN_FUZZ_TRACE=1    print each seed before it runs (to find the seed of a crash)
-//   PLAIN_FUZZ_STRICT=1   also generate and compare what is known to differ (see `FuzzConfig.strict`)
+// Knob (environment):
 //   PLAIN_STRESS_SCALE    multiplies the stress suites' iteration counts (default 1)
 
 enum FuzzConfig {
@@ -21,16 +15,7 @@ enum FuzzConfig {
         ProcessInfo.processInfo.environment[name].flatMap { Int($0) }
     }
 
-    static let firstSeed = UInt64(integer("PLAIN_FUZZ_SEED") ?? 1)
-    static let sequences = integer("PLAIN_FUZZ_SEQUENCES") ?? 240
-    static let seconds = integer("PLAIN_FUZZ_SECONDS")
-    static let trace = ProcessInfo.processInfo.environment["PLAIN_FUZZ_TRACE"] == "1"
     static let stressScale = max(1, integer("PLAIN_STRESS_SCALE") ?? 1)
-
-    /// The default run steers around the differences from GRDB that lane Z already reported, so a
-    /// failure always means something new. Strict mode generates and compares them too; each one
-    /// is marked `KNOWN` where the generator or the comparison steps around it.
-    static let strict = ProcessInfo.processInfo.environment["PLAIN_FUZZ_STRICT"] == "1"
 }
 
 // MARK: - Random numbers
@@ -75,165 +60,6 @@ struct FuzzRNG: Sendable {
 
     mutating func bytes(_ count: Int) -> Data {
         Data((0..<count).map { _ in UInt8(truncatingIfNeeded: next()) })
-    }
-}
-
-// MARK: - Values
-
-/// One argument, as the Swift value a call site would pass.
-enum FuzzValue: Sendable, CustomStringConvertible {
-    case null
-    case int(Int64)
-    case real(UInt64) // bit pattern, so NaN payloads and -0.0 print exactly
-    case text(String)
-    case blob(Data)
-    case bool(Bool)
-    case date(Double) // seconds since 1970
-    case uuid(UUID)
-    case url(String)
-
-    var convertible: (any DatabaseValueConvertible)? {
-        switch self {
-        case .null: nil
-        case .int(let value): value
-        case .real(let bits): Double(bitPattern: bits)
-        case .text(let value): value
-        case .blob(let value): value
-        case .bool(let value): value
-        case .date(let seconds): Date(timeIntervalSince1970: seconds)
-        case .uuid(let value): value
-        case .url(let value): URL(string: value)!
-        }
-    }
-
-    var description: String {
-        switch self {
-        case .null: "nil"
-        case .int(let value): "\(value)"
-        case .real(let bits): "Double(bitPattern: 0x\(String(bits, radix: 16)))"
-        case .text(let value): String(reflecting: value)
-        case .blob(let value): "Data(hex: \"\(fuzzHex(value.prefix(40)))\(value.count > 40 ? "…\(value.count) bytes" : "")\")"
-        case .bool(let value): "\(value)"
-        case .date(let seconds): "Date(timeIntervalSince1970: \(seconds))"
-        case .uuid(let value): "UUID(\"\(value.uuidString)\")"
-        case .url(let value): "URL(\"\(value)\")"
-        }
-    }
-}
-
-func fuzzHex(_ bytes: some Sequence<UInt8>) -> String {
-    bytes.map { String(format: "%02x", $0) }.joined()
-}
-
-enum FuzzValues {
-    static let integers: [Int64] = [
-        0, 1, -1, 2, 7, 42, 255, 256, 65_535, 2_147_483_647, -2_147_483_648, 4_294_967_296,
-        9_007_199_254_740_992, 9_007_199_254_740_993, .max, .min, .max - 1, .min + 1,
-    ]
-
-    static let reals: [Double] = [
-        0, -0.0, 1, -1, 0.5, 1.5, 0.1, -2.25, 1e15, 1e-7, 3.141592653589793, .infinity, -.infinity, .nan,
-        -.nan, .greatestFiniteMagnitude, .leastNonzeroMagnitude, .leastNormalMagnitude, 9_007_199_254_740_992,
-        9.223372036854775807e18, -9.223372036854775808e18, 1.7976931348623157e308, 4.9e-324, 123_456.789,
-    ]
-
-    static let words = ["plain", "browser", "swift", "sqlite", "fast", "native", "tab", "héllo", "wörld", "日本語", "テキスト"]
-
-    static let texts: [String] = [
-        "", "a", "plain browser", "swift sqlite fast", "héllo wörld", "日本語 テキスト", "emoji 👩‍👩‍👧‍👦 🏳️‍🌈 👍🏽",
-        "nul\u{0}inside", "\u{0}", "trailing\u{0}", "\u{0}leading", "quote ' \" ` ; -- /* */", "123", "-17", "1.5e3",
-        " 42 ", "0x10", "2024-01-02 03:04:05.678", "2024-01-02", "2024-01-02T03:04:05Z", "2024-01-02 03:04",
-        "\u{FEFF}bom", "\u{FFFD}", "e\u{301}", "line\nbreak\r\n\ttab", "%_like[", "NULL", "true", "inf", "nan",
-        "E621E1F8-C36C-495A-93FC-0C247A3E6E5F", "e621e1f8-c36c-495a-93fc-0c247a3e6e5f", "https://example.com/a b?q=ü#f",
-        String(repeating: "long text ", count: 500), String(repeating: "é", count: 1_000), "\u{202E}rtl", "🇺🇸🇯🇵",
-        "a\u{0}b\u{0}c", "\u{1}\u{2}\u{7f}",
-    ]
-
-    static let blobs: [Data] = [
-        Data(), Data([0]), Data([0, 0, 0]), Data([0xFF, 0xFE, 0xFD]), Data("text bytes".utf8), Data("2024-01-02 03:04:05".utf8),
-        Data([0x61, 0x00, 0x62]), Data(repeating: 0xAB, count: 16), Data(repeating: 0, count: 4_096), Data((0...255).map { UInt8($0) }),
-        Data("123".utf8), Data([0xC3]), Data("E621E1F8-C36C-495A-93FC-0C247A3E6E5F".utf8),
-    ]
-
-    static let dates: [Double] = [
-        0, -1, 1, 0.0005, 0.9996, 1_700_000_000, 1_700_000_000.9996, 1_000_000_000.1234, -62_135_596_800, 253_402_300_800,
-        -62_135_769_600, 64_092_211_200, 978_307_200, 1e12, -1e11, 1_709_210_096.789, 951_782_400, 4_102_444_799.999,
-        -0.5, 86_399.9995,
-    ]
-
-    static let uuids: [UUID] = [
-        UUID(uuidString: "E621E1F8-C36C-495A-93FC-0C247A3E6E5F")!, UUID(uuidString: "00000000-0000-0000-0000-000000000000")!,
-        UUID(uuidString: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF")!, UUID(uuidString: "00112233-4455-6677-8899-AABBCCDDEEFF")!,
-    ]
-
-    static let urls = ["https://example.com/", "https://example.com/a%20b?q=1#frag", "file:///tmp/x", "about:blank", "plain://open?u=%E6%97%A5"]
-
-    static let matches = [
-        "plain", "swift OR sqlite", "brow*", "\"plain browser\"", "title:plain", "NEAR(plain browser)", "bad syntax (", "",
-        "héllo", "日本語", "a AND", "-x", "address:example", "plain NOT browser", "\"", "p0", "fast native", "*",
-    ]
-
-    /// A value of any kind, edge values first.
-    static func any(_ rng: inout FuzzRNG) -> FuzzValue {
-        switch rng.weighted([8, 18, 14, 22, 12, 4, 8, 4, 2, 4, 4]) {
-        case 0: return .null
-        case 1: return .int(rng.pick(integers))
-        case 2: return .real(rng.pick(reals).bitPattern)
-        case 3: return .text(rng.pick(texts))
-        case 4: return .blob(rng.pick(blobs))
-        case 5: return .bool(rng.chance(50))
-        case 6: return .date(rng.pick(dates))
-        case 7: return .uuid(rng.pick(uuids))
-        case 8: return .url(rng.pick(urls))
-        case 9: return .int(Int64(bitPattern: rng.next()))
-        default: return .real(rng.next()) // any bit pattern: subnormals, NaN payloads
-        }
-    }
-
-    static func title(_ rng: inout FuzzRNG) -> FuzzValue {
-        if rng.chance(15) { return .null }
-        if rng.chance(25) { return .text(rng.pick(texts)) }
-        return .text((0..<rng.range(1...4)).map { _ in rng.pick(words) }.joined(separator: " "))
-    }
-}
-
-// MARK: - Rendering
-
-/// A value with its storage class and every byte or bit: `typeof` and exact contents in one string.
-func fuzzRender(_ value: DatabaseValue) -> String {
-    switch value {
-    case .null: return "NULL"
-    case .integer(let value): return "I\(value)"
-    case .real(let value): return "R\(String(value.bitPattern, radix: 16))"
-    case .text(let value):
-        let plain = value.utf8.allSatisfy { $0 >= 0x20 && $0 < 0x7F && $0 != UInt8(ascii: "'") }
-        if plain && value.utf8.count <= 60 { return "T'\(value)'" }
-        let bytes = Array(value.utf8)
-        return bytes.count <= 48 ? "Tx\(fuzzHex(bytes))" : "Tx\(fuzzHex(bytes.prefix(16)))…\(bytes.count)#\(fuzzHash(bytes))"
-    case .blob(let value):
-        return value.count <= 48 ? "B\(fuzzHex(value))" : "B\(fuzzHex(value.prefix(16)))…\(value.count)#\(fuzzHash(value))"
-    }
-}
-
-/// FNV-1a, 64 bits: stable across runs and processes (`Hasher` is not).
-func fuzzHash(_ bytes: some Sequence<UInt8>) -> String {
-    var hash: UInt64 = 0xCBF2_9CE4_8422_2325
-    for byte in bytes { hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01B3 }
-    return String(hash, radix: 16)
-}
-
-func fuzzRender(_ error: any Error) -> String {
-    switch error {
-    case let error as DatabaseError:
-        return "DatabaseError(\(error.extendedResultCode), \(error.message.map { String(reflecting: $0) } ?? "nil"), sql: \(error.sql.map { String(reflecting: String($0.prefix(120))) } ?? "nil"))"
-    case let error as RecordNotFound:
-        return "RecordNotFound(\(error.table), \(error.key.map(fuzzRender)))"
-    case is CancellationError:
-        return "CancellationError"
-    case is FuzzAbort:
-        return "FuzzAbort"
-    default:
-        return "\(type(of: error)): \(error)"
     }
 }
 
@@ -284,11 +110,6 @@ enum FuzzSchema {
         END;
         """
 
-    static let dropSearch = """
-        DROP TRIGGER IF EXISTS historyRanked_ai; DROP TRIGGER IF EXISTS historyRanked_ad;
-        DROP TRIGGER IF EXISTS historyRanked_text; DROP TABLE IF EXISTS historyRanked;
-        """
-
     /// Triggers that call the custom functions, as Plain's sync triggers call `plain_sync_tracking()`.
     static let tracking = """
         CREATE TRIGGER tab_sync_ai AFTER INSERT ON tab WHEN fuzz_tracking() BEGIN
@@ -325,24 +146,13 @@ enum FuzzSchema {
         """
 
     static var all: String { [tables, search, seedRows, tracking].joined(separator: "\n") }
-
-    /// The tables an observation may track (rowid tables; the update hook skips WITHOUT ROWID).
-    static let observable: [(name: String, columns: String)] = [
-        ("historyPlace", "id, address, title, frecency, visitCount, lastVisit, searchOrder, payload, anyValue"),
-        ("historyVisit", "id, placeID, date, kind"),
-        ("tab", "id, position, isArchived, title, sessionData, score, updatedAt, tag"),
-        ("favorite", "id, tabID, url, sortKey"),
-        ("syncOutbox", "revision, kind, key"),
-    ]
 }
 
-/// Per-run state the database's connections share: the custom functions' switches and the log of
-/// `afterNextTransaction` callbacks.
+/// Per-run state the database's connections share: the custom functions' switches.
 final class FuzzEnv: Sendable {
     let tracking = Mutex(true)
     /// 0: `fuzz_check` returns its argument. 1: throws a `DatabaseError`. 2: throws another error.
     let failMode = Mutex(0)
-    let callbackLog = Mutex<[String]>([])
 
     var prepare: @Sendable (Database) throws -> Void {
         { [self] db in
@@ -375,10 +185,10 @@ final class FuzzFolder: Sendable {
     deinit { TestFolders.remove(url) }
 }
 
-// MARK: - Raw SQLite (neither backend)
+// MARK: - Raw SQLite
 
-/// A connection over the C API with nothing of PlainSQLite's or GRDB's in between: it builds the
-/// starting files and reads the final contents.
+/// A connection over the C API with nothing of PlainSQLite's in between: it reads what a closed
+/// database left in its file.
 final class RawSQLite {
     let handle: OpaquePointer
 
@@ -419,48 +229,6 @@ final class RawSQLite {
             rows.append((0..<sqlite3_column_count(statement)).map { DatabaseValue(sqliteStatement: statement, index: $0) })
         }
     }
-}
-
-/// Every table's rows (storage class and exact bytes), the schema, `sqlite_sequence`, and the
-/// integrity checks, as lines. `query` runs one statement and returns its rows; `execute` runs a
-/// command.
-func fuzzDump(
-    query: (String) throws -> [[DatabaseValue]], execute: (String) throws -> Void
-) -> [String] {
-    var lines: [String] = []
-    func rows(_ title: String, _ sql: String, fallback: String? = nil) {
-        do {
-            let result: [[DatabaseValue]]
-            do { result = try query(sql) } catch {
-                guard let fallback else { throw error }
-                result = try query(fallback)
-            }
-            lines.append("\(title): \(result.count) rows")
-            for row in result { lines.append("  " + row.map(fuzzRender).joined(separator: " | ")) }
-        } catch {
-            lines.append("\(title): ! \(fuzzRender(error))")
-        }
-    }
-    rows("schema", "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name")
-    let tables = (try? query("SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name")) ?? []
-    for table in tables {
-        guard case .text(let name) = table[0] else { continue }
-        let isVirtual: Bool = if case .text(let sql) = table[1] { sql.hasPrefix("CREATE VIRTUAL") } else { false }
-        if isVirtual {
-            do {
-                try execute("INSERT INTO \"\(name)\"(\"\(name)\", rank) VALUES ('integrity-check', 1)")
-                lines.append("fts \(name): ok")
-            } catch {
-                lines.append("fts \(name): ! \(fuzzRender(error))")
-            }
-            continue
-        }
-        rows("table \(name)", "SELECT rowid, * FROM \"\(name)\" ORDER BY rowid", fallback: "SELECT * FROM \"\(name)\" ORDER BY 1, 2")
-    }
-    rows("user_version", "PRAGMA user_version")
-    rows("integrity_check", "PRAGMA integrity_check")
-    rows("foreign_key_check", "PRAGMA foreign_key_check")
-    return lines
 }
 
 // MARK: - Deadlines

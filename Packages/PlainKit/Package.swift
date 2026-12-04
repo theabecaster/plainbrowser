@@ -182,22 +182,14 @@ let package = Package(
             resources: [.copy("Goldens"), .copy("Fixtures")],
             swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
         ),
-        // The PlainSQLite contract: backend-agnostic, so the step 1 (GRDB) and step 2 (C API)
-        // backends must both pass it. No GRDB here.
+        // The PlainSQLite contract: the backend, values, rows, records, migrator, observation,
+        // concurrency stress and the fuzz findings' reproducers.
         .testTarget(
             name: "PlainSQLiteTests",
             dependencies: ["PlainSQLite"],
-            exclude: ["Bench"],
-            // Values: S0's GRDB 7.12 oracle (StorageTests/Goldens values.json, date-parser.json), copied.
+            // Values: the value and date-parser goldens GRDB 7.12 recorded in step 0, frozen.
             resources: [.copy("Values")],
             swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
-        ),
-        // Lane K's perf gate: raw GRDB against PlainSQLite's step 2 backend, same workloads, in a
-        // release build (`swift run -c release PlainSQLiteBench`). Deleted with GRDB at step 3.
-        .executableTarget(
-            name: "PlainSQLiteBench",
-            dependencies: ["PlainSQLite", .product(name: "GRDB", package: "GRDB.swift")],
-            path: "Tests/PlainSQLiteTests/Bench"
         ),
         // WebKit tests; they run on an iOS simulator (xcodebuild) and are empty on macOS.
         .testTarget(name: "ContentBlockingTests", dependencies: ["ContentBlocking"]),

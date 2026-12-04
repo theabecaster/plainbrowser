@@ -9,17 +9,6 @@ enum WriterKind: String, CaseIterable, Sendable, CustomTestStringConvertible {
     var testDescription: String { rawValue }
 }
 
-/// The backend every test in this run uses: `PLAIN_SQLITE_BACKEND=grdb` (step 1) or `native`
-/// (step 2, the default). The whole suite runs once per backend, so parity is proven test by test:
-///
-///     PLAIN_SQLITE_BACKEND=grdb swift test --filter PlainSQLiteTests
-///     PLAIN_SQLITE_BACKEND=native swift test --filter PlainSQLiteTests
-let testBackend: BackendKind = {
-    guard let name = ProcessInfo.processInfo.environment["PLAIN_SQLITE_BACKEND"] else { return .native }
-    guard let backend = BackendKind(rawValue: name) else { fatalError("PLAIN_SQLITE_BACKEND must be grdb or native, not \(name)") }
-    return backend
-}()
-
 /// Every temporary folder the tests make. A folder is removed by its owner's deinit, and whatever
 /// is left when the test process exits (owners still alive then, as `exit()` runs no deinit) is
 /// removed by an `atexit` handler.
@@ -52,18 +41,14 @@ final class TestDatabase: Sendable {
     let writer: any DatabaseWriter
     let directory: URL?
 
-    init(
-        _ kind: WriterKind, backend: BackendKind = testBackend, prepare: @escaping @Sendable (Database) throws -> Void = { _ in }
-    ) throws {
+    init(_ kind: WriterKind, prepare: @escaping @Sendable (Database) throws -> Void = { _ in }) throws {
         switch kind {
         case .memory:
-            writer = try InMemoryDatabase(label: "PlainSQLiteTests", backend: backend, prepare: prepare)
+            writer = try InMemoryDatabase(label: "PlainSQLiteTests", prepare: prepare)
             directory = nil
         case .pool:
             let directory = try TestFolders.make("PlainSQLiteTests")
-            writer = try DatabasePool(
-                path: directory.appending(path: "db.sqlite").path, label: "PlainSQLiteTests", backend: backend, prepare: prepare
-            )
+            writer = try DatabasePool(path: directory.appending(path: "db.sqlite").path, label: "PlainSQLiteTests", prepare: prepare)
             self.directory = directory
         }
     }

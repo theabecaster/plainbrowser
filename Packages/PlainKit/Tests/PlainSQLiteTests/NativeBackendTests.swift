@@ -4,9 +4,9 @@ import SQLite3
 import Synchronization
 import Testing
 
-/// Lane K's backend tests (design sections 2, 3 and 8). The cases marked "both backends" run on
-/// `testBackend`, like the rest of the suite; the differential tests run the same work on both
-/// backends in one process and compare what SQLite saw.
+/// Lane K's backend tests (design sections 2, 3 and 8). The SQL tests at the end pin what SQLite
+/// sees to the statement sequences GRDB 7.12 ran for the same work (recorded on GRDB before its
+/// removal), so the backend keeps GRDB's transaction, schema and error behavior.
 @Suite struct NativeBackendTests {
     // MARK: Cancellation across a handoff (risk R2)
 
@@ -57,7 +57,7 @@ import Testing
         #expect(halves == 0)
     }
 
-    // MARK: Readers (both backends)
+    // MARK: Readers
 
     /// Design section 8, "Reader open": a WAL database checkpointed with TRUNCATE, closed, with
     /// `-wal` and `-shm` deleted, opens READONLY readers without SQLITE_CANTOPEN or READONLY_*.
@@ -66,7 +66,7 @@ import Testing
         defer { TestFolders.remove(directory) }
         let path = directory.appending(path: "db.sqlite").path
         do {
-            let pool = try DatabasePool(path: path, label: "PlainSQLiteTests", backend: testBackend) { _ in }
+            let pool = try DatabasePool(path: path, label: "PlainSQLiteTests") { _ in }
             try await pool.write { db in
                 try db.execute(sql: "CREATE TABLE t (x)")
                 for value in 0..<100 { try db.execute(sql: "INSERT INTO t VALUES (?)", arguments: [value]) }
@@ -77,7 +77,7 @@ import Testing
         for suffix in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) }
         #expect(!FileManager.default.fileExists(atPath: path + "-wal"))
 
-        let pool = try DatabasePool(path: path, label: "PlainSQLiteTests", backend: testBackend) { _ in }
+        let pool = try DatabasePool(path: path, label: "PlainSQLiteTests") { _ in }
         defer { try? pool.close() }
         func readConcurrently() async throws -> [Int] {
             try await withThrowingTaskGroup(of: Int.self) { group in
@@ -135,10 +135,10 @@ import Testing
             results.append(try db.tableExists("t"))
             return results
         }
-        // Design section 5: any rollback clears the schema cache. GRDB 7.12 keeps the cache it
-        // filled inside the rolled-back transaction, so it still reports the table as dropped
-        // (recorded difference K3); the step 2 backend fixes that.
-        #expect(results == [false, true, false, testBackend == .native])
+        // Design section 5: any rollback clears the schema cache. GRDB 7.12 kept the cache it
+        // filled inside the rolled-back transaction, so it still reported the table as dropped
+        // (recorded difference K3).
+        #expect(results == [false, true, false, true])
     }
 
     /// Design section 8, checkpoint TRUNCATE with readers open: the WAL is emptied once the
@@ -164,7 +164,7 @@ import Testing
             let directory = FileManager.default.temporaryDirectory
                 .appending(path: "PlainSQLiteTests-\(UUID().uuidString)", directoryHint: .isDirectory)
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let pool = try? DatabasePool(path: directory.appending(path: "db.sqlite").path, label: "PlainSQLiteTests", backend: .native) { _ in }
+            let pool = try? DatabasePool(path: directory.appending(path: "db.sqlite").path, label: "PlainSQLiteTests") { _ in }
             try? FileManager.default.removeItem(at: directory)
             await MainActor.run {
                 _ = try? pool?.bootstrapRead { db in try Int.fetchOne(db, sql: "SELECT 1") }
@@ -174,13 +174,13 @@ import Testing
 
     /// In-memory databases are exempt: previews and the in-memory mode build them on main.
     @MainActor @Test func inMemoryBootstrapRunsOnTheMainThread() throws {
-        let database = try InMemoryDatabase(label: "PlainSQLiteTests", backend: testBackend) { _ in }
+        let database = try InMemoryDatabase(label: "PlainSQLiteTests") { _ in }
         let value = try database.bootstrapWrite { db in try Int.fetchOne(db, sql: "SELECT 1") }
         #expect(value == 1)
         try database.close()
     }
 
-    // MARK: Failed open and close (both backends)
+    // MARK: Failed open and close
 
     @Test func aFileThatIsNotADatabaseFailsToOpen() throws {
         let directory = try TestFolders.make("PlainSQLiteTests")
@@ -188,12 +188,12 @@ import Testing
         let path = directory.appending(path: "db.sqlite").path
         try Data(repeating: 0x42, count: 4096).write(to: URL(fileURLWithPath: path))
         #expect {
-            _ = try DatabasePool(path: path, label: "PlainSQLiteTests", backend: testBackend) { _ in }
+            _ = try DatabasePool(path: path, label: "PlainSQLiteTests") { _ in }
         } throws: { error in
             (error as? DatabaseError)?.resultCode == SQLITE_NOTADB
         }
         #expect(throws: DatabaseError.self) {
-            _ = try DatabasePool(path: directory.appending(path: "missing/db.sqlite").path, label: "PlainSQLiteTests", backend: testBackend) { _ in }
+            _ = try DatabasePool(path: directory.appending(path: "missing/db.sqlite").path, label: "PlainSQLiteTests") { _ in }
         }
     }
 
@@ -274,42 +274,42 @@ import Testing
     func tableExistsTracesLikeGRDB(_ kind: WriterKind) async throws {
         let directory = try TestFolders.make("PlainSQLiteTests-attach")
         defer { TestFolders.remove(directory) }
-        func run(_ backend: BackendKind) async throws -> ([String], [Bool]) {
-            let other = directory.appending(path: "\(backend.rawValue).sqlite").path
-            let database = try TestDatabase(kind, backend: backend)
-            try database.writer.bootstrapWrite { db in try db.execute(sql: "CREATE TABLE t (x)") }
-            let events = Mutex<[String]>([])
-            let found = try await database.writer.writeWithoutTransaction { db in
-                db.trace { event in events.withLock { $0.append(event.expandedSQL) } }
-                defer { db.trace(nil) }
-                var found: [Bool] = []
-                found.append(try db.tableExists("t"))
-                found.append(try db.tableExists("missing"))
-                found.append(try db.tableExists("T"))
-                try db.execute(sql: "CREATE TEMP TABLE scratch (x)")
-                found.append(try db.tableExists("t"))
-                found.append(try db.tableExists("scratch"))
-                try db.execute(sql: "ATTACH DATABASE ? AS other", arguments: [other])
-                try db.execute(sql: "CREATE TABLE other.elsewhere (x)")
-                found.append(try db.tableExists("elsewhere"))
-                found.append(try db.tableExists("nowhere"))
-                try db.execute(sql: "DETACH DATABASE other")
-                found.append(try db.tableExists("elsewhere"))
-                return found
-            }
-            let other_ = other
-            return (events.withLock { $0 }.map { $0.replacingOccurrences(of: other_, with: "<other>") }, found)
+        let other = directory.appending(path: "other.sqlite").path
+        let database = try TestDatabase(kind)
+        try database.writer.bootstrapWrite { db in try db.execute(sql: "CREATE TABLE t (x)") }
+        let events = Mutex<[String]>([])
+        let found = try await database.writer.writeWithoutTransaction { db in
+            db.trace { event in events.withLock { $0.append(event.expandedSQL) } }
+            defer { db.trace(nil) }
+            var found: [Bool] = []
+            found.append(try db.tableExists("t"))
+            found.append(try db.tableExists("missing"))
+            found.append(try db.tableExists("T"))
+            try db.execute(sql: "CREATE TEMP TABLE scratch (x)")
+            found.append(try db.tableExists("t"))
+            found.append(try db.tableExists("scratch"))
+            try db.execute(sql: "ATTACH DATABASE ? AS other", arguments: [other])
+            try db.execute(sql: "CREATE TABLE other.elsewhere (x)")
+            found.append(try db.tableExists("elsewhere"))
+            found.append(try db.tableExists("nowhere"))
+            try db.execute(sql: "DETACH DATABASE other")
+            found.append(try db.tableExists("elsewhere"))
+            return found
         }
-        let (grdb, grdbFound) = try await run(.grdb)
-        let (native, nativeFound) = try await run(.native)
-        #expect(grdbFound == [true, false, true, true, true, true, false, false])
-        #expect(nativeFound == grdbFound)
-        #expect(native == grdb)
-        // Not vacuous: GRDB read the schema list and several schemas, attached one included.
-        #expect(grdb.filter { $0 == "PRAGMA database_list" }.count >= 2)
-        #expect(grdb.contains("SELECT type, name, tbl_name, sql FROM sqlite_temp_master"))
-        #expect(grdb.contains("SELECT type, name, tbl_name, sql FROM other.sqlite_master"))
-        #expect(grdb.filter { $0 == "SELECT type, name, tbl_name, sql FROM sqlite_master" }.count >= 2)
+        #expect(found == [true, false, true, true, true, true, false, false])
+        let schemaList = "PRAGMA database_list"
+        let main = "SELECT type, name, tbl_name, sql FROM sqlite_master"
+        let temp = "SELECT type, name, tbl_name, sql FROM sqlite_temp_master"
+        #expect(events.withLock { $0 }.map { $0.replacingOccurrences(of: other, with: "<other>") } == [
+            schemaList, main,
+            "CREATE TEMP TABLE scratch (x)",
+            schemaList, temp, main,
+            "ATTACH DATABASE '<other>' AS other",
+            "CREATE TABLE other.elsewhere (x)",
+            schemaList, temp, main, "SELECT type, name, tbl_name, sql FROM other.sqlite_master",
+            "DETACH DATABASE other",
+            schemaList, temp, main,
+        ])
     }
 
     @inline(never) static func firstRow(_ db: Database) throws -> Row {
@@ -337,11 +337,11 @@ import Testing
         #expect(results == [false, true, true, false])
     }
 
-    // MARK: Differential: the same work on both backends
+    // MARK: SQL as GRDB ran it
 
-    /// Runs `work` on a fresh database of `kind` for each backend and returns the traced SQL.
-    func traced(_ kind: WriterKind, backend: BackendKind, _ work: @escaping @Sendable (Database) throws -> Void) async throws -> [String] {
-        let database = try TestDatabase(kind, backend: backend)
+    /// Runs `work` on a fresh database of `kind` and returns the traced SQL.
+    func traced(_ kind: WriterKind, _ work: @escaping @Sendable (Database) throws -> Void) async throws -> [String] {
+        let database = try TestDatabase(kind)
         try database.writer.bootstrapWrite { db in try db.execute(sql: "CREATE TABLE t (id INTEGER PRIMARY KEY, x)") }
         let events = Mutex<[String]>([])
         try await database.writer.writeWithoutTransaction { db in
@@ -356,10 +356,10 @@ import Testing
         return events.withLock { $0 }
     }
 
-    /// Transactions, multi-statement execute, records' cached statements and errors produce the
-    /// same statement sequence on both backends.
+    /// Transactions, multi-statement execute, records' cached statements and errors run GRDB's
+    /// statement sequence.
     @Test(arguments: WriterKind.allCases)
-    func writesRunTheSameSQLOnBothBackends(_ kind: WriterKind) async throws {
+    func writesRunGRDBsSQL(_ kind: WriterKind) async throws {
         let work: @Sendable (Database) throws -> Void = { db in
             var arguments: StatementArguments = [1]
             arguments += ["y": "two"]
@@ -368,65 +368,71 @@ import Testing
             _ = try Row.fetchAll(db, sql: "SELECT * FROM t WHERE x = ?", arguments: ["two"])
             _ = try? db.execute(sql: "INSERT INTO t (id) VALUES (1)") // constraint failure inside the transaction
         }
-        let grdb = try await traced(kind, backend: .grdb, work)
-        let native = try await traced(kind, backend: .native, work)
-        #expect(native == grdb)
-        #expect(grdb.first == "BEGIN IMMEDIATE TRANSACTION")
-        #expect(grdb.contains("ROLLBACK TRANSACTION"))
+        #expect(try await traced(kind, work) == [
+            "BEGIN IMMEDIATE TRANSACTION",
+            "INSERT INTO t (x) VALUES (1)",
+            "INSERT INTO t (x) VALUES ('two')",
+            "UPDATE t SET x = 3.5 WHERE id = 1",
+            "SELECT * FROM t WHERE x = 'two'",
+            "INSERT INTO t (id) VALUES (1)",
+            "COMMIT TRANSACTION",
+            "BEGIN IMMEDIATE TRANSACTION",
+            "INSERT INTO t (x) VALUES ('rolled back')",
+            "ROLLBACK TRANSACTION",
+        ])
     }
 
-    /// Reads: the transaction and schema statements around the body match GRDB's.
+    /// Reads: the transaction and schema statements around the body are GRDB's (a pool reader's
+    /// deferred transaction and schema check; the in-memory connection's `query_only` switch).
     @Test(arguments: WriterKind.allCases)
-    func readsRunTheSameSQLOnBothBackends(_ kind: WriterKind) async throws {
-        func run(_ backend: BackendKind) async throws -> [String] {
-            let database = try TestDatabase(kind, backend: backend)
-            try database.writer.bootstrapWrite { db in try db.execute(sql: "CREATE TABLE t (x)") }
-            let events = Mutex<[String]>([])
-            _ = try await database.writer.read { db in
-                db.trace { event in events.withLock { $0.append(event.sql) } }
-                let count = try Int.fetchOne(db, sql: "SELECT count(*) FROM t")
-                return count
-            }
-            _ = try await database.writer.read { db in
-                defer { db.trace(nil) }
-                return try Int.fetchOne(db, sql: "SELECT 1")
-            }
-            return events.withLock { $0 }
+    func readsRunGRDBsSQL(_ kind: WriterKind) async throws {
+        let database = try TestDatabase(kind)
+        try database.writer.bootstrapWrite { db in try db.execute(sql: "CREATE TABLE t (x)") }
+        let events = Mutex<[String]>([])
+        _ = try await database.writer.read { db in
+            db.trace { event in events.withLock { $0.append(event.sql) } }
+            return try Int.fetchOne(db, sql: "SELECT count(*) FROM t")
         }
-        #expect(try await run(.native) == run(.grdb))
+        _ = try await database.writer.read { db in
+            defer { db.trace(nil) }
+            return try Int.fetchOne(db, sql: "SELECT 1")
+        }
+        let expected = switch kind {
+        case .memory:
+            ["SELECT count(*) FROM t", "COMMIT TRANSACTION", "PRAGMA query_only = 0",
+             "PRAGMA query_only = 1", "BEGIN DEFERRED TRANSACTION", "SELECT 1"]
+        case .pool:
+            ["SELECT count(*) FROM t", "COMMIT TRANSACTION", "BEGIN DEFERRED TRANSACTION", "PRAGMA schema_version", "SELECT 1"]
+        }
+        #expect(events.withLock { $0 } == expected)
     }
 
-    /// Errors carry the same codes, messages and SQL on both backends.
+    /// Errors carry GRDB's codes, messages and SQL.
     @Test func errorsMatchGRDB() async throws {
-        let cases: [@Sendable (Database) throws -> Void] = [
-            { db in try db.execute(sql: "SELEC 1") },
-            { db in _ = try db.makeStatement(sql: "SELECT 1; SELECT 2") },
-            { db in _ = try db.makeStatement(sql: "  -- nothing") },
-            { db in try db.execute(sql: "SELECT ?", arguments: [1, 2]) },
-            { db in try db.execute(sql: "SELECT :a") },
-            { db in try db.execute(sql: "INSERT INTO t (id) VALUES (1); INSERT INTO t (id) VALUES (1)") },
-            { db in try db.execute(sql: "INSERT INTO missing VALUES (1)") },
-            { db in _ = try Int.fetchAll(db, sql: "SELECT NULL") },
-            { db in try db.execute(sql: "SELECT \"no such column\" FROM t") },
+        let cases: [(work: @Sendable (Database) throws -> Void, expected: String)] = [
+            ({ db in try db.execute(sql: "SELEC 1") }, #"1 near "SELEC": syntax error | SELEC 1"#),
+            ({ db in _ = try db.makeStatement(sql: "SELECT 1; SELECT 2") },
+             "21 Multiple statements found. To execute multiple statements, use Database.execute(sql:) or Database.allStatements(sql:) instead. | SELECT 1; SELECT 2"),
+            ({ db in _ = try db.makeStatement(sql: "  -- nothing") }, "1 empty statement |   -- nothing"),
+            ({ db in try db.execute(sql: "SELECT ?", arguments: [1, 2]) }, "21 wrong number of statement arguments: 2 | -"),
+            ({ db in try db.execute(sql: "SELECT :a") }, "21 missing statement argument: a | SELECT :a"),
+            ({ db in try db.execute(sql: "INSERT INTO t (id) VALUES (1); INSERT INTO t (id) VALUES (1)") },
+             "1555 UNIQUE constraint failed: t.id | INSERT INTO t (id) VALUES (1)"),
+            ({ db in try db.execute(sql: "INSERT INTO missing VALUES (1)") }, "1 no such table: missing | INSERT INTO missing VALUES (1)"),
+            ({ db in _ = try Int.fetchAll(db, sql: "SELECT NULL") }, "20 could not decode Int from database value NULL at column 0 | SELECT NULL"),
+            ({ db in try db.execute(sql: "SELECT \"no such column\" FROM t") },
+             #"1 no such column: "no such column" - should this be a string literal in single-quotes? | SELECT "no such column" FROM t"#),
         ]
-        func run(_ backend: BackendKind) async throws -> [String] {
-            let database = try TestDatabase(.memory, backend: backend)
-            try database.writer.bootstrapWrite { db in try db.execute(sql: "CREATE TABLE t (id INTEGER PRIMARY KEY)") }
-            var descriptions: [String] = []
-            for work in cases {
-                do {
-                    try await database.writer.write { db in try work(db) }
-                    descriptions.append("no error")
-                } catch let error as DatabaseError {
-                    descriptions.append("\(error.extendedResultCode) \(error.message ?? "-") | \(error.sql ?? "-")")
-                }
+        let database = try TestDatabase(.memory)
+        try database.writer.bootstrapWrite { db in try db.execute(sql: "CREATE TABLE t (id INTEGER PRIMARY KEY)") }
+        for (index, testCase) in cases.enumerated() {
+            var description = "no error"
+            do {
+                try await database.writer.write { db in try testCase.work(db) }
+            } catch let error as DatabaseError {
+                description = "\(error.extendedResultCode) \(error.message ?? "-") | \(error.sql ?? "-")"
             }
-            return descriptions
-        }
-        let grdb = try await run(.grdb)
-        let native = try await run(.native)
-        for (index, pair) in zip(grdb, native).enumerated() {
-            #expect(pair.1 == pair.0, "case \(index)")
+            #expect(description == testCase.expected, "case \(index)")
         }
     }
 
@@ -459,7 +465,7 @@ import Testing
         await closeReturned.wait()
         #expect(events.withLock { $0 } == ["read ended", "close returned"])
 
-        let reopened = try DatabasePool(path: database.path!, label: "PlainSQLiteTests", backend: testBackend) { _ in }
+        let reopened = try DatabasePool(path: database.path!, label: "PlainSQLiteTests") { _ in }
         #expect(try await reopened.read { db in try Int.fetchOne(db, sql: "SELECT x FROM t") } == 1)
         try await reopened.write { db in try db.execute(sql: "INSERT INTO t VALUES (2)") }
         try reopened.close()

@@ -71,7 +71,7 @@ import Testing
             )
         }
         try AppDatabase.grdbMigrator.migrate(queue)
-        let session = try queue.read { db in try AppDatabase.readTabSession(db) }
+        let session = try queue.read { db in try AppDatabase.readTabSession(db.plain) }
         #expect(session.profiles.isEmpty)
         #expect(session.tabs.first?.profileID == Profile.defaultID)
         #expect(session.windows.first?.profileID == Profile.defaultID)

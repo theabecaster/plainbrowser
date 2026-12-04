@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import GRDB
+import PlainSQLite
 @testable import Storage
 import Testing
 
@@ -39,7 +40,7 @@ import Testing
         #expect(item.readingMinutes == max(1, Int((Double(article.count) / 1_250).rounded())))
         let url = URL(string: "https://news.example/a")!
         #expect(try await database.savedCopy(for: url) == Data(article.utf8))
-        let stored = try await database.grdbWriter.read { db in
+        let stored = try await database.writer.read { db in
             try Int.fetchOne(db, sql: "SELECT length(data) FROM readingListCopy")
         }
         #expect((stored ?? .max) < article.utf8.count / 4, "the copy is stored compressed")
@@ -51,7 +52,7 @@ import Testing
         try await database.removeFromReadingList(url: url)
         #expect(try await database.readingListItem(for: url) == nil)
         #expect(try await database.savedCopy(for: url) == nil)
-        let copies = try await database.grdbWriter.read { db in
+        let copies = try await database.writer.read { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM readingListCopy")
         }
         #expect(copies == 0, "the copy is deleted with its item")

@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import GRDB
+import PlainSQLite
 @testable import Storage
 import Testing
 
@@ -14,7 +15,7 @@ import Testing
         try await database.clearHistory(since: nil)
         #expect(try await database.syncOutbox().isEmpty)
         // A history delete without sync leaves no record for other devices either.
-        #expect(try await database.grdbWriter.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM syncHistoryClear") } == 0)
+        #expect(try await database.writer.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM syncHistoryClear") } == 0)
     }
 
     @Test func startingMarksExistingDataAtTheEpochAndTracksEveryWriter() async throws {
@@ -125,13 +126,13 @@ import Testing
         let database = try AppDatabase.inMemory()
         let work = Profile(name: "Work")
         let session = TabSession(windows: [], tabs: [], recentlyClosed: [], profiles: [.personal, work])
-        try await database.grdbWriter.write { db in try TabSessionWriter.writeSession(session, over: nil, in: db) }
+        try await database.writer.write { db in _ = try TabSessionWriter.writeSession(session, over: nil, in: db) }
         try await database.startSyncTracking()
         for change in try await database.syncOutbox() { try await database.markSyncSent(change.entity, revision: change.revision) }
         var renamed = work
         renamed.name = "Job"
         let next = TabSession(windows: [], tabs: [], recentlyClosed: [], profiles: [.personal, renamed])
-        try await database.grdbWriter.write { db in try TabSessionWriter.writeSession(next, over: session, in: db) }
+        try await database.writer.write { db in _ = try TabSessionWriter.writeSession(next, over: session, in: db) }
         #expect(try await database.syncOutbox().map(\.entity.key) == [work.id.uuidString])
     }
 

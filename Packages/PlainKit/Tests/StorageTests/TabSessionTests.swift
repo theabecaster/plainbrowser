@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import GRDB
+import PlainSQLite
 @testable import Storage
 import Synchronization
 import Testing
@@ -132,7 +133,7 @@ import Testing
         let before = store.session
         store.updatePage(first, url: url("new"), title: "New")
         let after = store.session
-        let (full, diff) = try await database.grdbWriter.write { db in
+        let (full, diff) = try await database.writer.write { db in
             var start = db.totalChangesCount
             _ = try TabSessionWriter.apply([.session(before)], written: nil, archiveLimit: 10, in: db)
             let full = db.totalChangesCount - start
@@ -295,13 +296,13 @@ import Testing
     @Test func aRetriedBatchLandsBeforeTheBatchesBehindIt() async throws {
         let database = try AppDatabase.inMemory()
         let calls = Mutex(0)
-        try await database.grdbWriter.write { db in
-            db.add(function: DatabaseFunction("plainFailOnce", argumentCount: 0) { _ in
+        try await database.writer.write { db in
+            db.add(function: PlainSQLite.DatabaseFunction("plainFailOnce", argumentCount: 0) { _ in
                 let first = calls.withLock { count in
                     count += 1
                     return count == 1
                 }
-                if first { throw DatabaseError(message: "injected failure") }
+                if first { throw PlainSQLite.DatabaseError(message: "injected failure") }
                 return nil
             })
             try db.execute(sql: "CREATE TEMP TRIGGER failOnce BEFORE INSERT ON tabWindow BEGIN SELECT plainFailOnce(); END")
@@ -321,13 +322,13 @@ import Testing
     @Test func aFailedWriteIsRetriedInOrder() async throws {
         let database = try AppDatabase.inMemory()
         let calls = Mutex(0)
-        try await database.grdbWriter.write { db in
-            db.add(function: DatabaseFunction("plainFailOnce", argumentCount: 0) { _ in
+        try await database.writer.write { db in
+            db.add(function: PlainSQLite.DatabaseFunction("plainFailOnce", argumentCount: 0) { _ in
                 let first = calls.withLock { count in
                     count += 1
                     return count == 1
                 }
-                if first { throw DatabaseError(message: "injected failure") }
+                if first { throw PlainSQLite.DatabaseError(message: "injected failure") }
                 return nil
             })
             try db.execute(sql: "CREATE TEMP TRIGGER failOnce BEFORE INSERT ON tabWindow BEGIN SELECT plainFailOnce(); END")
@@ -345,7 +346,7 @@ import Testing
     @Test func aTabFromBeforeWindowsClosedBeforeTheFirstSaveIsDeleted() async throws {
         let database = try AppDatabase.inMemory()
         let ids = [UUID(), UUID()]
-        try await database.grdbWriter.write { db in
+        try await database.writer.write { db in
             for (position, id) in ids.enumerated() {
                 try TabRecord(id: id, url: URL(string: "https://old\(position).example/"), title: nil, position: position, lastActiveAt: t0)
                     .insert(db)
@@ -374,7 +375,7 @@ import Testing
             }
         }
         try AppDatabase.grdbMigrator.migrate(queue)
-        let session = try queue.read { db in try AppDatabase.readTabSession(db) }
+        let session = try queue.read { db in try AppDatabase.readTabSession(db.plain) }
         #expect(session.windows.isEmpty)
         let store = TabStore(session: session)
         #expect(store.windows[0].tabIDs == ids)

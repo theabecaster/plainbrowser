@@ -1,1 +1,165 @@
-[]
+[
+  {
+    "candidate" : "INSERT INTO \"favicon\" (\"host\", \"data\", \"updatedAt\") VALUES (?,?,?) ON CONFLICT DO UPDATE SET \"data\" = \"excluded\".\"data\", \"updatedAt\" = \"excluded\".\"updatedAt\"",
+    "kind" : "returningRemoved",
+    "mapping" : [
+      0,
+      1,
+      2
+    ],
+    "reason" : "Dropped RETURNING: the record upsert no longer asks for the rowid, which no caller read. Parameters map one to one.",
+    "s0" : "INSERT INTO \"favicon\" (\"host\", \"data\", \"updatedAt\") VALUES (?,?,?) ON CONFLICT DO UPDATE SET \"data\" = \"excluded\".\"data\", \"updatedAt\" = \"excluded\".\"updatedAt\" RETURNING \"rowid\""
+  },
+  {
+    "candidate" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\"",
+    "kind" : "returningRemoved",
+    "mapping" : [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13
+    ],
+    "reason" : "Dropped RETURNING: the record upsert no longer asks for the rowid, which no caller read. Parameters map one to one.",
+    "s0" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\""
+  },
+  {
+    "candidate" : "SELECT \"rowID\", \"batchID\", \"tabPosition\", \"closedAt\", \"id\", \"windowID\", \"windowIndex\", \"previousTabID\", \"pane\", \"wasFocused\", \"splitID\", \"splitSide\", \"splitFocused\", \"url\", \"title\", \"openerID\", \"isPinned\", \"createdAt\", \"lastActiveAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\" FROM \"closedTab\" ORDER BY \"rowID\"",
+    "kind" : "projectionExpansion",
+    "mapping" : [],
+    "reason" : "Projection expansion: the query builder's `*` becomes closedTab's record columns (RecordTable.projection). Parameters map one to one.",
+    "s0" : "SELECT * FROM \"closedTab\" ORDER BY \"rowID\""
+  },
+  {
+    "candidate" : "SELECT \"id\", \"fileName\", \"sourceURL\", \"bytes\", \"finishedAt\" FROM \"downloadEntry\" ORDER BY \"finishedAt\"",
+    "kind" : "projectionExpansion",
+    "mapping" : [],
+    "reason" : "Projection expansion: the query builder's `*` becomes downloadEntry's record columns (RecordTable.projection). Parameters map one to one.",
+    "s0" : "SELECT * FROM \"downloadEntry\" ORDER BY \"finishedAt\""
+  },
+  {
+    "candidate" : "SELECT \"host\", \"data\", \"updatedAt\" FROM \"favicon\" WHERE \"host\" = ?",
+    "kind" : "projectionExpansion",
+    "mapping" : [
+      0
+    ],
+    "reason" : "Projection expansion: the query builder's `*` becomes favicon's record columns (RecordTable.projection). Parameters map one to one.",
+    "s0" : "SELECT * FROM \"favicon\" WHERE \"host\" = ?"
+  },
+  {
+    "candidate" : "SELECT \"id\", \"url\", \"title\", \"position\" FROM \"favorite\" ORDER BY \"position\"",
+    "kind" : "projectionExpansion",
+    "mapping" : [],
+    "reason" : "Projection expansion: the query builder's `*` becomes favorite's record columns (RecordTable.projection). Parameters map one to one.",
+    "s0" : "SELECT * FROM \"favorite\" ORDER BY \"position\""
+  },
+  {
+    "candidate" : "SELECT \"id\", \"url\", \"title\", \"position\" FROM \"favorite\" WHERE \"url\" = ?",
+    "kind" : "projectionExpansion",
+    "mapping" : [
+      0
+    ],
+    "reason" : "Projection expansion: the query builder's `*` becomes favorite's record columns (RecordTable.projection). Parameters map one to one.",
+    "s0" : "SELECT * FROM \"favorite\" WHERE \"url\" = ?"
+  },
+  {
+    "candidate" : "SELECT \"id\", \"name\", \"position\" FROM \"profile\" ORDER BY \"position\"",
+    "kind" : "projectionExpansion",
+    "mapping" : [],
+    "reason" : "Projection expansion: the query builder's `*` becomes profile's record columns (RecordTable.projection). Parameters map one to one.",
+    "s0" : "SELECT * FROM \"profile\" ORDER BY \"position\""
+  },
+  {
+    "candidate" : "SELECT \"id\", \"url\", \"address\", \"title\", \"siteName\", \"excerpt\", \"addedAt\", \"readAt\", \"copyLength\" FROM \"readingListItem\" WHERE \"url\" = ?",
+    "kind" : "projectionExpansion",
+    "mapping" : [
+      0
+    ],
+    "reason" : "Projection expansion: the query builder's `*` becomes readingListItem's record columns (RecordTable.projection). Parameters map one to one.",
+    "s0" : "SELECT * FROM \"readingListItem\" WHERE \"url\" = ?"
+  },
+  {
+    "candidate" : "SELECT \"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\" FROM \"tab\" WHERE \"isArchived\" = ? ORDER BY \"archivedAt\" DESC LIMIT 1 OFFSET 1",
+    "kind" : "projectionExpansion",
+    "mapping" : [
+      0
+    ],
+    "reason" : "Projection expansion: the query builder's `*` becomes tab's record columns (RecordTable.projection). Parameters map one to one.",
+    "s0" : "SELECT * FROM \"tab\" WHERE \"isArchived\" = ? ORDER BY \"archivedAt\" DESC LIMIT 1 OFFSET 1"
+  },
+  {
+    "candidate" : "SELECT \"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\" FROM \"tab\" WHERE \"isArchived\" = ? ORDER BY \"archivedAt\" DESC LIMIT 200 OFFSET 0",
+    "kind" : "projectionExpansion",
+    "mapping" : [
+      0
+    ],
+    "reason" : "Projection expansion: the query builder's `*` becomes tab's record columns (RecordTable.projection). Parameters map one to one.",
+    "s0" : "SELECT * FROM \"tab\" WHERE \"isArchived\" = ? ORDER BY \"archivedAt\" DESC LIMIT 200 OFFSET 0"
+  },
+  {
+    "candidate" : "SELECT \"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\" FROM \"tab\" WHERE \"isArchived\" = ? ORDER BY \"position\"",
+    "kind" : "projectionExpansion",
+    "mapping" : [
+      0
+    ],
+    "reason" : "Projection expansion: the query builder's `*` becomes tab's record columns (RecordTable.projection). Parameters map one to one.",
+    "s0" : "SELECT * FROM \"tab\" WHERE \"isArchived\" = ? ORDER BY \"position\""
+  },
+  {
+    "candidate" : "SELECT \"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\" FROM \"tab\" WHERE (\"isArchived\" = ?) AND (\"profileID\" = ?) ORDER BY \"archivedAt\" DESC LIMIT 200 OFFSET 0",
+    "kind" : "projectionExpansion",
+    "mapping" : [
+      0,
+      1
+    ],
+    "reason" : "Projection expansion: the query builder's `*` becomes tab's record columns (RecordTable.projection). Parameters map one to one.",
+    "s0" : "SELECT * FROM \"tab\" WHERE (\"isArchived\" = ?) AND (\"profileID\" = ?) ORDER BY \"archivedAt\" DESC LIMIT 200 OFFSET 0"
+  },
+  {
+    "candidate" : "SELECT \"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\" FROM \"tabWindow\" ORDER BY \"position\"",
+    "kind" : "projectionExpansion",
+    "mapping" : [],
+    "reason" : "Projection expansion: the query builder's `*` becomes tabWindow's record columns (RecordTable.projection). Parameters map one to one.",
+    "s0" : "SELECT * FROM \"tabWindow\" ORDER BY \"position\""
+  },
+  {
+    "candidate" : "SELECT \"id\", \"url\", \"address\", \"title\", \"siteName\", \"excerpt\", \"addedAt\", \"readAt\", \"copyLength\" FROM readingListItem\nORDER BY readAt IS NOT NULL, readAt DESC, addedAt DESC\nLIMIT ?",
+    "kind" : "projectionExpansion",
+    "mapping" : [
+      0
+    ],
+    "reason" : "Projection expansion: `*` becomes ReadingListItem's record columns (RecordTable.projection). Parameters map one to one.",
+    "s0" : "SELECT * FROM readingListItem\nORDER BY readAt IS NOT NULL, readAt DESC, addedAt DESC\nLIMIT ?"
+  },
+  {
+    "candidate" : "SELECT \"r\".\"id\", \"r\".\"url\", \"r\".\"address\", \"r\".\"title\", \"r\".\"siteName\", \"r\".\"excerpt\", \"r\".\"addedAt\", \"r\".\"readAt\", \"r\".\"copyLength\" FROM readingListSearch s\nJOIN readingListItem r ON r.id = s.rowid\nWHERE readingListSearch MATCH ?\nORDER BY r.readAt IS NOT NULL, r.readAt DESC, r.addedAt DESC\nLIMIT ?",
+    "kind" : "projectionExpansion",
+    "mapping" : [
+      0,
+      1
+    ],
+    "reason" : "Projection expansion: `r.*` becomes ReadingListItem's record columns with the alias (RecordTable.projection(alias:)). Parameters map one to one.",
+    "s0" : "SELECT r.* FROM readingListSearch s\nJOIN readingListItem r ON r.id = s.rowid\nWHERE readingListSearch MATCH ?\nORDER BY r.readAt IS NOT NULL, r.readAt DESC, r.addedAt DESC\nLIMIT ?"
+  },
+  {
+    "candidate" : "SELECT \"tab\".\"id\", \"tab\".\"url\", \"tab\".\"title\", \"tab\".\"position\", \"tab\".\"lastActiveAt\", \"tab\".\"isArchived\", \"tab\".\"archivedAt\", \"tab\".\"windowID\", \"tab\".\"openerID\", \"tab\".\"isPinned\", \"tab\".\"createdAt\", \"tab\".\"thumbnailFile\", \"tab\".\"thumbnailRevision\", \"tab\".\"profileID\" FROM tab\nJOIN tabSearch ON tabSearch.rowid = tab.rowid\nWHERE tabSearch MATCH ? AND tab.isArchived\n  AND (? IS NULL OR tab.profileID = ?)\nORDER BY tab.archivedAt DESC\nLIMIT ?",
+    "kind" : "projectionExpansion",
+    "mapping" : [
+      0,
+      1,
+      2,
+      3
+    ],
+    "reason" : "Projection expansion: `tab.*` becomes TabRecord's record columns with the table name (RecordTable.projection(alias:)). Parameters map one to one.",
+    "s0" : "SELECT tab.* FROM tab\nJOIN tabSearch ON tabSearch.rowid = tab.rowid\nWHERE tabSearch MATCH ? AND tab.isArchived\n  AND (? IS NULL OR tab.profileID = ?)\nORDER BY tab.archivedAt DESC\nLIMIT ?"
+  }
+]

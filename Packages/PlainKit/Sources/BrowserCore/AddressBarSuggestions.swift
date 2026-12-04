@@ -125,7 +125,7 @@ public enum AddressBarSuggestions {
     }
 
     /// The host part of an `addressKey` (host and port, without path or query).
-    static func siteKey(_ key: String) -> String {
+    public static func siteKey(_ key: String) -> String {
         String(key.prefix { $0 != "/" && $0 != "?" })
     }
 
@@ -178,7 +178,7 @@ public enum AddressBarSuggestions {
 
     /// Typed text as an address prefix ("https://www.Git" becomes "git"), or nil when it can't
     /// be the start of an address (it has spaces).
-    static func normalizedPrefix(_ typed: String) -> String? {
+    public static func normalizedPrefix(_ typed: String) -> String? {
         guard !typed.contains(where: \.isWhitespace) else { return nil }
         var text = typed.lowercased()
         for prefix in ["https://", "http://"] where text.hasPrefix(prefix) {

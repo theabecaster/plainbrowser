@@ -147,56 +147,94 @@ extension AppDatabase {
                 arguments.append("%" + escaped(word) + "%")
             }
         }
-        // Favorites whose address starts with the first word come first, so the cut never loses
-        // one the address bar would make its top hit.
-        var leadsFirst = ""
-        var leadArguments: [String] = []
-        if let word = words.first, word.allSatisfy(\.isASCII) {
-            leadsFirst = "(url LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\') DESC, "
-            leadArguments = ["%://" + escaped(word) + "%", "%://www." + escaped(word) + "%"]
-        }
         let narrowing = filters.isEmpty ? "" : """
-            WHERE (\(filters.joined(separator: " AND ")))
+            (\(filters.joined(separator: " AND ")))
                OR haystack GLOB '*[^ -~]*' OR instr(url, '%') > 0
             """
-        let rows = try Row.fetchCursor(
-            db,
-            sql: """
-            SELECT url, title, frecency, position FROM (
-                SELECT f.url AS url, COALESCE(f.title, p.title) AS title, p.frecency AS frecency, f.position AS position,
-                       f.url || ' ' || COALESCE(f.title, p.title, '') AS haystack
-                FROM \(Schema.favorite) f
-                LEFT JOIN \(Schema.historyPlace) p ON p.url = f.url
+        /// The favorites, in the order the address bar ranks them (frecency, then their order),
+        /// narrowed by `condition` (SQL over `url` and `haystack`).
+        func cursor(_ condition: String, _ values: [String]) throws -> RowCursor {
+            try Row.fetchCursor(
+                db,
+                sql: """
+                SELECT url, title, frecency, position FROM (
+                    SELECT f.url AS url, COALESCE(f.title, p.title) AS title, p.frecency AS frecency,
+                           f.position AS position, f.url || ' ' || COALESCE(f.title, p.title, '') AS haystack
+                    FROM \(Schema.favorite) f
+                    LEFT JOIN \(Schema.historyPlace) p ON p.url = f.url
+                )
+                \(condition.isEmpty ? "" : "WHERE " + condition)
+                ORDER BY frecency IS NULL, frecency DESC, position
+                """,
+                arguments: StatementArguments(values)
             )
-            \(narrowing)
-            ORDER BY \(leadsFirst)frecency IS NULL, frecency DESC, position
-            """,
-            arguments: StatementArguments(arguments + leadArguments)
-        )
+        }
+        /// The row as a candidate when it matches the typed words exactly; nil otherwise.
+        func match(_ row: Row) -> (candidate: PageCandidate, position: Int, key: String)? {
+            guard let url = URL(string: row["url"]) else { return nil }
+            let title: String? = row["title"]
+            let address = fold(HistoryPlace.searchableAddress(url))
+            if addressOnly {
+                guard address.hasPrefix(words[0]) else { return nil }
+            } else {
+                let haystack = address + " " + fold(title ?? "")
+                guard words.allSatisfy({ haystack.contains($0) }) else { return nil }
+            }
+            let candidate = PageCandidate(url: url, title: title, frecency: row["frecency"], isFavorite: true)
+            return (candidate, row["position"], AddressBarSuggestions.addressKey(url))
+        }
         var matches: [(candidate: PageCandidate, position: Int)] = []
         // The cut counts pages as the address bar does (`AddressBarSuggestions.addressKey`):
         // variants of one page (fragments, `www.`, a trailing slash) are one, kept as the address
         // bar's merge keeps them, so they can never crowd a different favorite out.
         var pages: [String: Int] = [:]
-        while matches.count < limit, let row = try rows.next() {
-            guard let url = URL(string: row["url"]) else { continue }
-            let title: String? = row["title"]
-            let address = fold(HistoryPlace.searchableAddress(url))
-            if addressOnly {
-                guard address.hasPrefix(words[0]) else { continue }
-            } else {
-                let haystack = address + " " + fold(title ?? "")
-                guard words.allSatisfy({ haystack.contains($0) }) else { continue }
-            }
-            let key = AddressBarSuggestions.addressKey(url)
-            if let index = pages[key] {
+        func keep(_ found: (candidate: PageCandidate, position: Int, key: String)) {
+            if let index = pages[found.key] {
                 // As the merge would: the first (best ranked) stays, with a title from a later one
                 // when it has none.
-                if matches[index].candidate.title?.isEmpty ?? true { matches[index].candidate.title = title }
-                continue
+                if matches[index].candidate.title?.isEmpty ?? true { matches[index].candidate.title = found.candidate.title }
+                return
             }
-            pages[key] = matches.count
-            matches.append((PageCandidate(url: url, title: title, frecency: row["frecency"], isFavorite: true), row["position"]))
+            pages[found.key] = matches.count
+            matches.append((found.candidate, found.position))
+        }
+        let rows = try cursor(narrowing, arguments)
+        var cut = false
+        while let row = try rows.next() {
+            guard let found = match(row) else { continue }
+            guard matches.count < limit || pages[found.key] != nil else {
+                cut = true
+                break
+            }
+            keep(found)
+        }
+        // Past the cut, the one favorite the address bar would make its top hit (`topHit`): the
+        // best ranked one whose address starts with the text, and, while the text is still a host,
+        // that host's own page. Never lost to the cut, whatever ranks above it.
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cut, let prefix = AddressBarSuggestions.normalizedPrefix(trimmed) {
+            var condition = narrowing
+            var values = arguments
+            if prefix.allSatisfy(\.isASCII) {
+                let lead = "(url LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\')"
+                condition = condition.isEmpty ? lead : "(\(condition)) AND \(lead)"
+                values += ["%://" + escaped(prefix) + "%", "%://www." + escaped(prefix) + "%"]
+            }
+            let leads = try cursor(condition, values)
+            var site: String?
+            while let row = try leads.next() {
+                guard let found = match(row), found.key.hasPrefix(prefix) else { continue }
+                if let site {
+                    guard found.key == site else { continue }
+                    keep(found)
+                    break
+                }
+                keep(found)
+                let host = AddressBarSuggestions.siteKey(found.key)
+                // Past the host, or already the host's page: nothing more to find.
+                guard !prefix.contains("/"), !prefix.contains("?"), host.hasPrefix(prefix), found.key != host else { break }
+                site = host
+            }
         }
         // Back in the favorites' own ranking (by frecency, then their order), as the merge expects.
         return matches.sorted { lhs, rhs in

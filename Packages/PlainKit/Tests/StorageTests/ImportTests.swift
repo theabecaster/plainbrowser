@@ -232,9 +232,37 @@ import Testing
         favorites.append(ImportedFavorite(url: url("https://tides.example/"), title: "Harbor"))
         _ = try await database.importFavorites(favorites)
         let found = try await database.writer.read { db in try AppDatabase.favoriteMatches("tide", in: db) }
-        #expect(found.count == FixedChoices.favoriteMatchLimit)
+        #expect(found.count == FixedChoices.favoriteMatchLimit + 1, "the best ranked, and the top hit past the cut")
         #expect(found.contains { $0.url == url("https://tides.example/") })
         #expect(found.first?.title == "Tide table 0", "returned in the favorites' own order")
+    }
+
+    /// Address starts never push a better ranked favorite out: the cut takes favorites in the
+    /// address bar's order, and only the top hit is added past it.
+    @Test func addressStartsDoNotCrowdOutBetterRankedFavorites() async throws {
+        let database = try AppDatabase.inMemory()
+        var favorites = [ImportedFavorite(url: url("https://charts.example/"), title: "Tide charts")]
+        favorites += (0..<(FixedChoices.favoriteMatchLimit + 5)).map {
+            ImportedFavorite(url: url("https://tide\($0).example/"), title: "Harbor \($0)")
+        }
+        _ = try await database.importFavorites(favorites)
+        let found = try await database.writer.read { db in try AppDatabase.favoriteMatches("tide", in: db) }
+        #expect(found.first?.title == "Tide charts")
+        #expect(found.count == FixedChoices.favoriteMatchLimit)
+    }
+
+    /// While the text is still a host, the host's own page past the cut comes with the top hit.
+    @Test func theTopHitsSitePageSurvivesTheCut() async throws {
+        let database = try AppDatabase.inMemory()
+        var favorites = (0..<(FixedChoices.favoriteMatchLimit + 5)).map {
+            ImportedFavorite(url: url("https://page\($0).example/"), title: "Tides table \($0)")
+        }
+        favorites.append(ImportedFavorite(url: url("https://tides.example/charts"), title: "Charts"))
+        favorites.append(ImportedFavorite(url: url("https://tides.example/"), title: "Tides home"))
+        _ = try await database.importFavorites(favorites)
+        let found = try await database.writer.read { db in try AppDatabase.favoriteMatches("tides", in: db) }
+        #expect(found.contains { $0.url == url("https://tides.example/charts") })
+        #expect(found.contains { $0.url == url("https://tides.example/") })
     }
 
     /// Variants of one page (fragments, `www.`, a trailing slash) count once toward the cut, as

@@ -17,6 +17,8 @@ public struct ImportView: View {
     @State private var shownPhase: ImportModel.Phase
     @State private var shownFailure: String?
     @State private var rowsOpacity = 1.0
+    /// A step change is under way: later changes wait for it, and its swap shows the latest.
+    @State private var swapping = false
 
     /// - Parameter onDone: given when the screen is a sheet of its own.
     public init(model: ImportModel, isSheet: Bool = false, onDone: (() -> Void)? = nil) {
@@ -57,6 +59,8 @@ public struct ImportView: View {
     /// out (`Motion.stepFadeOut`), swap unseen, and the next step's fade in
     /// (`Motion.suggestionFade`), so the two never read as one doubled page.
     private func follow(phase: ImportModel.Phase, failure: String?) {
+        // One swap at a time; it shows whatever the model holds when the old rows are gone.
+        guard !swapping else { return }
         guard Self.step(phase) != Self.step(shownPhase) else {
             withAnimation(change) {
                 shownPhase = phase
@@ -66,9 +70,11 @@ public struct ImportView: View {
         }
         let out = Motion.prefersCrossfade ? Motion.crossfadeDuration / 2 : Motion.stepFadeOut
         let fadeIn = Motion.prefersCrossfade ? Motion.crossfadeDuration / 2 : Motion.suggestionFade
+        swapping = true
         withAnimation(.easeOut(duration: out)) {
             rowsOpacity = 0
         } completion: {
+            swapping = false
             var swap = Transaction()
             swap.disablesAnimations = true
             withTransaction(swap) {

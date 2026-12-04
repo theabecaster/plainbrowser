@@ -67,7 +67,9 @@ package struct Row {
     let storage: Storage
     /// A borrowed row keeps its cursor alive (or its statement, when it has no cursor), so the
     /// optimizer releasing a cursor after its last use cannot reset or free the statement under
-    /// the row. Staleness is still caught by the generation check. Nil for owned rows.
+    /// the row. Staleness is still caught by the generation check. Nil for owned rows. Every
+    /// borrowed access runs inside `withExtendedLifetime(owner)`: the unmanaged statement and raw
+    /// handle alone do not keep it alive.
     let owner: AnyObject?
 
     init(borrowing statement: Statement, cursor: RowCursor? = nil, columnCount: Int32? = nil) {
@@ -105,7 +107,10 @@ package struct Row {
 
     package var columnNames: [String] {
         switch storage {
-        case .borrowed(let borrowed): (0..<borrowed.statement.columnCount).map { borrowed.statement.columnName($0) }
+        case .borrowed(let borrowed):
+            withExtendedLifetime(owner) {
+                (0..<borrowed.statement.columnCount).map { borrowed.statement.columnName($0) }
+            }
         case .owned(let layout, _): layout.names
         }
     }
@@ -114,8 +119,10 @@ package struct Row {
     package func copy() -> Row {
         switch storage {
         case .borrowed(let borrowed):
-            _ = borrowed.sqliteStatement // generation check
-            return Row(copying: borrowed.statement, layout: RowLayout(statement: borrowed.statement))
+            return withExtendedLifetime(owner) {
+                _ = borrowed.sqliteStatement // generation check
+                return Row(copying: borrowed.statement, layout: RowLayout(statement: borrowed.statement))
+            }
         case .owned:
             return self
         }
@@ -126,7 +133,9 @@ package struct Row {
         precondition(index >= 0 && index < count, "row index out of range: \(index)")
         switch storage {
         case .borrowed(let borrowed):
-            return DatabaseValue(sqliteStatement: borrowed.sqliteStatement, index: Int32(index))
+            return withExtendedLifetime(owner) {
+                DatabaseValue(sqliteStatement: borrowed.sqliteStatement, index: Int32(index))
+            }
         case .owned(_, let values):
             return values[index]
         }
@@ -136,19 +145,21 @@ package struct Row {
     package func index(forColumn name: String) -> Int? {
         switch storage {
         case .borrowed(let borrowed):
-            let statement = borrowed.statement
-            let lowercased = name.lowercased()
-            for index in 0..<statement.columnCount where statement.columnName(index).lowercased() == lowercased {
-                return Int(index)
+            return withExtendedLifetime(owner) {
+                let statement = borrowed.statement
+                let lowercased = name.lowercased()
+                for index in 0..<statement.columnCount where statement.columnName(index).lowercased() == lowercased {
+                    return Int(index)
+                }
+                return nil
             }
-            return nil
         case .owned(let layout, _):
             return layout.index(of: name)
         }
     }
 
     private var sql: String? {
-        if case .borrowed(let borrowed) = storage { return borrowed.statement.sql }
+        if case .borrowed(let borrowed) = storage { return withExtendedLifetime(owner) { borrowed.statement.sql } }
         return nil
     }
 }
@@ -179,11 +190,15 @@ extension Row {
         switch storage {
         case .borrowed(let borrowed):
             precondition(index >= 0 && index < count, "row index out of range: \(index)")
-            let statement = borrowed.sqliteStatement
-            let column = Int32(index)
-            if sqlite3_column_type(statement, column) == SQLITE_NULL { return .null }
-            if let decoded = T(sqliteStatement: statement, index: column) { return .value(decoded) }
-            return .mismatch(DatabaseValue(sqliteStatement: statement, index: column))
+            // The fence: `owner` (the cursor or statement) lives until the value is read, even
+            // when the caller's last use of the cursor was before this call.
+            return withExtendedLifetime(owner) {
+                let statement = borrowed.sqliteStatement
+                let column = Int32(index)
+                if sqlite3_column_type(statement, column) == SQLITE_NULL { return .null }
+                if let decoded = T(sqliteStatement: statement, index: column) { return .value(decoded) }
+                return .mismatch(DatabaseValue(sqliteStatement: statement, index: column))
+            }
         case .owned:
             return strict(T.self, at: index)
         }

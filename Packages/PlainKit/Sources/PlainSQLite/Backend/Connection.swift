@@ -516,7 +516,20 @@ final class SQLiteConnection {
     func tableExists(_ name: String) throws -> Bool {
         if tableNames == nil {
             var names = Set<String>()
-            for master in ["sqlite_master", "sqlite_temp_master"] {
+            // Every schema (C2): main, temp and attached ones, from `PRAGMA database_list`.
+            var masters: [String] = []
+            let list = try makeStatement("PRAGMA database_list", persistent: false)
+            defer { list.reset() }
+            while try list.nativeStep(self) {
+                guard let schema = sqlite3_column_text(list.handle, 1).map({ String(cString: $0) }) else { continue }
+                switch schema.lowercased() {
+                case "main": masters.append("sqlite_master")
+                case "temp": masters.append("sqlite_temp_master")
+                default: masters.append("\"\(schema.replacingOccurrences(of: "\"", with: "\"\""))\".sqlite_master")
+                }
+            }
+            if !masters.contains("sqlite_temp_master") { masters.append("sqlite_temp_master") }
+            for master in masters {
                 // Not cached: the schema cache refills only after DDL or a rollback.
                 let statement = try makeStatement("SELECT type, name FROM \(master) WHERE type IN ('table', 'view')", persistent: false)
                 defer { statement.reset() }
@@ -549,7 +562,10 @@ final class SQLiteConnection {
     // MARK: - Memory
 
     /// `sqlite3_db_release_memory`, both statement caches and the schema cache.
+    /// A no-op once closed: `close()` freed `handle`. Runs on the connection's queue, as `close()`
+    /// does, so a racing close is either fully before or fully after.
     func releaseMemory() {
+        guard !isClosed else { return }
         clearStatementCaches()
         tableNames = nil
         schemaVersion = nil

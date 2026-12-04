@@ -1604,6 +1604,13 @@ whole suite: `PLAIN_SQLITE_BACKEND=grdb|native`, default native).
     instantiated `Array<Self>` metadata on every row.
   - `Statement` holds its connection `Unmanaged`, and its per-step state is
     `@exclusivity(unchecked)` (one owner, the connection's queue).
+- **K12. Review round 1 fixes (Codex).** `releaseMemory` is a no-op on a closed connection (it
+  runs on the connection queue, as `close` does). Every borrowed-row access (decode, copy, column
+  names, index lookup, SQL) runs inside `withExtendedLifetime(owner)`. `tableExists` reads every
+  schema from `PRAGMA database_list`, attached ones included (C2); ATTACH and DETACH clear the
+  schema cache. Tests: sequential and racing close/release, a row from a temporary cursor (run
+  with `-Xswiftc -O`), attached schemas. The fence costs nothing measurable on cursor decode
+  (0.634 ms before, 0.638 ms after, GRDB 0.693 ms).
 - **K11. Perf gate: `PlainSQLiteBench`.** An executable target (sources in
   `Tests/PlainSQLiteTests/Bench`) runs the same workloads on raw GRDB and on step 2 in a release
   build: `swift run -c release PlainSQLiteBench [rounds]`. Deleted with GRDB at step 3. Release

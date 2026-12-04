@@ -1,6 +1,6 @@
 # Intro soundtrack
 
-Status: plan, revision 3 (after Codex plan review 1 and the owner's update-intro scope), 2026-12-04, branch `msg-intro-sound` (based on `messages`).
+Status: plan, revision 4 (after Codex plan reviews 1 and 2 and the owner's update-intro scope), 2026-12-04, branch `msg-intro-sound` (based on `messages`).
 
 Owner, 2026-12-04: the onboarding intro, the Messages update intro and the Passport sign-up get
 a premium background soundtrack: real instruments, soft jazz such as bossa nova, matched to the
@@ -45,9 +45,9 @@ starts to move on the tap and the stinger lands inside the step's own entrance (
 0.12 to 0.72 s after the tap, `IntroMotion`).
 
 **A stinger that fits any bar.** The loop's chords are Dmaj9, Dmaj9, Em9, A13, F#m7, Bm9, Em9,
-A13 (I, I, ii, V, iii, vi, ii, V; all diatonic). The notes E, F#, A, B are a chord tone or a
-soft extension of every one of them, and none is a semitone from any chord tone (C# is left out:
-it rubs against the D of Em9). A figure built only from those four notes is in key at any eighth
+A13 (I, I, ii, V, iii, vi, ii, V; all diatonic). The notes E, F#, A, B are each a chord tone or the
+9th, 11th or 13th of every one of them (C# is left out: over Em9 it sits a semitone under the
+chord's D). A figure built only from those four notes is in key at any eighth
 note of the loop. No per-chord variants are needed. Diatonic is not yet pleasant: the tune's
 long notes are kept off the stinger's register, and the lead listens to every entry (§8).
 
@@ -137,7 +137,8 @@ above).
 - **Opening:** the fade-in on the first slide's scene. **Transitions:** the stingers, as in
   onboarding; going back a slide is the same call. **Ending:** `end(.resolve)` or `.fade`.
 - **Within a slide** a feature may still use a named cue for a state of its own (Messages:
-  `passportHandle`, `passportPrint`) and the `stamp` accent.
+  `passportHandle`, `passportPrint`) and the `stamp` accent. A scene holds until the next
+  `move`: leaving such a state, the caller moves back to the slide's own cue.
 
 | Slides | Rungs played |
 |---|---|
@@ -260,7 +261,13 @@ A new leaf target `Soundtrack` (depends on `BrowserCore` for `FixedChoices` and 
 - **A run is one presentation's music** (the intro, the update slice, one Passport sign-up).
   `begin` returns it; the presenting view controller keeps it and calls `end` from every exit
   (finish, skip, a link's `dismissForCommand`, the sheet closing, scene disconnection, `deinit`).
-  `.cut` is for a command or a disconnection: silent within 30 ms, no ending.
+  `.cut` is for a command or a disconnection: silent within 60 ms, no ending.
+- **The ring-out belongs to `Soundtrack`, not to the screen.** After `end(.resolve)` or
+  `end(.fade)` the run is *ending*: the player finishes the fade or the ending's ring and tears
+  down by itself, whether or not the `Run` or its window still exist. An ordinary window teardown
+  or `deinit` calls nothing, so the ending is never cut 0.72 s in. `end` only escalates: on an
+  ending run, `.cut` (a link arriving, the scene disconnecting, a new `begin`) silences it at
+  once; `.resolve` or `.fade` again do nothing. A `Run` released without any `end` is cut.
 - **Generations.** Every `begin` takes the next generation number. Everything asynchronous
   carries it and returns at once when it is stale: preparation, the engine start, loop refills
   (a stopped node also calls its completions), ramps, one-shot scheduling, system notifications
@@ -297,9 +304,9 @@ A new leaf target `Soundtrack` (depends on `BrowserCore` for `FixedChoices` and 
 
 ### The graph
 
-- Eight player nodes into the main mixer: five stems and three one-shot voices. Every connection
+- Nine player nodes into the main mixer: five stems and four one-shot voices. Every connection
   uses the files' format (48 kHz, stereo, float); the mixer converts to the hardware's rate.
-- **One epoch.** All eight nodes are started with the same `play(at:)` host time (offline: all
+- **One epoch.** All nine nodes are started with the same `play(at:)` host time (offline: all
   before the first render). Their player times are then one clock, in 48 kHz samples: the
   *music clock*. Three clocks are kept apart in the code: player time (the music clock), node
   time (the engine's, in hardware samples; only used to read "now") and file frames (the stem
@@ -313,14 +320,20 @@ A new leaf target `Soundtrack` (depends on `BrowserCore` for `FixedChoices` and 
   ahead of now. The lead is two I/O buffers plus 10 ms, read from the running configuration
   (about 20 to 30 ms). So a stinger starts at most an eighth plus the lead (about 0.34 s) after
   the tap, plus the route's output latency, which also delays everything else heard.
-- **Voices.** Stingers alternate between two voices, so one figure's ring never cuts the next.
-  The third voice is for `stamp` and `ending`. `end` clears pending stingers (the voices are
-  stopped after a 30 ms ramp) before the ending is scheduled.
+- **Voices.** Four: two for stingers (alternating), one for `stamp`, one for `ending`. A stinger
+  clip is 2.5 s at most and the gap rule keeps starts 1.25 s apart, so at most two ring at once
+  and two voices always suffice. The stamp and the ending each have their own, so Done right
+  after the stamp neither waits nor cuts. `end` clears pending and ringing stingers (those
+  voices ramp out in 60 ms) before the ending is scheduled.
 - **Ramps.** A ramp is a value (from, to, start, duration, smoothstep). While any ramp runs, a
-  timer on the player's queue sets node volumes every 5 ms (steps under 1% of full level); a new
-  target starts from the current value. Offline, the test steps the same ramp values between
-  render chunks, so ramp shape is tested without wall time. The offline test also checks that a
-  ramp on a steady tone adds no energy above the tone (no zipper noise).
+  timer on the player's queue sets node volumes every 5 ms; a new target starts from the current
+  value. The shortest musical ramp is 0.4 s (80 steps, each under 2% of full level); the cut is
+  60 ms (12 steps), where a faint edge is acceptable because the sound is being removed for a
+  link. Offline, the test steps the same ramp values between 5 ms render chunks, so the shape is
+  tested without wall time. **Criterion:** a 0.4 s ramp on a steady 1 kHz tone, against the same
+  tone multiplied by the ideal smooth ramp: the error stays 40 dB under the tone. If the mixer's
+  own smoothing does not meet it, the steps go to every render chunk (2.5 ms) before any other
+  change.
 - **End.** After the fade or the ending's ring-out: nodes stopped, engine stopped and released,
   files closed. The session is left alone (above).
 
@@ -332,8 +345,10 @@ A haptic companion (Core Haptics, later lane) will follow the same music. What i
   time of beat 0 (mach time), tempo, loop length in beats, and the route's output latency.
   It converts beat to host time and back.
 - **`Event`s**, in order, each with the generation: `started(Timeline)`, `scene(cue, atBeat)`,
-  `oneShot(clip, atBeat, hostTime)` (sent when scheduled, before it sounds; a suppressed stinger
-  sends only `scene`), `ducked(Bool)`, `stopped(reason)`. Every restart (a foreground return, an
+  `oneShot(id, clip, atBeat, hostTime)` (sent when scheduled, before it sounds; a suppressed
+  stinger sends only `scene`), `cancelled(ids)` (one-shots cleared before or while they sound,
+  as `end` does to stingers: a follower drops its matching taps), `ducked(Bool)`,
+  `stopped(reason)`. Every restart (a foreground return, an
   interruption ending) is `stopped` then a new `started` with a new timeline from bar 1, so a
   follower never extrapolates across a gap.
 - **Clock conversion is the follower's job, and is specified here.** Core Haptics has its own
@@ -365,7 +380,7 @@ none of the stopping conditions holds; each time one clears, **all** of them are
 |---|---|---|
 | Silent switch on | Silent (the system mutes `.ambient`); the engine runs | The switch is the control |
 | Other audio at `begin` (`isOtherAudioPlaying` or `secondaryAudioShouldBeSilencedHint`) | Silent for the whole run. Read again only on a return from the background | Never over their music. The narrower promise is honest: the hint's notification needs an active session, which a silent run does not have, so the run does not wait for their audio to end |
-| Other audio begins mid-run (`silenceSecondaryAudioHintNotification`, begin) | Fades out in 0.4 s, silent for the rest of the run | The same |
+| Other audio begins mid-run (`silenceSecondaryAudioHintNotification`, begin) | Fades out in 0.4 s, silent for the rest of the run. **Limit:** the hint is only sent for audio that does not mix (a music or podcast app). Another app that starts mixable audio mid-run is not reported to Plain; the two then mix, as `.ambient` is meant to | The same |
 | VoiceOver running | Silent, at start and if it turns on; if it turns off mid-run, starts from bar 1 | Speech must be clear |
 | Session became inactive (`didBecomeInactiveNotification`; a call, Siri, an alarm) | The run stops. On `resumptionRecommendationNotification` with `shouldResume`, if the run is live and every condition allows: from bar 1 with the fade-in | iOS 27's lifecycle; the pre-27 interruption notification is deprecated and not used |
 | Plain not active (a system alert, Apple's sign-in sheet, Control Center, the app switcher, a fold if the system makes it one) | The mix fades to nothing in 0.4 s and the engine keeps its place; back in 0.6 s on return | Music only while Plain is in front; nothing is lost |
@@ -439,17 +454,17 @@ slice is up (cut); reading one step for minutes (the loop holds); a second Passp
 
 | What | How |
 |---|---|
-| Audio files | `scripts/check-soundtrack.swift`: §4 on the shipped files, plus every stinger against every eighth-note slot of the full mix for peak |
+| Audio files | `scripts/check-soundtrack.swift`: §4 on the shipped files. Peaks for the worst case that can sound: the full mix, plus two stingers 1.25 s apart, plus the stamp, at every eighth-note slot; and the ending plus the stamp over the fading mix |
 | Masters are periodic | In the render script: pass 2 against pass 3 of each stem, sample by sample, before the cut. If a stem is not periodic the script crossfades the loop's last 30 ms into the samples before its start and says so |
 | Scheduler math | Unit tests: next eighth with the lead, loop position, the stinger gap, timeline round trips, ramp values and retargeting |
 | State machine | Unit tests: every condition in §6 alone and combined, in each phase; stale generations; `end` in every phase including during preparation |
 | Manifest and score | Unit test: every cue has a scene, every file exists with the manifest's length, the note data covers every stem |
 | The real graph, offline | Unit test (`enableManualRenderingMode`, the shipped AAC files): five passes, so the refill path runs three times; all stems in sync on every pass; each seam as played has no click (the same detector as the script) and matches a continuous decode of the file; a one-shot lands on the asked sample; two overlapping stingers both ring; `end` clears a pending stinger; a ramp adds no zipper noise; stopping mid-pass queues nothing more |
-| If a seam clicks | Fallback, decided now: that stem is decoded to a PCM buffer and looped with `.loops` (7.7 MB each) |
+| If a seam clicks | Two different faults, told apart by the checks. **The asset** (the decoded file's own loop region clicks, in the script's check): the render script repairs the master (the 30 ms crossfade above) and re-encodes at a higher bitrate; if AAC still clicks, that stem ships as ALAC and the size budget is checked again. **The scheduling** (the file is clean but the engine's output differs from it at the seam): that stem is decoded to a PCM buffer and looped with `.loops` (7.7 MB each), and memory is measured again |
 | The intro, sound on and off | UI tests: the full path and the skip with `-PlainSoundtrack silent` (state reaches playing, then off) and with sound off; fast taps through every step |
 | Launch and intro timings | Simulator A/B against `messages`, 3 interleaved Release rounds: `launchMs` and `searchFieldMs` (no intro: the cost of linking the module must be nothing), `intro.splash`, `intro.step` with the engine running |
 | Memory and CPU | Simulator: footprint and CPU of the app on a full scene against the same step with sound off, and footprint after `end` (released). Reported as measured; the 2 MB and 1% above are estimates until then |
-| Looks the same | Captures of the intro's steps, before and after |
+| Looks the same | `scripts/matrix.sh --quick` for the intro's rows (iPhone 17, Duo outer and inner, iPad mini), contact sheets read by this lane and again by the lead; plus captures of each step against `messages` |
 | The lead, on the Duo | Listening, every eighth-note entry of a stinger and the ending from each chord; Silent switch; music playing; a call; fold mid-step; Bluetooth; memory, CPU and energy in Instruments; the device perf gate |
 
 ## 9. Licenses

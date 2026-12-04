@@ -750,7 +750,11 @@ say this).
 ### Replay records [recipient]
 
 Kept per device: `(sender_account, sender_device, client_id)` for 61 days, in the same transaction
-as the message, even if the message is later deleted or unsent. 61 days = 30 days the server
+as the message, even if the message is later deleted or unsent. It is the one idempotency key: an
+envelope whose record exists is `duplicate` and changes nothing, whoever sent it. A device writes
+no record when it sends; it writes one only when it commits an envelope from its queue (step 11),
+and when it deletes a message of its own account, for that message's client id (storage R4), so
+a late copy cannot bring the message back. 61 days = 30 days the server
 accepts an old client id (`messages-api.md` §5) + 30 days a row may wait in the queue + 1 day of
 margin. The plan's 37 days did not cover a send at day 29 that waits 30 more; this spec changes it
 to 61 (plan §8 "Encryption" updated).
@@ -784,13 +788,13 @@ Pending and held envelopes are re-checked from step 5 of "Opening", at their own
 the replay record is written when they are finally committed. One that is dropped writes none: it
 was never authenticated, and its row is acknowledged, so it cannot come again.
 
-A `duplicate` that is this device's own `self` copy (its `sender_device` is this device) is not an
-error: the device recorded the client id when it sent. Such a copy does not stop at step 8: it
-goes on through steps 9 and 10 (body, kind, membership) like any envelope, and only then does
-storage S6.18 use it: a message's copy fills delivery fields (`seq`, server time), and an edit's or
-reaction's copy is where that effect is applied, once: only while the device still holds that
-item as pending (`seq` and `q` are not signed, so a server could replay the copy). Every other
-duplicate changes nothing.
+**A device's own `self` copy** (its `sender_device` is this device) is an ordinary envelope. The
+device wrote no record when it sent, so the copy passes step 8 the first time, goes through steps
+9 to 11 like any envelope, and is applied by storage S6.18: a message's copy fills delivery fields
+(`seq`, server time), and an edit's or reaction's copy is where that effect is applied, in `seq`
+order with everyone else's. Step 11 writes its record with the effect, so a second delivery
+(`seq` and `q` are not signed, and a server could replay the copy under new ones) is `duplicate`.
+No rule looks at what the device still holds as pending.
 
 ### Resend requests
 
@@ -931,8 +935,10 @@ The record's files and the app's import transaction are storage S6.20 to S6.22. 
    was accepted (`messages-api.md` §14) allows a reseal, which replaces the stored bundle before
    the next send.
 4. The app imports a record whenever it can take the lock: content, payloads and the stored
-   bundle, if any, go into `messages.sqlite` and its outbox in one transaction (deduplicated with
-   any `self` copy by client id), and the record is deleted only after that commit. The outbox
+   bundle, if any, go into `messages.sqlite` and its outbox in one transaction, and the record is
+   deleted only after that commit. A record whose client id already names a message of this
+   account, or has a replay record (its `self` copy came first, or its message was deleted), is
+   discarded, not imported (storage S6.21). The outbox
    resends a stored bundle unchanged, so the server's dedup key answers with the first `seq`; a
    record without a stored bundle was never sent, so the app seals it fresh with the same client
    id. A dormant sending device gets no `self` copy, so the record is the app's only source.
@@ -981,6 +987,8 @@ across it; queue-relative revocation (an envelope before and after the `device_l
 the list also learned out of band); a commit race (two admins, one 409, resealed send); a new
 device's bootstrap from its first `commit` row; prekey retirement with a bundle in flight and
 deletion at the watermark; a handoff record taken over after the extension is killed at each step;
+a device's own `self` copy delivered twice under two `seq` values, for a message, an edit and a
+reaction (one effect); a copy of a deleted message delivered late (no effect);
 an NSE unsend rebuild with a `previous` from another sender (removed, not rebuilt); a forged
 `ping` without a matching handle; a resend of a 15,000-byte body; the attachment framing at
 lengths 0, 16, 65,552 and 65,553.

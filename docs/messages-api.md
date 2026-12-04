@@ -384,6 +384,9 @@ Client rules **[app]**:
 6. Any other close, error or 60 s without a byte: reconnect with backoff 0.5, 1, 2, 5, 15, 30 s
    (then 30 s), each ±20 % random jitter; reset after a stream has stayed up 60 s.
 7. A `row` event is processed like a `GET /v1/queue` row; a repeated `q` is skipped.
+8. The sending device's own `self` row is processed like any other row. A POST answer and that
+   row may arrive in either order; the answer gives only `seq` and time, and stored content
+   changes only from the queue (storage S6.15, S6.18).
 
 ## 7. Read positions, unread, mute and the visible signal
 

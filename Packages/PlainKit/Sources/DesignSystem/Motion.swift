@@ -96,6 +96,12 @@ public enum Motion {
     /// third of the way, the switcher's from half way), already apart.
     public static let galleryChromeLeave = Animation.spring(duration: 0.1, bounce: 0)
     public static let galleryChromeArrive = Animation.spring(duration: 0.2, bounce: 0).delay(0.12)
+    /// A pick in a sheet over the switcher (Search Tabs): the sheet slides away at once and the
+    /// card's zoom starts this long after the tap, when the sheet is mostly gone (~0.37 s to
+    /// clear on an iPhone 17): the page's bar then arrives (`galleryChromeArrive`, +0.12 s) only
+    /// after the sheet has left the bottom, and nothing waits for UIKit's settle of the sheet's
+    /// spring, which held the zoom ~0.2 s with nothing moving (frame strips, tabfind lane).
+    public static let sheetToZoomHandoff: TimeInterval = 0.28
     /// The edge leaving as a card grows into its page: at once.
     public static let galleryEdgeOut: TimeInterval = 0.08
     /// The most a page held by the swipe up goes above its resting top (into the status bar), in

@@ -34,6 +34,15 @@ import Testing
         }
     }
 
+    /// ⌘F is named for what it does: Find on Page on a page, Search Tabs over the switcher.
+    @Test func commandFIsNamedForWhereItActs() {
+        #expect(KeyShortcut.find.title(overSwitcher: false) == "Find on Page")
+        #expect(KeyShortcut.find.title(overSwitcher: true) == "Search Tabs")
+        for shortcut in KeyShortcut.all where shortcut != .find {
+            #expect(shortcut.title(overSwitcher: true) == shortcut.title)
+        }
+    }
+
     @Test func safariKeysAreThere() {
         func has(_ shortcut: KeyShortcut, _ input: String, _ modifiers: KeyModifiers) -> Bool {
             shortcut.keys.contains { $0.input == input && $0.modifiers == modifiers }

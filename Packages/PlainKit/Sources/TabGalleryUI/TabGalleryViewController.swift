@@ -745,6 +745,7 @@ public final class TabGalleryViewController: UIViewController {
         state.hasClosed = dataSource.canReopenClosedTab
         state.hasArchived = dataSource.canShowArchive
         state.profileCount = dataSource.profileCount
+        state.canSearch = dataSource.canSearchTabs
         return state
     }
 
@@ -1097,10 +1098,29 @@ public final class TabGalleryViewController: UIViewController {
         present(sheet, animated: true)
     }
 
+    /// Search Tabs applies to the list shown now (More's item and ⌘F share it).
+    public var canSearchTabs: Bool { GalleryRules(galleryState).searchTabs }
+
+    /// More → Search Tabs, or ⌘F: the shell presents the sheet over the switcher.
+    public func searchTabs(source: String) {
+        guard canSearchTabs else { return }
+        Signposts.signposter.emitEvent(Signposts.galleryMenu, "searchTabs \(source, privacy: .public)")
+        toast.hide(animated: false)
+        archiveNotice.hide(animated: false)
+        dataSource.searchTabs()
+    }
+
     private func galleryMenuItems() -> [UIMenuElement] {
         Signposts.signposter.emitEvent(Signposts.galleryMenu)
         var elements: [UIMenuElement] = []
         let rules = GalleryRules(galleryState)
+        if rules.searchTabs {
+            let search = UIAction(title: String(localized: "Search Tabs"), image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in
+                self?.searchTabs(source: "menu")
+            }
+            search.accessibilityIdentifier = "gallery.searchTabs"
+            elements.append(search)
+        }
         if rules.reopenClosedTab {
             elements.append(UIAction(title: "Reopen Closed Tab", image: UIImage(systemName: "arrow.uturn.backward")) { [weak self] _ in
                 self?.reopenClosedTab()

@@ -37,6 +37,23 @@ final class EngineTabs {
     /// Called once per main run loop turn after the tab list or a tab's title, address or
     /// thumbnail changed (the gallery reloads).
     var onChange: (() -> Void)?
+    /// Another window's "Switch to Tab" asks this window to show one of its tabs
+    /// (`AppTabs.requestShow`). The browser screen answers whether it did.
+    var onShowRequest: ((TabID) -> Bool)?
+    /// A tab of another window changed its address or title (`AppTabs.pageChanged`), once per
+    /// turn of the run loop however many did.
+    var onPagesChangedElsewhere: (() -> Void)?
+    private var pagesChangedElsewhereScheduled = false
+
+    func pagesChangedElsewhere() {
+        guard onPagesChangedElsewhere != nil, !pagesChangedElsewhereScheduled else { return }
+        pagesChangedElsewhereScheduled = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            pagesChangedElsewhereScheduled = false
+            onPagesChangedElsewhere?()
+        }
+    }
     private var changeScheduled = false
     private var dropScheduled = false
     /// The saved session is in the store (after `restoreSession()`).
@@ -674,6 +691,7 @@ final class EngineTabs {
     private func pageChanged(_ tab: Tab) {
         guard store.tabs[tab.id] != nil else { return }
         store.updatePage(tab.id, url: tab.url, title: tab.title.isEmpty ? nil : tab.title)
+        app.pageChanged(from: self)
         if tab.isPrivate { app.privateTabs.scheduleSave() }
         // A private tab's entry is never written, so its revision only reaches the gallery.
         if tab.thumbnailRevision > 0 {

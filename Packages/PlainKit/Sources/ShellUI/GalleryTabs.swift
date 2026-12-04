@@ -27,6 +27,11 @@ protocol GalleryHost: AnyObject {
     func startPictureRevision(for id: TabID) -> Int
     /// Presents `profile`'s archive (the list the gallery shows).
     func galleryShowArchive(of profile: ProfileID)
+    /// Whether the Search Tabs sheet can open (the sheets are ready).
+    var galleryCanSearchTabs: Bool { get }
+    /// Presents Search Tabs for the list the gallery shows: `profile`'s tabs and archive, or the
+    /// private tabs.
+    func galleryShowTabSearch(private isPrivate: Bool, profile: ProfileID)
     /// Whether `profile`'s archive holds anything and can be shown.
     func galleryCanShowArchive(of profile: ProfileID) -> Bool
     var galleryCanOpenInOtherPane: Bool { get }
@@ -264,6 +269,12 @@ final class GalleryTabs: TabGalleryDataSource {
 
     func showArchive() {
         host?.galleryShowArchive(of: shownProfile)
+    }
+
+    var canSearchTabs: Bool { host?.galleryCanSearchTabs ?? false }
+
+    func searchTabs() {
+        host?.galleryShowTabSearch(private: isShowingPrivateTabs, profile: shownProfile)
     }
 
     /// The shown profile's tabs archived since the switcher last said so; private tabs are never

@@ -173,6 +173,24 @@ public final class FeatureSheets {
         return Self.sheet(ArchiveView(model: model, footer: footer, onDone: onDone), identifier: "archiveSheet")
     }
 
+    /// Search Tabs over the switcher: the shown list's open tabs and, for a regular list, `shown`'s
+    /// archive. Opens and restores go to the shell.
+    func tabSearch(
+        private isPrivate: Bool, of shown: ProfileID, openTabs: @escaping () -> [OpenTabSearch.Candidate],
+        onOpen: @escaping (TabID) -> Void, onRestore: @escaping (ArchivedTab) -> Void, onDone: @escaping () -> Void
+    ) -> (UIViewController, TabSearchModel)? {
+        guard let database, activeDatabase != nil else { return nil }
+        let model = TabSearchModel(
+            isPrivate: isPrivate, openTabs: openTabs,
+            archive: isPrivate ? nil : ProfileArchive(database: database, profile: shown),
+            onOpen: onOpen, onRestore: onRestore
+        )
+        let controller = Self.sheet(TabSearchView(model: model, onDone: onDone), identifier: "tabSearchSheet")
+        // Private: drawn dark (Night ground, light ink, a dark keyboard), as the private search sheet.
+        if isPrivate { controller.overrideUserInterfaceStyle = .dark }
+        return (controller, model)
+    }
+
     /// Downloads in progress and finished ones, from the engine's coordinator.
     func downloads<Source: DownloadListSource>(source: Source, onDone: @escaping () -> Void) -> UIViewController {
         Self.sheet(DownloadsView(source: source, onDone: onDone), identifier: "downloadsSheet")

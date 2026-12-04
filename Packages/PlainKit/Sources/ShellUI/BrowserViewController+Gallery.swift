@@ -10,6 +10,8 @@ import WebEngine
 /// What the browser keeps for tabs besides the tab on screen: the gallery while it shows, the bar
 /// swipe, swipe previews and the toast. One stored property on `BrowserViewController`.
 final class TabsUIState {
+    /// The Search Tabs sheet's model while it is up: tab changes reach its results.
+    weak var tabSearch: TabSearchModel?
     var gallery: TabGalleryViewController? {
         didSet { if (gallery == nil) != (oldValue == nil) { onGalleryChange?() } }
     }
@@ -862,6 +864,8 @@ extension BrowserViewController: GalleryHost {
         scheduleStartLookRefresh()
         updatePageTabCount()
         tabsUI.gallery?.reloadTabs(animated: false)
+        // The field's open-tab words and Search Tabs follow: a tab closed, moved or renamed.
+        openTabsChanged()
         // Another window's archive pass moved tabs of the list shown here.
         offerArchiveNotice()
         duo.sidebar?.reloadTabs()

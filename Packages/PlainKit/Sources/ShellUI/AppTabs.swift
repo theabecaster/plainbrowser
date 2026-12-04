@@ -301,6 +301,31 @@ public final class AppTabs {
         }
     }
 
+    /// "Switch to Tab" from another window's address bar: the window that holds `id` shows it,
+    /// through its own guarded path (`EngineTabs.onShowRequest`). Without a live window for it (a
+    /// scene the system disconnected) the store selects it, so the window opens on it when its
+    /// scene connects again. Returns false when neither could show it.
+    @discardableResult
+    func requestShow(_ id: TabID) -> Bool {
+        guard let window = store.windowID(of: id) else { return false }
+        if let engine = engines.lazy.compactMap(\.engine).first(where: { $0.windowID == window }),
+           let show = engine.onShowRequest {
+            return show(id)
+        }
+        store.select(id)
+        return store.selectedTabID(in: window) == id
+    }
+
+    /// A tab's address or title changed in `source`'s window: the other windows' searches of
+    /// open tabs follow (`EngineTabs.pagesChangedElsewhere`, coalesced per window).
+    func pageChanged(from source: EngineTabs) {
+        guard engines.count > 1 else { return }
+        for box in engines {
+            guard let engine = box.engine, engine !== source else { continue }
+            engine.pagesChangedElsewhere()
+        }
+    }
+
     /// A window deleted `profile`: every other window drops its tabs and store.
     func profileDeleted(_ profile: ProfileID, from source: EngineTabs) {
         for box in engines {

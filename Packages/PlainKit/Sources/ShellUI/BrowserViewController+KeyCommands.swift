@@ -32,14 +32,24 @@ enum ShortcutCommands {
     /// The search sheet's keys (`searchKeyCommands`) own ⌘L always, and Escape while it is open.
     static let browsing = all.filter { $0.propertyList as? String != KeyShortcut.openLocation.identifier }
     static let whileEditing = browsing.filter { $0.propertyList as? String != KeyShortcut.dismiss.identifier }
+    /// The same keys over the tab switcher, named for what they do there (⌘F: Search Tabs).
+    static let overSwitcher = commands(overSwitcher: true)
+        .filter { $0.propertyList as? String != KeyShortcut.openLocation.identifier }
 
-    static let all: [UIKeyCommand] = KeyShortcut.all.flatMap { shortcut in
+    static let all: [UIKeyCommand] = commands(overSwitcher: false)
+
+    static func commands(overSwitcher: Bool) -> [UIKeyCommand] {
+        KeyShortcut.all.flatMap { shortcut in commands(for: shortcut, overSwitcher: overSwitcher) }
+    }
+
+    private static func commands(for shortcut: KeyShortcut, overSwitcher: Bool) -> [UIKeyCommand] {
         shortcut.keys.enumerated().map { index, key in
+            let title = shortcut.title(overSwitcher: overSwitcher)
             let command = UIKeyCommand(
-                title: shortcut.title, action: #selector(BrowserViewController.performShortcut(_:)),
+                title: title, action: #selector(BrowserViewController.performShortcut(_:)),
                 input: key.input, modifierFlags: key.modifiers.uiKit, propertyList: shortcut.identifier
             )
-            command.discoverabilityTitle = shortcut.title
+            command.discoverabilityTitle = title
             if index > 0 || !shortcut.isListed { command.attributes = .hidden }
             // A page's own keys (a web app's ⌘L or ⌘F) never shadow the browser's, as in Safari;
             // Escape included: the field would swallow it otherwise. Validation still hands every
@@ -66,7 +76,8 @@ extension BrowserViewController {
     /// Safari's shortcuts, with the search sheet's own (⌘L, and Escape and ⌘. while it is open:
     /// `searchKeyCommands`), so each key has one command.
     override public var keyCommands: [UIKeyCommand]? {
-        let own = isEditingAddress ? ShortcutCommands.whileEditing : ShortcutCommands.browsing
+        let own = isEditingAddress ? ShortcutCommands.whileEditing
+            : isShowingGallery ? ShortcutCommands.overSwitcher : ShortcutCommands.browsing
         return own + (searchKeyCommands ?? [])
     }
 
@@ -111,6 +122,8 @@ extension BrowserViewController {
         if isShowingGallery {
             switch shortcut {
             case .newTab, .newPrivateTab, .showAllTabs, .dismiss: return true
+            // Over the switcher ⌘F searches its tabs (Search Tabs), where More offers it.
+            case .find: return tabsUI.gallery?.canSearchTabs == true
             default: return false
             }
         }
@@ -180,7 +193,11 @@ extension BrowserViewController {
         case .forward:
             goForward()
         case .find:
-            findOnPage()
+            if isShowingGallery {
+                tabsUI.gallery?.searchTabs(source: "key")
+            } else {
+                findOnPage()
+            }
         case .findNext, .findPrevious:
             let delta = shortcut == .findNext ? 1 : -1
             if !isFindOpen, isSidePaneShown, let pane = sidePaneUI.controller {

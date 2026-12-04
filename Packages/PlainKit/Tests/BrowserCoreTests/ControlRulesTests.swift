@@ -836,6 +836,28 @@ import Testing
         #expect(GalleryRules(state).archivedTabs)
     }
 
+    /// Search Tabs once there is something to look through: a second card, or an archived tab
+    /// of the regular list; never where the data source can't search.
+    @Test func gallerySearchTabsNeedsSomethingToFind() {
+        var state = Self.gallery(count: 1)
+        state.canSearch = true
+        #expect(!GalleryRules(state).searchTabs, "one card, no archive")
+        state.hasArchived = true
+        #expect(GalleryRules(state).searchTabs)
+        #expect(GalleryRules(state).more)
+        state = Self.gallery(count: 2)
+        state.canSearch = true
+        #expect(GalleryRules(state).searchTabs)
+        state.canSearch = false
+        #expect(!GalleryRules(state).searchTabs, "previews can't search")
+        state = Self.gallery(count: 1, isPrivate: true)
+        state.canSearch = true
+        state.hasArchived = true
+        #expect(!GalleryRules(state).searchTabs, "private tabs are never archived")
+        state.listCount = 2
+        #expect(GalleryRules(state).searchTabs)
+    }
+
     @Test func galleryPrivateListOffersNoReopenOrArchive() {
         var state = Self.gallery(count: 3, isPrivate: true)
         state.hasClosed = true

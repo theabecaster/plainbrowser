@@ -654,6 +654,8 @@ public struct GalleryState: Sendable, Equatable {
     public var hasArchived = false
     /// Profiles there are; 0 where the data source has none (previews, tests).
     public var profileCount = 0
+    /// The data source can search its tabs (the shell's can; previews can't).
+    public var canSearch = false
 
     public init() {}
 }
@@ -696,8 +698,13 @@ public struct GalleryRules: Sendable, Equatable {
     /// lives in the switcher's menu with the profiles.
     public var newProfile: Bool { state.profileCount == 1 && !state.isPrivateList }
 
+    /// Search Tabs (More, ⌘F) once there is something to look through: a second card in the
+    /// list, or (the regular list) an archived tab. With one card and no archive there is nothing
+    /// to find (docs/decisions.md, "Find an open tab").
+    public var searchTabs: Bool { state.canSearch && (state.listCount >= 2 || archivedTabs) }
+
     /// A menu button with an empty menu is a dead end.
-    public var more: Bool { reopenClosedTab || archivedTabs || closeAllTabs || newProfile }
+    public var more: Bool { searchTabs || reopenClosedTab || archivedTabs || closeAllTabs || newProfile }
 
     /// Whether a card's close offers Reopen: private tabs never come back, and an empty tab has
     /// nothing to bring back (its close adds no batch).

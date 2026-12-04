@@ -120,6 +120,13 @@ public enum KeyShortcut: Sendable, Hashable {
         }
     }
 
+    /// The name where the key acts on what is on screen: over the tab switcher ⌘F searches its
+    /// tabs, so the ⌘ overlay and the menu bar say "Search Tabs" there (docs/decisions.md, "Find
+    /// an open tab"); everywhere else `title`.
+    public func title(overSwitcher: Bool) -> String {
+        overSwitcher && self == .find ? "Search Tabs" : title
+    }
+
     /// The key that names it, for `UIKeyCommand.propertyList`. Written out, not `"\(self)"`:
     /// describing an enum reflects on it, and the app's menu builds every command at launch
     /// (docs/decisions.md, "Launch: the first-frame trims").

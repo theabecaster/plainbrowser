@@ -70,19 +70,30 @@ Recommended answers first. Owner answers of 2026-12-04 are marked **Decided**.
 
 ### Where Messages lives
 
+The full UX plan, with flows, states, permissions, the string and motion inventories and the
+layout measurements, is `docs/research/messages-placement.md`. In short:
+
 - **Page sheet:** a "Messages" chip among the app's places (History, Reading List, Favorites,
-  Settings), with its "2 new" caption when something is unread. Decided in `ControlRules`.
-- **Duo inner screen:** a side pane section beside Reader, Find and History.
-- **Notifications:** tap opens the conversation; inline reply from the lock screen.
-- **Sending a page:** the page sheet's Share tile opens the share sheet, which carries a "Send in
-  Messages" action. Donated `INSendMessageIntent`s make recent conversations eligible for the
-  system's people row; iOS decides whether they show.
-- **Sharing from other apps:** a Share extension, "Plain", so the owner can share from the
-  Instagram app straight into a conversation. This is the main path for the case that started
-  the feature, so it ships in the first build.
-- No setting. While signed out, Messages does nothing at all. While signed in, it does no work at
-  launch; after the first frame, once idle, the app asks the server for an unread summary (one
-  small request) so unread state is right even when a push was dropped (section 8).
+  Settings), shown to everyone. Signed in, it opens Messages, with a "2 new" caption when
+  something is unread. Signed out, it opens the Passport screen (sign in or create); nothing else
+  in Plain mentions an account. Decided in `ControlRules`.
+- **Send row:** in the page sheet, up to four recent people; a tap opens a small composer
+  addressed to that person with the page's card and an explicit Send. Dropped first when the
+  sheet runs out of height.
+- **Duo inner screen and iPad:** a side pane section beside Reader, Find and History. On phones,
+  Messages is a full-screen paper surface.
+- **Notifications:** system notifications while Plain is in the background; none while Plain is
+  open (no banner, no sound). Tap opens the conversation; inline reply from the lock screen.
+- **Sending a page:** the page sheet's Share tile opens the share sheet, whose "Send in Plain"
+  action opens the composer. Donated `INSendMessageIntent`s make recent conversations eligible
+  for the system's people row; iOS decides whether they show.
+- **Sharing from any app:** the Share extension "Plain" appears in every app's share sheet and
+  takes links, text, photos and videos (UX plan §4). It ships in the first build.
+- **Discovery:** the always-visible chip and an optional Passport step in the intro. No tips, no
+  prompts elsewhere.
+- No setting. Signed out, Messages does no network work. Signed in, it does no work at launch;
+  after the first frame, once idle, the app asks the server for an unread summary (one small
+  request) so unread state is right even when a push was dropped (section 8).
 
 ### Screens
 
@@ -731,6 +742,9 @@ Each has a pass condition. A failure changes the plan before anything is built.
 | Passkeys | Registration and sign-in on Plain Dev against the `dev` service with `webcredentials:`; then on TestFlight |
 | Passport link on TestFlight | The code opens in Plain from the camera, from Messages and from another browser |
 | Notification Service Extension | Decrypts and shows a communication notification with the avatar while the phone is locked, within its time and memory; shows "New message" when it cannot |
+| Sign-in inside the Share extension | Sign in with Apple and passkey requests present and complete inside `PlainShare`; until proven, the extension offers Save for Later |
+| Share extension memory | Peak under 60 MB with 10 photos and 1 video, measured in Instruments on the device |
+| Places row at every size | `matrix.sh --quick` on the rows the UX plan lists, signed in and out; Display Zoom on a mini by hand |
 | Share extension | Builds an Instagram card and sends within 5 s on LTE, no web view; killed at each step (after the handoff record, mid-send, after the server committed), the message is sent exactly once |
 | Backup restore | A phone restored from backup shows its full history and registers as a new device |
 | Load | 30k idle streams and 150 sends a second (100k users' daily peak, 10 % of them to full 32-member groups, about 900 queue rows a second) on one Railway service: under 1 GB of memory, p99 send-to-wake under 100 ms, Postgres under half its capacity. These numbers replace the cost table's hypotheses |
@@ -770,6 +784,8 @@ Each has a pass condition. A failure changes the plan before anything is built.
   and optional fields (28, 29); the legal read scoped to card data (30); test seams (31); site
   chat ownership (33); groups in phase 1 (34); drafts and failure states, share-sheet wording,
   signposts and haptics, the Facebook row (35 to 38).
+- **UX plan:** `docs/research/messages-placement.md`, reviewed by Codex in two rounds (16, then 7
+  blocking findings, all fixed; no third round). Its open items are proofs in section 14.
 - **Owner decisions during revision 2:** no TypeScript server (Go chosen); site chat no longer
   constrains this plan.
 - **Codex adversarial review, round 2 (2026-12-04):** 16 blocking and 2 polish findings. All taken

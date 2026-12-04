@@ -6830,6 +6830,12 @@ pull-down tab search; Chrome iOS's switch-to-tab button and tab-grid search mode
   fifth control on the phone's capsule, crowding the Private | Tabs switch whose counts already
   drop on narrow screens (an owner pick). Tabs of other profiles in the address bar (would show
   Work's pages in Personal and move the window without a pick).
+- **A keystroke never folds** (lead, 2026-12-03): it compares words already folded
+  (`matches(foldsMissing: false)`). Words fold off the main thread as the field or the sheet
+  opens and whenever a tab opens, closes or changes its title or address in any window
+  (`AppTabs.pageChanged`, coalesced per window); the rows follow as soon as the matches differ.
+- **⌘F is named for where it acts:** "Search Tabs" in the ⌘ overlay and the menu bar while the
+  switcher is up, "Find on Page" elsewhere (`KeyShortcut.title(overSwitcher:)`).
 - **Motion, all reused:** switch rows are ordinary suggestion rows (their fade and moves); a
   switch is a strip tap's tab change; Search Tabs is a system form sheet. A pick there slides
   the sheet away at once and starts the card's zoom (`Motion.galleryZoom`) as the sheet clears,

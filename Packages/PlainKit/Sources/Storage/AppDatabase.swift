@@ -63,8 +63,16 @@ public final class AppDatabase: Sendable {
             try db.execute(sql: "PRAGMA synchronous = NORMAL")
             flags.register(in: db)
         }
-        let pool = try GRDB.DatabasePool(path: url.path, configuration: configuration)
         let states = tabStateDirectory ?? url.deletingLastPathComponent().appending(path: "TabState", directoryHint: .isDirectory)
+        if Self.previewsNativeBackend {
+            let native = try PlainSQLite.DatabasePool(path: url.path, label: "Plain.AppDatabase") { db in
+                try db.execute(sql: "PRAGMA synchronous = NORMAL")
+                flags.register(in: db)
+            }
+            let pool = try GRDB.DatabasePool(path: url.path, configuration: configuration)
+            return try AppDatabase(writer: native, grdbWriter: pool, tabStates: TabStateStore(directory: states), syncFlags: flags)
+        }
+        let pool = try GRDB.DatabasePool(path: url.path, configuration: configuration)
         return try AppDatabase(
             writer: PlainSQLite.makeWriter(wrapping: pool), grdbWriter: pool, tabStates: TabStateStore(directory: states),
             syncFlags: flags
@@ -80,6 +88,22 @@ public final class AppDatabase: Sendable {
         var configuration = GRDB.Configuration()
         configuration.prepareDatabase { db in flags.register(in: db) }
         let queue = try GRDB.DatabaseQueue(configuration: configuration)
+        if Self.previewsNativeBackend, !Self.previewsOnFiles || Thread.isMainThread {
+            // In memory, as S0's goldens were captured. `grdbWriter` is then a separate, empty
+            // database: tests that still read through it see no data (use `native-file`). A file
+            // pool cannot bootstrap on the main thread (P1), so main-thread callers get this too.
+            let native = try PlainSQLite.InMemoryDatabase { db in flags.register(in: db) }
+            return try AppDatabase(writer: native, grdbWriter: queue, tabStates: TabStateStore(directory: states), syncFlags: flags)
+        }
+        if Self.previewsNativeBackend {
+            // A temporary file, not memory, so `grdbWriter` (code not yet ported) sees the same
+            // database through its own connections.
+            let path = states.appending(path: "preview.sqlite").path
+            try FileManager.default.createDirectory(at: states, withIntermediateDirectories: true)
+            let native = try PlainSQLite.DatabasePool(path: path, label: "Plain.AppDatabase") { db in flags.register(in: db) }
+            let pool = try GRDB.DatabasePool(path: path, configuration: configuration)
+            return try AppDatabase(writer: native, grdbWriter: pool, tabStates: TabStateStore(directory: states), syncFlags: flags)
+        }
         return try AppDatabase(
             writer: PlainSQLite.makeWriter(wrapping: queue), grdbWriter: queue, tabStates: TabStateStore(directory: states),
             syncFlags: flags
@@ -104,9 +128,23 @@ public final class AppDatabase: Sendable {
         maintenance = DatabaseMaintenance(writers: writers, compactionDelay: FixedChoices.compactionDelay)
         // Plain's own migrator (`Schema.register`), on the same connections as `grdbWriter`.
         try Self.migrator.migrate(writer)
-        historyIndex = HistoryIndexState(moving: try grdbWriter.read { db in try HistorySearchIndex.isMoving(in: db) })
-        syncFlags.setTracking(try grdbWriter.read { db in try Self.readSyncTracking(db) })
+        if Self.previewsNativeBackend {
+            historyIndex = HistoryIndexState(moving: try writer.bootstrapRead { db in try HistorySearchIndex.isMoving(in: db) })
+            syncFlags.setTracking(try writer.bootstrapRead { db in try Self.readSyncTracking(db) })
+        } else {
+            historyIndex = HistoryIndexState(moving: try grdbWriter.read { db in try HistorySearchIndex.isMoving(in: db) })
+            syncFlags.setTracking(try grdbWriter.read { db in try Self.readSyncTracking(db) })
+        }
     }
+
+    /// Step 2 preview (lane K): `PLAIN_SQLITE_STORAGE=native` opens `writer` on PlainSQLite's own
+    /// backend instead of wrapping `grdbWriter`. Off by default; close-out X deletes it with
+    /// `grdbWriter`.
+    /// `native-file` puts `inMemory()` databases in a temporary file instead (off the main thread),
+    /// so tests that still use `grdbWriter` see the same data; S0's capture then misses reads,
+    /// which run on reader connections.
+    static let previewsNativeBackend = ["native", "native-file"].contains(ProcessInfo.processInfo.environment["PLAIN_SQLITE_STORAGE"])
+    static let previewsOnFiles = ProcessInfo.processInfo.environment["PLAIN_SQLITE_STORAGE"] == "native-file"
 
     /// Both handles on this database, for the helpers that own a writer.
     var writers: StorageWriters { StorageWriters(plain: writer, grdb: grdbWriter) }

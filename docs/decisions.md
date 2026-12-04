@@ -6804,7 +6804,11 @@ days, as Safari does. Research and sources: the lane's plan (WebKit SPI, DuckDuc
   are attached to that web view, unchanged since the page committed
   (`ContentBlocker.countingToken(for:)`), so the error was the block. It undercounts (`fetch`,
   beacons, images never added to the page, iframes, domain-limited and generic rules aren't
-  seen), never inflates.
+  seen, nor a page restored from the back-forward cache, whose reports carry its old start). One
+  known way to count a load that didn't happen: a page's own script that rewrites a started
+  `<script>`'s `src` to a tracker address our rules block outright before the first load fails.
+  Only that page can do it, to its own count; catching it would need a MutationObserver on
+  every page, so it is accepted (code review, round 2).
 - **The index comes from the compiled lists**, not a third list: `tools/blocklists`'
   `plain-tracker-index` reads the blocking lists back (no download) and writes `trackers.txt`
   (100k hosts, 2.2 MB, sorted for a binary search) and `tracker-exceptions.json`, with each source

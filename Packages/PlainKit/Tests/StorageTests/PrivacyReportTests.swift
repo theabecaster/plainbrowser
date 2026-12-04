@@ -99,12 +99,12 @@ import Testing
     }
 
     @Test func dayNumbersFollowTheCalendar() {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
-        let lateEvening = Date(timeIntervalSince1970: 1_800_000_000) // 2027-01-15 08:00 UTC = midnight in LA
-        let day = PrivacyReportDay.number(for: lateEvening, calendar: calendar)
-        #expect(PrivacyReportDay.number(for: lateEvening.addingTimeInterval(-1), calendar: calendar) == day - 1)
-        #expect(PrivacyReportDay.firstKept(on: lateEvening, calendar: calendar) == day - FixedChoices.privacyReportDays + 1)
+        let zone = TimeZone(identifier: "America/Los_Angeles")!
+        let midnight = Date(timeIntervalSince1970: 1_800_000_000) // 2027-01-15 08:00 UTC = midnight in LA
+        let day = PrivacyReportDay.number(for: midnight, timeZone: zone)
+        #expect(day == 20_833)
+        #expect(PrivacyReportDay.number(for: midnight.addingTimeInterval(-1), timeZone: zone) == day - 1)
+        #expect(PrivacyReportDay.firstKept(on: midnight, timeZone: zone) == day - FixedChoices.privacyReportDays + 1)
     }
 
     @Test func migratesFromTheLastReleaseSchema() async throws {

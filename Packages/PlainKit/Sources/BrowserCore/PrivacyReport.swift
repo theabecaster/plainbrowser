@@ -107,21 +107,19 @@ public enum PrivacyReportSite {
     }
 }
 
-/// The report's day number: whole days since 1970 in the user's calendar, so "30 days" means
-/// calendar days where the user lives.
+/// The report's day number: whole days since 1970 where the user lives (the Gregorian calendar
+/// in the user's time zone, whatever calendar they read dates in), so "30 days" means local days.
 public enum PrivacyReportDay {
-    public static func number(for date: Date, calendar: Calendar = .current) -> Int {
-        let start = calendar.startOfDay(for: date)
-        let components = calendar.dateComponents([.year, .month, .day], from: start)
-        let utc = Calendar(identifier: .gregorian).date(from: DateComponents(
-            timeZone: TimeZone(identifier: "UTC"), year: components.year, month: components.month, day: components.day
-        )) ?? start
-        return Int((utc.timeIntervalSince1970 / 86_400).rounded(.down))
+    public static func number(for date: Date, timeZone: TimeZone = .current) -> Int {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let epoch = calendar.date(from: DateComponents(year: 1970, month: 1, day: 1)) ?? Date(timeIntervalSince1970: 0)
+        return calendar.dateComponents([.day], from: epoch, to: calendar.startOfDay(for: date)).day ?? 0
     }
 
     /// The first day the report keeps on `date`: today and the `FixedChoices.privacyReportDays - 1`
     /// days before it.
-    public static func firstKept(on date: Date, calendar: Calendar = .current) -> Int {
-        number(for: date, calendar: calendar) - (FixedChoices.privacyReportDays - 1)
+    public static func firstKept(on date: Date, timeZone: TimeZone = .current) -> Int {
+        number(for: date, timeZone: timeZone) - (FixedChoices.privacyReportDays - 1)
     }
 }

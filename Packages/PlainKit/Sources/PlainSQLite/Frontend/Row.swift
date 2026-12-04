@@ -35,18 +35,27 @@ final class RowLayout {
 /// non-optional subscript, and on a missing column through a non-optional name subscript. `decode`
 /// and `decodeIfPresent` throw instead; records decode with them.
 package struct Row {
-    /// Strong references: a borrowed row keeps its statement, and its cursor if any, alive, so
-    /// the optimizer releasing a cursor after its last use cannot reset or free the statement
-    /// under the row. Staleness is still caught by the generation check.
+    /// Trivial on purpose: matching `.borrowed` on every decode then costs no retain (a retain per
+    /// value showed in a 10k-row decode). `Row.owner` keeps the statement alive.
     struct Borrowed {
-        let statement: Statement
-        let cursor: RowCursor?
+        /// Unmanaged and the raw handle: loading an `unowned` reference retains it, once per
+        /// decoded value.
+        let unmanagedStatement: Unmanaged<Statement>
+        let handle: OpaquePointer
+        /// Read once per row, not once per decoded value (the bounds check).
+        let columnCount: Int32
         let generation: UInt32
+
+        var statement: Statement { unmanagedStatement.takeUnretainedValue() }
 
         @inline(__always)
         var sqliteStatement: OpaquePointer {
-            assert(statement.rowGeneration == generation, "Row used after its cursor moved on (\(statement.sql))")
-            return statement.sqliteStatement
+            #if DEBUG
+            unmanagedStatement._withUnsafeGuaranteedRef { statement in
+                assert(statement.rowGeneration == generation, "Row used after its cursor moved on (\(statement.sql))")
+            }
+            #endif
+            return handle
         }
     }
 
@@ -56,9 +65,17 @@ package struct Row {
     }
 
     let storage: Storage
+    /// A borrowed row keeps its cursor alive (or its statement, when it has no cursor), so the
+    /// optimizer releasing a cursor after its last use cannot reset or free the statement under
+    /// the row. Staleness is still caught by the generation check. Nil for owned rows.
+    let owner: AnyObject?
 
-    init(borrowing statement: Statement, cursor: RowCursor? = nil) {
-        storage = .borrowed(Borrowed(statement: statement, cursor: cursor, generation: statement.rowGeneration))
+    init(borrowing statement: Statement, cursor: RowCursor? = nil, columnCount: Int32? = nil) {
+        storage = .borrowed(Borrowed(
+            unmanagedStatement: .passUnretained(statement), handle: statement.sqliteStatement,
+            columnCount: columnCount ?? statement.columnCount, generation: statement.rowGeneration
+        ))
+        owner = cursor ?? statement
     }
 
     /// Copies the current row of `statement` with a layout shared across the fetch.
@@ -70,16 +87,18 @@ package struct Row {
             values.append(DatabaseValue(sqliteStatement: sqliteStatement, index: index))
         }
         storage = .owned(layout, values)
+        owner = nil
     }
 
     /// An owned row from names and values, for tests and callers that build rows by hand.
     package init(columns: [(String, DatabaseValue)]) {
         storage = .owned(RowLayout(names: columns.map(\.0)), ContiguousArray(columns.map(\.1)))
+        owner = nil
     }
 
     package var count: Int {
         switch storage {
-        case .borrowed(let borrowed): Int(borrowed.statement.columnCount)
+        case .borrowed(let borrowed): Int(borrowed.columnCount)
         case .owned(let layout, _): layout.names.count
         }
     }
@@ -170,6 +189,7 @@ extension Row {
         }
     }
 
+    @inline(__always)
     func require<T>(_ decoded: Decoded<T>, at index: Int) throws -> T {
         switch decoded {
         case .value(let value): return value
@@ -178,6 +198,7 @@ extension Row {
         }
     }
 
+    @inline(__always)
     func optional<T>(_ decoded: Decoded<T>, at index: Int) throws -> T? {
         switch decoded {
         case .value(let value): return value

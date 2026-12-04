@@ -84,6 +84,15 @@ and the pill's halo over dark pages are under "Device pass").
 
 ## New
 
+### iCloud sync (2026-12-03, sync lane reviews)
+
+- On Other Devices lists devices newest first in the tabs menu, but the switcher's More menu (a
+  menu opening upward) shows them in reverse. Pick one order rule for both (`preferredElementOrder`).
+- The first sync marks every existing thing in one write transaction (an INSERT…SELECT per kind,
+  milliseconds for tens of thousands of pages). Page it if the device gate shows writer contention.
+- iPad's tabs menu says "Or swipe up on the bar" under Show All Tabs where the bar is at the top
+  and the gesture does not apply (existing, seen in the sync lane's captures).
+
 ### Sidebar split gestures (2026-12-02, dragsplit lane review)
 
 - **Combine's armed look on device:** XCUITest's synthetic drag keeps the lift's menu up until the

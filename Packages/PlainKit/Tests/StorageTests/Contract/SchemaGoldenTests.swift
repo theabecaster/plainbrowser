@@ -1,6 +1,5 @@
 import BrowserCore
 import Foundation
-import GRDB
 import PlainSQLite
 @testable import Storage
 import Testing
@@ -41,7 +40,7 @@ enum FTSIntegrity {
     @Test func freshSchemaMatchesTheGolden() async throws {
         let database = try AppDatabase.inMemory()
         let schema = try await database.writer.read { try SchemaSnapshot.read($0) }
-        #expect(schema.migrations == AppDatabase.grdbMigrator.migrations)
+        #expect(schema.migrations == AppDatabase.migrator.identifiers)
         try Goldens.check(schema, "schema.json")
     }
 

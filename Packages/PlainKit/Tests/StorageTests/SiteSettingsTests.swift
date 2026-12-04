@@ -1,7 +1,7 @@
 import BrowserCore
 import Foundation
 @testable import Storage
-import GRDB
+import PlainSQLite
 import Testing
 
 @Suite struct SiteSettingsTests {
@@ -102,13 +102,13 @@ import Testing
 
     /// An updater's database (v15) migrates with an empty table; nothing else changes.
     @Test func hiddenItemsMigrateFromTheLastRelease() async throws {
-        let queue = try DatabaseQueue()
-        try AppDatabase.grdbMigrator.migrate(queue, upTo: "v15.closedSplitFocus")
-        try await queue.write { db in
+        let queue = try InMemoryDatabase()
+        try AppDatabase.migrator.migrate(queue, upTo: "v15.closedSplitFocus")
+        try queue.bootstrapWrite { db in
             try db.execute(sql: "INSERT INTO cookieBannersOff (site) VALUES ('kept.example')")
         }
-        try AppDatabase.grdbMigrator.migrate(queue)
-        let (count, kept) = try await queue.read { db in
+        try AppDatabase.migrator.migrate(queue)
+        let (count, kept) = try queue.bootstrapRead { db in
             (try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM siteHiddenItems") ?? -1,
              try String.fetchAll(db, sql: "SELECT site FROM cookieBannersOff"))
         }

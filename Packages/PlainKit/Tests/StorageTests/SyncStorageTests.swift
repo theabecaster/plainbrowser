@@ -1,6 +1,5 @@
 import BrowserCore
 import Foundation
-import GRDB
 import PlainSQLite
 import Synchronization
 @testable import Storage
@@ -106,14 +105,14 @@ import Testing
     }
 
     @Test func migrationFromTheLastReleaseKeepsEverything() throws {
-        let queue = try DatabaseQueue()
-        try AppDatabase.grdbMigrator.migrate(queue, upTo: "v15.closedSplitFocus")
-        try queue.write { db in
+        let queue = try InMemoryDatabase()
+        try AppDatabase.migrator.migrate(queue, upTo: "v15.closedSplitFocus")
+        try queue.bootstrapWrite { db in
             try db.execute(sql: "INSERT INTO favorite (url, title, position) VALUES ('https://a.example/', 'A', 0)")
             try db.execute(sql: "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-0000-0000-000000000001', 'Personal', 0)")
         }
-        try AppDatabase.grdbMigrator.migrate(queue)
-        let (tables, favorites) = try queue.read { db in
+        try AppDatabase.migrator.migrate(queue)
+        let (tables, favorites) = try queue.bootstrapRead { db in
             (
                 try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'sync%'"),
                 try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM favorite")
@@ -255,8 +254,9 @@ import Testing
         // The favorite's entry is replaced: the count stays 2 and is sent again.
         try await database.renameFavorite(id: try #require(favorite.id), title: "Renamed")
         #expect(await counts.has(2))
-        // Emptied: nothing is sent until there is something to send again.
-        for change in try await database.syncOutbox() { try await database.markSyncSent(change.entity, revision: change.revision) }
+        // Emptied (in one transaction, so no count in between exists): nothing is sent until
+        // there is something to send again.
+        try await database.writer.write { db in try db.execute(sql: "DELETE FROM syncOutbox") }
         try await database.markForSync(SyncEntity(.favorite, a.absoluteString))
         #expect(await counts.has(3))
         #expect(counts.all == [2, 2, 1])

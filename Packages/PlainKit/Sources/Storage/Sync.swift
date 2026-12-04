@@ -915,7 +915,7 @@ extension AppDatabase {
             let named = visit == newest && titleWins ? cleanTitle : nil
             var row = HistoryVisit(url: url, title: named, visitedAt: visit.date, kind: visit.kind)
             try row.insert(db)
-            try HistoryPlace.recordVisit(url: url, title: named, at: visit.date, weight: visit.kind.weight, in: db.grdb) // BRIDGE
+            try HistoryPlace.recordVisit(url: url, title: named, at: visit.date, weight: visit.kind.weight, in: db)
         }
     }
 

@@ -1,6 +1,5 @@
 import BrowserCore
 import Foundation
-import GRDB
 import PlainSQLite
 @testable import Storage
 import Synchronization
@@ -297,12 +296,12 @@ import Testing
         let database = try AppDatabase.inMemory()
         let calls = Mutex(0)
         try await database.writer.write { db in
-            db.add(function: PlainSQLite.DatabaseFunction("plainFailOnce", argumentCount: 0) { _ in
+            db.add(function: DatabaseFunction("plainFailOnce", argumentCount: 0) { _ in
                 let first = calls.withLock { count in
                     count += 1
                     return count == 1
                 }
-                if first { throw PlainSQLite.DatabaseError(message: "injected failure") }
+                if first { throw DatabaseError(message: "injected failure") }
                 return nil
             })
             try db.execute(sql: "CREATE TEMP TRIGGER failOnce BEFORE INSERT ON tabWindow BEGIN SELECT plainFailOnce(); END")
@@ -323,12 +322,12 @@ import Testing
         let database = try AppDatabase.inMemory()
         let calls = Mutex(0)
         try await database.writer.write { db in
-            db.add(function: PlainSQLite.DatabaseFunction("plainFailOnce", argumentCount: 0) { _ in
+            db.add(function: DatabaseFunction("plainFailOnce", argumentCount: 0) { _ in
                 let first = calls.withLock { count in
                     count += 1
                     return count == 1
                 }
-                if first { throw PlainSQLite.DatabaseError(message: "injected failure") }
+                if first { throw DatabaseError(message: "injected failure") }
                 return nil
             })
             try db.execute(sql: "CREATE TEMP TRIGGER failOnce BEFORE INSERT ON tabWindow BEGIN SELECT plainFailOnce(); END")
@@ -363,10 +362,10 @@ import Testing
     // MARK: Migration
 
     @Test func tabsSavedBeforeWindowsLoadIntoTheFirstWindowInOrder() throws {
-        let queue = try DatabaseQueue()
-        try AppDatabase.grdbMigrator.migrate(queue, upTo: "v3.siteIndex")
+        let queue = try InMemoryDatabase()
+        try AppDatabase.migrator.migrate(queue, upTo: "v3.siteIndex")
         let ids = [UUID(), UUID()]
-        try queue.write { db in
+        try queue.bootstrapWrite { db in
             for (position, id) in ids.enumerated().reversed() {
                 try db.execute(
                     sql: "INSERT INTO tab (id, url, title, position, lastActiveAt, isArchived) VALUES (?, ?, ?, ?, ?, 0)",
@@ -374,8 +373,8 @@ import Testing
                 )
             }
         }
-        try AppDatabase.grdbMigrator.migrate(queue)
-        let session = try queue.read { db in try AppDatabase.readTabSession(db.plain) }
+        try AppDatabase.migrator.migrate(queue)
+        let session = try queue.bootstrapRead { db in try AppDatabase.readTabSession(db) }
         #expect(session.windows.isEmpty)
         let store = TabStore(session: session)
         #expect(store.windows[0].tabIDs == ids)

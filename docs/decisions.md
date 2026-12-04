@@ -7216,3 +7216,51 @@ Supersedes "GRDB for storage" (2026-11-26).
 - **Kept from GRDB under MIT:** the copied code listed under "PlainSQLite, Plain's own SQLite
   layer" (date coding, binding algorithm, conversions, the migrator's statement sequence), each
   file with GRDB's notice.
+||||||| parent of d1d47b49 (Docs: the intro soundtrack as built, its decision entry, the first-run music rule, the module)
+
+## Intro soundtrack (2026-12-04, msg-intro-sound lane)
+
+Owner: the onboarding intro, the update intros and Passport's sign-up get "a premium background
+soundtrack": real instruments, soft jazz such as bossa nova, matched to the screens' animations,
+holding musically while a slide stays up. Research and plan: `docs/research/intro-sound.md`.
+
+- **Layers, not sections.** One 8-bar bossa loop in D at 96 BPM (20 s exactly), as five stems
+  (nylon guitar, upright bass, brushes and shaker, Rhodes, vibraphone) that play in sample sync for
+  the whole intro. A slide is a mix of them. A slide change moves the mix on the tap and lands a
+  short vibraphone figure on the next eighth note (at most about 0.34 s later). The UI never waits
+  for the music and no animation reads its clock. Rejected: a mixed loop per slide with
+  bar-aligned changes (a change would wait up to 2.5 s, or cut mid-bar).
+- **Update intros of any length with no new render:** five scenes as a ladder; the slide count
+  picks the rungs at run time (`SoundtrackCue.update(slide:of:)`). Onboarding keeps its own
+  scenes.
+- **`AVAudioEngine`, streaming.** One `AVAudioPlayerNode` per stem and four one-shot voices,
+  started on one sample; loops are file segments queued back to back (a few MB of memory instead
+  of 38 MB decoded). Each stem file holds 0.5 s of the loop's end before the loop and of its
+  start after it, so AAC decodes the seam with its real neighbors. Rejected: `AVAudioPlayer` (no
+  shared clock for stems and beat-exact one-shots).
+- **`.ambient`, and no mute control.** The Silent switch silences it, the volume buttons set its
+  level, it mixes with and never interrupts the user's audio, and it stays silent when their
+  audio is already playing, under VoiceOver, during a call, when Plain is not in front, after
+  headphones are pulled and while a page plays sound. Plain never deactivates the session or puts
+  a category back, so it can never undo a session WebKit took. A setting would be one more
+  control on every slide for a quiet sound that ends with its screen.
+- **Off the main thread, nothing at launch.** A new leaf module `Soundtrack` (AVFAudio only, no
+  dependency): pure rules (`SoundtrackRules`), the graph, and a player actor on its own serial
+  queue. The files open after the first frame; the engine is released when the music ends. A
+  launch with no intro runs none of it.
+- **A clock others can follow.** The transport publishes its timeline and every transition
+  (`Soundtrack.events()`), and runs with no audio under VoiceOver and after a failure, for the
+  haptic companion (`docs/research/intro-haptics.md`). `score.json` beside the clips carries every
+  note of the score.
+- **Sources.** Rendered offline by `scripts/make-soundtrack.sh` with FluidSynth 2.6.3 (LGPL, a
+  render tool only: not linked, not shipped) from MuseScore_General.sf3 (MIT: FluidR3 by Frank
+  Wen, FluidR3Mono by Michael Cowgill, adapted by S. Christian Collins, with samples from Ethan
+  Winer and Michael Schorsch). The soundfont is never committed; only the rendered clips ship.
+  Its acknowledgements must ship with derivatives: they are
+  `Soundtrack/Resources/Soundtrack/NOTICE.txt`, shown in Settings > About as "Intro Music". Polish
+  is Apple's own EQ and reverb. `scripts/check-soundtrack.sh` holds the shipped files to their
+  budget: 2 MB, scenes at -22 to -18 LUFS, true peak under -1 dBTP in the worst case that can
+  sound, no click at any loop seam.
+- **Tests make no sound.** Isolated runs have no soundtrack; `-PlainSoundtrack silent` runs the
+  whole engine with its output at zero and logs what it did for the UI tests.
+

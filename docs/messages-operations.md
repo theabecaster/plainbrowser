@@ -1,188 +1,252 @@
 # Messages: deletion, restore and operations
 
-Status: spec, draft 1 (2026-12-04). Plan section 13, item 6.
+Status: spec, draft 2 (2026-12-04). Plan section 13, item 6.
 
 ## 1. Purpose
 
-Say exactly what the server deletes, when, and how deleted data stays deleted after a database
-restore. Say what backups exist, how to restore, how attachments are removed, and how the one
-Go service on Railway is watched. The owner pays nothing extra without asking: every tool here
-is free or already included.
+Say exactly what the server deletes and when, and how deleted data stays deleted after a
+database restore. Say what backups exist, how to restore, how attachments are removed, and how
+the one Go service on Railway is watched. The owner pays nothing extra without asking: every
+tool here is free or already included.
 
 ## 2. Depends on
 
 | Lane | Assumption |
 |---|---|
-| Wire (`messages-api.md`) | The unsend request names the bundle's client message id and lists the bundle's attachment ids in the clear (the server already knows each attachment's conversation and size). The event stream `hello` carries `epoch` (integer) and, after a restore, `restored_to` (time). Delete Account, leave, remove and block return success only after section 5 step 3. |
-| Protocol | On a higher `epoch` than it stored, a client resets its acknowledgement cursors, relies on its own replay records (client id, kept 37 days) to drop duplicates, and resends its own bundles whose server acknowledgement time is after `restored_to`. A conversation's membership as the client holds it wins over a rolled-back server list. |
-| Auth | Sessions are random tokens stored hashed. Invalidating all sessions at once is one statement. A revoked device cannot register again without the account key's signature, so a restore cannot revive it. |
-| Moderation | Reports, sanctions, tombstones, invites and the owner alert channel behave as in `messages-moderation.md`. |
+| Wire (`messages-api.md`) | Unsend names the bundle's client message id and lists the bundle's attachment ids in the clear (the server already knows each attachment's conversation and size). Every state-changing call named here carries an `op_id` (UUIDv7, stable across retries). Queue numbers and conversation `seq` are qualified by `epoch`: a cursor is `(epoch, n)`, and the event stream `hello` carries `epoch` and `restored_to`. An acknowledgement with an old epoch is refused `409 epoch`. |
+| Protocol | On a higher `epoch` than it stored, a client resets its cursors to `(new epoch, 0)`, drops duplicates with its own replay records (client id, 37 days), re-reports its read positions, and resends its own bundles and unsend controls whose server acknowledgement time is after `restored_to`. The membership the client holds wins over a rolled-back server list. |
+| Auth | Sessions are random tokens stored hashed. A revoked device cannot register again without the account key's signature. Device revocation is a signed list version; section 5 adds a ledger entry for it. |
+| Moderation | Reports, sanctions, tombstones, pending cases, invites, the owner channel and the report-evidence copies behave as in `messages-moderation.md`. Its `sanction_version` and report retention rules are used here. |
+| Notifications | Tables `read_positions`, `push_rows`, `push_jobs`, `mutes`, `visible` (`messages-notifications.md` 8). This spec supplies their deletion and restore rules (4.6, 6.6). |
 
 ## 3. The data and where it lives
 
 | Kind | Place | Deleted by |
 |---|---|---|
-| Account, handle, member number, identity, account key, device list | Postgres | Delete Account (4.2) |
-| Devices, prekeys, push tokens, read positions, mutes | Postgres | Delete Account; device removal; token invalid from APNs |
+| Account row, handle, member number, identity, account key, device list and its history | Postgres | Delete Account (4.2); list history 60 days after superseded |
+| Devices, prekeys, push tokens, read positions | Postgres | Delete Account; device revocation (4.7); token refused by APNs |
 | Sessions (hashed tokens) | Postgres | Sign out, Delete Account, 90-day sliding expiry (auth), all of them after a restore (6.6) |
-| Conversations, members, membership versions | Postgres | Group leave and removal (4.3); the last member leaving (4.3) |
+| Conversations, members, membership versions, membership history | Postgres | Leave and removal (4.3); the last member leaving; history 60 days after superseded |
 | Delivery queue rows (sealed envelopes), one per recipient device | Postgres | Acknowledgement; unsend (4.1); Delete Account; leave; 30 days |
-| Sender replay records `(account, device, client id)` | Postgres | 37 days; Delete Account |
-| Notification jobs | Postgres | Done and older than 24 hours; unsend; Delete Account; leave |
-| Blocks, requests | Postgres | Unblock; Delete Account of either side |
+| Sender replay records `(account, device, client id)`, including `unsent` marks | Postgres | 37 days; Delete Account |
+| `read_positions`, `push_rows`, `push_jobs`, `visible`, `mutes` | Postgres | 4.6 |
+| Blocks, `block_pairs`, requests | Postgres | Unblock; Delete Account of either side |
 | Attachments: row and object | Postgres, bucket | 4.5 and section 7 |
-| Reports and evidence | Postgres | 90 days (moderation section 9) |
-| Sanctions, tombstones, action log, audit rows | Postgres | Moderation section 9 |
+| Reports, evidence, evidence attachment copies | Postgres, bucket | 90 days (moderation 9). Report evidence is the one place message text is kept |
+| Sanctions, tombstones, pending cases, action log, audit rows | Postgres | Moderation 9 |
 | Invite codes | Postgres | Used, or 7 days after minting, then 30 days more |
-| Rate buckets | Postgres | 48 hours |
+| Rate buckets, upload counters | Postgres | 48 hours; 7 days |
 | The deletion ledger | A second bucket | 35 days (section 5) |
-| Application logs | Railway | Railway's retention; the service writes no message data (8.5) |
+| Application logs | Railway | Railway's retention; the service writes no message data (8.6) |
 
-Never kept, anywhere: message text, card text, plaintext attachments, session tokens in the
-clear, the IP address of a request in the application's own storage.
+Never kept anywhere, report evidence apart: message text, card text, plaintext attachments,
+session tokens in the clear, and request addresses in the application's own storage.
 
 ## 4. What is deleted, when
 
-Every row of this section runs in one Postgres transaction. Object deletions that follow are
-recorded in the same transaction in `pending_object_deletes` and done by the job of section 7.
+Each numbered list below is one **routine**, a Go function. The live path and the ledger replay
+call the same function, so they cannot drift. A routine is idempotent: run twice, same state.
+Object deletions that follow a routine are recorded in `pending_object_deletes` in the same
+transaction and done by the job of section 7.
 
-### 4.1 Message unsend
+### 4.1 Message unsend (`Unsend(sender, device, client_id, attachment_ids)`)
 
-The sender's request names the bundle's client id and its attachment ids. Allowed within 24
-hours of the bundle's server time (plan); later: `409 too_late`.
+Allowed within 24 hours of the bundle's server time (plan); later `409 too_late`. Idempotent on
+`(sender, device, client_id)`: a retry returns the first outcome and adds no second control.
 
-In one transaction the server:
+In one transaction:
 
-1. Deletes every undelivered queue row of that bundle, for every recipient device, and
-   cancels that bundle's pending notification jobs.
-2. Keeps the replay record (the same client id can never be reused for another bundle).
-3. Queues the object deletions for the listed attachments, checked to belong to the sender and
-   the same conversation.
-4. Inserts the `control` unsend envelopes it was sent as ordinary queue rows.
-5. Writes an `unsend` ledger entry (section 5).
+1. Mark the replay record `unsent`. A later send of the same client id is refused `409 unsent`.
+   This also protects a message the restore dropped: the mark is replayed (5.2), so a stale
+   retry cannot recreate it.
+2. Delete every undelivered queue row of the bundle, for every recipient device, and the
+   bundle's pending `push_jobs`.
+3. Queue the object deletions for the listed attachments, checked to belong to the sender and
+   the conversation.
+4. Insert the `control` unsend envelopes it was sent as ordinary queue rows.
+5. Insert the ledger outbox entry (5.3).
 
-Delivered copies are the clients' business (plan section 9). Acknowledged rows are already gone.
+Delivered copies are the clients' business (plan section 9).
 
-### 4.2 Delete Account
+### 4.2 Delete Account (`DeleteAccount(account)`)
 
-In one transaction, in this order:
+Two phases, so a ledger failure cannot strand an account.
 
-1. If the account has a sanction on record, the tombstone is written first (moderation 7.5).
-2. Sessions, devices, prekeys, push tokens, device list, account key, identity, read positions,
-   mutes, blocks (both directions), requests, notification jobs.
-3. Every queue row addressed to the account's devices, and every undelivered queue row it sent.
-4. Its replay records.
-5. Its memberships. The server emits an `account_deleted` event for each shared conversation
-   (a hint; clients act per the protocol spec).
-6. Its attachments: rows deleted, objects queued for deletion, including ones recipients have
-   not yet fetched. Recipients see "No longer available".
-7. Its invite codes; its unused invites are revoked.
-8. The handle is held for 30 days and then freed. The member number is never reused.
-9. The account's unreviewed reports about others stay (moderation 9). Reports about it stay
-   until their 90 days.
-10. A `delete_account` ledger entry (section 5).
+**Phase 1** (the request; the account's session is still valid):
+1. Set `accounts.state = deleting`. From this commit every request of the account, and every
+   route to it, is refused as if it did not exist; the device stream is closed.
+2. If the account has a sanction on record or an open incident, write the tombstone or the
+   pending case (moderation 7.5) now.
+3. Insert the `delete_account` outbox entry; commit; write it to the ledger (5.3); answer
+   success. If the ledger write fails the answer is `503 try_again`; the client retries with
+   the same `op_id`, which still authenticates because the sessions are not yet gone.
 
-Apple token revocation (5.1.1(v)) happens first, from the app's request, before step 1; if
-Apple fails, the account still deletes and the server retries revocation from a job for 7 days.
+**Phase 2** (a job, within seconds, and at every startup for any `deleting` account):
+4. Sessions, devices, prekeys, push tokens, device list and its history, account key, identity,
+   read positions, mutes, `visible`, `push_rows`, `push_jobs`, blocks and `block_pairs` rows
+   (both directions), requests.
+5. Every queue row addressed to its devices and every undelivered queue row it sent; its replay
+   records.
+6. Memberships: `RemoveMember` (4.3) for each conversation; `account_deleted` events go out as a
+   hint (clients act per the protocol spec).
+7. Its attachments: rows set deleted, objects queued, including ones recipients have not yet
+   fetched; recipients see "No longer available". Its unused invite codes.
+8. The account row itself. The handle is held for 30 days, then freed; the member number is
+   never reused.
+9. Reports it filed, and reports about it, stay until their own 90 days.
 
-### 4.3 Group leave, removal, last member
+Apple token revocation (5.1.1(v)) is the app's first request, before phase 1. If Apple fails,
+the account still deletes, and a job retries the revocation for 7 days.
 
-- Leave and admin removal: the member's queue rows for that conversation, notification jobs for
-  it, its read position and mute for it are deleted; routing to it stops at once. A
-  `member_remove` ledger entry. Messages the member already sent stay queued for the others.
-  Attachments the member uploaded stay until their own 30 days (others need them).
-- Last member gone: the conversation, its remaining queue rows, its attachments (objects
-  queued) and its notification jobs are deleted in the same transaction.
-- "Delete conversation" for a direct conversation, by one side: that side's queue rows, read
-  position, mute and notification jobs for it are deleted. The other side keeps theirs.
+### 4.3 Group leave, removal, last member (`RemoveMember(conversation, account)`)
+
+In one transaction: delete the member's queue rows for that conversation, its `push_jobs`,
+`push_rows`, `visible`, read position and mute for it; end routing to it; if it was the last
+member, delete the conversation, its remaining queue rows, its attachments (objects queued) and
+its `push_jobs`. Messages the member already sent stay queued for the others; attachments it
+uploaded stay until their own 30 days. A `member_remove` ledger entry.
+
+"Delete conversation" for a direct conversation, by one side, runs `DropConversationFor(account,
+conversation)`: that side's queue rows, `push_*`, `visible`, read position and mute for it. The
+other side keeps theirs. A `conversation_delete` ledger entry.
 
 ### 4.4 Time-based expiries
 
-All idempotent and rerun after a restore; none needs a ledger entry.
+All idempotent and rerun after a restore; none needs a ledger entry. Scheduling: one scheduler
+goroutine wakes every 60 seconds and runs each job when its `next_run_at` is due.
 
-| What | Rule | Job |
+| What | Rule | Job and interval |
 |---|---|---|
-| Unacknowledged queue rows | 30 days from insertion (plan) | `expire_queue`, every 10 minutes |
-| Sender replay records | 37 days | `expire_replay`, daily |
-| Notification jobs | Done and over 24 hours old | `expire_jobs`, hourly |
-| Mutes | At their end time | read-time check; row removed daily |
+| Unacknowledged queue rows | 30 days from insertion (plan) | `expire_queue`, 10 min |
+| Sender replay records | 37 days (the `unsent` marks too) | `expire_replay`, daily |
+| `push_jobs` | Done and over 24 hours old | `expire_jobs`, hourly |
+| `visible` | At `expires_at` | `expire_visible`, 1 min |
+| Mutes | At their end time (checked on read); row removed | daily |
 | Sessions | 90-day sliding | `expire_sessions`, daily |
 | Invite codes | 7 days after minting; row removed 30 days after | `expire_invites`, daily |
-| Rate buckets | 48 hours | `expire_buckets`, hourly |
-| Reports, action log, audit rows | Moderation section 9 | `expire_reports`, daily |
-| Unfinalized staging uploads | 1 hour (plan) | `attachments`, section 7 |
-| Final attachments | 30 days from finalize (plan) | `attachments`, section 7 |
-| Ledger entries | 35 days | `expire_ledger`, daily |
+| Rate buckets, upload counters | 48 hours; 7 days | `expire_buckets`, hourly |
+| Device-list and membership history | 60 days after superseded | `expire_history`, daily |
+| Reports, evidence copies, action log, audit rows | Moderation 9 | `expire_reports`, daily |
+| Attachment rows marked `deleted` | 7 days after deletion | `attachments`, 10 min |
+| Ledger entries | 35 days, and only while no restore is in progress (5.5) | `expire_ledger`, daily |
 
 ### 4.5 Attachment expiry
 
-An attachment's life is 30 days from finalize, regardless of reads. The row goes in the same
-transaction that queues its object for deletion; section 7 removes the object.
+An attachment's life is 30 days from finalize, regardless of reads (plan). Finalize sets
+`expires_at = finalized_at + 30 days` in the same transaction that creates the row, under a row
+lock. A download is allowed only if `expires_at > now()` at read time, so an object cannot be
+fetched after its life ends even if the job has not run yet. The job (section 7) then removes
+the object.
+
+### 4.6 Notification state
+
+| Table | Deleted |
+|---|---|
+| `read_positions` | Device revoked; account leaves the conversation; Delete Account; truncated by a restore (6.6) |
+| `push_rows`, `visible` | The same events; `visible` also at expiry; truncated by a restore |
+| `push_jobs` | The same events; unsend of its bundle; 24 hours after done; truncated by a restore |
+| `mutes` | End time; Delete Account; account leaves the conversation |
+
+**Fencing.** A worker claims a job in a transaction, and immediately before it calls APNs it
+re-reads, in a second short transaction, that the job's bundle is not unsent, the device and
+account are not revoked or `deleting`, the sender is not blocked or sanctioned against this
+recipient, and the job still exists. If any check fails it drops the job. A push already handed
+to APNs cannot be recalled; the clear push of the notification design covers that case.
+
+### 4.7 Device revocation (`RevokeDevice(account, device)`)
+
+Deletes the device's sessions, prekeys, push token, queue rows, read positions, `push_*` and
+`visible`, and closes its stream. A `device_revoke` ledger entry carries the account, device and
+the device-list version that removed it.
 
 ## 5. The deletion ledger
 
-Postgres point-in-time recovery returns the database to an earlier time. Anything deleted after
-that time reappears. The ledger lives outside the database, so it survives a restore, and the
-server replays it before it accepts traffic.
+Postgres point-in-time recovery returns the database to an earlier time; anything deleted since
+reappears. The ledger lives outside the database, so it survives, and the server replays it
+before it serves traffic.
 
 ### 5.1 Where
 
-A second storage bucket per environment (`ledger`, separate credentials, used by the service
-only; the attachments job never touches it). Tiny objects, created and read, never edited.
+A second storage bucket per environment, `ledger`, with its own credentials used by the
+service only. The attachments job never lists or writes it. Tiny objects, created and read,
+never edited.
 
 ### 5.2 Entries
 
-Key: `ledger/<id>.json`, where `<id>` is a UUIDv7 (sorts by time). Body, UTF-8 JSON:
+Key `ledger/<id>.json`, `<id>` a UUIDv7. Body UTF-8 JSON, fields always including `kind`,
+`at`, and (for ordered kinds) `version`. No message content, no names. Entries hold random ids,
+and `delete_account` holds the handle for the 30-day hold.
 
 | Kind | Fields | Replay |
 |---|---|---|
-| `delete_account` | `account_id`, `at` | Run 4.2 steps 2 to 7 for that id (idempotent: nothing found, nothing done) |
-| `unsend` | `sender_account_id`, `sender_device_id`, `client_id`, `attachment_ids`, `at` | Run 4.1 steps 1 and 3 |
-| `member_remove` | `conversation_id`, `account_id`, `version`, `at` | Remove that member if the conversation's membership version is at most `version` |
-| `block` | `blocker_id`, `blocked_id`, `on` (boolean), `at` | Apply in `id` order: the last entry for a pair wins |
-| `sanction` | `account_id`, `kind` (`send_ban`, `ban`, `lift`), `until`, `at` | Apply in `id` order |
+| `delete_account` | `account_id`, `handle` | `DeleteAccount` phases 1 and 2; the 30-day handle hold; tombstone or pending case if the entry carries it |
+| `unsend` | `sender_account_id`, `sender_device_id`, `client_id`, `attachment_ids` | `Unsend` steps 1 to 3 (the mark, the row and object deletes) |
+| `member_remove` | `conversation_id`, `account_id`, `membership_version` | `RemoveMember`, when the conversation's version is at most `membership_version` |
+| `conversation_delete` | `account_id`, `conversation_id` | `DropConversationFor` |
+| `device_revoke` | `account_id`, `device_id`, `list_version` | `RevokeDevice`; the device list history is replaced by the signed list at that version if the database holds an older one |
+| `block` | `blocker_id`, `blocked_id`, `on`, `version` | Apply when `version` is above the pair's stored version |
+| `sanction` | `account_id`, `kind` (`send_ban`, `ban`, `lift`), `until`, `version`, `tombstone` (hashes, for a ban) | Apply when `version` is above `accounts.sanction_version` |
 
-No message content, no handle, no names. Ids are random identifiers. The ledger is disclosed in
-the privacy text: deleted ids are kept 35 days.
+**Ordering.** The ledger id is not an order of operations. Ordered kinds (`block`, `sanction`)
+carry a per-subject `version` assigned under the subject's row lock (moderation 4.1, 7.2); the
+replay sorts entries per subject by `version` and applies the highest, so concurrent changes
+and a clock that steps back cannot flip the final state. The other kinds are idempotent
+deletions with no competing inverse.
 
 ### 5.3 Write order (acknowledge after the ledger)
 
-1. In the operation's transaction, insert the intended entry into `ledger_outbox`.
+1. In the operation's transaction, insert the entry into `ledger_outbox` and into
+   `ledger_applied(id)`. An operation's own entry is applied by definition.
 2. Commit.
-3. Write the entry to the ledger bucket (a PUT, checked by the response).
+3. Write the entry to the ledger bucket and check the response.
 4. Mark the outbox row sent.
 5. Only now answer success to the client.
 
-If step 3 fails, the operation answers `503 try_again` (it is already done; retrying repeats it
-harmlessly because every step is idempotent), and a job drains the outbox on a 10-second timer
-and at startup. So no success answer exists for a deletion that is not in the ledger. A crash
-after 2 and before 3 loses the entry only if the database is also lost in the same seconds,
-and the client never saw success, so it retries.
+If step 3 fails the operation answers `503 try_again`. Retrying with the same `op_id` repeats
+steps 3 to 5 for the same entry and never inserts a second one. A job drains the outbox every
+10 seconds and at startup. A crash after 2 and before 3 loses an entry only if the database is
+also lost in those seconds, and the client has not seen success.
 
-Latency: one PUT to the bucket. Operations that write ledger entries are rare (Delete Account,
-unsend, leave, block, sanction) and never on the send path.
+Only Delete Account, unsend, leave, conversation delete, device revoke, block and sanction
+write entries. None is on the send path.
 
-### 5.4 Replay at startup
+### 5.4 Startup, and detecting a restore
 
-Before the HTTP listener opens, the server:
+Before any listener or worker starts, the server:
 
-1. Lists `ledger/` and reads every entry not in `ledger_applied(id)`.
-2. Applies them in `id` order, one transaction per entry, recording `ledger_applied(id)`.
-3. If any applied entry is older than 60 seconds, the database is behind the ledger. The server
-   treats that as a restore (section 6.6 actions) even if nobody ran the runbook: it bumps the
-   epoch and invalidates all sessions, and raises a PAGE alert.
+1. Reads the ledger bucket's `ledger/` list and every entry not in `ledger_applied`.
+2. Reads `meta/tick.json` from the ledger bucket. The service writes it every 60 seconds with
+   a counter and time, and increments the same counter in the database in the same minute.
+3. A **restore is detected** if any unapplied entry exists (an entry in the bucket that the
+   database does not know can only mean the database went back), or the bucket's tick is above
+   the database's tick, or the runbook set a new `PLAIN_RESTORE_ID` that is not in the
+   `restores` table.
+4. On a restore: run the actions of 6.6, apply the unapplied entries in order, write
+   `ledger_applied`, insert the `restores` row.
+5. Otherwise (an ordinary restart) do nothing of the above. A restart never signs anyone out
+   and never bumps the epoch.
 
-Replay of 35 days of entries MUST finish within 60 seconds for 100,000 entries on the target
-machine (a performance proof is part of the load proof). If it cannot, the server stays in
-`restoring` (503 `maintenance` for everything except health) until done.
+Replay of 35 days of entries has a time budget: 100,000 entries, mixed 70 % `block` and
+`sanction` and 30 % deletions, in 60 seconds on the production machine size, with bucket
+listing latency of up to 200 ms per page of 1,000 keys. The load proof (plan section 14) pins
+those numbers and records the machine. If a replay runs past its budget the server stays in
+`restoring` until it finishes; it never serves traffic half-replayed.
 
-### 5.5 Retention and checks
+### 5.5 Retention and completeness
 
-Entries older than 35 days are deleted by `expire_ledger`. 35 days exceeds the database's
-archive window by a margin: Railway keeps the last 4 weekly full backups, a window between
-about 3 and 4 weeks. A weekly check job asserts that the oldest restorable point reported by
-the archive is under 33 days; if it is not, a PAGE alert asks for the ledger retention to be
-raised.
+Entries are deleted by `expire_ledger` after 35 days. That exceeds the archive window:
+Railway keeps the last 4 weekly full backups, so the oldest restorable point is 21 to 28 days
+old ([docs](https://docs.railway.com/volumes/point-in-time-recovery)). Rules that protect the
+margin:
+
+- `expire_ledger` does nothing while a restore is in progress (from the runbook's step 1 until
+  its step 8).
+- A superseded database service and its archive are deleted within 3 days of a cutover, so
+  the oldest restorable source never exceeds 28 + 3 = 31 days.
+- Each day a job lists the bucket and checks that every `ledger_applied` id of the last 35 days
+  has its object. A missing object raises `ledger_gap` (PAGE).
+- If the archive's oldest point ever exceeds 33 days (weekly owner check, 8.5), raise ledger
+  retention before anything else.
 
 ## 6. Backups, restore and retention
 
@@ -190,133 +254,169 @@ raised.
 
 | Item | Detail |
 |---|---|
-| Postgres PITR | Enabled on `prod` and `dev`. Railway archives every WAL segment to a `Postgres-PITR` bucket with pgBackRest, a full backup every week, a differential every day, last 4 full backups kept: about 4 weeks. Restore always creates a new sibling service; cutover is manual ([docs](https://docs.railway.com/volumes/point-in-time-recovery)). There is no separate PITR fee: the archive bucket's storage and the database's upload egress are billed at normal rates |
-| Railway volume backups | Not enabled. They would keep deleted data on their own schedule outside this spec |
-| Attachment bucket | No backup, no versioning. A lost object is "No longer available"; the life is 30 days anyway |
-| Ledger bucket | No backup. It is the authority for deletions; loss of it removes the restore guarantee, so an alert covers write failure (section 8) |
-| Manual dumps | Forbidden in production. An emergency dump MUST be deleted within 24 hours and recorded in the incident note |
+| Postgres PITR | Enabled on `prod` and `dev`. Railway archives every WAL segment to a `Postgres-PITR` bucket with pgBackRest: a full backup every week, a differential every day, the last 4 fulls kept, about 4 weeks. A restore always creates a new sibling service and cutover is manual ([docs](https://docs.railway.com/volumes/point-in-time-recovery)). No separate fee: the archive bucket's storage and the database's upload egress are billed at normal rates, a few GB of compressed logs a day under steady load, nothing at alpha scale |
+| Railway volume backups | Not enabled. They would keep deleted data outside this spec |
+| Attachment bucket | No backup, no versioning; the life is 30 days anyway |
+| Ledger bucket | No backup. It is the authority for deletions; `ledger_gap` and `ledger_stuck` cover its loss |
+| Manual dumps | Forbidden in production. An emergency dump must be listed in the incident note with its host and path, and deleted within 24 hours, checked by `ls` and written down |
 
 ### 6.2 Retention summary
 
-Postgres history about 4 weeks, ledger 35 days, reports 90 days (backups may hold a deleted
-report up to about 4 weeks longer: plan section 9), attachments 30 days, queues 30 days.
+Postgres history about 4 weeks, ledger 35 days, reports 90 days (a deleted report may remain in
+the database history up to about 4 weeks longer, plan section 9), attachments 30 days, queues 30
+days.
 
 ### 6.3 When to restore
 
-Restore only for data loss or corruption that cannot be fixed forward: a destructive migration,
-a bad delete, disk loss. Not for a bad deploy (redeploy the last good one) and not for one
-user's problem. A restore loses everything after the chosen time (6.7).
+Only for data loss or corruption that cannot be fixed forward: a destructive migration, a bad
+delete, disk loss. Not for a bad deploy (redeploy the last good one) and not for one user's
+problem.
 
 ### 6.4 Procedure
 
-Practice it on `dev` first (6.5).
+Rehearse on `dev` first (6.5). Writer fencing is by removal: the old process must be gone
+before the new database is attached.
 
-1. **Stop the writes.** Set the service variable `PLAIN_MAINTENANCE=1`. The server answers 503
-   `maintenance` to everything except `/healthz`. Clients back off per the wire spec.
-2. **Pick the time `T`**: the last known good second, from the alert time and the logs. Earlier
-   is safer and loses more.
+1. **Fence.** In the Railway dashboard remove the service's active deployment (or run
+   `railway down`). Confirm `/healthz` fails from outside and the logs show no more requests.
+   Set `PLAIN_RESTORE_ID` to a fresh UUID on the service. Do not redeploy yet.
+2. **Pick `T`**, the last known good second, from the alert time and the logs. Earlier is safer
+   and loses more.
 3. **Restore.** Backups tab, choose `T`, Restore to this moment. Railway creates
-   `<source>-restored-YYYYMMDD-HHMM`. The source keeps running and is untouched.
-4. **Inspect the restored database** through a private connection: newest `created_at`
-   in `queue`, the row counts, `ledger_applied` newest id. Confirm it looks like `T`.
-5. **Cut over.** Change the service's database variable to the restored service. Enable PITR on
-   the restored service now (it does not archive until enabled), and wait for its first base
-   backup to finish before step 7.
-6. **Clear the maintenance flag by redeploying the service with `PLAIN_MAINTENANCE` removed.**
-   On start the server replays the ledger (5.4). It then bumps the epoch and invalidates all
-   sessions (6.6) because the database is behind the ledger, runs `expire_*` and the
-   attachment orphan sweep (7.3) once, and opens the listener.
-7. **Verify** (6.8). Then watch the alerts for an hour.
-8. **Retire the old service.** After the investigation, at most 7 days later, delete the old
-   database service and its archive bucket. Until then it holds deleted data, and the privacy
-   promise of "35 days" must still hold, so 7 days is a hard limit and the deadline goes in the
-   incident note.
+   `<source>-restored-YYYYMMDD-HHMM`. The source keeps its data, untouched.
+4. **Inspect** the restored database through a private connection: the newest `created_at` in
+   `queue`, the row counts, the newest `ledger_applied` id, the `tick`. It must look like `T`.
+5. **Cut over.** Point the service's database variable at the restored service. Enable PITR
+   on the restored service (it does not archive until enabled) and let its first base backup
+   finish.
+6. **Start.** Redeploy the service. Railway's deploy healthcheck is `/healthz`, which answers
+   as soon as the process is up. The process runs the startup of 5.4 and 6.6 and its checks of
+   6.8 before it opens the API listener or any worker. If a check fails it stays in
+   `restoring` (503 `maintenance` on every API route) and raises `restored` (PAGE); traffic is
+   never accepted before the checks pass.
+7. **Watch** the alerts for an hour. Remove `PLAIN_RESTORE_ID`'s need: it stays set; the
+   `restores` table makes a second start with the same id a no-op.
+8. **Retire** the old database service and its archive bucket within 3 days of the cutover
+   (5.5), and write the deadline in the incident note. Until then `expire_ledger` stays off.
 
 ### 6.5 Drill
 
-- Before phase 1 and then every 90 days, on `dev`: create accounts, send, unsend, leave a
-  group, delete an account, wait for a new WAL segment, restore to a time before those
-  actions, cut over, and run the checks of 6.8. A drill that fails blocks the next release.
-- The drill's result and duration go in the commit message of the next ops change.
+- Before phase 1 and every 90 days, on `dev`: create accounts, send, unsend, leave a group,
+  revoke a device, delete an account, ban another, wait for a WAL segment, restore to a time
+  before those actions, cut over, and run 6.8. A drill that fails blocks the next release.
+- The result and duration go in the commit message of the next ops change.
 - The same scenario runs without Railway as an automated test (section 12).
 
-### 6.6 What the server does after a restore
+### 6.6 What the server does on a restore
 
-Triggered by 5.4 step 3, and by the runbook setting `PLAIN_RESTORED=1` for one start.
+In one transaction after the ledger entries are applied:
 
-1. Replay the ledger.
-2. Bump `epoch` (an integer kept in the database and in the ledger bucket as
-   `meta/epoch.json`; the server uses the larger of the two, plus 1) and record `restored_to`.
-3. Delete every session. Users sign in again with Apple or a passkey; their device keys are
-   untouched. Reason: a session revoked after `T` would otherwise return.
-4. Reset every device's queue counter to a new epoch (counters restart at 1; clients reset
-   their cursors on the higher epoch, depending on the wire and protocol specs).
-5. Raise a PAGE alert so the owner knows it happened.
+1. **Epoch.** `new = max(database epoch, bucket epoch) + 1`. Write `meta/epoch.json` to the
+   ledger bucket first, then the database row in the transaction. If a crash falls between, the
+   next start takes the max again, so the epoch only grows.
+2. **`restored_to`** = the database's own last tick time (it is at most a minute before the
+   true state of the database, so clients resend slightly too much, never too little).
+3. **Queue.** Every restored queue row keeps its number and gets the new epoch. Cursors are
+   `(epoch, n)`; an acknowledgement with an old epoch is refused. Each device's counter
+   continues above its largest stored number. Clients reset their cursors and drop duplicates by
+   client id.
+4. **Conversations.** Each conversation's `last_seq` continues in the new epoch; `(epoch,
+   seq)` orders. Membership versions follow the same pair.
+5. **Truncate** `read_positions`, `push_rows`, `push_jobs`, `visible`. Clients re-report their
+   read positions on the epoch change; the badge is recounted from those. No restored job can
+   repeat a sound that already played.
+6. **Sessions.** Delete every session. Users sign in again with Apple or a passkey; their
+   device keys are untouched. Reason: a session revoked after `T` would return.
+7. **Orphan sweep** (7.3) runs once, and every `expire_*` job runs once.
+8. **Alert.** `restored` (PAGE).
 
 ### 6.7 What a restore costs users (accepted)
 
-- Anything sent after `T` is gone from the server. Senders whose bundles the server does not
-  know resend them (protocol); a bundle that cannot be resent shows "Not Delivered".
-- An account created after `T` does not exist. Its owner signs up again; its handle may have
+- Anything sent after `T` is gone from the server. A sender's device resends its own bundles
+  and unsend controls acknowledged after `restored_to` (protocol); a bundle that cannot be
+  resent shows "Not Delivered".
+- An unsend control that was queued for a device and not yet delivered, and whose message that
+  device received, is lost unless the sender resends it (the sender does). If the sender's device
+  is gone too, the recipient keeps the message. Said in the privacy text: unsend is best effort.
+- An account created after `T` does not exist; its owner signs up again; the handle may have
   been taken.
-- A rejoin after a removal after `T` is lost; the member is re-added by an admin.
-- The app says "Some recent messages may need to be sent again" on an epoch change. No
-  other text.
+- A rejoin after a removal after `T` is lost; an admin re-adds the member.
+- The app shows "Some recent messages may need to be sent again" on an epoch change.
 
 ### 6.8 Checks after a restore
 
-Run as one server command, `plain-server verify-restore`, printing PASS or FAIL per line:
+A server routine, `VerifyRestore`, runs at startup (6.4 step 6) and by hand as
+`plain-server verify-restore`. PASS or FAIL per line:
 
-1. No account row whose id has a `delete_account` entry in the ledger.
-2. No queue row whose `(sender, device, client id)` has an `unsend` entry.
-3. No member row that a `member_remove` entry removes.
-4. Every `block` and `sanction` entry's final state holds.
-5. The epoch is higher than before and `restored_to` is `T` or later.
-6. No session rows exist older than the restore.
-7. `/readyz` is green and the job table shows every job ran.
+1. No account row has a `delete_account` entry in the ledger; none is `deleting`.
+2. No queue row for a bundle with an `unsend` entry; the `unsent` marks exist.
+3. No member row that a `member_remove` entry removes; no row `conversation_delete` removes.
+4. No device of a `device_revoke` entry exists, with queue rows, tokens or read positions.
+5. The final state of every `block` and `sanction` entry holds.
+6. The epoch is above the previous one; `restored_to` is set.
+7. No session rows older than the restore; the four notification tables are empty.
+8. `/readyz` is `ok` and every job's `last_ok_at` is newer than the start.
 
 ## 7. The attachment-deletion job
 
 ### 7.1 Tables
 
-`attachments(id, conversation_id, owner_account_id, size, sha256, object_name, state, created_at,
-finalized_at, expires_at)`, `pending_object_deletes(object_name, bucket, queued_at, attempts,
-last_error)`. `state` is `reserved`, `finalized` or `deleted`.
+`attachments(id, conversation_id, owner_account_id, size, sha256, object_name, state,
+created_at, finalized_at, expires_at, deleted_at)` with `state` `reserved`, `finalized`,
+`deleted`. `pending_object_deletes(object_name, bucket, queued_at, attempts, next_attempt_at,
+last_error)`. `upload_counters(account, utc_day, uploads, bytes)`.
 
-### 7.2 The loop
+### 7.2 Quota
 
-Runs every 10 minutes in the service (one goroutine, one lock in Postgres so a second
-replica later never doubles it: `pg_try_advisory_lock`).
+The daily quota (1 GB and 200 uploads, plan) counts **consumption**, not live rows:
+`upload_counters` is incremented in the reserve transaction, by the reserved size, for the UTC
+day, and never decremented. Unsending, expiring or deleting an attachment does not refund it,
+so a loop of upload and unsend cannot exceed the quota. A reservation that never finalizes also
+stays counted. The counter's day is the UTC date of the reserve.
+
+### 7.3 The loop
+
+One goroutine in the service, under `pg_try_advisory_lock`, so a second replica later never
+doubles it. Each pass (every 60 seconds):
 
 1. Reserved rows whose staging name is older than 1 hour: queue the staging object, delete the
-   row, release the quota reservation.
-2. Finalized rows with `expires_at <= now()`: set `state = deleted`, queue the object, in one
-   transaction (this is the "time" half of 4.5).
-3. Process `pending_object_deletes` in batches of 100: a DELETE per object. The S3 delete is
-   idempotent; "not found" counts as done. Remove the queue row on success. On failure:
-   `attempts += 1`, `last_error`, retry with backoff 1, 2, 5, 15, 60 minutes, then every hour.
-4. Write the job's last run and the oldest pending delete's age to `job_runs`.
+   row. (The consumed quota stays.)
+2. Finalized rows with `expires_at <= now()`: `UPDATE ... SET state = 'deleted', deleted_at =
+   now() WHERE state = 'finalized' AND expires_at <= now() RETURNING object_name`, and queue each
+   returned object, in one transaction. Finalize takes the row's lock, so finalize and the
+   expiry cannot interleave: finalize wins only if it commits before `expires_at`, which it
+   cannot for a fresh row.
+3. Rows `deleted` for 7 days are removed.
+4. Process `pending_object_deletes` whose `next_attempt_at <= now()`, in batches of 100: a
+   DELETE per object. "Not found" counts as done. On success remove the row. On failure
+   `attempts += 1` and `next_attempt_at = now() + backoff` with backoff 1, 2, 5, 15, 60 minutes
+   and then 60 minutes.
+5. Write `job_runs` with the last success and the oldest pending delete's age.
 
-Quota (1 GB and 200 uploads a day per account, plan) uses the same rows: a deleted row does
-not count against the quota, a reserved row does until released.
+### 7.4 Orphan sweep
 
-### 7.3 Orphan sweep
+Daily, and once after a restore: list the attachments bucket (listing is a free operation) and
+queue for deletion every object that has no row and was last modified more than 2 hours ago.
+This clears objects uploaded after a restore point and objects whose deletion a restore
+reversed. The sweep never touches the ledger bucket.
 
-Daily, and once after a restore: list the attachments bucket (listing is a free operation),
-and for every object with no matching row and a last-modified time over 2 hours old, queue it
-for deletion. This clears objects uploaded after a restore point and objects whose deletion
-the restore reversed. It never touches the ledger bucket. The sweep refuses to run if the list
-returns more than 50 % of rows missing from the database (a sign the database is the wrong
-one) and raises a PAGE alert instead.
+**Refusal.** Let `orphans` be the objects older than 2 hours with no row and `listed` all
+objects older than 2 hours. If `listed >= 100` and `orphans > 50 % of listed`, the sweep deletes
+nothing and raises `sweep_refused` (PAGE). It never refuses at exactly 50 %. Operator recovery
+after reading the numbers: `plain-server sweep --force --expect-orphans <N>`, which proceeds
+only if the orphan count equals `N`, so a stale command cannot delete more than was reviewed.
+After a restore, `--force` is expected and is part of the runbook's step 7 when the refusal
+fires.
 
-### 7.4 Rules
+### 7.5 Rules
 
-- Object names are random and never reused, so a delayed delete can never remove a newer
-  object.
-- Deletion is checked: a daily sample of 20 expired attachments is looked up with a HEAD; any
-  that still exists raises a WARN alert.
-- An attachment whose row says `deleted` returns `404 gone` to a download request; the app
-  shows "No longer available".
+- Object names are random and never reused, so a delayed delete cannot remove a newer object.
+- A daily sample of 20 expired attachments is checked with a HEAD; one still present raises a
+  WARN.
+- Download of an attachment whose `expires_at` has passed or whose state is `deleted` returns
+  `410 gone`; the app shows "No longer available".
+- Report evidence copies (`reports/` prefix) have their own rows in `report_objects` and are
+  deleted by `expire_reports` through the same `pending_object_deletes`.
 
 ## 8. Monitoring and alerts
 
@@ -324,145 +424,181 @@ one) and raises a PAGE alert instead.
 
 | Tool | Cost | Use |
 |---|---|---|
-| Railway deployment notifications (email and in-app) and webhooks | Included | Failed deploys, crashes, volume usage alerts |
-| Railway Observability Monitors (CPU, RAM, disk, egress thresholds) | **Pro plan only, not free** | Not used. If the plan moves to Pro for size reasons, add CPU, RAM and disk monitors as a second line |
-| An external uptime monitor, free tier, 5-minute checks, phone push and email | Free | Checks from outside Railway; this is the only alert that works when the whole service is down |
-| The service's own checks (section 8.3), alerting the owner by push through APNs | Included | Everything inside |
-| Railway's usage alert and hard usage limit (billing settings) | Included | Cost cap, set by the lead when the project is created |
+| Railway deployment notifications (email and in-app) and webhooks | Included | Failed deploys and crashes |
+| Railway Observability Monitors (CPU, RAM, disk, egress thresholds) | **Pro plan only** | Not used. If the plan moves to Pro for size reasons, add CPU, RAM and disk monitors as a second line |
+| An external uptime monitor, free tier, 5-minute checks, phone push and email | Free | The only alert path that works when the service is down, and the second path for every PAGE |
+| The service's own checks (8.3), pushed to the owner through APNs | Included | Everything inside |
+| Railway's usage alert and hard usage limit (billing settings) | Included | A cost cap, set by the lead at project creation |
 
-The owner pays nothing extra without asking. The specific uptime provider is a choice for the
-lead, constrained to a free tier with a phone push; no provider receives user data (the check
-sends no credentials and reads only `/healthz` and `/readyz`).
+The specific uptime provider is the lead's choice, limited to a free tier with a phone push. The
+check sends no credentials and reads only `/healthz` and `/readyz`; no user data leaves.
 
 ### 8.2 Endpoints
 
-| Path | Answers | Checks |
+| Path | Answers | Used by |
 |---|---|---|
-| `/healthz` | `200 ok` | The process is up and serving. No dependencies |
-| `/readyz` | `200` or `503` with a JSON list of failing checks | Database answers in 500 ms; the ledger bucket is writable (a probe object, every 60 s, cached); the jobs of 8.3 are not stale; not in `restoring` or maintenance |
+| `/healthz` | `200 ok` while the process is up. No dependencies | Railway's deploy healthcheck; the external monitor |
+| `/readyz` | JSON `{"status":"ok"}` only when no PAGE condition is open and the service is serving; otherwise `{"status":"page","codes":[...]}` or `restoring`, with HTTP 503 | The external monitor (alerts on two consecutive non-ok answers) |
 
-Railway's healthcheck path is `/readyz` (a deploy whose new instance is not ready never
-replaces the old one; Railway checks only at deploy time). The external monitor checks both,
-every 5 minutes; two failures in a row alert.
+Because `/readyz` turns non-ok for every PAGE code, the external monitor is an independent path
+for every PAGE, including the ones the service's own push cannot send (an APNs failure).
+Railway's deploy healthcheck uses `/healthz` only, so a restore or a PAGE never blocks a deploy
+(Railway checks only at deploy time).
 
-### 8.3 Signals, thresholds and who is alerted
+### 8.3 Signals, thresholds, severity
 
-There is one human: the owner. Two severities.
+One human, two severities.
 
-- **PAGE**: wake the owner. A push at any hour (time-sensitive), repeated every 30 minutes
-  until the condition clears or the owner snoozes it on the page.
-- **WARN**: no wake. Shown on the review page status view, and in one push at 09:00 local time
-  if any WARN is open.
+- **PAGE**: wake the owner. A push at any hour, repeated every 30 minutes until the condition
+  clears or the owner snoozes it on the page.
+- **WARN**: no wake. Listed on the review page's Status view, and in one push at 09:00 local if
+  any WARN is open.
 
-The service evaluates these every 30 seconds from its own counters and the database. The
-alert text holds a code only ("queue_lag", "db_disk"), never user data. A PAGE or WARN is
-suppressed for 30 minutes after it fires, per code.
+The service evaluates these every 30 seconds from its counters and the database. An alert
+carries a code, never user data. After firing, a code is suppressed for 30 minutes.
 
 | Code | Condition | Severity | First action |
 |---|---|---|---|
-| `down` | External monitor: `/healthz` or `/readyz` failed twice | PAGE | Open Railway logs and deploys; redeploy last good |
+| `down` | External monitor: `/healthz` or `/readyz` failed twice | PAGE | Railway logs and deploys; redeploy the last good one |
 | `deploy_failed` | Railway deploy notification | WARN | Read the build log |
 | `restart_loop` | 3 process starts in 10 minutes | PAGE | Logs; roll back |
 | `http_5xx` | 5xx over 2 % of requests for 5 minutes, at least 50 requests | PAGE | Logs by route |
 | `send_slow` | p99 of the send handler over 500 ms for 10 minutes | WARN | Database load |
 | `queue_lag` | The oldest queue row for a device with an open stream is over 60 s old | PAGE | Stream registry, notify path |
-| `notify_lag` | The oldest unclaimed notification job is over 60 s old (not counting jobs held on purpose) | WARN | APNs state |
-| `apns_auth` | Any APNs `403` token error, or tokens failing at over 5 % for 10 minutes | PAGE | Check the key and the 50-minute renewal |
+| `notify_lag` | The oldest unclaimed job past its deadline is over 60 s old | WARN | APNs state |
+| `apns_auth` | Any APNs `403` token error, or tokens failing at over 5 % for 10 minutes | PAGE (also visible through `/readyz`) | The key; the 50-minute renewal |
 | `streams_zero` | Open streams fell from over 20 to 0 and `down` is not firing | WARN | A deploy, or a bug |
-| `mem` | The Go heap plus runtime over 800 MB (the load proof's ceiling is under 1 GB) | WARN; PAGE at 1.2 GB | Heap profile |
-| `goroutines` | Over 3 times the open streams plus 500 for 10 minutes | WARN | Leak |
+| `mem` | The Go runtime over 800 MB (the load proof's ceiling is under 1 GB) | WARN; PAGE at 1.2 GB | Heap profile |
+| `goroutines` | Over 3 times the open streams plus 500 for 10 minutes | WARN | A leak |
 | `db_conns` | Over 80 % of the connection limit for 5 minutes | WARN | Pool, long transactions |
-| `db_disk` | `pg_database_size` over 70 % of `PLAIN_DB_VOLUME_BYTES` (a setting), and Railway's volume alert | WARN at 70 %, PAGE at 85 % | Raise the volume; look for growth |
-| `archive_failing` | `pg_stat_archiver` shows `last_failed_time` after `last_archived_time`, or `failed_count` grew, or no archive in 30 minutes while writes continue | PAGE after 60 minutes | Archiver health in the Backups tab; restores are at risk |
-| `backup_old` | The newest full backup is over 8 days old (Backups tab, weekly check by hand; also by `railway postgres pitr` output where available) | WARN | Same |
+| `db_disk` | `pg_database_size` over 70 % of `PLAIN_DB_VOLUME_BYTES` (a setting), or Railway's volume alert | WARN at 70 %; PAGE at 85 % | Raise the volume; look for growth |
+| `archive_failing` | `pg_stat_archiver`: `last_failed_time` after `last_archived_time`, or `failed_count` grew, or no archive in 30 minutes while writes continue | PAGE after 60 minutes | Archiver health in the Backups tab; restores are at risk |
+| `backup_old` | The newest full backup is over 8 days old (weekly owner check, 8.5) | WARN | Same |
 | `ledger_stuck` | The oldest `ledger_outbox` row is over 60 s old, or the bucket probe failed 3 times | PAGE | Bucket credentials; until fixed, deletes answer `503` |
-| `job_stale` | Any job's last success is over 3 times its interval | WARN; PAGE for `attachments` and `ledger` | Logs of that job |
+| `ledger_gap` | A `ledger_applied` id of the last 35 days has no object | PAGE | Rewrite from the database, find the cause |
+| `restored` | A restore detected (5.4), or `VerifyRestore` failed | PAGE | Run 6.8 |
+| `sweep_refused` | The orphan sweep refused (7.4) | PAGE | Read the numbers; `--force` only after review |
+| `job_stale` | A job's last success is over 3 times its interval | WARN; PAGE for `attachments` and `ledger` | The job's logs |
 | `delete_backlog` | The oldest `pending_object_deletes` row is over 1 hour old | WARN; PAGE at 24 hours | Bucket errors |
-| `bucket_size` | Attachment bytes over the monthly size budget (a setting; default 100 GB) | WARN | Check limits and quota |
-| `reports_due` | A report open 20 hours; an S1 report unopened for 2 hours | PAGE | Open the queue |
-| `invites_paused` | Redeeming paused by the attempt limit | WARN | Abuse check |
-| `restored` | A restore detected (5.4) | PAGE | Run 6.8 |
-| `cost` | Railway's usage alert (billing email) | WARN | Check usage |
+| `bucket_size` | Attachment bytes over the size budget (a setting, default 100 GB) | WARN | Check the quota and limits |
+| `reports_due` | An S1 incident without a disposition inside its target; an S2 report open 20 hours | PAGE | Open the queue |
+| `hold_review` | A legal hold older than 30 days | WARN | Review with the lawyer |
+| `invites_paused` | The 500-failure delay is active | WARN | Abuse check |
+| `cost` | Railway's usage alert email | WARN | Check usage |
 
-### 8.4 Who is alerted, and the blind spot
+### 8.4 The owner channel
 
-The owner's devices get service pushes through the same APNs path users use. If the whole
-service or APNs is down, no service push arrives. That is why `down` comes from the external
-monitor, which emails and pushes by itself, and why Railway's own deploy and crash emails also
-go to the owner. Two independent paths, neither paid.
+Owner alerts are operational messages from the service to devices of accounts flagged `owner`.
+They are an exception to the notification design: they use Time Sensitive for PAGE and S1
+reports, they ignore Focus rules of the app's conversation logic, they carry a code and no user
+data, and they never use the conversation `thread-id` or badge. Limits: at most 6 owner
+pushes in any hour in total; beyond that one "N alerts waiting" push goes each hour. The
+`dev` project's alerts are all WARN.
 
-The `dev` project's alerts are all WARN.
+If the whole service or APNs is down, no owner push arrives. That is why `down` comes from the
+external monitor, which pushes and emails on its own, why every PAGE also turns `/readyz`
+non-ok, and why Railway's deploy and crash emails also reach the owner. Two independent paths,
+neither paid.
 
-### 8.5 Logs
+### 8.5 Weekly owner check
+
+Five minutes, on the review page's Status view: the newest full backup is under 8 days old,
+the archive's oldest restorable point is under 33 days, no PAGE is open, the owner channel
+delivers a test push (`Send test` button), and Railway's usage is inside the cap.
+
+### 8.6 Logs
 
 Structured, one line per request: time, route template (never the raw path with ids), status,
-duration, an opaque request id, an error code. No bodies, no tokens, no handles, no account
-ids in routes or errors, no addresses beyond what Railway's edge keeps. A test sends a request
-with a sentinel token and body and asserts neither appears in any log line.
+duration, an opaque request id, an error code. No bodies, no tokens, no handles, no account ids
+in routes or errors, no addresses beyond what Railway's edge keeps. A test sends a request with
+a sentinel token and body and asserts neither appears in any log line.
 
-### 8.6 Runbook
+### 8.7 Runbook
 
-A short `docs/messages-runbook.md` is not written in phase 0. The "first action" column above
-and section 6.4 are the runbook until phase 1, when the lead moves them.
+The "first action" column and section 6.4 are the runbook until phase 1, when the lead moves
+them into `docs/`.
 
 ## 9. Failure handling
 
 | Failure | Behavior |
 |---|---|
-| The ledger bucket is down | Delete Account, unsend, leave, block and sanction answer `503 try_again`; sending and receiving go on; `ledger_stuck` pages |
+| The ledger bucket is down | Delete Account, unsend, leave, conversation delete, device revoke, block and sanction answer `503 try_again`; sending and receiving go on; `ledger_stuck` pages |
 | The attachments bucket is down | Reserve and finalize answer `503`; the delete backlog grows and drains later; `delete_backlog` warns |
 | The database is down | `/readyz` 503; streams close; clients back off; `down` pages |
-| A restore is half done | The server stays in `restoring` until the replay ends; never listens |
-| The ledger replay fails on an entry | The server logs the id, skips it for this run, stays in `restoring`, pages. A poison entry is fixed by hand and logged |
-| The owner's push is rejected | The page's status view is the truth; WARN digest next morning; the external monitor is separate |
-| Two replicas (later) | Jobs use advisory locks; the replay runs under a lock; the first to hold it replays |
+| A restore is half done | The server stays in `restoring` and never listens on the API port |
+| A ledger entry fails to replay | The server logs the id, stays in `restoring`, pages. A poison entry is fixed by hand and the fix logged |
+| The owner's push is rejected | The Status view is the truth; the 09:00 digest; the external monitor is separate |
+| Two replicas (later) | Jobs use advisory locks; the replay runs under a lock |
 
 ## 10. Limits
 
 | Quantity | Value |
 |---|---|
 | Ledger retention | 35 days |
-| Ledger entries replayable in time | 100,000 within 60 s |
+| Replay budget | 100,000 entries in 60 s on the production machine size |
 | Ledger outbox drain | Every 10 s; alert at 60 s |
-| Attachment job | Every 10 minutes; batch 100; backoff 1, 2, 5, 15, 60 minutes, hourly |
-| Staging objects | 1 hour; final objects 30 days |
-| Orphan sweep | Daily; objects older than 2 hours; refuses at over 50 % missing |
-| Old database after a restore | Deleted within 7 days |
+| Scheduler tick | 60 s; attachment job each tick |
+| Delete backoff | 1, 2, 5, 15, 60 minutes, then 60 minutes |
+| Staging objects | 1 hour; final objects 30 days; `deleted` rows 7 days |
+| Orphan sweep | Daily; objects over 2 hours old; refuses when `listed >= 100` and orphans over 50 % |
+| Old database after a restore | Deleted within 3 days |
 | Restore drill | Every 90 days |
-| Session loss on restore | All |
+| Sessions after a restore | All deleted |
 | Alert evaluation | Every 30 s; suppress 30 min per code; PAGE repeats every 30 min |
+| Owner pushes | At most 6 an hour, then one digest an hour |
 
 ## 11. Privacy text this spec requires
 
-- Deleted account ids are kept 35 days in a deletion list, and backups of the database may hold
-  deleted data for about 4 weeks.
-- A restore signs everyone out.
-- Reports: moderation section 9.
+- Deleted account ids and handles are kept 35 days in a deletion list, and database history
+  may hold deleted data for about 4 weeks.
+- A restore signs everyone out, and unsend is best effort.
+- Report evidence: moderation 9.
 
 ## 12. Fixtures and tests
 
-- **Ledger fixtures**: one JSON file per entry kind, as in 5.2, shared by the Go tests.
-- **The restore test (automated).** Using a Postgres test database and a fake bucket:
-  create accounts A, B, a group G and an attachment; take a copy `S` of the database; then
-  unsend a bundle, delete A, remove B from G, block, ban a third account, expire an attachment;
-  replace the database with `S` (the "restore"); start the server; assert every check of 6.8,
-  the epoch, the empty sessions table, and the attachment job removing the reappeared object.
-- **Write order**: kill the server after the commit and before the ledger PUT; on restart the
-  outbox drains and the client's retry returns success; with the database also replaced by `S`
-  in that window, the client's retry repeats the deletion.
-- **Idempotence**: every replay entry applied twice yields the same state.
-- **Attachment job**: expiry at the exact second; a failing delete retries with backoff; a
-  "not found" counts as done; the sweep removes an orphan and refuses at 50 %.
+- **Ledger fixtures**: one JSON file per entry kind (5.2), shared by the Go tests.
+- **The restore test (automated).** With a Postgres test database and a fake bucket: create
+  accounts A, B, C, a group G, a device D of B, and an attachment. Copy the database as `S`.
+  Then unsend a bundle, delete A, remove B from G, revoke D, delete a direct conversation, block
+  and unblock a pair, ban C then lift then ban again, expire an attachment, and send a message
+  after an unsend of its client id. Replace the database with `S`. Start the server. Assert
+  every check of 6.8, the higher epoch, the empty sessions and notification tables, that the
+  stale retry of the unsent bundle is refused `409 unsent`, that the ban is back, and that the
+  attachment job removes the reappeared object.
+- **Ordinary restart**: a restart with no restore changes nothing: no epoch bump, sessions
+  intact.
+- **Restore without ledger entries**: a database one tick behind the bucket is detected.
+- **Write order**: kill after the commit and before the ledger PUT: on restart the outbox
+  drains and the retry with the same `op_id` returns success with one entry; with the database
+  also replaced by `S`, the retry repeats the deletion. Delete Account with the PUT failing: the
+  retry authenticates, and the account is already unreachable.
+- **Ordering**: two concurrent ban and lift on one account, and block and unblock on one pair:
+  the replay always ends at the highest version.
+- **Stale acknowledgement**: an acknowledgement with the old epoch is refused.
+- **Idempotence**: every routine and every entry applied twice gives the same state.
+- **Attachment job**: expiry at the exact second; a download at `expires_at` plus one second
+  is refused before the job runs; a failing delete retries on the backoff schedule; "not found"
+  counts as done; the quota is not refunded by unsend; the sweep removes an orphan, refuses
+  above 50 % and not at 50 %, and `--force --expect-orphans` refuses a wrong count.
+- **Fencing**: a job claimed, then the bundle unsent before the send: no APNs call.
 - **Alerts**: each code of 8.3 fires at its threshold and not below, with a fake clock; the
-  suppression and repeat rules.
-- **Log test**: 8.5.
-- **Deletion tests**: 4.1 to 4.3 each as before-and-after row counts per table.
+  suppression, repeat and owner-push limits; `/readyz` turns non-ok for a PAGE.
+- **Log test**: 8.6.
+- **Deletion tests**: 4.1 to 4.7, each as before-and-after row counts per table.
 
 ## Open questions for the owner
 
-None. Two items go to the lead as account steps (not product decisions): set Railway's usage
+None. Two items go to the lead as account steps, not product decisions: set Railway's usage
 alert and a hard usage limit at project creation, and pick the free uptime provider.
 
 ## Review history
 
-- 2026-12-04: draft 1 written. No Codex round yet.
+- 2026-12-04, round 1 (Codex, 12 blocking, 3 polish): device revocation in the ledger; restore
+  detection by unapplied entries, a tick and an explicit id, with ordinary restarts untouched;
+  writer fencing by removal and a deploy healthcheck on `/healthz`; epoch-qualified cursors and
+  `restored_to`; shared routines for live and replay with full table lists; the unsend mark and
+  resend; per-subject versions for ordered entries; two-phase Delete Account and `op_id`
+  retries; ledger retention rules; quota by consumption; attachment locking, read-time expiry
+  and a verified `--force`; notification state rules and job fencing; `/readyz` as the
+  independent path for PAGE; the owner channel exception; report-evidence exception in
+  the privacy line; reproducible numbers.

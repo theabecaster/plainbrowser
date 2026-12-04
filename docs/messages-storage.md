@@ -1,6 +1,6 @@
 # Messages: storage contract
 
-Status: spec, revision 1, 2026-12-04, phase 0 (plan `docs/research/messages.md` §13 item 4).
+Status: spec, revision 2, 2026-12-04, phase 0 (plan `docs/research/messages.md` §13 item 4).
 What the app's `messages.sqlite` stores, how it is written and read, and what it needs from
 Plain's own SQLite layer (`PlainSQLite`, `docs/research/grdb-removal.md` and
 `docs/research/own-sqlite-design.md` on branch `own-sqlite`). Docs only; nothing is built.
@@ -12,9 +12,9 @@ Plain's own SQLite layer (`PlainSQLite`, `docs/research/grdb-removal.md` and
 - It is written by one process (the app) through one writer connection, in batches, never on
   the main thread.
 - It is built on `PlainSQLite`'s step-1 API (`DatabasePool`, `Database`, `Migrator`,
-  `StoredRecord`), which step 2 keeps. Messages needs nothing GRDB-specific. Section 17 lists what
+  `StoredRecord`), which step 2 keeps. Messages needs nothing GRDB-specific. Section 15 lists what
   it needs that the layer does not yet provide.
-- Every rule below (S-numbers) is checked by a test or device proof listed in section 16.
+- Every MUST below is checked by a test named in section 14, or by a device proof.
 
 ## 2. Depends on
 
@@ -31,7 +31,9 @@ Assumptions the lead reconciles with the other phase 0 specs.
 | D7 | wire | A send's answer carries the conversation `seq`. A refused send (stale membership, stale prekey, changed device list) records nothing on the server, so the same client id may be resealed. A client id reused with a different bundle hash gets a distinct refusal, `id_reused`. |
 | D8 | wire | Each queue entry carries its queue number and the server's time. A page tells the client when the queue is drained. |
 | D9 | wire | Read positions are sent to the server by their own request, not as envelopes. |
-| D10 | notifications | Which messages count in the badge (`counted`), and the per-device `push_ref`. `GET /unread` returns `{badge, conversations: [{id, unread, pings, read_seq}]}`. |
+| D10 | notifications, wire | Which messages count in the badge (`counted`), and the per-device `push_ref`. `GET /unread` returns `{badge, conversations: [{id, unread, pings, read_seq}]}`; this spec needs each conversation's `last_seq` added (the highest `seq` the summary counted). Pushes carry `rs`, the account read seq. |
+| D13 | wire, protocol | `finalize` returns the object's deletion time `expires_at`; the sender puts it in the sealed attachment reference; a download answer repeats it. The server's duplicate key for a send is (sender account, sender device, client id), so `id_reused` proves that a bundle from this device with this id was committed, self copy included. |
+| D14 | auth | The session token and its expiry live in the Keychain (plan §8, `Session`); the database stores no session metadata. Sign Out revokes the token on the server. |
 | D11 | UX plan | Handoff records (Share extension), Save for Later (7 days), Sign Out wording. Strings this spec needs (section 13) are added to the UX string inventory, not invented here. |
 | D12 | SQLite layer | The step-1 contract as committed on `own-sqlite` at `25449168`: `DatabasePool(path:label:prepare:)`, `read`, `write`, `writeWithoutTransaction`, `bootstrapWrite`, `observe(tracking:)`, `afterNextTransaction`, `releaseMemory`, `close`, `Migrator`, `DatabaseError.resultCode`. |
 
@@ -74,8 +76,9 @@ Rules:
   `PlainSQLite` only, never UIKit or WebKit. The `Messages` engine target owns the single
   instance; no UI code holds it.
 - **S4.2** It opens `messages.sqlite` with `DatabasePool(path:label: "Plain.Messages", prepare:)`:
-  WAL, one writer, at most 2 readers (ask A2; until then the layer's 5, opened lazily, so 2 in
-  practice).
+  WAL, one writer, readers opened lazily. Messages wants at most 2 readers (ask A2); until the
+  layer takes a count, the pool may open up to its fixed 5, which costs memory only when 5 reads
+  overlap.
 - **S4.3** `prepare` runs on every connection: `PRAGMA secure_delete = ON`. After the pool is
   built, `bootstrapWrite` runs `PRAGMA synchronous = FULL` on the writer (ask A1: the pool's own
   setup sets `NORMAL` after `prepare`). A test reads both pragmas back on the writer after open.
@@ -93,8 +96,9 @@ Rules:
   `MessagesDatabase` opens a pool on this path, once per process (debug assert, ask A6). The
   extensions never link `MessagesDatabase`: `scripts/lib/check-isolation.zsh` fails the build if a
   file under `PlainShare/` or `PlainNotifications/` names it.
-- **S4.6** The main thread never runs a statement on this file. Every call is `async` through
-  the pool; the debug `.notOnQueue(.main)` assertion of the layer covers it.
+- **S4.6** The main thread never runs a statement on this file. Every `MessagesDatabase` entry
+  point is `async` and, in debug builds, asserts `dispatchPrecondition(.notOnQueue(.main))` itself
+  (the layer's own assertion is planned for step 2, design §10 P1).
 - **S4.7** `releaseMemory()` is called for this pool wherever the app calls it for `AppDatabase`
   (memory warning, background).
 
@@ -189,7 +193,8 @@ CREATE TABLE conversation (
   unread_count INTEGER NOT NULL DEFAULT 0,
   unread_badge INTEGER NOT NULL DEFAULT 0,
   unread_pings INTEGER NOT NULL DEFAULT 0,
-  server_unread INTEGER NOT NULL DEFAULT 0,
+  summary_unread INTEGER NOT NULL DEFAULT 0,
+  summary_last_seq INTEGER NOT NULL DEFAULT 0,
   marked_unread INTEGER NOT NULL DEFAULT 0,
   pin_order INTEGER,
   muted_until INTEGER,
@@ -268,6 +273,11 @@ CREATE TABLE message_edit (
   message_id INTEGER NOT NULL REFERENCES message(id) ON DELETE CASCADE,
   edit_index INTEGER NOT NULL,
   body TEXT,
+  card_url TEXT,
+  card_title TEXT,
+  card_caption TEXT,
+  card_author TEXT,
+  card_data BLOB,
   edited_at INTEGER NOT NULL,
   seq INTEGER NOT NULL,
   PRIMARY KEY (message_id, edit_index)
@@ -276,7 +286,7 @@ CREATE TABLE message_edit (
 CREATE TABLE reaction (
   message_id INTEGER NOT NULL REFERENCES message(id) ON DELETE CASCADE,
   reactor_id INTEGER NOT NULL REFERENCES contact(id),
-  emoji TEXT NOT NULL,
+  emoji TEXT,
   client_id BLOB NOT NULL,
   seq INTEGER NOT NULL,
   sent_at INTEGER NOT NULL,
@@ -302,6 +312,7 @@ CREATE TABLE draft (
   attachments BLOB,
   updated_at INTEGER NOT NULL
 );
+CREATE INDEX draft_on_reply_to ON draft(reply_to_id) WHERE reply_to_id IS NOT NULL;
 
 CREATE TABLE attachment (
   id INTEGER PRIMARY KEY,
@@ -357,15 +368,23 @@ CREATE TABLE replay (
 CREATE INDEX replay_on_sent ON replay(sent_at);
 
 CREATE TABLE queue_hold (
-  queue_number INTEGER PRIMARY KEY,
+  queue_number INTEGER NOT NULL,
   attachment_id INTEGER NOT NULL REFERENCES attachment(id) ON DELETE CASCADE,
-  since INTEGER NOT NULL
-);
+  since INTEGER NOT NULL,
+  PRIMARY KEY (queue_number, attachment_id)
+) WITHOUT ROWID;
+CREATE INDEX queue_hold_on_attachment ON queue_hold(attachment_id);
 
 CREATE TABLE block (
   account_id TEXT PRIMARY KEY NOT NULL,
   blocked_at INTEGER NOT NULL
 ) WITHOUT ROWID;
+
+CREATE TABLE trust_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  generation INTEGER NOT NULL
+);
+INSERT INTO trust_state (id, generation) VALUES (1, 0);
 
 CREATE VIRTUAL TABLE message_search USING fts5(
   body, card_title, card_caption, card_author,
@@ -387,6 +406,46 @@ CREATE TRIGGER message_search_au AFTER UPDATE OF body, card_title, card_caption,
   VALUES ('delete', old.id, old.body, old.card_title, old.card_caption, old.card_author);
   INSERT INTO message_search(rowid, body, card_title, card_caption, card_author)
   VALUES (new.id, new.body, new.card_title, new.card_caption, new.card_author);
+END;
+
+CREATE TRIGGER trust_account_au AFTER UPDATE OF account_id, device_id, handle ON account BEGIN
+  UPDATE trust_state SET generation = generation + 1 WHERE id = 1;
+END;
+CREATE TRIGGER trust_contact_ai AFTER INSERT ON contact BEGIN
+  UPDATE trust_state SET generation = generation + 1 WHERE id = 1;
+END;
+CREATE TRIGGER trust_contact_au AFTER UPDATE ON contact BEGIN
+  UPDATE trust_state SET generation = generation + 1 WHERE id = 1;
+END;
+CREATE TRIGGER trust_contact_ad AFTER DELETE ON contact BEGIN
+  UPDATE trust_state SET generation = generation + 1 WHERE id = 1;
+END;
+CREATE TRIGGER trust_contact_device_ai AFTER INSERT ON contact_device BEGIN
+  UPDATE trust_state SET generation = generation + 1 WHERE id = 1;
+END;
+CREATE TRIGGER trust_contact_device_au AFTER UPDATE ON contact_device BEGIN
+  UPDATE trust_state SET generation = generation + 1 WHERE id = 1;
+END;
+CREATE TRIGGER trust_contact_device_ad AFTER DELETE ON contact_device BEGIN
+  UPDATE trust_state SET generation = generation + 1 WHERE id = 1;
+END;
+CREATE TRIGGER trust_member_ai AFTER INSERT ON member BEGIN
+  UPDATE trust_state SET generation = generation + 1 WHERE id = 1;
+END;
+CREATE TRIGGER trust_member_au AFTER UPDATE ON member BEGIN
+  UPDATE trust_state SET generation = generation + 1 WHERE id = 1;
+END;
+CREATE TRIGGER trust_member_ad AFTER DELETE ON member BEGIN
+  UPDATE trust_state SET generation = generation + 1 WHERE id = 1;
+END;
+CREATE TRIGGER trust_conversation_ai AFTER INSERT ON conversation BEGIN
+  UPDATE trust_state SET generation = generation + 1 WHERE id = 1;
+END;
+CREATE TRIGGER trust_conversation_au AFTER UPDATE OF kind, state, title, avatar_attachment_id, membership_version, muted_until, push_ref ON conversation BEGIN
+  UPDATE trust_state SET generation = generation + 1 WHERE id = 1;
+END;
+CREATE TRIGGER trust_conversation_ad AFTER DELETE ON conversation BEGIN
+  UPDATE trust_state SET generation = generation + 1 WHERE id = 1;
 END;
 ```
 
@@ -415,8 +474,8 @@ END;
   one statement. Bubbles are drawn in `sort_key` order only.
 - `message.counted`: 1 when the message counts toward the badge under the notifications rules at
   arrival (D10). `conversation.unread_count` counts unread messages from others (bold row, own
-  count); `unread_badge` counts those with `counted = 1`; `unread_pings` mentions and replies to
-  you.
+  count); `unread_badge` counts those with `counted = 1` above `summary_last_seq` (S6.11); `unread_pings`
+  mentions and replies to you.
 - `message.last_effect_seq`: the `seq` of the last edit applied; an edit with a lower or equal
   `seq` is ignored (D2).
 - `message.reply_to_*`: the target's author and client id are always kept; `reply_to_id` is set
@@ -425,13 +484,19 @@ END;
   `keep_until` (30 days).
 - `conversation.preview_message_id`: the list row's preview. Not a foreign key; it is recomputed in
   the same transaction as any change to the newest messages.
-- `conversation.server_unread`: the `unread` of the last `GET /unread`, kept until the device's
-  queue is next drained (D8). The list and caption show `max(unread_badge, server_unread)`.
+- `conversation.summary_unread`, `summary_last_seq`: the last `GET /unread` values for this
+  conversation (D10); the caption's server part (S6.11).
+- `conversation.read_seq`: the account's read position (max of local reads, summaries and pushes);
+  `read_seq_sent`: what this device last told the server.
 - `account.device_key_hash`: SHA-256 of this device's Ed25519 public key. It binds the file to
   the device keys in the Keychain (section 11).
 - `account.queue_committed`: the highest queue number whose effect is committed.
   `queue_acked`: the last acknowledgement the server confirmed.
-- `queue_hold`: a queue entry committed except for a required attachment (S6.4).
+- `queue_hold`: one row per required attachment not yet stored, by queue number (S6.4).
+- `reaction.emoji` NULL: the reactor removed the reaction; the row keeps its `seq` (S6.6).
+- `message_edit`: the content before each user edit (text and card), for "history on tap". Card
+  edits (D2) write no row.
+- `trust_state`: a generation that triggers bump whenever trust data changes (S6.19).
 - No CHECK constraints on product limits (body length, edit count, pins): limits live in
   `FixedChoices` (`MessagesRules`) and may change; SQLite cannot alter a CHECK without rebuilding
   the table. The engine enforces them before writing. The only CHECK is the single `account` row.
@@ -440,128 +505,207 @@ END;
 
 `message_search` is an external-content FTS5 table over `message` (section 10). Its three
 triggers keep it in step with the four text columns only, so `seq`, `state` and counter updates
-never touch the index.
+never touch the index. The `trust_*` triggers bump `trust_state` (S6.19).
 
 ## 6. Writes
 
-All writes go through `writer.write` (one `BEGIN IMMEDIATE` transaction each) in unstructured,
-uncancelled engine tasks. The writer is serial, so a user action waits at most one batch.
+Data writes go through `writer.write` (one `BEGIN IMMEDIATE` transaction each) in unstructured,
+uncancelled engine tasks. `VACUUM`, `checkpoint` and `PRAGMA optimize` go through
+`writeWithoutTransaction`, which the same serial writer runs. A user action waits at most one
+batch.
 
 ### Receiving (the queue)
 
-- **S6.1 Order.** Entries are processed in queue-number order. A batch is a **prefix** of the
-  fetched page: if an entry needs the network before it can be decided (an unknown device list or
-  account key), the batch ends before it, commits, and processing resumes from that entry after
-  the fetch.
+- **S6.1 One owner, in order.** One ingest actor owns the queue: it alone fetches, writes
+  batches and acknowledges, so two batches never overlap. Entries are processed in queue-number
+  order. A batch is a **prefix** of the fetched page: if an entry needs the network before it can
+  be decided (an unknown device list or account key), the batch ends before it, commits, and
+  processing resumes from that entry after the fetch.
 - **S6.2 Batch size.** At most 100 entries or 4 MB of decrypted content per write transaction,
   whichever comes first. Target: under 50 ms of writer time for 100 text messages on the Duo,
   `fsync` included (section 9).
-- **S6.3 Work outside the transaction.** Decrypting, verifying, card parsing and downloading
-  required attachments happen before `write` is called, never inside it. Inside the transaction
-  the engine only inserts and updates.
+- **S6.3 What runs where.** Outside the transaction: HPKE decryption (it needs only this device's
+  prekeys), card parsing and downloading required attachments. Inside the transaction, entry by
+  entry and in order: the sender's signature against the pinned device list, membership at the
+  entry's membership version, timestamp skew, the replay check, then the writes. Authorization
+  therefore always sees the state left by the entries before it in the same batch, and any user
+  action committed before the batch. Verifying inside costs about 0.1 ms an entry (Ed25519),
+  inside the S6.2 budget.
 - **S6.4 Required attachments.** Photos up to 2 MB and card images (plan §8) are downloaded,
-  checked against their SHA-256, decrypted and written to their final path before the batch
-  commits. If the download fails, the message commits with the attachment in state `failed` and
-  a `queue_hold` row for its queue number. The engine retries; success deletes the hold. A hold
-  older than 24 hours is deleted and the attachment stays `failed` (tap to retry until
-  `expires_at`). Why: holding acknowledgements longer gains nothing (the server deletes the object
-  at 30 days anyway) and makes the server redeliver everything after the hold on every reconnect.
-- **S6.5 One outcome per entry.** In the transaction, each entry first runs
-  `INSERT INTO replay (...) VALUES (...) ON CONFLICT DO NOTHING`. `changesCount == 0` means a
-  replay: the entry has no other effect. Otherwise exactly one of:
-  - **applied**: the message, edit, reaction, unsend, receipt or membership change is written;
-  - **parked**: an edit, reaction or unsend whose target is not stored yet goes to
-    `pending_effect`, and is applied in the transaction that inserts the target;
-  - **undecryptable**: authentic but unreadable (for example its prekey is gone after a restore):
-    a `message` row with kind 4 and no content;
-  - **refused**: fails verification or policy (protocol): no row except the replay record, which
-    stops a repeat. Counted in a diagnostics counter, never shown.
-- **S6.6 Cursor.** The same transaction sets `account.queue_committed` to the batch's last queue
-  number. A crash before `COMMIT` loses the batch and nothing was acknowledged.
-- **S6.7 Acknowledgement after commit.** After `COMMIT` returns, the engine acknowledges up to
-  `ack_floor = min(queue_hold.queue_number) - 1`, or `queue_committed` when there is no hold. It
-  never acknowledges a number above `queue_committed`. On the server's answer it stores
-  `queue_acked` (lazily, in the next write). A crash between commit and acknowledgement makes the
-  server redeliver; S6.5 turns every redelivered entry into a replay.
-- **S6.8 Counters in the same transaction.** Inserting, unsending or deleting a message and
+  checked against their SHA-256 and decrypted before the batch, then installed (S12.2). Outcomes:
+  - installed: the attachment commits `stored`;
+  - terminal (the server answers the object is gone, or its hash does not match): it commits
+    `expired` or `failed` (terminal), and does not hold the queue;
+  - transient (network, server error): the message commits with the attachment `remote` and one
+    `queue_hold` row per such attachment (queue number, attachment id). The engine retries with
+    backoff; installing deletes the hold;
+  - local write failure (disk full, I/O error): the whole batch rolls back (S11.5).
+
+  This keeps the plan's rule: nothing is acknowledged before every required attachment is stored
+  or known to be gone.
+- **S6.5 One outcome per entry.** Each entry ends as exactly one of:
+  - **refused, unauthenticated** (bad signature, unknown device, malformed): no row at all, only
+    a diagnostics counter. It never reserves a replay record, so a forged envelope cannot block
+    the real one;
+  - **replay**: authenticated, and `INSERT INTO replay (...) VALUES (...) ON CONFLICT DO NOTHING`
+    changed no row (`changesCount == 0`): no other effect;
+  - **refused, authenticated** (not a member at that version, timestamp skew, policy): the replay
+    record only;
+  - **applied**: the replay record, then the message, edit, reaction, unsend, receipt or
+    membership change (S6.6);
+  - **parked**: the replay record, then an edit, reaction or unsend whose target is not stored yet
+    goes to `pending_effect`, and is applied in the transaction that inserts the target;
+  - **undecryptable**: authenticated (the signature covers the ciphertext) but unreadable, for
+    example its prekey is gone after a restore: the replay record and a `message` row with kind 4
+    and no content.
+- **S6.6 Effects.** Applied in the batch's order, each checked against the stored target:
+  - an edit or unsend is applied only when its author is the target's author; an edit also only
+    within the edit window and count (`MessagesRules`), and only when its `seq` is above
+    `last_effect_seq`. A user edit first copies the current content into `message_edit`; a card
+    edit (D2) replaces the card columns only and writes no history;
+  - unsend is terminal: once a message is unsent, later edits and reactions to it are dropped;
+  - a reaction replaces the reactor's row only when its `seq` is higher; removing a reaction keeps
+    the row with `emoji` NULL and its `seq`, so an older reaction arriving late cannot return;
+  - **unsend erases, in one transaction:** `body` and every `card_*` column set to NULL (the FTS
+    trigger removes the words), state 4; its `message_edit`, `reaction`, `message_evidence` and
+    `pending_effect` rows deleted; its attachments set `deleted` with `key` NULL and their files
+    removed after `COMMIT`; outbox items that target it and are not yet `sealed` deleted; drafts
+    replying to it lose the reply. Replies that quote it show "Original message not available".
+    An own message unsent before it was accepted is cancelled: its outbox row is deleted.
+- **S6.7 Cursor.** The same transaction sets `account.queue_committed = max(queue_committed,
+  last queue number of the batch)`; it never decreases. Invariant: every queue number at or below
+  `queue_committed` is complete or has a `queue_hold` row. A crash before `COMMIT` loses the
+  batch and nothing was acknowledged.
+- **S6.8 Acknowledgement after commit.** After `COMMIT` returns, the ingest actor acknowledges up
+  to `ack_floor = min(queue_hold.queue_number) - 1`, or `queue_committed` when there is no hold,
+  and only when that is above `queue_acked`. It never acknowledges above `queue_committed`. On the
+  server's answer it stores `queue_acked = max(queue_acked, floor)` in its next write. A crash
+  between commit and acknowledgement makes the server redeliver; S6.5 turns every redelivered
+  entry into a replay.
+- **S6.9 Counters in the same transaction.** Inserting, unsending or deleting a message and
   moving `read_seq` update `conversation.last_seq`, `unread_count`, `unread_badge`,
   `unread_pings`, `last_activity_at` and `preview_message_id` in the same transaction. Invariant
-  (tested after every scenario step): each counter equals its `COUNT(*)` over `message` rows with
-  `seq > read_seq`, from others, not unsent, not at or below `cleared_seq`.
-- **S6.9 Change events.** The engine knows what each batch wrote. It registers one
+  (tested after every scenario step): each counter equals its `COUNT(*)` over `message` rows from
+  others, not unsent, above `cleared_seq`, with `seq > read_seq` (and, for `unread_badge`,
+  `counted = 1` and `seq > summary_last_seq`).
+- **S6.10 Change events.** The engine knows what each write changed. It registers one
   `afterNextTransaction` callback per write that yields a `MessagesChange` (conversation ids;
   message ids inserted, updated, removed) to an `AsyncStream`. Events arrive in commit order, and
   only for committed transactions. The UI diffs from these events and reads through readers; it
-  never polls. Table observation (`observe(tracking:)`) is used only for the trust snapshot
-  (S6.15).
+  never polls.
+
+### Unread state
+
+- **S6.11** Two numbers, kept apart:
+  - **Rows** (bold, and each row's own count) come from local messages: `unread_count` above the
+    account read position `read_seq`.
+  - **The caption** shows the server's badge (owner decision, notifications doc):
+    `SUM((CASE WHEN read_seq >= summary_last_seq THEN 0 ELSE summary_unread END) + unread_badge)`
+    over active conversations, where `summary_unread` and `summary_last_seq` are the last
+    `GET /unread` values (D10) and `unread_badge` counts only counted messages that arrived above
+    `summary_last_seq`.
+- **S6.12** `read_seq` only grows: a local read, a summary's `read_seq` or a push's `rs` each set
+  `read_seq = max(read_seq, value)` and recount in the same transaction. A local read also sets
+  `summary_unread = 0`. A new summary replaces `summary_unread` and `summary_last_seq` for every
+  conversation it lists and zeroes `summary_unread` for active conversations it omits. So after
+  another device reads, the caption drops on the next summary or push; it never shows more than
+  the last summary plus what arrived since.
 
 ### Sending (the outbox)
 
-- **S6.10 Send is one transaction.** A send inserts the `message` row (state queued) and its
+- **S6.13 Send is one transaction.** A send inserts the `message` row (state queued) and its
   `outbox` row (state `waiting` or `ready`) together, plus outgoing attachment rows. The bubble is
   drawn from the in-memory value before the write returns (`sendMs` is optimistic); the write is
   not on the `sendMs` path.
-- **S6.11 Seal, commit, then send.** Before the first POST, the engine seals the bundle and
+- **S6.14 Seal, commit, then send.** Before the first POST, the engine seals the bundle and
   stores `bundle`, `bundle_hash` and `membership_version` with state `sealed`, in a transaction
   that commits before the request starts. Every retry sends those exact bytes, so the server's
   same-hash rule returns the first answer (plan §8). The bundle is resealed only after a refusal
   that records nothing (D7); then `bundle` is cleared and the row returns to `ready`.
-- **S6.12 Outcomes.**
+- **S6.15 Outcomes.**
 
   | Answer | Effect, in one transaction |
   |---|---|
-  | accepted, with `seq` | `message.state` sent, `seq` and `sort_key` set; outbox row deleted; outgoing attachments `sent`, keys cleared |
-  | `id_reused` (D7) | Treated as accepted without a `seq`: the Share extension already sent this id. The `seq` comes with the self copy |
+  | accepted, with `seq` | `message.state` sent, `seq` and `sort_key` set; outbox row deleted; outgoing attachments `sent`, their files moved into `Attachments/` (S12.4) |
+  | `id_reused` (D7, D13) | Accepted without a `seq`: a bundle from this device with this id is committed (the Share extension's), and its self copy is on the way. The self copy's content replaces the local row (S6.18) |
   | stale membership, stale prekey, changed device list | back to `ready`, bundle cleared, resealed at once |
   | definitive refusal (blocked, not a member, too large) | outbox `failed`, `message.state` failed ("Not Delivered", Retry) |
   | client id older than 30 days | outbox `expired`, message failed. Retry makes a new client id for the same `message` row and a new outbox row |
   | network error, timeout, 5xx | stays `sealed`; `next_attempt_at` by backoff 0.5, 1, 2, 5, 15, 30 s (±20 %), then every 60 s while online. Never turns into `failed` on its own before 30 days; the UI shows "Waiting to send" |
 
-- **S6.13 Order.** One outbox item per conversation is in flight at a time, oldest `id` first, so
+- **S6.16 Order.** One outbox item per conversation is in flight at a time, oldest `id` first, so
   the server's `seq` order is the send order. Up to 4 conversations send in parallel.
-- **S6.14 Receipts and read positions coalesce.** A newer `receipt` item for a conversation
+- **S6.17 Receipts and read positions coalesce.** A newer `receipt` item for a conversation
   deletes older ones that are not yet `sealed`. The read position for the server (D9) is not in
   the outbox: `conversation.read_seq_sent` lags `read_seq`, and the engine sends while they
   differ.
 
+- **S6.18 Self copies merge.** A self copy (class `self`, "sent by you") for client id X is
+  matched on `message_on_client` (conversation, this account's contact id, X):
+  - no row: inserted as an own message, state sent (another device, or the Share extension);
+  - a row exists: one `UPDATE` sets `seq`, `sort_key`, `server_at` and state sent, and replaces
+    the content with the self copy's when they differ (the extension sealed what the user saw);
+    the outbox row for X is deleted.
+
+  Whichever arrives first, the POST answer or the self copy, the other finds the row and only
+  fills what is missing. There are never two rows for one client id: the unique index refuses it.
+
 ### Trust snapshot (extension input)
 
-- **S6.15** An `observe(tracking: ["account", "contact", "contact_device", "conversation",
-  "member"], removeDuplicates: true)` builds the snapshot bytes (D5) on a reader after each
-  commit that changed those tables; bursts coalesce. The engine writes them to
-  `trust.snapshot.tmp` in the same directory, `fsync`s, sets the protection class, then renames
-  over `trust.snapshot` (atomic). The file is never written in place. Its size is at most 1 MB
-  (the Notification Service Extension's memory is small); past that, the oldest inactive
-  conversations are left out, which the extension treats as unknown (fail closed).
+- **S6.19** The snapshot follows `trust_state.generation`, a one-row rowid table that triggers on
+  `account`, `contact`, `contact_device`, `member` and the trust columns of `conversation` bump in
+  the same transaction. The engine observes it with `observe(tracking: ["trust_state"],
+  removeDuplicates: true)`. Why not observe those tables directly: `contact_device` and `member`
+  are `WITHOUT ROWID`, and SQLite's update hook, on which the layer's observation rests, does not
+  report `WITHOUT ROWID` tables. On each new generation the engine builds the snapshot bytes (D5)
+  on a reader, writes them to `trust.snapshot.tmp` in the same directory, `fsync`s, sets the
+  protection class, then renames over `trust.snapshot` (atomic). The file is never written in
+  place. Bursts coalesce. Its size is at most 1 MB (the Notification Service Extension's memory is
+  small); past that, the oldest inactive conversations are left out, which the extension treats as
+  unknown (fail closed).
 
 ### Handoff records (Share extension input)
 
-- **S6.16 Writing (extension).** The extension writes a record by creating
-  `Handoff/.tmp-<uuid>/`, writing `record.json` and its payload files there, `fsync`ing, then
-  renaming the directory to `Handoff/<client id>/` (one atomic rename). It never changes a record
-  after the rename. `record.json` holds: format version, client id, conversation server id (or
-  none for Save for Later), the content, payload file names, created time.
-- **S6.17 Import (app).** When signed in and the database is open, at launch and each foreground,
-  the app imports every `Handoff/<client id>/` directory:
-  1. If a `message` from this account with that client id exists (its self copy came first), skip
-     to step 4.
-  2. Move the payload files to `Outgoing/<client id>-<n>` (deterministic names, so a repeat after
+- **S6.20 Writing (extension).** The extension reads the App Group's `Messages/session` file
+  (S11.6) and writes nothing if it shows no signed-in account. A record is a directory
+  `Handoff/<client id>/` holding:
+  - `record.json`, written once: format version, session generation, client id, conversation
+    server id (or none for Save for Later), the content, payload file names, created time and
+    `lease_until` = created + 120 s;
+  - payload files;
+  - `bundle.bin`, optional: the sealed bundle and its hash.
+
+  The directory is built as `Handoff/.tmp-<uuid>/` and renamed into place (atomic), with
+  `record.json` and the payloads already inside. If the extension can seal, it writes `bundle.bin`
+  as `bundle.tmp` and renames it **before** its first POST, and POSTs only those bytes. It starts
+  no POST after `lease_until` − 40 s (a POST times out after 30 s), and never writes in the
+  directory after `lease_until`.
+- **S6.21 Import (app).** When signed in and the database is open, at launch and each foreground,
+  the app imports each `Handoff/<client id>/` whose `lease_until` has passed (the extension is
+  done with it) and whose generation is the current one (other generations are deleted unread):
+  1. If a `message` from this account with that client id exists (its self copy came first),
+     skip to step 4.
+  2. Copy the payload files to `Outgoing/<client id>-<n>` (deterministic names, so a repeat after
      a crash finds them there).
-  3. One transaction: insert the `message` (queued) and `outbox` row (`source` 1, state `ready`)
-     with the record's client id; `INSERT ... ON CONFLICT(client_id) DO NOTHING`.
+  3. One transaction: insert the `message` (queued) with `ON CONFLICT(conversation_id, author_id,
+     client_id) DO NOTHING`, and its `outbox` row with `ON CONFLICT(client_id) DO NOTHING`:
+     `source` 1; with `bundle.bin` present, state `sealed` with those exact bytes, otherwise
+     `ready`.
   4. After `COMMIT`, delete the directory.
 
-  The app then seals and sends as for its own sends. If the extension's send had reached the
-  server, the answer is `id_reused` (S6.12), so the message goes once. Why delete at import, not
-  when the self copy arrives (plan §8): once the outbox holds the client id, the record's job is
-  done, and a record that outlives its import would be imported again after a restore.
-- **S6.18** `.tmp-*` directories older than 1 hour are deleted (an extension killed mid-write).
+  A `sealed` import resends the extension's bytes, so the server returns the first answer (plan
+  §8). A `ready` import means the extension never POSTed (it POSTs only after `bundle.bin`
+  exists), so the app seals afresh. If a wall-clock jump broke the lease and both sent, the second
+  is answered `id_reused`, which S6.15 and S6.18 settle without a second delivery. Why delete at
+  import, not when the self copy arrives (plan §8): once the outbox holds the client id, the
+  record's job is done, and a record that outlives its import would be imported again.
+- **S6.22** `.tmp-*` directories older than 1 hour are deleted (an extension killed mid-write).
   Save for Later records (no conversation) are not imported; the composer offers them once, and
   they are deleted when used, discarded, or 7 days old (UX plan §4).
 
 ### Drafts
 
-- **S6.19** A draft is written 1 s after the last keystroke, when the conversation is left, and
+- **S6.23** A draft is written 1 s after the last keystroke, when the conversation is left, and
   when the app goes to the background; an empty draft deletes the row. Drafts are never written
   per keystroke.
 
@@ -572,13 +716,18 @@ uncancelled engine tasks. The writer is serial, so a user action waits at most o
   layer's name (`grdb_migrations`); the name is historical and harmless.
 - **S7.2** A shipped migration (any build that reached TestFlight) is never edited. Fixes are new
   migrations.
-- **S7.3 Write floor.** `PRAGMA user_version` holds the lowest schema level a build must know to
-  write this file. A migration that only adds (a table, a nullable column, an index) leaves it
-  alone, so an older build keeps working. A migration that changes meaning (a new required
-  column, a changed enum) raises it to its own level. A build whose known level is below
-  `user_version` does not open the file: Messages shows its unavailable state, browsing is
-  untouched, nothing is written. Test: a fixture with `user_version` one above the build's level
-  opens nothing and changes no byte of the file.
+- **S7.3 Write floor.** A sidecar file, `Messages/messages.floor` (4 bytes, an integer), holds
+  the lowest schema level a build must know to write the database. It is read before the pool
+  opens, because opening runs setup statements that write. A migration that only adds (a table, a
+  nullable column, an index) leaves the floor alone, and an older build keeps working: the
+  migrator ignores identifiers it does not know (`appliedIdentifiers`). A migration that changes
+  meaning (a new required column, a changed enum) is preceded by writing the new floor (temporary
+  file, `fsync`, rename), then runs. A build whose known level is below the floor does not open the
+  file: Messages shows its unavailable state, browsing is untouched, nothing is written. A crash
+  between the floor write and the migration leaves a floor above the schema, which only stops
+  older builds, never this one. Test: with a floor one above the build's level, the database
+  file, `-wal` and `-shm` are byte-identical (and not created) after the attempt. A missing floor
+  file means level 1.
 - **S7.4** Every migration runs against the 100k-message fixture (section 16) in under 500 ms on
   the Duo, or it is written to run in batches after open.
 - **S7.5** A migration that fails rolls back; Messages is unavailable for this launch and retries
@@ -607,7 +756,7 @@ numbers, rounded up; the device proof replaces them.
 |---|---|---|---|---|
 | Pinned row | `... FROM conversation c LEFT JOIN message m ON m.id = c.preview_message_id WHERE c.pin_order IS NOT NULL ORDER BY c.pin_order` | `conversation_on_pin` | 0.7 ms (first, cold) | 3 ms |
 | Conversation list | `... WHERE c.state = 0 AND c.pin_order IS NULL ORDER BY c.last_activity_at DESC LIMIT 100`, preview joined by primary key | `SEARCH c USING INDEX conversation_on_list`, no temp b-tree | 0.07 ms | 2 ms |
-| Unread caption | `SELECT total(max(unread_badge, server_unread)) FROM conversation WHERE state = 0` | `conversation_on_list` | 0.05 ms | 1 ms |
+| Unread caption | S6.11's `SUM` over `conversation WHERE state = 0` | `conversation_on_list` | 0.05 ms | 1 ms |
 | Open conversation | `... FROM message WHERE conversation_id = ? ORDER BY sort_key DESC LIMIT 200` | `message_on_conversation_sort`, no temp b-tree | 0.3 ms | 3 ms |
 | Older page | `... AND sort_key < ? ORDER BY sort_key DESC LIMIT 200` | same | 0.1 ms | 2 ms |
 | Reactions, attachments of a page | `... WHERE message_id IN (<page ids>)` | primary key / `attachment_on_message` | 0.07 ms each | 1 ms each |
@@ -626,8 +775,10 @@ Rules:
 - **S9.3** Pages: 200 messages a page (the plan's cell window); the list loads its first 100 rows,
   then the rest.
 - **S9.4** Foreign keys that cascade or set NULL have an index on the child column
-  (`message_on_reply_to`, `attachment_on_message`, `outbox_on_message`, `member_on_contact`, and
-  primary keys), so deleting a message never scans a table. Contacts are never deleted while
+  (`message_on_reply_to`, `draft_on_reply_to`, `attachment_on_message`, `outbox_on_message`,
+  `queue_hold_on_attachment`, `member_on_contact`, and primary keys), so deleting a message or an
+  attachment never scans a table. S9.2's gate includes `EXPLAIN QUERY PLAN` of `DELETE FROM message
+  WHERE id = ?` and `DELETE FROM attachment WHERE id = ?` (no `SCAN` of any child table). Contacts are never deleted while
   referenced (a blocked contact keeps its row).
 
 **Sizes** (same fixture, after a TRUNCATE checkpoint): 38 MB, about 400 bytes a message.
@@ -665,12 +816,14 @@ attachments. Attachments dominate: their cost is in plan §8.
   FROM message_search s
   JOIN message m ON m.id = s.rowid
   JOIN conversation c ON c.id = m.conversation_id
-  WHERE message_search MATCH ? AND c.state = 0
+  JOIN contact a ON a.id = m.author_id
+  WHERE message_search MATCH ? AND c.state = 0 AND a.state <> 2
   ORDER BY s.rowid DESC LIMIT 50
   ```
 
-  Newest first (rowid is local insertion order). Requests (state 1) and blocked contacts are not
-  searched. Inside one conversation, the same query adds `AND m.conversation_id = ?`.
+  Newest first (rowid is local insertion order). Requests (state 1) and messages by blocked
+  contacts (state 2), in any conversation, are not searched; a test blocks an author after their
+  messages were indexed. Inside one conversation, the same query adds `AND m.conversation_id = ?`.
 - **S10.4 Deleted means gone from the file.** FTS5 `secure-delete` (S7.6) plus
   `secure_delete = ON` (S4.3) remove an unsent or deleted message's text from the database file.
   After a write that removed message text, the engine runs `checkpoint(.truncate)` within 5 s at
@@ -694,7 +847,9 @@ and the session token are this-device-only Keychain items.
 - **S11.1** After open, the engine reads the device signing key from the Keychain and compares
   SHA-256 of its public key with `account.device_key_hash`.
   - **Match:** normal. Own prekeys whose private key is missing from the Keychain (a restore onto
-    the same iPhone from a backup older than a rotation) are set to state 2.
+    the same iPhone from a backup older than a rotation) are set to state 2. Outbox items whose
+    files in `Outgoing/` are missing (that folder is not backed up) are deleted and their
+    messages marked failed.
   - **Missing or different** (restored onto another iPhone, or the Keychain was reset): the file's
     history is kept and the device is **rebound**. The engine registers new device keys (protocol,
     auth), then in one transaction: sets the new `device_id`, `device_key_hash`,
@@ -712,31 +867,53 @@ and the session token are this-device-only Keychain items.
 ### Corruption
 
 - **S11.4** On `SQLITE_CORRUPT` or `SQLITE_NOTADB` from any operation (ask A9: codes must be
-  exact), the engine closes the pool, deletes `Messages/` (database and attachments; corrupt files
-  hold plaintext and are not kept), creates an empty database and rebinds as in S11.1. New device
-  keys make every envelope sealed to the old ones unreadable, so losing the replay table cannot
-  let anything be replayed. The UI says history on this iPhone could not be read (string: D11).
-  `PRAGMA quick_check` is not run at open (cost); only on demand from the debug menu.
+  exact), the engine stops receiving and sending, then:
+  1. Runs `PRAGMA quick_check` (the debug menu can also run it). If it passes and the error came
+     from `message_search`, it rebuilds the index (`INSERT INTO message_search(message_search)
+     VALUES('rebuild')`) and resumes. History is kept.
+  2. Otherwise it **resets**, journaled by a marker outside the database,
+     `Library/Application Support/Messages.resetting`, written first:
+     1. delete the device keys and own prekeys from the Keychain, so no envelope sealed to them
+        can be opened again;
+     2. close the pool and delete `Messages/` (database and attachments; corrupt files hold
+        plaintext and are not kept);
+     3. create an empty database, register new device keys and rebind as in S11.1;
+     4. delete the marker.
+
+     At launch, a present marker resumes at the first step not done (each is safe to repeat), and
+     nothing is received until it is gone. Retiring the keys first means the lost replay table
+     cannot let an old envelope in. The UI says history on this iPhone could not be read (string:
+     D11).
 
 ### Disk full
 
-- **S11.5** `SQLITE_FULL`, or a failed attachment write, rolls the batch back; nothing is
+- **S11.5** `SQLITE_FULL`, or a failed local attachment write, rolls the batch back; nothing is
   acknowledged; receiving pauses until the next foreground or 60 s, sends stay queued. The UI
   names the cause (string: D11).
 
 ### Sign Out and Delete Account
 
-- **S11.6** In this order, each step finishing before the next:
+- **S11.6** The App Group holds `Messages/session`, written by the app (temporary file, `fsync`,
+  rename): signed in or out, and a generation that grows at every sign-in and sign-out. The Share
+  extension reads it before writing a record and puts the generation in the record (S6.20); the
+  app imports only records of the current generation. Sign Out and Delete Account run, in order,
+  each step finishing before the next:
   1. Write the empty marker `Messages.deleting` (and `fsync` its directory).
-  2. Stop the engine; `close` the pool and wait until every connection is closed (ask A5).
-  3. Delete `Library/Application Support/Messages/`, `Library/Caches/Messages/` and the App
-     Group's `Messages/` (snapshot and handoff records).
-  4. Keychain items and server calls (protocol, auth).
-  5. Delete the marker.
+  2. Write `session` as signed out with the next generation, and delete the session token and
+     device keys from the Keychain. From here the extensions cannot read keys, and any record
+     they still write is of an old generation.
+  3. Server calls: sign out or delete the account, which revokes the session (auth). Offline, the
+     app retries them at each launch until they succeed; the marker stays until then.
+  4. Stop the engine; `close` the pool and wait until every connection is closed (ask A5).
+  5. Delete `Library/Application Support/Messages/`, `Library/Caches/Messages/` and every App
+     Group `Messages/` entry except `session`.
+  6. Delete the marker.
 
-  At launch, before anything else touches Messages, a present marker means steps 2 to 5 run again
-  (off the main thread). Test: the process killed after each step leaves no message file once the
-  next launch finishes.
+  At launch, before anything else touches Messages, a present marker means the remaining steps
+  run (each is safe to repeat), off the main thread. Accepted limit: a Share extension already
+  past its POST start when step 2 runs can complete that one send, with a token the server
+  revokes in step 3. Test: a child process killed after each step (section 16) leaves no message file and
+  no importable record once the next launch finishes.
 
 ## 12. Attachments
 
@@ -746,24 +923,37 @@ and the session token are this-device-only Keychain items.
 |---|---|---|
 | (incoming row) | message committed | remote (0) |
 | remote, failed | download starts | downloading (1) |
-| downloading | SHA-256 checks, decrypted, file written and renamed into place | stored (2); `key` set to NULL |
-| downloading | error | failed (3); `attempts + 1` |
-| remote, failed | `now >= expires_at` | expired (4); `key` NULL ("No longer available") |
+| downloading | SHA-256 checks, decrypted, installed (S12.2) | stored (2) |
+| downloading | transient error | remote (0); `attempts + 1`, retried with backoff |
+| downloading | object gone, or hash mismatch | failed (3), terminal |
+| stored | file found missing, before `expires_at` | remote (0) |
+| stored | file found missing, at or after `expires_at` | expired (4) |
+| remote, failed, stored without file | `now >= expires_at` | expired (4); `key` NULL ("No longer available") |
 | any incoming | message unsent or deleted | deleted (5); file removed |
 | (outgoing row) | picked | local (10) |
 | local | reserve and PUT start | uploading (11) |
 | uploading | `finalize` succeeds | finalized (12) |
-| finalized | message accepted | sent (13); `key` NULL |
+| finalized | message accepted | sent (13); file moved to `Attachments/` (S12.4) |
 | local, uploading | user cancels or message deleted | cancelled (14); staged file removed |
 
-- **S12.1** `expires_at` = the queue entry's server time (D8) + 30 days − 1 hour. The hour is a
-  margin against the server's deletion job running early.
-- **S12.2** Downloaded files are stored decrypted (the database is too) under
-  `Attachments/<first 2 hex of name>/<name>`, where `name` is 32 random hex characters. A file is
-  written as `<name>.tmp` and renamed after its hash checks, then its row commits. A file without a
-  row is an orphan (S13.1); a `stored` row without a file becomes `failed`.
+- **S12.1** `expires_at` is the server's own deletion time for the object (D13): from the sealed
+  attachment reference, replaced by the download answer's value when one arrives, minus 1 hour of
+  margin against the deletion job running early. The key stays in the row until `expires_at`, so a
+  stored file that goes missing can be fetched again while the object exists; at `expires_at` the
+  key is set to NULL.
+- **S12.2 Install.** Downloaded files are stored decrypted (the database is too) under
+  `Attachments/<first 2 hex of name>/<name>`, where `name` is 32 random hex characters. Install is:
+  write `<name>.tmp`, `fsync` it, rename to `<name>`, `fsync` the directory; only then does the
+  row commit `stored` and only after that commit is the entry acknowledged. A crash before the
+  commit leaves a file with no row, which S13.1 deletes once it is an hour old; the engine keeps an
+  in-memory set of names being installed, which S13.1 never deletes.
 - **S12.3** Larger photos and videos download on arrival over Wi-Fi, otherwise on tap (plan §8).
   At most 3 downloads at once.
+- **S12.4 Sent media is kept.** When a message is accepted, each outgoing attachment's sent file
+  (the compressed one that was uploaded) is moved from `Outgoing/` to `Attachments/` (install
+  steps of S12.2), and the row commits `sent` with its `file_name`, in the same transaction that
+  marks the message sent. Only then may S13.1 consider `Outgoing/` files. So what the user sent is
+  in device backups, like what they received.
 
 ## 13. Maintenance
 
@@ -772,16 +962,16 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 
 | Step | Rule |
 |---|---|
-| S13.1 Files | Orphan attachment files deleted; `.tmp` files older than 1 hour deleted; `Outgoing/` files with no outbox or `local`/`uploading` row deleted |
+| S13.1 Files | Files in `Attachments/` with no row, older than 1 hour and not being installed, deleted; `.tmp` files older than 1 hour deleted; `Outgoing/` files older than 1 hour with no outbox item or `local`/`uploading`/`finalized` row deleted |
 | S13.2 Replay records | `DELETE FROM replay WHERE sent_at < now − 37 days − 10 minutes`. Safe because the protocol refuses timestamps more than 37 days behind, so a deleted record can never be needed |
 | S13.3 Parked effects | `pending_effect` with `sent_at` older than 37 days deleted (its target can no longer arrive) |
 | S13.4 Evidence | `message_evidence` past `keep_until` deleted |
 | S13.5 Attachments | `remote` and `failed` past `expires_at` become `expired` |
-| S13.6 Outbox | items whose client id is older than 30 days become `expired` (S6.12) |
-| S13.7 Holds | `queue_hold` older than 24 hours deleted (S6.4) |
+| S13.6 Outbox | items whose client id is older than 30 days become `expired` (S6.15) |
+| S13.7 Holds | none expire on time alone; a hold ends when its attachment is stored, terminal, or past `expires_at` (S6.4, S12.1) |
 | S13.8 Own prekeys | rows past `delete_by`, or whose private key the protocol deleted, removed |
-| S13.9 Handoff | as S6.18 |
-| S13.10 SQLite | `PRAGMA optimize`; FTS5 `optimize` once a week; `VACUUM` only when free pages exceed 25 % and 8 MB, in a `BGProcessingTask` with the phone charging (it needs twice the space and holds the writer) |
+| S13.9 Handoff | as S6.22 |
+| S13.10 SQLite | Through `writeWithoutTransaction`: `PRAGMA optimize`; `checkpoint(.truncate)` (S10.4); `VACUUM` only when free pages exceed 25 % and 8 MB, in a `BGProcessingTask` with the phone charging (it needs twice the space and holds the writer). FTS5 `optimize` once a week, in a `write` |
 
 ## 14. Failure handling
 
@@ -791,14 +981,17 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | Crash between `COMMIT` and acknowledgement | Redelivered; every entry is a replay (S6.5) | nothing |
 | OS crash right after acknowledgement | `synchronous = FULL` kept the commit | nothing |
 | Sudden power loss within seconds of an acknowledgement | Accepted limit: Apple's `fsync` does not flush the drive cache (`F_FULLFSYNC` is not used, for its cost per commit) | that batch, rarely |
-| Crash after sealing, before or during the POST | The same bundle bytes are resent (S6.11) | nothing |
-| Crash between the import transaction and deleting a handoff directory | The next import finds the client id and only deletes it (S6.17) | nothing |
+| Crash after sealing, before or during the POST | The same bundle bytes are resent (S6.14) | nothing |
+| Crash between the import transaction and deleting a handoff directory | The next import finds the client id and only deletes it (S6.21) | nothing |
 | Extension killed mid-write of a handoff record | `.tmp-*` directory, never imported, swept after 1 hour; the user saw no "Sent" | that share (the extension never reported it sent) |
 | Edit, reaction or unsend before its target | Parked, applied with the target (S6.5) | nothing |
-| Required attachment download fails | Hold, retried, released after 24 hours (S6.4) | nothing until the server's 30 days |
+| Required attachment download fails | Held and retried until stored, gone, or expired (S6.4) | nothing the server still has |
 | Migration fails | Rolled back; Messages unavailable this launch (S7.5) | nothing |
 | Newer schema than the build (TestFlight rollback) | Not opened (S7.3) | nothing |
-| Corrupt database | Wiped and rebound (S11.4) | history on this iPhone |
+| Corrupt search index | Rebuilt (S11.4 step 1) | nothing |
+| Corrupt database | Keys retired, wiped and rebound (S11.4) | history on this iPhone |
+| Forged envelope reusing a real client id | Refused before any replay record (S6.5) | nothing |
+| Share extension still running during import | The app waits for the lease (S6.20, S6.21) | nothing |
 | Disk full | Rolled back, paused (S11.5) | nothing |
 | Restored onto another iPhone | Rebound (S11.1); unaccepted sends marked failed | nothing shown as sent |
 | Memory warning | `releaseMemory()` (S4.7) | nothing |
@@ -815,16 +1008,16 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | Page | 200 messages | S9.3 |
 | List first load | 100 conversations | S9.3 |
 | Search results | 50 | S10.3 |
-| Hold on a queue entry | 24 hours | S6.4 |
+| Handoff lease | 120 s | S6.20 |
 | Replay records | 37 days by sender time, plus 10 minutes | S13.2 |
 | Evidence | 30 days | S13.4 |
-| Outbox life | 30 days from the client id's time | S6.12 |
-| Concurrent sends | 1 per conversation, 4 conversations | S6.13 |
+| Outbox life | 30 days from the client id's time | S6.15 |
+| Concurrent sends | 1 per conversation, 4 conversations | S6.16 |
 | Concurrent downloads | 3 | S12.3 |
-| Trust snapshot | 1 MB | S6.15 |
-| Handoff `.tmp` age | 1 hour | S6.18 |
-| Save for Later | 7 days | S6.18 |
-| Draft write delay | 1 s | S6.19 |
+| Trust snapshot | 1 MB | S6.19 |
+| Handoff `.tmp` age | 1 hour | S6.22 |
+| Save for Later | 7 days | S6.22 |
+| Draft write delay | 1 s | S6.23 |
 | Migration time on the 100k fixture | 500 ms | S7.4 |
 
 All values go to `FixedChoices` (`MessagesRules`) with these reasons.
@@ -841,17 +1034,24 @@ need WAL or `fsync` behavior:
 - **Plans:** S9.2.
 - **Ingest:** a scripted queue with duplicates, out-of-order effects, an entry needing a network
   fetch in the middle of a page (prefix commit), an undecryptable entry and a refused entry; then
-  the counter invariant (S6.8), the one-outcome rule (S6.5) and the acknowledgement floor (S6.7).
-  Killed (by a thrown error injected) before `COMMIT`, after `COMMIT` before acknowledgement: no
-  duplicate rows, no lost rows.
-- **Outbox:** each row of S6.12; retries send byte-identical bundles; ordering per conversation.
-- **Handoff:** import with a crash injected after each step of S6.17; a self copy that arrives
+  the counter invariant (S6.9), the one-outcome rule (S6.5), effect ordering and unsend erasure (S6.6) and the acknowledgement floor (S6.8).
+  Every crash point is tested twice: by a thrown error (the rollback path) and by a real process
+  death: the test launches a helper process (`swift test` builds it as a test-only executable
+  target) that opens the database, runs the scenario to a named barrier and is killed with
+  `SIGKILL`; the test then reopens the files and checks them. Crash points: before `COMMIT`; after
+  `COMMIT` before acknowledgement; after sealing before the POST; each step of S6.21, S11.4 and
+  S11.6. No duplicate rows, no lost rows.
+- **Outbox:** each row of S6.15; self-copy merge in both orders (S6.18); retries send byte-identical bundles; ordering per conversation.
+- **Handoff:** import with a crash injected after each step of S6.21; lease and generation checks; a self copy that arrives
   before the import; `.tmp-*` sweep.
 - **Secure delete:** S10.4.
 - **Write floor:** S7.3.
-- **Binding:** S11.1 for match, missing and different keys; S11.6 killed after each step.
+- **Binding:** S11.1 for match, missing and different keys, and missing `Outgoing/` files.
+- **Attachments:** each row of the section 12 table; install crash before the commit; S12.4.
 - **Maintenance:** each row of section 13 at its boundary (one millisecond before and after).
-- **Change events:** commit order, none for a rolled-back write (S6.9).
+- **Change events:** commit order, none for a rolled-back write (S6.10).
+- **Unread:** S6.11 and S6.12 with a summary, a push `rs`, a local read and new arrivals in every order.
+- **Trust generation:** a write to each trust table bumps `trust_state` in the same transaction (S6.19).
 
 On the Duo (device proofs, with the plan's §14 list): data protection classes (S3.2); the
 section 9 budgets; restore from backup (plan §14); `synchronous = FULL` cost per batch measured
@@ -871,7 +1071,9 @@ workaround for each, so none blocks phase 1.
 | A4 | Two `DatabasePool`s in one process on different files, each with its own label, queues, caches and observation registry, and no process-global state between them; a contract test runs `AppDatabase` and a second pool interleaved | Messages is a second pool beside `AppDatabase` | Profiles already open several pools; Messages adds a test on its side |
 | A5 | `close()` that returns only after every connection is closed (an `async` form that waits for readers in use), and throws on later use | Sign Out deletes the files right after closing (S11.6); today a reader in use closes when it is released | Stop the engine and await its in-flight reads before `close()` |
 | A6 | A debug assertion that one process never opens two pools on the same path | S4.5 | A path registry in `MessagesDatabase` |
-| A7 | Keep `afterNextTransaction` callbacks in commit order, exactly once, before the writer takes its next operation, and never for a rolled-back transaction, in both backends (design §4 says so; listed so the contract test stays) | Change events (S6.9) | none needed while the design holds |
+| A7 | Keep `afterNextTransaction` callbacks in commit order, exactly once, before the writer takes its next operation, and never for a rolled-back transaction, in both backends (design §4 says so; listed so the contract test stays) | Change events (S6.10) | none needed while the design holds |
+| A10 | Say in the `observe` contract that changes to `WITHOUT ROWID` tables are not seen (the update hook does not report them), and test it, so no caller relies on it | S6.19 found it; others may not | Messages observes a rowid generation table bumped by triggers |
+| A11 | A read-only open of a file database that runs no setup statement (no `journal_mode`, no `grdb_issue_102`), for compatibility probes | S7.3 must not touch a newer file | The sidecar floor file (S7.3) |
 | A8 | `checkpoint(.truncate)` throws a distinguishable `SQLITE_BUSY` when it cannot finish | S10.4 retries on BUSY | GRDB's behavior, as the plan keeps it |
 | A9 | Exact `DatabaseError.resultCode` and `extendedResultCode` for `SQLITE_FULL`, `SQLITE_CORRUPT`, `SQLITE_NOTADB` and `SQLITE_BUSY`, with a contract test per code. The removal plan says no production code inspects codes; Messages will | S11.4, S11.5, S10.4 | The step-1 backend maps GRDB's codes; Messages tests them itself |
 
@@ -883,4 +1085,20 @@ power loss).
 
 ## 19. Review history
 
-- 2026-12-04, revision 1 written. Codex rounds below.
+- **Round 1 (Codex, 2026-12-04): 20 blocking, 3 polish; all taken in revision 2.** Replay
+  records only after authentication (S6.5); handoff records with a lease, a session generation and
+  the sealed bundle written before any POST, so import never races the extension (S6.20, S6.21);
+  `id_reused` justified by the server's duplicate key and settled by the self copy (D13, S6.18);
+  self-copy merge on the real composite key (S6.18); one hold row per required attachment, no time
+  limit, local write failures roll back (S6.4); durable install and orphan rules (S12.2, S13.1);
+  attachment keys kept until expiry (S12.1); sent media moved into backed-up storage (S12.4);
+  server-given expiry (D13); authorization inside the transaction in order (S6.3); one ingest owner
+  and monotonic cursors (S6.1, S6.7, S6.8); effect rules and unsend erasure (S6.6); a trigger-bumped
+  rowid generation for the trust snapshot, since the update hook does not see `WITHOUT ROWID`
+  tables (S6.19, ask A10); caption from the server's summary, kept apart from row counts (S6.11,
+  S6.12); a session generation that fences extensions at sign-out (S11.6); journaled corruption
+  reset with keys retired first, and an FTS-only rebuild (S11.4); a sidecar write floor read
+  before opening (S7.3, ask A11); maintenance through `writeWithoutTransaction` (§6, S13.10);
+  blocked authors out of search (S10.3); full content in edit history (§5); two child-key indexes
+  (S9.4); process-death tests (section 16); current versus requested layer guarantees (S4.2,
+  S4.6) and session metadata ownership (D14).

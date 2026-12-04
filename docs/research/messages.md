@@ -54,7 +54,8 @@ Recommended answers first. Owner answers of 2026-12-04 are marked **Decided**.
    unread state feels broken. Proposal: the app icon carries the system badge (iOS's, not
    Plain's chrome); inside Plain, unread shows only where Messages lives: the Messages chip's
    caption reads "2 new" in text, and unread rows are bold. No badge on the pill, the bar or any
-   page control. **Decided (2026-12-04): yes, as described.**
+   page control. **Decided (2026-12-04): yes, as described.** The badge and the caption count
+   unread messages (owner, same day); the server computes the badge and sends it in every alert.
 5. **Name.** **Decided (2026-12-04): "Messages"** in the interface. Notifications show the app as
    Plain (iOS sets that) and the conversation's name as their title.
 6. **Server language.** Decided (owner, 2026-12-04): no TypeScript; Go or Rust. **Go**, for the
@@ -180,13 +181,13 @@ build.
 | Link cards | Section 6. | all three |
 | Groups | Name, photo, members, admins, up to 32 members. Being added by someone you have not accepted lands in Requests. | |
 | Mentions | `@handle`, a jump to the next mention. | |
-| Mute | 1 hour, 8 hours, 1 week, always. | WhatsApp |
+| Mute | 1 hour, 8 hours, 1 week, always. A muted DM is silent; a muted group still notifies for mentions and replies to you (owner, 2026-12-04), and the menu says so. | WhatsApp, iMessage |
 | Search | On the device, SQLite FTS5. | all three |
 | Unread, mark unread | Decision 4. | |
 | Pin conversations | Up to 9. | iMessage |
 | Message requests | A first message or group add from someone you have not accepted waits in Requests: Accept, Block, Delete. Text only, one message until accepted. | WhatsApp, Signal |
 | Block and report | Section 10. | WhatsApp, Signal |
-| Notifications | Communication notifications with the sender's avatar, inline reply, mute respected. | |
+| Notifications | Communication notifications with the sender's avatar, inline reply. At most two rows per conversation (messages; mentions and replies to you), updated in place; the first of a burst sounds, the rest update quietly. Full design: `docs/research/messages-notifications.md`. | |
 
 **Tier 2, soon after.** Voice notes, disappearing messages, forwarding (labelled), polls, GIFs,
 a second device (iPad, Mac, a new phone) with history moved from the old one, location, group
@@ -389,7 +390,8 @@ refuses ids older than 30 days and ids reused with a different hash; inserts `(s
 sender device, client id)` under a unique key kept 37 days; takes the next conversation `seq`
 (`UPDATE conversations SET last_seq = last_seq + 1 RETURNING last_seq`); inserts one queue row per
 recipient device, each with that device's own increasing queue number; and inserts one
-notification job per device with no open stream. A repeat of the same bundle returns the first
+notification job per recipient device, open stream or not (the app shows nothing in the
+foreground and clears as it reads). A repeat of the same bundle returns the first
 answer. A retry after 30 days is refused as expired and the sender shows "Not Delivered".
 
 **Limits.** At most 5 devices per account and 32 members per group, so a bundle holds at most 160
@@ -404,22 +406,31 @@ longer sees "Some messages could not be delivered". Rows for revoked devices are
 a wake-up, never the data
 ([Matrix's lesson](https://2025.matrix.org/documents/talk_slides/LAB4%202024-09-21%2014_30%20Kegan%20Dougal%20-%20Unable%20to%20decrypt%20this%20message.pdf)).
 
-**What gets a push.** Every envelope is classed in the clear by its sender: `message` (text,
-cards, media, reactions), `control` (read receipts, edits, unsends, membership) or `self`.
-Typing is never queued: it goes only to open streams and is dropped otherwise. Only `message`
-envelopes to devices with no open stream raise a visible alert; `control` and `self` wait in the
-queue. Mute is a server-visible setting per conversation (the price: the server knows which
-conversations a user muted); a muted conversation raises no alert, except an envelope the sender
-flagged as a mention of that recipient. These classes, the mute list and the mention flag are the
-metadata the privacy section names.
+**What gets a push.** The full design, its contract table and its accepted limits are
+`docs/research/messages-notifications.md`. In short:
 
-**Push.** Notification jobs are claimed by workers with `FOR UPDATE SKIP LOCKED` and retried with
-backoff, so a crash after the commit only delays an alert. A `message` alert carries
-`mutable-content` and the envelope when it fits APNs's 4 KB, else a fetch hint. The Notification
-Service Extension shows the decrypted text, or "New message" when it cannot decrypt or verify in
-time. Silent pushes are not used: iOS throttles them. The server keeps one HTTP/2 connection to
-APNs, reopens it when APNs closes it, renews its provider token every 50 minutes and deletes
-tokens APNs reports invalid.
+- Envelopes carry a class in the clear (`message`, `control`, `self`) and a per-recipient
+  `notify` value (replacing the mention flag), which the sender signs. Typing is never queued.
+  Requests and blocked senders never push.
+- Each conversation has at most two delivered rows, `m.<ref>` for messages and `p.<ref>` for
+  mentions and replies to you, replaced in place; references are opaque per device.
+- The server records the sound reservation before sending: the first message of a burst may
+  sound, the rest update quietly, every retry is passive and silent. Busy groups get one job
+  with a fixed deadline. A conversation open on another device (a 15-second visible signal)
+  may hold an alert up to 3 seconds; otherwise alerts go at once.
+- The server keeps per-device read positions (owner, 2026-12-04), computes the unread message
+  count, and puts it in every alert's `badge`.
+- Mute is server-visible per conversation, with its end time.
+
+**Push.** Notification jobs are claimed by workers with `FOR UPDATE SKIP LOCKED`, so a crash
+after the commit only delays an alert. A `message` alert carries `mutable-content` and the
+envelope when it fits APNs's 4 KB, else a fetch hint. The Notification Service Extension shows
+the decrypted text, or a passive "New message" with no sound when it cannot decrypt or verify.
+Silent pushes are not used: iOS throttles them. Clearing a conversation read on another device,
+and unsend, travel as filtered alert pushes only if Apple grants the notification-filtering
+entitlement (owner: apply); without it, there are no clear pushes and rows clear when the app
+next opens. The server keeps one HTTP/2 connection to APNs, reopens it when APNs closes it,
+renews its provider token every 50 minutes and deletes tokens APNs reports invalid.
 
 **Attachments.** Three steps, so every object is immutable, bounded and owned:
 
@@ -485,7 +496,8 @@ protocol: a sender seals to the devices of the members it knows.
   17) to the recipient's prekey. HPKE base mode does not say who sent it, so the sender signs, with
   its device key, the canonical bytes of the whole context: protocol version, conversation id,
   membership version, sender account and device, recipient device and prekey id, client message
-  id, sender timestamp and the ciphertext. The recipient verifies the signature against the
+  id, sender timestamp, the `notify` value and reply target, and the ciphertext. An unsend
+  envelope also carries, sealed, the previous message, so a notification row can be rebuilt. The recipient verifies the signature against the
   sender's pinned device list; refuses a client id already recorded for that sender account and
   device (a record kept 37 days, even after the message is deleted); refuses timestamps more than
   10 minutes ahead or 37 days behind.
@@ -521,7 +533,8 @@ The extensions never write it:
   closed: anything not in it is shown or sent as if unknown. Sign Out and Delete Account delete it
   with the keys.
 - The Notification Service Extension decrypts for display only, verifies the sender against the
-  snapshot, and writes nothing durable. Unknown or unverifiable: "New message". The app later
+  snapshot, may lower urgency but never raise it, and writes nothing durable. With the filtering
+  entitlement it may remove delivered rows and return empty content. Unknown or unverifiable: "New message". The app later
   fetches the same envelope from its queue and stores it.
 - The Share extension first writes a handoff record (the conversation, the content and a fresh
   client message id) atomically to the App Group, then fetches the recipients' current device
@@ -600,7 +613,10 @@ dropped push, an expired envelope, a key change, a revoked device. UI tests with
 - Bodies, cards, attachments, reactions, edits, read receipts and typing are end-to-end
   encrypted. The server sees accounts, handles, who is in which conversation, when envelopes move
   and their size, each envelope's class (message, control, self) and mention flag, which
-  attachments belong to which conversation, and which conversations a user muted.
+  attachments belong to which conversation, which conversations a user muted and until when,
+  each device's read position per conversation (the latest only, with its time; deleted with
+  the account), when a conversation is on screen on a device (a 15-second signal, not kept),
+  and each envelope's `notify` value.
 - **Reports are the exception the promise names:** a report sends the reported messages, shown to
   the reporter before they confirm, to Plain's moderation. They are kept 90 days, then deleted.
 - **Unsend and Delete Account** remove what Plain controls: the account, its server data, and the
@@ -667,7 +683,7 @@ TestFlight build.
 
 **Phase 0: decisions, specs, proofs.** Domain, the Railway `dev` and `prod` projects, Apple
 capabilities (Sign in with Apple, associated domains, push, communication notifications, Keychain
-group) on both bundle ids. No user-visible change. **Phase 0 ends when all of these hold:**
+group) on both bundle ids, and the request for the notification-filtering entitlement. No user-visible change. **Phase 0 ends when all of these hold:**
 
 1. Section 3's decisions 1 to 4 and 7 are answered.
 2. Every spec in section 13 is written and has had a Codex adversarial review with no blocking
@@ -741,6 +757,7 @@ Each has a pass condition. A failure changes the plan before anything is built.
 | Card-to-tab zoom | The switcher's zoom from a conversation cell into a new child tab, and back, lands right with a recycled cell, a deleted message, a tab switch in between and after a relaunch |
 | Passkeys | Registration and sign-in on Plain Dev against the `dev` service with `webcredentials:`; then on TestFlight |
 | Passport link on TestFlight | The code opens in Plain from the camera, from Messages and from another browser |
+| Notifications | Proofs P1 to P13 of `docs/research/messages-notifications.md`: bursts, busy groups, mentions while muted, Focus, locked phone, read on another device with and without the filtering entitlement, badge from the payload |
 | Notification Service Extension | Decrypts and shows a communication notification with the avatar while the phone is locked, within its time and memory; shows "New message" when it cannot |
 | Sign-in inside the Share extension | Sign in with Apple and passkey requests present and complete inside `PlainShare`; until proven, the extension offers Save for Later |
 | Share extension memory | Peak under 60 MB with 10 photos and 1 video, measured in Instruments on the device |
@@ -784,6 +801,10 @@ Each has a pass condition. A failure changes the plan before anything is built.
   and optional fields (28, 29); the legal read scoped to card data (30); test seams (31); site
   chat ownership (33); groups in phase 1 (34); drafts and failure states, share-sheet wording,
   signposts and haptics, the Facebook row (35 to 38).
+- **Notifications:** `docs/research/messages-notifications.md`, reviewed by Codex in two rounds
+  (20, then 8 blocking findings). Round 2's findings were removed by simplifying (a stateless
+  extension, the server's badge, no clear pushes without the entitlement); the remaining edge
+  cases are written down as accepted limits. No third round.
 - **UX plan:** `docs/research/messages-placement.md`, reviewed by Codex in two rounds (16, then 7
   blocking findings, all fixed; no third round). Its open items are proofs in section 14.
 - **Owner decisions during revision 2:** no TypeScript server (Go chosen); site chat no longer

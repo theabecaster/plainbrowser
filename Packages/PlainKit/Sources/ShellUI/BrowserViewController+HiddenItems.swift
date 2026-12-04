@@ -314,14 +314,15 @@ final class HideItemsBar: UIView {
         overrideUserInterfaceStyle = isPrivate ? .dark : .unspecified
     }
 
-    /// Arrives as the toast does: it rises 12 pt into place on `reflow` (a crossfade under Reduce
-    /// Motion).
+    /// Arrives as the arriving bar of a hand-over does (`galleryChromeArrive`: after the sheet
+    /// has mostly cleared, so the two never cross), rising 12 pt as the toast does (a crossfade
+    /// under Reduce Motion).
     func show() {
         guard !isShowing else { return }
         isShowing = true
         isHidden = false
         if !Motion.prefersCrossfade { transform = CGAffineTransform(translationX: 0, y: 12) }
-        Motion.animate(Motion.reflow) {
+        Motion.animate(Motion.galleryChromeArrive) {
             self.alpha = 1
             self.transform = .identity
         }

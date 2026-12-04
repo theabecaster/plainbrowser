@@ -575,19 +575,21 @@ enum HiddenItems {
             set('filter', 'blur(' + o.blur + 'px)');
           }
           if (o.reduce || !inFlow) { entry.timer = setTimeout(done, o.dissolve); return; }
-          // Halfway through the fade, the room closes over the same time.
+          // A third of the way into the fade, the room closes over 80% of its time: one motion
+          // with the fade, not a second beat after it.
           entry.timer = setTimeout(() => {
             set('box-sizing', 'border-box');
             set('height', el.offsetHeight + 'px');
             set('overflow', 'hidden');
             void el.offsetHeight;
+            const span = Math.round(o.dissolve * 0.8);
             const closing = ['height', 'min-height', 'margin-top', 'margin-bottom', 'padding-top', 'padding-bottom']
-              .map((p) => p + ' ' + o.dissolve + 'ms ' + ease).join(', ');
-            const rest = (o.dissolve / 2) + 'ms ease-out';
+              .map((p) => p + ' ' + span + 'ms ' + ease).join(', ');
+            const rest = Math.round(o.dissolve * 2 / 3) + 'ms ease-out';
             set('transition', 'opacity ' + rest + ', transform ' + rest + ', filter ' + rest + ', ' + closing);
             for (const p of ['height', 'min-height', 'margin-top', 'margin-bottom', 'padding-top', 'padding-bottom']) set(p, '0');
-            entry.timer = setTimeout(done, o.dissolve);
-          }, o.dissolve / 2);
+            entry.timer = setTimeout(done, span);
+          }, o.dissolve / 3);
         };
         const listeners = [
           ['pointerdown', onDown], ['pointermove', onMove], ['pointercancel', onCancel], ['pointerup', onUp],

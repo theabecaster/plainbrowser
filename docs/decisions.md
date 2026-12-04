@@ -6803,12 +6803,13 @@ screenshot editor's Full Page. Plain had neither. Research and plan: the pagecle
   Find and a glass bar (Cancel, "Tap Items to Hide", Done) sits at the bottom, arriving as the
   toast does. A finger down outlines the item it means (Plain's accent, at once); a tap hides it:
   it fades, shrinks to 96% and blurs over `Motion.hideItemDissolve` (0.3 s, `reflow`'s pace),
-  then the room it took closes over the same time from halfway (the page moves up, never jumps;
+  then the room it took closes from a third of the way in (the page moves up, never jumps;
   Reduce Motion: a fade, the room goes at once), with the `close` haptic (something went away).
   The tap is taken on the finger's lift: WebKit holds back the click of a tap that changed what
   shows (the outline), as it does for hover menus. A refused tap plays `nothingThere` and the bar
   says "This item can't be hidden" for `FixedChoices.hiddenItemRefusalNote`. The pick bar rises
-  as the page sheet goes down (`PageSheetModel.handsOver`), so the chrome never comes back between. Safari's two taps (select, then hide) were rejected: Cancel undoes the whole
+  as the page sheet goes down (`PageSheetModel.handsOver`), on `galleryChromeArrive` (the arriving
+  bar of a hand-over), so the chrome never comes back between and the two never cross. Safari's two taps (select, then hide) were rejected: Cancel undoes the whole
   session, so one tap is safe and twice as fast. No first-use alert and no pill indicator: the
   item's own place in the sheet says it; Show Hidden Items is where it was hidden.
 - **What a tap means:** the nearest fixed or sticky box, else the nearest thing that reads as one

@@ -643,7 +643,9 @@ Rules:
    arrive whose `pred_version` is above the receive state. The device then fetches the missing
    commits with their `seq` (`GET .../commits?after=<receive version>&through=<pred_version>`),
    validates them in order (actor devices by §5's chain rule, as in bootstrap), adds them to the
-   chain, and applies the row. This is not a fork: a fork is only a commit whose `pred_hash`
+   chain, and applies the row. The same recovery runs when an **envelope** names a version above
+   the receive state (its commit rows expired and none followed, as in a DM): the device fetches
+   and validates commits through that version, with their `seq`, before checking the envelope. This is not a fork: a fork is only a commit whose `pred_hash`
    disagrees with a commit the device already holds at that version. Messages from the gap stay
    missing; a rejoined member never gets what was sent while it was out.
 5. Removal stops routing at once on the server. A removed member's devices keep their history and

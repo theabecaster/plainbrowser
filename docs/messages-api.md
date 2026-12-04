@@ -50,8 +50,12 @@ protocol spec interoperate.
   operation's effect and stores the response there before commit, so a key's effect and its
   answer commit together. A repeat with the same key and hash returns the stored response; while
   another request with the key is `running`, 409 `idempotency_in_progress` (retry after 1 s); the
-  same key with another hash, 409 `idempotency_conflict`. 2xx and 4xx answers are stored for 24 h;
-  a 5xx stores nothing, so the operation can run again.
+  same key with another hash, 409 `idempotency_conflict`. Only 2xx answers and final refusals
+  (400, 404, 410, 422) are stored, for 24 h. Answers that depend on time or state that can change
+  (401, 403, 409, 429, 5xx) store nothing, so a retry with the same key runs again after
+  re-authentication, a wait or a rebuild. A client keeps one key per intended operation while its
+  outcome is unknown, and uses a fresh key only after a stored final refusal or after rebuilding the
+  request body (for example a list re-signed after `version_conflict`).
 - **Errors:** a non-2xx body is `{"error": "<code>", "message": "<English for logs>", ...details}`
   (the shape the auth and moderation specs use). Clients act on `error` only. Codes and client
   actions: §14. 429 carries `Retry-After` (seconds) and `retry_after_s`.
@@ -273,7 +277,7 @@ kinds:
 | `commit` | `q`, `seq`, `at`, `conversation_id`, `commit`, `sig` |
 | `device_list` | `q`, `at`, `account_id`, `list` {`dl`, `sig`} |
 | `account_deleted` | `q`, `at`, `account_id` |
-| `conversation_state` | `q`, `at`, `conversation_id`, `state` (`accepted`, `request`, `deleted`), `muted_until` (or null). This account's state changed on another device or by the server |
+| `conversation_state` | `q`, `at`, `conversation_id`, `state` (`accepted`, `request`, `deleted`), `generation` (DM requests, else null), `muted_until` (or null). This account's state changed on another device or by the server |
 | `request_accepted` | `q`, `at`, `conversation_id`, `account_id`: the recipient of the sender's request accepted it; the sender's outbox may release held items |
 | `block` | `q`, `at`, `account_id`, `blocked` (bool): this account blocked or unblocked someone on another device |
 | `void` | `q`, `at`: a row withdrawn after it was queued (a deleted request, a block) |
@@ -398,8 +402,10 @@ Client rules **[app]**:
   `deleted`: `a`'s **envelope** rows for it become `void` (structural rows stay), and a later message
   from `b` is a new request. Each DM request has a `generation`, raised when a new request starts;
   the pending-message row is keyed (conversation, sender, generation), so a new generation starts
-  with a fresh allowance. `DELETE …/request` takes `{"generation": g}` and changes nothing unless
-  `g` is current, so an old retry cannot delete a newer request. `a` replying in the DM accepts it
+  with a fresh allowance. `DELETE …/request` takes `{"generation": g}` and, under the conversation
+  lock, changes nothing unless the state is still `request` **and** `g` is current, so a delayed
+  retry can delete neither a newer request nor an accepted conversation. `conversation_state` rows
+  carry the `generation`. `a` replying in the DM accepts it
   (the same transition as `POST …/accept`, with the `request_accepted` row). `GET
   /v1/conversations/{id}` shows the current `generation`.
 - **Group requests.** Adding `a` to a group by `b` without `accepted(a, b)` makes `a`'s membership
@@ -473,7 +479,10 @@ and deletes their staging and final objects; and deletes final objects 30 days a
 ## 10. Typing
 
 `POST /v1/conversations/{id}/typing` carries `ephemeral` envelopes (protocol §8) to the open
-streams of the addressed devices, after the member and version checks of §5 (no audience rule).
+streams of the addressed devices, after the member and version checks of §5. Any subset of
+devices may be addressed (no coverage rule), but every target MUST be a current, non-revoked
+device of a current member; a request naming any other device is 403 `forbidden`. Targets
+between blocked accounts are dropped.
 Nothing is stored or retried. A device without an open stream gets nothing.
 
 ## 11. Invites
@@ -655,3 +664,4 @@ None.
 |---|---|---|---|---|
 | 1 | 2026-12-04 | 21 | 2 | Authorization matrix; one global lock order with account-row share locks for audience checks and retries on deadlock; moderation's `account_guard` serializes request and rate limits; commits deduplicated by hash before freshness; `Idempotency-Key` on creating endpoints; bootstrap from the first `commit` row (protocol §10); structural rows exempt from blocks; DM and group request lifecycles with limits; `conversation_state`, `request_accepted`, `block` and `void` rows; server-visible `retract_seq` and `unread_items` for recounting; a monotonic `account_read`; one-snapshot queue pages, `meta` events and the processed-row rule; stream generations; attachment failures never block acknowledgement; a finalize state machine; `group_meta` optional with a creation photo sequence; a `sync` kind for deletion, mark unread and preferences (protocol §9); per-endpoint size limits; the NSE's single-row fetch for unsend and fetch hints; fixtures fixed; push members per kind; delivery guarantees stated separately. Also aligned with the auth and moderation lanes: flat error body, `retry_after_s`, unbound sessions and enrollment, sign-out and deletion in auth, invites and reports in moderation's terms |
 | 2 | 2026-12-04 | 14 | 2 | Enrollment retries replay the stored answer to the newly bound session; idempotency keys hash method, path and body and commit with their effect; commit dedup binds its companion bundle; a commit and its bundle take one lock set; enrollment re-reads conversations under the identity lock; recipients' `account_guard` rows lock for group-request limits, and create runs add's checks; DM request generations; blocks serialize with sends through `account_identity` locks, push workers re-check on claim, typing dropped; one counting predicate (the notifications precedence table) per account; expiry deletes only a contiguous prefix; chain recovery after gaps (protocol §10 rule 4); `replaced` never reconnects on a timer; fenced finalize attempts; the NSE's clear-push branch (protocol §8); push fixtures and optional `relevance-score` fixed. Plan §14's delivery proof and the UX plan's "2 new" sentence corrected |
+| 3 | 2026-12-04 | 4 | 0 | Idempotency stores only 2xx and final refusals, with rules for when to use a fresh key; request deletion requires state `request` and the current generation, which state rows carry; gap recovery also runs from an envelope (protocol §10 rule 4); typing targets must be current members' current devices. The brief's three-round limit was reached; these fixes had no fourth review |

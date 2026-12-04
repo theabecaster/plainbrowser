@@ -61,6 +61,9 @@ public final class ImportModel {
     /// Where an import would go now (the window's profile can change while the screen is kept):
     /// read when the summary shows and when Import starts.
     @ObservationIgnored public var currentDestination: (() -> Destination)?
+    /// Runs as Import is tapped, before the write starts: the shell fixes the database the write
+    /// goes to at the same moment as the destination the screen names.
+    @ObservationIgnored public var willImport: (() -> Void)?
 
     public typealias Reader = @Sendable ([URL]) async throws -> ImportContents
     public typealias Writer = @Sendable (ImportContents, HistorySource.ID?, @escaping @Sendable (Double) -> Void) async throws -> ImportResult
@@ -147,6 +150,7 @@ public final class ImportModel {
     public func startImport() {
         guard phase == .ready, let contents else { return }
         if let currentDestination { destination = currentDestination() }
+        willImport?()
         begin(.importing)
         progress = 0
         let write = write

@@ -147,6 +147,14 @@ extension AppDatabase {
                 arguments.append("%" + escaped(word) + "%")
             }
         }
+        // Favorites whose address starts with the first word come first, so the cut never loses
+        // one the address bar would make its top hit.
+        var leadsFirst = ""
+        var leadArguments: [String] = []
+        if let word = words.first, word.allSatisfy(\.isASCII) {
+            leadsFirst = "(url LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\') DESC, "
+            leadArguments = ["%://" + escaped(word) + "%", "%://www." + escaped(word) + "%"]
+        }
         let narrowing = filters.isEmpty ? "" : """
             WHERE (\(filters.joined(separator: " AND ")))
                OR haystack GLOB '*[^ -~]*' OR instr(url, '%') > 0
@@ -154,18 +162,18 @@ extension AppDatabase {
         let rows = try Row.fetchCursor(
             db,
             sql: """
-            SELECT url, title, frecency FROM (
+            SELECT url, title, frecency, position FROM (
                 SELECT f.url AS url, COALESCE(f.title, p.title) AS title, p.frecency AS frecency, f.position AS position,
                        f.url || ' ' || COALESCE(f.title, p.title, '') AS haystack
                 FROM \(Schema.favorite) f
                 LEFT JOIN \(Schema.historyPlace) p ON p.url = f.url
             )
             \(narrowing)
-            ORDER BY frecency IS NULL, frecency DESC, position
+            ORDER BY \(leadsFirst)frecency IS NULL, frecency DESC, position
             """,
-            arguments: StatementArguments(arguments)
+            arguments: StatementArguments(arguments + leadArguments)
         )
-        var matches: [PageCandidate] = []
+        var matches: [(candidate: PageCandidate, position: Int)] = []
         while matches.count < limit, let row = try rows.next() {
             guard let url = URL(string: row["url"]) else { continue }
             let title: String? = row["title"]
@@ -176,8 +184,12 @@ extension AppDatabase {
                 let haystack = address + " " + fold(title ?? "")
                 guard words.allSatisfy({ haystack.contains($0) }) else { continue }
             }
-            matches.append(PageCandidate(url: url, title: title, frecency: row["frecency"], isFavorite: true))
+            matches.append((PageCandidate(url: url, title: title, frecency: row["frecency"], isFavorite: true), row["position"]))
         }
-        return matches
+        // Back in the favorites' own ranking (by frecency, then their order), as the merge expects.
+        return matches.sorted { lhs, rhs in
+            let left = lhs.candidate.frecency ?? -.infinity, right = rhs.candidate.frecency ?? -.infinity
+            return left != right ? left > right : lhs.position < rhs.position
+        }.map(\.candidate)
     }
 }

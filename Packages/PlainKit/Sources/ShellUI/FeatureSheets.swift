@@ -30,6 +30,8 @@ public final class FeatureSheets {
     private var favoritesModel: FavoritesModel?
     /// The window's import, kept so leaving its screen never stops it (docs/research/import.md).
     private var importModel: ImportModel?
+    /// The database the running (or last) import writes into, fixed as Import is tapped.
+    private var importTarget: AppDatabase?
     /// Where an import goes now (the window's profile, private or not), read each time the screen
     /// opens; the shell sets it.
     var importDestination: () -> ImportModel.Destination = { .init(profileName: nil, fromPrivateWindow: false) }
@@ -85,14 +87,15 @@ public final class FeatureSheets {
             destination: importDestination(), offersSystemImport: BrowserDataImport.isAvailable,
             read: { try await ImportReader.read($0) },
             write: { [weak self] contents, source, progress in
-                // Resolved as the import starts: the window's profile then.
-                guard let database = await self?.activeDatabase else { throw ImportFailure.unreadable }
+                // Fixed as Import was tapped (`willImport`): the profile the screen named.
+                guard let database = await self?.importTarget else { throw ImportFailure.unreadable }
                 return try await BrowserImporter.run(contents, historySource: source, into: database, progress: progress)
             }
         )
         model.currentDestination = { [weak self] in
             self?.importDestination() ?? .init(profileName: nil, fromPrivateWindow: false)
         }
+        model.willImport = { [weak self] in self?.importTarget = self?.activeDatabase }
         prepareImport(model)
         importModel = model
         return model

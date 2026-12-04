@@ -222,6 +222,21 @@ import Testing
         #expect(found[5] == ["Other"])
     }
 
+    /// The cut keeps a favorite whose address starts with the text, which the address bar makes
+    /// its top hit, even behind many favorites that match only by title.
+    @Test func theCutKeepsAnAddressThatStartsWithTheText() async throws {
+        let database = try AppDatabase.inMemory()
+        var favorites = (0..<(FixedChoices.favoriteMatchLimit + 10)).map {
+            ImportedFavorite(url: url("https://page\($0).example/"), title: "Tide table \($0)")
+        }
+        favorites.append(ImportedFavorite(url: url("https://tides.example/"), title: "Harbor"))
+        _ = try await database.importFavorites(favorites)
+        let found = try await database.writer.read { db in try AppDatabase.favoriteMatches("tide", in: db) }
+        #expect(found.count == FixedChoices.favoriteMatchLimit)
+        #expect(found.contains { $0.url == url("https://tides.example/") })
+        #expect(found.first?.title == "Tide table 0", "returned in the favorites' own order")
+    }
+
     /// Favorites are read whole for each keystroke (`favoriteMatches`): an import's thousands must
     /// still be quick.
     @Test func manyFavoritesStillSearchQuickly() async throws {

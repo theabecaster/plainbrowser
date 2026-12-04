@@ -1,7 +1,8 @@
 import BrowserCore
 import Foundation
-import GRDB
 import PerfSignposts
+import PlainSQLite
+import os
 
 /// What one maintenance pass removed, for logs and tests.
 public struct MaintenanceReport: Hashable, Sendable {
@@ -30,8 +31,8 @@ actor DatabaseMaintenance {
     /// A compaction is scheduled and has not started yet, so another request can join it.
     private var compactionQueued = false
 
-    init(writer: any DatabaseWriter, compactionDelay: Duration) {
-        self.writer = writer
+    init(writers: StorageWriters, compactionDelay: Duration) {
+        writer = writers.plain
         self.compactionDelay = compactionDelay
     }
 
@@ -77,8 +78,8 @@ actor DatabaseMaintenance {
 extension AppDatabase {
     static let lastMaintenanceKey = "maintenance.lastRun"
 
-    /// Rewrites the database file without free pages and empties the WAL. Runs on GRDB's writer
-    /// queue, never on the main thread. Clear History (all time) and clearing icons schedule it
+    /// Rewrites the database file without free pages and empties the WAL. Runs on the database's
+    /// writer queue, never on the main thread. Clear History (all time) and clearing icons schedule it
     /// on their own; call it directly only for tests.
     public func compact() async throws {
         let writer = writer
@@ -93,7 +94,7 @@ extension AppDatabase {
             // database and truncates the WAL to zero bytes. A reader still open can keep the
             // checkpoint from truncating; the next one will.
             try db.execute(sql: "VACUUM")
-            _ = try? db.checkpoint(.truncate)
+            try? db.checkpoint(.truncate)
         }
     }
 
@@ -165,7 +166,7 @@ extension AppDatabase {
         defer { Signposts.signposter.endInterval("storage.maintenance", signpost) }
         let report = ReportBox()
         // History pruning goes through the one history writer, after the visits it has buffered.
-        try await historyRecorder.afterBufferedWrites { writer in
+        try await historyRecorder.afterBufferedWrites { (writer: any DatabaseWriter) in
             let pruned = try await writer.write { db in
                 try Self.prune(now: now, lastRun: lastRun, maxPlaces: maxPlaces, maxAge: maxAge, in: db)
             }

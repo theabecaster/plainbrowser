@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 @testable import Storage
 import Testing
 
@@ -189,15 +189,18 @@ import Testing
         #expect(try await database.searchHistory("tide").isEmpty)
     }
 
-    @Test func migrationAddsTheCountToAnExistingHistory() throws {
-        let queue = try DatabaseQueue()
-        try AppDatabase.migrator.migrate(queue, upTo: "v15.closedSplitFocus")
-        try queue.write { db in
+    @Test func migrationAddsTheCountToAnExistingHistory() async throws {
+        let migration = try SteppedMigration(upTo: "v15.closedSplitFocus")
+        try await migration.writer.write { db in
             try db.execute(sql: "INSERT INTO historyVisit (url, title, visitedAt, kind) VALUES ('https://a.example/', 'A', '2026-11-01 10:00:00.000', 0)")
         }
-        try AppDatabase.migrator.migrate(queue)
-        let count = try queue.read { db in try Row.fetchOne(db, sql: "SELECT count FROM historyVisit")! }
-        #expect(count["count"] as Int? == nil, "a visit recorded before stands for one")
+        try migration.finish()
+        let (visits, counted) = try await migration.writer.read { db in
+            (try Int.fetchOne(db, sql: "SELECT count(*) FROM historyVisit") ?? 0,
+             try Int.fetchOne(db, sql: "SELECT count(*) FROM historyVisit WHERE count IS NOT NULL") ?? 0)
+        }
+        #expect(visits == 1)
+        #expect(counted == 0, "a visit recorded before stands for one")
     }
 
     /// SQLite narrows the favorites before the exact match, and never drops one the exact match
@@ -212,7 +215,7 @@ import Testing
         ])
         let inputs = ["café menu", "cafe", "50% off_", "50_ off", "sh", "ot"]
         let found = try await database.writer.read { db in
-            try inputs.map { try AppDatabase.favoriteMatches($0, in: db).map(\.title) }
+            try inputs.map { try AppDatabase.favoriteMatches($0, in: db.grdb).map(\.title) } // BRIDGE
         }
         #expect(found[0] == ["Café Menu"])
         #expect(found[1] == ["Café Menu", "Shop"], "folded, and through the percent escape")
@@ -231,7 +234,7 @@ import Testing
         }
         favorites.append(ImportedFavorite(url: url("https://tides.example/"), title: "Harbor"))
         _ = try await database.importFavorites(favorites)
-        let found = try await database.writer.read { db in try AppDatabase.favoriteMatches("tide", in: db) }
+        let found = try await database.writer.read { db in try AppDatabase.favoriteMatches("tide", in: db.grdb) } // BRIDGE
         #expect(found.count == FixedChoices.favoriteMatchLimit + 1, "the best ranked, and the top hit past the cut")
         #expect(found.contains { $0.url == url("https://tides.example/") })
         #expect(found.first?.title == "Tide table 0", "returned in the favorites' own order")
@@ -246,7 +249,7 @@ import Testing
             ImportedFavorite(url: url("https://tide\($0).example/"), title: "Harbor \($0)")
         }
         _ = try await database.importFavorites(favorites)
-        let found = try await database.writer.read { db in try AppDatabase.favoriteMatches("tide", in: db) }
+        let found = try await database.writer.read { db in try AppDatabase.favoriteMatches("tide", in: db.grdb) } // BRIDGE
         #expect(found.first?.title == "Tide charts")
         #expect(found.count == FixedChoices.favoriteMatchLimit)
     }
@@ -260,7 +263,7 @@ import Testing
         }
         favorites.append(ImportedFavorite(url: url("https://reader@tides.example/"), title: "Tide reader"))
         _ = try await database.importFavorites(favorites)
-        let found = try await database.writer.read { db in try AppDatabase.favoriteMatches("tide", in: db) }
+        let found = try await database.writer.read { db in try AppDatabase.favoriteMatches("tide", in: db.grdb) } // BRIDGE
         #expect(found.contains { $0.url == url("https://reader@tides.example/") })
     }
 
@@ -274,7 +277,7 @@ import Testing
         // Spelled as the key reduces to the host: `www.`, two slashes, a fragment.
         favorites.append(ImportedFavorite(url: url("https://www.tides.example//#top"), title: "Tides home"))
         _ = try await database.importFavorites(favorites)
-        let found = try await database.writer.read { db in try AppDatabase.favoriteMatches("tides", in: db) }
+        let found = try await database.writer.read { db in try AppDatabase.favoriteMatches("tides", in: db.grdb) } // BRIDGE
         #expect(found.contains { $0.url == url("https://tides.example/charts") })
         #expect(found.contains { $0.url == url("https://www.tides.example//#top") })
     }
@@ -289,7 +292,7 @@ import Testing
         favorites.append(ImportedFavorite(url: url("https://www.inbox.example/"), title: "Tide inbox"))
         favorites.append(ImportedFavorite(url: url("https://charts.example/"), title: "Tide charts"))
         _ = try await database.importFavorites(favorites)
-        let found = try await database.writer.read { db in try AppDatabase.favoriteMatches("tide", in: db) }
+        let found = try await database.writer.read { db in try AppDatabase.favoriteMatches("tide", in: db.grdb) } // BRIDGE
         #expect(found.map { $0.url.host() } == ["inbox.example", "charts.example"], "one per page, and the other page kept")
         #expect(found.first?.title == "Tide view 0", "the best ranked variant stands for the page")
     }
@@ -306,7 +309,7 @@ import Testing
         let worst = try await database.writer.read { db in
             try ["s", "si", "sit", "site1", "bookmark 12"].map { text in
                 var matched = 0
-                let time = try clock.measure { matched = try AppDatabase.favoriteMatches(text, in: db).count }
+                let time = try clock.measure { matched = try AppDatabase.favoriteMatches(text, in: db.grdb).count } // BRIDGE
                 #expect(matched > 0, "\(text)")
                 return time
             }.max() ?? .zero

@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 
 /// The one writer of history. Buffers changes from page loads and writes them in batches, and
 /// runs deletes in order with those batches.
@@ -16,6 +16,9 @@ import GRDB
 /// database could reorder a delete and a buffered visit.
 public actor HistoryRecorder {
     private let writer: any DatabaseWriter
+    /// Both handles on the database, for the GRDB-writer form of `afterBufferedWrites` that
+    /// `Shims+LaneA.swift` keeps until Sync is ported. Close-out X removes it.
+    let writers: StorageWriters
     private let interval: Duration
     private let batchSize: Int
     private var pending: [HistoryChange] = []
@@ -35,15 +38,16 @@ public actor HistoryRecorder {
         interval: Duration = FixedChoices.historyFlushInterval,
         batchSize: Int = FixedChoices.historyFlushBatchSize
     ) {
-        self.init(writer: database.writer, interval: interval, batchSize: batchSize)
+        self.init(writers: database.writers, interval: interval, batchSize: batchSize)
     }
 
     init(
-        writer: any DatabaseWriter,
+        writers: StorageWriters,
         interval: Duration = FixedChoices.historyFlushInterval,
         batchSize: Int = FixedChoices.historyFlushBatchSize
     ) {
-        self.writer = writer
+        writer = writers.plain
+        self.writers = writers
         self.interval = interval
         self.batchSize = max(1, batchSize)
     }

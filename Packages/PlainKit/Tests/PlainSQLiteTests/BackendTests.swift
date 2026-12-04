@@ -114,6 +114,28 @@ import Testing
         #expect(traced.map(\.expandedSQL) == ["SELECT 41 + 1"])
     }
 
+    /// The raw handle is the connection the operation runs on: what the C API changes through it
+    /// the operation sees, and readers get their own connection.
+    @Test(arguments: WriterKind.allCases)
+    func sqliteConnectionIsTheOperationsConnection(_ kind: WriterKind) async throws {
+        let database = try TestDatabase(kind)
+        let changes = try await database.writer.writeWithoutTransaction { db in
+            try db.execute(sql: "CREATE TABLE t (a)")
+            #expect(sqlite3_exec(db.sqliteConnection, "INSERT INTO t VALUES (1), (2)", nil, nil, nil) == SQLITE_OK)
+            #expect(sqlite3_get_autocommit(db.sqliteConnection) != 0)
+            return (db.changesCount, try Int.fetchOne(db, sql: "SELECT count(*) FROM t"))
+        }
+        #expect(changes.0 == 2 && changes.1 == 2)
+        let readerSees = try await database.writer.read { db in
+            var statement: OpaquePointer?
+            #expect(sqlite3_prepare_v2(db.sqliteConnection, "SELECT count(*) FROM t", -1, &statement, nil) == SQLITE_OK)
+            defer { sqlite3_finalize(statement) }
+            #expect(sqlite3_step(statement) == SQLITE_ROW)
+            return sqlite3_column_int64(statement, 0)
+        }
+        #expect(readerSees == 2)
+    }
+
     @Test(arguments: WriterKind.allCases)
     func bootstrapAccess(_ kind: WriterKind) throws {
         let database = try TestDatabase(kind)

@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 @testable import Storage
 import Synchronization
 import Testing
@@ -178,7 +178,7 @@ import Testing
     @Test func archiveOverTheCapDropsTheOldestWithTheirStateFiles() async throws {
         let database = try AppDatabase.inMemory()
         defer { try? FileManager.default.removeItem(at: database.tabStates.directory) }
-        let writer = TabSessionWriter(writer: database.writer, tabStates: database.tabStates, delay: .zero, archiveLimit: 2)
+        let writer = TabSessionWriter(writers: database.writers, tabStates: database.tabStates, delay: .zero, archiveLimit: 2)
         let entries = (0 ..< 3).map { TabEntry(url: url("t\($0)"), createdAt: t0) }
         for entry in entries { try await database.tabStates.write(Data([1]), for: entry.id) }
         for (index, entry) in entries.enumerated() {
@@ -306,7 +306,7 @@ import Testing
             })
             try db.execute(sql: "CREATE TEMP TRIGGER failOnce BEFORE INSERT ON tabWindow BEGIN SELECT plainFailOnce(); END")
         }
-        let writer = TabSessionWriter(writer: database.writer, tabStates: database.tabStates, delay: .seconds(60))
+        let writer = TabSessionWriter(writers: database.writers, tabStates: database.tabStates, delay: .seconds(60))
         let window = WindowID()
         let a = TabEntry(title: "first", createdAt: t0)
         writer.enqueue(.session(TabSession(windows: [WindowSession(id: window, tabIDs: [a.id], panes: [a.id], focusedPane: 0)], tabs: [a])))
@@ -362,10 +362,10 @@ import Testing
     // MARK: Migration
 
     @Test func tabsSavedBeforeWindowsLoadIntoTheFirstWindowInOrder() throws {
-        let queue = try DatabaseQueue()
+        let queue = try InMemoryDatabase()
         try AppDatabase.migrator.migrate(queue, upTo: "v3.siteIndex")
         let ids = [UUID(), UUID()]
-        try queue.write { db in
+        try queue.bootstrapWrite { db in
             for (position, id) in ids.enumerated().reversed() {
                 try db.execute(
                     sql: "INSERT INTO tab (id, url, title, position, lastActiveAt, isArchived) VALUES (?, ?, ?, ?, ?, 0)",
@@ -374,7 +374,7 @@ import Testing
             }
         }
         try AppDatabase.migrator.migrate(queue)
-        let session = try queue.read { db in try AppDatabase.readTabSession(db) }
+        let session = try queue.bootstrapRead { db in try AppDatabase.readTabSession(db) }
         #expect(session.windows.isEmpty)
         let store = TabStore(session: session)
         #expect(store.windows[0].tabIDs == ids)

@@ -1,0 +1,953 @@
+{
+  "scenario" : "PrivacyReport",
+  "steps" : [
+    {
+      "call" : "privacyReport() empty",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : {
+        "siteCount" : 0,
+        "sites" : [
+
+        ],
+        "trackerCount" : 0,
+        "trackers" : [
+
+        ]
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "int:19763"
+          ],
+          "expanded" : "SELECT tracker, count(DISTINCT site) AS n FROM trackerBlock WHERE day >= 19763\nGROUP BY tracker ORDER BY n DESC, tracker ASC",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT tracker, count(DISTINCT site) AS n FROM trackerBlock WHERE day >= ?\nGROUP BY tracker ORDER BY n DESC, tracker ASC"
+        },
+        {
+          "decodedArguments" : [
+            "int:19763"
+          ],
+          "expanded" : "SELECT site, count(DISTINCT tracker) AS n FROM trackerBlock WHERE day >= 19763\nGROUP BY site ORDER BY n DESC, site ASC",
+          "index" : 3,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT site, count(DISTINCT tracker) AS n FROM trackerBlock WHERE day >= ?\nGROUP BY site ORDER BY n DESC, site ASC"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 4,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 5,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "recordBlockedTrackers(t1 on www.a.example)",
+      "dumps" : {
+        "trackerBlock" : {
+          "columns" : [
+            "day",
+            "site",
+            "tracker",
+            "lastBlockedAt"
+          ],
+          "rows" : [
+            [
+              "integer:19791",
+              "text:612e6578616d706c65",
+              "text:74312e6578616d706c65",
+              "text:323032342d30332d31302030303a30303a30302e303030"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear",
+          "index" : 1,
+          "kind" : "application",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear"
+        },
+        {
+          "decodedArguments" : [
+            "int:19791",
+            "text:a.example",
+            "text:t1.example",
+            "text:2024-03-10 00:00:00.000"
+          ],
+          "expanded" : "INSERT INTO trackerBlock (day, site, tracker, lastBlockedAt) VALUES (19791, 'a.example', 't1.example', '2024-03-10 00:00:00.000')\nON CONFLICT(day, site, tracker) DO UPDATE SET lastBlockedAt = max(lastBlockedAt, excluded.lastBlockedAt)",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO trackerBlock (day, site, tracker, lastBlockedAt) VALUES (?, ?, ?, ?)\nON CONFLICT(day, site, tracker) DO UPDATE SET lastBlockedAt = max(lastBlockedAt, excluded.lastBlockedAt)"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "recordBlockedTrackers(t1, t2, t1 on b)",
+      "dumps" : {
+        "trackerBlock" : {
+          "columns" : [
+            "day",
+            "site",
+            "tracker",
+            "lastBlockedAt"
+          ],
+          "rows" : [
+            [
+              "integer:19791",
+              "text:612e6578616d706c65",
+              "text:74312e6578616d706c65",
+              "text:323032342d30332d31302030303a30303a30302e303030"
+            ],
+            [
+              "integer:19791",
+              "text:622e6578616d706c65",
+              "text:74312e6578616d706c65",
+              "text:323032342d30332d31302030303a30313a30302e303030"
+            ],
+            [
+              "integer:19791",
+              "text:622e6578616d706c65",
+              "text:74322e6578616d706c65",
+              "text:323032342d30332d31302030303a30313a30302e303030"
+            ]
+          ]
+        }
+      },
+      "ordered" : false,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear",
+          "index" : 1,
+          "kind" : "application",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear"
+        },
+        {
+          "decodedArguments" : [
+            "int:19791",
+            "text:b.example",
+            "text:t1.example",
+            "text:2024-03-10 00:01:00.000"
+          ],
+          "expanded" : "INSERT INTO trackerBlock (day, site, tracker, lastBlockedAt) VALUES (19791, 'b.example', 't1.example', '2024-03-10 00:01:00.000')\nON CONFLICT(day, site, tracker) DO UPDATE SET lastBlockedAt = max(lastBlockedAt, excluded.lastBlockedAt)",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO trackerBlock (day, site, tracker, lastBlockedAt) VALUES (?, ?, ?, ?)\nON CONFLICT(day, site, tracker) DO UPDATE SET lastBlockedAt = max(lastBlockedAt, excluded.lastBlockedAt)"
+        },
+        {
+          "decodedArguments" : [
+            "int:19791",
+            "text:b.example",
+            "text:t2.example",
+            "text:2024-03-10 00:01:00.000"
+          ],
+          "expanded" : "INSERT INTO trackerBlock (day, site, tracker, lastBlockedAt) VALUES (19791, 'b.example', 't2.example', '2024-03-10 00:01:00.000')\nON CONFLICT(day, site, tracker) DO UPDATE SET lastBlockedAt = max(lastBlockedAt, excluded.lastBlockedAt)",
+          "index" : 3,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO trackerBlock (day, site, tracker, lastBlockedAt) VALUES (?, ?, ?, ?)\nON CONFLICT(day, site, tracker) DO UPDATE SET lastBlockedAt = max(lastBlockedAt, excluded.lastBlockedAt)"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 4,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "recordBlockedTrackers(t1 on a, later same day)",
+      "dumps" : {
+        "trackerBlock" : {
+          "columns" : [
+            "day",
+            "site",
+            "tracker",
+            "lastBlockedAt"
+          ],
+          "rows" : [
+            [
+              "integer:19791",
+              "text:612e6578616d706c65",
+              "text:74312e6578616d706c65",
+              "text:323032342d30332d31302030303a30323a30302e303030"
+            ],
+            [
+              "integer:19791",
+              "text:622e6578616d706c65",
+              "text:74312e6578616d706c65",
+              "text:323032342d30332d31302030303a30313a30302e303030"
+            ],
+            [
+              "integer:19791",
+              "text:622e6578616d706c65",
+              "text:74322e6578616d706c65",
+              "text:323032342d30332d31302030303a30313a30302e303030"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear",
+          "index" : 1,
+          "kind" : "application",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear"
+        },
+        {
+          "decodedArguments" : [
+            "int:19791",
+            "text:a.example",
+            "text:t1.example",
+            "text:2024-03-10 00:02:00.000"
+          ],
+          "expanded" : "INSERT INTO trackerBlock (day, site, tracker, lastBlockedAt) VALUES (19791, 'a.example', 't1.example', '2024-03-10 00:02:00.000')\nON CONFLICT(day, site, tracker) DO UPDATE SET lastBlockedAt = max(lastBlockedAt, excluded.lastBlockedAt)",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO trackerBlock (day, site, tracker, lastBlockedAt) VALUES (?, ?, ?, ?)\nON CONFLICT(day, site, tracker) DO UPDATE SET lastBlockedAt = max(lastBlockedAt, excluded.lastBlockedAt)"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "recordBlockedTrackers(t3 on old site, 60 days ago)",
+      "dumps" : {
+        "trackerBlock" : {
+          "columns" : [
+            "day",
+            "site",
+            "tracker",
+            "lastBlockedAt"
+          ],
+          "rows" : [
+            [
+              "integer:19732",
+              "text:6f6c642e6578616d706c65",
+              "text:74332e6578616d706c65",
+              "text:323032342d30312d31312030303a30303a30302e303030"
+            ],
+            [
+              "integer:19791",
+              "text:612e6578616d706c65",
+              "text:74312e6578616d706c65",
+              "text:323032342d30332d31302030303a30323a30302e303030"
+            ],
+            [
+              "integer:19791",
+              "text:622e6578616d706c65",
+              "text:74312e6578616d706c65",
+              "text:323032342d30332d31302030303a30313a30302e303030"
+            ],
+            [
+              "integer:19791",
+              "text:622e6578616d706c65",
+              "text:74322e6578616d706c65",
+              "text:323032342d30332d31302030303a30313a30302e303030"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear",
+          "index" : 1,
+          "kind" : "application",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear"
+        },
+        {
+          "decodedArguments" : [
+            "int:19732",
+            "text:old.example",
+            "text:t3.example",
+            "text:2024-01-11 00:00:00.000"
+          ],
+          "expanded" : "INSERT INTO trackerBlock (day, site, tracker, lastBlockedAt) VALUES (19732, 'old.example', 't3.example', '2024-01-11 00:00:00.000')\nON CONFLICT(day, site, tracker) DO UPDATE SET lastBlockedAt = max(lastBlockedAt, excluded.lastBlockedAt)",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO trackerBlock (day, site, tracker, lastBlockedAt) VALUES (?, ?, ?, ?)\nON CONFLICT(day, site, tracker) DO UPDATE SET lastBlockedAt = max(lastBlockedAt, excluded.lastBlockedAt)"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "privacyReport(now)",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : {
+        "siteCount" : 2,
+        "sites" : [
+          {
+            "count" : 2,
+            "name" : "text:622e6578616d706c65"
+          },
+          {
+            "count" : 1,
+            "name" : "text:612e6578616d706c65"
+          }
+        ],
+        "trackerCount" : 2,
+        "trackers" : [
+          {
+            "count" : 2,
+            "name" : "text:74312e6578616d706c65"
+          },
+          {
+            "count" : 1,
+            "name" : "text:74322e6578616d706c65"
+          }
+        ]
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "int:19763"
+          ],
+          "expanded" : "SELECT tracker, count(DISTINCT site) AS n FROM trackerBlock WHERE day >= 19763\nGROUP BY tracker ORDER BY n DESC, tracker ASC",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT tracker, count(DISTINCT site) AS n FROM trackerBlock WHERE day >= ?\nGROUP BY tracker ORDER BY n DESC, tracker ASC"
+        },
+        {
+          "decodedArguments" : [
+            "int:19763"
+          ],
+          "expanded" : "SELECT site, count(DISTINCT tracker) AS n FROM trackerBlock WHERE day >= 19763\nGROUP BY site ORDER BY n DESC, site ASC",
+          "index" : 3,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT site, count(DISTINCT tracker) AS n FROM trackerBlock WHERE day >= ?\nGROUP BY site ORDER BY n DESC, site ASC"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 4,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 5,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "deleteHistory(for: https://b.example/x)",
+      "dumps" : {
+        "trackerBlock" : {
+          "columns" : [
+            "day",
+            "site",
+            "tracker",
+            "lastBlockedAt"
+          ],
+          "rows" : [
+            [
+              "integer:19732",
+              "text:6f6c642e6578616d706c65",
+              "text:74332e6578616d706c65",
+              "text:323032342d30312d31312030303a30303a30302e303030"
+            ],
+            [
+              "integer:19791",
+              "text:612e6578616d706c65",
+              "text:74312e6578616d706c65",
+              "text:323032342d30332d31302030303a30323a30302e303030"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT plain_sync_tracking()",
+          "index" : 1,
+          "kind" : "application",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "SELECT plain_sync_tracking()"
+        },
+        {
+          "decodedArguments" : [
+            "text:https://b.example/x"
+          ],
+          "expanded" : "DELETE FROM \"historyVisit\" WHERE \"url\" = 'https://b.example/x'",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM \"historyVisit\" WHERE \"url\" = ?"
+        },
+        {
+          "decodedArguments" : [
+            "text:https://b.example/x"
+          ],
+          "expanded" : "DELETE FROM \"historyPlace\" WHERE \"url\" = 'https://b.example/x'",
+          "index" : 3,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM \"historyPlace\" WHERE \"url\" = ?"
+        },
+        {
+          "decodedArguments" : [
+            "text:https://b.example/x"
+          ],
+          "expanded" : "DELETE FROM inputHistory WHERE url = 'https://b.example/x'",
+          "index" : 4,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM inputHistory WHERE url = ?"
+        },
+        {
+          "decodedArguments" : [
+            "text:b.example"
+          ],
+          "expanded" : "DELETE FROM trackerBlock WHERE site = 'b.example'",
+          "index" : 5,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM trackerBlock WHERE site = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 6,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "clearHistory(since: day 9 + 90s)",
+      "dumps" : {
+        "trackerBlock" : {
+          "columns" : [
+            "day",
+            "site",
+            "tracker",
+            "lastBlockedAt"
+          ],
+          "rows" : [
+            [
+              "integer:19732",
+              "text:6f6c642e6578616d706c65",
+              "text:74332e6578616d706c65",
+              "text:323032342d30312d31312030303a30303a30302e303030"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT plain_sync_tracking()",
+          "index" : 1,
+          "kind" : "application",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "SELECT plain_sync_tracking()"
+        },
+        {
+          "decodedArguments" : [
+            "text:2024-03-10 00:01:30.000"
+          ],
+          "expanded" : "DELETE FROM trackerBlock WHERE lastBlockedAt >= '2024-03-10 00:01:30.000'",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM trackerBlock WHERE lastBlockedAt >= ?"
+        },
+        {
+          "decodedArguments" : [
+            "text:2024-03-10 00:01:30.000"
+          ],
+          "expanded" : "DELETE FROM inputHistory WHERE lastUsedAt >= '2024-03-10 00:01:30.000'",
+          "index" : 3,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM inputHistory WHERE lastUsedAt >= ?"
+        },
+        {
+          "decodedArguments" : [
+            "text:2024-03-10 00:01:30.000"
+          ],
+          "expanded" : "SELECT DISTINCT url FROM historyVisit WHERE visitedAt >= '2024-03-10 00:01:30.000'",
+          "index" : 4,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT DISTINCT url FROM historyVisit WHERE visitedAt >= ?"
+        },
+        {
+          "decodedArguments" : [
+            "text:2024-03-10 00:01:30.000"
+          ],
+          "expanded" : "DELETE FROM \"historyVisit\" WHERE \"visitedAt\" >= '2024-03-10 00:01:30.000'",
+          "index" : 5,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM \"historyVisit\" WHERE \"visitedAt\" >= ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 6,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "privacyReport(now) after",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : {
+        "siteCount" : 0,
+        "sites" : [
+
+        ],
+        "trackerCount" : 0,
+        "trackers" : [
+
+        ]
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "int:19763"
+          ],
+          "expanded" : "SELECT tracker, count(DISTINCT site) AS n FROM trackerBlock WHERE day >= 19763\nGROUP BY tracker ORDER BY n DESC, tracker ASC",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT tracker, count(DISTINCT site) AS n FROM trackerBlock WHERE day >= ?\nGROUP BY tracker ORDER BY n DESC, tracker ASC"
+        },
+        {
+          "decodedArguments" : [
+            "int:19763"
+          ],
+          "expanded" : "SELECT site, count(DISTINCT tracker) AS n FROM trackerBlock WHERE day >= 19763\nGROUP BY site ORDER BY n DESC, site ASC",
+          "index" : 3,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT site, count(DISTINCT tracker) AS n FROM trackerBlock WHERE day >= ?\nGROUP BY site ORDER BY n DESC, site ASC"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 4,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 5,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    }
+  ]
+}

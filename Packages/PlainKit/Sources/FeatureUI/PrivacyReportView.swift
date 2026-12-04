@@ -51,7 +51,7 @@ extension Wording {
     static func trackers(_ count: Int) -> String { count == 1 ? "1 tracker" : "\(count) trackers" }
     static func sites(_ count: Int) -> String { count == 1 ? "1 site" : "\(count) sites" }
     static let privacyReportFooter = "Known trackers Plain stopped from loading. The report stays on this device and is removed with Clear History and Data."
-    static let privacyReportPrivateFooter = "Known trackers Plain stopped from loading on this page. Private tabs aren't saved in the last 30 days."
+    static let privacyReportPrivateFooter = "Known trackers Plain stopped from loading on this page. Private tabs are never added to Last 30 Days."
     static let privacyReportEmpty = "No trackers blocked in the last 30 days."
     static let privacyReportReadFailed = "Plain couldn't load the Privacy Report."
     static let privacyReportSettingsFooter = "Trackers Plain blocked in the last 30 days, on this device."

@@ -271,11 +271,12 @@ import Testing
             ImportedFavorite(url: url("https://page\($0).example/"), title: "Tides table \($0)")
         }
         favorites.append(ImportedFavorite(url: url("https://tides.example/charts"), title: "Charts"))
-        favorites.append(ImportedFavorite(url: url("https://tides.example/"), title: "Tides home"))
+        // Spelled as the key reduces to the host: `www.`, two slashes, a fragment.
+        favorites.append(ImportedFavorite(url: url("https://www.tides.example//#top"), title: "Tides home"))
         _ = try await database.importFavorites(favorites)
         let found = try await database.writer.read { db in try AppDatabase.favoriteMatches("tides", in: db) }
         #expect(found.contains { $0.url == url("https://tides.example/charts") })
-        #expect(found.contains { $0.url == url("https://tides.example/") })
+        #expect(found.contains { $0.url == url("https://www.tides.example//#top") })
     }
 
     /// Variants of one page (fragments, `www.`, a trailing slash) count once toward the cut, as

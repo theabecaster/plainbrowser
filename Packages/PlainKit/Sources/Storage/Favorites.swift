@@ -237,19 +237,13 @@ extension AppDatabase {
                     break
                 }
             }
-            // Still a host, and the top hit is a deeper page: the host's own page, looked up by
-            // its few spellings (scheme, `www.`, the slash, a fragment or a user name, which the
-            // key drops) rather than read through every favorite.
+            // Still a host, and the top hit is a deeper page: the host's own page. SQLite keeps
+            // the favorites whose address holds the host anywhere (any spelling the key reduces to
+            // it: scheme, `www.`, slashes, a fragment, a user name); the key decides.
             if let lead, !prefix.contains("/"), !prefix.contains("?") {
                 let host = AddressBarSuggestions.siteKey(lead)
                 if host.hasPrefix(prefix), lead != host, pages[host] == nil {
-                    let spellings = ["http://", "https://"].flatMap { scheme in
-                        ["", "www."].flatMap { www in ["", "/"].map { scheme + www + host + $0 } }
-                    }
-                    let patterns = spellings.map { escaped($0) + "#%" } + ["%@", "%@www."].map { $0 + escaped(host) + "%" }
-                    let marks = Array(repeating: "?", count: spellings.count).joined(separator: ",")
-                    let likes = Array(repeating: "url LIKE ? ESCAPE '\\'", count: patterns.count).joined(separator: " OR ")
-                    let site = try cursor("url IN (\(marks)) OR \(likes)", spellings + patterns)
+                    let site = try cursor("url LIKE ? ESCAPE '\\'", ["%" + escaped(host) + "%"])
                     while let row = try site.next() {
                         if let root = match(row), root.key == host { keep(root); break }
                     }

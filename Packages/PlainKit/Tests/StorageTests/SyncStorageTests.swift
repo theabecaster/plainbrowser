@@ -141,3 +141,30 @@ import Testing
         #expect(payload.fingerprint != SyncPayload.favorite(url: page, title: "B").fingerprint)
     }
 }
+
+/// What change tracking adds to history writes (the page-load path), in memory.
+@Suite struct SyncTrackingCostTests {
+    private func write(_ database: AppDatabase) async throws -> Duration {
+        let clock = ContinuousClock()
+        let start = clock.now
+        for batch in 0..<20 {
+            let visits = (0..<50).map { index in
+                HistoryChange.visit(HistoryVisit(
+                    url: URL(string: "https://site\(index).example/page\(batch)")!, title: "Page", visitedAt: Date()))
+            }
+            try await database.apply(visits)
+        }
+        return clock.now - start
+    }
+
+    @Test func trackingAddsLittleToHistoryWrites() async throws {
+        let off = try AppDatabase.inMemory()
+        let on = try AppDatabase.inMemory()
+        try await on.startSyncTracking()
+        _ = try await write(try AppDatabase.inMemory()) // warm-up
+        let without = try await write(off)
+        let with = try await write(on)
+        print("[plain-measure] 1,000 visits in 20 batches: tracking off \(without), on \(with)")
+        #expect(with < without * 2)
+    }
+}

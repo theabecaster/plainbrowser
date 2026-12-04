@@ -1,6 +1,6 @@
 # Messages: storage contract
 
-Status: spec, revision 3, 2026-12-04, phase 0 (plan `docs/research/messages.md` §13 item 4).
+Status: spec, revision 4, 2026-12-04, phase 0 (plan `docs/research/messages.md` §13 item 4).
 What the app's `messages.sqlite` stores, how it is written and read, and what it needs from
 Plain's own SQLite layer (`PlainSQLite`, `docs/research/grdb-removal.md` and
 `docs/research/own-sqlite-design.md` on branch `own-sqlite`). Docs only; nothing is built.
@@ -31,11 +31,12 @@ Assumptions the lead reconciles with the other phase 0 specs.
 | D7 | wire | A send's answer carries the conversation `seq`. A refused send (stale membership, stale prekey, changed device list) records nothing on the server, so the same client id may be resealed. A client id reused with a different bundle hash gets a distinct refusal, `id_reused`. |
 | D8 | wire | Each queue entry carries its queue number and the server's time. A page tells the client when the queue is drained. |
 | D9 | wire | Read positions are sent to the server by their own request, not as envelopes. |
-| D10 | notifications, wire | Which messages count in the badge (`counted`), and the per-device `push_ref`. `GET /unread` returns `{badge, conversations: [{id, unread, pings, read_seq}]}`. The event stream tells a device when another device of the account moved a read position. |
-| D13 | wire, protocol | `finalize` returns the object's deletion time `expires_at`; the sender puts it in the sealed attachment reference; a download answer repeats it. The unsend window is checked on the sender timestamps of the unsend and its target. The server's duplicate key for a send is (sender account, sender device, client id), so `id_reused` proves that a bundle from this device with this id was committed, self copy included. |
-| D14 | auth | The session token and its expiry live in the Keychain (plan §8, `Session`); the database stores no session metadata. Sign Out revokes the token on the server. |
+| D10 | notifications, wire | Which messages count in the badge (`counted`), and the per-device `push_ref`. `GET /unread` returns `{badge, conversations: [{id, unread, pings, read_seq}]}`; this spec needs each conversation's `last_seq` added (the highest `seq` the summary counted). The event stream tells a device when another device of the account moved a read position. |
 | D11 | UX plan | Handoff records (Share extension), Save for Later (7 days), Sign Out wording. Strings this spec needs (section 13) are added to the UX string inventory, not invented here. |
 | D12 | SQLite layer | The step-1 contract as committed on `own-sqlite` at `25449168`: `DatabasePool(path:label:prepare:)`, `read`, `write`, `writeWithoutTransaction`, `bootstrapWrite`, `observe(tracking:)`, `afterNextTransaction`, `releaseMemory`, `close`, `Migrator`, `DatabaseError.resultCode`. |
+| D13 | wire, protocol | `finalize` returns the object's deletion time `expires_at`; the sender puts it in the sealed attachment reference; a download answer repeats it. The unsend window is checked on the sender timestamps of the unsend and its target. The server's duplicate key for a send is (sender account, sender device, client id), so `id_reused` proves that a bundle from this device with this id was committed, self copy included. |
+| D14 | auth | The session token and its expiry live in the Keychain (plan §8, `Session`); the database stores no session metadata. Sign Out revokes the token on the server. |
+| D15 | auth | When the session token no longer works, the account owner can re-authenticate (Sign in with Apple or passkey) to finish a pending Delete Account. |
 
 ## 3. Files, locations and protection
 
@@ -199,6 +200,7 @@ CREATE TABLE conversation (
   unread_badge INTEGER NOT NULL DEFAULT 0,
   unread_pings INTEGER NOT NULL DEFAULT 0,
   summary_unread INTEGER NOT NULL DEFAULT 0,
+  summary_last_seq INTEGER NOT NULL DEFAULT 0,
   marked_unread INTEGER NOT NULL DEFAULT 0,
   pin_order INTEGER,
   muted_until INTEGER,
@@ -339,7 +341,7 @@ CREATE TABLE attachment (
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX attachment_on_message ON attachment(message_id);
-CREATE INDEX attachment_on_open ON attachment(state, expires_at) WHERE state IN (0, 1, 3, 10, 11, 12, 13);
+CREATE INDEX attachment_on_open ON attachment(state, expires_at) WHERE state IN (0, 1, 3, 10, 11, 12);
 
 CREATE TABLE outbox (
   id INTEGER PRIMARY KEY,
@@ -351,6 +353,7 @@ CREATE TABLE outbox (
   membership_version INTEGER,
   bundle BLOB,
   bundle_hash BLOB,
+  rollback BLOB,
   state INTEGER NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0,
   next_attempt_at INTEGER NOT NULL,
@@ -466,7 +469,7 @@ END;
 | `message.state` | 0 queued, 1 sent, 2 failed, 3 received, 4 unsent |
 | `attachment.kind` | 0 photo, 1 video, 2 card image, 3 avatar |
 | `attachment.direction` | 0 incoming, 1 outgoing |
-| `attachment.state` | incoming: 0 remote, 1 downloading, 2 stored, 3 failed, 4 expired, 5 deleted; outgoing: 10 local, 11 uploading, 12 finalized, 13 sent, 14 cancelled |
+| `attachment.state` | incoming: 0 remote, 1 downloading, 2 stored, 3 failed, 4 expired, 5 deleted; outgoing until accepted: 10 local, 11 uploading, 12 finalized, 14 cancelled; once accepted an outgoing row uses 0 to 5 like an incoming one (S12.4) |
 | `outbox.kind` | 0 message, 1 edit, 2 unsend, 3 reaction, 4 receipt, 5 control (membership) |
 | `outbox.state` | 0 waiting (attachments not finalized), 1 ready, 2 sealed, 3 failed, 4 expired |
 | `outbox.source` | 0 app, 1 Share extension handoff |
@@ -488,8 +491,11 @@ END;
   `keep_until` (30 days).
 - `conversation.preview_message_id`: the list row's preview. Not a foreign key; it is recomputed in
   the same transaction as any change to the newest messages.
-- `conversation.summary_unread`: this conversation's `unread` in the last `GET /unread` (D10),
-  lowered by local reads until the next summary (S6.11).
+- `conversation.summary_unread`, `summary_last_seq`: this conversation's `unread` and `last_seq`
+  in the last `GET /unread` (D10), `summary_unread` lowered by local reads until the next summary
+  (S6.11).
+- `outbox.rollback`: for an optimistic edit or reaction, the state it replaced, so a refusal can
+  restore it (S6.15).
 - `conversation.read_seq`: the account's read position (max of local reads, summaries and pushes);
   `read_seq_sent`: what this device last told the server.
 - `account.device_key_hash`: SHA-256 of this device's Ed25519 public key. It binds the file to
@@ -575,9 +581,12 @@ batch.
   - **unsend erases, in one transaction:** `body` and every `card_*` column set to NULL (the FTS
     trigger removes the words), state 4; its `message_edit`, `reaction`, `message_evidence` and
     `pending_effect` rows deleted; its attachments set `deleted` with `key` NULL, keeping
-    `file_name` until the file is gone (S12.5); outbox items that target it and are not yet `sealed` deleted; drafts
+    `file_name` until the file is gone (S12.5); other outbox items that target it and are not yet `sealed` deleted; drafts
     replying to it lose the reply. Replies that quote it show "Original message not available".
-    An own message unsent before it was accepted is cancelled: its outbox row is deleted.
+    An own message unsent before it was ever POSTed (outbox `waiting` or `ready`) is cancelled:
+    its outbox row is deleted and nothing is sent. Once `sealed`, the send may already be on the
+    server, so it is kept until answered, and the unsend is queued after it (S6.16 keeps the
+    order); the local erasure happens at once either way.
 - **S6.7 Cursor.** The same transaction sets `account.queue_committed = max(queue_committed,
   last queue number of the batch)`; it never decreases. Invariant: every queue number at or below
   `queue_committed` is complete or has a `queue_hold` row. A crash before `COMMIT` loses the
@@ -612,23 +621,30 @@ batch.
 - **S6.11** Two numbers, kept apart:
   - **Rows** (bold, and each row's own count) come from local messages: `unread_count`.
   - **The caption** shows the server's count (owner decision, notifications doc):
-    `SUM(summary_unread)` over active conversations. A summary replaces `summary_unread` for every
-    conversation it lists and sets 0 for active conversations it omits. Until the next summary, a
-    local read of a conversation sets `summary_unread = min(summary_unread, unread_badge)` after the
-    recount, so a partial read lowers it by what the user actually read, and a full read clears
-    it.
+    `SUM(summary_unread)` over active conversations. A summary replaces `summary_unread` and
+    `summary_last_seq` for every conversation it lists and sets `summary_unread` to 0 for active
+    conversations it omits. Until the next summary, a local read that moves `read_seq` from `a` to
+    `b` subtracts, in the same transaction, the number of local messages with `counted = 1`, not
+    from this account, and `seq` in `(a, min(b, summary_last_seq)]` (never below 0). Only messages
+    the summary counted are subtracted, and only those the user read.
 - **S6.12** The app fetches a summary at idle after launch, on each foreground, after the server
   confirms a read position this device sent, when the stream says another device moved a read
-  position (D10), and 2 s after the last ingest batch that inserted a counted message. `read_seq`
-  only grows: a local read or a summary's `read_seq` sets `read_seq = max(read_seq, value)` and
-  recounts in the same transaction.
+  position (D10), and 2 s after the last ingest batch that inserted a counted message. The engine
+  keeps an in-memory counter of committed local reads; each request notes it, and a response is
+  discarded (and a new request made) when a local read committed after its request started, so an
+  older summary never restores counts the user already read. `read_seq` only grows: a local
+  read or a summary's `read_seq` sets `read_seq = max(read_seq, value)` and recounts in the same
+  transaction.
 
 ### Sending (the outbox)
 
 - **S6.13 Send is one transaction.** A send inserts the `message` row (state queued) and its
   `outbox` row (state `waiting` until every attachment is `finalized`, else `ready`) together, plus
   outgoing attachment rows. An edit, reaction or unsend of the user's applies to the local rows at
-  once, in the same transaction as its outbox item (S6.6's rules and erasure apply). The bubble is
+  once, in the same transaction as its outbox item (S6.6's rules and erasure apply), which stores
+  in `rollback` the content or reaction it replaced. Every outbox item also inserts its own replay
+  record (this account, this device, its client id) in that transaction, so its self copy is
+  recognized as already applied (S6.18). The bubble is
   drawn from the in-memory value before the write returns (`sendMs` is optimistic); the write is
   not on the `sendMs` path.
 - **S6.14 Seal, commit, then send.** Before the first POST, the engine seals the bundle and
@@ -644,7 +660,7 @@ batch.
   | accepted, with `seq` | `message.state` sent unless 4, `seq` and `sort_key` set; outbox row deleted; outgoing attachments `sent` and installed (S12.4) | outbox row deleted; for an edit, `last_effect_seq` = the answer's `seq` |
   | `id_reused` (D7, D13) | as accepted, without a `seq`: a bundle from this device with this id is committed (the Share extension's) and its self copy is coming (S6.18) | outbox row deleted |
   | stale membership, stale prekey, changed device list | back to `ready`, bundle cleared, resealed at once | same |
-  | definitive refusal (blocked, not a member, too large) | outbox `failed`; message failed ("Not Delivered", Retry) | outbox row deleted; an edit is reverted to the content in its `message_edit` row, a reaction to the previous one; an unsend stays erased on this device and the UI says it could not be unsent for everyone (string: D11) |
+  | definitive refusal (blocked, not a member, too large) | outbox `failed`; message failed ("Not Delivered", Retry) | outbox row deleted. An edit or reaction is reverted to its `rollback` state only if no newer own edit or reaction of the same message (or reactor) is applied; otherwise the newer one stands and the refused one is dropped, and an edit's `message_edit` row is removed. An unsend stays erased on this device and the UI says it could not be unsent for everyone (string: D11) |
   | client id older than 30 days | outbox `expired`, message failed. Retry makes a new client id for the same `message` row and a new outbox row | as definitive refusal |
   | network error, timeout, 5xx | stays `sealed`; `next_attempt_at` by backoff 0.5, 1, 2, 5, 15, 30 s (±20 %), then every 60 s while online. Never `failed` on its own before 30 days; the UI shows "Waiting to send" | same |
 
@@ -656,8 +672,10 @@ batch.
   differ.
 
 - **S6.18 Self copies merge.** A self copy (class `self`, "sent by you") is handled by its kind:
-  - an edit, reaction, unsend or receipt of this account's (from another device or the extension)
-    is an effect under S6.6, with this account as author;
+  - an edit, reaction, unsend or receipt of this account's: from this device, its replay record
+    already exists (S6.13), so it is a replay and changes nothing except, for an edit, setting
+    `last_effect_seq` to its `seq` when higher; from another device, it is an effect under S6.6,
+    with this account as author;
   - a message with client id X is matched on `message_on_client` (conversation, this account's
     contact id, X). No row: inserted as an own message, state sent. A row exists: it fills only
     delivery fields: `seq`, `sort_key` and `server_at` when unset, and state sent only when the
@@ -707,8 +725,9 @@ batch.
   2. Copy the payload files to `Outgoing/<client id>-<n>` by durable rename (S3.7); a repeat after
      a crash finds them there.
   3. One transaction: insert the `message` (queued) with `ON CONFLICT(conversation_id, author_id,
-     client_id) DO NOTHING`; one outgoing `attachment` row per payload; and the `outbox` row with
-     `ON CONFLICT(client_id) DO NOTHING`, `source` 1. With `bundle.bin`: the attachments
+     client_id) DO NOTHING`. If that changed no row (a self copy committed since step 1), insert
+     nothing else: this is the self-copy-first path. Otherwise insert one outgoing `attachment`
+     row per payload, the replay record, and the `outbox` row, `source` 1. With `bundle.bin`: the attachments
      `finalized` with its server ids, keys, hashes and `expires_at`, and the outbox `sealed` with
      its exact bytes. Without it: the attachments `local` and the outbox `waiting`, so the app
      uploads, finalizes and seals as for its own sends.
@@ -937,8 +956,11 @@ and the session token are this-device-only Keychain items.
      `Library/Application Support/Messages/`, `Library/Caches/Messages/` and every App Group
      `Messages/` entry except `session`. Local plaintext is gone here, online or not.
   5. The server call named in the marker, with the session token, which is kept until now for
-     this call only. It is idempotent (a repeat, or an already revoked token, counts as done).
-     Offline, it is retried at each launch and foreground.
+     this call only, retried at each launch and foreground while offline. Sign Out: idempotent; a
+     repeat or a rejected token counts as done (the session is gone either way). Delete Account:
+     done only when the server confirms the account is deleted (a repeat after deletion confirms
+     too). If the token is rejected first, the marker stays and Messages asks the user to sign in
+     once to finish deleting the account (D15; string: D11).
   6. Delete the session token from the Keychain, then the marker.
 
   At launch, before anything else touches Messages, a present marker means the remaining steps
@@ -965,7 +987,7 @@ and the session token are this-device-only Keychain items.
 | (outgoing row) | picked | local (10) |
 | local | reserve and PUT start | uploading (11) |
 | uploading | `finalize` succeeds | finalized (12) |
-| finalized | message accepted | sent (13); file installed in `Attachments/` (S12.4) |
+| finalized | message accepted | stored (2) when its file is installed in `Attachments/`, else remote (0) (S12.4) |
 | local, uploading | user cancels or message deleted | cancelled (14); file removed by S12.5 |
 
 - **S12.1** `expires_at` is the server's own deletion time for the object (D13): from the sealed
@@ -984,7 +1006,10 @@ and the session token are this-device-only Keychain items.
 - **S12.4 Sent media is kept.** When a message is accepted (by its POST answer, `id_reused` or
   its self copy), each outgoing attachment's sent file (the compressed one that was uploaded) is
   **copied** from `Outgoing/` into `Attachments/` with S12.2's install steps, and then, in the same
-  transaction that marks the message sent, the row commits `sent` with the new `file_name`. The
+  transaction that marks the message sent, the row commits `stored` (2) with the new `file_name`.
+  When the source is missing (a restore: `Outgoing/` is not backed up), the row commits `remote`
+  (0) with its server id, key and `expires_at`, and downloads like a received attachment; a missing
+  file never holds up the acceptance. The
   `Outgoing/` file is deleted only after that commit, by S13.1, which deletes `Outgoing/` files no
   row references. A crash at any point leaves either the old reference (and the copy as an orphan)
   or the new one (and the source as an orphan); both are swept. So what the user sent is in device
@@ -1091,8 +1116,10 @@ need WAL or `fsync` behavior:
 - **Attachments:** each row of the section 12 table; install crash before the commit; S12.4 and S12.5 with a process death between each step.
 - **Maintenance:** each row of section 13 at its boundary (one millisecond before and after).
 - **Change events:** commit order, none for a rolled-back write (S6.10).
-- **Unread:** S6.11 and S6.12: a summary, a partial local read, a full local read, a read on another device, an omitted conversation and new arrivals, in every order.
-- **Effects:** an original self copy after a local edit and after an unsend (S6.18); unsend at 24 hours and one millisecond past; a failed edit reverts (S6.15).
+- **Unread:** S6.11 and S6.12: a summary counting messages not yet stored locally, a partial local read, a full local read, a read on another device, an omitted conversation, new arrivals, and a summary answered after a local read, in every order.
+- **Handoff race:** a self copy committed between import steps 1 and 3 (S6.21).
+- **Restore:** a `sealed` media send accepted after a restore with `Outgoing/` empty (S12.4).
+- **Effects:** an own edit's self copy before and after its POST answer (applied once, one history row); a refused edit with a newer edit applied; a refused reaction restored from `rollback`; unsend of a `sealed` own send; an original self copy after a local edit and after an unsend (S6.18); unsend at 24 hours and one millisecond past; a failed edit reverts (S6.15).
 - **Trust generation:** a write to each trust table bumps `trust_state` in the same transaction (S6.19).
 
 On the Duo (device proofs, with the plan's §14 list): data protection classes (S3.2); the
@@ -1121,9 +1148,12 @@ workaround for each, so none blocks phase 1.
 
 ## 18. Open questions for the owner
 
-None. Product choices this spec made are inside the plan's decisions; accepted limits are written
-where they apply (S10.1 search in scripts without spaces, S11.3 same-device restore, section 14
-power loss).
+None. Product choices this spec made are inside the plan's decisions. Accepted limits are written
+where they apply: search in scripts without spaces (S10.1), a same-device restore (S11.3), a Retry
+after a restore onto another iPhone (S11.1), self-copy-first handoff media (S6.21), one in-flight
+extension send at sign-out (S11.6), sudden power loss (section 14). Strings this spec needs go to
+the UX inventory (D11): undecryptable message, history could not be read, could not unsend for
+everyone, storage full, sign in to finish deleting the account.
 
 ## 19. Review history
 
@@ -1155,3 +1185,14 @@ power loss).
   survive a restore (S11.1); the 24-hour unsend window checked on receipt (S6.6); exact counter
   invariants (S6.9). Accepted limits added: self-copy-first handoff media is downloaded, not kept
   (S6.21); a Retry after a restore onto another iPhone may duplicate (S11.1).
+- **Round 3 (Codex, 2026-12-04): first run ended without an answer (reran once, as the brief
+  says); the rerun found 6 blocking, 0 polish; all taken in revision 4.** An unsend of a sealed own
+  send is queued after it instead of cancelling (S6.6); own effects reserve their replay record at
+  enqueue and keep a `rollback` state, so self copies apply once and refusals revert only when
+  nothing newer stands (S6.13, S6.15, S6.18); acceptance with a missing `Outgoing/` file commits a
+  downloadable row (S12.4); the handoff import inserts attachments and outbox only when it inserted
+  the message (S6.21); Delete Account needs the server's confirmation, with a sign-in to finish if
+  the token is gone (S11.6, D15); the caption subtracts only counted messages the summary covered
+  and the user read, and stale summaries are discarded (S6.11, S6.12). Round 3 was the last round
+  the brief allows: revision 4 was not reviewed again, so its changes are the review's open
+  residue for the lead.

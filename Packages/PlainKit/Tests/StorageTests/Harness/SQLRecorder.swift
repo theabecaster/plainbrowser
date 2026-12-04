@@ -1,0 +1,227 @@
+import Foundation
+import GRDB
+@testable import Storage
+import Synchronization
+import Testing
+
+/// Collects every statement the writer's connection starts, minus the housekeeping filter
+/// (docs/research/own-sqlite-design.md, section 8). Muted while the harness dumps tables.
+final class SQLRecorder: Sendable {
+    private let statements = Mutex<[RawStatement]>([])
+    private let muted = Mutex(false)
+    private let token: Mutex<Unmanaged<HarnessBackend.TraceBox>?> = Mutex(nil)
+    let writer: any DatabaseWriter
+
+    init(writer: any DatabaseWriter) throws {
+        self.writer = writer
+        let box = try HarnessBackend.attachTrace(to: writer) { [weak self] statement in
+            guard let self, !self.muted.withLock({ $0 }), !Self.isHousekeeping(statement.sql) else { return }
+            self.statements.withLock { $0.append(statement) }
+        }
+        token.withLock { $0 = box }
+    }
+
+    func detach() throws {
+        guard let box = token.withLock({ value -> Unmanaged<HarnessBackend.TraceBox>? in
+            defer { value = nil }
+            return value
+        }) else { return }
+        try HarnessBackend.detachTrace(from: writer, box)
+    }
+
+    func take() -> [RawStatement] {
+        statements.withLock { value in
+            defer { value = [] }
+            return value
+        }
+    }
+
+    func whileMuted<T>(_ body: () throws -> T) rethrows -> T {
+        muted.withLock { $0 = true }
+        defer { muted.withLock { $0 = false } }
+        return try body()
+    }
+
+    private static let introspection = try! NSRegularExpression(
+        pattern: "^PRAGMA (main\\.)?(table_xinfo|table_info|table_list|index_list|index_info|index_xinfo|foreign_key_list)\\(")
+
+    /// GRDB's schema introspection and pool setup: dropped before comparing, because the new
+    /// layer reads the schema its own way.
+    static func isHousekeeping(_ sql: String) -> Bool {
+        let text = sql.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("PRAGMA database_list") || text.hasPrefix("PRAGMA schema_version")
+            || text.hasPrefix("PRAGMA main.schema_version") {
+            return true
+        }
+        if text.hasPrefix("SELECT type, name, tbl_name, sql FROM sqlite_master")
+            || text.hasPrefix("SELECT type, name FROM sqlite_master") {
+            return true
+        }
+        if text.contains("grdb_issue_102") { return true }
+        return introspection.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) != nil
+    }
+
+    /// Turns captured statements into the golden form: decoded arguments, then the normalizer.
+    static func captured(
+        _ raw: [RawStatement], normalizer: Normalizer, ordered: Bool, sourceLocation: SourceLocation = #_sourceLocation
+    ) -> [CapturedStatement] {
+        var list = raw.map { statement in
+            var arguments: [CapturedValue] = []
+            if !statement.expanded.isEmpty {
+                do {
+                    arguments = try SQLLexer.arguments(sql: statement.sql, expanded: statement.expanded)
+                } catch {
+                    Issue.record("argument decoding: \(error)", sourceLocation: sourceLocation)
+                }
+            }
+            return CapturedStatement(
+                index: 0, sql: normalizer.sql(statement.sql), expanded: normalizer.sql(statement.expanded),
+                parameterNames: statement.parameterNames, readonly: statement.readonly,
+                decodedArguments: arguments.map(normalizer.value), typedArguments: nil)
+        }
+        if !ordered {
+            list.sort { ($0.sql, $0.expanded) < ($1.sql, $1.expanded) }
+        }
+        for index in list.indices { list[index].index = index }
+        return list
+    }
+}
+
+/// Every table's rows, exact, for transcripts and fixtures. FTS tables and their shadow tables
+/// are left out: integrity checks and MATCH results cover them.
+enum TableDumper {
+    static func tables(_ db: Database) throws -> [String] {
+        let rows = try HarnessBackend.rawRows(db, sql: "SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name").rows
+        var names: [String] = []
+        var virtual: [String] = []
+        for row in rows {
+            guard case .text(let nameBytes) = row[0] else { continue }
+            let name = String(decoding: nameBytes, as: UTF8.self)
+            var sql = ""
+            if case .text(let bytes) = row[1] { sql = String(decoding: bytes, as: UTF8.self) }
+            if sql.uppercased().hasPrefix("CREATE VIRTUAL TABLE") { virtual.append(name) } else { names.append(name) }
+        }
+        let shadows = ["_data", "_idx", "_docsize", "_config", "_content"]
+        return names.filter { name in
+            !name.hasPrefix("sqlite_") && !virtual.contains { v in shadows.contains { name == v + $0 } }
+        }
+    }
+
+    /// Raw (unnormalized, unsorted) cells per table.
+    static func dump(_ db: Database) throws -> [String: TableDump] {
+        var dumps: [String: TableDump] = [:]
+        for table in try tables(db) {
+            let (columns, rows) = try HarnessBackend.rawRows(db, sql: "SELECT * FROM \"\(table)\"")
+            dumps[table] = TableDump(columns: columns, rows: rows.map { $0.map(canonicalCell) })
+        }
+        return dumps
+    }
+
+    /// `Exact.cell`, with JSON text in canonical form (it compares semantically).
+    static func canonicalCell(_ cell: RawCell) -> String {
+        if case .text(let bytes) = cell, bytes.first == UInt8(ascii: "{") || bytes.first == UInt8(ascii: "["),
+           let text = String(validating: bytes, as: UTF8.self) {
+            return Exact.cell(.text(Array(Normalizer.canonicalJSON(text).utf8)))
+        }
+        return Exact.cell(cell)
+    }
+
+    static func normalized(_ dump: TableDump, _ normalizer: Normalizer) -> TableDump {
+        let rows = dump.rows.map { $0.map(normalizer.cell) }
+        return TableDump(columns: dump.columns, rows: rows.sorted { $0.lexicographicallyPrecedes($1) })
+    }
+}
+
+/// One scenario: a fresh in-memory `AppDatabase` (or a given one), a step per public call, and a
+/// transcript checked against `Goldens/transcripts/<name>.json`.
+final class ScenarioRun {
+    let name: String
+    let database: AppDatabase
+    /// Every API input, recorded exactly (`ScenarioInputCheck`).
+    let inputs = ScenarioInputs()
+    private var witnesses: Set<String> = []
+    private let recorder: SQLRecorder
+    private let started = Date()
+    private var steps: [(call: String, ordered: Bool, result: JSONValue, statements: [RawStatement], dumps: [String: TableDump])] = []
+    private var lastDumps: [String: TableDump]
+
+    init(_ name: String, database: AppDatabase? = nil) throws {
+        self.name = name
+        self.database = try database ?? AppDatabase.inMemory()
+        recorder = try SQLRecorder(writer: self.database.writer)
+        lastDumps = [:]
+        lastDumps = try dumpNow()
+    }
+
+    private func dumpNow() throws -> [String: TableDump] {
+        try recorder.whileMuted { try database.writer.read { db in try TableDumper.dump(db) } }
+    }
+
+    /// Runs `body` as one labeled step: its result (or error type), its statements, and the
+    /// tables it changed. `ordered: false` where the code's statement order follows Dictionary
+    /// or Set iteration.
+    func step<T>(_ call: String, ordered: Bool = true, _ body: () async throws -> T) async throws {
+        _ = recorder.take()
+        let result: JSONValue
+        do {
+            result = Reflect.json(try await body())
+        } catch {
+            result = .object(["error": .string(String(describing: type(of: error)))])
+        }
+        let statements = recorder.take()
+        let dumps = try dumpNow()
+        var changed: [String: TableDump] = [:]
+        for (table, dump) in dumps where lastDumps[table] != dump { changed[table] = dump }
+        for table in lastDumps.keys where dumps[table] == nil { changed[table] = TableDump(columns: [], rows: []) }
+        lastDumps = dumps
+        for dump in changed.values { for row in dump.rows { witnesses.formUnion(row) } }
+        collectLeaves(result)
+        steps.append((call, ordered, result, statements, changed))
+    }
+
+    private func collectLeaves(_ value: JSONValue) {
+        switch value {
+        case .string(let v): witnesses.insert(v)
+        case .array(let v): v.forEach(collectLeaves)
+        case .object(let v): v.values.forEach(collectLeaves)
+        default: break
+        }
+    }
+
+    /// The transcript, normalized, without checking it.
+    func transcript() throws -> Transcript {
+        try recorder.detach()
+        let normalizer = Normalizer(window: started.addingTimeInterval(-2) ... Date().addingTimeInterval(2))
+        var out = Transcript(scenario: name, steps: [])
+        for step in steps {
+            let result = normalizer.json(step.result)
+            let statements = SQLRecorder.captured(step.statements, normalizer: normalizer, ordered: step.ordered)
+            let dumps = step.dumps.mapValues { TableDumper.normalized($0, normalizer) }
+            out.steps.append(Transcript.Step(
+                call: step.call, ordered: step.ordered, result: result, statements: statements, dumps: dumps))
+        }
+        return out
+    }
+
+    func finish(sourceLocation: SourceLocation = #_sourceLocation) throws {
+        let transcript = try transcript()
+        try? FileManager.default.removeItem(at: database.tabStates.directory)
+        ScenarioInputCheck.run(transcript, inputs: inputs, rawWitnesses: witnesses, sourceLocation: sourceLocation)
+        try Goldens.check(transcript, "transcripts/\(name).json", sourceLocation: sourceLocation)
+    }
+}
+
+/// Fixed ids and dates for scenarios. Ids start with `00000000-0000-` so the normalizer keeps
+/// them; dates sit in 2024, far from any run's clock window.
+enum Fixed {
+    static func id(_ n: Int) -> UUID {
+        UUID(uuidString: String(format: "00000000-0000-4000-8000-%012X", n))!
+    }
+
+    /// 2024-03-01 00:00:00 UTC plus `seconds`.
+    static func date(_ seconds: TimeInterval = 0) -> Date {
+        Date(timeIntervalSince1970: 1_709_251_200 + seconds)
+    }
+
+    static func url(_ text: String) -> URL { URL(string: text)! }
+}

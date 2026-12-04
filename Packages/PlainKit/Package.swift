@@ -150,7 +150,13 @@ let package = Package(
         // Import: zip, bookmark and history files (synthetic fixtures built in the tests), and the
         // merge into a database.
         .testTarget(name: "BrowserImportTests", dependencies: ["BrowserImport", "Storage", "BrowserCore"]),
-        .testTarget(name: "StorageTests", dependencies: ["Storage", .product(name: "GRDB", package: "GRDB.swift")]),
+        // Goldens and Fixtures: the step-0 oracle of the GRDB removal (docs/research/own-sqlite-design.md,
+        // section 8): transcripts, schema and migration checkpoints, query plans, value probes, and
+        // database files GRDB wrote.
+        .testTarget(
+            name: "StorageTests", dependencies: ["Storage", .product(name: "GRDB", package: "GRDB.swift")],
+            resources: [.copy("Goldens"), .copy("Fixtures")]
+        ),
         // WebKit tests; they run on an iOS simulator (xcodebuild) and are empty on macOS.
         .testTarget(name: "ContentBlockingTests", dependencies: ["ContentBlocking"]),
         // The shell's chrome rules (collapse, pull to refresh, geometry) and the address bar's

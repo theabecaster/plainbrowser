@@ -265,14 +265,18 @@ extension ProofConversationViewController: CardZoomSource {
     var transitionView: UIView { view }
 
     /// Back reopens the conversation at the message: where the user left it when the card is
-    /// still on screen there (the page lands exactly where it was tapped), else scrolled to it.
+    /// still mostly on screen there (the page lands exactly where it was tapped), else scrolled
+    /// to it.
     func prepareForTransition(to id: UUID, revealFully: Bool) {
         loadViewIfNeeded()
         view.layoutIfNeeded()
         guard revealFully, let indexPath = dataSource.indexPath(for: id) else { return }
         let visible = collectionView.bounds.inset(by: collectionView.adjustedContentInset)
         let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame ?? .null
-        if !visible.intersects(frame) {
+        // At least half of the card clear of the header: else it comes into view first, so the
+        // page never lands under the header.
+        let shown = visible.intersection(frame)
+        if shown.isNull || shown.height < frame.height / 2 {
             collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
             collectionView.layoutIfNeeded()
         }

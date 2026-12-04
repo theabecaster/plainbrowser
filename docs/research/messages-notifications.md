@@ -131,7 +131,7 @@ message is evaluated unmuted.
 |---|---|---|
 | Read on this device | The app enumerates delivered rows, keeps those with this conversation's `thread-id` and `s` ≤ the read seq, removes them by identifier | Same |
 | Read on another device | A filtered push to this device (collapse id of the affected row, `badge`): the NSE removes matching rows the same way and returns empty content carrying only the badge | No clear push, ever. Rows stay until the app opens and reconciles |
-| Unsend | The unsend envelope carries, sealed, the conversation's previous message (seq and text) as the sender saw it. The filtered push carries the recipient's read seq. If that previous seq is above it, the NSE replaces the row (passive, silent) with "Ana: <previous message>"; otherwise it removes the row. Returns empty content otherwise | The row stays until the app opens |
+| Unsend | The unsend envelope carries, sealed, the conversation's previous message (seq and text) as the sender saw it. The filtered push carries the recipient's read seq. If that previous seq is above it and the previous message is the unsender's own (a sender vouches only for its own words, `docs/messages-protocol.md` §8 NSE step 9), the NSE replaces the row (passive, silent) with "Ana: <previous message>"; otherwise it removes the row. Returns empty content otherwise | The row stays until the app opens |
 
 The NSE never shows a clear or unsend push: with the entitlement they return empty content;
 without it the server never sends them.

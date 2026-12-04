@@ -515,7 +515,7 @@ any failure shows the passive generic "New message" with no sound:
 | Item | Limit | Checked by |
 |---|---|---|
 | Body | 1 to 15,000 bytes (UTF-8 JSON); `resend` up to 21,000 | sender, recipient |
-| Plaintext `P` | one of 7 buckets, 256 to 16,384 bytes | recipient |
+| Plaintext `P` | one of 7 buckets, 256 to 16,384 bytes; 32,768 for a `resend` only | recipient |
 | `ct` | bucket + 16: 272, 528, 1040, 2064, 4112, 8208 or 16400 bytes; 32784 only in a `control` bundle of exactly one envelope (a resend). Any other length is refused | server, recipient |
 | Envelopes per bundle | 160 (5 devices × 32 members) | server |
 | Devices per account | 5 | server, recipient |
@@ -558,7 +558,7 @@ so two clients never read one signed body two ways:
 | `card` | `url` (https, ≤ 2,048 bytes); optional: `title` ≤ 300, `caption` ≤ 1,000, `author` ≤ 100, `handle` ≤ 100, `image` (attachment ref), `video` (bool), `duration_ms`, `pages`, `text` ≤ 4,000 | Platform comes from the recipient's own URL recognizer, never from the body. A `card` with only `url` (and `text`) is a card still being built |
 | `media` | `items` (1 to 10 attachment refs); optional `text` ≤ 4,000 | |
 | `reaction` | `target` (client id), `target_author` (account id), `emoji` (one grapheme, ≤ 32 bytes), `remove` (bool) | The target is the message of this conversation with that author and client id (client ids are unique only per sender) |
-| `edit` (its bundle, and a `reaction`'s, MUST include a `self` envelope to the sending device: every device applies these from its queue, in `seq` order) | `target`; `mode` (`text` or `card_data`); for `text`: the new `text`; for `card_data`: the card's optional members above, and `url` | Only the target's sender account and the target's conversation. `text`: within 15 min of the target's `sender_ts` (by the edit's own `sender_ts`), at most 5, applied in conversation `seq` order (an edit with a lower `seq` than one already applied is dropped). `card_data`: once per target, within 24 h, only when the target is a `card` with only `url`; `url` MUST equal the target's; it fills the card and changes no text. Edits of an unsent target are dropped |
+| `edit` (its bundle, and a `reaction`'s, MUST include a `self` envelope to the sending device: every device applies these from its queue, in `seq` order) | `target`; `mode` (`text` or `card_data`); for `text`: the new `text`; for `card_data`: the card's optional members above, and `url` | Only the target's sender account and the target's conversation. `text`: within 15 min of the target's `sender_ts` (by the edit's own `sender_ts`), at most 5, applied in conversation `seq` order (a `text` edit with a lower `seq` than a `text` edit already applied changes no text, and still counts toward the 5; storage S6.6). `card_data`: once per target, within 24 h, only when the target is a `card` with only `url`; `url` MUST equal the target's; it fills the card and changes no text. Edits of an unsent target are dropped |
 | `unsend` | `target`; `target_seq` (the target's conversation `seq`, which the bundle also states in the clear so the server can recount, `messages-api.md` §7); optional `previous` (`seq`, `sender` account id, `text` ≤ 500 bytes) | Only the target's sender account; within 24 h of the target's `sender_ts`. `previous` is the conversation's message before the target, as the sender saw it, for rebuilding a notification row (NSE rule 9) |
 | `receipt` | `state` (`delivered` or `read`), `targets` (1 to 100 client ids) | To the targets' senders only. `read` only when the sender's read-receipt switch is on |
 | `group_meta` | `commit` (`commit_hash` of the commit it describes, base64url), `name` ≤ 64, `photo` (attachment ref, optional) | `commit` MUST equal the envelope's own `membership_hash`, and the sender MUST be an admin at that version (a demoted admin cannot name an older commit). Else `malformed` |
@@ -750,7 +750,12 @@ say this).
 ### Replay records [recipient]
 
 Kept per device: `(sender_account, sender_device, client_id)` for 61 days, in the same transaction
-as the message, even if the message is later deleted or unsent. 61 days = 30 days the server
+as the message, even if the message is later deleted or unsent. It is the one idempotency key: an
+envelope whose record exists is `duplicate` and changes nothing, whoever sent it. A device writes
+no record when it sends. It writes one when it commits an envelope from its queue (step 11), and
+when a client id of its own account stops naming a message on it (the message is deleted, or a
+Retry gives it a new id; storage R4 is the complete rule), so a late copy cannot bring the
+message back. 61 days = 30 days the server
 accepts an old client id (`messages-api.md` §5) + 30 days a row may wait in the queue + 1 day of
 margin. The plan's 37 days did not cover a send at day 29 that waits 30 more; this spec changes it
 to 61 (plan §8 "Encryption" updated).
@@ -773,7 +778,7 @@ Acknowledgement (`messages-api.md` §6) is cumulative, so no failure may block t
 
 | Result | Stored | Acked | Shown |
 |---|---|---|---|
-| `undecryptable` | Failure record (sender, client id, time) | yes | "Waiting for this message." A `resend_request` goes to the sender's devices (below) |
+| `undecryptable` | Failure record (sender, client id, time) | yes | "Waiting for this message." A `resend_request` goes to the sender's devices (below). Neither happens when the row's `seq` is at or below the conversation's deletion cutoff, a failure record for that conversation, sender and client id already exists, the row's claimed sender account and client id already have a message or a replay record (under any sender device), the client id's time is outside step 7's window, or the claimed sender is this device (storage S6.5): then only the failure record is kept |
 | `malformed`, `forged`, `stale`, `not_member`, `membership_fork` | Failure record only (no content) | yes | nothing, logged locally |
 | `duplicate` | nothing | yes | nothing |
 | `unverified` | The decrypted envelope, marked pending, up to 7 days | yes | nothing until verified; after 7 days dropped and "This message couldn't be opened." |
@@ -784,13 +789,13 @@ Pending and held envelopes are re-checked from step 5 of "Opening", at their own
 the replay record is written when they are finally committed. One that is dropped writes none: it
 was never authenticated, and its row is acknowledged, so it cannot come again.
 
-A `duplicate` that is this device's own `self` copy (its `sender_device` is this device) is not an
-error: the device recorded the client id when it sent. Such a copy does not stop at step 8: it
-goes on through steps 9 and 10 (body, kind, membership) like any envelope, and only then does
-storage S6.18 use it: a message's copy fills delivery fields (`seq`, server time), and an edit's or
-reaction's copy is where that effect is applied, once: only while the device still holds that
-item as pending (`seq` and `q` are not signed, so a server could replay the copy). Every other
-duplicate changes nothing.
+**A device's own `self` copy** (its `sender_device` is this device) is an ordinary envelope. The
+device wrote no record when it sent, so the copy passes step 8 the first time, goes through steps
+9 to 11 like any envelope, and is applied by storage S6.18: a message's copy fills delivery fields
+(`seq`, server time), and an edit's or reaction's copy is where that effect is applied, in `seq`
+order with everyone else's. Step 11 writes its record with the effect, so a second delivery
+(`seq` and `q` are not signed, and a server could replay the copy under new ones) is `duplicate`.
+No rule looks at what the device still holds as pending.
 
 ### Resend requests
 
@@ -806,9 +811,12 @@ duplicate changes nothing.
 3. The answer is a `resend` envelope (class `control`, `notify` `none`, new client id, the
    **current** membership version) to the requesting device only, carrying the original's client
    id, time, version, class, `notify`, reply target and body. The recipient accepts it only for a
-   client id it holds an `undecryptable` record for, from the same sender device, runs §9's checks
+   client id it holds an `undecryptable` record for that still has its placeholder message, with
+   no replay record for the original, from the same sender device (storage S6.5), runs §9's checks
    on the inner body, stores the message under the **original** client id and time without any
-   notification, then writes the original's replay record.
+   notification (an inner body that is not a message, such as an edit or reaction, is applied as
+   that effect at the original row's `seq`, storage S6.5), then writes the original's replay
+   record.
 
 ## 12. Reports
 
@@ -931,8 +939,10 @@ The record's files and the app's import transaction are storage S6.20 to S6.22. 
    was accepted (`messages-api.md` §14) allows a reseal, which replaces the stored bundle before
    the next send.
 4. The app imports a record whenever it can take the lock: content, payloads and the stored
-   bundle, if any, go into `messages.sqlite` and its outbox in one transaction (deduplicated with
-   any `self` copy by client id), and the record is deleted only after that commit. The outbox
+   bundle, if any, go into `messages.sqlite` and its outbox in one transaction, and the record is
+   deleted only after that commit. A record whose client id already names a message of this
+   account (a placeholder does not count), or has a replay record (its `self` copy came first, or its message was deleted), is
+   discarded, not imported (storage S6.21). The outbox
    resends a stored bundle unchanged, so the server's dedup key answers with the first `seq`; a
    record without a stored bundle was never sent, so the app seals it fresh with the same client
    id. A dormant sending device gets no `self` copy, so the record is the app's only source.
@@ -981,6 +991,8 @@ across it; queue-relative revocation (an envelope before and after the `device_l
 the list also learned out of band); a commit race (two admins, one 409, resealed send); a new
 device's bootstrap from its first `commit` row; prekey retirement with a bundle in flight and
 deletion at the watermark; a handoff record taken over after the extension is killed at each step;
+a device's own `self` copy delivered twice under two `seq` values, for a message, an edit and a
+reaction (one effect); a copy of a deleted message delivered late (no effect);
 an NSE unsend rebuild with a `previous` from another sender (removed, not rebuilt); a forged
 `ping` without a matching handle; a resend of a 15,000-byte body; the attachment framing at
 lengths 0, 16, 65,552 and 65,553.
@@ -1045,6 +1057,7 @@ None. Every decision above follows the plan or is recorded with its reason.
 | Round | Date | Blocking | Polish | What changed |
 |---|---|---|---|---|
 | Set 1 to 4 | 2026-12-04 | 23, 19, 10, 6 | 2, 3, 3, 3 | Whole-set reconciliation, 2026-12-04 (reconcile lane): the six specs were made consistent, then reviewed together by Codex in four rounds (23, 19, 10 and 6 blocking findings; the limit was four rounds). Every finding was fixed, by narrowing where possible. Round 5 reviewed round 4's fixes and found 5 more blocking findings, fixed the same day; round 6, the last, found 2 (edits and reactions applied only from the queue, in `seq` order, storage S6.15 and S6.18; a deleted account's last list stays readable for bootstrap, protocol §10, wire §4). Round 7 reviewed those and found 4 more (own self copies pass the body and membership checks before they apply; nothing at or below `cleared_seq` returns; bundles check a prekey's upper time bound themselves; conversation history is kept while any past member's account exists), fixed the same day. Round 8, the last, found 2 (an own edit or reaction applies from its self copy once, only while its outbox item exists; a handoff import discards a record whose message was deleted after its self copy came; storage S6.18, S6.21). **Those two fixes were not reviewed again.** Here: a session's end is its device's end, and a phone returns as a new device whose list drops its old entry (§5); a server behind after a restore (§5 fork rule with one Accept, §10 rule 9: DMs made again, groups stop visibly); `account_deleted` erases nothing (§10); handoff rules point to storage (§14); edits ordered by `seq`; reactions name `target_author`; `delete_conversation` carries `through_seq`; reports carry edit envelopes; manifest items 1..50; `expires_at` in attachment refs; device-id non-reuse narrowed to what the server holds; vectors regenerated and checked (§15). Round 4's unreviewed fix here: `group_meta.commit` must be the envelope's own `membership_hash` |
+| Selfcopy | 2026-12-04 | focused 4, 3, 2, 2; set 6, 4, 3, 2 | 0, 0, 1, 0; 1, 0, 0, 1 | Selfcopy lane: own actions, self copies and deletion reduced to storage's invariants I1 to I5 and rules R1 to R4 (storage §6, and its Review history for the rounds). Here: no replay record at send, and an own `self` copy is an ordinary envelope, `duplicate` only the second time (§11); the record is also written when an own client id stops naming a message; no placeholder and no resend request for a consumed, too old, own-device, cleared or already failed row (§11 table); a resend fills only a live placeholder, and a recovered effect is applied at the original `seq` (§11 rule 3); a late `text` edit changes no text and still counts (§9); handoff rule 4 discards a consumed record (§14); 32,768 bucket in the size table (§8). The last round's two fixes were not reviewed again |
 | 1 | 2026-12-04 | 17 | 3 | Commits sign `pred_hash`; envelopes carry `membership_hash`; full chain bootstrap from version 1 with list history; DM actor must be one of the pair; deterministic admin on leave. Removal ordered in the queue (`removed_at_q`) with server locks; equal-version lists refused instead of a `conflict` state; kept devices' keys checked; replacement uses a new device id; revocation guarantee qualified as needing an honest server. Prekey retirement with server watermarks instead of clock margins. A separate NSE opening procedure; snapshot generations and Darwin notifications; handoff records store the sealed bundle, so `id_reused` is an error. Resends limited to the original audience. Report checks include the body hash. Card enrichment separated from text edits. Strict JSON rules and the full kind, class and `notify` matrix. `push_ref` label written into the notifications spec. Attachment framing by length. Report context is not proof of completeness |
 | 2 | 2026-12-04 | 11 | 2 | Device lists chain by `prev_hash` (forks refused; a server chain that does not extend the pin moves the contact to `changed`); a key replacement links to the old chain, so history verifies across keys; deleted accounts' lists kept while their commits exist. Membership split into a queue-ordered receive state and a send state; bootstrap starts at the first `commit` row (the server enqueues the head commit to a newly enrolled device); commits use the queue-relative device rule. Bundles hold `FOR SHARE` on every member account row, which publications, prekey uploads and revocations lock `FOR UPDATE`. Handoff records use a kernel `flock` and an immutable stored bundle while the outcome is unknown. The leftover 20-minute deletion constant removed. The NSE handles filtered unsends (rebuild only from the unsender's own previous message), checks the push ref and a 7-day age; replayed pushes are an accepted limit. One normative `ping` rule (account in `mentions` and `@handle` in the text, or a reply). `resend` carries the body as base64url with its own 21,000-byte limit and 32,768 bucket. Snapshot encoding, bidi set and grapheme rule written down; state tests named for phase 1 |
 | 3 | 2026-12-04 | 4 | 0 | Envelopes checked against the chain version that covers their row's `seq` (commits keep their `seq`), so pending and held envelopes re-check correctly; strictly increasing `seq` per conversation; gap recovery for expired commits and rejoins (fetch and validate, not a fork); a Share send stays as a `sent` handoff record until the app imports it, since a dormant sender gets no `self` copy. The brief's limit of three rounds was reached, so no fourth round ran: these fixes are unreviewed and go to the external review with the rest |

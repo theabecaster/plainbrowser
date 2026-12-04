@@ -507,7 +507,8 @@ protocol: a sender seals to the devices of the members it knows.
   prekey signed by that device key with the list version it belongs to; both this-device-only.
   Senders use a prekey at most 7 days old. The prekey rotates every 7 days; a retired private
   prekey is deleted as soon as the device's queue holds nothing sealed to it (usually within a
-  day), and at the latest 37 days after it retired (30 days of delivery plus 7 of stale sending).
+  day), and at the latest 30 days and 1 hour after its window ended (queue rows expire after 30
+  days; `docs/messages-protocol.md` §7 rule 6).
   So a stolen device key opens recorded traffic sealed to the prekeys it still held, at most
   about six weeks and usually a week, and nothing after the device is revoked. There is no
   per-message healing; the app says so.

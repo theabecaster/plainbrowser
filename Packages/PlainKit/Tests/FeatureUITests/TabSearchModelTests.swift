@@ -36,9 +36,10 @@ import Testing
     }
 
     @Test func privateSearchesOnlyItsTabsNeverTheArchive() async {
-        let archive = FakeArchive([Self.archived("Swift by Sundell", "https://swiftbysundell.com/")])
+        let archive = FakeArchive([Self.archived("Swift by Sundell", "https://swift.org/")])
+        let tab = Self.open("Swift", "https://swift.org/")
         let model = TabSearchModel(
-            isPrivate: true, openTabs: { [Self.open("Swift", "https://swift.org/")] }, archive: archive, onOpen: { _ in }, onRestore: { _ in }
+            isPrivate: true, openTabs: { [tab] }, archive: archive, onOpen: { _ in }, onRestore: { _ in }
         )
         await model.foldSettled()
         model.query = "swift"

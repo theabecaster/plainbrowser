@@ -98,13 +98,13 @@ public final class TabSearchModel {
 
     /// Folds the words of the tabs that have none or out-of-date ones, off the main thread, then
     /// searches again. One fold at a time; a change during it is folded right after.
-    private func foldStale() {
-        let stale = index.stale(in: openTabs())
-        guard !stale.isEmpty else { return }
+    private func foldStale(_ known: [OpenTabSearch.Candidate]? = nil) {
         guard foldTask == nil else {
             foldsAgain = true
             return
         }
+        let stale = known ?? index.stale(in: openTabs())
+        guard !stale.isEmpty else { return }
         foldTask = Task { [weak self] in
             let warmed = await OpenTabSearch.Index.warmed(stale)
             guard let self else { return }
@@ -150,7 +150,10 @@ public final class TabSearchModel {
         let tabs = openTabs()
         // Only words already folded are compared here (the main thread); the rest fold off it.
         let matches = index.matches(query, in: tabs, limit: limit + 1, foldsMissing: false)
-        if !index.stale(in: tabs).isEmpty { foldStale() }
+        if foldTask == nil {
+            let stale = index.stale(in: tabs)
+            if !stale.isEmpty { foldStale(stale) }
+        }
         hasMoreOpen = matches.count > limit
         open = matches.prefix(limit).map { TabSearchRow($0.candidate) }
     }

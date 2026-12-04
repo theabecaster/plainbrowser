@@ -1855,7 +1855,7 @@ the added ones also pass with `grdb`), `StorageTests` always run native. Result:
 | Observation: commit during an in-flight fetch (both shapes, both writers) | `PlainSQLiteTests/ObservationTests.swift:185` `aCommitDuringAnInFlightFetchIsDelivered` | **added** |
 | Observation: dedup only for favorites | `StorageTests/SyncStorageTests.swift:251` (equal list skipped), `:266` (equal count sent) | covered |
 | Observation: ends on cancel | `StorageTests/SyncStorageTests.swift:251`, `:266`; `PlainSQLiteTests/ObservationTests.swift:98` | covered |
-| Sync triggers mark only when tracking and not applying | `StorageTests/SyncStorageTests.swift:12`, `:21`, `:53`; per trigger: `StorageTests/Contract/TriggerWrites.swift` (via `:13` of `CrossOpenTests`), `Oracle/RollbackOpenTests.swift:39` (tracking off marks nothing) | covered, per-trigger **added** |
+| Sync triggers mark only when tracking and not applying | `StorageTests/SyncStorageTests.swift:12`, `:21`, `:53`; per trigger: `StorageTests/Contract/CrossOpenTests.swift:13` (through `Contract/TriggerWrites.swift`), `Oracle/RollbackOpenTests.swift:39` (tracking off marks nothing) | covered, per-trigger **added** |
 | A trigger write without `plain_sync_tracking` fails | `StorageTests/SyncStorageTests.swift:129` `aTriggerWriteWithoutTheFunctionFails` (all 5 trigger tables) | **added** |
 | Outbox ids never reused | `StorageTests/Scenarios/SyncScenarios.swift:163`; `StorageTests/SyncStorageTests.swift:37` | covered |
 | Multi-statement `execute` | `PlainSQLiteTests/ArgumentTests.swift:100`, `:112` | covered |

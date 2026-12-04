@@ -22,7 +22,7 @@ delivered) and accepts that it is **lossy** (section 7.7).
 | Spec | Assumption |
 |---|---|
 | Auth (`messages-auth.md` §8) | Delete Account is one transaction that ends with the account row deleted. This spec supplies two pieces of it: the deletion-list object, written inside that transaction right after the account lock and the re-authentication grant are taken and before anything is deleted (5.1, 6.2), and the routine `DeleteAccountData`, which runs as auth's step 5 (5.1). What the app does when the answer is lost is storage S11.6's and auth's; this spec adds no client rule. Auth's lock order (§6.6) comes first. Auth owns sessions, challenges, nonces, signup tickets, held handles, Apple revocation and their expiry rules; this spec only runs the jobs |
-| Wire (`messages-api.md`) | Its lock order (§5), queue rows and `void` rows (§6), conversation `last_seq`, the attachment states and finalize (§9), `401 session_invalid` ("Sign in again to get messages."), device enrollment (§4), `PUT /v1/devices/me/push`, blocks (§8). A device whose session is gone comes back only the way those specs already define: it signs in (auth), gets an unbound session and enrolls as a **new** device id (wire §4); its old device id never binds again. **Asked of the wire and the app, new here:** (a) a conversation's `seq` is an increasing number with gaps allowed, up to 2^53 (7.4 jumps it); (b) the app keeps its local database across that forced sign-in and, after any sign-in, before it registers its push token or reads its queue, it calls `GET /v1/blocks` and `PUT`s every account its own database holds as blocked that the answer lacks (7.5); (c) a row this spec withdraws from a surviving device's queue becomes `void` (wire §6), never a gap |
+| Wire (`messages-api.md`) | Its lock order (§5), queue rows and `void` rows (§6), conversation `last_seq`, the attachment states and finalize (§9), `401 session_invalid` ("Sign in again to get messages."), device enrollment (§4), `PUT /v1/devices/me/push`, blocks (§8). A device whose session is gone comes back only the way those specs already define: it signs in (auth), gets an unbound session and enrolls as a **new** device id (wire §4), with storage's rebind transition (S11.1: new device keys, queue cursors reset to 0, history and blocks kept); its old device id never binds again. Two gaps in the merged specs make this path incomplete, for a restore and equally for any session that expires: S11.1 rebinds only when the device key is missing or different, and nothing lets the new list drop the phone's old device entry, so an account at 5 devices answers `too_many_devices`. Both are open cross-lane items (section 14), not solved here. **Asked of the wire and the app, new here:** (a) a conversation's `seq` is an increasing number with gaps allowed, up to 2^53 (7.4 jumps it); (b) the app keeps its local database across that forced sign-in and, after any sign-in, before it registers its push token or reads its queue, it calls `GET /v1/blocks` and `PUT`s every account its own database holds as blocked that the answer lacks (7.5); (c) a row this spec withdraws from a surviving device's queue becomes `void` (wire §6), never a gap |
 | Protocol (`messages-protocol.md`) | §2: the server keeps every device list an account published while the account exists, and after deletion while any commit it signed exists or for 90 days, whichever is longer (4, 5.4). §10 "Deleted accounts": a deleted account stays in member lists; `account_deleted` rows go to devices that shared a conversation. §5: a client refuses a device list with a lower version than it pinned. This spec asks nothing new of the protocol; what its absence of a "server is behind" recovery costs is an accepted limit (7.7) |
 | Moderation (`messages-moderation.md`) | Reports, bans, tombstones, pending cases, the `moderators` table and the owner push. A ban writes a `banned/` object here (6) |
 | Notifications (`messages-notifications.md` §10) | Tables `read_positions`, `push_rows`, `push_jobs`, `mutes`, `visible`, `push_tokens` |
@@ -81,8 +81,9 @@ it:
    entry exists for a deletion the account authorized, and the reconcile below finishes it.)
    So an entry is written only for a deletion the account authorized, under the lock that
    authorization was checked under. This
-   is the one request path that makes a network call inside a transaction; it holds only the
-   account row at that point, and Delete Account is rare.
+   is the one request path that makes a network call inside a transaction. At that point it
+   holds the account row and auth's account counter (§6.6), so sign-ups wait up to 3 seconds;
+   Delete Account is rare.
 2. **`DeleteAccountData(tx, account)`**, auth's step 5:
    - Locks, in the wire's order: the account's `account_guard` row (1), its `account_identity`
      row (3), its `prekeys` rows (4), its own `device_queues` rows (5), all `FOR UPDATE`, each
@@ -351,6 +352,12 @@ A restore is safe, not lossless. In the alpha the owner tells the group.
   `T` are not affected, and `T` is normally minutes or hours back. A recovery in which clients
   re-submit their newer signed lists and commits is a protocol and wire change listed in
   section 13 and raised with the lead.
+- **Sign-in methods removed after `T` return.** A passkey or Apple link that an account
+  removed after `T` (for example because it was compromised) is back in the restored
+  database, and whoever holds it can sign in. Step 4 does not stop a fresh sign-in. Phase 1
+  does not solve this: the owner tells the group to check their sign-in methods after a
+  restore, and compares accounts' methods with the old database when it still runs (7.6 step
+  6). Carrying removed methods in the deletion list is a section 13 item.
 - A device removed after `T` is listed by the server again. It has no session and no push
   token; contacts who saw its removal never seal to it (protocol §5). A contact who had not
   yet seen the removal may, until the account publishes a list again.
@@ -387,10 +394,12 @@ Each step is its own transaction over at most 500 rows.
 2. **Expiry.** Rows `final` with `finalized_at + 30 days <= now()`: set `failed`, `failed_at =
    now()`. Downloads already answer `410 gone` from that instant, whether or not the job has
    run (wire §9).
-3. **Objects.** For rows `failed` whose objects are not yet marked gone: delete the staging
+3. **Staging leftovers.** For rows `final` whose staging object is not yet marked gone: delete
+   it (wire §9); 2xx or "not found" marks it.
+4. **Objects.** For rows `failed` whose objects are not yet marked gone: delete the staging
    object and the final object. A 2xx or "not found" answer for both sets `objects_gone_at`;
    anything else leaves the row for the next pass.
-4. **Rows.** Delete rows with `objects_gone_at` more than 24 hours old.
+5. **Rows.** Delete rows with `objects_gone_at` more than 24 hours old.
 
 Delete Account sets the account's rows to `failed` (5.1), so its files go at the next pass.
 
@@ -538,6 +547,8 @@ its own spec text and review then.
 |---|---|
 | Recovery when the server is behind the clients after a restore: clients re-submit newer signed device lists and commits; senders resend what was lost (protocol and wire change) | A restore among friends is announced and repaired by hand (7.7) |
 | A restore that keeps undelivered messages | Needs the recovery above |
+| Removed sign-in methods in the deletion list, so a restore cannot bring a removed passkey or Apple link back (auth change) | 7.7; the alpha relies on the owner and the group checking by hand |
+| A defined return path for a phone whose session ended: rebind with the old device entry replaced in the same signed list (storage S11.1, wire §4) | Open cross-lane item; it blocks an account at the 5-device cap after a restore or a session expiry |
 | Reports, holds and review decisions in the deletion list or another store that survives a restore | Moderation 15 |
 | Alert tiers, thresholds for memory, goroutines, send latency, queue and push lag; Railway's Pro monitors if the plan is Pro by then | One person and `/readyz` suffice at alpha size; the load proof sets the thresholds |
 | An operations alert path besides the external monitor | The monitor is independent of the service and of APNs |
@@ -547,7 +558,10 @@ its own spec text and review then.
 
 ## 14. Accepted limits
 
-- A restore is lossy: 7.7, all of it.
+- A restore is lossy: 7.7, all of it, including sign-in methods removed after `T` coming back.
+- **Open, not solved here:** how a phone returns after its session ends (section 2). Until the
+  storage and wire specs define it, 7.5 and the drill's last step rest on an assumption, and
+  an account with 5 listed devices cannot come back after a restore.
 - A cutover that keeps the same database host name **and** skips `PLAIN_RESTORE_ID` is not
   detected. Railway's restore model does not produce one; the runbook forbids it.
 - The deletion list can be ahead of the database, for up to 10 minutes (`deleted/`) or until
@@ -616,6 +630,14 @@ hard limit when the projects are created, and pick the free uptime provider.
 
 Draft 3 (this text):
 
+- 2026-12-04, round 3 (Codex, 3 blocking, 2 polish; the last round allowed). **Not clean.**
+  None of the three can be closed inside this spec; each is written as an open or accepted
+  item, not re-reviewed: (1) storage S11.1 does not rebind a phone that keeps its device key
+  after a forced sign-in; (2) wire §4 gives no way to replace the phone's old device entry, so
+  an account at the 5-device cap cannot return (both in sections 2 and 14, for the lead); (3)
+  a sign-in method removed after the restore point returns (7.7, section 13; needs an auth
+  change to carry removals in the deletion list). Polish fixed: staging cleanup for `final`
+  rows; the bucket call also holds auth's account counter.
 - 2026-12-04, round 2 (Codex, 5 blocking, 2 polish). Fixed: the `seq` floor is absolute (`k ×
   2^40` plus the low 40 bits), so any order of repeated restores stays monotonic; queue
   numbers need no repair because every device returns under a new device id through the

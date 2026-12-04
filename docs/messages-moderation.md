@@ -179,8 +179,9 @@ unverified report costs at most 2 MiB; 10 a day per account and `max_accounts` b
   `plain-server moderators add <handle>` (auth §5.6 names this table as the one source of the
   role).
 - For each new report the server sends one APNs alert to every device of those accounts: title
-  "Plain", body "New report", `apns-collapse-id` `report`, no `mutable-content`, no badge, no
-  user data. At most one such push per 10 minutes; reports in between send none.
+  "Plain", body "New report", `apns-collapse-id` `report`, no `mutable-content`, no user
+  data, and `badge` = that account's unread message count as in every alert (plan section 3,
+  decision 4); a report never changes the count. At most one such push per 10 minutes; reports in between send none.
 - If a report is still `open` 20 hours after receipt, one more push: "Report waiting". Then
   none for that report.
 - A push can fail. The owner runs `plain-server reports list` every day; that routine, not the
@@ -236,8 +237,11 @@ A reported message that was later unsent, or whose sender deleted the account, i
 the report and is shown.
 
 Verification needs the sender's device-list history. Operations 5.4 keeps it while any report
-names the sender's account in `reported_account_ids`, so the items of the reported accounts
-can be verified for as long as the report is kept. A `context` item from another account that
+names the sender's account in `reported_account_ids`, so the items of a reported account
+verify for as long as the report is kept, provided the history still existed when the report
+arrived. A report that arrives after its sender's history is already gone (the sender deleted
+the account more than 90 days earlier) prints "Could not be verified" for those items and
+cannot support a ban. A `context` item from another account that
 deleted itself more than 90 days ago may print as "Could not be verified" (accepted: context
 never supports a ban).
 
@@ -255,7 +259,11 @@ Phase 1 has one sanction: the account ban. It is permanent until lifted (7.6).
 - `--reason <text>`: no report. For what the owner sees first-hand (ban evasion, an
   impersonating handle). The reason goes to `ops_log`.
 
-The account may already be deleted (7.5): then the command needs `--report` and the account id.
+The account may already be deleted (7.5): then the command needs `--report` and the account
+id, and one of three things is true. A pending case exists: the ban proceeds with its tags. No
+pending case, but a `banned/` object and tombstones for that id exist: the command answers
+"already banned" and changes nothing (a rerun after a lost result). Neither: the command
+refuses; nothing is left to ban.
 
 The ban is one transaction, in this order:
 
@@ -437,7 +445,7 @@ first public build (section 14).
 | An item does not verify | Printed as "Could not be verified"; it cannot support a ban (7.1) |
 | A reported account was deleted | The report stays its 90 days; the pending case keeps a ban possible (7.5) |
 | The reporter's account was deleted | The report stays; the reporter prints as "deleted account" |
-| The deletion-list bucket is down | `ban` and `unban` roll back and change nothing |
+| The deletion-list bucket is down or does not answer | `ban` and `unban` roll back the database. The object may or may not have changed; the owner runs `status` and reruns the command |
 | The ban's commit fails after the object was written | 7.1: rerun; `status` shows the mismatch |
 | A database restore | Operations 7.4: the set of banned accounts and tombstones is made equal to the `banned/` objects; reports, holds, closes and `ops_log` rows made after the restore point are lost (section 15) |
 
@@ -447,7 +455,7 @@ first public build (section 14).
 |---|---|
 | Rate limits | 4.1 |
 | Report | 1 to 10 chosen, at most 50 items, 64 KiB an item, 2 MiB a request, 1 to 5 reported accounts, note 280 scalars |
-| Report storage, worst case | 10 a day × 2 MiB × `max_accounts` 200 = 4 GiB a day. The database disk check (operations 9.2) fires long before the volume fills, and the owner bans the flooding accounts |
+| Report storage, estimate | 10 a day × 2 MiB × `max_accounts` 200 = 4 GiB a day, more if accounts are deleted and replaced the same day. The database disk check (operations 9.2) fires long before the volume fills, and the owner bans the flooding accounts |
 | Owner push | 1 per 10 minutes; 1 "Report waiting" per report at 20 hours |
 | Retention | Section 9 |
 | Invites | Section 8 |
@@ -550,6 +558,13 @@ Go tests with the fake clock and a local Postgres; two-worker tests for every ra
 
 Draft 2 (this text):
 
+- 2026-12-04, round 3 (Codex, 3 blocking, 2 polish; the last round allowed). All three were
+  narrowings and are fixed in text, **not re-reviewed**: a ban of a deleted account needs its
+  pending case, answers "already banned" on a rerun, and refuses otherwise (7.1); the
+  verification promise holds only if the sender's list history still existed when the report
+  arrived (6.3); the owner push carries the ordinary unread badge (6.1). Polish: an unanswered
+  bucket call; the storage figure is an estimate. Nothing is left open in this spec beyond
+  section 15 and the two owner questions.
 - 2026-12-04, round 2 (Codex, 5 blocking, 1 polish). Fixed: a ban increments `auth_version`;
   reports and the removal of a pending case are ordered by a lock on the pending-case row, and
   only the daily job or a ban removes one; no inviter hold for a ban after deletion (stated,

@@ -135,6 +135,15 @@ import Testing
         #expect(try await database.syncOutbox().map(\.entity.key) == [work.id.uuidString])
     }
 
+    @Test func importedHistorySyncsAndThePrivacyReportNeverDoes() async throws {
+        let database = try AppDatabase.inMemory()
+        try await database.startSyncTracking()
+        _ = try await database.importHistory([ImportedPage(url: page, title: "Imported", date: Date(), count: 3)])
+        await database.historyRecorder.recordTrackers(["tracker.example"], site: "a.example")
+        await database.historyRecorder.flush()
+        #expect(try await database.syncOutbox().map(\.entity) == [SyncEntity(.historyPage, page.absoluteString)])
+    }
+
     @Test func fingerprintsAreStable() {
         let payload = SyncPayload.favorite(url: page, title: "A")
         #expect(payload.fingerprint == SyncPayload.favorite(url: page, title: "A").fingerprint)

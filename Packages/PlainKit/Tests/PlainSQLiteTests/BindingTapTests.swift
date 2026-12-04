@@ -1,15 +1,17 @@
 import Foundation
 import PlainSQLite
+import SQLite3
 import Synchronization
 import Testing
 
-/// The typed binding tap (design section 8) records every binding losslessly. Serialized: the tap
-/// is process-wide; records are filtered by a table name only these tests use.
+/// The typed binding tap (design section 8) records every binding losslessly. `BindingTap` owns the
+/// listeners for the whole `swift test` process (StorageTests' harness listens too), so these
+/// tests only add and remove their own, and filter records by a table name only they use.
 @Suite(.serialized) struct BindingTapTests {
     func recording(_ body: () async throws -> Void) async rethrows -> [BindingRecord] {
         let records = Mutex<[BindingRecord]>([])
-        BindingTap._bindingTap = { record in records.withLock { $0.append(record) } }
-        defer { BindingTap._bindingTap = nil }
+        let token = BindingTap.addListener { record in records.withLock { $0.append(record) } }
+        defer { BindingTap.removeListener(token) }
         try await body()
         return records.withLock { $0 }.filter { $0.sql.contains("tapped") }
     }
@@ -39,6 +41,8 @@ import Testing
             BindingRecord(sql: "SELECT count(*) FROM tapped WHERE b = :b", values: [.text("a\u{0}b")]),
         ])
         if case .real(let bits) = records.first?.values.first { #expect(bits.bitPattern == real.bitPattern) }
+        // Each record names the statement about to run.
+        #expect(records.allSatisfy { $0.statementID != 0 })
     }
 
     @Test func recordsRecordWrites() async throws {
@@ -62,24 +66,52 @@ import Testing
         #expect(records.map(\.values) == [[.text("k"), .integer(1), .null], [.integer(2), .text("v"), .text("k")]])
     }
 
-    /// Reading the tap must not wrap it: a closure kept in a `Mutex` and read through `withLock`
-    /// gained two reabstraction thunks per read, and releasing the chain after a few thousand
-    /// statements overflowed the stack (a crash seen while other suites ran during these tests).
-    @Test func manyRecordsLeaveTheTapAsItWas() {
-        let count = Mutex(0)
-        BindingTap._bindingTap = { _ in count.withLock { $0 += 1 } }
-        for _ in 0..<200_000 { BindingTap.record(sql: "SELECT 1", values: []) }
-        BindingTap._bindingTap = nil
-        #expect(count.withLock { $0 } >= 200_000)
-    }
-
-    @Test func nothingIsRecordedWithoutATap() async throws {
+    @Test func aListenerThatLeftHearsNothing() async throws {
         let database = try TestDatabase(.memory)
         let records = Mutex<[BindingRecord]>([])
-        BindingTap._bindingTap = { record in records.withLock { $0.append(record) } }
-        BindingTap._bindingTap = nil
+        BindingTap.removeListener(BindingTap.addListener { record in records.withLock { $0.append(record) } })
         try await database.writer.write { db in try db.execute(sql: "CREATE TABLE tapped (a); INSERT INTO tapped VALUES (?)", arguments: [1]) }
         #expect(records.withLock { $0 }.isEmpty)
-        #expect(BindingTap._bindingTap == nil)
+    }
+
+    /// With no listener, a statement records nothing: `record` returns before it reads the SQL or
+    /// builds a record. In a child process, where no other suite's listener is active; a listener
+    /// that ran there would end it with a failure.
+    @Test func aStatementWithNoListenerRecordsNothing() async {
+        await #expect(processExitsWith: .success) {
+            BindingTap.removeListener(BindingTap.addListener { _ in exit(1) })
+            let database = try TestDatabase(.memory)
+            try await database.writer.write { db in
+                try db.execute(sql: "CREATE TABLE tapped (a); INSERT INTO tapped VALUES (?)", arguments: [1])
+                _ = try Int.fetchOne(db, sql: "SELECT a FROM tapped WHERE a = ?", arguments: [1])
+            }
+            func unread() -> String { exit(1) }
+            BindingTap.record(sql: unread(), values: [], statement: OpaquePointer(bitPattern: 1)!)
+        }
+    }
+
+    /// A tap that stays set for a whole run: each record must not wrap the closure again (it
+    /// once did, through `Mutex`'s `inout`, and overflowed the stack after a few thousand).
+    @Test func aLongLivedTapStaysFlat() async throws {
+        let count = Mutex(0)
+        let token = BindingTap.addListener { record in if record.sql == "tapped-flat" { count.withLock { $0 += 1 } } }
+        defer { BindingTap.removeListener(token) }
+        // A real statement, on a connection of its own: other listeners in the process (the
+        // StorageTests harness) may read the handle.
+        var connection: OpaquePointer?
+        var statement: OpaquePointer?
+        #expect(sqlite3_open(":memory:", &connection) == SQLITE_OK)
+        #expect(sqlite3_prepare_v2(connection, "SELECT 1", -1, &statement, nil) == SQLITE_OK)
+        defer { sqlite3_finalize(statement); sqlite3_close(connection) }
+        let handle = UInt(bitPattern: statement)
+        // On a thread with a small stack, so a growing chain of thunks would fail here.
+        let thread = Thread {
+            let statement = OpaquePointer(bitPattern: handle)!
+            for _ in 0 ..< 200_000 { BindingTap.record(sql: "tapped-flat", values: [], statement: statement) }
+        }
+        thread.stackSize = 64 * 1024
+        thread.start()
+        while !thread.isFinished { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(count.withLock { $0 } == 200_000)
     }
 }

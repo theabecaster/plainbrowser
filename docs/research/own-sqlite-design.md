@@ -1096,8 +1096,10 @@ The harness lives in `Tests/StorageTests/Harness/`.
   with lossless witnesses in the dumps and results.
 - **C onward (`PlainSQLite`, both backends):** a typed binding tap. Every statement start and every
   `execute` passes its resolved bindings, the output of `extractBindings`, to
-  `package static var _bindingTap: (@Sendable (BindingRecord) -> Void)?`. It is set only by tests
-  and is nil in production; the cost when nil is one load and one branch.
+  the listeners tests add with `BindingTap.addListener(_:) -> ListenerToken` and remove with
+  `removeListener(_:)` (amended at X: one owner for the whole `swift test` process, so no test
+  replaces or clears another's listener). Production has none; the cost then is one load and one
+  branch.
   `BindingRecord { sql: String; values: [DatabaseValue] }` keeps TEXT bytes and `Double` bits
   exactly. In step 1 the GRDB backend receives exactly these values, because Plain resolves them
   before handing them to GRDB (section 7). So the tap is the real binding on both backends.
@@ -1513,11 +1515,13 @@ Each was checked against GRDB 7.12, which is what Storage observes today; the ba
   `Row.index(forColumn:)`, `Row.count`, `Row(columns:)`, `Migrator.identifiers`,
   `Migrator.migrate(_: Database, upTo:)`, `Migrator.appliedIdentifiers`,
   `StatementArguments.parameterNames(of:)`, and `BindingTap`. `BindingTap` keeps
-  `_bindingTap` behind an atomic flag and a `Mutex`, so the cost when it is nil is one relaxed
-  atomic load and a branch, with no data race.
-- **C8. Bindings tap contract** (frozen): every backend calls `BindingTap.record(sql:values:)`
-  once per statement execution, with `extractBindings`' output and the statement's own `sql`. The
-  calls happen in `start`, in `execute`, and per statement of a multi-statement `Database.execute`.
+  its listeners behind an atomic flag and a `Mutex`, so the cost with no listener is one relaxed
+  atomic load and a branch (no lock, no allocation), with no data race.
+- **C8. Bindings tap contract** (frozen; amended at X): every backend calls
+  `BindingTap.record(sql:values:statement:)` once per statement execution, with `extractBindings`'
+  output, the statement's own `sql` and the `sqlite3_stmt` about to run (`BindingRecord.statementID`,
+  identity only, ignored by `==`). The calls happen in `start`, in `execute`, and per statement of a
+  multi-statement `Database.execute`. Lane K's backend passes its own statement handle.
 - **C9. Not in C:**
   - `ReaderPoolTests` and the queue-hop assertions are step 2, because the reader pool is K's.
   - The P1 debug `.notOnQueue(.main)` assert waits for K's `runSync`; GRDB has no such check.
@@ -1741,6 +1745,60 @@ unchanged apart from the renames.
   - Found while porting: `Row`'s two subscripts (`T` and `T?`) are ambiguous for an
     `Optional<DatabaseValue>` result, because `Optional` is `DatabaseValueConvertible` in PlainSQLite
     (C7) and not in GRDB. `SyncScenarios` spells the type; ported call sites may need the same.
+
+### Deviations recorded by close-out X (the step 1 close-out as built)
+
+- **X1. What keeps GRDB in step 1, and why.**
+  - `Sources/PlainSQLite/Backend/` (the step 1 backend, internal): K replaces it.
+  - `Tests/StorageTests/Oracle/`: the encoding oracle (plan, step 1: through step 2; F5 keeps
+    the app's records `Codable`), and `ValueProbeTests` with `DateParserTests`, moved there from
+    `Contract/`. They run GRDB 7.12 itself and pin `values.json` and `date-parser.json`, which
+    `PlainSQLiteTests` copy to gate both backends. Step 3 deletes the folder.
+  - Package: `PlainSQLite` and `StorageTests` keep the GRDB product; `Storage` and
+    `CloudSyncTests` drop it.
+- **X2. The probes that only used GRDB as a connection run on PlainSQLite.** `ArgumentProbeTests`
+  and `SQLGateTests`' capture test check the harness against SQLite's own expansion, not GRDB's
+  behavior. On `InMemoryDatabase` they also gate K. `ReaderOpenTests` runs on `DatabasePool`, so
+  K's reader open must pass it too. `HarnessGRDB.swift` is gone. The harness traces and reads a
+  raw connection (`HarnessBackend.attachTrace(connection:)`, `rawRows(connection:)`,
+  `SQLRecorder(onConnection:)`), which the GRDB value probes use.
+- **X3. The encoding oracle's GRDB side is its own connection** (`OracleDatabase`): an
+  `AppDatabase` file made by Plain's migrator, plus a `GRDB.DatabaseQueue` on the same file that
+  registers `plain_sync_tracking` returning false (tracking off, as on a fresh database). Both
+  sides are files now, not in-memory queues. That changes no cell a record writes.
+- **X4. The grep gate is a test**, `Contract/GRDBGateTests` (section 9's rules over the package's
+  Swift files), so it runs with every `swift test`. Imports match in every form (`@_exported`,
+  `@preconcurrency`, `import struct GRDB.X`). Comments and string literals are blanked before any
+  scan. The package-API rule reads each `package` declaration whole, across lines and typealiases
+  included, and checks it against GRDB's top-level public type names from the checkout. The only
+  exceptions are a reviewed list of PlainSQLite's own top-level types that share a GRDB name
+  (`Database`, `Statement`, `Row`, `DatabaseValue`, …); a test fails when that set drifts, and a
+  nested or local declaration hides nothing. The gate also fails on any `sqlite3_stmt_status`
+  call with a nonzero reset flag (Sources, Tests, GRDB's sources), the invariant X5's join needs.
+  Negative fixtures cover each form. The gate only has to hold until step 3 deletes GRDB; then
+  the compiler is the gate.
+- **X5. The step 1 typed-binding goldens** (section 8, "Gate, step 1 to step 2") are
+  `Goldens/step1-bindings/<scenario>.json`, one per scenario, recorded on the GRDB backend.
+  - Each holds, per step, every application statement's normalized SQL and its tapped bindings
+    bit for bit (REAL bits, TEXT and BLOB bytes). TEXT and BLOB pass through the same normalizer
+    as the transcript, after it, so no S0 placeholder moves. In an unordered step the values of
+    each `IN (?, …)` list are sorted, as the expanded text is.
+  - The harness joins tap and trace by execution (`Harness/TypedBindings.swift`): the traced
+    connection, the `sqlite3_stmt` (C8), and `SQLITE_STMTSTATUS_VM_STEP`, which SQLite updates
+    only when a step call returns, so it is the same at the tap and at every trace inside that
+    step (S0 holds a DELETE that SQLite traces twice) and larger at the next execution. An
+    execution the tap did not see gets no bindings, and an application statement with parameters
+    and no bindings is an issue (`TypedTapTests`). Invariant: nothing resets the VM_STEP
+    counter (a nonzero `sqlite3_stmt_status` reset flag would let a later execution trace at an
+    old count); X4's gate enforces it.
+  - `BindingTap` owns the listeners for the whole `swift test` process (C8): the harness and
+    `BindingTapTests` only add and remove their own, and no code sets a raw hook.
+  - Every `swift test` compares and fails on any difference; no allowlist applies. Only
+    `PLAIN_RECORD_STEP1_BINDINGS=1` writes them, and then fails so the diff is reviewed. The S0
+    transcripts, plans and goldens still see `typedArguments` as nil.
+  - Found while recording: a binding tap left set overflowed the stack, because each read through
+    `Mutex.withLock`'s `inout` wrapped the closure in one more thunk. `BindingTap` now keeps it in
+    a class box (frontend, own commit, with a regression test).
 
 ## Review notes (round 1, Codex)
 

@@ -31,8 +31,8 @@ actor DatabaseMaintenance {
     /// A compaction is scheduled and has not started yet, so another request can join it.
     private var compactionQueued = false
 
-    init(writers: StorageWriters, compactionDelay: Duration) {
-        writer = writers.plain
+    init(writer: any DatabaseWriter, compactionDelay: Duration) {
+        self.writer = writer
         self.compactionDelay = compactionDelay
     }
 

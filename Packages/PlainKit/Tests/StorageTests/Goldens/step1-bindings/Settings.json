@@ -1,0 +1,362 @@
+{
+  "scenario" : "Settings",
+  "steps" : [
+    {
+      "call" : "settings() defaults",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 2,
+          "sql" : "SELECT key, value FROM setting"
+        }
+      ]
+    },
+    {
+      "call" : "savedCustomSearchEngine() none",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "637573746f6d536561726368456e67696e65"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT value FROM setting WHERE key = ?"
+        }
+      ]
+    },
+    {
+      "call" : "saveSettings(dark, light pages)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "736561726368456e67696e65"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "676f6f676c65"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "7461624c61796f7574"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "61626f7665"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "617263686976654166746572"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "6f6e655765656b"
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "617070656172616e6365"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "6461726b"
+              }
+            }
+          ],
+          "index" : 4,
+          "sql" : "INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "70616765417070656172616e6365"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "6c69676874"
+              }
+            }
+          ],
+          "index" : 5,
+          "sql" : "INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        }
+      ]
+    },
+    {
+      "call" : "settings()",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 2,
+          "sql" : "SELECT key, value FROM setting"
+        }
+      ]
+    },
+    {
+      "call" : "updateSettings(custom engine)",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 1,
+          "sql" : "SELECT key, value FROM setting"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "736561726368456e67696e65"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "637573746f6d"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "7461624c61796f7574"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "61626f7665"
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "617263686976654166746572"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "6f6e655765656b"
+              }
+            }
+          ],
+          "index" : 4,
+          "sql" : "INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "617070656172616e6365"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "6461726b"
+              }
+            }
+          ],
+          "index" : 5,
+          "sql" : "INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "70616765417070656172616e6365"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "6c69676874"
+              }
+            }
+          ],
+          "index" : 6,
+          "sql" : "INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "637573746f6d536561726368456e67696e65"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "7b226e616d65223a224d696e65205c22715c22222c2274656d706c617465223a2268747470733a2f2f7365617263682e6578616d706c652f3f713d257326783dc3a9227d"
+              }
+            }
+          ],
+          "index" : 7,
+          "sql" : "INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        }
+      ]
+    },
+    {
+      "call" : "savedCustomSearchEngine()",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "637573746f6d536561726368456e67696e65"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT value FROM setting WHERE key = ?"
+        }
+      ]
+    },
+    {
+      "call" : "updateSettings(built-in engine, page appearance nil)",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 1,
+          "sql" : "SELECT key, value FROM setting"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "736561726368456e67696e65"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "676f6f676c65"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "7461624c61796f7574"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "61626f7665"
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "617263686976654166746572"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "6f6e655765656b"
+              }
+            }
+          ],
+          "index" : 4,
+          "sql" : "INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "617070656172616e6365"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "6461726b"
+              }
+            }
+          ],
+          "index" : 5,
+          "sql" : "INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "70616765417070656172616e6365"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : ""
+              }
+            }
+          ],
+          "index" : 6,
+          "sql" : "INSERT INTO setting (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        }
+      ]
+    },
+    {
+      "call" : "savedCustomSearchEngine() kept",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "637573746f6d536561726368456e67696e65"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT value FROM setting WHERE key = ?"
+        }
+      ]
+    }
+  ]
+}

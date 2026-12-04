@@ -1,6 +1,5 @@
 import BrowserCore
 import Foundation
-import GRDB
 import PlainSQLite
 @testable import Storage
 import Testing
@@ -32,13 +31,6 @@ struct SteppedMigration {
     func finish() throws {
         try AppDatabase.migrator.migrate(writer)
     }
-}
-
-// Step 1 only: SearchIndexTests (lane M) still reads these plans inside GRDB closures; this file's
-// `import GRDB` is for these two overloads alone. Close-out X removes them.
-extension ComplexityCurveTests {
-    static func rankedPlans(in db: GRDB.Database) throws -> [[String]] { try rankedPlans(in: db.plain) }
-    static func addressRangePlan(in db: GRDB.Database) throws -> [String] { try addressRangePlan(in: db.plain) }
 }
 
 @Suite struct MigrationTests {

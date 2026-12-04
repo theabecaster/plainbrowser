@@ -168,47 +168,79 @@ extension StatementArguments: CustomStringConvertible {
 package struct BindingRecord: Sendable, Equatable {
     package var sql: String
     package var values: [DatabaseValue]
+    /// The `sqlite3_stmt` about to run with these values, as a bit pattern (0 when unknown), so a
+    /// harness can join the record to SQLite's trace of the same execution. Identity only: it is
+    /// not part of what was bound, so `==` ignores it.
+    package var statementID: UInt
 
-    package init(sql: String, values: [DatabaseValue]) {
+    package init(sql: String, values: [DatabaseValue], statementID: UInt = 0) {
         self.sql = sql
         self.values = values
+        self.statementID = statementID
+    }
+
+    package static func == (lhs: BindingRecord, rhs: BindingRecord) -> Bool {
+        lhs.sql == rhs.sql && lhs.values == rhs.values
     }
 }
 
 /// The typed binding tap (design section 8): a lossless record of every binding, for the SQL gate.
 ///
-/// **Backend contract:** every backend calls `BindingTap.record(sql:values:)` once per statement
-/// execution, with the output of `extractBindings`, before it binds: in `Statement.start`, in
-/// `Statement.execute`, and for each statement of a multi-statement `Database.execute`. `sql` is
-/// the statement's own SQL text (`Statement.sql`), not the whole multi-statement string.
+/// **Backend contract:** every backend calls `BindingTap.record(sql:values:statement:)` once per
+/// statement execution, with the output of `extractBindings`, before it binds: in
+/// `Statement.start`, in `Statement.execute`, and for each statement of a multi-statement
+/// `Database.execute`. `sql` is the statement's own SQL text (`Statement.sql`), not the whole
+/// multi-statement string; `statement` is the `sqlite3_stmt` that will run.
 ///
-/// Set only by tests; nil in production, where the cost is one relaxed atomic load and a branch.
+/// Tests listen with `addListener(_:)` and stop with `removeListener(_:)`; nothing replaces or
+/// clears another listener. With no listener (production), `record` costs one relaxed atomic
+/// load and an early return: no lock, no allocation.
 package enum BindingTap {
-    /// The closure is kept in a class: a closure stored in the `Mutex` itself was reabstracted
-    /// through every `withLock` write-back, two thunks deeper per read, until releasing it
-    /// overflowed the stack.
-    private final class Box: Sendable {
-        let body: @Sendable (BindingRecord) -> Void
-        init(_ body: @escaping @Sendable (BindingRecord) -> Void) { self.body = body }
+    /// Names one listener, for `removeListener(_:)`.
+    package struct ListenerToken: Hashable, Sendable {
+        fileprivate let id: UInt64
+    }
+
+    /// The listeners sit in a class, never directly in the `Mutex`: reading a function value
+    /// through `withLock`'s `inout` reabstracts it and writes it back, so every read would wrap
+    /// it in one more thunk, until a long-lived listener overflows the stack.
+    private final class Listeners: Sendable {
+        let bodies: [(id: UInt64, body: @Sendable (BindingRecord) -> Void)]
+        init(_ bodies: [(id: UInt64, body: @Sendable (BindingRecord) -> Void)]) { self.bodies = bodies }
+    }
+
+    private struct State {
+        var next: UInt64 = 0
+        var listeners = Listeners([])
     }
 
     private static let isEnabled = Atomic<Bool>(false)
-    private static let tap = Mutex<Box?>(nil)
+    private static let state = Mutex(State())
 
-    /// Tests set this before the work they record and clear it after. The tap runs on the
-    /// connection's queue, inside the operation.
-    package static var _bindingTap: (@Sendable (BindingRecord) -> Void)? {
-        get { tap.withLock { $0 }?.body }
-        set {
-            tap.withLock { $0 = newValue.map(Box.init) }
-            isEnabled.store(newValue != nil, ordering: .releasing)
+    /// Calls `body` with every record until `removeListener(_:)`, on the connection's queue,
+    /// inside the operation.
+    package static func addListener(_ body: @escaping @Sendable (BindingRecord) -> Void) -> ListenerToken {
+        state.withLock { state in
+            state.next += 1
+            state.listeners = Listeners(state.listeners.bodies + [(state.next, body)])
+            isEnabled.store(true, ordering: .releasing)
+            return ListenerToken(id: state.next)
+        }
+    }
+
+    package static func removeListener(_ token: ListenerToken) {
+        state.withLock { state in
+            state.listeners = Listeners(state.listeners.bodies.filter { $0.id != token.id })
+            isEnabled.store(!state.listeners.bodies.isEmpty, ordering: .releasing)
         }
     }
 
     @inline(__always)
-    package static func record(sql: @autoclosure () -> String, values: [DatabaseValue]) {
+    package static func record(sql: @autoclosure () -> String, values: [DatabaseValue], statement: OpaquePointer) {
         guard isEnabled.load(ordering: .relaxed) else { return }
-        guard let tap = tap.withLock({ $0 }) else { return }
-        tap.body(BindingRecord(sql: sql(), values: values))
+        let listeners = state.withLock { $0.listeners }
+        guard !listeners.bodies.isEmpty else { return }
+        let record = BindingRecord(sql: sql(), values: values, statementID: UInt(bitPattern: statement))
+        for listener in listeners.bodies { listener.body(record) }
     }
 }

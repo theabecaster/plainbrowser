@@ -1,0 +1,376 @@
+{
+  "scenario" : "PrivacyReport",
+  "steps" : [
+    {
+      "call" : "privacyReport() empty",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 19763
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT tracker, count(DISTINCT site) AS n FROM trackerBlock WHERE day >= ?\nGROUP BY tracker ORDER BY n DESC, tracker ASC"
+        },
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 19763
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "SELECT site, count(DISTINCT tracker) AS n FROM trackerBlock WHERE day >= ?\nGROUP BY site ORDER BY n DESC, site ASC"
+        }
+      ]
+    },
+    {
+      "call" : "recordBlockedTrackers(t1 on www.a.example)",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 1,
+          "sql" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear"
+        },
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 19791
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "612e6578616d706c65"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "74312e6578616d706c65"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d31302030303a30303a30302e303030"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "INSERT INTO trackerBlock (day, site, tracker, lastBlockedAt) VALUES (?, ?, ?, ?)\nON CONFLICT(day, site, tracker) DO UPDATE SET lastBlockedAt = max(lastBlockedAt, excluded.lastBlockedAt)"
+        }
+      ]
+    },
+    {
+      "call" : "recordBlockedTrackers(t1, t2, t1 on b)",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 1,
+          "sql" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear"
+        },
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 19791
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "622e6578616d706c65"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "74312e6578616d706c65"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d31302030303a30313a30302e303030"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "INSERT INTO trackerBlock (day, site, tracker, lastBlockedAt) VALUES (?, ?, ?, ?)\nON CONFLICT(day, site, tracker) DO UPDATE SET lastBlockedAt = max(lastBlockedAt, excluded.lastBlockedAt)"
+        },
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 19791
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "622e6578616d706c65"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "74322e6578616d706c65"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d31302030303a30313a30302e303030"
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "INSERT INTO trackerBlock (day, site, tracker, lastBlockedAt) VALUES (?, ?, ?, ?)\nON CONFLICT(day, site, tracker) DO UPDATE SET lastBlockedAt = max(lastBlockedAt, excluded.lastBlockedAt)"
+        }
+      ]
+    },
+    {
+      "call" : "recordBlockedTrackers(t1 on a, later same day)",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 1,
+          "sql" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear"
+        },
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 19791
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "612e6578616d706c65"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "74312e6578616d706c65"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d31302030303a30323a30302e303030"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "INSERT INTO trackerBlock (day, site, tracker, lastBlockedAt) VALUES (?, ?, ?, ?)\nON CONFLICT(day, site, tracker) DO UPDATE SET lastBlockedAt = max(lastBlockedAt, excluded.lastBlockedAt)"
+        }
+      ]
+    },
+    {
+      "call" : "recordBlockedTrackers(t3 on old site, 60 days ago)",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 1,
+          "sql" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear"
+        },
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 19732
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "6f6c642e6578616d706c65"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "74332e6578616d706c65"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30312d31312030303a30303a30302e303030"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "INSERT INTO trackerBlock (day, site, tracker, lastBlockedAt) VALUES (?, ?, ?, ?)\nON CONFLICT(day, site, tracker) DO UPDATE SET lastBlockedAt = max(lastBlockedAt, excluded.lastBlockedAt)"
+        }
+      ]
+    },
+    {
+      "call" : "privacyReport(now)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 19763
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT tracker, count(DISTINCT site) AS n FROM trackerBlock WHERE day >= ?\nGROUP BY tracker ORDER BY n DESC, tracker ASC"
+        },
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 19763
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "SELECT site, count(DISTINCT tracker) AS n FROM trackerBlock WHERE day >= ?\nGROUP BY site ORDER BY n DESC, site ASC"
+        }
+      ]
+    },
+    {
+      "call" : "deleteHistory(for: https://b.example/x)",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 1,
+          "sql" : "SELECT plain_sync_tracking()"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f622e6578616d706c652f78"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "DELETE FROM \"historyVisit\" WHERE \"url\" = ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f622e6578616d706c652f78"
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "DELETE FROM \"historyPlace\" WHERE \"url\" = ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f622e6578616d706c652f78"
+              }
+            }
+          ],
+          "index" : 4,
+          "sql" : "DELETE FROM inputHistory WHERE url = ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "622e6578616d706c65"
+              }
+            }
+          ],
+          "index" : 5,
+          "sql" : "DELETE FROM trackerBlock WHERE site = ?"
+        }
+      ]
+    },
+    {
+      "call" : "clearHistory(since: day 9 + 90s)",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 1,
+          "sql" : "SELECT plain_sync_tracking()"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d31302030303a30313a33302e303030"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "DELETE FROM trackerBlock WHERE lastBlockedAt >= ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d31302030303a30313a33302e303030"
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "DELETE FROM inputHistory WHERE lastUsedAt >= ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d31302030303a30313a33302e303030"
+              }
+            }
+          ],
+          "index" : 4,
+          "sql" : "SELECT DISTINCT url FROM historyVisit WHERE visitedAt >= ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d31302030303a30313a33302e303030"
+              }
+            }
+          ],
+          "index" : 5,
+          "sql" : "DELETE FROM \"historyVisit\" WHERE \"visitedAt\" >= ?"
+        }
+      ]
+    },
+    {
+      "call" : "privacyReport(now) after",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 19763
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT tracker, count(DISTINCT site) AS n FROM trackerBlock WHERE day >= ?\nGROUP BY tracker ORDER BY n DESC, tracker ASC"
+        },
+        {
+          "bindings" : [
+            {
+              "integer" : {
+                "_0" : 19763
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "SELECT site, count(DISTINCT tracker) AS n FROM trackerBlock WHERE day >= ?\nGROUP BY site ORDER BY n DESC, site ASC"
+        }
+      ]
+    }
+  ]
+}

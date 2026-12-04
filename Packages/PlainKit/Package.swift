@@ -38,11 +38,12 @@ let package = Package(
         // Layer 0: pure models and rules. Foundation only, nonisolated.
         .target(name: "BrowserCore"),
 
-        // Layer 1: persistence. GRDB, nonisolated, async API.
+        // Layer 1: persistence. Nonisolated, async API.
         // PlainSQLite (docs/research/own-sqlite-design.md): Plain's own SQLite layer, below Storage.
         // Foundation and SQLite only. Frontend/ (values, rows, fetching, records, migrator) never
-        // imports GRDB; Backend/ is the frozen contract, over GRDB in step 1 and over the SQLite C
-        // API in step 2. Everything in it is `package` access, so nothing leaks into Storage's API.
+        // imports GRDB; Backend/ is the frozen contract, over GRDB in step 1 (internal to Backend/,
+        // never exposed) and over the SQLite C API in step 2, which drops this dependency.
+        // Everything in it is `package` access, so nothing leaks into Storage's API.
         .target(
             name: "PlainSQLite",
             dependencies: ["PlainSQLiteShim", .product(name: "GRDB", package: "GRDB.swift")],
@@ -58,11 +59,9 @@ let package = Package(
         .target(
             name: "Storage",
             // PerfSignposts: maintenance and compaction intervals show up in Instruments.
-            // PlainSQLite: Plain's own SQLite layer; GRDB stays until step 3 of
-            // docs/research/grdb-removal.md. MemberImportVisibility: a file sees only the members
-            // of modules it imports itself, so a ported file (PlainSQLite only) never picks a
-            // GRDB member by accident, and the reverse.
-            dependencies: ["BrowserCore", "PerfSignposts", "PlainSQLite", .product(name: "GRDB", package: "GRDB.swift")],
+            // PlainSQLite: Plain's own SQLite layer, the only way Storage reaches SQLite.
+            // MemberImportVisibility: a file sees only the members of modules it imports itself.
+            dependencies: ["BrowserCore", "PerfSignposts", "PlainSQLite"],
             swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
         ),
 
@@ -114,7 +113,7 @@ let package = Package(
         // The system's copies of the favorites (Spotlight, the App Group file, widget timelines)
         // and the activities the system hands back. Engine layer: it reads Storage, never the UI.
         .target(name: "SystemSync", dependencies: ["Storage", "PlainShared", "BrowserCore"]),
-        // iCloud sync (docs/decisions.md, "iCloud sync"): CKSyncEngine over the GRDB databases.
+        // iCloud sync (docs/decisions.md, "iCloud sync"): CKSyncEngine over the app's databases.
         // Engine layer: it reads and writes Storage, never the UI; the app wires it to the shell.
         .target(name: "CloudSync", dependencies: ["Storage", "BrowserCore", "PerfSignposts"]),
 
@@ -160,7 +159,7 @@ let package = Package(
         // Record mapping and every sync rule against a fake transport (no iCloud), on macOS.
         .testTarget(
             name: "CloudSyncTests",
-            dependencies: ["CloudSync", "Storage", "BrowserCore", "PlainSQLite", .product(name: "GRDB", package: "GRDB.swift")],
+            dependencies: ["CloudSync", "Storage", "BrowserCore", "PlainSQLite"],
             swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
         ),
         // Links, the shared favorites file, the Spotlight sync with a fake index (macOS), and the
@@ -174,9 +173,9 @@ let package = Package(
         .testTarget(name: "BrowserImportTests", dependencies: ["BrowserImport", "Storage", "BrowserCore"]),
         // Goldens and Fixtures: the step-0 oracle of the GRDB removal (docs/research/own-sqlite-design.md,
         // section 8): transcripts, schema and migration checkpoints, query plans, value probes, and
-        // database files GRDB wrote. GRDB stays for the oracle files (Oracle/: the frozen GRDB copies
-        // of the records) until step 3; PlainSQLite for the harness, the records' new conformances
-        // and the ported tests.
+        // database files GRDB wrote. GRDB stays only for the oracle files (Oracle/: the frozen GRDB
+        // copies of the records and the value probes) until step 3; everything else runs on
+        // PlainSQLite.
         .testTarget(
             name: "StorageTests",
             dependencies: ["Storage", "PlainSQLite", .product(name: "GRDB", package: "GRDB.swift")],

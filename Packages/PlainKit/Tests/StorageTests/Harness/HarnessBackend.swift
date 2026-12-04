@@ -17,6 +17,9 @@ struct RawStatement: Sendable {
     /// its statements, or a virtual table's own SQL), as `-- <text>` that is not the statement's
     /// own SQL. A top-level statement whose SQL starts with a comment is not nested.
     var nested = false
+    /// The bindings `PlainSQLite`'s tap recorded for this execution (`TypedTap`), exactly; nil when
+    /// the tap did not see it (trigger programs, the engine's own statements).
+    var typed: [TypedValue]? = nil
 }
 
 /// One cell read with the C API: type, and exact bytes or bits.
@@ -42,45 +45,64 @@ enum HarnessBackend {
     static func attachTrace(
         to writer: any DatabaseWriter, _ handler: @escaping @Sendable (RawStatement) -> Void
     ) throws -> Unmanaged<TraceBox> {
-        let box = Unmanaged.passRetained(TraceBox(handler))
-        try writer.bootstrapWrite { db in
-            sqlite3_trace_v2(db.sqliteConnection, UInt32(SQLITE_TRACE_STMT), { _, context, p, x in
-                guard let context, let p else { return 0 }
-                let box = Unmanaged<TraceBox>.fromOpaque(context).takeUnretainedValue()
-                let statement = OpaquePointer(p)
-                let marker = x.map { String(cString: $0.assumingMemoryBound(to: CChar.self)) } ?? ""
-                let sql = sqlite3_sql(statement).map { String(cString: $0) } ?? ""
-                if marker.hasPrefix("--"), marker != sql {
-                    box.handler(RawStatement(sql: marker, expanded: "", parameterNames: [], readonly: false, nested: true))
-                    return 0
-                }
-                var expanded = ""
-                if let text = sqlite3_expanded_sql(statement) {
-                    expanded = String(decoding: UnsafeBufferPointer(start: UnsafeRawPointer(text).assumingMemoryBound(to: UInt8.self), count: strlen(text)), as: UTF8.self)
-                    sqlite3_free(text)
-                }
-                let count = sqlite3_bind_parameter_count(statement)
-                let names: [String?] = count == 0 ? [] : (1 ... count).map { index in
-                    sqlite3_bind_parameter_name(statement, index).map { String(cString: $0) }
-                }
-                box.handler(RawStatement(
-                    sql: sql, expanded: expanded, parameterNames: names, readonly: sqlite3_stmt_readonly(statement) != 0))
-                return 0
-            }, box.toOpaque())
-        }
-        return box
+        try writer.bootstrapWrite { db in attachTrace(connection: db.sqliteConnection, handler) }
     }
 
     static func detachTrace(from writer: any DatabaseWriter, _ token: Unmanaged<TraceBox>) throws {
-        try writer.bootstrapWrite { db in _ = sqlite3_trace_v2(db.sqliteConnection, 0, nil, nil) }
+        try writer.bootstrapWrite { db in detachTrace(connection: db.sqliteConnection) }
         token.release()
+    }
+
+    /// `attachTrace(to:)` on a raw connection, for a connection the test opened another way (the
+    /// GRDB oracle probes). Run it where nothing else uses the connection.
+    static func attachTrace(
+        connection: OpaquePointer, _ handler: @escaping @Sendable (RawStatement) -> Void
+    ) -> Unmanaged<TraceBox> {
+        let box = Unmanaged.passRetained(TraceBox(handler))
+        TypedTap.register(connection: connection)
+        _ = sqlite3_trace_v2(connection, UInt32(SQLITE_TRACE_STMT), { _, context, p, x in
+            guard let context, let p else { return 0 }
+            let box = Unmanaged<TraceBox>.fromOpaque(context).takeUnretainedValue()
+            let statement = OpaquePointer(p)
+            let marker = x.map { String(cString: $0.assumingMemoryBound(to: CChar.self)) } ?? ""
+            let sql = sqlite3_sql(statement).map { String(cString: $0) } ?? ""
+            if marker.hasPrefix("--"), marker != sql {
+                box.handler(RawStatement(sql: marker, expanded: "", parameterNames: [], readonly: false, nested: true))
+                return 0
+            }
+            var expanded = ""
+            if let text = sqlite3_expanded_sql(statement) {
+                expanded = String(decoding: UnsafeBufferPointer(start: UnsafeRawPointer(text).assumingMemoryBound(to: UInt8.self), count: strlen(text)), as: UTF8.self)
+                sqlite3_free(text)
+            }
+            let count = sqlite3_bind_parameter_count(statement)
+            let names: [String?] = count == 0 ? [] : (1 ... count).map { index in
+                sqlite3_bind_parameter_name(statement, index).map { String(cString: $0) }
+            }
+            box.handler(RawStatement(
+                sql: sql, expanded: expanded, parameterNames: names, readonly: sqlite3_stmt_readonly(statement) != 0,
+                typed: TypedTap.take(statement: statement, sql: sql)))
+            return 0
+        }, box.toOpaque())
+        return box
+    }
+
+    /// Removes the trace `attachTrace(connection:)` installed. The caller releases the token.
+    static func detachTrace(connection: OpaquePointer) {
+        _ = sqlite3_trace_v2(connection, 0, nil, nil)
+        TypedTap.unregister(connection: connection)
     }
 
     /// Rows of `sql` with every cell's storage class and exact value (`sqlite3_column_bytes`, so
     /// NULs survive). Column names come first.
     static func rawRows(_ db: Database, sql: String) throws -> (columns: [String], rows: [[RawCell]]) {
+        try rawRows(connection: db.sqliteConnection, sql: sql)
+    }
+
+    /// `rawRows` on a raw connection (the GRDB oracle probes).
+    static func rawRows(connection: OpaquePointer, sql: String) throws -> (columns: [String], rows: [[RawCell]]) {
         var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db.sqliteConnection, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+        guard sqlite3_prepare_v2(connection, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
             throw SQLLexerError(description: "prepare failed: \(sql)")
         }
         defer { sqlite3_finalize(statement) }

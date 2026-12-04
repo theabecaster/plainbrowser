@@ -17,7 +17,7 @@ import SQLite3
 /// Step 1: a wrapper over the `GRDB.Database` GRDB hands the closure, created per closure call.
 /// Step 2: one per connection, owned by it; in debug builds any use outside an operation traps.
 package final class Database {
-    /// The GRDB connection this wrapper forwards to. Exposed across modules only by GRDBBridge.swift.
+    /// The GRDB connection this wrapper forwards to. Internal to the step 1 backend.
     unowned let grdbDatabase: GRDB.Database?
     /// The step 2 connection that owns this object.
     unowned(unsafe) let native: SQLiteConnection?

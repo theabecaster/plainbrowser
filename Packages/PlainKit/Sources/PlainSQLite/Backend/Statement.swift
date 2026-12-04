@@ -103,7 +103,7 @@ package final class Statement {
         let bindings = try arguments.extractBindings(
             forParameterNames: parameterNames, sql: sql, allowingRemainingValues: allowingRemainingValues
         )
-        if tapping { BindingTap.record(sql: sql, values: bindings) }
+        if tapping { BindingTap.record(sql: sql, values: bindings, statement: handle) }
         if let connection {
             try bind(bindings)
             while try nativeStep(connection) {}
@@ -120,7 +120,7 @@ package final class Statement {
         let bindings = try arguments.extractBindings(
             forParameterNames: parameterNames, sql: sql, allowingRemainingValues: false
         )
-        BindingTap.record(sql: sql, values: bindings)
+        BindingTap.record(sql: sql, values: bindings, statement: handle)
         if connection != nil { return try bind(bindings) }
         cursor = try mapGRDBErrors {
             try GRDB.Row.fetchCursor(grdbStatement!, arguments: GRDB.StatementArguments(bindings.map(\.grdbValue)))

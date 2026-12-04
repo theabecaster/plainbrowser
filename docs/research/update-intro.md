@@ -1,6 +1,6 @@
 # Update intros
 
-Status: plan, revision 3, 2026-12-04, branch `messages` (lane `msg-update-intro-2`). Planning
+Status: plan, revision 4, 2026-12-04, branch `messages` (lane `msg-update-intro-2`). Planning
 only; built in phase 1 of Messages (`messages.md` §12) with its first instance. Generalizes
 revision 4 of `messages-update-intro.md`, which is now the first instance and keeps only what is
 Messages' own.
@@ -256,9 +256,15 @@ back. `abandoned` and `closed` are final.
 of the owner scene closes with `.disconnected`.
 
 **The music outlives the window.** After Done the ending chord rings on over the search field
-(`intro-sound.md` §7). The attempt keeps the soundtrack's `Run` until the run reports it has
-ended, independent of the window's teardown. Until then, a command from any scene or the owner
-scene's disconnection calls `run.end(.cut)`, so a page from a link never opens under the chord.
+(`intro-sound.md` §7). The attempt keeps the soundtrack's `Run` and the haptic companion until
+both report they have ended, independent of the window's teardown. Until then, a command from any
+scene or the owner scene's disconnection calls `run.end(.cut)` and `companion.end(.cut)`, so a
+page from a link never opens under the chord or the pluck.
+
+**Paired endings.** The soundtrack publishes no event when an ending begins, so every exit calls
+`run.end(mode)` and `companion.end(mode)` on the same line (`intro-haptics.md` §2.4): Done
+`.resolve`; Not Now on the last slide, Skip, escape and an instance's own close (Messages:
+`.banned`) `.fade`; a command and a disconnection `.cut`, before or after the window is gone.
 
 **Validation.** On the splash's `onEnd`, which this plan changes to pass its `Ending` (today it
 carries none), on the main actor, in one turn:
@@ -591,8 +597,9 @@ In `PerfSignposts`, beside the intro's; every message starts with the id:
   it; a keystroke, closing the field, a navigation or a command bumps it. A `check()` failure
   after the splash released `.splash` and before validation restores focus only on a matching
   saved token.
-- The music route: Done, the window removed, then a command or a disconnection while the ending
-  rings calls `end(.cut)` once; after the run reports ended, nothing.
+- The music route: every close reason calls `run.end` and `companion.end` once each, with the
+  same mode (fakes for both). Done, the window removed, then a command or a disconnection while the
+  ending rings calls both with `.cut` once; after both report ended, nothing.
 - Rings: a six-slide fixture on `se`, `se-ax3` and RTL: targets stay 44 pt, the words move, then
   the progress line.
 - Flavor: `.update` starts no splash mark, AI check, previews or refresh; `.firstRun` still does
@@ -637,7 +644,13 @@ The lead runs the device gate at merge with the due arm.
 **Matrix:** `scripts/matrix.sh --quick --rows 17,se,max,duo-outer,duo-inner,ipad-mini` for each
 slide of the instance and for the two-slide fixture's top row, light and dark; full tier
 `duo-inner-portrait,17-xxxl,se-ax3,17-motion,17-contrast,ipad-pro-third`, plus Display Zoom by
-hand. 30 fps frame strips of the arrival after the splash, Done, a link arriving and a fold.
+hand. 30 fps frame strips of the arrival after the splash, Not Now, Done, a link arriving, and a
+fold on each slide's first state and on any state with a focused field (Messages: A and C).
+Top-row captures run with `-PlainIntroHaptics fake`, so the glyph is in them.
+
+**With sound and haptics.** One device arm of the perf A/B and the device proofs run the due
+launch with `-PlainSoundtrack silent` and `-PlainIntroHaptics live-log`, asserting that both
+started (`soundtrack.start`, the companion's log) and that the launch numbers still pass.
 
 ## 13. Adding the next one (the lead's checklist)
 
@@ -711,3 +724,9 @@ None.
   ending chord (§3.4); rings that do not fit become a progress line, controls keep 44 pt (§5.1);
   middle-slide Not Now advances in the motion table; the downgrade row cites `Newest`; the
   glyph-before-Skip placement named as a change asked of the haptics lane.
+- 2026-12-04, Codex round 3 (the last): adversarial 1 blocking, 2 polish; UX 0 blocking, 1
+  polish. All taken in revision 4: paired `run.end` and `companion.end` on every exit, the
+  companion kept with the run past the window (§3.4); a device arm with sound and haptics on;
+  Not Now and per-state fold strips restored; the glyph in top-row captures; the `se` row's
+  overflow wording (Messages doc). No fourth round was run (the brief's limit), so revision 4's
+  changes are unreviewed; the lead's phase 1 design and code reviews cover them.

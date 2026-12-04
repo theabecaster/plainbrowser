@@ -200,7 +200,7 @@ The mechanism's modes and top row (`update-intro.md` §5). The slide's own:
 | Matrix row | Layout |
 |---|---|
 | `17`, `max`, `duo-outer` | Dawn window on top with "New in Plain"; the step; the three buttons at the foot, full width, equal height. `IntroStyle.contentWidth` caps the column on `max` |
-| `se` | The same. The picture shrinks first, then the step scrolls above the pinned buttons |
+| `se` | The same. The picture shrinks first; the buttons stay pinned only while everything fits, else the step and buttons become one scroll view (`update-intro.md` §5.2) |
 | `duo-inner`, iPad landscape | Two columns on the crease: "New in Plain", headline, line and buttons (320 pt at most) leading; dawn window and picture trailing |
 | `duo-inner-portrait`, `ipad-mini` | One column: the window, then the step and buttons centered together, capped at `IntroLayout.regularMaxHeight` |
 
@@ -358,4 +358,7 @@ None.
   §4.4, §5.1 top row, §5.3, §6, §8, §10 to §13 generic parts, §15); this doc keeps the instance.
   `PlainMessagesOffered` dropped (never shipped) for the id `messages-2026-12` in
   `PlainUpdateIntrosSeen`; the checks became `MessagesUpdateEligibility`; the switch renamed
-  `updateIntroMessagesShips`; the music is the update ladder's rung 4.
+  `updateIntroMessagesShips`; the music is the update ladder's rung 4. Reviewed with
+  `update-intro.md` in its Codex rounds 1 to 3 (its review history); the instance's changes from
+  them: test arguments split into forced and real checks, a return to rung 4, late sign-in
+  callbacks drawing nothing, the `se` overflow wording, the 3-slide proposal dropped.

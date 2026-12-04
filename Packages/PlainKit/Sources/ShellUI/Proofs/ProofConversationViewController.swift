@@ -264,14 +264,15 @@ final class ProofConversationViewController: UIViewController, UICollectionViewD
 extension ProofConversationViewController: CardZoomSource {
     var transitionView: UIView { view }
 
-    /// Back reopens the conversation at the message: the card comes into view when it is not.
+    /// Back reopens the conversation at the message: where the user left it when the card is
+    /// still on screen there (the page lands exactly where it was tapped), else scrolled to it.
     func prepareForTransition(to id: UUID, revealFully: Bool) {
         loadViewIfNeeded()
         view.layoutIfNeeded()
         guard revealFully, let indexPath = dataSource.indexPath(for: id) else { return }
         let visible = collectionView.bounds.inset(by: collectionView.adjustedContentInset)
         let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame ?? .null
-        if !visible.contains(frame) {
+        if !visible.intersects(frame) {
             collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
             collectionView.layoutIfNeeded()
         }

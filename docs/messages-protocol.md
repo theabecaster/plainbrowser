@@ -835,4 +835,6 @@ None. Every decision above follows the plan or is recorded with its reason.
 
 ## 20. Review history
 
-(Filled in after each Codex round.)
+| Round | Date | Blocking | Polish | What changed |
+|---|---|---|---|---|
+| 1 | 2026-12-04 | 17 | 3 | Commits sign `pred_hash`; envelopes carry `membership_hash`; full chain bootstrap from version 1 with list history; DM actor must be one of the pair; deterministic admin on leave. Removal ordered in the queue (`removed_at_q`) with server locks; equal-version lists refused instead of a `conflict` state; kept devices' keys checked; replacement uses a new device id; revocation guarantee qualified as needing an honest server. Prekey retirement with server watermarks instead of clock margins. A separate NSE opening procedure; snapshot generations and Darwin notifications; handoff records store the sealed bundle, so `id_reused` is an error. Resends limited to the original audience. Report checks include the body hash. Card enrichment separated from text edits. Strict JSON rules and the full kind, class and `notify` matrix. `push_ref` label written into the notifications spec. Attachment framing by length. Report context is not proof of completeness |

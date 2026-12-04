@@ -55,8 +55,9 @@ failure. A server and a client written only from this file and the protocol spec
 |---|---|---|
 | `POST /v1/account/identity` | `account_key`, `list` {`dl`, `sig`}, `prekeys` [{`pk`, `sig`}] | 200 `{"version": 1}`. Once per account: 409 `identity_exists` after that |
 | `GET /v1/accounts/{account_id}/devices` | — | 200, below. 404 `not_found` |
+| `GET /v1/accounts/{account_id}/devices/history?after=v` | — | 200 `{"lists": [{"dl", "sig"}]}`: every list of the account with version > `v`, ascending, at most 100. Lists signed by a retired key are included, so chains and reports can be checked (protocol §10, §12) |
 | `PUT /v1/account/devices` | `list` {`dl`, `sig`} | 200 `{"version": n}`. 409 `version_conflict` with the current `list` |
-| `POST /v1/account/identity/replace` | `account_key`, `list`, `prekeys` | 200 `{"version": n}`. 403 `reauth_required` if the session's last re-authentication is older than 5 minutes |
+| `POST /v1/account/identity/replace` | `account_key`, `list`, `prekeys` | 200 `{"version": n}`. The list holds one device with a new device id (protocol §6); the session is rebound to it. 403 `reauth_required` if the session's last re-authentication is older than 5 minutes |
 | `POST /v1/devices/me/prekeys` | `prekeys` [{`pk`, `sig`}], at most 10 | 200 `{"windows_ahead": n}` |
 | `PUT /v1/devices/me/push` | `token` (hex), `environment` (`sandbox`, `production`), `push_secret`, `filtering` (bool) | 204 |
 | `DELETE /v1/devices/me/push` | — | 204 |
@@ -90,11 +91,12 @@ endpoints; anything else is 403 `device_not_listed`. A revoked or signed-out dev
 
 | Method and path | Body | Answer |
 |---|---|---|
+| `GET /v1/conversations` | — | `{"conversations": [{"id", "kind", "membership_version", "state"}]}`: every conversation the account is in. A new device uses it to bootstrap chains (protocol §10) |
 | `GET /v1/conversations/{id}` | — | `{"id", "kind", "membership_version", "last_seq", "members": [{"account_id", "role", "state"}], "muted_until"}`. 404 to non-members |
-| `GET /v1/conversations/{id}/commits?after=v&limit=n` | — | `{"membership_version", "commits": [{"seq", "commit", "sig"}]}`, in version order, `limit` ≤ 100 |
+| `GET /v1/conversations/{id}/commits?after=v&limit=n` | — | `{"membership_version", "commits": [{"seq", "commit", "sig"}]}`, in version order, `limit` ≤ 100. Kept for the conversation's life |
 | `POST /v1/conversations/{id}/commits` | `commit`, `sig`, optional `bundle` (a bundle object at the new version, class `control`, for `group_meta`) | `{"seq", "membership_version", "bundle_seq"}` |
 | `POST /v1/bundles` | a bundle object | `{"seq", "accepted_at", "duplicate"}` |
-| `POST /v1/conversations/{id}/typing` | `membership_version`, `envelopes` (class `ephemeral`) | 202. Not stored; delivered only to open streams |
+| `POST /v1/conversations/{id}/typing` | `membership_version`, `envelopes` (class `ephemeral`, `ct` 528 bytes) | 202. Not stored; delivered only to open streams |
 | `POST /v1/conversations/{id}/accept` | — | 204. Ends this account's `request` state |
 | `DELETE /v1/conversations/{id}/request` | — | 204. Deletes a request: its queued rows for this account are dropped; a later message from that sender is a new request |
 
@@ -160,7 +162,9 @@ Every refusal writes nothing, so the client may change the bundle and resend wit
 
 One Postgres transaction, in this lock order to rule out deadlocks:
 
-1. `SELECT … FOR UPDATE` the conversation row; re-check steps 4 to 7 under the lock.
+1. `SELECT … FOR UPDATE` the conversation row; `FOR SHARE` the sending device's row (a revocation
+   takes `FOR UPDATE` on it) and, sorted by id, the rows of the prekeys used (retirement takes `FOR
+   UPDATE` on them, protocol §7); re-check steps 4 to 7 under the locks.
 2. `UPDATE conversations SET last_seq = last_seq + 1 RETURNING last_seq` gives `seq`.
 3. Insert the dedup key (kept 37 days).
 4. For each recipient device, sorted by device id: `UPDATE device_queues SET last_q = last_q + 1
@@ -195,7 +199,7 @@ never any other difference (protocol §8, opening step 4).
 
 | Method and path | Answer |
 |---|---|
-| `GET /v1/queue?after=q&limit=n` | `{"rows": [...], "head": h, "expired_through": x}`. Rows with number > `after`, ascending, `limit` ≤ 500 (default 200). `head` is the device's latest number at read time. `expired_through` is the highest number deleted unacknowledged by the 30-day expiry |
+| `GET /v1/queue?after=q&limit=n` | `{"rows": [...], "head": h, "expired_through": x, "retired_prekeys": [{"prekey_id", "watermark"}]}`. `retired_prekeys` lists this device's retired prekeys not yet older than 31 days (protocol §7 rule 6). Rows with number > `after`, ascending, `limit` ≤ 500 (default 200). `head` is the device's latest number at read time. `expired_through` is the highest number deleted unacknowledged by the 30-day expiry |
 | `POST /v1/queue/ack` `{"through": q}` | 200 `{"acked_through": q}`. Deletes rows ≤ `q`. Lower than the stored value: no change, 200. Above `head`: 400 `ack_ahead` |
 
 Rules:
@@ -382,7 +386,7 @@ environment).
 | 409 | `membership_stale` | §5 | Validate the returned commits, reseal for the new members, resend with the same `client_id` |
 | 409 | `devices_changed` | §5 | Verify each returned list (protocol §5, §6); reseal; accounts whose list fails or whose key changed are excluded and shown "Not delivered to Ana" |
 | 409 | `prekey_stale` | §5 | Verify the returned prekeys; reseal; resend |
-| 409 | `id_reused` | §5 | Treat as accepted with the returned `seq` (the extension or an earlier try sent it) |
+| 409 | `id_reused` | §5 | Cannot happen in an honest flow (every resend carries the stored bundle, protocol §14): mark "Not Delivered" and log |
 | 409 | `version_conflict`, `exists`, `identity_exists` | §4, §5 | Rebuild on the returned state, retry once |
 | 409 | `not_uploaded`, `invite_limit` | §9, §11 | Upload, or say "You have 5 open invites." |
 | 410 | `expired` | §5 | "Not Delivered" (older than 30 days) |

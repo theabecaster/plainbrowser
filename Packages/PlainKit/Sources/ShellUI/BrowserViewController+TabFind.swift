@@ -153,7 +153,7 @@ extension BrowserViewController {
                 // and the page's bars hand over apart (docs/decisions.md, "Motion that answers
                 // at once").
                 afterSheetLeaves { [weak self] in
-                    guard let self, isShowingGallery, session.tabs.entry(id) != nil else { return }
+                    guard let self, session.tabs.entry(id) != nil else { return }
                     galleryOpenTab(id)
                 }
             },
@@ -163,12 +163,8 @@ extension BrowserViewController {
                 // Back in the list at once, then the same zoom as an open tab's once the sheet is gone.
                 if isShowingGallery { tabsUI.gallery?.reloadTabs(animated: false) }
                 afterSheetLeaves { [weak self] in
-                    guard let self else { return }
-                    if isShowingGallery {
-                        galleryOpenTab(tab.id)
-                    } else {
-                        show(tab)
-                    }
+                    guard let self, session.tabs.entry(tab.id) != nil else { return }
+                    galleryOpenTab(tab.id)
                 }
             },
             onDone: { [weak self] in self?.closeSheet() }
@@ -181,10 +177,17 @@ extension BrowserViewController {
     /// Dismisses the sheet and runs `then` as the sheet clears the screen
     /// (`Motion.sheetToZoomHandoff`), so the next motion follows the sheet without a pause and
     /// without overlapping it. Under Reduce Motion the sheet's crossfade is shorter still.
+    /// The pick lapses when the switcher it was made in is gone or another sheet came up
+    /// meanwhile: it never opens a tab over what the user did since.
     private func afterSheetLeaves(_ then: @escaping () -> Void) {
-        guard presentedViewController != nil else { return then() }
+        let gallery = tabsUI.gallery.map(ObjectIdentifier.init)
         closeSheet()
-        DispatchQueue.main.asyncAfter(deadline: .now() + Motion.sheetToZoomHandoff, execute: then)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Motion.sheetToZoomHandoff) { [weak self] in
+            guard let self, gallery != nil, tabsUI.gallery.map(ObjectIdentifier.init) == gallery,
+                  presentedViewController == nil || presentedViewController?.isBeingDismissed == true
+            else { return }
+            then()
+        }
     }
 }
 #endif

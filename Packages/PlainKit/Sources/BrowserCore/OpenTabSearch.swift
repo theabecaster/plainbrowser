@@ -95,6 +95,12 @@ public enum OpenTabSearch {
         var addressWords: [String]
         /// The address as history keeps it (`searchableAddress`), lowercased.
         var address: String
+
+        /// Folded from `tab`'s present address and title, scalar for scalar: Swift's `==` takes
+        /// "ή" and "η" + U+0301 as equal, which the tokenizer cuts differently.
+        func isCurrent(for tab: Candidate) -> Bool {
+            url == tab.url && title?.unicodeScalars.elementsEqual(tab.title?.unicodeScalars ?? "".unicodeScalars) ?? (tab.title == nil)
+        }
     }
 
     /// The folded words of the tabs seen so far, by tab. Reading it is all a keystroke costs;
@@ -143,14 +149,14 @@ public enum OpenTabSearch {
         /// keystroke's words stay in place of current ones.
         public mutating func adopt(_ other: Index, current tabs: [Candidate]) {
             for tab in tabs {
-                if let mine = folded[tab.id], mine.url == tab.url, mine.title == tab.title { continue }
-                guard let theirs = other.folded[tab.id], theirs.url == tab.url, theirs.title == tab.title else { continue }
+                if let mine = folded[tab.id], mine.isCurrent(for: tab) { continue }
+                guard let theirs = other.folded[tab.id], theirs.isCurrent(for: tab) else { continue }
                 folded[tab.id] = theirs
             }
         }
 
         private mutating func fold(_ candidate: Candidate) -> Folded {
-            if let known = folded[candidate.id], known.url == candidate.url, known.title == candidate.title { return known }
+            if let known = folded[candidate.id], known.isCurrent(for: candidate) { return known }
             let address = OpenTabSearch.searchableAddress(candidate.url)
             let tab = Folded(
                 url: candidate.url, title: candidate.title,

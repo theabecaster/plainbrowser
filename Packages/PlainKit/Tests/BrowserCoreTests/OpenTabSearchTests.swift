@@ -88,6 +88,16 @@ import Testing
         #expect(fresh.matches(.init("old"), in: [tab], limit: 2).isEmpty)
     }
 
+    /// A title that changes only in how it is encoded is folded again: SQLite cuts "ή" and
+    /// "η" + a combining accent differently, though Swift calls the two strings equal.
+    @Test func aRecodedTitleIsFoldedAgain() {
+        var index = OpenTabSearch.Index()
+        var tab = tab("https://el.example/", "Αθήνα")
+        #expect(index.matches(.init("αθηνα"), in: [tab], limit: 2).isEmpty)
+        tab.title = "Αθη\u{301}να"
+        #expect(index.matches(.init("αθηνα"), in: [tab], limit: 2).count == 1)
+    }
+
     @Test func tabsLeadTheRowsAndTakePageRowsPlaces() {
         let tabs = OpenTabSearch.matches("git", in: [tab("https://github.com/", "GitHub"), tab("https://gitlab.com/", "GitLab")], limit: 2)
         let suggestions: [AddressBarSuggestion] = [

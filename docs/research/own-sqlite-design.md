@@ -1,326 +1,401 @@
 # Plain's own SQLite layer: design
 
-Status: design for `docs/research/grdb-removal.md` (plan revision 4). This document says how each
-part is built. The plan says what must stay the same and how it is proven. Where the two disagree,
-the plan wins, except for the items in "Deviations" at the end. Each of those carries its evidence.
+Status: revision 2, written for `docs/research/grdb-removal.md` (plan revision 4). Revision 2 fixes
+the findings of review round 1; the review notes at the end say what changed and why.
+
+This document says how each part is built. The plan says what must stay the same and how it is
+proven. Where the two disagree, the plan wins, except for the items in "Deviations" at the end.
+Each deviation carries its evidence.
 
 Facts marked **(probed)** come from a scratch program run against GRDB 7.12.0 (the version in
-`Package.resolved`) on 2026-12-04. The program was deleted afterwards. Step 0 turns each fact into a
-checked-in test.
+`Package.resolved`) on 2026-12-04; the program was deleted afterwards. Facts marked **(source)**
+cite the GRDB 7.12.0 checkout as `G/<path>:<line>`, where `G` is
+`Packages/PlainKit/.build/checkouts/GRDB.swift/GRDB`. Step 0 turns every probed or sourced fact into
+a checked-in test.
 
 ## 0. Shape in one paragraph
 
-Storage gets a small internal SQLite layer under `Sources/Storage/SQLite/`. Its spellings are the
-subset of GRDB's that Plain uses: `Database`, `Statement`, `Row`, `StatementArguments`,
-`DatabaseValueConvertible`, `Int.fetchOne(db, sql:)`, `db.cachedStatement(sql:)`,
-`writer.read/write/writeWithoutTransaction`. So the port is mostly deleting `import GRDB` and
-rewriting the query builder and records. Each connection has one serial `DispatchQueue`. Async
-callers reach it through a continuation, wrapped in a per-operation cancellation object. Records are
-hand-written: a column list, `init(row:)` by index, and generated SQL. Observation uses table-level
-dirty tracking: the update hook records changes, the authorizer disables the truncate optimization,
-and delivery happens after the commit. In step 1, the "backend" files implement this API over GRDB.
-In step 2, the same files are rewritten over the SQLite C API. Nothing outside `SQLite/Backend/`
-changes in step 2.
+A new internal module, `PlainSQLite`, sits below Storage. It holds the SQLite layer in two halves:
+- **Frontend:** values, rows, cursors, fetching, records and the migrator. It is written once, in
+  step 1.
+- **Backend:** connections, statements, the writer, readers, cancellation and observation. It sits
+  behind a small frozen contract. In step 1 the contract is implemented over GRDB; in step 2 it is
+  reimplemented over the SQLite C API.
 
-## 1. File layout and types
+The spellings match the subset of GRDB that Plain uses (`Database`, `Row`, `Int.fetchOne(db, sql:)`,
+`db.cachedStatement(sql:)`, `writer.read/write/writeWithoutTransaction`). So a ported call site
+mostly changes its import, its query-builder calls and its record calls.
 
-All types are `internal`. No public type leaks; `AppDatabase`'s public API is unchanged.
+Design choices:
+- **One serial `DispatchQueue` per connection.** Async callers reach it through a continuation,
+  with a per-operation cancellation object.
+- **Hand-written records:** a fixed column list, `init(row:)` by index, and generated SQL.
+- **Table-level observation:**
+  - The update hook marks changed tables.
+  - The authorizer disables the truncate optimization for observed tables.
+  - Delivery runs after `COMMIT`.
+
+Because the module boundary is the contract, step 2 can be built and tested in parallel with the
+step 1 port, and it never touches a step 1 file (section 9).
+
+## 1. Modules, files and types
+
+### Targets (`Packages/PlainKit/Package.swift`)
+
+| Target | Depends on | Notes |
+|---|---|---|
+| `PlainSQLite` (new) | `GRDB` in step 1 only; system `SQLite3`, `Synchronization` | Foundation only. No UIKit or WebKit. Everything is `package` access. |
+| `Storage` | `BrowserCore`, `PerfSignposts`, `PlainSQLite`; `GRDB` until step 3 | Public API unchanged |
+| `PlainSQLiteTests` (new) | `PlainSQLite` | Backend contract tests; backend-agnostic |
+| `StorageTests`, `CloudSyncTests` | as today; `PlainSQLite` added | `GRDB` stays until step 3 for the oracle files |
+
+`.enableUpcomingFeature("MemberImportVisibility")` is turned on for `PlainSQLite`, `Storage`,
+`StorageTests` and `CloudSyncTests`. A file then sees only the members of modules it imports itself.
+Ported files import `PlainSQLite` and never `GRDB`.
+
+### Files
 
 ```
-Sources/Storage/SQLite/
-  Frontend/                         written in step 1, unchanged in step 2
-    DatabaseValue.swift             DatabaseValue enum
-    StatementArguments.swift        StatementArguments, argument validation
-    ValueConversion.swift           DatabaseValueConvertible, StatementColumnDecodable, the
-                                    conformances for Int, Int64, Double, Bool, String, Data, URL, UUID,
-                                    RawRepresentable
-    DateCoding.swift                storage formatter, SQLiteDateParser (copied from GRDB, MIT notice)
-    Row.swift                       Row (owned | borrowed), subscripts
-    Fetching.swift                  fetchOne/fetchAll/fetchSet/fetchCursor for values and Row; RowCursor
-    Records.swift                   StoredRecord, RowIDRecord, RecordTable, insert/update/upsert/save/delete
+Sources/PlainSQLite/
+  Frontend/                         written in step 1; never changed by step 2
+    DatabaseValue.swift             DatabaseValue
+    StatementArguments.swift        StatementArguments + GRDB's binding algorithm (section 5)
+    ValueConversion.swift           DatabaseValueConvertible, StatementColumnDecodable, conformances
+    DateCoding.swift                storage DateFormatter, SQLiteDateParser, UTC Calendar (copied, MIT notice)
+    Row.swift                       Row (owned | borrowed), RowLayout, subscripts
+    RowCursor.swift                 RowCursor over the Statement stepping contract
+    Fetching.swift                  fetchOne/fetchAll/fetchSet/fetchCursor for values, Row and records
+    Records.swift                   RecordTable, StoredRecord, RowIDRecord, insert/update/upsert/save/delete
     Migrator.swift                  Migrator (grdb_migrations format)
+    SQLHelpers.swift                databaseQuestionMarks(count:), quoted identifier
     DatabaseError.swift             DatabaseError, RecordNotFound
-    SQLHelpers.swift                databaseQuestionMarks(count:), quoted(_:) identifier quoting
-    Observation.swift               DatabaseWriter.observe(...) built on the backend's register/unregister
-  Backend/                          GRDB adapter in step 1; SQLite C API in step 2
-    Database.swift                  Database: execute, statements, changes, tableExists, afterNextTransaction,
-                                    add(function:), trace, checkpoint
-    Statement.swift                 Statement: prepare, bind, step, reset, metadata
-    Connection.swift                (step 2 only) SQLiteConnection: open, setup, hooks, authorizer, caches
-    SerialConnection.swift          one connection + its DispatchQueue + run/runSync + cancellation
-    OperationCancellation.swift     per-operation flag + interrupt handle under a Mutex
-    DatabaseWriter.swift            protocol DatabaseWriter
-    DatabasePool.swift              writer + up to 5 lazy readers
-    InMemoryDatabase.swift          one connection, reads under query_only
-    ObservationRegistry.swift       observers, dirty generations, delivery after commit
-    DatabaseFunction.swift          DatabaseFunction (custom SQL functions)
+  Backend/                          THE CONTRACT. Step 1: over GRDB. Step 2: over the C API.
+    Database.swift                  Database
+    Statement.swift                 Statement (prepare, bind, step, reset, column access)
+    DatabaseWriter.swift            protocol DatabaseWriter (incl. observe), CheckpointMode, TraceEvent
+    DatabasePool.swift              DatabasePool
+    InMemoryDatabase.swift          InMemoryDatabase
+    DatabaseFunction.swift          DatabaseFunction
+    GRDBBridge.swift                step 1 only: Database(grdb:), db.grdb, DatabasePool(wrapping:)
+    (step 2 adds, all private to Backend/: Connection.swift, SerialConnection.swift,
+     OperationCancellation.swift, ReaderPool.swift, ObservationRegistry.swift, StatementCache.swift)
+
+Sources/Storage/
+  Records/<Record>+Stored.swift     StoredRecord conformances for the 10 records (section 6)
+  SQLiteBridge/                     step 1 only; deleted at close-out (section 9)
+    GRDBRecordConformances.swift    today's GRDB conformances of the 10 records, moved verbatim
+    GRDBMigrator.swift              today's GRDB migration bodies, moved verbatim (AppDatabase.grdbMigrator)
+    Shims+LaneM.swift, Shims+LaneA.swift, Shims+LaneB.swift   cross-lane overloads (section 9)
 ```
 
-Step 1 also turns on `.enableUpcomingFeature("MemberImportVisibility")` for `Storage`,
-`StorageTests` and `CloudSyncTests`. Only `Backend/*.swift` say `import GRDB`. A frontend or
-call-site file therefore cannot reach a GRDB member by accident. The Storage module's own names
-shadow GRDB's top-level names; backend files write `GRDB.Database` explicitly.
+### The frozen backend contract
 
-### Types and signatures
+These declarations are the whole surface that the frontend and Storage may use. Both backends
+implement them exactly, and a change needs its own commit with both backends updated (section 9).
+Everything is `package` unless marked otherwise.
 
 ```swift
-// DatabaseValue.swift
-enum DatabaseValue: Hashable, Sendable {
-    case null, integer(Int64), real(Double), text(String), blob(Data)
+// Backend/Database.swift
+package final class Database {                          // not Sendable; never escapes a closure
+    package func execute(sql: String, arguments: StatementArguments = []) throws      // multi-statement
+    package func makeStatement(sql: String) throws -> Statement                       // exactly one statement
+    package func cachedStatement(sql: String) throws -> Statement
+    package func internalCachedStatement(sql: String) throws -> Statement             // records, migrator, schema
+    package var changesCount: Int { get }
+    package var totalChangesCount: Int { get }
+    package var lastInsertedRowID: Int64 { get }
+    package var isInsideTransaction: Bool { get }
+    package func tableExists(_ name: String) throws -> Bool
+    package func afterNextTransaction(
+        onCommit: @escaping @Sendable (Database) -> Void,
+        onRollback: @escaping @Sendable (Database) -> Void = { _ in })
+    package func add(function: DatabaseFunction)
+    package func checkpoint(_ mode: CheckpointMode) throws
+    package func trace(_ body: (@Sendable (TraceEvent) -> Void)?)                     // tests only
 }
 
-// StatementArguments.swift
-struct StatementArguments: Sendable, ExpressibleByArrayLiteral, ExpressibleByDictionaryLiteral {
-    var positional: [DatabaseValue]
-    var named: [String: DatabaseValue]          // keys without the ":", "@" or "$" prefix
-    init(arrayLiteral: (any DatabaseValueConvertible)?...)
-    init(dictionaryLiteral: (String, (any DatabaseValueConvertible)?)...)
-    init(_ values: some Sequence<(any DatabaseValueConvertible)?>)
-    static func += (lhs: inout Self, rhs: Self)
+// Backend/Statement.swift
+package final class Statement {                         // not Sendable
+    package let sql: String
+    package var columnCount: Int32 { get }
+    package func columnName(_ index: Int32) -> String
+    package var isReadonly: Bool { get }
+    package func execute(arguments: StatementArguments = []) throws
+
+    // Stepping. RowCursor, Fetching and Records use these; call sites do not.
+    package func start(arguments: StatementArguments) throws   // reset, then bind with section 5's algorithm
+    package func step() throws -> Bool                          // true: positioned on a row; false: done (auto-reset)
+    package func reset()                                        // idempotent; ends any iteration
+    package var rowGeneration: UInt32 { get }                   // +1 per step; borrowed-row checks
+    // Column access. Valid only while positioned on a row.
+    package var sqliteStatement: OpaquePointer { get }          // fast-path decoders read sqlite3_column_*
+    package func columnType(_ index: Int32) -> Int32
 }
 
-// ValueConversion.swift
-protocol DatabaseValueConvertible: Sendable {
-    var databaseValue: DatabaseValue { get }                  // binding
-    static func fromDatabaseValue(_ value: DatabaseValue) -> Self?   // strict path (owned rows)
-}
-/// Fast path: read straight from a positioned statement. Called only when the column is not NULL.
-protocol StatementColumnDecodable {
-    init?(statement: OpaquePointer, column: Int32)
-}
-// Conformances: Int, Int64, Double, Bool, String, Data, Date, UUID, URL
-// Both protocols for RawRepresentable where RawValue conforms (VisitKind).
-
-// Row.swift
-struct Row {                                  // not Sendable; never leaves a closure
-    var count: Int { get }
-    subscript<T: DatabaseValueConvertible>(_ index: Int) -> T { get }        // traps on failure
-    subscript<T: DatabaseValueConvertible>(_ index: Int) -> T? { get }       // nil on NULL, traps on bad value
-    subscript<T: DatabaseValueConvertible>(_ name: String) -> T { get }
-    subscript<T: DatabaseValueConvertible>(_ name: String) -> T? { get }     // missing column: nil
-    func decode<T: DatabaseValueConvertible>(_: T.Type, at index: Int) throws -> T     // records use this
-    func decodeIfPresent<T: DatabaseValueConvertible>(_: T.Type, at index: Int) throws -> T?
-    var columnNames: [String] { get }
-    func copy() -> Row                         // borrowed -> owned
-}
-
-// Fetching.swift (spelled like GRDB; `db` or a Statement as the first argument)
-extension DatabaseValueConvertible where Self: StatementColumnDecodable {
-    static func fetchOne(_ db: Database, sql: String, arguments: StatementArguments = []) throws -> Self?
-    static func fetchAll(_ db: Database, sql: String, arguments: StatementArguments = []) throws -> [Self]
-    static func fetchOne(_ statement: Statement, arguments: StatementArguments = []) throws -> Self?
-    static func fetchAll(_ statement: Statement, arguments: StatementArguments = []) throws -> [Self]
-}
-extension DatabaseValueConvertible where Self: StatementColumnDecodable & Hashable {
-    static func fetchSet(_ db: Database, sql: String, arguments: StatementArguments = []) throws -> Set<Self>
-}
-extension Row {
-    static func fetchOne(_ db: Database, sql: String, arguments: StatementArguments = []) throws -> Row?  // owned
-    static func fetchAll(_ db: Database, sql: String, arguments: StatementArguments = []) throws -> [Row] // owned
-    static func fetchAll(_ statement: Statement, arguments: StatementArguments = []) throws -> [Row]
-    static func fetchCursor(_ statement: Statement, arguments: StatementArguments = []) throws -> RowCursor
-    static func fetchCursor(_ db: Database, sql: String, arguments: StatementArguments = []) throws -> RowCursor
-}
-final class RowCursor {                         // borrowed rows; resets its statement on end, error or deinit
-    func next() throws -> Row?
-}
-
-// Records.swift: section 6.
-
-// Migrator.swift
-struct Migrator {
-    mutating func registerMigration(_ identifier: String, _ body: @escaping @Sendable (Database) throws -> Void)
-    func migrate(_ writer: any DatabaseWriter) throws                 // synchronous bootstrap path
-    func migrate(_ writer: any DatabaseWriter, upTo target: String) throws
-    func appliedMigrations(_ db: Database) throws -> [String]        // registration order
-    func appliedIdentifiers(_ db: Database) throws -> Set<String>
-}
-
-// DatabaseError.swift
-struct DatabaseError: Error, CustomStringConvertible {
-    var resultCode: Int32          // primary code (extendedResultCode & 0xFF)
-    var extendedResultCode: Int32
-    var message: String?
-    var sql: String?
-    init(message: String)          // tests' plainFailOnce throws this; becomes SQLITE_ERROR text
-}
-struct RecordNotFound: Error { var table: String; var key: [DatabaseValue] }
-
-// Database.swift (backend; one instance per connection, handed to closures)
-final class Database {                      // not Sendable
-    func execute(sql: String, arguments: StatementArguments = []) throws         // multi-statement
-    func makeStatement(sql: String) throws -> Statement                          // one statement only
-    func cachedStatement(sql: String) throws -> Statement
-    var changesCount: Int { get }                // sqlite3_changes64
-    var totalChangesCount: Int { get }           // sqlite3_total_changes64
-    var lastInsertedRowID: Int64 { get }
-    var isInsideTransaction: Bool { get }        // !sqlite3_get_autocommit
-    func tableExists(_ name: String) throws -> Bool
-    func afterNextTransaction(onCommit: @escaping (Database) -> Void,
-                              onRollback: @escaping (Database) -> Void = { _ in })
-    func add(function: DatabaseFunction)
-    func checkpoint(_ mode: CheckpointMode) throws          // .passive, .full, .restart, .truncate
-    func trace(_ body: ((TraceEvent) -> Void)?)             // tests and the SQL gate only
-}
-struct TraceEvent { var sql: String; var expandedSQL: String }   // GRDB's trimming rules
-
-final class Statement {                    // not Sendable
-    let sql: String
-    var columnCount: Int { get }
-    var columnNames: [String] { get }
-    var isReadonly: Bool { get }
-    func execute(arguments: StatementArguments = []) throws
-}
-
-final class DatabaseFunction: Sendable {
-    init(_ name: String, argumentCount: Int32, pure: Bool = false,
-         function: @escaping @Sendable ([DatabaseValue]) throws -> (any DatabaseValueConvertible)?)
-}
-
-// DatabaseWriter.swift
-protocol DatabaseWriter: AnyObject, Sendable {
+// Backend/DatabaseWriter.swift
+package protocol DatabaseWriter: AnyObject, Sendable {
     func read<T: Sendable>(_ body: @escaping @Sendable (Database) throws -> T) async throws -> T
     func write<T: Sendable>(_ body: @escaping @Sendable (Database) throws -> T) async throws -> T
     func writeWithoutTransaction<T: Sendable>(_ body: @escaping @Sendable (Database) throws -> T) async throws -> T
-    /// Construction only (section 2, "Bootstrap").
-    func bootstrapWrite<T>(_ body: (Database) throws -> T) throws -> T
+    func bootstrapWrite<T>(_ body: (Database) throws -> T) throws -> T     // construction only, section 2
     func bootstrapRead<T>(_ body: (Database) throws -> T) throws -> T
-    func releaseMemory() async
-    // Observation plumbing, used by Observation.swift only:
-    func registerObserver(tables: Set<String>) async throws -> ObserverToken
-    func unregisterObserver(_ token: ObserverToken)
-}
-
-// DatabasePool.swift / InMemoryDatabase.swift
-final class DatabasePool: DatabaseWriter {
-    init(path: String, label: String = "Plain.AppDatabase",
-         prepare: @escaping @Sendable (Database) throws -> Void) throws
-}
-final class InMemoryDatabase: DatabaseWriter {
-    init(label: String = "Plain.AppDatabase", prepare: @escaping @Sendable (Database) throws -> Void = { _ in }) throws
-}
-
-// Observation.swift
-extension DatabaseWriter {
     func observe<Value: Sendable & Equatable>(
         tracking tables: Set<String>, removeDuplicates: Bool,
         fetch: @escaping @Sendable (Database) throws -> Value
     ) -> AsyncThrowingStream<Value, any Error>
+    func releaseMemory() async
+    func close() throws
+}
+package enum CheckpointMode: Sendable { case passive, full, restart, truncate }
+package struct TraceEvent: Sendable { package var sql: String; package var expandedSQL: String }
+
+// Backend/DatabasePool.swift, InMemoryDatabase.swift
+package final class DatabasePool: DatabaseWriter {
+    package init(path: String, label: String, prepare: @escaping @Sendable (Database) throws -> Void) throws
+}
+package final class InMemoryDatabase: DatabaseWriter {
+    package init(label: String = "Plain.AppDatabase", prepare: @escaping @Sendable (Database) throws -> Void = { _ in }) throws
+}
+
+// Backend/DatabaseFunction.swift
+package final class DatabaseFunction: Sendable {
+    package init(_ name: String, argumentCount: Int32, pure: Bool = false,
+                 function: @escaping @Sendable ([DatabaseValue]) throws -> (any DatabaseValueConvertible)?)
 }
 ```
 
-Names are kept where Plain already uses them (`Database`, `Row`, `Statement`,
-`DatabaseValueConvertible`, `DatabaseFunction`, `DatabasePool`). That way a call-site diff is the
-import line, the query builder and the records. `DatabaseQueue()` in tests becomes
-`InMemoryDatabase()`. This is a mechanical rename because the type is test-only.
+The frontend depends only on this list. `RowCursor` is frontend: it calls `start`, `step` and
+`reset`, and its decoders read `sqliteStatement` while the cursor is positioned. No frontend file
+imports GRDB. `GRDBBridge.swift` is the only file with GRDB-specific `package` API, and nothing but
+`Storage/SQLiteBridge/` and `AppDatabase.swift` may call it during step 1.
 
-`AppDatabase` keeps `writer: any DatabaseWriter`, now our protocol. `prepareDatabase` becomes the
-`prepare` closure; it registers `plain_sync_tracking`. The pool runs every other setup statement
+### Frontend signatures
+
+```swift
+package enum DatabaseValue: Hashable, Sendable { case null, integer(Int64), real(Double), text(String), blob(Data) }
+
+package struct StatementArguments: Sendable, ExpressibleByArrayLiteral, ExpressibleByDictionaryLiteral {
+    package var values: [DatabaseValue]                 // positional, consumed front to back
+    package var namedValues: [String: DatabaseValue]    // keys without ":", "@" or "$"
+    package init(_ values: some Sequence<(any DatabaseValueConvertible)?>)
+    package static func += (lhs: inout Self, rhs: Self)  // a repeated name traps, as GRDB's precondition
+    package mutating func extractBindings(forParameterNames names: [String?], sql: String,
+                                          allowingRemainingValues: Bool) throws -> [DatabaseValue]
+}
+
+package protocol DatabaseValueConvertible: Sendable {
+    var databaseValue: DatabaseValue { get }
+    static func fromDatabaseValue(_ value: DatabaseValue) -> Self?      // strict path
+}
+package protocol StatementColumnDecodable {
+    init?(sqliteStatement: OpaquePointer, index: Int32)                 // fast path; column is not NULL
+}
+
+package struct Row {                                     // not Sendable
+    package subscript<T: DatabaseValueConvertible>(_ index: Int) -> T { get }        // traps on NULL or bad value
+    package subscript<T: DatabaseValueConvertible>(_ index: Int) -> T? { get }       // nil on NULL; traps on bad value
+    package subscript<T: DatabaseValueConvertible>(_ name: String) -> T { get }
+    package subscript<T: DatabaseValueConvertible>(_ name: String) -> T? { get }     // missing column: nil
+    package func decode<T: DatabaseValueConvertible>(_: T.Type, at index: Int) throws -> T
+    package func decodeIfPresent<T: DatabaseValueConvertible>(_: T.Type, at index: Int) throws -> T?
+    package var columnNames: [String] { get }
+    package func copy() -> Row
+}
+package final class RowCursor { package func next() throws -> Row? }   // borrowed rows; resets on end, error, deinit
+
+// Fetching: the spellings Plain uses (section 9 inventory)
+extension DatabaseValueConvertible where Self: StatementColumnDecodable {
+    package static func fetchOne(_ db: Database, sql: String, arguments: StatementArguments = []) throws -> Self?
+    package static func fetchAll(_ db: Database, sql: String, arguments: StatementArguments = []) throws -> [Self]
+    package static func fetchOne(_ statement: Statement, arguments: StatementArguments = []) throws -> Self?
+    package static func fetchAll(_ statement: Statement, arguments: StatementArguments = []) throws -> [Self]
+}
+extension DatabaseValueConvertible where Self: StatementColumnDecodable & Hashable {
+    package static func fetchSet(_ db: Database, sql: String, arguments: StatementArguments = []) throws -> Set<Self>
+}
+extension Row {
+    package static func fetchOne(_ db: Database, sql: String, arguments: StatementArguments = []) throws -> Row?   // owned
+    package static func fetchAll(_ db: Database, sql: String, arguments: StatementArguments = []) throws -> [Row]  // owned
+    package static func fetchAll(_ statement: Statement, arguments: StatementArguments = []) throws -> [Row]
+    package static func fetchCursor(_ db: Database, sql: String, arguments: StatementArguments = []) throws -> RowCursor
+    package static func fetchCursor(_ statement: Statement, arguments: StatementArguments = []) throws -> RowCursor
+}
+
+package struct Migrator {
+    package mutating func registerMigration(_ identifier: String, _ body: @escaping @Sendable (Database) throws -> Void)
+    package func migrate(_ writer: any DatabaseWriter) throws
+    package func migrate(_ writer: any DatabaseWriter, upTo target: String) throws
+    package func appliedMigrations(_ db: Database) throws -> [String]
+}
+
+package struct DatabaseError: Error, CustomStringConvertible {
+    package var resultCode: Int32; package var extendedResultCode: Int32
+    package var message: String?; package var sql: String?
+    package init(message: String)            // tests' plainFailOnce throws this
+}
+package struct RecordNotFound: Error { package var table: String; package var key: [DatabaseValue] }
+```
+
+`AppDatabase` keeps a property named `writer`, whose type becomes `any PlainSQLite.DatabaseWriter`.
+During step 1 it also has the bridge `grdbWriter` (section 9). `prepareDatabase` becomes the
+`prepare` closure, which registers `plain_sync_tracking`; the pool runs every other setup statement
 itself (section 2).
 
 ## 2. Threading, executors and Sendable
 
-**One owner per connection:** a `SerialConnection` holds one connection and one serial
+Sections 2 to 5 describe the step 2 backend. The step 1 backend gets the same behavior from GRDB
+(section 7).
+
+**One owner per connection:** each connection is owned by a `SerialConnection` (private to
+`Backend/`), which pairs one connection with one serial
 `DispatchQueue(label:, qos: .userInitiated)`. The labels are `Plain.AppDatabase.writer` and
-`Plain.AppDatabase.reader.N`. The connection is touched only on that queue. In debug builds,
+`Plain.AppDatabase.reader.N`. The connection is touched only on its queue; in debug builds,
 `dispatchPrecondition(.onQueue)` guards every `Database` entry point.
 
 ```swift
-final class SerialConnection: @unchecked Sendable {   // invariant: `connection` only on `queue`
+final class SerialConnection: @unchecked Sendable {      // invariant: `connection` only on `queue`
     let queue: DispatchQueue
-    private let connection: SQLiteConnection      // step 1: GRDB's serialized database instead
+    private let connection: SQLiteConnection
 
-    func run<T: Sendable>(_ kind: OperationKind,
-                          _ body: @escaping @Sendable (Database) throws -> T) async throws -> T {
+    func run<T: Sendable>(_ kind: OperationKind, _ body: @escaping @Sendable (Database) throws -> T) async throws -> T {
         let cancellation = OperationCancellation()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                queue.async {
-                    continuation.resume(with: Result { try self.perform(kind, cancellation, body) })
-                }
+                queue.async { continuation.resume(with: Result { try self.perform(kind, cancellation, body) }) }
             }
         } onCancel: {
             cancellation.cancel()
         }
     }
-
     func runSync<T>(_ kind: OperationKind, _ body: (Database) throws -> T) throws -> T {
         dispatchPrecondition(condition: .notOnQueue(queue))
-        return try queue.sync { try perform(kind, OperationCancellation.never, body) }
+        return try queue.sync { try perform(kind, .never, body) }
     }
 }
 enum OperationKind { case read, write, writeWithoutTransaction, readInMemory }
 ```
 
 **Why a queue, not an actor:**
-- The closures are synchronous; an actor's isolation adds nothing over a serial queue.
-- `queue.sync` gives the bootstrap path on the same owner with no second mechanism.
-- FIFO order is explicit and matches GRDB's `DispatchQueueActor`, so the thread hops cost the same
-  as today.
+- The closures are synchronous, so actor isolation adds nothing over a serial queue.
+- `queue.sync` gives the bootstrap path on the same owner.
+- FIFO order is explicit and matches GRDB's `DispatchQueueActor`, so hop costs are unchanged.
 
-The async caller suspends on the continuation. No cooperative-pool thread is ever blocked.
-
-**Sendable story:**
+**Sendable:**
 - `Database`, `Statement`, `Row` and `RowCursor` are not `Sendable`. They are created on the queue
-  and passed into a closure as a parameter.
-- In debug builds, `Database` carries an `isLive` flag that `perform` clears on exit. Any later use
-  traps, which catches a captured `db` escaping into a stored closure.
-- Closures are `@Sendable` and results are `Sendable`. Today no call site returns a `Row` (GRDB's
-  `Row` is not Sendable either), so this costs nothing.
-- `SerialConnection`, `DatabasePool` and `InMemoryDatabase` are `@unchecked Sendable` with one
-  invariant each, written above the type. Their mutable cross-thread state is in `Mutex`.
-- `SyncFlags` stays as it is (a `Mutex`). The function body reads it from whichever queue runs the
-  statement.
+  and reach closures only as parameters.
+- In debug builds, `Database` has an `isLive` flag that is cleared when the operation ends. Any
+  later use traps, which catches a `db` captured into a stored closure.
+- Closures are `@Sendable` and results are `Sendable`. No call site returns a `Row` today.
+- `afterNextTransaction` callbacks are `@Sendable (Database) -> Void`. The callback receives the
+  `Database` for the delivering connection as a parameter and never captures one (review item 2).
+- `SerialConnection`, `DatabasePool`, `InMemoryDatabase` and `ReaderPool` are
+  `@unchecked Sendable`, each with one written invariant. All of their cross-thread state is in a
+  `Mutex`.
 
-**Pool:**
-- The writer `SerialConnection` opens eagerly, in `init`.
-- Readers open lazily, up to `FixedChoices.databaseReaderCount = 5`. The reason, recorded in the
-  file: it is GRDB's default, and the most concurrent reads seen is 3 (launch plus suggestions).
-- `ReaderPool` keeps, under a `Mutex`, `idle: [SerialConnection]`, `opened: Int` and
-  `waiters: Deque<CheckedContinuation<SerialConnection, any Error>>`.
-- `acquire()`: take an idle reader, else open one if `opened < 5`, else enqueue a waiter (FIFO).
-- A waiter cancelled while queued is removed under the lock and resumed with `CancellationError`,
-  without touching a database.
-- `release(_:)` hands the reader to the first waiter, else returns it to `idle`.
-- Opening a reader runs on the new reader's queue, not under the lock.
+### Reader pool
 
-**Bootstrap:**
-- `bootstrapWrite` and `bootstrapRead` call `runSync`, the same `queue.sync` hop GRDB's synchronous
-  `barrierWriteWithoutTransaction` and `read` make today.
-- They are used only by `AppDatabase.init` and `inMemory()`, before the instance is shared.
-- Calling thread: unchanged from today. `AppDatabase.open` is `@concurrent`, so pools bootstrap off
-  main. `inMemory()` may run on main (previews, `SceneDelegate`'s in-memory mode), as it does today.
-- No async executor waits on them: `queue.sync` blocks only the thread that is constructing the
-  database, as today.
-- `bootstrapWrite` runs without a transaction, like `migrate`. It uses `OperationCancellation.never`.
+The writer opens in `init`. Readers open lazily, up to `FixedChoices.databaseReaderCount = 5`
+(GRDB's default; the most concurrent reads seen is 3).
 
-**Connection setup:** the same order on every connection, before any other statement. Each step
-throws on failure.
+All state is in one `Mutex`. Every continuation is resumed **outside** the lock, and only after its
+entry was removed under the lock, so each one is resumed exactly once.
+
+```swift
+private struct PoolState {
+    var idle: [SerialConnection] = []
+    var opened = 0                     // open readers, idle or in use
+    var opening = 0                    // slots reserved by an open in progress
+    var waiters: [UInt64: Waiter] = [:]
+    var order: Deque<UInt64> = []      // FIFO of ids whose waiter is .waiting
+    var nextID: UInt64 = 0
+}
+private enum Waiter {
+    case pending                       // id issued; continuation not stored yet
+    case cancelledEarly                // onCancel ran before the continuation was stored
+    case waiting(CheckedContinuation<SerialConnection, any Error>)
+}
+```
+
+**`acquire()`:**
+1. Under the lock: if a reader is idle, pop it and return it. Otherwise, if
+   `opened + opening < 5`, set `opening += 1`, unlock, open a new reader on its own queue, then go
+   to "open finished" below. Otherwise issue an `id`, set `waiters[id] = .pending`, and go to
+   step 2.
+2. Use `withTaskCancellationHandler` around `withCheckedThrowingContinuation`. In the
+   continuation, take the lock and switch on `waiters[id]`:
+   - `.pending`: store `.waiting(c)` and append `id` to `order`.
+   - `.cancelledEarly`: remove the entry; resume `c` with `CancellationError` after unlocking.
+3. **`onCancel`:** take the lock and switch on `waiters[id]`:
+   - `.pending`: set `.cancelledEarly`.
+   - `.waiting(c)`: remove the entry and remove `id` from `order`; resume `c` with
+     `CancellationError` after unlocking.
+   - absent (already served): do nothing.
+4. **Open finished:**
+   - Success: under the lock, `opening -= 1` and `opened += 1`. Return the reader to the caller
+     who opened it.
+   - Failure: under the lock, `opening -= 1`. If `order` is non-empty, reserve a slot for its first
+     waiter (`opening += 1`), remove that waiter, and open for it outside the lock; on that
+     waiter's failure, the error resumes the waiter. Then rethrow to the caller.
+
+**`release(_ reader:)`:** runs after the reader's operation finished on its queue.
+1. If `reader.needsMemoryRelease` is set (both fields below live under the pool lock), clear it and
+   run the reader's memory release on its queue first.
+2. Under the lock, decide one of three outcomes:
+   - `reader.isRetired` (set only by `close()`): `opened -= 1`, and the reader is closed outside
+     the lock.
+   - Else, if `order` is non-empty: pop the first `id`, remove its `.waiting(c)`, and resume `c`
+     with the reader outside the lock.
+   - Else: append the reader to `idle`.
+
+**`releaseMemory()` (readers):**
+1. Under the lock, detach `idle` (set `idle = []` and `opened -= detached.count`). Mark every
+   reader in use with `needsMemoryRelease = true`.
+2. Outside the lock, close each detached reader on its own queue.
+3. A reader in use is never closed or touched mid-operation. When it is next released, `release`
+   sees `needsMemoryRelease`, clears it, and runs `sqlite3_db_release_memory` plus the cache
+   clears on the reader's queue before the reader goes idle or to a waiter.
+
+A reader in use is never closed by memory release, so a release racing a handoff cannot close a
+reader that someone holds. Close (`DatabasePool.close()`) marks every reader retired, detaches the
+idle ones, removes every waiter and resumes each with `CancellationError` outside the lock, and
+closes the remaining readers as they are released. A retired connection is never handed out again,
+and `acquire()` after close throws.
+
+### Bootstrap
+
+- `bootstrapWrite` and `bootstrapRead` call `runSync`, the same `queue.sync` hop that GRDB's
+  synchronous `barrierWriteWithoutTransaction` and `read` make today.
+- Only `AppDatabase.init` and `inMemory()` use them, before the instance is shared.
+- **Acknowledged exception** (review item 11): `AppDatabase.open` and `openWithoutBackgroundWork`
+  are `@concurrent` (`AppDatabase.swift:37-62`). They construct the database synchronously, so
+  `queue.sync` blocks one global-executor thread for open plus migrate. GRDB does exactly the same
+  today. Removing it needs an async `AppDatabase` initializer, which is out of scope.
+- `inMemory()` may run on main (previews, `SceneDelegate`'s in-memory mode), as it does today.
+
+### Connection setup
+
+The same order applies to every connection, before any other statement. Each step throws on
+failure.
 
 | # | Writer | Reader | In-memory |
 |---|---|---|---|
-| 1 | `sqlite3_open_v2(path, READWRITE\|CREATE\|NOMUTEX\|EXRESCODE)` | `READONLY\|NOMUTEX\|EXRESCODE` (see 11, R6) | `":memory:"`, `READWRITE\|CREATE\|NOMUTEX\|EXRESCODE` |
+| 1 | `sqlite3_open_v2(path, READWRITE\|CREATE\|NOMUTEX\|EXRESCODE)` | `READONLY\|NOMUTEX\|EXRESCODE` (R6) | `":memory:"`, `READWRITE\|CREATE\|NOMUTEX\|EXRESCODE` |
 | 2 | no busy handler | `sqlite3_busy_timeout(10_000)` | no busy handler |
 | 3 | `sqlite3_db_config(DQS_DDL, 0)`, `(DQS_DML, 0)` | same | same |
 | 4 | `PRAGMA foreign_keys = ON` | same | same |
-| 5 | authorizer; commit, rollback and update hooks (section 4) | authorizer only | authorizer and hooks |
+| 5 | authorizer; commit, rollback and update hooks (section 4) | authorizer (metadata only) | authorizer and hooks |
 | 6 | `prepare` closure (`synchronous = NORMAL`, `plain_sync_tracking`) | same | same |
-| 7 | `SELECT * FROM sqlite_master LIMIT 1` (validates the file is a database) | same | same |
-| 8 | `PRAGMA journal_mode = WAL`; then `PRAGMA synchronous = NORMAL`; then the `grdb_issue_102` dance if `-wal` is missing or empty | none | none |
-
-`EXRESCODE` is `SQLITE_OPEN_EXRESCODE` (0x02000000). It is equivalent to
-`sqlite3_extended_result_codes(db, 1)`; use whichever works on the system SQLite.
+| 7 | `SELECT * FROM sqlite_master LIMIT 1` | same | same |
+| 8 | `PRAGMA journal_mode = WAL`, `PRAGMA synchronous = NORMAL`, then the `grdb_issue_102` dance if `-wal` is missing or empty | none | none |
 
 The `grdb_issue_102` dance is
 `BEGIN IMMEDIATE TRANSACTION; CREATE TABLE grdb_issue_102 (id INTEGER PRIMARY KEY); DROP TABLE grdb_issue_102; COMMIT TRANSACTION`.
-It is copied from GRDB's pool, so step 0 can check that it is invisible.
+It is copied from GRDB's pool.
 
-Never set: `trusted_schema = OFF`, `recursive_triggers = ON`, `cache_size` (plan, "Found along the
-way").
+Never set `trusted_schema = OFF`, `recursive_triggers = ON` or `cache_size`.
 
-**Close:** `DatabasePool.close()` closes the readers, then the writer, using `sqlite3_close`, not
-`_v2`. That way a leaked statement shows up as `SQLITE_BUSY`, which is asserted in debug builds.
-`ProfileDatabases.remove` keeps its current order; its bug is out of scope (plan).
+`close()` uses `sqlite3_close`, not `_v2`, so a leaked statement shows up as `SQLITE_BUSY`, which is
+asserted in debug builds.
 
 ## 3. Transactions and cancellation
 
@@ -328,46 +403,59 @@ way").
 
 ```swift
 final class OperationCancellation: Sendable {
-    private struct State { var cancelled = false; var handle: UInt? }   // sqlite3* as bit pattern
+    private struct State {
+        var cancelled = false          // the latch; never cleared during the operation
+        var handle: UInt?              // sqlite3* bit pattern while installed
+        var suppressed = 0             // > 0: no interrupts and no statement checks
+    }
     private let state = Mutex(State())
     static let never = OperationCancellation()
 
-    /// onCancel, any thread.
-    func cancel() {
+    func cancel() {                                    // onCancel, any thread
         state.withLock {
             $0.cancelled = true
-            if let handle = $0.handle { sqlite3_interrupt(OpaquePointer(bitPattern: handle)) }
+            if $0.suppressed == 0, let h = $0.handle { sqlite3_interrupt(OpaquePointer(bitPattern: h)) }
         }
     }
-    /// On the queue, before the database is touched.
-    func install(_ db: OpaquePointer) throws {
+    func install(_ db: OpaquePointer) throws {         // on the queue, before the database is touched
         try state.withLock {
             if $0.cancelled { throw CancellationError() }
             $0.handle = UInt(bitPattern: db)
         }
     }
-    /// On the queue, after the operation's last statement and before the next operation starts.
     func uninstall() { state.withLock { $0.handle = nil } }
+    /// Statement checks ask this: cancelled and not suppressed.
+    var interruptsNow: Bool { state.withLock { $0.cancelled && $0.suppressed == 0 } }
     var isCancelled: Bool { state.withLock { $0.cancelled } }
+    /// GRDB's `ignoringCancellation` (source: G/Core/Database.swift:1282): the latch stays set, but
+    /// no interrupt fires and no statement check throws inside `body`.
+    func suppressingInterrupts<T>(_ body: () throws -> T) rethrows -> T {
+        state.withLock { $0.suppressed += 1 }
+        defer { state.withLock { $0.suppressed -= 1 } }
+        return try body()
+    }
 }
 ```
 
-`sqlite3_interrupt` is called under the lock. `uninstall` takes the same lock. So once `uninstall`
-returns, no cancel can reach this connection. The connection outlives every operation (the pool owns
-it), so the handle is never dangling.
+**Interrupt placement:** `sqlite3_interrupt` runs under the same lock as `install`, `uninstall` and
+the suppression counter.
+- Once `uninstall` returns, no cancel reaches the connection.
+- While suppressed, no interrupt fires at all. GRDB checks the same flag under its mutex, but calls
+  `sqlite3_interrupt` after unlocking (source: `G/Core/Database.swift:1255-1269`); calling it under
+  the lock closes that window.
+- The connection outlives every operation, so the handle never dangles.
 
-A late interrupt can land after the last statement but before `uninstall`. It is harmless:
-- SQLite clears `isInterrupted` when a statement starts while no other statement is active
-  (`sqlite3Step`: `if( db->nVdbeActive==0 ) isInterrupted = 0`).
-- Every operation ends with all of its statements reset (see "Statement hygiene" below).
+**A late interrupt is harmless.** An interrupt can land between the last statement and
+`uninstall`. SQLite clears `isInterrupted` when a statement starts while no other statement is
+active, and every operation ends with all of its statements reset.
 
 ### perform
 
 ```swift
 func perform<T>(_ kind: OperationKind, _ c: OperationCancellation, _ body: (Database) throws -> T) throws -> T {
     try c.install(handle)                        // cancelled before its turn: throws, database untouched
-    defer { c.uninstall(); db.endOperation() }   // endOperation: resets cursors, clears isLive (debug)
     db.cancellation = c
+    defer { db.endOperation(); c.uninstall() }   // endOperation: reset active statements, clear isLive
     switch kind {
     case .write:                   return try inTransaction(.immediate, body)
     case .read:                    return try inTransaction(.deferred, body, schemaCheck: true)
@@ -381,12 +469,11 @@ func inTransaction<T>(_ mode: BeginMode, _ body: (Database) throws -> T, schemaC
     var firstError: (any Error)?
     var value: T?
     do {
-        if schemaCheck { try db.clearSchemaCacheIfNeeded() }   // PRAGMA schema_version (section 5)
+        if schemaCheck { try db.clearSchemaCacheIfNeeded() }
         value = try body(db)
     } catch { firstError = error }
     if firstError == nil {
-        do { try db.execute(sql: "COMMIT TRANSACTION") }       // throws CancellationError if flagged
-        catch { firstError = error }
+        do { try db.execute(sql: "COMMIT TRANSACTION") } catch { firstError = error }
     }
     if let firstError {
         if db.isInsideTransaction { try? db.ignoringInterruption { try db.execute(sql: "ROLLBACK TRANSACTION") } }
@@ -396,318 +483,374 @@ func inTransaction<T>(_ mode: BeginMode, _ body: (Database) throws -> T, schemaC
 }
 ```
 
-The transaction SQL text is GRDB's, byte for byte (`BEGIN IMMEDIATE TRANSACTION`,
-`COMMIT TRANSACTION`, `ROLLBACK TRANSACTION`). The SQL gate then needs no allowlist entry for it.
-
-**Read COMMIT:** a read's `COMMIT` is exempt from the cancellation check, as in GRDB, so a read
-always ends its transaction. A read cancelled mid-body still throws: the next statement, or the
-interrupted one, throws `CancellationError`, and `inTransaction` takes the rollback path.
-
-**In-memory read:** `PRAGMA query_only = 1`, `BEGIN DEFERRED TRANSACTION`, body, `COMMIT`, then
-`PRAGMA query_only = 0` in a `defer` through `ignoringInterruption`.
+The transaction SQL is GRDB's text, byte for byte.
+- **Read `COMMIT`:** exempt from the statement check, as in GRDB. A read cancelled mid-body still
+  throws, because the interrupted statement or the next one throws `CancellationError`.
+- **In-memory read:** `PRAGMA query_only = 1`, `BEGIN DEFERRED TRANSACTION`, body, `COMMIT`, then
+  `PRAGMA query_only = 0` in a `defer` through `ignoringInterruption`.
 
 ### Per-statement check
 
-The check runs at a statement's first `sqlite3_step` after a reset.
+The check runs at a statement's first `sqlite3_step` after a reset, unless the statement is exempt
+(source: `G/Core/Database.swift:1358-1396`).
 
 ```swift
-if let c = db.cancellation, c.isCancelled, !statement.isCancellationExempt(readOnlyOperation: kind.isRead) {
+if let c = db.cancellation, c.interruptsNow, !statement.isCancellationExempt(readOnlyConnection: isReadOnly) {
     throw CancellationError()
 }
 ```
 
-`isCancellationExempt`:
-- `transactionEffect == .rollback`
-- `transactionEffect == .commit && readOnlyOperation`
-- `isQueryOnlyPragma`
+Exempt statements:
+- `ROLLBACK`.
+- `COMMIT` on a read-only connection: readers, and the in-memory connection while `query_only`.
+- `query_only` pragmas.
 
-All three come from the statement's metadata, which the authorizer records at prepare (section 5).
+**Result mapping:**
+- `SQLITE_INTERRUPT` with `isCancelled` maps to `CancellationError`. Otherwise it stays a
+  `DatabaseError`; `SQLITE_ABORT` always stays a `DatabaseError`.
 
-**Step result mapping:**
-- `SQLITE_INTERRUPT` with `c.isCancelled` maps to `CancellationError`.
-- `SQLITE_INTERRUPT` without the flag maps to `DatabaseError`. Only Plain calls `sqlite3_interrupt`,
-  so this cannot happen in practice; it stays an error.
-- `SQLITE_ABORT` maps to `DatabaseError`.
+**`ignoringInterruption`** (GRDB's rule): run the closure. On `CancellationError`,
+`SQLITE_INTERRUPT` or `SQLITE_ABORT`, reset the active statements, then retry once inside
+`c.suppressingInterrupts`.
 
-**ignoringInterruption:** this is GRDB's rule.
-1. Run the closure.
-2. If it throws `CancellationError`, `SQLITE_INTERRUPT` or `SQLITE_ABORT`, reset every statement on
-   the connection (`sqlite3_next_stmt` loop + `sqlite3_reset`).
-3. Retry once, with `db.cancellation` temporarily nil.
+**Callbacks after commit** run inside `c.suppressingInterrupts`, as GRDB's do (source:
+`G/Core/TransactionObserver.swift:510,579`). A cancel that arrives during callback SQL latches the
+flag but neither interrupts nor fails the callback. The latch still makes the operation's next
+unsuppressed statement throw. Contract test: cancel inside an `afterNextTransaction` callback that
+runs SQL. The callback's SQL succeeds, and the committed data stays.
 
-It is used for `ROLLBACK` and the `query_only` toggles.
+**Active-statement tracking** (review item 11):
+- `Database` keeps `active: [Statement]`. A statement is added on its first step after a reset and
+  removed by `reset()`.
+- `endOperation()` resets only `active`. Its cost is O(statements stepped in the operation), never
+  O(cache size).
+- Debug builds also assert with `sqlite3_next_stmt` plus `sqlite3_stmt_busy` that nothing else is
+  busy.
 
-**Statement hygiene:** `endOperation()` runs two loops.
-1. It calls `sqlite3_reset` on every statement that `sqlite3_stmt_busy` reports as busy. This covers
-   cursors left open by an early `break` or a throw.
-2. In debug builds, it asserts that `sqlite3_next_stmt` returns only cached statements or none.
+**Writer chains** (`HistoryRecorder`, `TabSessionWriter`) stay in unstructured tasks and are never
+cancelled.
 
-**Writer chains:** writer chains (`HistoryRecorder`, `TabSessionWriter`) run in unstructured tasks
-and are never cancelled. That is unchanged.
-
-**Contract cases** (plan step 2) map to this code as follows:
-
-| Case | Path |
+| Contract case | Path |
 |---|---|
-| Before its turn, or while queued for a reader | `install` throws; `ReaderPool` waiter removed |
-| During a statement | interrupt, then `SQLITE_INTERRUPT` + flag, then `CancellationError`, then rollback |
+| Before its turn | `install` throws |
+| While queued for a reader | the waiter state machine (section 2) |
+| During a statement | interrupt; `SQLITE_INTERRUPT` + latch; `CancellationError`; rollback |
 | Between statements | the per-statement check throws |
-| At `COMMIT` | `COMMIT` is not exempt for writes: it throws, then rollback |
+| At `COMMIT` | a write's `COMMIT` is not exempt: it throws, then rollback |
+| During callback SQL | suppressed: no interrupt, no throw |
 | Across a handoff | `uninstall` under the lock before the queue takes the next block |
 
 ## 4. Change tracking and observation
 
-**State on the writer connection:** touched only on the writer queue.
+All of this is backend (`ObservationRegistry`, writer queue only). The frontend sees only
+`DatabaseWriter.observe`.
 
 ```swift
 final class ObservationRegistry {
-    var observedTables: [ObservedTable]               // name (lowercased) + C string + observer ids
-    var observers: [ObserverToken: Observer]          // Observer: tables, generation (Mutex<UInt64>), signal
-    var dirtyTables: Set<Int>                         // indexes into observedTables, this transaction
+    struct ObservedTable { let name: ContiguousArray<CChar>; var observers: Set<ObserverID> }  // declared case kept
+    var tables: [ObservedTable]
+    var observers: [ObserverID: ObserverBox]           // ObserverBox: tables, generation state (below)
+    var dirty: Set<Int> = []                           // indexes into `tables`, current transaction
     var commitHookFired = false
-    var afterCommit: [(onCommit: (Database) -> Void, onRollback: (Database) -> Void)]
+    var rollbackHookFired = false
+    var pending: [(onCommit: @Sendable (Database) -> Void, onRollback: @Sendable (Database) -> Void)] = []
+    var delivering = false
 }
 ```
 
-**Hooks:** installed once at open.
+**Table names compare case-insensitively** (review item 1). SQLite identifiers are
+case-insensitive, and the update hook reports the name as stored in the schema (`syncOutbox`).
+- The registry keeps each declared name as a NUL-terminated `ContiguousArray<CChar>` built at
+  registration.
+- The hook compares with `sqlite3_stricmp(zTable, name.baseAddress)`, SQLite's own ASCII
+  case-insensitive compare. There is no allocation per hook call.
+- The authorizer uses the same compare.
+- Contract tests on the real tables, with the names spelled differently from the schema: a trigger
+  insert into `syncOutbox`, `DELETE FROM syncOutbox` without `WHERE`, and a count-preserving
+  `INSERT OR REPLACE`.
 
-- **Update hook:** it returns immediately when `observedTables` is empty, which is the cost when
-  nothing is observed. Otherwise it compares the table name against each observed name with
-  `strcmp`. Plain observes 2 tables, so a linear scan suffices. A hit inserts the index into
-  `dirtyTables`. Triggers' writes reach the hook too, which is how the `syncOutbox` count sees
-  trigger inserts.
-- **Commit hook:** sets `commitHookFired = true` and returns 0. It does nothing else, because
-  callbacks must not run inside the hook.
-- **Rollback hook:** clears `dirtyTables` and `commitHookFired`, and marks the pending callbacks for
-  rollback delivery.
-- **Authorizer:** see below.
+**Hooks** are installed once at open on the writer and the in-memory connection.
+- **Update hook:** returns at once when `tables` is empty. Otherwise it does a linear
+  `sqlite3_stricmp` scan (Plain observes 2 tables) and inserts hits into `dirty`. Trigger writes
+  reach the hook too.
+- **Commit hook:** sets `commitHookFired` and returns 0. Nothing runs inside it.
+- **Rollback hook:** sets `rollbackHookFired`.
+- **Authorizer:**
+  - Returns `SQLITE_IGNORE` for `SQLITE_DELETE` on a table in `tables`, unless the name starts with
+    `sqlite_`. This disables the truncate optimization for observed tables only, as GRDB does.
+  - Records statement metadata (section 5).
+  - `tables` changes only on the writer queue, between operations. When it changes, both statement
+    caches are cleared.
 
-**Authorizer** (the writer and in-memory connections only):
-- It returns `SQLITE_IGNORE` for `SQLITE_DELETE` when the table is in `observedTables` and does not
-  start with `sqlite_`. This disables the truncate optimization for observed tables only, as GRDB
-  does.
-- It also records statement metadata (section 5).
-- It reads `observedTables`, which changes only on the writer queue between operations. So a
-  re-prepare inside `sqlite3_step` reads a stable set.
-- When the set changes, both statement caches are cleared, so no cached statement keeps a truncate
-  plan compiled for the old set. Uncached statements never outlive an operation.
-
-**Delivery:** this runs after every statement step that completes (DONE or error), in
-`Statement.step`'s epilogue. `wasInTransaction` is `!autocommit` before the step.
+**Delivery** runs in `Statement.step`'s epilogue, after every statement that completes (`DONE` or
+an error). `wasInTransaction` is `!autocommit` before the step.
 
 ```
-if autocommit now == 1:
-    if wasInTransaction || commitHookFired:      // explicit COMMIT (even empty), or an autocommit write
-        if rollbackHookFired: deliverRollback()  // pending onRollback callbacks, drop dirty
-        else: deliverCommit()
-    reset commitHookFired, rollbackHookFired
+if autocommit == 1 && (wasInTransaction || commitHookFired || rollbackHookFired) && !delivering:
+    // Detach first: the finished transaction's state leaves the registry before any callback runs.
+    let committed = !rollbackHookFired
+    let dirtySnapshot = dirty; let callbacks = pending
+    dirty = []; pending = []; commitHookFired = false; rollbackHookFired = false
+    delivering = true; defer { delivering = false }
+    db.cancellation.suppressingInterrupts {
+        if committed:
+            for each observer whose tables intersect dirtySnapshot: bump(observer)   // section below
+            for cb in callbacks: cb.onCommit(db)
+        else:
+            for cb in callbacks: cb.onRollback(db)
+    }
 ```
 
-`deliverCommit` runs on the writer queue, after `COMMIT` returned `SQLITE_DONE` and before the queue
-takes the next operation:
-1. For every observer whose tables intersect `dirtyTables`, bump its generation (under its `Mutex`)
-   and `signal.yield(())`.
-2. Run the `afterCommit` `onCommit` callbacks, in registration order, with `db.cancellation = nil`
-   (GRDB runs them ignoring cancellation).
-3. Clear the callbacks and `dirtyTables`.
+**Reentrancy rules** (review item 10):
+- State is detached before callbacks run. A callback that writes starts a new transaction, whose
+  changes accumulate in the fresh `dirty` and `pending`.
+- `delivering` stops nested delivery inside the callback loop. The nested transaction's delivery
+  runs at the end of the next statement that completes after `delivering` is cleared.
+- If no statement follows, `deliverDeferred()` runs at `endOperation()`. That function repeats the
+  same check once, so callback writes are always delivered before the queue takes the next
+  operation.
+- A callback registered during delivery (`afterNextTransaction` inside a callback) belongs to the
+  next transaction. It is never run or dropped by the current one.
 
-A failed `COMMIT` leaves the transaction open (autocommit stays 0), so nothing is delivered. The
-rollback that follows delivers `onRollback` and drops the dirty set. This gives
-`afterNextTransaction` its contract: it fires on every successful commit, including an empty one,
-because `wasInTransaction` is true even when no commit hook fired.
+**Outcome:** a failed `COMMIT` leaves autocommit at 0, so nothing is delivered. The rollback that
+follows delivers `onRollback` and drops the dirty set. An empty explicit `COMMIT` delivers
+`onCommit`, because `wasInTransaction` is true. That is the `afterNextTransaction` contract for an
+empty commit.
 
-**Observation algorithm** (`Observation.swift`; frontend, the same in both steps):
+### Observation loop (`observe`, backend)
+
+```swift
+final class ObserverBox: Sendable {
+    private struct S { var generation: UInt64 = 0; var waiter: CheckedContinuation<Void, any Error>?; var cancelled = false }
+    private let s = Mutex(S())
+    func current() -> UInt64 { s.withLock { $0.generation } }
+    func bump() {                                         // writer queue
+        let w = s.withLock { $0.generation &+= 1; defer { $0.waiter = nil }; return $0.waiter }
+        w?.resume()
+    }
+    func wait(after seen: UInt64) async throws {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { c in
+                enum Now { case go, stop, park }
+                let now: Now = s.withLock {
+                    if $0.cancelled { return .stop }
+                    if $0.generation != seen { return .go }
+                    $0.waiter = c; return .park
+                }
+                switch now { case .go: c.resume(); case .stop: c.resume(throwing: CancellationError()); case .park: break }
+            }
+        } onCancel: {
+            let w = s.withLock { $0.cancelled = true; defer { $0.waiter = nil }; return $0.waiter }
+            w?.resume(throwing: CancellationError())
+        }
+    }
+}
+```
+
+Each continuation is taken out of the state under the lock and resumed outside it, so it is
+resumed exactly once. The generation check and the waiter registration are one critical section,
+so a bump cannot fall between them.
 
 ```swift
 func observe<Value>(tracking tables: Set<String>, removeDuplicates: Bool,
                     fetch: @escaping @Sendable (Database) throws -> Value) -> AsyncThrowingStream<Value, any Error> {
     AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
         let task = Task {
+            let box = ObserverBox()
             do {
-                let token = try await registerObserver(tables: tables)   // a write-queue hop: serialized with writes
-                defer { unregisterObserver(token) }
+                try await writer.run(.writeWithoutTransaction) { _ in registry.add(box, tables) }  // serialized with writes
+                defer { writer.enqueue { registry.remove(box) } }     // async, uncancellable
                 var last: Value?
                 while true {
-                    let seen = token.generation                          // read before fetching
-                    let value = try await read(fetch)                    // a reader snapshot taken after registration
+                    let seen = box.current()                            // read before the fetch
+                    let value = try await read(fetch)                   // snapshot after registration
                     if !(removeDuplicates && value == last) { continuation.yield(value) }
                     last = value
-                    try await token.waitForGeneration(after: seen)       // returns at once if already bumped
+                    try await box.wait(after: seen)                     // returns at once if bumped meanwhile
                 }
-            } catch is CancellationError {
-                continuation.finish()
-            } catch {
-                continuation.finish(throwing: error)
-            }
+            } catch is CancellationError { continuation.finish() }
+            catch { continuation.finish(throwing: error) }
         }
         continuation.onTermination = { _ in task.cancel() }
     }
 }
 ```
 
-**Why no update is lost:** registration completes on the writer queue before the first read starts.
-Any commit after that bumps the generation after `COMMIT` returns. A commit before a fetch's
-snapshot is in the value. A commit after the snapshot bumped the generation past `seen`, so the loop
-fetches again. Bursts coalesce into one refetch, which the plan allows.
+**Why no update is lost:** registration finishes on the writer queue before the first read starts.
+- A commit after registration bumps the generation after `COMMIT` returns.
+- A commit before the fetch's snapshot is already in the value.
+- A commit after the snapshot leaves the generation past `seen`, so the loop fetches again.
+- Bursts coalesce, which the plan allows.
 
-**Equivalence with GRDB:** table-level tracking equals GRDB's region tracking for Plain's two
-observations.
-- `favoritesChanges` selects whole `favorite` rows with no `WHERE`, so its GRDB region is the whole
-  table.
-- `syncOutboxChanges` is `COUNT(*)` over `syncOutbox`.
-- Step 1 asserts this in debug. Under the GRDB adapter, `handleEvents(willTrackRegion:)` must report
-  exactly the declared tables.
+**Equivalence with GRDB:** table-level tracking equals GRDB's regions for Plain's two observations.
+`favoritesChanges` reads whole `favorite` rows with no `WHERE`; `syncOutboxChanges` is `COUNT(*)`
+over `syncOutbox`. The step 1 backend asserts in debug that GRDB's tracked region covers exactly
+the declared tables.
 
-The two public streams, after the port:
-- `favoritesChanges()`: `observe(tracking: ["favorite"], removeDuplicates: true)`, wrapped in
-  today's `AsyncStream`. An error ends it.
-- `syncOutboxChanges()`: `observe(tracking: ["syncOutbox"], removeDuplicates: false)`, filtered to
-  `count > 0`. A count-preserving `INSERT OR REPLACE` fires the update hook (delete + insert), so it
-  yields.
+The public streams after the port:
+- `favoritesChanges()` = `observe(tracking: ["favorite"], removeDuplicates: true)` wrapped in
+  today's `AsyncStream`.
+- `syncOutboxChanges()` = `observe(tracking: ["syncOutbox"], removeDuplicates: false)` filtered to
+  `count > 0`.
 
-**In-memory:** it uses the same registry. `read(fetch)` runs on the one connection under
-`query_only`.
+## 5. Statements, arguments and caches
 
-**Profiles:** each `AppDatabase` has its own registry. Nothing is global.
+### Statement metadata
 
-## 5. Schema cache and statement cache
-
-### Statement metadata (computed at prepare)
-
-The authorizer appends to `connection.preparing: StatementMetadata?`. That field is non-nil only
-inside our own `sqlite3_prepare_v3` call; re-prepares during a step see nil and record nothing.
+The authorizer fills `connection.preparing: StatementMetadata?`, which is non-nil only inside
+Plain's own `sqlite3_prepare_v3`. Re-prepares inside a step record nothing.
 
 ```swift
 struct StatementMetadata {
-    var invalidatesSchemaCache = false   // any SQLITE_CREATE_*, SQLITE_DROP_*, SQLITE_ALTER_TABLE,
-                                         // SQLITE_CREATE_VTABLE/DROP_VTABLE, PRAGMA writes
-    var transactionEffect: TransactionEffect?   // SQLITE_TRANSACTION arg1 "BEGIN"/"COMMIT"/"ROLLBACK"
-    var isQueryOnlyPragma = false        // SQLITE_PRAGMA arg1 == "query_only"
+    var invalidatesSchemaCache = false            // SQLITE_CREATE_*, SQLITE_DROP_*, SQLITE_ALTER_TABLE, vtable create/drop
+    var transactionEffect: TransactionEffect?     // SQLITE_TRANSACTION: BEGIN / COMMIT / ROLLBACK
+    var isQueryOnlyPragma = false                 // SQLITE_PRAGMA arg1 == "query_only" (case-insensitive)
 }
 ```
 
-`isReadonly` comes from `sqlite3_stmt_readonly`. The authorizer returns `SQLITE_OK` for everything
-else. Metadata never goes stale in a way that matters:
-- A statement's text decides its transaction effect and pragma name; a schema change cannot alter
-  them.
-- DDL statements are never cached, because they run through `execute(sql:)`.
+`isReadonly` comes from `sqlite3_stmt_readonly`. A schema change cannot alter any of these, because
+they depend on the statement text.
+
+### Argument binding (review item 8): GRDB's algorithm exactly
+
+Source: `G/Core/Statement.swift:1342-1385`.
+
+```swift
+mutating func extractBindings(forParameterNames names: [String?], sql: String,
+                              allowingRemainingValues: Bool) throws -> [DatabaseValue] {
+    var iterator = values.makeIterator()
+    var consumed = 0
+    let bindings = try names.map { name -> DatabaseValue in       // one entry per parameter index
+        if let name {                                              // name without its prefix
+            if let value = namedValues[name] { return value }
+            if let value = iterator.next() { consumed += 1; return value }
+            throw DatabaseError(SQLITE_MISUSE, "missing statement argument: \(name)", sql)
+        }
+        if let value = iterator.next() { consumed += 1; return value }
+        throw DatabaseError(SQLITE_MISUSE, "wrong number of statement arguments: \(values.count)", sql)
+    }
+    if !allowingRemainingValues && iterator.next() != nil {
+        throw DatabaseError(SQLITE_MISUSE, "wrong number of statement arguments: \(values.count)", sql)
+    }
+    values.removeFirst(consumed)                                   // only what was used
+    return bindings
+}
+```
+
+**Rules:**
+- `names[i]` is `sqlite3_bind_parameter_name(i + 1)` with its first character dropped, or `nil` for
+  `?`. A name used twice in the SQL is one parameter index in SQLite, so it binds once.
+- A named parameter takes its named value first. Without one, it takes the next positional value.
+- `Statement.execute(arguments:)` and `start(arguments:)` call this with
+  `allowingRemainingValues: false`.
+- `Database.execute(sql:arguments:)` walks the SQL with the tail pointer:
+  1. Each statement calls this with `allowingRemainingValues: true`, so it consumes only the
+     positional values it used.
+  2. After the last statement, any positional value left throws "wrong number of statement
+     arguments".
+  3. A comment-only tail is skipped.
+- `makeStatement` throws `SQLITE_MISUSE` "Multiple statements found..." when the tail holds more
+  than whitespace and comments.
+- Probes (`PlainSQLiteTests/ArgumentTests` and step 0): mixed named and positional; one name used
+  twice; a missing name; leftover values; positional values consumed across a multi-statement
+  `execute`; `?NNN`. Each checks the error text and the bound values against GRDB.
 
 ### Statement cache
 
-There are two `[String: Statement]` dictionaries per connection. `public` is filled by
-`cachedStatement(sql:)`; `internal` holds `PRAGMA schema_version` and the record SQL. The SQL text is
-the key, exactly.
-
+There are two `[String: Statement]` per connection, keyed by exact SQL text. `public` is filled by
+`cachedStatement(sql:)`. `internal` holds record SQL, migrator SQL, `PRAGMA schema_version` and the
+`tableExists` query.
 - Statements are prepared with `sqlite3_prepare_v3(..., SQLITE_PREPARE_PERSISTENT, ...)`.
-- They are reset after every use (`execute` returns, a cursor ends or deinits, `fetchOne` returns)
-  and at `endOperation`. Bindings are rebound in full on every use, so `sqlite3_clear_bindings` is
-  not needed.
-- They are never invalidated for schema changes, because SQLite re-prepares on `SQLITE_SCHEMA` by
-  itself (prepare_v3).
-- They are cleared when the observed-table set changes (section 4) and by `releaseMemory()`.
-
-**Which SQL is cached** follows the plan ("Raw SQL that GRDB ran uncached stays uncached"):
-- `cachedStatement` call sites stay cached.
-- Ported query-builder sites use `cachedStatement` only where step 0's perf tests show a gain (see
-  section 10, P2). Otherwise they use `makeStatement`, as GRDB's builder does (probed: the builder
-  calls `makeStatement`).
-- Record SQL (insert, update, upsert, delete by key, select by key) is cached in `internal`. GRDB
-  also caches it (`internalCachedStatement`), so the memory profile is unchanged.
-
-**makeStatement** throws `DatabaseError(SQLITE_MISUSE, "Multiple statements found...")` when the tail
-holds anything but whitespace or comments, as GRDB does.
-
-**execute(sql:arguments:)** walks the tail pointer.
-1. Each statement consumes `sqlite3_bind_parameter_count` positional values from the front of the
-   arguments.
-2. Named arguments are matched per statement by name, without the prefix.
-3. Leftover positional values after the last statement throw "wrong number of statement arguments".
-4. An empty statement (comments only) is skipped.
-
-**Argument validation** (`StatementArguments.bind(to:)`) is copied from GRDB's
-`extractBindings`:
-- Positional count must equal the parameter count.
-- Every named parameter must be found.
-- `?NNN` mixed with names follows GRDB.
-
-Step 0's probes pin the error cases.
+- A statement is reset when its use ends (`execute` returns, a cursor ends, errors or deinits,
+  `fetchOne` returns) and at `endOperation` (active statements only). Every use rebinds every
+  parameter.
+- Statements are not invalidated on schema change, because SQLite re-prepares them.
+- Both caches are cleared when the observed set changes and by `releaseMemory()`.
+- **What is cached** follows the plan:
+  - `cachedStatement` sites stay cached.
+  - Ported query-builder sites use `makeStatement`, as GRDB's builder does (**probed**: GRDB's
+    builder calls `makeStatement`). A site moves to the cache only with numbers (section 10, P2).
+  - Record SQL is cached internally, as GRDB caches its own.
 
 ### Schema cache
 
-`SchemaCache` per connection:
-
 ```swift
-struct SchemaCache {
-    var lastSchemaVersion: Int32?
-    var mainObjects: Set<String>?      // lowercased names of tables and views from main.sqlite_master
-    var tempObjects: Set<String>?      // from sqlite_temp_master
-}
+struct SchemaCache { var lastSchemaVersion: Int32?; var main: Set<String>?; var temp: Set<String>? }  // lowercased names
 ```
 
-- `tableExists(name)`:
-  1. Fill `mainObjects` lazily from `SELECT type, name FROM sqlite_master WHERE type IN ('table', 'view')`
-     (the cached `internal` statement), then `tempObjects` likewise.
-  2. Return true if the lowercased `name` is in either set, or equals `sqlite_master`. The name
-     match is case-insensitive, as GRDB's is.
-- On the writer, a statement whose metadata says `invalidatesSchemaCache` clears the cache after it
-  runs. A rollback also clears it, because DDL may have been undone.
-- On readers, `read` calls `clearSchemaCacheIfNeeded()` inside its transaction. It runs
-  `PRAGMA schema_version` and clears the cache when the version differs from `lastSchemaVersion`. So
-  a warm reader sees `finishIfDone`'s `DROP TABLE` (`HistorySearchIndex.swift:249`). The cost is one
-  cached-statement step per read, the same as GRDB.
-- Nothing else is cached. `db.columns(in:)` is not needed, because records carry fixed column lists
-  that a test verifies (section 6).
+**`tableExists(name)`:**
+- Fills `main` lazily from `SELECT type, name FROM sqlite_master WHERE type IN ('table', 'view')`,
+  then `temp` from `sqlite_temp_master`.
+- Matches case-insensitively, as GRDB does. `sqlite_master` itself counts as existing.
 
-`releaseMemory()` runs on each connection's queue (writer first, then idle readers):
-`sqlite3_db_release_memory`, clear both statement caches, clear the schema cache. Idle readers are
-also closed and `opened` decremented, as GRDB does on a memory warning. The app calls it
-(section 10).
+**Invalidation:**
+- On the writer, a statement with `invalidatesSchemaCache` clears the cache after it runs. Any
+  rollback clears it too.
+- On readers, `read` runs `PRAGMA schema_version` inside its transaction and clears the cache when
+  the version changed. A warm reader therefore sees `finishIfDone`'s `DROP TABLE`
+  (`HistorySearchIndex.swift:249`).
+
+**`releaseMemory()`:** on the writer queue it runs `sqlite3_db_release_memory`, clears both
+statement caches and clears the schema cache. Readers are handled as in section 2.
 
 ## 6. Values, rows and records
 
-### Value conversions (copied from GRDB 7.12 per path)
+### Value conversions (GRDB 7.12, per path)
 
-| Swift | Binds as | Fast path (positioned statement, non-NULL) | Strict path (owned row `DatabaseValue`) |
+| Swift | Binds as | Fast path (cursor or typed fetch; column not NULL) | Strict path (owned row) |
 |---|---|---|---|
 | `Int` | integer | `Int(exactly: column_int64)` | integer; real if exact |
 | `Int64` | integer | `column_int64` | integer; real if exact and in range |
 | `Double` | real; NaN binds NULL **(probed)** | `column_double` | integer or real |
-| `Bool` | integer 0/1 | `column_int64 != 0` | GRDB's `Bool.fromDatabaseValue` (step 0 pins text `'1'`: **(probed)** `true` on both paths) |
-| `String` | text, by byte count (NULs kept, **probed**) | `column_text` + `column_bytes` (any type is converted by SQLite: `SELECT 5` is "5", **probed**) | text; blob as UTF-8; integer and real fail (**probed**: nil) |
-| `Data` | blob; empty `Data` binds a zero-length blob, `typeof` = `blob` **(probed)** | `column_blob` + `column_bytes`; text as bytes | blob; text as UTF-8 |
-| `Date` | text `yyyy-MM-dd HH:mm:ss.SSS`, UTC, en_US_POSIX `DateFormatter` | integer or real: `Date(timeIntervalSince1970: column_double)`; text: `SQLiteDateParser`, then UTC Gregorian `Calendar.date(from:)`; blob: nil | the same rules on `DatabaseValue` |
-| `UUID` | text `uuidString` (uppercase) for every column Plain writes | text: `UUID(uuidString:)` (any case, **probed**); 16-byte blob: bytes | the same |
+| `Bool` | integer 0/1 | `column_int64 != 0`; SQLite's conversion, so text `'1'` gives true, `'abc'` and real `0.5` give false (**source**: `G/Core/Support/StandardLibrary/StandardLibrary.swift:25`) | integer or real only (`!= 0`); text and blob give nil (**source**: `StandardLibrary.swift:97-103`) |
+| `String` | text, by byte count (NULs kept, **probed**) | `column_text` + `column_bytes`; SQLite converts any type (`SELECT 5` gives "5", **probed**) | text; blob as UTF-8; integer and real give nil (**probed**) |
+| `Data` | blob; empty `Data` binds a zero-length blob, `typeof` = `blob` **(probed)** | `column_blob` + `column_bytes` | blob; text as UTF-8 |
+| `Date` | text `yyyy-MM-dd HH:mm:ss.SSS`, UTC, en_US_POSIX `DateFormatter` | integer or real: seconds since 1970 (`column_double`); text: `SQLiteDateParser`, then UTC Gregorian `Calendar.date(from:)`; blob: nil | the same rules |
+| `UUID` | text `uuidString` (uppercase) | text via `UUID(uuidString:)`, any case (**probed**); 16-byte blob | the same |
 | `URL` | text `absoluteString` | via `String`, then `URL(string:)` | the same |
 | `RawRepresentable` | the raw value | the raw value's path, then `init(rawValue:)` | the same |
 
-**Rules:**
-- Records and typed fetches use the fast path. `Row` decides per storage: a borrowed row uses the
-  fast path; an owned row uses the strict path. This matches GRDB's cursor rows and copied rows.
-- **Date writes round to the nearest millisecond through `DateFormatter`** **(probed)**:
-  1.0015 s is stored as `.002`, and 1.9996 s as `02.000`.
-- Reads give the `Calendar` result, which is not the nearest double. **(Probed:)** `.002` reads back
-  as 1.0019999742507935, and `1733000000.1235` round-trips to `1733000000.124`.
-- The required identity is "a date read from the database, written and read again, is the same
-  Date". `localWins` (`Sync.swift:913`) depends on it. Both halves are therefore copied, not
-  reimplemented: the `DateFormatter` for encoding, the parser plus `Calendar` for decoding.
-- A faster decoder is allowed only behind a differential test over every millisecond of a sampled
-  range and the step-0 date table (section 11, Q2).
-- **Parser accept table (copied):** `YYYY-MM-DD`, then optional ` ` or `T` + `HH:MM[:SS[.S+]]`. More
-  than 3 fraction digits are truncated (**probed**: `.123456Z` reads as `.123`). Then an optional
-  `Z`, `±HH:MM` or `±HHMM`, but only after a time (**probed**: `2024-01-02Z` is rejected). Time-only
-  text is rejected for `Date`.
-- **Failure:** a typed fetch or record decode **throws** on a non-NULL value that fails conversion,
-  or on NULL into a non-optional. `Row` subscripts **trap**, as GRDB's do. A missing column is
-  `nil` for an optional subscript and a trap for a non-optional one.
-- **Row name lookup:** case-insensitive, first match. An owned row keeps one shared
-  `RowLayout` (`names: [String]`, `index: [String: Int]` built on the lowercased names, keeping the
-  first index). `Row.fetchAll` builds it once per statement.
+**Correction from revision 1:** the round-1 probe read text `'1'` as `true` on both paths. Its
+column was declared `BOOLEAN`, whose NUMERIC affinity had already stored the value as integer 1.
+Step 0's value probes use an untyped column (`CREATE TABLE p (v)`) and check each path separately.
+Plain's boolean columns have NUMERIC affinity, so stored text never reaches either path in
+practice. The probes pin it anyway.
 
-`Row` storage:
+**NULL and failure rules:**
+- **Scalar `fetchOne` returns `nil`** both for no row and for a row whose value is NULL (**source**:
+  `G/Core/DatabaseValueConvertible.swift:349`).
+- `fetchAll` and `fetchSet` of a non-optional type **throw** on a NULL value.
+- Every typed fetch, and every record decode, **throws** on a non-NULL value that fails conversion,
+  and on NULL into a non-optional record property.
+- `Row` subscripts **trap** where GRDB's do. A missing column is `nil` through an optional
+  subscript and a trap through a non-optional one.
+
+**Paths:**
+- Records and typed fetches use the fast path.
+- A borrowed `Row` uses the fast path; an owned one uses the strict path, as GRDB's cursor rows and
+  copied rows do.
+
+**Dates:** the identity required is "a date read from the database, then written and read again,
+is the same `Date`". `localWins` (`Sync.swift:913`) relies on it.
+- Writes round to the nearest millisecond through `DateFormatter` (**probed**: 1.0015 s is stored
+  as `.002`, 1.9996 s as `02.000`).
+- Reads give the `Calendar` result, which is not the nearest double (**probed**: `.002` reads back
+  as 1.0019999742507935).
+- Both halves are copied, not reimplemented (section 11, Q2).
+
+**Parser** (copied):
+- Accepts `YYYY-MM-DD`, then optionally ` ` or `T` followed by `HH:MM[:SS[.S+]]`. Fraction digits
+  after the third are truncated (**probed**).
+- Then an optional zone: `Z`, `±HH:MM` or `±HHMM`, only after a time (**probed**: `2024-01-02Z` is
+  rejected).
+- Time-only text is rejected for `Date`.
+
+**Row name lookup:** case-insensitive, first match. An owned row shares one `RowLayout` per
+statement (`names`, plus `index` keyed by lowercased name, first index kept).
 
 ```swift
-enum Storage {
-    case borrowed(unowned Statement, generation: UInt32)     // debug: trap if the cursor moved on
+enum RowStorage {
+    case borrowed(unowned Statement, generation: UInt32)   // debug: trap if statement.rowGeneration moved on
     case owned(RowLayout, ContiguousArray<DatabaseValue>)
 }
 ```
@@ -715,252 +858,348 @@ enum Storage {
 ### Records
 
 ```swift
-struct RecordTable: Sendable {
-    let name: String
-    let columns: [String]              // encoding order = SELECT projection order = INSERT column order
-    let primaryKey: [String]
-    let updateColumns: [String]        // physical (PRAGMA table_xinfo) order, minus the primary key
-    let insertSQL, updateSQL, upsertSQL, deleteByKeySQL, selectByKeySQL: String   // generated in init
-    let projection: String             // "\"id\", \"url\", ..." for hand-written SELECTs
-    func projection(alias: String) -> String          // "\"r\".\"id\", ..." for joins
+package struct RecordTable: Sendable {
+    package let name: String
+    package let columns: [String]          // encoding order = SELECT projection = INSERT column list
+    package let primaryKey: [String]
+    package let updateColumns: [String]    // physical order (PRAGMA table_xinfo) minus the PK; fixed, test-verified
+    package let insertSQL, updateSQL, upsertSQL, deleteByKeySQL, selectByKeySQL: String
+    package let projection: String
+    package func projection(alias: String) -> String
+    package init(name: String, columns: [String], primaryKey: [String], updateColumns: [String])
 }
-
-protocol StoredRecord {
+package protocol StoredRecord {
     static var table: RecordTable { get }
-    init(row: Row) throws                              // decode(…, at: i) by index, in `columns` order
+    init(row: Row) throws                                            // decode(…, at:) in `columns` order
     func encode(into values: inout ContiguousArray<DatabaseValue>)   // `columns` order
 }
-protocol RowIDRecord: StoredRecord {                   // records whose id is assigned on insert
-    mutating func didInsert(rowID: Int64)
-}
+package protocol RowIDRecord: StoredRecord { mutating func didInsert(rowID: Int64) }
 
 extension StoredRecord {
-    func insert(_ db: Database) throws                  // insertSQL; every column, NULLs included
-    func update(_ db: Database) throws                  // updateSQL; throws RecordNotFound if changesCount == 0
-    func upsert(_ db: Database) throws                  // upsertSQL
-    func save(_ db: Database) throws                    // primary key all NULL: insert; else update, and insert on RecordNotFound
-    static func deleteOne(_ db: Database, key: some DatabaseValueConvertible) throws -> Bool
-    static func fetchOne(_ db: Database, key: some DatabaseValueConvertible) throws -> Self?
-    static func fetchAll(_ db: Database, sql: String, arguments: StatementArguments = []) throws -> [Self]
-    static func fetchOne(_ db: Database, sql: String, arguments: StatementArguments = []) throws -> Self?
-    static func fetchAll(_ statement: Statement, arguments: StatementArguments = []) throws -> [Self]
+    package func insert(_ db: Database) throws
+    package func update(_ db: Database) throws                       // RecordNotFound when changesCount == 0
+    package func upsert(_ db: Database) throws
+    package func save(_ db: Database) throws                         // PK all NULL: insert; else update, insert on RecordNotFound
+    package static func deleteOne(_ db: Database, key: some DatabaseValueConvertible) throws -> Bool
+    package static func fetchOne(_ db: Database, key: some DatabaseValueConvertible) throws -> Self?
+    package static func fetchOne(_ db: Database, sql: String, arguments: StatementArguments = []) throws -> Self?
+    package static func fetchAll(_ db: Database, sql: String, arguments: StatementArguments = []) throws -> [Self]
+    package static func fetchAll(_ statement: Statement, arguments: StatementArguments = []) throws -> [Self]
 }
 extension RowIDRecord {
-    mutating func insert(_ db: Database) throws         // then didInsert(rowID: db.lastInsertedRowID)
-    mutating func save(_ db: Database) throws
+    package mutating func insert(_ db: Database) throws              // then didInsert(rowID: db.lastInsertedRowID)
+    package mutating func save(_ db: Database) throws
 }
 ```
 
-**SQL shapes**, generated with GRDB's exact quoting and spacing **(probed)**:
+**SQL shapes**, with GRDB's exact quoting and spacing (**probed**):
 
 ```
 insert: INSERT INTO "t" ("a", "b", "c") VALUES (?,?,?)
-update: UPDATE "t" SET "b"=?, "c"=? WHERE "a"=?            (SET in physical order; PK joined with " AND ")
+update: UPDATE "t" SET "b"=?, "c"=? WHERE "a"=?          (SET in physical order; PK columns joined with " AND ")
 upsert: INSERT INTO "t" ("a", "b", "c") VALUES (?,?,?) ON CONFLICT DO UPDATE SET "b" = "excluded"."b", "c" = "excluded"."c"
-        (SET in encoding order, PK excluded; no conflict target; no RETURNING, see Deviations)
 delete: DELETE FROM "t" WHERE "a" = ?
 select: SELECT <projection> FROM "t" WHERE "a" = ?
 ```
 
-**Projection guard:** in debug builds, record fetches from caller SQL check once per statement that
-`statement.columnNames` equals `table.columns`, compared case-insensitively. This catches a stray
-`*` or a reordered projection at the first run. The plan's rule is no `*` and no `tab.*`.
+**Guards:**
+- **Projection:** in debug builds, each record fetch from caller SQL checks once per statement that
+  the column names equal `table.columns`, case-insensitively.
+- **Physical order:** `RecordTableTests` migrates a fresh database and asserts that `updateColumns`
+  equals `PRAGMA table_xinfo` order, restricted to `columns` minus the PK. For `HistoryPlace` it
+  also asserts that `searchOrder` is absent.
 
-**Physical-order guard:** `RecordTableTests` migrates a fresh database. For every record it asserts
-that `updateColumns` equals `PRAGMA table_xinfo` order filtered to `columns` minus the PK. For
-`HistoryPlace`, it also asserts that `searchOrder` is absent from `columns`.
+**The 10 records** (encoding order; `*` marks the PK):
 
-**The 10 records** (columns in encoding order; `*` marks the PK):
-
-| Record | Table | Columns | Kind | Write calls | Notes |
+| Record | Table | Columns | Kind | Writes | Notes |
 |---|---|---|---|---|---|
-| `HistoryVisit` | `historyVisit` | id\*, url, title, visitedAt, kind | RowID | insert | `kind` added in v3; v1 fixtures seed by raw SQL |
-| `HistoryPlace` | `historyPlace` | id\*, url, address, title, visitCount, lastVisitedAt, frecency | RowID | insert, update | never `searchOrder` (v12); `recordVisit`'s select must work on the v2-era table (runs inside v2) |
+| `HistoryVisit` | `historyVisit` | id\*, url, title, visitedAt, kind | RowID | insert | `kind` added in v3 |
+| `HistoryPlace` | `historyPlace` | id\*, url, address, title, visitCount, lastVisitedAt, frecency | RowID | insert, update | never `searchOrder`; `recordVisit` runs inside migration v2 |
 | `Favorite` | `favorite` | id\*, url, title, position | RowID | insert | |
 | `ReadingListItem` | `readingListItem` | id\*, url, address, title, siteName, excerpt, addedAt, readAt, copyLength | RowID | save, insert, update | |
-| `ClosedTabRecord` | `closedTab` | rowID\*, batchID, tabPosition, closedAt, id, windowID, windowIndex, previousTabID, pane, wasFocused, splitID, splitSide, splitFocused, url, title, openerID, isPinned, createdAt, lastActiveAt, thumbnailFile, thumbnailRevision, profileID | plain (rowID NULL on insert, autoincrement) | insert | physical order differs: …thumbnailRevision, profileID (v9), splitID, splitSide (v13), splitFocused (v15). Insert lists encoding order, which is legal |
-| `TabRecord` | `tab` | id\*, url, title, position, lastActiveAt, isArchived, archivedAt, windowID, openerID, isPinned, createdAt, thumbnailFile, thumbnailRevision, profileID | plain | upsert | UUIDs uppercase; encoding order = physical order |
+| `ClosedTabRecord` | `closedTab` | rowID\*, batchID, tabPosition, closedAt, id, windowID, windowIndex, previousTabID, pane, wasFocused, splitID, splitSide, splitFocused, url, title, openerID, isPinned, createdAt, lastActiveAt, thumbnailFile, thumbnailRevision, profileID | plain (rowID NULL on insert) | insert | physical order ends …thumbnailRevision, profileID, splitID, splitSide, splitFocused |
+| `TabRecord` | `tab` | id\*, url, title, position, lastActiveAt, isArchived, archivedAt, windowID, openerID, isPinned, createdAt, thumbnailFile, thumbnailRevision, profileID | plain | upsert | encoding order = physical order |
 | `ProfileRecord` | `profile` | id\*, name, position | plain | none (cached raw upsert) | |
 | `TabWindowRecord` | `tabWindow` | id\*, position, panes, focusedPane, profileID, splits | plain | insert | |
 | `Favicon` | `favicon` | host\*, data, updatedAt | plain | upsert | |
 | `DownloadEntry` | `download` | id\*, fileName, sourceURL, bytes, finishedAt | plain | save (UUID PK: update first) | |
 
-The column lists above come from today's stored properties, in declaration order. A synthesized
-`Codable` encodes in that order, and GRDB's `PersistenceContainer` keeps it. The step 1 encoding
-oracle (plan) proves each list against a frozen copy of today's GRDB record.
+The column lists come from today's stored properties, in declaration order, which is the order a
+synthesized `Codable` encodes and GRDB keeps. The encoding oracle (plan, step 1) proves each list
+against a frozen GRDB copy of the record.
 
-The public records (`HistoryVisit`, `Favorite`, `ReadingListItem`, `TabRecord`, `Favicon`,
-`DownloadEntry`) keep `Codable`, `Hashable`, `Sendable` and `Identifiable`. They lose the GRDB
-conformances and the public `didInsert(_: InsertionSuccess)`. No code outside Storage uses either
-(verified by grep on 2026-12-04).
+The public records keep `Codable`, `Hashable`, `Sendable` and `Identifiable`. Their GRDB
+conformances move to `SQLiteBridge/GRDBRecordConformances.swift` in step 1 and are deleted at
+close-out. No code outside Storage uses them (verified by grep).
 
-## 7. Step 1 adapter over GRDB, and the step 2 swap
+## 7. Step 1 backend over GRDB, and the step 2 swap
 
-### Step 1: `Backend/` over GRDB
+### Step 1: the contract over GRDB (`Backend/*.swift`, `import GRDB`)
 
-Each backend type wraps GRDB's and calls only GRDB's public API, plus `sqliteStatement` and
-`sqliteConnection`, which are public.
-
-| Ours | Step 1 implementation |
+| Contract | Step 1 implementation |
 |---|---|
-| `Database` | holds `unowned let grdb: GRDB.Database`, created per closure call. `execute` maps to `grdb.execute(sql:arguments:)` after converting `StatementArguments` 1:1 to `GRDB.StatementArguments` through `GRDB.DatabaseValue`. `changesCount`, `lastInsertedRowID` and `tableExists` forward. `afterNextTransaction` forwards to GRDB's. `trace` maps GRDB's `TraceEvent.statement` (`sql`, `expandedSQL`). |
-| `Statement` | wraps `GRDB.Statement`. `execute` forwards. `cachedStatement` forwards to `grdb.cachedStatement`. |
-| `RowCursor` / fast decode | wraps `GRDB.RowCursor`. After `next()`, our decoders read `sqlite3_column_*` from `grdbStatement.sqliteStatement`. So **decoding is our code from step 1 on**. Owned rows are copied the same way. |
-| Binding | our `DatabaseValue` maps to `GRDB.DatabaseValue` (`.null`, `Int64`, `Double`, `String`, `Data`). **Encoding is our code from step 1 on**: dates are formatted by our formatter and passed as text. |
-| `DatabasePool` | wraps `GRDB.DatabasePool`, with the same configuration as today (label, `prepareDatabase`, QoS default). `read`, `write` and `writeWithoutTransaction` forward with `{ try body(Database(grdb: $0)) }`. GRDB keeps its own cancellation. `bootstrapWrite` maps to `barrierWriteWithoutTransaction`, and `bootstrapRead` to the sync `read`. `releaseMemory` maps to `GRDB.releaseMemory()`. |
+| `Database` | wraps `unowned let grdb: GRDB.Database`, created per closure call. `execute(sql:arguments:)` forwards; GRDB runs the same binding algorithm (source, section 5). `changesCount`, `totalChangesCount`, `lastInsertedRowID`, `isInsideTransaction`, `tableExists` and `checkpoint` forward. `afterNextTransaction(onCommit:onRollback:)` forwards as `grdb.afterNextTransaction(onCommit: { g in onCommit(Database(grdb: g)) }, onRollback: { g in onRollback(Database(grdb: g)) })`: both closures are `@Sendable` and capture only the `@Sendable` callbacks, never a wrapper (source: `G/Core/TransactionObserver.swift:115-125`). `trace` maps `TraceEvent.statement`. |
+| `Statement` | wraps `GRDB.Statement`. `execute` forwards. `start(arguments:)` resolves the bindings with Plain's `extractBindings`, then creates `GRDB.Row.fetchCursor(grdbStatement, arguments: StatementArguments(resolvedPositional))`. Positional values in parameter-index order bind the same in GRDB. `step()` is `try cursor.next() != nil`, then `rowGeneration += 1`. `reset()` drops the cursor; GRDB's `RowCursor.deinit` resets the statement (source: `G/Core/Row.swift:1695-1699`). `sqliteStatement` is `grdbStatement.sqliteStatement`, which is public. So decoding is Plain's code from step 1 on, and GRDB still runs its cancellation checks and observation bookkeeping on every step. |
+| `DatabasePool` | wraps `GRDB.DatabasePool` with today's configuration (`Configuration.label`, `prepareDatabase`, default QoS). `read`, `write` and `writeWithoutTransaction` forward with `{ try body(Database(grdb: $0)) }`; GRDB keeps its cancellation. `bootstrapWrite` maps to `barrierWriteWithoutTransaction`, `bootstrapRead` to the synchronous `read`. `releaseMemory` maps to GRDB's. |
 | `InMemoryDatabase` | wraps `GRDB.DatabaseQueue()`. |
-| `DatabaseFunction` | builds a `GRDB.DatabaseFunction` with `pure: false`; arguments are converted. A thrown error propagates: GRDB reports it to SQLite with `sqlite3_result_error`, and our step 2 does the same. |
-| Observation | `registerObserver` is not used in step 1. `Observation.swift` gets a backend hook `observeValues(tracking:removeDuplicates:fetch:)`, implemented with `ValueObservation.tracking { try fetch(Database(grdb: $0)) }`, `.removeDuplicates()` when asked, and `.values(in: pool)`. Debug builds assert the tracked region's tables equal `tracking`. |
-| `Migrator` | **ours from step 1** (frontend). It runs on `bootstrapWrite`, executing its SQL through the adapter. GRDB's `DatabaseMigrator` is no longer used. |
+| `observe` | `ValueObservation.tracking { try fetch(Database(grdb: $0)) }`, plus `.removeDuplicates()` when asked, consumed with `.values(in:)` into the `AsyncThrowingStream`. Debug builds assert, through `handleEvents(willTrackRegion:)`, that the region's tables equal `tracking`. |
+| `DatabaseFunction` | a `GRDB.DatabaseFunction` with `pure: false`, converting arguments both ways. |
+| `GRDBBridge.swift` | `package init(grdb:)`, `package var grdb: GRDB.Database`, `package convenience init(wrapping: GRDB.DatabasePool)`. Step 1 only. |
 
-So in step 1, GRDB owns connections, queues, hooks, cancellation, caches and region observation.
-Plain owns the SQL, value coding, records, the migrator and the API. The step 0 transcripts, SQL
-gate and fixtures prove everything Plain owns.
-
-**Lane bridges** (step 1 only, removed at lane 0 close-out):
-- `Database(grdb:)` stays internal to `Backend/`.
-- An unported file that still takes `GRDB.Database` gets `extension GRDB.Database { var plain: Database }`,
-  so a ported function can be called from it. Ported files never see `GRDB.Database`.
-- `AppDatabase` keeps `writer` (ours) plus `grdbWriter: any GRDB.DatabaseWriter`, both over the same
-  pool. `grdbWriter` is deleted when the last unported file is gone.
-- Unported files qualify GRDB names (`GRDB.Database`, `GRDB.Row`). That is a mechanical edit in the
-  first lane-0 commit.
+In step 1, GRDB owns connections, queues, hooks, cancellation, caches and observation. Plain owns
+the SQL, value coding, records, the migrator and the API.
 
 ### Step 2: the swap
 
-Only `Backend/` changes. Every file is rewritten against the C API:
-`Database.swift`, `Statement.swift`, `Connection.swift` (new), `SerialConnection.swift`,
-`OperationCancellation.swift`, `DatabasePool.swift`, `InMemoryDatabase.swift`,
-`ObservationRegistry.swift`, `DatabaseFunction.swift`.
+Step 2 changes only `Sources/PlainSQLite/Backend/` and `Tests/PlainSQLiteTests/`:
+- It rewrites the six contract files over the C API and adds the private files listed in
+  section 1.
+- It deletes `GRDBBridge.swift`, which the step 1 close-out also deletes, so the merge is
+  conflict-free.
+- It drops `GRDB` from `PlainSQLite`'s dependencies.
 
-- `Observation.swift`'s backend hook switches to the registry algorithm in section 4. That is one
-  `#if`-free change: the hook moves into `ObservationRegistry`.
-- The frontend, the call sites, records, the migrator and the tests do not change. A step 2 diff
-  touching anything outside `Backend/` fails review unless it is a test addition.
-- `import GRDB` disappears from `Backend/` in step 2. Step 3 removes the package.
+A step 2 diff that touches anything else fails review, unless it only adds tests.
 
 `DatabaseFunction` in step 2:
-- `sqlite3_create_function_v2(db, name, nArg, SQLITE_UTF8, box, xFunc, nil, nil, destroy)`.
-- `pure: true` adds `SQLITE_DETERMINISTIC`. Plain passes `false`, and never `SQLITE_DIRECTONLY`.
-- The box is an `Unmanaged` retained `DatabaseFunction`, released in `destroy`.
-- The body's error goes to `sqlite3_result_error(ctx, message, -1)`.
+- Registered with
+  `sqlite3_create_function_v2(db, name, nArg, SQLITE_UTF8 | (pure ? SQLITE_DETERMINISTIC : 0), box, xFunc, nil, nil, destroy)`.
+- The box is a retained `Unmanaged<DatabaseFunction>`, released in `destroy`.
+- Errors go to `sqlite3_result_error`.
 
 ## 8. Step 0 harness
 
-The harness lives in the test target (`Tests/StorageTests/Harness/`). It is written against the API
-subset, which has the same spelling on GRDB and on ours (`Row.fetchAll(db, sql:)`,
-`database.writer.read`). So in step 1 its files lose only `import GRDB`. One file,
-`HarnessBackend.swift`, holds the two spots that differ between backends: attaching a trace and
-registering a test function. In step 1 the encoding oracle files and the cross-open files go in
-`Tests/StorageTests/Oracle/`. They keep `import GRDB` and use qualified names (`GRDB.Database`) until
-step 3.
+The harness lives in `Tests/StorageTests/Harness/`.
+- It is written against the API subset, which has the same spelling on GRDB and on `PlainSQLite`.
+  In step 1 its files swap `import GRDB` for `import PlainSQLite`.
+- `HarnessBackend.swift` holds the two spots that differ between backends: attaching a trace and
+  registering a test function.
+- The encoding oracle and cross-open files live in `Tests/StorageTests/Oracle/`. They import both
+  modules with qualified names until step 3.
+
+### SQL capture (review item 9)
 
 ```swift
+struct CapturedStatement: Codable, Equatable {
+    var index: Int                     // order inside the step, kept
+    var sql: String                    // unexpanded, after the normalizer
+    var expanded: String               // sqlite3_expanded_sql, after the same normalizer
+    var arguments: [CapturedValue]     // replayable, one per parameter index
+}
+enum CapturedValue: Codable, Equatable {
+    case null, integer(Int64), real(String)   // real: the 15-significant-digit text SQLite expands to
+    case text(String), blob(String)           // blob: hex
+}
 struct Transcript: Codable, Equatable {
     var scenario: String
     var steps: [Step]
     struct Step: Codable, Equatable {
-        var call: String                    // "addFavorite(url: https://a.example/)"
-        var result: JSONValue               // normalized return value, or {"error": "<type>"}
-        var sql: [String]                   // unexpanded, after the housekeeping filter
-        var dumps: [String: TableDump]      // touched tables only
+        var call: String
+        var result: JSONValue          // normalized return value or {"error": "<type>"}
+        var statements: [CapturedStatement]
+        var dumps: [String: TableDump]
     }
-}
-struct TableDump: Codable, Equatable {
-    var columns: [String]
-    var rows: [[Cell]]                      // ordered by the table's natural key, not by rowid
-    struct Cell: Codable, Equatable { var type: String; var value: JSONValue }   // typeof() + value
-}
-enum JSONValue: Codable, Equatable { case null, bool(Bool), int(Int64), double(Double), string(String), array([JSONValue]), object([String: JSONValue]) }
-
-final class Normalizer {
-    func uuid(_ raw: String) -> String       // "<uuid#3>", the first-seen order
-    func clock(_ raw: String) -> String      // "<now#2>", asserted ordered and inside the run window
-    func rowid(table: String, naturalKey: [JSONValue], rowid: Int64) -> String  // identity map
-    func json(_ text: String) -> JSONValue   // semantic JSON compare
-}
-
-final class SQLRecorder {                    // HarnessBackend: attach via db.trace
-    func begin(step: String); func end() -> [String]
-    static let housekeeping: [Regex<Substring>]   // dropped before compare (below)
-}
-
-enum Goldens {
-    /// `PLAIN_REGENERATE_GOLDENS=1` writes the file, then fails the test, so the diff is reviewed.
-    static func assertMatches<T: Codable & Equatable>(_ value: T, _ name: String, file: StaticString = #filePath, line: UInt = #line)
 }
 ```
 
-**Files:**
+**Arguments:** SQLite has no API that reads back a bound value. The capture therefore recovers
+arguments from the two texts it does have:
+1. A small SQL lexer tokenizes `sql` and `expanded`. It knows strings, identifiers, numbers,
+   `x'..'` blobs, comments and parameters.
+2. Each parameter token in `sql` (`?`, `?NNN`, `:name`) lines up with one literal token in
+   `expanded`.
+3. That literal is decoded into a `CapturedValue`. A name used twice expands twice and must decode
+   to the same value.
+4. `real` keeps SQLite's 15-digit text, so it is compared as text. Exact doubles are covered by the
+   `typeof()` dumps.
+
+**Normalization:**
+- One `Normalizer` maps UUIDs, SQLite-clock and Swift-clock timestamps, and rowids to placeholders,
+  as the plan says.
+- It applies the same mapping to `sql`, `expanded` and `arguments`, so the relations between a
+  statement's arguments and the table dumps hold.
+- Statement order inside a step is kept and compared.
+
+**Gate** (steps 1 and 2): after the housekeeping filter, each captured statement must match the
+golden at the same index on all three of `sql`, `expanded` and `arguments`, except for allowlist
+entries.
+- A changed `SELECT` binding or a changed `UPDATE` predicate fails on `expanded` and `arguments`,
+  even when the dumps agree.
+- Allowlist entries (`sql-allowlist.json`) are `{grdb, ours, reason}` pairs over unexpanded text.
+  Their arguments must still match.
+- Expected allowlist entries: builder `SELECT *` becomes an explicit projection; record upserts
+  lose ` RETURNING "rowid"`; key selects use `RecordTable.selectByKeySQL`.
+
+**Query plans:**
+- For each distinct application `SELECT`, the replay prepares the unexpanded `sql` and binds that
+  statement's captured `arguments` as parameters, not literals, so plans match production.
+- It runs `EXPLAIN QUERY PLAN` on the plan fixture: a copy of `current.sqlite`, seeded by the
+  scenario. Neither side runs `ANALYZE`, so both plan without statistics, as production does today.
+- The source of each argument is the first capture of that statement. Plans are compared with `id`
+  and `parent` dropped.
+
+**Housekeeping filter**, dropped before comparing (**probed** on GRDB):
+- `PRAGMA database_list`
+- `SELECT type, name, tbl_name, sql FROM sqlite_master`
+- `PRAGMA main.table_xinfo(…)`, `PRAGMA main.table_list(…)`, `PRAGMA main.index_list(…)` and
+  `PRAGMA main.index_info(…)`
+- `PRAGMA schema_version`
+- Plain's own `SELECT type, name FROM sqlite_master …`
+- the `grdb_issue_102` statements
+
+### Files
 
 ```
 Tests/StorageTests/
-  Harness/   Transcript.swift, Normalizer.swift, SQLRecorder.swift, Goldens.swift, HarnessBackend.swift
-  Scenarios/ HistoryScenarios.swift, FavoritesScenarios.swift, TabsScenarios.swift, ClosedTabsScenarios.swift,
-             ReadingListScenarios.swift, SiteSettingsScenarios.swift, DownloadsFaviconsScenarios.swift,
-             PrivacyReportScenarios.swift, InputHistoryScenarios.swift, SettingsScenarios.swift,
-             ImportScenarios.swift, MaintenanceScenarios.swift, SyncScenarios.swift, ProfilesScenarios.swift
-  Contract/  ValueProbeTests.swift, DateParserTests.swift, SchemaGoldenTests.swift, MigrationCheckpointTests.swift,
-             FixtureOpenTests.swift, QueryPlanTests.swift, ReaderOpenTests.swift
-             (step 2 adds CancellationTests, TransactionTests, ObservationTests, CrossOpenTests, FTSIntegrityTests)
-  Goldens/   transcripts/*.json, schema.json, migrations/<identifier>.json, plans/*.json, sql-allowlist.json
-  Fixtures/  current.sqlite, v1.sqlite, v4.sqlite, v11.sqlite, v12-mid-move.sqlite, v15.sqlite
+  Harness/   Transcript.swift, Normalizer.swift, SQLLexer.swift, SQLRecorder.swift, Goldens.swift, HarnessBackend.swift
+  Scenarios/ History, Favorites, Tabs, ClosedTabs, ReadingList, SiteSettings, DownloadsFavicons, PrivacyReport,
+             InputHistory, Settings, Import, Maintenance, Sync, Profiles  (one *Scenarios.swift each)
+  Contract/  ValueProbeTests, DateParserTests, ArgumentProbeTests, SchemaGoldenTests, MigrationCheckpointTests,
+             FixtureOpenTests, QueryPlanTests, ReaderOpenTests
+  Goldens/   transcripts/*.json, schema.json, migrations/<identifier>.json, plans/*.json, sql-allowlist.json,
+             values.json (the section 6 table as data)
+  Fixtures/  current.sqlite, v1.sqlite, v4.sqlite, v11.sqlite, v12-mid-move.sqlite, v15.sqlite, manifest.json
+Tests/PlainSQLiteTests/   (step 1 creates; step 2 adds)
+  ContractTests (values from a copy of values.json, arguments, cursors, transactions, cancellation, callbacks,
+  observation, reader pool, memory release, functions, tableExists, checkpoint)
 ```
 
-`Package.swift`: `StorageTests` gets `resources: [.copy("Goldens"), .copy("Fixtures")]`, as
-`WebEngineTests` does. Tests copy a fixture into a temp directory before opening it, and delete it
-in `tearDown`.
+**Package and fixture rules:**
+- `StorageTests` gets `resources: [.copy("Goldens"), .copy("Fixtures")]`. `PlainSQLiteTests` gets
+  `.copy("Values")` (a copy of `values.json`; a test asserts the two copies are equal).
+- `PLAIN_REGENERATE_GOLDENS=1` writes the goldens, then fails, so the diff is reviewed.
+- Fixtures are generated once in step 0 (`PLAIN_REGENERATE_FIXTURES=1`) and never again. A guard
+  test checks their SHA-256 against `manifest.json`.
+- Tests copy fixtures to a temp directory and delete it in `tearDown`.
+
+**Reader open** (`ReaderOpenTests`) decides plan item "READONLY vs `grdb_issue_102`":
+1. Write a WAL database.
+2. Checkpoint with TRUNCATE.
+3. Close it and delete `-wal` and `-shm`.
+4. Open a pool and read from 5 concurrent readers, first while the writer is idle, then while it
+   writes.
+5. Assert that no `SQLITE_CANTOPEN` and no `SQLITE_READONLY_*` occurs.
+
+## 9. Work order, inventory and lanes (review item 11)
+
+The plan's order holds: step 0 lands first, step 1 lanes run in parallel only after the API lands,
+and step 2 changes only the backend. The module split turns "only the backend" into a compiler
+fact. Step 2 builds and tests `PlainSQLite` alone, so it can run in parallel with the step 1 lanes
+from the moment the contract exists.
+
+### Execution order
+
+Every unit below is one implementer in one worktree, created with `wt switch --create <branch>`
+(`wt` is worktrunk) and removed with `wt remove` after it merges. Step 1 units merge into an
+integration branch, `own-sqlite-step1`. Nothing reaches `dev` until a whole step is green and has
+had its Codex review and device perf gate.
+
+```
+dev ──► S0 ─────────────────────────────────────────► (dev) ─► S1 lands ─► S2 lands ─► S3
+          own-sqlite-step1: C ─► F ─┬─► M ─┐
+                                    ├─► A ─┼─► X ──────► (dev)
+                                    └─► B ─┘
+          own-sqlite-backend:  (from C) K ─────────────────── rebase on dev after S1 ─► (dev)
+```
+
+| # | Unit (branch) | Base | Touches | Must be green to merge |
+|---|---|---|---|---|
+| S0 | **Step 0** (`own-sqlite-step0`) | `dev` | `Tests/StorageTests/{Harness,Scenarios,Contract,Goldens,Fixtures}`, `Package.swift` (test resources) | suites (plan 5), device perf gate, one Codex review; **lands on `dev` first** |
+| C | **Contract** (`own-sqlite-contract`): the small first commit | `own-sqlite-step1` (= `dev` after S0) | new `Sources/PlainSQLite/**` (frontend + backend over GRDB), new `Tests/PlainSQLiteTests/**`, `Package.swift` (target, `MemberImportVisibility`). **No Storage file.** | `swift build --target PlainSQLite`; `PlainSQLiteTests`; all existing suites unchanged |
+| F | **Freeze** (`own-sqlite-freeze`): Storage scaffolding, mechanical only | C merged | see "F in detail" | full suites, transcripts, SQL gate, schema golden, encoding oracle |
+| M | **Lane M**, migrations (`own-sqlite-lane-m`) | F merged | `Schema.swift`, `HistorySearchIndex.swift`, `SyncSchema.swift`, `HistoryRecords.swift`, `SQLiteBridge/GRDBMigrator.swift` (bridge calls only), `Shims+LaneM.swift`; tests: `SearchIndexTests`, `MigrationCheckpointTests`, `SchemaGoldenTests`, `FixtureOpenTests` | suites, transcripts, migration checkpoints byte for byte, fixtures |
+| A | **Lane A**, history and search (`own-sqlite-lane-a`) | F merged | `History.swift`, `HistoryRecorder.swift`, `InputHistory.swift`, `PrivacyReportRows.swift`, `Import.swift`, `Maintenance.swift`, `Shims+LaneA.swift`; tests: `HistoryTests`, `HistoryScreenTests`, `OmniboxPerformanceTests`, `RankingStoreTests`, `SuggestionRankingTests`, `ImportTests`, `PrivacyReportTests`, `MaintenanceTests`, `ComplexityCurveTests` | suites, transcripts, SQL gate, plans, perf tests (plan 6, macOS) |
+| B | **Lane B**, tabs, sync and the rest (`own-sqlite-lane-b`) | F merged | `Tabs.swift`, `TabSessionWriter.swift`, `Favorites.swift`, `ReadingList.swift`, `Favicons.swift`, `Downloads.swift`, `SiteSettings.swift`, `SettingsStore.swift`, `Sync.swift`, `Shims+LaneB.swift`; tests: `SiteSettingsTests`, `ProfileStorageTests`, `SyncStorageTests`, `TabSessionTests`, `TabSessionPerformanceTests`, `ReadingListTests`, `OpenTabParityTests`, `CloudSyncTests/FakeCloud.swift` | the same |
+| X | **Close-out** (`own-sqlite-closeout`) | M, A, B merged | delete `Storage/SQLiteBridge/`, `PlainSQLite/Backend/GRDBBridge.swift`, `AppDatabase.grdbWriter`, `grdbMigrator`, `StorageWriters.grdb`; switch `AppDatabase` to `DatabasePool(path:label:prepare:)` | grep gate (below), full suites, transcripts, perf (plan 6), device perf gate, Codex review; then **`own-sqlite-step1` lands on `dev`** |
+| K | **Step 2 backend** (`own-sqlite-backend`) | C's commit | only `Sources/PlainSQLite/Backend/**`, `Tests/PlainSQLiteTests/**`, and `PlainSQLite`'s dependency line in `Package.swift` | while S1 is open: `swift build --target PlainSQLite` + `PlainSQLiteTests`. After S1 lands: rebase on `dev`, then every plan step 2 gate (transcripts, SQL gate, contract, cross-open, FTS integrity, perf A/B against step 1, device upgrade check), Codex review, then land on `dev` |
+| S3 | **Step 3** (`own-sqlite-step3`) | S2 on `dev` | `Package.swift`, `Package.resolved`, `Tests/StorageTests/Oracle/`, docs | plan step 3 |
+
+**Merge order:** S0 to `dev`. Then C, F, then M, A and B in any order, into `own-sqlite-step1`.
+Each lane rebases on the integration branch before it merges. M should go first because it is the
+smallest. Then X, then `own-sqlite-step1` to `dev`. Then K, rebased, to `dev`. Then S3. K runs from
+the moment C merges until S1 lands, without waiting.
+
+**Contract changes:** if K or a lane needs a contract change, it lands as its own commit on
+`own-sqlite-step1`, with the GRDB backend and the contract tests updated. K then rebases on that
+commit (it is still a descendant of C). There are no silent edits to `Backend/` from step 1 units,
+and none to frontend files from K.
+
+### F in detail (mechanical; makes the lanes independent)
+
+1. **Moves, verbatim:**
+   - `SyncSchema` and `SyncFlags` move out of `Sync.swift` into `SyncSchema.swift` (lane M owns
+     it).
+   - `HistoryVisit`, `HistoryPlace` and `HistoryPlace.recordVisit` move out of `History.swift` into
+     `HistoryRecords.swift` (lane M).
+   - The 10 records' GRDB conformances (`FetchableRecord`, `…PersistableRecord`,
+     `databaseTableName`, UUID strategies, `didInsert(_: InsertionSuccess)`) move into
+     `SQLiteBridge/GRDBRecordConformances.swift`.
+   - Today's GRDB migration bodies move into `SQLiteBridge/GRDBMigrator.swift` as
+     `AppDatabase.grdbMigrator`.
+2. **Renames, sources and tests:**
+   - `writer` becomes `grdbWriter`, and `AppDatabase.migrator` becomes `AppDatabase.grdbMigrator`.
+   - The new `writer: any PlainSQLite.DatabaseWriter` wraps the same GRDB pool
+     (`DatabasePool(wrapping:)`), so both see one database.
+   - Production still migrates with `grdbMigrator` until lane M lands.
+3. **Records:** add `Records/<Record>+Stored.swift` for all 10, plus `RecordTableTests` and the
+   encoding oracle (`Tests/StorageTests/Oracle/`). Both conformances coexist. Their overloads
+   differ by the `Database` parameter type, and `didInsert` differs by label.
+4. **Writer-owning helpers:**
+   - `HistoryRecorder`, `TabSessionWriter` and `DatabaseMaintenance` take
+     `StorageWriters { let plain: any PlainSQLite.DatabaseWriter; let grdb: any GRDB.DatabaseWriter }`.
+   - That changes only their initializer and `AppDatabase.swift:83-85`. Lanes then change helper
+     internals only, never `AppDatabase.swift`.
+5. **Memory:** add `AppDatabase.releaseMemory()` (it calls `writer.releaseMemory()`). Wire it in
+   `ShellUI` for the main database and every `ProfileDatabases` entry, on
+   `didReceiveMemoryWarningNotification` and `didEnterBackgroundNotification`. Add the `ShellUI`
+   test.
+6. **Harness:** the harness switches to `PlainSQLite` (`database.writer`, `HarnessBackend.swift`).
+   It is the gate for every later unit.
+7. **Bridges:**
+   - `extension GRDB.Database { var plain: PlainSQLite.Database }` and
+     `extension PlainSQLite.Database { var grdb: GRDB.Database }`, both in `SQLiteBridge/`.
+   - Empty `Shims+LaneM/A/B.swift`.
+
+### Bridge lifecycle (cross-lane calls)
+
+A function defined in one lane's file and called from another lane's file is a cross-lane function.
+Known instances, from a grep of the `db`-taking functions:
+- `HistoryPlace.recordVisit` (M), called by `Schema` (M), `GRDBMigrator` and `Sync` (B).
+- `HistoryPlace.rebuildPlaces` (A), called by `Sync` (B).
+- `readingListMatches` (B), called by `History` (A).
+- `HistorySearchIndex.create`, `readsFirstIndex` and `isMoving` (M), called by `Sync` (B),
+  `History` (A) and `AppDatabase`.
+- `recordHistoryClear` and `historyClears` (B), called by `History` (A).
+- `InputHistory.*` (A), called by `Tabs` and `TabSessionWriter` (B).
+- `PrivacyReportRows.*` (A), called by `Tabs`, `TabSessionWriter` and `Sync` (B).
+- `SyncFlags.register` and `readSyncTracking` (M), called by `AppDatabase`.
+
+The lane that starts at F re-runs the grep and completes the list in its `Shims` file header.
 
 **Rules:**
-- **Housekeeping filter.** These are dropped before comparing SQL, **(probed)** on GRDB:
-  - `PRAGMA database_list`
-  - `SELECT type, name, tbl_name, sql FROM sqlite_master`
-  - `PRAGMA main.table_xinfo(...)`, `PRAGMA main.table_list(...)`, `PRAGMA main.index_list(...)`,
-    `PRAGMA main.index_info(...)`
-  - `PRAGMA schema_version`
-  - our own `SELECT type, name FROM sqlite_master ...`
-  - the `grdb_issue_102` statements
-- **Allowlist** (`sql-allowlist.json`): each entry is `{grdb, ours, reason}` with exact strings.
-  Expected entries:
-  - every builder `SELECT *` becomes an explicit projection;
-  - every record `upsert` loses ` RETURNING "rowid"`;
-  - `RecordTable.selectByKeySQL` replaces `SELECT * ... WHERE "id" = ?`.
-  - Anything else differing fails.
-- **Bindings.** The SQL gate also compares expanded SQL, as a diagnostic, through `typeof()` dumps.
-  Where GRDB's builder bound a constant, the port keeps the parameter. **(Probed:)**
-  `"isArchived" = ?` with 0; the empty `contains` becomes `WHERE ?` with 0 or 1, not a literal (see
-  Deviations).
-- **Query plans.** For every distinct application SELECT in the transcripts, run
-  `EXPLAIN QUERY PLAN` on a migrated, seeded database. Plans must be equal, with `id` and `parent`
-  columns dropped.
-- **Value probes** (`ValueProbeTests`) cover every row of the section 6 table, both paths, plus:
-  - the date table: the probed values and the parser accept/reject list;
-  - Double edges: ±0, ±inf, NaN, subnormal, max;
-  - `Int` overflow from `Int64.max` on 32-bit (n/a on Plain's platforms, asserted unreachable);
-  - invalid UUID, date and enum values through a record, a copied row and a cursor.
-- **Reader open** (`ReaderOpenTests`) answers plan item "READONLY vs `grdb_issue_102`":
-  1. Write a WAL database.
-  2. Checkpoint TRUNCATE.
-  3. Close it, then delete `-wal` and `-shm`.
-  4. Open the pool and read from 5 concurrent readers while the writer is idle, then while it
-     writes.
-  5. Assert no `SQLITE_CANTOPEN` or `SQLITE_READONLY_*`.
-- **Fixtures** are generated once, in step 0, by `FixtureGenerator` (a test that runs only with
-  `PLAIN_REGENERATE_FIXTURES=1`), then committed. They are never regenerated after step 0. A guard
-  test compares each fixture's SHA-256 with `Fixtures/manifest.json`.
+- **Porting a cross-lane function:** the porting lane changes it to take `PlainSQLite.Database`.
+  It then adds, in its own `Shims+Lane?.swift`, a forwarding overload that takes `GRDB.Database`
+  and calls the new one with `db.plain`. Unported callers keep compiling unchanged.
+- **Calling an unported function from ported code:** write `f(…, db.grdb)` with a `// BRIDGE`
+  comment on the line.
+- **Ownership:** each lane edits only its own `Shims` file and its own source files. M is the only
+  lane that edits `GRDBMigrator.swift`; it does so only to call ported migration helpers through
+  `db.plain`.
+- **Close-out deletes:** every `Shims` file, both bridge extensions, `GRDBRecordConformances.swift`,
+  `GRDBMigrator.swift`, `grdbWriter`, `StorageWriters.grdb` and `GRDBBridge.swift`.
+- **Close-out grep gate:** `import GRDB` appears only in `Tests/StorageTests/Oracle/` and
+  `CloudSyncTests` oracle files. There are zero `BRIDGE` markers, zero `.grdb` and `.plain`
+  bridge uses, and no reference to `grdbWriter` or `grdbMigrator`.
 
-## 9. Port order, call-site inventory and lanes
+### Inventory (Storage, 2026-12-04; counts approximate)
 
-**Inventory** (Storage, 2026-12-04). The counts are approximate and set the lane split.
-
-| File | Query builder | Records | Raw execute | Typed fetch | Row fetch | Writer access | Lane |
+| File | Query builder | Records | Raw execute | Typed fetch | Row fetch | Writer access | Unit |
 |---|---|---|---|---|---|---|---|
-| AppDatabase | 0 | 0 | 1 | 0 | 0 | 4 | 0 |
-| Schema | 0 | 1 | 2 | 1 | 1 | 0 | 0 |
-| HistorySearchIndex | 0 | 1 | 14 | 2 | 1 | 1 | 0 |
-| Sync (`SyncSchema`, `SyncFlags`) | | | | | | | 0 |
-| History (`HistoryPlace` + `HistoryVisit` types) | | | | | | | 0 |
-| History (the rest) | 10 | 6 | 15 | 2 | 8 | 11 | A |
+| AppDatabase | 0 | 0 | 1 | 0 | 0 | 4 | F, X |
+| Schema | 0 | 1 | 2 | 1 | 1 | 0 | M |
+| HistorySearchIndex | 0 | 1 | 14 | 2 | 1 | 1 | M |
+| SyncSchema (moved from Sync) | | | | | | | M |
+| HistoryRecords (moved from History) | | | | | | | M |
+| History (rest) | 10 | 6 | 15 | 2 | 8 | 11 | A |
 | HistoryRecorder | 0 | 0 | 0 | 0 | 0 | 5 | A |
 | InputHistory | 0 | 0 | 5 | 0 | 1 | 0 | A |
 | PrivacyReportRows | 0 | 2 | 4 | 0 | 2 | 1 | A |
@@ -974,159 +1213,129 @@ in `tearDown`.
 | Downloads | 3 | 1 | 0 | 0 | 0 | 4 | B |
 | SiteSettings | 0 | 6 | 16 | 3 | 5 | 16 | B |
 | SettingsStore | 0 | 1 | 2 | 1 | 1 | 4 | B |
-| Sync (the rest) | 12 | 9 | 47 | 26 | 13 | 29 | B |
+| Sync (rest) | 12 | 9 | 47 | 26 | 13 | 29 | B |
 
-Typed-fetch spellings in use today: `Int.fetchOne` 31, `Row.fetchAll` 30, `String.fetchAll` 21,
+Typed fetches in use today: `Int.fetchOne` 31, `Row.fetchAll` 30, `String.fetchAll` 21,
 `Row.fetchOne` 12, `String.fetchOne` 9, `Data.fetchOne` 7, `Bool.fetchOne` 6, `Int64.fetchAll` 4,
-`Date.fetchOne` 3, `UUID.fetchSet` 2, `Row.fetchCursor` 2, `Int.fetchAll`, `Double.fetchOne` and
-`Date.fetchAll` 1 each. The API covers exactly these, plus record fetches.
+`Date.fetchOne` 3, `UUID.fetchSet` 2, `Row.fetchCursor` 2, and `Int.fetchAll`, `Double.fetchOne`
+and `Date.fetchAll` once each.
 
-**Tests that import GRDB** (ported with their lane): ComplexityCurve, SiteSettings, HistoryScreen,
-OmniboxPerformance, Import, PrivacyReport, ProfileStorage, RankingStore, SyncStorage, History,
-TabSessionPerformance, Maintenance, ReadingList, TabSession, SearchIndex, OpenTabParity,
-SuggestionRanking, and `CloudSyncTests/FakeCloud.swift`.
-
-Test idioms and their replacements:
-
-| Today | Becomes |
+| Test idiom today | After the owning lane ports it |
 |---|---|
-| `DatabaseQueue()` + `AppDatabase.migrator.migrate(queue, upTo:)` | `InMemoryDatabase()` + the same call |
+| `DatabaseQueue()` + `AppDatabase.grdbMigrator.migrate(queue, upTo:)` (after F) | `InMemoryDatabase()` + `AppDatabase.migrator.migrate(_, upTo:)` |
 | `db.create(virtualTable:)` (SearchIndexTests:15) | raw SQL |
-| `plainFailOnce` (TabSessionTests:299,325) | our `DatabaseFunction` + `DatabaseError(message:)` |
-| `appliedMigrations` | `Migrator.appliedMigrations` |
-| `db.checkpoint(.truncate)` | ours |
+| `plainFailOnce` (TabSessionTests:299,325) | `DatabaseFunction` + `DatabaseError(message:)` |
+| `DatabasePool(path:)` (SearchIndexTests:221,297) | `DatabasePool(path:label:prepare:)` |
 
-**Order** (steps 0 to 3, from the plan). Step 1 breaks down as follows.
-
-1. **Lane 0 (one implementer, serial; lands before the lanes start):**
-   1. Frontend and `Backend/` over GRDB, then `MemberImportVisibility`, then qualifying GRDB names in
-      unported files.
-   2. The 10 records, with their encoding-oracle differential tests (`Oracle/`).
-   3. `Migrator`, and `Schema.swift` migrations as raw SQL copied from the step-0 migration
-      captures. The migration-checkpoint goldens must pass byte for byte.
-   4. `HistorySearchIndex.swift`, `SyncSchema.create`, `SyncFlags.register`, and `HistoryPlace` and
-      `HistoryVisit`. The migrations call these.
-   5. `AppDatabase` (writer + bridge + `releaseMemory()`), and the app's calls to `releaseMemory()`
-      (section 10).
-   6. Gate: transcripts, schema golden, migration checkpoints, fixtures, encoding oracle.
-2. **Lanes A and B, in parallel, each in its own worktree off lane 0's merge:**
-   - **Lane A** (history and search): History, HistoryRecorder, InputHistory, PrivacyReportRows,
-     Import, Maintenance, and their tests.
-   - **Lane B** (tabs, sync and the rest): Tabs, TabSessionWriter, Favorites, ReadingList,
-     Favicons, Downloads, SiteSettings, SettingsStore, the rest of Sync, their tests, and
-     `CloudSyncTests/FakeCloud.swift`.
-
-   The lanes touch disjoint files. `Sync.swift` is lane B's alone, and lane A calls into it only
-   through `AppDatabase` methods. Each lane lands when its transcripts and SQL gate pass.
-3. **Lane 0 close-out:** delete the bridges and `grdbWriter`. Then grep: `import GRDB` appears only
-   in `Sources/Storage/SQLite/Backend/` and `Tests/StorageTests/Oracle/`. Then run the perf (6) and
-   device gates. Step 1 lands on `dev`.
-
-Each ported query-builder site takes its SQL verbatim from the step-0 capture of the scenario that
-exercises it (`Goldens/transcripts`). No SQL is written from memory. A builder site that no scenario
-reaches is a coverage gap: add the scenario first.
+Every ported query-builder site takes its SQL and argument shape verbatim from the step 0 capture of
+the scenario that exercises it. A builder site that no scenario reaches is a coverage gap: add the
+scenario first, in the same lane.
 
 ## 10. Performance
 
-**Hot paths and budgets** (`perf/budgets.json`):
-
-| Budget | Path | What this design does for it |
+| Budget | Path | Effect of this design |
 |---|---|---|
-| `suggestionsMs` (target 8.3, fail 50) | `addressBarCandidates`: one reader snapshot, cached statements, cursor early break | Index-based decoding instead of Codable-by-name. No change to SQL or plans. One queue hop, as now. |
-| `launchMs`, `searchFieldMs`, `lastTabMs` (target 150) | `AppDatabase.init` (open, WAL, migrate check, 2 bootstrap reads), then `readTabSession` | Same statement count at open. The migrator reads `grdb_migrations` once. Tab session reads use generated projections and index decoding. |
-| `memoryMB` (target 60) | statement and schema caches, reader count | Same caching policy as GRDB; `releaseMemory()` on warning and background |
-| others | not storage-bound | none |
+| `suggestionsMs` (target 8.3, fail 50) | `addressBarCandidates`: one reader snapshot, cached statements, cursor early break | decoding by index; `endOperation` resets only the statements it stepped; same SQL and plans; one queue hop |
+| `launchMs`, `searchFieldMs`, `lastTabMs` (target 150) | `AppDatabase.init` (open, WAL, migration check, 2 bootstrap reads), `readTabSession` | same statement count at open; migrator reads `grdb_migrations` once; generated projections |
+| `memoryMB` (target 60) | statement and schema caches, reader count | GRDB's caching policy; `releaseMemory()` on warning and background |
 
 **Rules:**
-- **P1. No main-thread database work.** Every entry point is `async`, except bootstrap.
-  `DatabasePool`'s `runSync` asserts `dispatchPrecondition(.notOnQueue(.main))` in debug builds,
-  because `AppDatabase.open` is `@concurrent`. `InMemoryDatabase` skips the assertion: previews and
-  the in-memory mode call `inMemory()` on main today, and the plan keeps that.
-- **P2. Caching changes need numbers.** A builder site moves to `cachedStatement` only when an
-  existing perf test improves by more than the ratchet tolerance (10%). The site is listed in
-  `decisions.md` with the number. Candidates: `ReadingList.marks(for:)` (two counts per page-menu
-  open) and the `Tabs.swift` session reads.
-- **P3. Signposts:** keep the existing `PerfSignposts` intervals (maintenance, compaction).
-  `SerialConnection` gets a debug-only `os_signpost` interval per operation (`storage.read`,
-  `storage.write`), with the queue wait as an event. It is not shipped in release, because storage
-  operations are not user interactions.
-- **P4. Memory release:**
-  - `AppDatabase.releaseMemory()` is public. `ShellUI` (`ProfileDatabases` + the main database
-    owner) calls it on `UIApplication.didReceiveMemoryWarningNotification` and
-    `didEnterBackgroundNotification`, for the main database and every open profile database.
-  - This replaces GRDB's own iOS observers.
-  - It is wired in lane 0, so step 1 already exercises it. GRDB's observers also fire in step 1,
-    which is harmless: both paths are idempotent.
-- **Gates at steps 1 and 2** (plan item 6):
-  - `OmniboxPerformanceTests` (p95 < 16 ms at 100k), `TabSessionPerformanceTests`,
-    `ImportTests:306`, `SyncTrackingCostTests`, and `PLAIN_CURVES=1 ComplexityCurveTests`
-    (plans and file size).
-  - Then the device perf gate.
-  - Step 2 must also be no slower than step 1 on each of these macOS tests. Run them interleaved
-    A/B, 5 runs each, on the same machine, comparing medians within the ratchet tolerance.
-- **Expected wins** (not promised):
-  - Decoding by index skips GRDB's Codable decoder and the per-row name lookup.
-  - Record SQL is pre-generated instead of introspected (`PRAGMA table_xinfo` per table per
-    connection, **probed**).
-  - Fewer allocations per row.
-
-  None of these may come at the cost of a contract item.
+- **P1. Main thread:** every entry point is `async` except bootstrap (section 2). Debug builds
+  assert `.notOnQueue(.main)` in `DatabasePool`'s `runSync`. `InMemoryDatabase` skips the
+  assertion, because previews and the in-memory mode run on main today.
+- **P2. Caching needs numbers.** A builder site moves to `cachedStatement` only when an existing
+  perf test improves by more than 10% (the ratchet tolerance). It is recorded in `decisions.md`.
+  Candidates: `ReadingList.marks(for:)` and the `Tabs.swift` session reads.
+- **P3. Signposts:** keep `PerfSignposts`' maintenance and compaction intervals. Add debug-only
+  `storage.read` and `storage.write` intervals in `SerialConnection`, with the queue wait as an
+  event.
+- **P4. Allocations and hops:**
+  - `PlainSQLiteTests` adds `measure` benchmarks: 10k-row cursor decode, record `fetchAll`, and a
+    1k-statement write transaction.
+  - They report `XCTClockMetric`, `XCTCPUMetric` and `XCTMemoryMetric`.
+  - Step 2 must match or beat step 1 on each. The queue hop count per operation is asserted: 1 per
+    read or write (2 when a reader is opened).
+- **Gates at steps 1 and 2** (plan 6): `OmniboxPerformanceTests` (p95 < 16 ms at 100k),
+  `TabSessionPerformanceTests`, `ImportTests:306`, `SyncTrackingCostTests`, and
+  `PLAIN_CURVES=1 ComplexityCurveTests`. Then the device perf gate. Step 2 is also compared with
+  step 1: interleaved A/B, 5 runs each on the same machine, medians within 10%.
 
 ## 11. Risks and open questions
 
 | # | Risk | Mitigation |
 |---|---|---|
-| R1 | Date decode differs from GRDB's in the last bit (the `Calendar` route is not arithmetic) | Copy the route; differential test over sampled milliseconds and the fixtures; `localWins` scenario in the sync transcripts |
-| R2 | A late cancel interrupts the next operation | Interrupt and `uninstall` share one lock; SQLite clears the flag at the next statement start; a contract test runs cancel-at-end in a loop of 10k against a following write |
-| R3 | A truncate plan cached before an observation registered misses a `DELETE` without `WHERE` | Clear both caches on observed-set change; contract test: register, then cached `DELETE FROM favorite`, then a value is delivered |
-| R4 | DDL text drifts from GRDB's, breaking `sqlite_master` byte equality | Migrations are copied from captures; schema golden and per-identifier checkpoints |
-| R5 | Name shadowing during step 1 picks GRDB's member silently | `MemberImportVisibility`; only `Backend/` imports GRDB; lane close-out grep |
-| R6 | READONLY readers fail on a WAL file without `-wal`/`-shm` | The `grdb_issue_102` dance at writer open, as GRDB; `ReaderOpenTests` decides. If they fail, readers open `READWRITE` with `PRAGMA query_only = 1` (plan's alternative) |
-| R7 | Sync triggers call `plain_sync_tracking()` on a connection without it | Registration is in `prepare` on every connection (table in section 2); cross-open test registers it in GRDB too |
-| R8 | The app forgets `releaseMemory()` once GRDB's observers are gone | Wired in lane 0, while GRDB is still present; `memoryMB` gate; a `ShellUI` test asserts both notifications call it |
-| R9 | `Row` borrowed past its cursor | Debug generation check; `Row.copy()` documented at the two cursor sites |
-| R10 | Behavior hidden in GRDB that no transcript covers | Coverage checklist (plan); a builder site with no capturing scenario blocks the port |
+| R1 | Date decode differs from GRDB's in the last bit | Copy the `Calendar` route; differential test; `localWins` sync scenario |
+| R2 | A late cancel interrupts the next operation | Interrupt, `uninstall` and suppression share one lock; 10k-iteration cancel-at-end test |
+| R3 | A truncate plan cached before an observation registered misses a `DELETE` without `WHERE` | Clear the caches on observed-set change; contract test |
+| R4 | DDL text drifts from GRDB's | Migrations copied from captures; schema golden; per-identifier checkpoints |
+| R5 | Name shadowing picks a GRDB member silently | Separate module; `MemberImportVisibility`; only `Backend/` and bridges import GRDB; close-out grep |
+| R6 | READONLY readers fail on a WAL file without `-wal`/`-shm` | The `grdb_issue_102` dance; `ReaderOpenTests` decides; fallback `READWRITE` + `query_only = 1` (plan) |
+| R7 | A connection lacks `plain_sync_tracking()` | Registered in `prepare` on every connection; the cross-open test registers it in GRDB |
+| R8 | The app forgets `releaseMemory()` | Wired in F, while GRDB still runs its own; `ShellUI` test; `memoryMB` gate |
+| R9 | A borrowed `Row` used past its cursor | Debug `rowGeneration` check |
+| R10 | GRDB behavior no transcript covers | Coverage checklist; uncaptured builder sites block the port |
+| R11 | The step 1 contract hides a GRDB behavior that step 2 must reproduce | `PlainSQLiteTests` are written in C against the GRDB backend and must pass on both backends |
+| R12 | A step 1 unit edits a step 2 file, or the reverse | Path ownership table; review rejects; the module boundary makes most violations compile errors |
 
 **Open questions:**
-- **Q1.** READONLY readers versus `query_only`: decided by `ReaderOpenTests` in step 0 (plan).
-- **Q2.** A faster arithmetic date decoder: only with bit-equality proven on every millisecond of
-  1970 to 2100 (on macOS, about 4.1e12 values; sampled 1e8 plus all fixtures). Otherwise keep
-  `Calendar`. Decide after step 2's perf numbers. It is not needed for any budget today.
+- **Q1.** READONLY readers versus `query_only`: decided by `ReaderOpenTests` in step 0.
+- **Q2.** A faster date decoder: only with bit equality proven on sampled milliseconds from 1970 to
+  2100 plus every fixture. Decide after step 2's numbers.
 - **Q3.** P2 cache candidates: decide with numbers in step 1.
-- **Q4.** `releaseMemory` in background closes idle readers. Check that the next foreground read
-  does not cost `lastTabMs`, which is measured from cold launch, so it is likely unaffected. Measure
-  on device in step 2.
+- **Q4.** Closing idle readers in the background: measure the next foreground read on device in
+  step 2.
 
 ## Deviations from the plan
 
 1. **Builder constants stay bound parameters, not literals.** The plan says `isArchived == false`
-   "stays `"isArchived" = 0`" (Design, query builder). **Evidence (probed):** GRDB 7.12 emits
-   `SELECT * FROM "tab" WHERE "isArchived" = ? ...` and binds 0. The `0` only appears in expanded
-   SQL. The same holds for the empty `contains`: GRDB emits `WHERE ?`, bound 0 or 1. **Change:**
-   copy the unexpanded SQL and keep the parameter, so the strict SQL gate compares the same text and
-   plans stay identical. `tab_on_isArchived_position` is not a partial index, so a bound value uses
-   it the same way.
-2. **Statement metadata does not include written tables.** The plan says per-statement metadata
-   ("written tables") "is recomputed when SQLite re-prepares" (Connections and transactions).
-   **Evidence:** the only consumer of written tables would be change tracking, and the update hook
-   reports the table of every changed row, triggers included, at run time. Metadata that is never
-   read cannot go stale. **Change:** metadata is only the transaction effect, the `query_only`
-   flag and DDL-ness, none of which a schema change can alter (section 5).
-3. **"OMIT_AUTORESET" means explicit resets.** The plan's design names `OMIT_AUTORESET` for the
-   statement cache. That is a compile-time option of SQLite, and Plain uses the system SQLite, where
-   it cannot be set. **Change:** the same behavior comes from an explicit `sqlite3_reset` after every
-   use and at operation end (section 5).
+   "stays `"isArchived" = 0`".
+   - **Evidence:** GRDB 7.12 emits `WHERE "isArchived" = ?` with 0 bound (**probed**; source:
+     `G/QueryInterface/SQL/SQLExpression.swift:1288-1294`). An empty `contains` is `WHERE ?` with 0
+     or 1 bound (source: `SQLCollection.swift:104`).
+   - **Change:** copy the unexpanded SQL and keep the parameter. `tab_on_isArchived_position` is not
+     a partial index, so the plan is unchanged.
+2. **Statement metadata has no written-table sets.**
+   - **Evidence:** the update hook reports every changed row's table at run time, triggers
+     included. Nothing else would read written-table metadata.
+   - **Change:** metadata is the transaction effect, the `query_only` flag and DDL-ness, none of
+     which a schema change can alter.
+3. **"OMIT_AUTORESET" becomes explicit resets.**
+   - **Evidence:** `SQLITE_OMIT_AUTORESET` is a compile-time option, and Plain uses the system
+     SQLite.
+   - **Change:** reset at end of use and at operation end (active statements only).
+4. **The SQLite layer is its own module, `PlainSQLite`, not a folder inside Storage.**
+   - **Evidence:** the plan's step 2 "changes only `SQLite/`", and its work order runs lanes once
+     "the API lands". With the layer inside Storage, the step 2 backend cannot compile or run a
+     test while Storage is half ported: it would share a module with files that still need
+     GRDB-only bridges. A module lets step 2 build and test `PlainSQLite` alone, makes the backend
+     boundary a compiler-checked surface, and keeps every type out of Storage's public API through
+     `package` access.
+   - **Layer rule:** `PlainSQLite` is below Storage, Foundation and SQLite only, with no UIKit or
+     WebKit, and depends on GRDB only during step 1. It is Plain's own code, not a dependency. It
+     gets one `decisions.md` line, written in C.
 
-Clarifications, not deviations. The plan is silent on each of these, and they are decided here:
-- Upsert drops GRDB's `RETURNING "rowid"`. No caller reads it (`TabSessionWriter.swift:165,223,227`,
-  `Favicons.swift:31`), and the row effects and `changesCount` are the same. It is an SQL-gate
-  allowlist entry.
-- The upsert `SET` follows encoding order (**probed**). For both upserted records, `TabRecord` and
-  `Favicon`, that order is also the physical order.
-- Empty `Data` binds a zero-length blob (**probed**: `typeof` = `blob`). That answers the plan's
-  "pinned in step 0"; step 0 keeps the probe.
-- `SQLiteDateParser` and parts of the value conversions are copied from GRDB (MIT). Step 1 adds the
-  MIT notice in `DateCoding.swift` and `ValueConversion.swift`, plus a `decisions.md` entry. MIT is
-  compatible with AGPL-3.0.
-- Encoding-oracle and cross-open code stays in `Tests/StorageTests/Oracle/` with qualified GRDB
-  names. No separate test target is needed.
+**Clarifications** (the plan is silent on these):
+- Upsert drops `RETURNING "rowid"`, which no caller reads. It is an allowlist entry.
+- The upsert `SET` follows encoding order (**probed**), which is also the physical order for
+  `TabRecord` and `Favicon`.
+- Empty `Data` binds a zero-length blob (**probed**).
+- Copied GRDB code (the date parser, parts of the conversions and the binding algorithm) carries
+  GRDB's MIT notice. MIT is compatible with AGPL-3.0, and it gets a `decisions.md` entry.
+
+## Review notes (round 1, Codex)
+
+Every finding was checked against Plain's code and the GRDB 7.12 source. All 11 hold.
+
+| # | Finding | Verdict | Where fixed |
+|---|---|---|---|
+| 1 | Lowercased names compared with `strcmp` miss `syncOutbox` | correct | §4: declared case kept, `sqlite3_stricmp`, camel-case tests |
+| 2 | Callbacks must be `@Sendable`; the step 1 wrapper must come from GRDB's callback parameter | correct (`TransactionObserver.swift:115-125`) | §1 contract, §2, §7 |
+| 3 | Clearing `db.cancellation` does not stop `sqlite3_interrupt` | correct (`Database.swift:1282,1394`) | §3: `suppressingInterrupts` under the same lock; callback test |
+| 4 | Bool text `'1'` claim false; NULL `fetchOne` returns nil | correct: the round-1 probe column had NUMERIC affinity | §6 table and rules |
+| 5 | Frontend/backend boundary not compilable as written | correct | §1: the frozen contract incl. stepping, column access and `observe`; `RowCursor` is frontend |
+| 6 | Lane 0 not buildable; helpers own writers | correct (`Import.swift:137,233`; `AppDatabase.swift:83-85`) | §9: F moves the GRDB conformances to a bridge file, adds `StorageWriters`, shims, renames |
+| 7 | Reader-pool races | correct | §2: waiter state machine, reserved slots, retire/detach; §4: atomic generation wait |
+| 8 | Argument consumption differs from GRDB | correct (`Statement.swift:1348-1380`) | §5: GRDB's algorithm verbatim |
+| 9 | Proof cannot check bindings | correct | §8: expanded SQL + replayable arguments per statement; plans bind the captured arguments |
+| 10 | Callback reentrancy | correct (not a present regression) | §4: detach-then-deliver, `delivering` guard, ownership rule |
+| 11 | Per-operation statement scan; bootstrap claim; work order | correct (`AppDatabase.swift:46-62`) | §3 active tracking; §2 acknowledged exception; §9 execution order |

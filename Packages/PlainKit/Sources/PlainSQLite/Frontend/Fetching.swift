@@ -79,8 +79,11 @@ extension Row {
     package static func fetchAll(_ statement: Statement, arguments: StatementArguments = []) throws -> [Row] {
         try statement.start(arguments: arguments)
         defer { statement.reset() }
+        // The layout is read after the first step: SQLite prepares a statement again at that
+        // step when the schema changed, and a cached `SELECT *` then has new columns.
+        guard try statement.step() else { return [] }
         let layout = RowLayout(statement: statement)
-        var rows: [Row] = []
+        var rows = [Row(copying: statement, layout: layout)]
         while try statement.step() {
             rows.append(Row(copying: statement, layout: layout))
         }

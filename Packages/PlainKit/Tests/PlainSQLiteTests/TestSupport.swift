@@ -1,5 +1,5 @@
 import Foundation
-import PlainSQLite
+@testable import PlainSQLite
 import Synchronization
 import Testing
 
@@ -9,21 +9,61 @@ enum WriterKind: String, CaseIterable, Sendable, CustomTestStringConvertible {
     var testDescription: String { rawValue }
 }
 
+/// The backend every test in this run uses: `PLAIN_SQLITE_BACKEND=grdb` (step 1) or `native`
+/// (step 2, the default). The whole suite runs once per backend, so parity is proven test by test:
+///
+///     PLAIN_SQLITE_BACKEND=grdb swift test --filter PlainSQLiteTests
+///     PLAIN_SQLITE_BACKEND=native swift test --filter PlainSQLiteTests
+let testBackend: BackendKind = {
+    guard let name = ProcessInfo.processInfo.environment["PLAIN_SQLITE_BACKEND"] else { return .native }
+    guard let backend = BackendKind(rawValue: name) else { fatalError("PLAIN_SQLITE_BACKEND must be grdb or native, not \(name)") }
+    return backend
+}()
+
+/// Every temporary folder the tests make. A folder is removed by its owner's deinit, and whatever
+/// is left when the test process exits (owners still alive then, as `exit()` runs no deinit) is
+/// removed by an `atexit` handler.
+enum TestFolders {
+    private static let live: Mutex<Set<URL>> = {
+        atexit { TestFolders.removeAll() }
+        return Mutex([])
+    }()
+
+    static func make(_ prefix: String) throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appending(path: "\(prefix)-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        live.withLock { _ = $0.insert(url) }
+        return url
+    }
+
+    static func remove(_ url: URL) {
+        try? FileManager.default.removeItem(at: url)
+        live.withLock { _ = $0.remove(url) }
+    }
+
+    private static func removeAll() {
+        for url in live.withLock({ $0 }) { try? FileManager.default.removeItem(at: url) }
+    }
+}
+
 /// A writer plus the temporary folder of a pool, removed on deinit.
 final class TestDatabase: Sendable {
     let writer: any DatabaseWriter
     let directory: URL?
 
-    init(_ kind: WriterKind, prepare: @escaping @Sendable (Database) throws -> Void = { _ in }) throws {
+    init(
+        _ kind: WriterKind, backend: BackendKind = testBackend, prepare: @escaping @Sendable (Database) throws -> Void = { _ in }
+    ) throws {
         switch kind {
         case .memory:
-            writer = try InMemoryDatabase(label: "PlainSQLiteTests", prepare: prepare)
+            writer = try InMemoryDatabase(label: "PlainSQLiteTests", backend: backend, prepare: prepare)
             directory = nil
         case .pool:
-            let directory = FileManager.default.temporaryDirectory
-                .appending(path: "PlainSQLiteTests-\(UUID().uuidString)", directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            writer = try DatabasePool(path: directory.appending(path: "db.sqlite").path, label: "PlainSQLiteTests", prepare: prepare)
+            let directory = try TestFolders.make("PlainSQLiteTests")
+            writer = try DatabasePool(
+                path: directory.appending(path: "db.sqlite").path, label: "PlainSQLiteTests", backend: backend, prepare: prepare
+            )
             self.directory = directory
         }
     }
@@ -32,7 +72,7 @@ final class TestDatabase: Sendable {
 
     deinit {
         try? writer.close()
-        if let directory { try? FileManager.default.removeItem(at: directory) }
+        if let directory { TestFolders.remove(directory) }
     }
 }
 
@@ -97,3 +137,13 @@ final class Collector<Value: Sendable>: Sendable {
 let endlessCountSQL = """
     WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c LIMIT 300000000) SELECT count(*) FROM c
     """
+
+/// Whether this test process runs under ThreadSanitizer or AddressSanitizer: their runtimes
+/// export these entry points only when loaded.
+enum Sanitizers {
+    static let active: Bool = {
+        let process = dlopen(nil, RTLD_NOW)
+        defer { dlclose(process) }
+        return dlsym(process, "__tsan_init") != nil || dlsym(process, "__asan_init") != nil
+    }()
+}

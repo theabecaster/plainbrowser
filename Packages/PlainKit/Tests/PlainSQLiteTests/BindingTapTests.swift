@@ -77,7 +77,11 @@ import Testing
     /// With no listener, a statement records nothing: `record` returns before it reads the SQL or
     /// builds a record. In a child process, where no other suite's listener is active; a listener
     /// that ran there would end it with a failure.
-    @Test func aStatementWithNoListenerRecordsNothing() async {
+    /// Disabled under ThreadSanitizer and AddressSanitizer: the exit-test child process aborts
+    /// (SIGABRT) in the sanitizer runtime before the body runs, so the result says nothing about
+    /// the tap. Plain builds run it.
+    @Test(.disabled(if: Sanitizers.active, "exit tests abort under sanitizers"))
+    func aStatementWithNoListenerRecordsNothing() async {
         await #expect(processExitsWith: .success) {
             BindingTap.removeListener(BindingTap.addListener { _ in exit(1) })
             let database = try TestDatabase(.memory)

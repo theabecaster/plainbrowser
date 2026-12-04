@@ -46,8 +46,15 @@ let package = Package(
         // Everything in it is `package` access, so nothing leaks into Storage's API.
         .target(
             name: "PlainSQLite",
-            dependencies: [.product(name: "GRDB", package: "GRDB.swift")],
+            dependencies: ["PlainSQLiteShim", .product(name: "GRDB", package: "GRDB.swift")],
+            exclude: ["Backend/Shim"],
             swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
+        ),
+        // Backend-private C shim: sqlite3_db_config is variadic, so Swift cannot call it.
+        .target(
+            name: "PlainSQLiteShim",
+            path: "Sources/PlainSQLite/Backend/Shim",
+            linkerSettings: [.linkedLibrary("sqlite3")]
         ),
         .target(
             name: "Storage",
@@ -180,9 +187,17 @@ let package = Package(
         .testTarget(
             name: "PlainSQLiteTests",
             dependencies: ["PlainSQLite"],
+            exclude: ["Bench"],
             // Values: S0's GRDB 7.12 oracle (StorageTests/Goldens values.json, date-parser.json), copied.
             resources: [.copy("Values")],
             swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
+        ),
+        // Lane K's perf gate: raw GRDB against PlainSQLite's step 2 backend, same workloads, in a
+        // release build (`swift run -c release PlainSQLiteBench`). Deleted with GRDB at step 3.
+        .executableTarget(
+            name: "PlainSQLiteBench",
+            dependencies: ["PlainSQLite", .product(name: "GRDB", package: "GRDB.swift")],
+            path: "Tests/PlainSQLiteTests/Bench"
         ),
         // WebKit tests; they run on an iOS simulator (xcodebuild) and are empty on macOS.
         .testTarget(name: "ContentBlockingTests", dependencies: ["ContentBlocking"]),

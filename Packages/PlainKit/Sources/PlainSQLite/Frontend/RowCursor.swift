@@ -6,7 +6,10 @@
 /// with `copy()`.
 package final class RowCursor {
     let statement: Statement
-    private var isDone = false
+    @exclusivity(unchecked) private var isDone = false
+    /// Read after the first step (a schema change re-prepares the statement there), then fixed for
+    /// this iteration: one `sqlite3_column_count` per cursor, not per row.
+    @exclusivity(unchecked) private var columnCount: Int32 = -1
 
     /// Resets the statement and binds `arguments` (design section 5).
     init(statement: Statement, arguments: StatementArguments) throws {
@@ -18,7 +21,10 @@ package final class RowCursor {
     package func next() throws -> Row? {
         if isDone { return nil }
         do {
-            if try statement.step() { return Row(borrowing: statement, cursor: self) }
+            if try statement.step() {
+                if columnCount < 0 { columnCount = statement.columnCount }
+                return Row(borrowing: statement, cursor: self, columnCount: columnCount)
+            }
             isDone = true
             return nil
         } catch {

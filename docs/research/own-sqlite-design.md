@@ -318,7 +318,7 @@ Sections 2 to 5 describe the step 2 backend. The step 1 backend gets the same be
 ```swift
 final class SerialConnection: @unchecked Sendable {      // invariant: `connection` only on `queue`
     let queue: DispatchQueue
-    private let connection: SQLiteConnection
+    private let connection: NativeConnection
 
     func run<T: Sendable>(_ kind: OperationKind, _ body: @escaping @Sendable (Database) throws -> T) async throws -> T {
         let cancellation = OperationCancellation()
@@ -1563,6 +1563,150 @@ Each was checked against GRDB 7.12, which is what Storage observes today; the ba
 - Empty `Data` binds a zero-length blob (**probed**).
 - Copied GRDB code (the date parser, parts of the conversions and the binding algorithm) carries
   GRDB's MIT notice. MIT is compatible with AGPL-3.0, and it gets a `decisions.md` entry.
+
+### Deviations recorded by lane K (the step 2 backend as built)
+
+Checked against GRDB 7.12 with the differential tests in `PlainSQLiteTests` (both backends run the
+whole suite: `PLAIN_SQLITE_BACKEND=grdb|native`, default native).
+
+- **K1. A C shim target, `PlainSQLiteShim`.** `sqlite3_db_config` is variadic, so Swift cannot
+  call it to turn off double-quoted string literals (DQS). The shim lives in
+  `Sources/PlainSQLite/Backend/Shim` and is a separate target in `Package.swift` (excluded from
+  `PlainSQLite`), which also links `sqlite3`.
+- **K2. Both backends compile side by side and are chosen at run time.** An internal
+  `BackendKind` (`.native` by default) picks the backend in `DatabasePool` and
+  `InMemoryDatabase`; the `package` contract is unchanged. Step 3 deletes the GRDB branch.
+- **K3. A rollback clears the writer's schema cache.** Section 5 says any rollback clears it.
+  GRDB 7.12 keeps a cache filled inside the rolled-back transaction, so after `CREATE TABLE`
+  then `ROLLBACK` it still reports the table as existing. The step 2 backend follows the design
+  (test `theWritersSchemaCacheFollowsDDLAndRollbacks`).
+- **K4. `SQLITE_INTERRUPT` and `SQLITE_ABORT` both map to `CancellationError` when the operation
+  was cancelled.** Section 3 names only `INTERRUPT`; GRDB maps both, because an interrupted
+  statement inside a transaction can surface as `ABORT`.
+- **K5. A pool read's `COMMIT` failure is swallowed after a rollback, as in GRDB.** The read's
+  value or error stands.
+- **K6. Closing with a busy statement throws `SQLITE_BUSY` and keeps the connection open.** There
+  is no debug assertion; step 2's own statements are finalized on `deinit`.
+- **K7. After `close()`, every native entry point throws.** GRDB 7.12 does not throw for
+  `writeWithoutTransaction`, or `bootstrapWrite` on an in-memory queue, when the body runs no
+  SQL; with SQL, both backends throw.
+- **K8. Read-only transactions deliver no observation callbacks.** Their callbacks wait for the
+  next write transaction, as with GRDB's `query_only` read transactions.
+- **K9. Transaction control and setup SQL are not kept prepared.** `BEGIN`, `COMMIT`, `ROLLBACK`,
+  `PRAGMA query_only` and the setup `PRAGMA`s are prepared per use, as in GRDB. Keeping them
+  prepared on every connection held 12 more statements than GRDB after a mixed workload, for a
+  gain under a microsecond per read. `PRAGMA schema_version` stays cached (as in GRDB).
+- **K10. Frontend changes for speed from other modules (lane C's files).** Swift 6.3 neither
+  specializes nor inlines `package` `@inlinable` code in another module (checked with a two-module
+  probe; `public` does both). Storage therefore ran `Row`'s generic decoders unspecialized, 3 to
+  4 times slower than raw GRDB. Changes, behavior unchanged:
+  - `RowConcreteDecoding.swift`: non-generic `decode`, `decodeIfPresent` and subscripts for the
+    eight fast-path types.
+  - A borrowed `Row` holds an unmanaged statement, its raw handle and its column count (read
+    once per cursor), plus one strong `owner` (the cursor, else the statement). Matching
+    `.borrowed` no longer retains on every value.
+  - `StoredRecord.fetchAll` fills a raw buffer instead of unspecialized `Array.append`, which
+    instantiated `Array<Self>` metadata on every row.
+  - `Statement` holds its connection `Unmanaged`, and its per-step state is
+    `@exclusivity(unchecked)` (one owner, the connection's queue).
+- **K12. Review round 1 fixes (Codex).** `releaseMemory` is a no-op on a closed connection (it
+  runs on the connection queue, as `close` does). Every borrowed-row access (decode, copy, column
+  names, index lookup, SQL) runs inside `withExtendedLifetime(owner)`. `tableExists` reads every
+  schema from `PRAGMA database_list`, attached ones included (C2); ATTACH and DETACH clear the
+  schema cache. Tests: sequential and racing close/release, a row from a temporary cursor (run
+  with `-Xswiftc -O`), attached schemas. The fence costs nothing measurable on cursor decode
+  (0.634 ms before, 0.638 ms after, GRDB 0.693 ms).
+- **K11. Perf gate: `PlainSQLiteBench`.** An executable target (sources in
+  `Tests/PlainSQLiteTests/Bench`) runs the same workloads on raw GRDB and on step 2 in a release
+  build: `swift run -c release PlainSQLiteBench [rounds]`. Deleted with GRDB at step 3. Release
+  numbers (M-series Mac, 11 rounds, median [min-max]):
+
+  | metric | GRDB 7.12 | step 2 | ratio |
+  |---|---|---|---|
+  | cursor decode, 10k rows (ms) | 0.688 [0.668-0.722] | 0.634 [0.627-0.683] | 0.92 |
+  | record fetchAll, 10k (ms) | 1.353 [1.310-1.370] | 1.132 [1.104-1.197] | 0.84 |
+  | 20k cached inserts, 1 tx (ms) | 11.34 [10.92-11.54] | 8.51 [8.40-8.65] | 0.75 |
+  | 20k cached updates, 1 tx (ms) | 14.17 [13.73-14.86] | 11.70 [11.50-12.06] | 0.83 |
+  | 1k-statement write tx (ms) | 0.632 [0.615-0.666] | 0.538 [0.523-0.560] | 0.85 |
+  | 20k lookups by id, 1 read (ms) | 18.05 [17.50-19.35] | 12.76 [12.20-14.00] | 0.71 |
+  | 8 readers x 250 reads (ms) | 20.13 [18.67-22.85] | 11.35 [10.03-14.80] | 0.56 |
+  | open + migrate, 12 migrations (ms) | 2.021 [1.725-2.696] | 1.883 [1.609-2.411] | 0.93 |
+  | awaited trivial read p50 (µs) | 20.21 [19.67-20.67] | 8.21 [7.00-8.79] | 0.41 |
+  | awaited trivial read p95 (µs) | 23.50 [22.92-26.00] | 9.75 [8.96-10.54] | 0.41 |
+  | observation delivery p50 (µs) | 19.58 [19.25-19.83] | 12.33 [12.17-13.04] | 0.63 |
+  | observation delivery p95 (µs) | 22.54 [21.08-22.96] | 14.67 [13.75-15.67] | 0.65 |
+  | live heap, pool open after mixed workload (KB, 5 runs) | 1,175.1 [1,174.8-1,175.9] | 1,159.6 [1,156.8-1,161.2] | 0.99 |
+  | footprint growth, mixed workload (MB, 30 runs) | 4.578 [4.406-5.250] | 4.563 [4.266-4.969] | 1.00 |
+
+  Footprint growth is a tie within noise: it tracks malloc keeping freed regions after the
+  workload's concurrency peak, not live memory.
+- **K13. Fuzz findings fixed (lane Z's differential fuzzer).** Each reproducer in
+  `Fuzz/FuzzFindingsTests.swift` is now a plain test that passes on both backends.
+  - Z3: the commit and rollback hooks set one completion and the last hook wins (GRDB's
+    `transactionCompletion`). A cached statement that SQLite prepares again outside a transaction
+    rolls its first attempt back and commits the second: a commit.
+  - Z1: a statement that fails and takes its transaction with it (a constraint error outside a
+    transaction, `INSERT OR ROLLBACK`, `RAISE(ROLLBACK)`) is not reported, as on GRDB;
+    `afterNextTransaction` callbacks wait for the next transaction. One exception, on purpose: a
+    statement that a cancel interrupts reports its rollback, so a cancelled write never has its
+    callbacks run by a later write's commit (GRDB does that about once in ten thousand cancelled
+    writes; lane Z's stress test asserts the strict rule on step 2).
+  - Z4: `Row.fetchAll` reads the column layout after the first step, where SQLite re-prepares a
+    cached `SELECT *` after a schema change.
+  - Z6, Z5: GRDB's statement-cache rules. A statement whose step fails leaves the cache (a flag
+    pragma such as `foreign_keys` takes effect when it is prepared, so a cached statement compiled
+    before it kept enforcing foreign keys). A schema change clears both statement caches with the
+    schema cache (GRDB's `clearSchemaCache`), also on a reader whose `schema_version` moved.
+  - Callbacks registered from another callback: a delivery hands out only the callbacks that
+    were pending when the transaction's hook fired; one registered later waits for the next
+    transaction, as on GRDB. A transaction that a callback's own statement ends is queued with its
+    outcome and reported, by the same rules, once the callbacks being delivered have run (it was
+    reported at the end of the operation, where a later failing statement could overwrite it).
+  - Error SQL: with failed statements leaving the cache, an error's SQL matches GRDB's text again
+    (seeds 5995, 293494); the fuzzer compares it untrimmed.
+  - Z8: `DatabasePool.close()` returns once every reader is closed: idle ones at once, one in use
+    after its read (its serial queue runs the close next), one still opening once it opened. GRDB's
+    pool barrier does the same. Closing from inside a read waits for itself; Storage never closes.
+  - Found on the way: the binding tap kept its closure in a `Mutex`, and every `withLock` read
+    re-wrapped it in two reabstraction thunks; while a test held the tap, statements of suites
+    running alongside built a chain thousands deep that overflowed the stack on release (SIGBUS in
+    the native suite). The tap now keeps a class box (lane C's file).
+- **K14. Not fixed: callbacks that write (Z2).** Step 2 runs the pending `afterNextTransaction`
+  callbacks one after another once the transaction ended. GRDB delivers the ones still pending
+  from inside the first callback's own write, as that write's commit: after a rollback (a
+  `ROLLBACK`, or a COMMIT that fails on a deferred foreign key) the later callbacks hear "commit"
+  of the first callback's write, and the log order differs. Step 2 keeps one rule: each callback
+  hears of the transaction it was registered in. Storage registers no writing callback. Unless
+  strict, the fuzzer compares callbacks as a set and keeps callbacks out of transactions ended by
+  hand or by a deferred foreign key.
+- **K15. The schema cache also clears on rollback.** GRDB keeps it, so after a rolled-back
+  `CREATE TABLE` it answers `tableExists` true from the cache. Step 2 asks SQLite again, so its
+  trace can hold one more schema query after a rollback than GRDB's, and a checkpoint inside the
+  next transaction can find the schema table locked where GRDB's does not (seeds 114468, 116800).
+- **K16. Gates after the fuzz fixes and the merge of close-out X.** The connection class is
+  `NativeConnection` (`SQLiteConnection` is a GRDB type name; X's gate reviews collisions). X's
+  gate also allows GRDB in the step 2 bench and `BackendKind.grdb` in PlainSQLiteTests (the
+  step 1 oracle, no bridge). TSan: 15 to 21 reports a run, each an `UnsafeContinuation` resume on a
+  serial queue paired with the awaiting task's frame; a 25-line program without PlainSQLite shows
+  the same report, so they come from Swift 6.3's runtime under TSan. One real report is fixed: an
+  empty `StoredRecord.fetchAll` wrote into the shared empty-array storage. ASan: no error. Under
+  either sanitizer, `aStatementWithNoListenerRecordsNothing` (an exit test) fails because its
+  child process aborts; it passes without one. Release bench after K13 to K16 (11 rounds,
+  median, GRDB then step 2, ratio): cursor decode 0.716/0.671 ms 0.94; record fetchAll 1.433/1.216
+  ms 0.85; 20k inserts 11.24/9.677 ms 0.86; 20k updates 14.98/12.88 ms 0.86; 1k-statement tx
+  0.752/0.659 ms 0.88; 20k lookups 20.64/15.10 ms 0.73; 8 readers 23.38/13.01 ms 0.56; open +
+  migrate 2.355/2.150 ms 0.91; trivial read p50 20.04/8.709 µs 0.43, p95 36.67/14.29 µs 0.39;
+  observation p50 23.46/15.08 µs 0.64, p95 41.50/29.67 µs 0.71; footprint growth 4.625/4.453 MB
+  0.96.
+- **K17. Close joins every retiring handle (Z8).** A reader that leaves `idle` and `inUse`
+  without being closed yet (detached by `close()` or `releaseMemory()`, released after close, or
+  still opening) stays counted in one `DispatchGroup` until `sqlite3_close_v2` returned (or its
+  open failed). Every `close()` waits on that group after closing what it detached, so concurrent
+  closes, a close racing a memory release, and a close racing a late opener all return only once
+  no handle is open. Tests pause between detach and close and check that no file descriptor into
+  the database folder is left when `close()` returns. Reentrant close (from inside a read or a
+  write) is unsupported, as in GRDB, and has no precondition: Storage never closes. The exit test
+  `aStatementWithNoListenerRecordsNothing` is disabled under TSan and ASan (see K16).
 
 ### Deviations recorded by lane F (the freeze as built)
 

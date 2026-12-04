@@ -173,10 +173,35 @@ extension StoredRecord {
         checkProjection(of: statement)
         try statement.start(arguments: arguments)
         defer { statement.reset() }
-        var records: [Self] = []
-        while try statement.step() {
-            records.append(try Self(row: Row(borrowing: statement)))
+        // A growable raw buffer, not `[Self].append`: this generic is not specialized in caller
+        // modules (`package`), and unspecialized `append` instantiated `Array<Self>` metadata on
+        // every row.
+        var capacity = 16
+        var count = 0
+        var buffer = UnsafeMutablePointer<Self>.allocate(capacity: capacity)
+        defer {
+            buffer.deinitialize(count: count)
+            buffer.deallocate()
         }
+        while try statement.step() {
+            if count == capacity {
+                let grown = UnsafeMutablePointer<Self>.allocate(capacity: capacity * 2)
+                grown.moveInitialize(from: buffer, count: count)
+                buffer.deallocate()
+                buffer = grown
+                capacity *= 2
+            }
+            (buffer + count).initialize(to: try Self(row: Row(borrowing: statement)))
+            count += 1
+        }
+        // No rows: `[]`, not the initializer, which writes the count into the shared empty-array
+        // storage (a race TSan reports between two fetches of nothing).
+        guard count > 0 else { return [] }
+        let records = [Self](unsafeUninitializedCapacity: count) { destination, initialized in
+            destination.baseAddress!.moveInitialize(from: buffer, count: count)
+            initialized = count
+        }
+        count = 0 // moved out
         return records
     }
 

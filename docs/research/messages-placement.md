@@ -176,7 +176,7 @@ for.
 | Flow | Steps | Reuses |
 |---|---|---|
 | Discovery, new user | The intro step (§7) | The intro's setup step pattern |
-| Discovery, updaters | The intro's Messages step once, alone, at a calm opening (`messages-update-intro.md`) | The intro's step |
+| Discovery, updaters | The intro's Messages step once, alone, at a calm startup (`messages-update-intro.md`) | The intro's step |
 | Discovery, everyone else | The Messages chip, always visible. No tip | — |
 | Sign in or sign up | Chip → Passport screen → Apple or passkey (system sheet). An existing account goes straight to its conversations; a new one goes to the handle step, then the print | Paper sheet, pinned header |
 | Pending intent | A page to send, an invite or a shared item is kept in memory through sign-in and restored after it | — |
@@ -253,7 +253,7 @@ intro step and, for updaters, the same step once on its own (`messages-update-in
 | Buttons | "Continue with Apple" and "Use a Passkey" (sign in or sign up), then **Not Now**: all full width and the same height. Skip stays |
 | After auth | The handle step (new accounts only), then the print. Next is available at once; a tap finishes the print at its end state |
 | Skippers | Nothing changes. The chip stays |
-| Updaters | Superseded by the owner, 2026-12-04: this step once, alone, at a calm opening, then the chip (`messages-update-intro.md`). Still no tip and no general what's-new sheet (`decisions.md:6577`) |
+| Updaters | Superseded by the owner, 2026-12-04: this step once, alone, at a calm startup, then the chip (`messages-update-intro.md`). Still no tip and no general what's-new sheet (`decisions.md:6577`) |
 
 **Rule change.** Old, `docs/ui-reference.md:268`: "It asks no permissions and sets nothing up by
 itself: the one setup it offers (Apple Intelligence, when off) is a button beside Not Now, shown

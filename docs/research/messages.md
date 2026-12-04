@@ -67,7 +67,7 @@ Recommended answers first. Owner answers of 2026-12-04 are marked **Decided**.
    `api.plainbrowser.com`; links and passkeys on `plainbrowser.com` (`/@handle`).
 8. **A lawyer's read** of sections 6 (card data) and 10 before the first public build. **Yes.**
 9. **Updaters.** **Decided (owner, 2026-12-04):** people who finished the intro before Messages
-   see the intro's Messages step once, alone, at a calm opening; the new-user intro is not
+   see the intro's Messages step once, alone, at a calm startup; the new-user intro is not
    changed. Plan: `docs/research/messages-update-intro.md`.
 
 ## 4. Product shape

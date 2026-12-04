@@ -39,6 +39,15 @@ let package = Package(
         .target(name: "BrowserCore"),
 
         // Layer 1: persistence. GRDB, nonisolated, async API.
+        // PlainSQLite (docs/research/own-sqlite-design.md): Plain's own SQLite layer, below Storage.
+        // Foundation and SQLite only. Frontend/ (values, rows, fetching, records, migrator) never
+        // imports GRDB; Backend/ is the frozen contract, over GRDB in step 1 and over the SQLite C
+        // API in step 2. Everything in it is `package` access, so nothing leaks into Storage's API.
+        .target(
+            name: "PlainSQLite",
+            dependencies: [.product(name: "GRDB", package: "GRDB.swift")],
+            swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
+        ),
         .target(
             name: "Storage",
             // PerfSignposts: maintenance and compaction intervals show up in Instruments.
@@ -151,6 +160,15 @@ let package = Package(
         // merge into a database.
         .testTarget(name: "BrowserImportTests", dependencies: ["BrowserImport", "Storage", "BrowserCore"]),
         .testTarget(name: "StorageTests", dependencies: ["Storage", .product(name: "GRDB", package: "GRDB.swift")]),
+        // The PlainSQLite contract: backend-agnostic, so the step 1 (GRDB) and step 2 (C API)
+        // backends must both pass it. No GRDB here.
+        .testTarget(
+            name: "PlainSQLiteTests",
+            dependencies: ["PlainSQLite"],
+            // Values: S0's GRDB 7.12 oracle (StorageTests/Goldens values.json, date-parser.json), copied.
+            resources: [.copy("Values")],
+            swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
+        ),
         // WebKit tests; they run on an iOS simulator (xcodebuild) and are empty on macOS.
         .testTarget(name: "ContentBlockingTests", dependencies: ["ContentBlocking"]),
         // The shell's chrome rules (collapse, pull to refresh, geometry) and the address bar's

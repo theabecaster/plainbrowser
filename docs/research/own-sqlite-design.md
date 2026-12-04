@@ -1,6 +1,6 @@
 # Plain's own SQLite layer: design
 
-Status: revision 3, written for `docs/research/grdb-removal.md` (plan revision 4). Revisions 2
+Status: revision 4 (lane C's deviations C1-C11 recorded under "Deviations from the plan"), written for `docs/research/grdb-removal.md` (plan revision 4). Revisions 2
 and 3 fix the findings of review rounds 1 and 2; the review notes at the end say what changed and
 why.
 
@@ -202,7 +202,7 @@ package protocol DatabaseWriter: AnyObject, Sendable {
     func observe<Value: Sendable & Equatable>(
         tracking tables: Set<String>, removeDuplicates: Bool,
         fetch: @escaping @Sendable (Database) throws -> Value
-    ) -> AsyncThrowingStream<Value, any Error>
+    ) -> DatabaseObservation<Value>                                           // C10
     func releaseMemory() async
     func close() throws
 }
@@ -736,8 +736,9 @@ so a bump cannot fall between them.
 
 ```swift
 func observe<Value>(tracking tables: Set<String>, removeDuplicates: Bool,
-                    fetch: @escaping @Sendable (Database) throws -> Value) -> AsyncThrowingStream<Value, any Error> {
-    AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+                    fetch: @escaping @Sendable (Database) throws -> Value) -> DatabaseObservation<Value> {
+    DatabaseObservation {                                       // runs once per iterator (C10)
+        let (values, continuation) = AsyncThrowingStream<Value, any Error>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let task = Task {
             let box = ObserverBox()
             do {
@@ -755,6 +756,7 @@ func observe<Value>(tracking tables: Set<String>, removeDuplicates: Bool,
             catch { continuation.finish(throwing: error) }
         }
         continuation.onTermination = { _ in task.cancel() }
+        return (values, { task.cancel(); continuation.finish() })
     }
 }
 ```
@@ -864,7 +866,7 @@ struct SchemaCache { var lastSchemaVersion: Int32?; var main: Set<String>?; var 
 **`tableExists(name)`:**
 - Fills `main` lazily from `SELECT type, name FROM sqlite_master WHERE type IN ('table', 'view')`,
   then `temp` from `sqlite_temp_master`.
-- Matches case-insensitively, as GRDB does. `sqlite_master` itself counts as existing.
+- Matches case-insensitively, as GRDB does. Tables only, in any schema: views and `sqlite_master` do not count (C2).
 
 **Invalidation:**
 - On the writer, a statement with `invalidatesSchemaCache` clears the cache after it runs. Any
@@ -882,16 +884,22 @@ statement caches and clears the schema cache. Readers are handled as in section 
 
 | Swift | Binds as | Fast path (cursor or typed fetch; column not NULL) | Strict path (owned row) |
 |---|---|---|---|
-| `Int` | integer | `Int(exactly: column_int64)` | integer; real if exact |
-| `Int64` | integer | `column_int64` | integer; real if exact and in range |
+| `Int` | integer | `Int(exactly: column_int64)`; SQLite's conversion, never throws on a non-NULL value (`'abc'` gives 0, `'2024-01-02'` 2024, `1e308` `Int.max`) | integer; real in range, rounded toward zero (C1) |
+| `Int64` | integer | `column_int64` (as `Int`) | integer; real in range, rounded toward zero (`0.5` gives 0; C1) |
 | `Double` | real; NaN binds NULL **(probed)** | `column_double` | integer or real |
 | `Bool` | integer 0/1 | `column_int64 != 0`; SQLite's conversion, so text `'1'` gives true, `'abc'` and real `0.5` give false (**source**: `G/Core/Support/StandardLibrary/StandardLibrary.swift:25`) | integer or real only (`!= 0`); text and blob give nil (**source**: `StandardLibrary.swift:97-103`) |
 | `String` | text, by byte count (NULs kept, **probed**) | `column_text` + `column_bytes`; SQLite converts any type (`SELECT 5` gives "5", **probed**) | text; blob as UTF-8; integer and real give nil (**probed**) |
 | `Data` | blob; empty `Data` binds a zero-length blob, `typeof` = `blob` **(probed)** | `column_blob` + `column_bytes` | blob; text as UTF-8 |
 | `Date` | text `yyyy-MM-dd HH:mm:ss.SSS`, UTC, en_US_POSIX `DateFormatter` | integer or real: seconds since 1970 (`column_double`); text: `SQLiteDateParser`, then UTC Gregorian `Calendar.date(from:)`; blob: nil | the same rules |
-| `UUID` | text `uuidString` (uppercase) | text via `UUID(uuidString:)`, any case (**probed**); 16-byte blob | the same |
+| `UUID` | a 16-byte blob, as GRDB binds a raw `UUID` (C1); Plain's tables bind `uuidString` explicitly | text via `UUID(uuidString:)`, any case (**probed**); 16-byte blob | the same |
 | `URL` | text `absoluteString` | via `String`, then `URL(string:)` | the same |
 | `RawRepresentable` | the raw value | the raw value's path, then `init(rawValue:)` | the same |
+
+**Oracle (C1):** S0's `values.json` and `date-parser.json` (34 stored values × 9 types × 7 read
+paths, 29 bindings, 33 date texts, all recorded on GRDB 7.12) are the exact contract for this
+table. `PlainSQLiteTests/Values/` holds a copy and `ValueGoldenTests` checks every cell on the
+PlainSQLite API. Where this table and the oracle disagree, the oracle wins; the rows above are
+corrected to it.
 
 **Correction from revision 1:** the round-1 probe read text `'1'` as `true` on both paths. Its
 column was declared `BOOLEAN`, whose NUMERIC affinity had already stored the value as integer 1.
@@ -924,7 +932,7 @@ is the same `Date`". `localWins` (`Sync.swift:913`) relies on it.
 **Parser** (copied):
 - Accepts `YYYY-MM-DD`, then optionally ` ` or `T` followed by `HH:MM[:SS[.S+]]`. Fraction digits
   after the third are truncated (**probed**).
-- Then an optional zone: `Z`, `±HH:MM` or `±HHMM`, only after a time (**probed**: `2024-01-02Z` is
+- Then an optional zone: `Z` or `±HH:MM` (not `±HHMM`, C1), only after a time (**probed**: `2024-01-02Z` is
   rejected).
 - Time-only text is rejected for `Date`.
 
@@ -1026,7 +1034,7 @@ close-out. No code outside Storage uses them (verified by grep).
 | `Statement` | wraps `GRDB.Statement`. `execute` forwards. `start(arguments:)` resolves the bindings with Plain's `extractBindings`, then creates `GRDB.Row.fetchCursor(grdbStatement, arguments: StatementArguments(resolvedPositional))`. Positional values in parameter-index order bind the same in GRDB. `step()` is `try cursor.next() != nil`, then `rowGeneration += 1`. `reset()` drops the cursor; GRDB's `RowCursor.deinit` resets the statement (source: `G/Core/Row.swift:1695-1699`). `sqliteStatement` is `grdbStatement.sqliteStatement`, which is public. So decoding is Plain's code from step 1 on, and GRDB still runs its cancellation checks and observation bookkeeping on every step. |
 | `DatabasePool` | the contract initializer builds a `GRDB.DatabasePool` with today's configuration (`Configuration.label`, `prepareDatabase` running `prepare(Database(grdb:))`, default QoS) and forwards everything to an internal `GRDBWriterAdapter`. |
 | `InMemoryDatabase` | the same, over `GRDB.DatabaseQueue(configuration:)`. |
-| `observe` | `ValueObservation.tracking { try fetch(Database(grdb: $0)) }`, plus `.removeDuplicates()` when asked, consumed with `.values(in:)` into the `AsyncThrowingStream`. Debug builds assert, through `handleEvents(willTrackRegion:)`, that the region's tables equal `tracking`. |
+| `observe` | `ValueObservation.tracking { try fetch(Database(grdb: $0)) }`, plus `.removeDuplicates()` when asked, consumed with `.values(in:)` into the stream that `DatabaseObservation` starts per iterator (C10). Debug builds assert, through `handleEvents(willTrackRegion:)`, that the region's tables equal `tracking`. |
 | `DatabaseFunction` | a `GRDB.DatabaseFunction` with `pure: false`, converting arguments both ways. |
 | `GRDBBridge.swift` (`package`, step 1 only, deleted at X) | `package static func bridging(_ db: GRDB.Database) -> Database`, `package var grdb: GRDB.Database`, `package func makeWriter(wrapping pool: GRDB.DatabasePool) -> any DatabaseWriter` and `package func makeWriter(wrapping queue: GRDB.DatabaseQueue) -> any DatabaseWriter`, which call the matching adapter initializer. These are thin `package` doors onto the internal adapter, used only by `Storage/SQLiteBridge/` and `AppDatabase.swift`. |
 
@@ -1456,6 +1464,92 @@ scenario first, in the same lane.
    - **Layer rule:** `PlainSQLite` is below Storage, Foundation and SQLite only, with no UIKit or
      WebKit, and depends on GRDB only during step 1. It is Plain's own code, not a dependency. It
      gets one `decisions.md` line, written in C.
+
+### Deviations recorded by lane C (the contract as built)
+
+Each was checked against GRDB 7.12, which is what Storage observes today; the backend-agnostic
+`PlainSQLiteTests` pin it, so lane K's backend must match.
+
+- **C1. Value conversions follow S0's oracle, not section 6's first draft.**
+  - Evidence: S0's `values.json`, recorded on GRDB 7.12; `StandardLibrary.swift:293-305`; `UUID.swift`.
+  - Fast-path typed reads (typed fetches, cursor rows, record decoding) never throw on a non-NULL
+    value for `Int`, `Int64`, `Double`, `Bool`, `String` and `Data`: SQLite converts (`'abc'` reads as
+    0 and `false`, `'2024-01-02'` as 2024). Only `Date`, `UUID` and `URL` can throw there.
+  - Strict `Int`/`Int64` round a REAL in range toward zero (`0.5` gives 0); they do not require exactness.
+  - A raw `UUID` binds as a 16-byte BLOB, as in GRDB; it does not bind as text. Records and call
+    sites that store text bind `uuidString`, as Storage does today.
+  - The date parser takes `±HH:MM` zones only; `±HHMM` throws. The strict path also parses date
+    text held in a BLOB.
+  - Date text containing a NUL: GRDB hits a debug assert in its parser (`SQLiteDateParser.swift:18`);
+    PlainSQLite drops the assert and **throws** on every path: TEXT or BLOB, owned or borrowed
+    row, typed fetch or record. The parser reads the value's full UTF-8 byte count, never
+    `strlen`, so a valid date followed by a NUL (`'2024-01-02' || char(0) || 'x'`) fails too. This is the one recorded difference
+    from the oracle; `ValueGoldenTests` checks it explicitly.
+  - `URL` has no fast path, as in GRDB, so `URL.fetchOne` does not exist; rows decode it.
+  - NaN binds NULL; ±infinity bind as REAL and SQLite expands them as `Inf`/`-Inf`. The binding tap
+    records the exact bits.
+  - The design's "a test asserts the two copies are equal" waits until S0's goldens and
+    `PlainSQLite` share a branch; until then the copy is byte-identical to `own-sqlite-s0`.
+- **C2. `tableExists` counts tables only**, in any schema (main, temp, attached). Views and
+  `sqlite_master` do not count. Evidence: `G/Core/Database+Schema.swift:218-226` (`type: .table`).
+- **C3. `Statement.sql` is trimmed**: `sqlite3_sql` without leading or trailing whitespace and `;`,
+  as GRDB's `Statement.sql` (`G/Core/Statement.swift:73-78`). `BindingRecord.sql` and
+  `TraceEvent.sql` use it, so the tap matches across backends.
+- **C4. Step 1 observation tracks explicit regions.** The GRDB backend uses
+  `ValueObservation.tracking(regions: tables.map(Table.init), fetch:)`; it does not use
+  `tracking { }` with a debug region assert. GRDB then tracks exactly the declared tables,
+  case-insensitively, as step 2's registry does, and no region description needs parsing.
+- **C5. A borrowed `Row` keeps strong references** to its statement and its cursor. The design
+  said `unowned`. Evidence: Swift may release a cursor after its last use, which would reset the
+  statement under a live row (a probe crashed on exactly that). The `rowGeneration` check still
+  catches a row used after its cursor moved on.
+- **C6. Empty arguments are checked.** `db.execute(sql:)` on SQL with parameters and no
+  arguments throws "wrong number of statement arguments". GRDB skips binding then, so the
+  parameters read as NULL. No Storage call relies on unbound parameters.
+- **C7. Additive API** (not in section 1's list; both backends get it for free because it is
+  frontend): GRDB's other `StatementArguments` initializers, `Optional: DatabaseValueConvertible`,
+  `DatabaseError.init(resultCode:message:sql:)`, `RecordNotFound.init`, `Row.databaseValue(at:)`,
+  `Row.index(forColumn:)`, `Row.count`, `Row(columns:)`, `Migrator.identifiers`,
+  `Migrator.migrate(_: Database, upTo:)`, `Migrator.appliedIdentifiers`,
+  `StatementArguments.parameterNames(of:)`, and `BindingTap`. `BindingTap` keeps
+  `_bindingTap` behind an atomic flag and a `Mutex`, so the cost when it is nil is one relaxed
+  atomic load and a branch, with no data race.
+- **C8. Bindings tap contract** (frozen): every backend calls `BindingTap.record(sql:values:)`
+  once per statement execution, with `extractBindings`' output and the statement's own `sql`. The
+  calls happen in `start`, in `execute`, and per statement of a multi-statement `Database.execute`.
+- **C9. Not in C:**
+  - `ReaderPoolTests` and the queue-hop assertions are step 2, because the reader pool is K's.
+  - The P1 debug `.notOnQueue(.main)` assert waits for K's `runSync`; GRDB has no such check.
+  - `MemberImportVisibility` on Storage, StorageTests and CloudSyncTests waits for F, because C
+    changes no Storage file.
+  - Step 1's `internalCachedStatement` shares GRDB's public cache, because GRDB's internal cache
+    is not public.
+  - The migrator's foreign-key failure message uses `ForeignKeyViolation.description`, with no
+    extra lookup query.
+- **C10. `observe` returns `DatabaseObservation<Value>`**, not `AsyncThrowingStream`
+  (the frozen signature changed; review r1).
+  - Why: a stream whose producer task holds the continuation, with `onTermination` holding the
+    task, depends on the stream iterator's deinit to stop. GRDB's `AsyncValueObservation` makes the
+    iterator own a cancellation token instead; PlainSQLite does the same.
+  - `DatabaseObservation` is an `AsyncSequence` (`Element == Value`, `Failure == any Error`),
+    `Sendable`. Its `init(start:)` takes a backend closure that begins observing and returns
+    `(values: AsyncThrowingStream<Value, any Error>, stop: @Sendable () -> Void)`.
+  - Observing starts in `makeAsyncIterator()`, once per iterator. It stops when the iterator is
+    dropped (a loop that breaks, returns or throws), when its task is cancelled, or when `fetch`
+    throws. After that no `fetch` runs. `ObservationTests.earlyExitStopsFetching` counts fetches
+    after each kind of early exit.
+  - Call sites that iterate with `for try await` need no change. Code that stored the result as
+    `AsyncThrowingStream` stores `DatabaseObservation` instead.
+- **C11. Step 1 caches statement metadata per connection.** `cachedStatement` keeps each GRDB
+  statement's trimmed SQL and parameter names, keyed by SQL, with a weak link to GRDB's statement.
+  A hit reuses them while GRDB returns the same statement, so GRDB's cache clears (schema change,
+  `releaseMemory`, close) invalidate the entry. The cache never retains a statement, because an
+  unfinalized one makes `sqlite3_close` fail with `SQLITE_BUSY`. `extractBindings` returns the
+  positional values directly when there are no named values and the counts match (same result).
+  Measured (debug, 20k cached writes on an in-memory queue, median of 7): insert 144 ms to 119 ms,
+  update 151 ms to 126 ms; raw GRDB `cachedStatement().execute(arguments:)` is 54 ms for both.
+  The rest of the gap is step 1's double binding (PlainSQLite resolves the arguments, then GRDB
+  re-validates and binds them); step 2's backend binds once.
 
 **Clarifications** (the plan is silent on these):
 - Upsert drops `RETURNING "rowid"`, which no caller reads. It is an allowlist entry.

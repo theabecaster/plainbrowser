@@ -370,6 +370,35 @@ extension ComplexityCurveTests {
         }
     }
 
+    /// `siteMatch`'s row, read from a cursor on `sql` (url, title, frecency).
+    static func siteCandidate(_ sql: String) async throws -> PageCandidate? {
+        try await AppDatabase.inMemory().writer.read { db in
+            guard let row = try Row.fetchCursor(db, sql: sql).next() else { return nil }
+            return AppDatabase.siteCandidate(row)
+        }
+    }
+
+    @Test func theSiteMatchReadsANullTitleOrFrecencyAsNone() async throws {
+        let site = try #require(try await Self.siteCandidate("SELECT 'https://github.com/', NULL, NULL"))
+        #expect(site.url == URL(string: "https://github.com/"))
+        #expect(site.title == nil)
+        #expect(site.frecency == nil)
+        let whole = try #require(try await Self.siteCandidate("SELECT 'https://github.com/', 'GitHub', 2"))
+        #expect(whole.title == "GitHub")
+        #expect(whole.frecency == 2)
+    }
+
+    /// The URL is checked before the other columns are read: values that would trap are never touched.
+    @Test func theSiteMatchPassesOverARowWhoseURLIsNoURL() async throws {
+        #expect(try await Self.siteCandidate("SELECT '', 5, 'abc'") == nil)
+    }
+
+    @Test func theSiteMatchTrapsOnAURLThatIsNotText() async {
+        await #expect(processExitsWith: .failure) {
+            _ = try await Self.siteCandidate("SELECT 5, 'GitHub', 2")
+        }
+    }
+
     /// The scan read rows on its cursor before too: text reads as SQLite converts it, 0.
     @Test func theLeadWalksScanStillReadsTextInFrecencyAsZero() async throws {
         let database = try await Self.database(breaking: Self.textFrecency)

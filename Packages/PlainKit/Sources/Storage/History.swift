@@ -378,11 +378,18 @@ extension AppDatabase {
             ORDER BY frecency DESC
             LIMIT 1
             """)
-        // Columns by position: url, title, frecency. The cursor resets the statement when it goes.
+        // The cursor resets the statement when it goes.
         guard let row = try Row.fetchCursor(statement, arguments: [prefix, prefix + "\u{10FFFF}"]).next() else { return nil }
-        let match = MatchRow(row, ordered: false)
-        guard let url = URL(string: match.url) else { return nil }
-        return PageCandidate(url: url, title: match.title, frecency: match.frecency, isFavorite: false)
+        return siteCandidate(row)
+    }
+
+    /// The site of `siteMatch`'s row, by position: url, title, frecency. The URL is read and
+    /// checked first, so a row whose URL is no URL is passed over without its other columns being
+    /// read. Each value converts strictly (`Row.strictValue`); a NULL title or frecency is nil.
+    static func siteCandidate(_ row: Row) -> PageCandidate? {
+        guard let url = URL(string: row.strictValue(at: 0)) else { return nil }
+        return PageCandidate(
+            url: url, title: row.strictValueIfPresent(at: 1), frecency: row.strictValueIfPresent(at: 2), isFavorite: false)
     }
 
     /// First fetch window, as a multiple of the pages wanted: twice almost always holds enough

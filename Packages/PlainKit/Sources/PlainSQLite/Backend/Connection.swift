@@ -102,7 +102,7 @@ final class SQLiteConnection {
         defer { database.isLive = false }
         if role == .reader { sqlite3_busy_timeout(handle, 10_000) }
         plain_sqlite_disable_double_quoted_strings(handle)
-        try executeInternal("PRAGMA foreign_keys = ON")
+        try executeUncached("PRAGMA foreign_keys = ON")
         installAuthorizer()
         registry?.installHooks(on: handle)
         try prepare(database)
@@ -120,7 +120,7 @@ final class SQLiteConnection {
         let mode: String? = try journal.nativeStep(self) ? sqlite3_column_text(journal.handle, 0).map { String(cString: $0) } : nil
         journal.reset()
         guard mode == "wal" else { throw DatabaseError(message: "could not activate WAL Mode at path: \(path)") }
-        try executeInternal("PRAGMA synchronous = NORMAL")
+        try executeUncached("PRAGMA synchronous = NORMAL")
         let walPath = path + "-wal"
         let size = (try? FileManager.default.attributesOfItem(atPath: walPath)[.size] as? Int) ?? 0
         if size == 0 {
@@ -171,11 +171,11 @@ final class SQLiteConnection {
             }
             return try body(database)
         case .read:
-            try executeInternal("BEGIN DEFERRED TRANSACTION")
+            try executeUncached("BEGIN DEFERRED TRANSACTION")
             defer {
                 // Commit or rollback, but always leave the transaction (GRDB: the commit may fail
                 // with a CancellationError).
-                do { try executeInternal("COMMIT TRANSACTION") } catch { try? rollback() }
+                do { try executeUncached("COMMIT TRANSACTION") } catch { try? rollback() }
             }
             try clearSchemaCacheIfNeeded()
             return try body(database)
@@ -217,7 +217,7 @@ final class SQLiteConnection {
 
     /// GRDB's `inTransaction`, with its exact SQL.
     func inTransaction<T>(immediate: Bool, _ body: () throws -> T) throws -> T {
-        try executeInternal(immediate ? "BEGIN IMMEDIATE TRANSACTION" : "BEGIN DEFERRED TRANSACTION")
+        try executeUncached(immediate ? "BEGIN IMMEDIATE TRANSACTION" : "BEGIN DEFERRED TRANSACTION")
         let wasInsideBlock = isInsideTransactionBlock
         isInsideTransactionBlock = true
         defer { isInsideTransactionBlock = wasInsideBlock }
@@ -228,7 +228,7 @@ final class SQLiteConnection {
             // is active".
             try checkForAbortedTransaction(sql: nil)
             isInsideTransactionBlock = wasInsideBlock
-            try executeInternal("COMMIT TRANSACTION")
+            try executeUncached("COMMIT TRANSACTION")
             return value
         } catch {
             firstError = error
@@ -239,19 +239,19 @@ final class SQLiteConnection {
 
     func rollback() throws {
         if isInsideTransaction {
-            try ignoringInterruption { try executeInternal("ROLLBACK TRANSACTION") }
+            try ignoringInterruption { try executeUncached("ROLLBACK TRANSACTION") }
         }
     }
 
     /// GRDB's `readOnly` for a read-write connection: `PRAGMA query_only` around `body`.
     private func readOnly<T>(_ body: () throws -> T) throws -> T {
-        if queryOnlyDepth == 0 { try executeInternal("PRAGMA query_only = 1") }
+        if queryOnlyDepth == 0 { try executeUncached("PRAGMA query_only = 1") }
         queryOnlyDepth += 1
         var result = Result { try body() }
         queryOnlyDepth -= 1
         if queryOnlyDepth == 0 {
             do {
-                try ignoringInterruption { try executeInternal("PRAGMA query_only = 0") }
+                try ignoringInterruption { try executeUncached("PRAGMA query_only = 0") }
             } catch {
                 if case .success = result { result = .failure(error) }
             }
@@ -380,6 +380,15 @@ final class SQLiteConnection {
 
     /// Backend SQL (transactions, pragmas, schema queries): cached, never reported to the binding
     /// tap, as GRDB's own statements were not in step 1.
+    /// Backend-internal SQL that is not kept prepared: setup PRAGMAs and transaction control.
+    /// GRDB prepares these per use too; keeping them cached on every connection cost more memory
+    /// than GRDB for a sub-microsecond gain.
+    func executeUncached(_ sql: String) throws {
+        let statement = try makeStatement(sql, persistent: false)
+        defer { statement.reset() }
+        while try statement.nativeStep(self) {}
+    }
+
     func executeInternal(_ sql: String) throws {
         let statement = try internalCachedStatement(sql)
         statement.reset()
@@ -508,8 +517,8 @@ final class SQLiteConnection {
         if tableNames == nil {
             var names = Set<String>()
             for master in ["sqlite_master", "sqlite_temp_master"] {
-                let statement = try internalCachedStatement("SELECT type, name FROM \(master) WHERE type IN ('table', 'view')")
-                statement.reset()
+                // Not cached: the schema cache refills only after DDL or a rollback.
+                let statement = try makeStatement("SELECT type, name FROM \(master) WHERE type IN ('table', 'view')", persistent: false)
                 defer { statement.reset() }
                 while try statement.nativeStep(self) {
                     guard let type = sqlite3_column_text(statement.handle, 0),

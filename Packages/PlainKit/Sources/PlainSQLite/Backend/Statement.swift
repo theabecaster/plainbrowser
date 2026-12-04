@@ -29,7 +29,9 @@ package final class Statement {
     package let sql: String
     /// The `sqlite3_stmt *`, on both backends.
     let handle: OpaquePointer
-    package private(set) var rowGeneration: UInt32 = 0
+    // Single owner (the connection's queue), so the per-step state skips dynamic exclusivity
+    // checks: they were a measurable share of a 10k-row decode.
+    @exclusivity(unchecked) package private(set) var rowGeneration: UInt32 = 0
     private(set) lazy var parameterNames: [String?] = StatementArguments.parameterNames(of: handle)
 
     // Step 1
@@ -37,18 +39,21 @@ package final class Statement {
     private var cursor: GRDB.RowCursor?
 
     // Step 2
-    unowned(unsafe) let connection: SQLiteConnection?
+    /// Unmanaged, not `unowned(unsafe)`: loading an unowned reference retains it, and `step()`
+    /// paid a retain and a release on every row. The connection owns its statements.
+    let nativeConnection: Unmanaged<SQLiteConnection>?
+    var connection: SQLiteConnection? { nativeConnection?.takeUnretainedValue() }
     let metadata: StatementMetadata
     /// Stepped since its last reset (tracked by the connection).
-    var isActive = false
+    @exclusivity(unchecked) var isActive = false
     /// Whether the connection was inside a transaction at the first step.
-    var wasInTransaction = false
+    @exclusivity(unchecked) var wasInTransaction = false
 
     init(grdb: GRDB.Statement) {
         grdbStatement = grdb
         handle = grdb.sqliteStatement
         sql = grdb.sql
-        connection = nil
+        nativeConnection = nil
         metadata = StatementMetadata()
     }
 
@@ -57,7 +62,7 @@ package final class Statement {
         grdbStatement = grdb
         handle = grdb.sqliteStatement
         self.sql = sql
-        connection = nil
+        nativeConnection = nil
         metadata = StatementMetadata()
         self.parameterNames = parameterNames
     }
@@ -65,13 +70,13 @@ package final class Statement {
     init(native connection: SQLiteConnection, handle: OpaquePointer, metadata: StatementMetadata) {
         grdbStatement = nil
         self.handle = handle
-        self.connection = connection
+        nativeConnection = .passUnretained(connection)
         self.metadata = metadata
         sql = String(cString: sqlite3_sql(handle)).trimmedSQLStatement
     }
 
     deinit {
-        if connection != nil { sqlite3_finalize(handle) }
+        if nativeConnection != nil { sqlite3_finalize(handle) }
     }
 
     package var columnCount: Int32 { sqlite3_column_count(handle) }
@@ -122,9 +127,17 @@ package final class Statement {
         }
     }
 
+    @inline(__always)
     package func step() throws -> Bool {
         rowGeneration &+= 1
-        if let connection { return try nativeStep(connection) }
+        if let nativeConnection {
+            return try nativeConnection._withUnsafeGuaranteedRef { try nativeStep($0) }
+        }
+        return try grdbStep()
+    }
+
+    @inline(never)
+    private func grdbStep() throws -> Bool {
         guard let cursor else { return false }
         do {
             if try cursor.next() != nil { return true }

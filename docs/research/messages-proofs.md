@@ -133,6 +133,21 @@ work, not that §14 passed.
   `messages` vs this branch): open 299.7 / 300.1 / 300.0 ms vs 300.0 / 300.1 / 300.1 ms; card to
   tab 303.0 / 304.1 / 303.7 ms vs 303.7 / 301.7 / 303.3 ms.
 
+## Reviews (2026-12-04)
+
+- Plan: one Codex round (blocking findings taken in: `Messages` engine target for fetching, the
+  isolated store on the device, region and network in every result, a real full-site path,
+  WebKit processes measured from the Mac, the edge swipe keeping the pop's checks).
+- Code: three Codex rounds, round 3 with no blocking finding (fixed: Back during a zoom, zoom
+  ends revalidated against tab and switcher changes, transfers cancelled on every exit, taps
+  inside the embed frame caught as exits, fresh measures per look, stale async results dropped).
+- Design and motion (zoom): three Codex rounds, round 3 with no blocking finding (fixed: the
+  card's picture shows through as the page shrinks, the header's paper stays during the zoom, one
+  card leaves on Delete, Back keeps the conversation where it was).
+- Open polish: the card's picture fades to the loading page after the zoom (the post frame will
+  hold it until the embed paints); the page's dissolve into the card could be shorter on a slow
+  swipe; Delete's collapse uses the list's default animation.
+
 ## Not covered here
 
 The other §14 proofs need the server, an account, the domain or TestFlight: APNs, event stream,

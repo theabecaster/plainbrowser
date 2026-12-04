@@ -66,6 +66,9 @@ Recommended answers first. Owner answers of 2026-12-04 are marked **Decided**.
    `plainbrowser.com`**, a new domain the owner buys (whois showed it free that day). Server at
    `api.plainbrowser.com`; links and passkeys on `plainbrowser.com` (`/@handle`).
 8. **A lawyer's read** of sections 6 (card data) and 10 before the first public build. **Yes.**
+9. **Updaters.** **Decided (owner, 2026-12-04):** people who finished the intro before Messages
+   see the intro's Messages step once, alone, at a calm startup; the new-user intro is not
+   changed. Plan: `docs/research/messages-update-intro.md`.
 
 ## 4. Product shape
 
@@ -90,8 +93,8 @@ layout measurements, is `docs/research/messages-placement.md`. In short:
   for the system's people row; iOS decides whether they show.
 - **Sharing from any app:** the Share extension "Plain" appears in every app's share sheet and
   takes links, text, photos and videos (UX plan §4). It ships in the first build.
-- **Discovery:** the always-visible chip and an optional Passport step in the intro. No tips, no
-  prompts elsewhere.
+- **Discovery:** the always-visible chip and an optional Passport step in the intro; updaters see
+  that step once on its own (decision 9). No tips, no prompts elsewhere.
 - No setting. Signed out, Messages does no network work. Signed in, it does no work at launch;
   after the first frame, once idle, the app asks the server for an unread summary (one small
   request) so unread state is right even when a push was dropped (section 8).
@@ -702,7 +705,8 @@ and link, requests; one-to-one and groups; text, cards for Instagram and YouTube
 tier A platform the legal read clears; the post frame; reply, reactions, edit, unsend, drafts,
 delivery states, retry; mute; push with inline reply; the Share extension; group admins (add,
 remove, leave); block, report with the owner's review by hand, limits, the invite gate, Delete
-Account.
+Account; the update intro for people who finished the intro before Messages, built behind its
+switch until the invite gate lifts (`messages-update-intro.md`).
 
 **Phase 2: the rest of tier 1, then the first public TestFlight.** Photos and videos, mentions,
 search, pins, mark unread, the moderation page and sanctions, the external crypto review and the
@@ -770,6 +774,7 @@ Each has a pass condition. A failure changes the plan before anything is built.
 | Load | 30k idle streams and 150 sends a second (100k users' daily peak, 10 % of them to full 32-member groups, about 900 queue rows a second) on one Railway service: under 1 GB of memory, p99 send-to-wake under 100 ms, Postgres under half its capacity. These numbers replace the cost table's hypotheses |
 | Embeds and memory | Two playing embeds and ten tabs on the Duo: no jetsam of the app; a killed embed recovers |
 | Card build | Instagram, YouTube, X cards ready under 1.5 s on the Duo over LTE |
+| Update intro | The device proofs of `docs/research/messages-update-intro.md` §14: an update over a real install, never twice, a pre-update backup, a fold mid-slice |
 
 ## 15. Risks
 

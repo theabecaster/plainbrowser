@@ -98,9 +98,9 @@ final class PrivacyReportTests: XCTestCase {
     }
 
     /// Screenshots kept in the result bundle, for the design review.
-    private func shot(_ name: String) {
+    private func shot(_ name: String, _ app: XCUIApplication) {
         // The app's own window: the screen reads black on the Duo's inner screen.
-        let attachment = XCTAttachment(screenshot: XCUIApplication().screenshot())
+        let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
@@ -111,7 +111,7 @@ final class PrivacyReportTests: XCTestCase {
         let item = loadUntilCounted(app)
         XCTAssertTrue(item.label.hasPrefix("Privacy Report"), item.label)
         XCTAssertTrue(item.label.hasSuffix("1 tracker blocked"), item.label)
-        shot("p1-site-settings")
+        shot("p1-site-settings", app)
         item.tap()
         let sheet = app.otherElements["privacyReportSheet"]
         XCTAssertTrue(sheet.waitForExistence(timeout: 3))
@@ -119,7 +119,7 @@ final class PrivacyReportTests: XCTestCase {
         let last30 = app.buttons["privacyReport.last30Days"]
         XCTAssertTrue(last30.waitForExistence(timeout: 2))
         Thread.sleep(forTimeInterval: 0.8)
-        shot("p2-page-report")
+        shot("p2-page-report", app)
         last30.tap()
         // Below the totals: off screen at the largest text sizes on a small phone.
         let tracker = app.staticTexts["googletagmanager.com"]
@@ -129,7 +129,7 @@ final class PrivacyReportTests: XCTestCase {
         XCTAssertTrue(tracker.waitForExistence(timeout: 2), "the tracker, in the last 30 days")
         XCTAssertTrue(site.exists, "the site it was blocked on")
         Thread.sleep(forTimeInterval: 0.8)
-        shot("p3-last-30-days")
+        shot("p3-last-30-days", app)
         app.buttons["BackButton"].firstMatch.tap()
         XCTAssertTrue(last30.waitForExistence(timeout: 2))
         app.buttons["Done"].firstMatch.tap()
@@ -139,7 +139,7 @@ final class PrivacyReportTests: XCTestCase {
         app.buttons["menu.settings"].tap()
         _ = settingsRow(app)
         Thread.sleep(forTimeInterval: 0.8)
-        shot("p4-settings-row")
+        shot("p4-settings-row", app)
     }
 
     func testAPrivateTabsTrackersAreNeverStored() throws {
@@ -155,7 +155,7 @@ final class PrivacyReportTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["googletagmanager.com"].waitForExistence(timeout: 2))
         XCTAssertFalse(app.buttons["privacyReport.last30Days"].exists, "a private tab never shows the last 30 days")
         Thread.sleep(forTimeInterval: 0.8)
-        shot("p6-private-page-report")
+        shot("p6-private-page-report", app)
         app.buttons["Done"].firstMatch.tap()
 
         openPageMenu(app)
@@ -163,6 +163,6 @@ final class PrivacyReportTests: XCTestCase {
         settingsRow(app).tap()
         XCTAssertTrue(app.descendants(matching: .any)["sheetEmptyState"].waitForExistence(timeout: 3), "nothing was stored")
         Thread.sleep(forTimeInterval: 0.8)
-        shot("p5-private-empty-report")
+        shot("p5-private-empty-report", app)
     }
 }

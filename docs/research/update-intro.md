@@ -1,6 +1,6 @@
 # Update intros
 
-Status: plan, revision 2, 2026-12-04, branch `messages` (lane `msg-update-intro-2`). Planning
+Status: plan, revision 3, 2026-12-04, branch `messages` (lane `msg-update-intro-2`). Planning
 only; built in phase 1 of Messages (`messages.md` §12) with its first instance. Generalizes
 revision 4 of `messages-update-intro.md`, which is now the first instance and keeps only what is
 Messages' own.
@@ -27,7 +27,7 @@ doc for its slides, eligibility and strings. Instances:
 |---|---|
 | `intro.md`, `FeatureUI/Intro` | The onboarding intro: `IntroViewController`, `IntroModel.Step`, `IntroLayout`, `IntroMotion`, the dissolve, `IntroGate` (`PlainIntroSeen`) |
 | `intro-sound.md` (lane `msg-intro-sound`) | The soundtrack: onboarding plays its own fixed score; update intros play the update ladder `Cue.update(slide:of:)` for any slide count, with no new render per intro (its §2 "Update intros", §7). `begin` / `move` / `accent` / `end(.resolve | .fade | .cut)` |
-| `intro-haptics.md` (lane `msg-intro-haptics`) | The haptic companion: it already maps the update rungs `update-1` to `update-5` (its §2.2), so any slide count needs nothing new. Its glyph sits trailing in the update intro's top row (its §6). With two or more slides, Skip is there too, and the glyph leads Skip, as in onboarding (that lane's row for this case) |
+| `intro-haptics.md` (lane `msg-intro-haptics`) | The haptic companion: it already maps the update rungs `update-1` to `update-5` (its §2.2), so any slide count needs nothing new. Its glyph sits trailing in the update intro's top row (its §6). With two or more slides, Skip is there too, and the glyph leads Skip, as in onboarding (a change this plan asks of that lane: its §6 assumes no Skip) |
 | `docs/state-rules.md` "Launch and return", "Launch splash" | `LaunchRules` decides the opening screen; the splash plays on a startup only, ends early on a touch, typing, a link or a resize, and is missed when its pictures are late |
 
 ## Bottom line
@@ -223,7 +223,9 @@ intro adds nothing before it:
   introSeen: seen: instance: opening: launchedForCommand: hasSplash:)`, from values already in
   memory: `FixedChoices`, the defaults file already loaded for `PlainIntroSeen`, the launch
   plan's opening and the splash decision, and the instance's `mightShow()`. When true, the
-  browser takes a second keyboard hold (§3.5).
+  browser takes a second keyboard hold (§3.5) and, in the same turn, the attempt saves the
+  launch search's `LaunchSearchToken` (§3.4 step 5). Every later exit compares against this saved
+  token.
 - **During the splash:** the instance's `check()` on a utility task. Nothing is built: the dive
   starts shortly after the first frame (`FixedChoices.splashHandoff`, `SplashTimeline`), and
   main-thread work there risks its first frames.
@@ -250,8 +252,13 @@ back. `abandoned` and `closed` are final.
 
 **Any scene's command ends it.** Every scene's command, import and new-window path calls
 `UpdateIntroAttempt.commandArrived()` before it acts: in `pending` it abandons; in `shown` or
-`closing` it closes with `.command` (§4.3); afterwards it does nothing. Disconnection of the owner
-scene closes with `.disconnected`.
+`closing` it closes with `.command` (§4.3); after `closed`, only the music route below. Disconnection
+of the owner scene closes with `.disconnected`.
+
+**The music outlives the window.** After Done the ending chord rings on over the search field
+(`intro-sound.md` §7). The attempt keeps the soundtrack's `Run` until the run reports it has
+ended, independent of the window's teardown. Until then, a command from any scene or the owner
+scene's disconnection calls `run.end(.cut)`, so a page from a link never opens under the chord.
 
 **Validation.** On the splash's `onEnd`, which this plan changes to pass its `Ending` (today it
 carries none), on the main actor, in one turn:
@@ -263,8 +270,8 @@ carries none), on the main actor, in one turn:
    action in another window during the splash (Messages: a sign-in).
 4. The owner scene is foreground active.
 5. Its browser is still in its launch search: the field focused and empty, no sheet, gallery or
-   menu up, the window regular, no pending command, import or new-window request. The browser
-   returns a `LaunchSearchToken` for that search: a counter the browser bumps only when the user
+   menu up, the window regular, no pending command, import or new-window request, and the
+   browser's current `LaunchSearchToken` equals the one saved with the hold. The token is a counter the browser bumps only when the user
    or a command ends or replaces the search (a keystroke, closing the field, a navigation, a
    command). Restoring the saved session behind the search (`launchSessionRestored`, which can
    swap the fallback tab for the restored one while the search stays open) does not bump it.
@@ -399,6 +406,13 @@ It caps at `.xxxLarge` (the row is 44 pt, as Skip's); at the accessibility sizes
 line above the slide's headline and scrolls with it. With two or more slides at the
 accessibility sizes, the rings stay in the row and the words move.
 
+**Rings that do not fit.** The row's controls keep their 44 pt targets first (the haptics glyph,
+Skip). The rings take what is left. When the rings at the intro's size do not fit beside "New in
+Plain", the words move to the line above the headline (as at the accessibility sizes). When they
+still do not fit, the rings become one thin progress line in the rings' ink, filled to the
+current slide's share, with the same VoiceOver value as the rings ("2 of 6"). No new string on
+screen.
+
 ### 5.2 When it does not fit
 
 A requirement on every slide type (onboarding gets the same). The buttons are pinned at the foot
@@ -429,9 +443,9 @@ Every value is already in `IntroMotion` or `Motion`. Nothing new.
 |---|---|---|---|---|
 | Arrival | "This comes from the intro you know" | Paper and settled dawn fade in on `IntroMotion.exit` (`.smooth(0.3)`) on the frame after the splash's window is removed: no idle browser frame, no pause. No zoom: the dive already carried the movement | 0.2 s crossfade | None |
 | The slide's parts | Reading order | `IntroMotion.enter` (`.spring(0.42, bounce 0)`), the first 0.12 s after the fade starts, 0.065 s apart, rising 16 pt: "New in Plain", then the slide's parts. Buttons take taps from their first frame | All in the crossfade | None |
-| Next slide (two or more) | One step to the next | The intro's step change (`IntroMotion.exit`, `.enter`); the rings fill | Crossfade | The intro's |
+| Next, or Not Now on a middle slide (two or more) | One step to the next; the music moves to the next rung | The intro's step change (`IntroMotion.exit`, `.enter`); the rings fill | Crossfade | The intro's |
 | States within a slide | The slide's own | The slide type's own | Its own | Its own |
-| Done, Not Now, Skip | Back to the browser | Lift (`introLift`), then the dissolve (0.5 s, dawn to 1.06), the keyboard rising under it | 0.2 s crossfade | Done: `success`; others: none |
+| Done, Skip, Not Now on the last slide | Back to the browser | Lift (`introLift`), then the dissolve (0.5 s, dawn to 1.06), the keyboard rising under it | 0.2 s crossfade | Done: `success`; others: none |
 | A link arrives | The page wins | Removed at once | The same | None |
 | Fold, unfold, rotate | Same content, new room | Rebuilt at once, no arrival (§5.3) | The same | None |
 
@@ -475,7 +489,7 @@ Every value is already in `IntroMotion` or `Motion`. Nothing new.
 | The intro's `ships` flag turned off again | Not shown; the dictionary untouched |
 | Its feature removed from a later build | `current` is `nil`; the dictionary keeps the id |
 | A new intro replaces the current one before a person met it | They see only the new one |
-| A downgrade to a build with an older intro | Not shown if any later id is seen (§2.2) |
+| A downgrade to a build with an older intro | Not shown if any later build ran here, seen or not (`Newest`, §2.2) |
 | Low Power Mode | No difference (the haptic companion has its own rule) |
 
 ## 10. Fixed choices
@@ -573,8 +587,14 @@ In `PerfSignposts`, beside the intro's; every message starts with the id:
 - Presentation lifecycle: a command during `shown`, during `closing` (inside `finished()`'s delay
   and inside the dissolve), in another scene, after `closed`; owner scene disconnection. Teardown
   runs once; focus restored only on a matching token, never after `.command`.
-- The token: session restoration finishing before, during and after keeps it; a keystroke,
-  closing the field, a navigation or a command bumps it.
+- The token: saved with the hold; session restoration finishing before, during and after keeps
+  it; a keystroke, closing the field, a navigation or a command bumps it. A `check()` failure
+  after the splash released `.splash` and before validation restores focus only on a matching
+  saved token.
+- The music route: Done, the window removed, then a command or a disconnection while the ending
+  rings calls `end(.cut)` once; after the run reports ended, nothing.
+- Rings: a six-slide fixture on `se`, `se-ax3` and RTL: targets stay 44 pt, the words move, then
+  the progress line.
 - Flavor: `.update` starts no splash mark, AI check, previews or refresh; `.firstRun` still does
   all four. Two- and three-slide fixtures (from existing step types) show the rings, and Skip on
   every slide but the last; one slide shows neither. Not Now on a middle slide advances. Every
@@ -685,3 +705,9 @@ None.
   lane's rung mapping cited and the glyph beside Skip; a return to a slide's rung; onboarding's
   step-list regression tests restored; every slide state must expose a one-tap exit, Skip hidden
   on the last slide, setup always voluntary (§1.1, §4.1); references fixed.
+- 2026-12-04, Codex round 2: adversarial 2 blocking, 2 polish; UX 1 blocking, 1 polish. All taken
+  in revision 3: the launch-search token saved with the hold, so every pending exit compares
+  against it (§3.2, §3.4); the soundtrack's run kept past the window so a later command cuts the
+  ending chord (§3.4); rings that do not fit become a progress line, controls keep 44 pt (§5.1);
+  middle-slide Not Now advances in the motion table; the downgrade row cites `Newest`; the
+  glyph-before-Skip placement named as a change asked of the haptics lane.

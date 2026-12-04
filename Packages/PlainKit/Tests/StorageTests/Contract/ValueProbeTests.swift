@@ -62,7 +62,12 @@ import Testing
             "fetchOne": outcome { try T.fetchOne(db, sql: query, arguments: [rowid]) },
             "fetchAll": outcome { try T.fetchAll(db, sql: query, arguments: [rowid]).first },
             "optionalFetchAll": outcome { try Optional<T>.fetchAll(db, sql: query, arguments: [rowid]).first ?? nil },
-            "cursorRow": outcome { try Row.fetchCursor(db, sql: query, arguments: [rowid]).next()!.decode(T?.self, atIndex: 0) },
+            "cursorRow": outcome {
+                // The cursor must outlive the borrowed row: releasing it resets the statement.
+                let cursor = try Row.fetchCursor(db, sql: query, arguments: [rowid])
+                let row = try cursor.next()!
+                return try withExtendedLifetime(cursor) { try row.decode(T?.self, atIndex: 0) }
+            },
             "copiedRow": outcome { try Row.fetchOne(db, sql: query, arguments: [rowid])!.decode(T?.self, atIndex: 0) },
             "record": outcome { try Box<T>.fetchOne(db, sql: query, arguments: [rowid])?.v },
             "recordRequired": outcome { try Required<T>.fetchOne(db, sql: query, arguments: [rowid])?.v },
@@ -75,7 +80,12 @@ import Testing
             "fetchOne": outcome { try T.fetchOne(db, sql: query, arguments: [rowid]) },
             "fetchAll": outcome { try T.fetchAll(db, sql: query, arguments: [rowid]).first },
             "optionalFetchAll": outcome { try Optional<T>.fetchAll(db, sql: query, arguments: [rowid]).first ?? nil },
-            "cursorRow": outcome { try Row.fetchCursor(db, sql: query, arguments: [rowid]).next()!.decode(T?.self, atIndex: 0) },
+            "cursorRow": outcome {
+                // The cursor must outlive the borrowed row: releasing it resets the statement.
+                let cursor = try Row.fetchCursor(db, sql: query, arguments: [rowid])
+                let row = try cursor.next()!
+                return try withExtendedLifetime(cursor) { try row.decode(T?.self, atIndex: 0) }
+            },
             "copiedRow": outcome { try Row.fetchOne(db, sql: query, arguments: [rowid])!.decode(T?.self, atIndex: 0) },
             "record": outcome { try Box<T>.fetchOne(db, sql: query, arguments: [rowid])?.v },
             "recordRequired": outcome { try Required<T>.fetchOne(db, sql: query, arguments: [rowid])?.v },

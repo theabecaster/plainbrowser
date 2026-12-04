@@ -38,30 +38,31 @@ Direct messages and group chats between people who use Plain.
 
 ## 3. Owner decisions
 
-Recommended answers first. Decisions 1 to 4 block the start.
+Recommended answers first. Owner answers of 2026-12-04 are marked **Decided**.
 
 1. **Privacy promise.** `docs/privacy.md:3` says Plain has "no account ... and no server of its
    own". Messages ends both claims. New promise: "Plain has a server only for Messages. Your
    messages are end-to-end encrypted: the server cannot read them, except a conversation you
    choose to report. Link cards are built on your phone. Plain never tells its server which
-   pages you visit." **Yes.**
+   pages you visit." **Decided (2026-12-04): yes, this text.**
 2. **Site chat.** Decided (owner, 2026-12-04): Messages is its evolution; site chat may never
    ship and constrains nothing here. (Section 11.)
 3. **End-to-end encryption in version 1**, in the per-device design of section 8, with an
-   external review of the written protocol before any public build. **Yes.** The alternative,
+   external review of the written protocol before any public build. **Decided (2026-12-04): yes.** The alternative,
    TLS only at first, saves about two weeks now and costs a migration and a trust story later.
 4. **Unread state.** Plain's rule is no badges (`docs/ui-reference.md:96`). A messenger without
    unread state feels broken. Proposal: the app icon carries the system badge (iOS's, not
    Plain's chrome); inside Plain, unread shows only where Messages lives: the Messages chip's
    caption reads "2 new" in text, and unread rows are bold. No badge on the pill, the bar or any
-   page control. **Yes.**
+   page control. **Decided (2026-12-04): yes, as described.**
 5. **Name.** "Messages" in the interface. Notifications show the app as Plain (iOS sets that)
    and the conversation's name as their title. Owner's call.
 6. **Server language.** Decided (owner, 2026-12-04): no TypeScript; Go or Rust. **Go**, for the
    standard library (section 8). Rust would give compile-time race freedom at the cost of a
    large crate tree; Go gets most of the safety from one owner per piece of state and the race
    detector in every test run.
-7. **The domain** for the server, passkeys, links and the Passport code. Needs a name.
+7. **The domain** for the server, passkeys, links and the Passport code. Decided (2026-12-04): a
+   new domain, bought by the owner. Name pending.
 8. **A lawyer's read** of sections 6 (card data) and 10 before the first public build. **Yes.**
 
 ## 4. Product shape

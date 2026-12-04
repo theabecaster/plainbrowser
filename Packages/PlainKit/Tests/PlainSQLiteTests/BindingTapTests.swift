@@ -62,6 +62,17 @@ import Testing
         #expect(records.map(\.values) == [[.text("k"), .integer(1), .null], [.integer(2), .text("v"), .text("k")]])
     }
 
+    /// Reading the tap must not wrap it: a closure kept in a `Mutex` and read through `withLock`
+    /// gained two reabstraction thunks per read, and releasing the chain after a few thousand
+    /// statements overflowed the stack (a crash seen while other suites ran during these tests).
+    @Test func manyRecordsLeaveTheTapAsItWas() {
+        let count = Mutex(0)
+        BindingTap._bindingTap = { _ in count.withLock { $0 += 1 } }
+        for _ in 0..<200_000 { BindingTap.record(sql: "SELECT 1", values: []) }
+        BindingTap._bindingTap = nil
+        #expect(count.withLock { $0 } >= 200_000)
+    }
+
     @Test func nothingIsRecordedWithoutATap() async throws {
         let database = try TestDatabase(.memory)
         let records = Mutex<[BindingRecord]>([])

@@ -1,0 +1,195 @@
+// Portions of this file are adapted from GRDB.swift 7.12 (`GRDB/Core/Statement.swift`,
+// `StatementArguments` and its `extractBindings`), under the MIT license:
+//
+// Copyright (C) 2015-2025 Gwendal Roué
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+// associated documentation files (the "Software"), to deal in the Software without restriction,
+// including without limitation the rights to use, copy, modify, merge, publish, distribute,
+// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all copies or
+// substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+// NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+// DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+import Foundation
+import SQLite3
+import Synchronization
+
+/// The values bound to a statement's parameters: positional values, consumed front to back, and
+/// named values, keyed without their `:`, `@` or `$` prefix.
+///
+/// Binding follows GRDB 7.12 exactly (`extractBindings`, design section 5): a named parameter takes
+/// its named value first, then the next positional value; `?` takes the next positional value.
+package struct StatementArguments: Hashable, Sendable {
+    /// Positional values, consumed front to back.
+    package var values: [DatabaseValue]
+    /// Named values, keys without ":", "@" or "$".
+    package var namedValues: [String: DatabaseValue]
+
+    package init() {
+        values = []
+        namedValues = [:]
+    }
+
+    package init(_ values: some Sequence<(any DatabaseValueConvertible)?>) {
+        self.values = values.map { $0?.databaseValue ?? .null }
+        namedValues = [:]
+    }
+
+    package init(_ values: some Sequence<some DatabaseValueConvertible>) {
+        self.values = values.map(\.databaseValue)
+        namedValues = [:]
+    }
+
+    package init(_ dictionary: [String: (any DatabaseValueConvertible)?]) {
+        values = []
+        namedValues = dictionary.mapValues { $0?.databaseValue ?? .null }
+    }
+
+    package init(_ keysAndValues: some Sequence<(String, (any DatabaseValueConvertible)?)>) {
+        values = []
+        namedValues = [:]
+        for (key, value) in keysAndValues {
+            namedValues[key] = value?.databaseValue ?? .null
+        }
+    }
+
+    /// Positional values already converted, with no per-value conversion (records use this).
+    package init(databaseValues: [DatabaseValue]) {
+        values = databaseValues
+        namedValues = [:]
+    }
+
+    package var isEmpty: Bool { values.isEmpty && namedValues.isEmpty }
+
+    /// Concatenates positional values and inserts named ones. A name defined on both sides traps,
+    /// as GRDB's precondition does.
+    package static func += (lhs: inout StatementArguments, rhs: StatementArguments) {
+        lhs.values += rhs.values
+        for (name, value) in rhs.namedValues {
+            precondition(lhs.namedValues[name] == nil, "already defined statement argument: \(name)")
+            lhs.namedValues[name] = value
+        }
+    }
+
+    /// GRDB's binding algorithm, exactly (source: GRDB 7.12 `Core/Statement.swift:1342-1385`).
+    ///
+    /// - `names[i]` is `sqlite3_bind_parameter_name(i + 1)` without its first character, or nil for
+    ///   `?`. A name used twice in the SQL is one parameter index, so it binds once.
+    /// - Returns one value per parameter index, and removes from `values` only the positional
+    ///   values it used.
+    /// - Throws `SQLITE_MISUSE` "missing statement argument: <name>" or "wrong number of statement
+    ///   arguments: <count>". With `allowingRemainingValues: false`, positional values left over
+    ///   throw too.
+    package mutating func extractBindings(
+        forParameterNames names: [String?], sql: String, allowingRemainingValues: Bool
+    ) throws -> [DatabaseValue] {
+        var iterator = values.makeIterator()
+        var consumed = 0
+        let bindings = try names.map { name -> DatabaseValue in
+            if let name {
+                if let value = namedValues[name] { return value }
+                if let value = iterator.next() {
+                    consumed += 1
+                    return value
+                }
+                throw DatabaseError(resultCode: SQLITE_MISUSE, message: "missing statement argument: \(name)", sql: sql)
+            }
+            if let value = iterator.next() {
+                consumed += 1
+                return value
+            }
+            throw DatabaseError(
+                resultCode: SQLITE_MISUSE, message: "wrong number of statement arguments: \(values.count)", sql: sql
+            )
+        }
+        if !allowingRemainingValues && iterator.next() != nil {
+            throw DatabaseError(
+                resultCode: SQLITE_MISUSE, message: "wrong number of statement arguments: \(values.count)", sql: sql
+            )
+        }
+        if consumed == values.count {
+            values.removeAll()
+        } else {
+            values.removeFirst(consumed)
+        }
+        return bindings
+    }
+
+    /// The parameter names of a prepared statement in the form `extractBindings` takes: one entry
+    /// per parameter index, the name without its first character, nil for `?`. Both backends use it.
+    package static func parameterNames(of sqliteStatement: OpaquePointer) -> [String?] {
+        let count = sqlite3_bind_parameter_count(sqliteStatement)
+        guard count > 0 else { return [] }
+        return (1...count).map { index in
+            guard let name = sqlite3_bind_parameter_name(sqliteStatement, index) else { return nil }
+            return String(cString: name + 1)
+        }
+    }
+}
+
+extension StatementArguments: ExpressibleByArrayLiteral {
+    package init(arrayLiteral elements: (any DatabaseValueConvertible)?...) {
+        self.init(elements)
+    }
+}
+
+extension StatementArguments: ExpressibleByDictionaryLiteral {
+    package init(dictionaryLiteral elements: (String, (any DatabaseValueConvertible)?)...) {
+        self.init(elements)
+    }
+}
+
+extension StatementArguments: CustomStringConvertible {
+    package var description: String {
+        let positional = values.map(\.description)
+        let named = namedValues.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }
+        return "[" + (named + positional).joined(separator: ", ") + "]"
+    }
+}
+
+// MARK: - Binding tap
+
+/// One statement's resolved bindings, exactly as bound: one value per parameter index, TEXT bytes
+/// and REAL bits kept.
+package struct BindingRecord: Sendable, Equatable {
+    package var sql: String
+    package var values: [DatabaseValue]
+}
+
+/// The typed binding tap (design section 8): a lossless record of every binding, for the SQL gate.
+///
+/// **Backend contract:** every backend calls `BindingTap.record(sql:values:)` once per statement
+/// execution, with the output of `extractBindings`, before it binds: in `Statement.start`, in
+/// `Statement.execute`, and for each statement of a multi-statement `Database.execute`. `sql` is
+/// the statement's own SQL text (`Statement.sql`), not the whole multi-statement string.
+///
+/// Set only by tests; nil in production, where the cost is one relaxed atomic load and a branch.
+package enum BindingTap {
+    private static let isEnabled = Atomic<Bool>(false)
+    private static let tap = Mutex<(@Sendable (BindingRecord) -> Void)?>(nil)
+
+    /// Tests set this before the work they record and clear it after. The tap runs on the
+    /// connection's queue, inside the operation.
+    package static var _bindingTap: (@Sendable (BindingRecord) -> Void)? {
+        get { tap.withLock { $0 } }
+        set {
+            tap.withLock { $0 = newValue }
+            isEnabled.store(newValue != nil, ordering: .releasing)
+        }
+    }
+
+    @inline(__always)
+    package static func record(sql: @autoclosure () -> String, values: [DatabaseValue]) {
+        guard isEnabled.load(ordering: .relaxed) else { return }
+        guard let tap = tap.withLock({ $0 }) else { return }
+        tap(BindingRecord(sql: sql(), values: values))
+    }
+}

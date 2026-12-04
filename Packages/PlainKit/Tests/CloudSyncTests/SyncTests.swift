@@ -4,6 +4,7 @@ import CloudKit
 import Foundation
 @testable import Storage
 import Testing
+import GRDB
 
 @Suite struct SyncTests {
     let server = FakeServer()
@@ -222,7 +223,7 @@ import Testing
         await b.sync(server)
         await a.fetch(from: server)
         #expect(try await a.database.recentVisits(limit: 10).map(\.url) == [url("kept")])
-        let picks = try await a.database.writer.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM inputHistory") }
+        let picks = try await a.database.grdbWriter.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM inputHistory") }
         #expect(picks == 1)
         // A visit made under the new account is cleared by its next clear.
         // (After the switch, before the clear: a clear covers what was made until it.)

@@ -58,7 +58,7 @@ import Testing
 
     @Test func rowsFromBeforeProfilesArePersonal() throws {
         let queue = try DatabaseQueue()
-        try AppDatabase.migrator.migrate(queue, upTo: "v8.cookieBannersOff")
+        try AppDatabase.grdbMigrator.migrate(queue, upTo: "v8.cookieBannersOff")
         let id = UUID(), window = UUID()
         try queue.write { db in
             try db.execute(
@@ -70,7 +70,7 @@ import Testing
                 arguments: [window.uuidString, id.uuidString]
             )
         }
-        try AppDatabase.migrator.migrate(queue)
+        try AppDatabase.grdbMigrator.migrate(queue)
         let session = try queue.read { db in try AppDatabase.readTabSession(db) }
         #expect(session.profiles.isEmpty)
         #expect(session.tabs.first?.profileID == Profile.defaultID)

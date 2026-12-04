@@ -1,0 +1,35 @@
+import Foundation
+import PlainSQLite
+
+// Plain's own record conformance (docs/research/own-sqlite-design.md, section 6): a fixed column
+// list in encoding order (the stored properties' declaration order, which GRDB's Codable encoding
+// used), decoding by index and generated SQL. The encoding oracle (Tests/StorageTests/Oracle/)
+// proves it writes and reads what GRDB's conformance did. Frozen at F: a change needs the lead.
+
+extension DownloadEntry: StoredRecord {
+    package static let table = RecordTable(
+        name: Schema.downloadEntry,
+        columns: ["id", "fileName", "sourceURL", "bytes", "finishedAt"],
+        primaryKey: ["id"],
+        // Physical order (`PRAGMA table_xinfo`) minus the key; `RecordTableTests` checks it.
+        updateColumns: ["fileName", "sourceURL", "bytes", "finishedAt"]
+    )
+
+    package init(row: Row) throws {
+        // Each stored property directly, as the synthesized `Decodable` init did (no init logic,
+        // such as `Favicon` lowercasing its host, runs on a stored row).
+        id = try row.decode(UUID.self, at: 0)
+        fileName = try row.decode(String.self, at: 1)
+        sourceURL = try row.decodeIfPresent(URL.self, at: 2)
+        bytes = try row.decode(Int64.self, at: 3)
+        finishedAt = try row.decode(Date.self, at: 4)
+    }
+
+    package func encode(into values: inout ContiguousArray<DatabaseValue>) {
+        values.append(.text(id.uuidString))
+        values.append(fileName.databaseValue)
+        values.append(sourceURL.databaseValue)
+        values.append(bytes.databaseValue)
+        values.append(finishedAt.databaseValue)
+    }
+}

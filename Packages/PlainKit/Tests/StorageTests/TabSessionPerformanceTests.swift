@@ -81,7 +81,7 @@ import Testing
                 TabEntry(url: URL(string: "https://example.com/\(index)")!, title: "Page \(index)", createdAt: now)
             }
             for entry in entries { try await database.tabStates.write(Data(repeating: 1, count: 4_096), for: entry.id) }
-            try await database.writer.write { db in
+            try await database.grdbWriter.write { db in
                 for (index, entry) in entries.enumerated() {
                     _ = try TabSessionWriter.apply(
                         [.archive([entry], at: now.addingTimeInterval(-step * Double(index)))], written: nil,
@@ -129,7 +129,7 @@ import Testing
             windows: [WindowSession(id: window, tabIDs: open.map(\.id), panes: [open[0].id], focusedPane: 0)],
             tabs: open
         )
-        try await database.writer.write { db in
+        try await database.grdbWriter.write { db in
             _ = try TabSessionWriter.apply(
                 [.archive(archived, at: base), .session(session)], written: nil, archiveLimit: archivedTabs, in: db
             )

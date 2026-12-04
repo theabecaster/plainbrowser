@@ -2,6 +2,7 @@ import BrowserCore
 import Foundation
 import GRDB
 import PerfSignposts
+import os
 
 /// What one maintenance pass removed, for logs and tests.
 public struct MaintenanceReport: Hashable, Sendable {
@@ -30,8 +31,8 @@ actor DatabaseMaintenance {
     /// A compaction is scheduled and has not started yet, so another request can join it.
     private var compactionQueued = false
 
-    init(writer: any DatabaseWriter, compactionDelay: Duration) {
-        self.writer = writer
+    init(writers: StorageWriters, compactionDelay: Duration) {
+        writer = writers.grdb
         self.compactionDelay = compactionDelay
     }
 
@@ -81,7 +82,7 @@ extension AppDatabase {
     /// queue, never on the main thread. Clear History (all time) and clearing icons schedule it
     /// on their own; call it directly only for tests.
     public func compact() async throws {
-        let writer = writer
+        let writer = grdbWriter
         try await maintenance.run { try await Self.compact(writer) }
     }
 
@@ -136,7 +137,7 @@ extension AppDatabase {
     }
 
     func lastMaintenance() async throws -> Date? {
-        try await writer.read { db in
+        try await grdbWriter.read { db in
             try String.fetchOne(
                 db, sql: "SELECT value FROM \(Schema.setting) WHERE key = ?", arguments: [Self.lastMaintenanceKey]
             )
@@ -171,7 +172,7 @@ extension AppDatabase {
             }
             report.set(pruned)
         }
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             // Merges the full-text index's segments, so searches read fewer b-trees.
             try db.execute(sql: "INSERT INTO \(Schema.historyRanked)(\(Schema.historyRanked)) VALUES('optimize')")
             try db.execute(sql: "INSERT INTO \(Schema.historyLead)(\(Schema.historyLead)) VALUES('optimize')")
@@ -188,7 +189,7 @@ extension AppDatabase {
             )
         }
         // Refreshes the query planner's statistics where they went stale; cheap when nothing did.
-        try await writer.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA optimize") }
+        try await grdbWriter.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA optimize") }
         return report.value
     }
 

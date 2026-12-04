@@ -5,9 +5,7 @@ import GRDB
 /// A page saved to read later (docs/research/bookmarks.md). Unread until it is opened from the
 /// reading list. Its reader copy, when the page had an article, is stored apart
 /// (`AppDatabase.savedCopy(for:)`), so lists never read it.
-public struct ReadingListItem: Hashable, Sendable, Codable, Identifiable, FetchableRecord, MutablePersistableRecord {
-    public static let databaseTableName = Schema.readingListItem
-
+public struct ReadingListItem: Hashable, Sendable, Codable, Identifiable {
     public var id: Int64?
     public var url: URL
     /// The URL as people type it, for the full-text index (`HistoryPlace.searchableAddress`).
@@ -29,10 +27,6 @@ public struct ReadingListItem: Hashable, Sendable, Codable, Identifiable, Fetcha
     /// Minutes to read the saved copy (at least 1), or nil without one.
     public var readingMinutes: Int? {
         copyLength.map { max(1, Int((Double($0) / Double(FixedChoices.readingCharactersPerMinute)).rounded())) }
-    }
-
-    public mutating func didInsert(_ inserted: InsertionSuccess) {
-        id = inserted.rowID
     }
 }
 
@@ -66,7 +60,7 @@ extension AppDatabase {
     @discardableResult
     public func saveForLater(_ page: SavedPage, at date: Date = Date()) async throws -> ReadingListItem {
         let compressed = try await Self.compress(page.copy)
-        return try await writer.write { db in
+        return try await grdbWriter.write { db in
             let title = page.title?.trimmingCharacters(in: .whitespacesAndNewlines)
             var item = try ReadingListItem.filter(Column("url") == page.url).fetchOne(db)
                 ?? ReadingListItem(
@@ -92,7 +86,7 @@ extension AppDatabase {
 
     /// The reading list item for exactly `url`, or nil when the page is not saved.
     public func readingListItem(for url: URL) async throws -> ReadingListItem? {
-        try await writer.read { db in
+        try await grdbWriter.read { db in
             try ReadingListItem.filter(Column("url") == url).fetchOne(db)
         }
     }
@@ -100,7 +94,7 @@ extension AppDatabase {
     /// Whether `url` is a favorite and whether it is in the reading list, in one read (the page
     /// menu asks both as it opens).
     public func marks(for url: URL) async throws -> (isFavorite: Bool, isSaved: Bool) {
-        try await writer.read { db in
+        try await grdbWriter.read { db in
             let favorite = try Favorite.filter(Column("url") == url).fetchCount(db) > 0
             let saved = try ReadingListItem.filter(Column("url") == url).fetchCount(db) > 0
             return (favorite, saved)
@@ -113,7 +107,7 @@ extension AppDatabase {
     public func readingList(matching query: String = "", limit: Int = 1_000) async throws -> [ReadingListItem] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            return try await writer.read { db in
+            return try await grdbWriter.read { db in
                 try ReadingListItem.fetchAll(
                     db,
                     sql: """
@@ -126,7 +120,7 @@ extension AppDatabase {
             }
         }
         guard let pattern = HistoryQuery(trimmed).pattern else { return [] }
-        return try await writer.read { db in
+        return try await grdbWriter.read { db in
             try ReadingListItem.fetchAll(
                 db,
                 sql: """
@@ -143,7 +137,7 @@ extension AppDatabase {
 
     /// Whether the reading list has any unread page.
     public func hasUnreadReadingList() async throws -> Bool {
-        try await writer.read { db in
+        try await grdbWriter.read { db in
             try Bool.fetchOne(
                 db, sql: "SELECT EXISTS (SELECT 1 FROM \(Schema.readingListItem) WHERE readAt IS NULL)"
             ) ?? false
@@ -152,14 +146,14 @@ extension AppDatabase {
 
     /// Marks the item read (`at` a date) or unread (nil).
     public func setReadingListItemRead(id: Int64, at date: Date?) async throws {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             _ = try ReadingListItem.filter(key: id).updateAll(db, Column("readAt").set(to: date))
         }
     }
 
     /// Marks the page at `url` read, if it is saved and unread.
     public func markReadingListRead(url: URL, at date: Date = Date()) async throws {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             _ = try ReadingListItem.filter(Column("url") == url && Column("readAt") == nil)
                 .updateAll(db, Column("readAt").set(to: date))
         }
@@ -167,14 +161,14 @@ extension AppDatabase {
 
     /// Removes the item and its copy.
     public func removeReadingListItem(id: Int64) async throws {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             _ = try ReadingListItem.deleteOne(db, key: id)
         }
     }
 
     /// Removes the page at `url` from the reading list, with its copy.
     public func removeFromReadingList(url: URL) async throws {
-        try await writer.write { db in
+        try await grdbWriter.write { db in
             _ = try ReadingListItem.filter(Column("url") == url).deleteAll(db)
         }
     }
@@ -182,7 +176,7 @@ extension AppDatabase {
     /// The saved copy of the page at `url` (as the caller encoded it), or nil when it has none.
     /// Decompressed off the database's queue.
     public func savedCopy(for url: URL) async throws -> Data? {
-        let compressed = try await writer.read { db in
+        let compressed = try await grdbWriter.read { db in
             try Data.fetchOne(
                 db,
                 sql: """

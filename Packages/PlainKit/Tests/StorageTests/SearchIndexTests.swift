@@ -11,7 +11,7 @@ import Testing
     /// Builds the first index (`historySearch`, as migration v2 made it) over what `database`
     /// holds, so both indexes can answer the same queries.
     static func addFirstIndex(to database: AppDatabase) async throws {
-        try await database.writer.write { db in
+        try await database.grdbWriter.write { db in
             try db.create(virtualTable: Schema.historySearch, using: FTS5()) { t in
                 t.synchronize(withTable: Schema.historyPlace)
                 t.tokenizer = .unicode61(diacritics: .remove)
@@ -50,7 +50,7 @@ import Testing
         try await Self.addFirstIndex(to: database)
 
         let queries = Self.queries(vocabulary, using: &generator)
-        let (differences, matched) = try await database.writer.read { db in
+        let (differences, matched) = try await database.grdbWriter.read { db in
             var differences: [String] = []
             var matched = 0
             for query in queries {
@@ -72,13 +72,13 @@ import Testing
 
     @Test func plansWalkTheIndexInOrderWithoutSorting() async throws {
         let database = try AppDatabase.inMemory()
-        let plans = try await database.writer.read { db in try ComplexityCurveTests.rankedPlans(in: db) }
+        let plans = try await database.grdbWriter.read { db in try ComplexityCurveTests.rankedPlans(in: db) }
         for plan in plans {
             #expect(plan.first?.contains("SCAN s VIRTUAL TABLE") == true, "\(plan)")
             #expect(plan.contains { $0.contains("historyPlace_on_searchOrder") }, "\(plan)")
             #expect(!plan.contains { $0.contains("TEMP B-TREE") }, "\(plan)")
         }
-        let range = try await database.writer.read { db in try ComplexityCurveTests.addressRangePlan(in: db) }
+        let range = try await database.grdbWriter.read { db in try ComplexityCurveTests.addressRangePlan(in: db) }
         #expect(range.contains { $0.contains("historyPlace_on_address") }, "\(range)")
     }
 
@@ -87,7 +87,7 @@ import Testing
     @Test func pagesInOneQuantumRankByExactFrecency() async throws {
         let database = try AppDatabase.inMemory()
         try await Self.addFirstIndex(to: database)
-        try await database.writer.write { db in
+        try await database.grdbWriter.write { db in
             for (index, frecency) in [230.0, 230.0, 230.000000001].enumerated() {
                 try db.execute(sql: """
                     INSERT INTO historyPlace (url, address, title, visitCount, lastVisitedAt, frecency)
@@ -95,7 +95,7 @@ import Testing
                     """, arguments: ["https://same\(index).example/", "same\(index).example", t0, frecency])
             }
         }
-        try await database.writer.read { db in
+        try await database.grdbWriter.read { db in
             for text in ["same", "s"] {
                 let first = try AppDatabase.historyMatches(HistoryQuery(text), limit: 1, firstIndex: true, in: db)
                 let ranked = try AppDatabase.historyMatches(HistoryQuery(text), limit: 1, in: db)
@@ -120,7 +120,7 @@ import Testing
         changes.append(.visit(visit("https://foo.%CC%81bar@example.com/", "Mark", at: -86_400)))
         changes.append(.visit(visit("https://xn--r8jz45g.jp/", "Japan", at: -86_400)))
         try await database.apply(changes)
-        try await database.writer.read { db in
+        try await database.grdbWriter.read { db in
             for text in ["g", "gi", "git", "gitl", "gitlab.c", "e", "exa", "example.com/g", "m", "my-s", "my-site.e", "site", "G",
                          "f", "fo", "—", "—.f", "foo.\u{0301}bar", "foo.\u{0301}", "x", "xn--r"] {
                 let first = try AppDatabase.historyMatches(HistoryQuery(text), limit: 4, firstIndex: true, in: db)
@@ -142,7 +142,7 @@ import Testing
         // The last scalar there is right after the text: still inside the address range.
         changes.append(.visit(visit("https://github.com/a-%F4%8F%BF%BF", "Edge", at: -2 * 86_400)))
         try await database.apply(changes)
-        try await database.writer.read { db in
+        try await database.grdbWriter.read { db in
             for text in ["github.com/a-", "github.com/a-t", "github.com/A-", "github.com/a", "github.com/apple/19", "github.com/a@", "github.com/A_"] {
                 let first = try AppDatabase.historyMatches(HistoryQuery(text), limit: 4, firstIndex: true, in: db)
                 let ranked = try AppDatabase.historyMatches(HistoryQuery(text), limit: 4, in: db)
@@ -171,7 +171,7 @@ import Testing
                 try await database.apply([.visit(HistoryVisit(url: url, title: "Page \(step)", visitedAt: t0.addingTimeInterval(offset), kind: kind))])
             }
         }
-        try await database.writer.write { db in
+        try await database.grdbWriter.write { db in
             try db.execute(sql: "INSERT INTO historyRanked(historyRanked, rank) VALUES ('integrity-check', 1)")
             let places = try Row.fetchAll(db, sql: "SELECT title, frecency, searchOrder FROM historyPlace ORDER BY searchOrder")
             #expect(places.allSatisfy { ($0["searchOrder"] as Int64?) != nil })
@@ -194,7 +194,7 @@ import Testing
         let database = try AppDatabase.inMemory()
         // One visit each at the same moment: the same frecency key.
         try await database.apply((0..<50).map { .visit(visit("https://same\($0).example/", "Same \($0)")) })
-        let orders = try await database.writer.read { db in
+        let orders = try await database.grdbWriter.read { db in
             try Int64.fetchAll(db, sql: "SELECT searchOrder FROM historyPlace ORDER BY id")
         }
         #expect(Set(orders).count == 50)
@@ -219,7 +219,7 @@ import Testing
     static func releasedDatabase(at path: URL, pages: Int) async throws {
         try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
         let pool = try DatabasePool(path: path.path)
-        try AppDatabase.migrator.migrate(pool, upTo: "v11.sitePageAppearance")
+        try AppDatabase.grdbMigrator.migrate(pool, upTo: "v11.sitePageAppearance")
         try await pool.write { db in
             for index in 0..<pages {
                 let url = URL(string: "https://site\(index % 300).example/page/\(index)")!
@@ -256,9 +256,9 @@ import Testing
         #expect(before.filter { !$0.isEmpty }.count >= 7)
 
         // One batch, then the app quits.
-        _ = try await database.writer.write { db in try HistorySearchIndex.assignOrder(limit: 700, in: db) }
+        _ = try await database.grdbWriter.write { db in try HistorySearchIndex.assignOrder(limit: 700, in: db) }
         // A visit to a page not moved yet moves it; a moved page's new title is what it is found by.
-        let unmoved = try await database.writer.read { db in
+        let unmoved = try await database.grdbWriter.read { db in
             try String.fetchOne(db, sql: "SELECT url FROM historyPlace WHERE searchOrder IS NULL ORDER BY id DESC LIMIT 1")
         }
         try await database.apply([.visit(HistoryVisit(url: URL(string: unmoved!)!, title: nil, visitedAt: t0.addingTimeInterval(-10)))])
@@ -269,7 +269,7 @@ import Testing
         database = try await AppDatabase.openWithoutBackgroundWork(at: path)
         #expect(database.historyIndex.isMoving)
         #expect(try await Self.answers(database) == afterWrites)
-        let left = try await database.writer.read { db in
+        let left = try await database.grdbWriter.read { db in
             try Int.fetchOne(db, sql: "SELECT count(*) FROM historyPlace WHERE searchOrder IS NULL") ?? 0
         }
         #expect(left == FixedChoices.searchIndexInlineLimit + 1_000 - 701)
@@ -278,7 +278,7 @@ import Testing
         #expect(!database.historyIndex.isMoving)
         #expect(try await Self.answers(database) == afterWrites)
         #expect(try await database.searchHistory("zebra").map(\.url.absoluteString) == ["https://site0.example/page/0"])
-        try await database.writer.write { db in
+        try await database.grdbWriter.write { db in
             #expect(try !db.tableExists(Schema.historySearch))
             let triggers = try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'trigger' AND sql LIKE '%historySearch%'")
             #expect(triggers.isEmpty)
@@ -300,12 +300,12 @@ import Testing
 
         let database = try await AppDatabase.open(at: path)
         #expect(!database.historyIndex.isMoving)
-        let after = try await database.writer.read { db in
+        let after = try await database.grdbWriter.read { db in
             try Self.movingQueries.map { try AppDatabase.historyMatches(HistoryQuery($0), limit: 8, in: db).map(\.url.absoluteString) }
         }
         #expect(after == before)
         #expect(before.filter { !$0.isEmpty }.count >= 7)
-        try await database.writer.write { db in
+        try await database.grdbWriter.write { db in
             #expect(try !db.tableExists(Schema.historySearch))
             try db.execute(sql: "INSERT INTO historyRanked(historyRanked, rank) VALUES ('integrity-check', 1)")
         }

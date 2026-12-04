@@ -1,4 +1,5 @@
 import Foundation
+import PlainSQLite
 @testable import Storage
 import Testing
 

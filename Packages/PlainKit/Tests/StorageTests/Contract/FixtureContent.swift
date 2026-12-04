@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 @testable import Storage
 
 /// What the current-schema fixture holds, written through `AppDatabase` so every value is

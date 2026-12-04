@@ -39,7 +39,7 @@ import Testing
         #expect(item.readingMinutes == max(1, Int((Double(article.count) / 1_250).rounded())))
         let url = URL(string: "https://news.example/a")!
         #expect(try await database.savedCopy(for: url) == Data(article.utf8))
-        let stored = try await database.writer.read { db in
+        let stored = try await database.grdbWriter.read { db in
             try Int.fetchOne(db, sql: "SELECT length(data) FROM readingListCopy")
         }
         #expect((stored ?? .max) < article.utf8.count / 4, "the copy is stored compressed")
@@ -51,7 +51,7 @@ import Testing
         try await database.removeFromReadingList(url: url)
         #expect(try await database.readingListItem(for: url) == nil)
         #expect(try await database.savedCopy(for: url) == nil)
-        let copies = try await database.writer.read { db in
+        let copies = try await database.grdbWriter.read { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM readingListCopy")
         }
         #expect(copies == 0, "the copy is deleted with its item")
@@ -116,12 +116,12 @@ import Testing
         // A database as v0.1 left it (every migration before the reading list), with a favorite
         // and a visit in it.
         let queue = try DatabaseQueue()
-        try AppDatabase.migrator.migrate(queue, upTo: "v8.cookieBannersOff")
+        try AppDatabase.grdbMigrator.migrate(queue, upTo: "v8.cookieBannersOff")
         try queue.write { db in
             try db.execute(sql: "INSERT INTO favorite (url, title, position) VALUES ('https://a.example/', 'A', 0)")
             try db.execute(sql: "INSERT INTO historyVisit (url, title, visitedAt, kind) VALUES ('https://a.example/', 'A', '2026-11-01 10:00:00.000', 0)")
         }
-        try AppDatabase.migrator.migrate(queue)
+        try AppDatabase.grdbMigrator.migrate(queue)
         let (tables, favorites, visits) = try queue.read { db in
             (
                 try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE name LIKE 'readingList%'"),

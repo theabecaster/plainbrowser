@@ -79,7 +79,7 @@ import Testing
         var saved: [Duration] = []
         for query in queries {
             let start = ContinuousClock.now
-            _ = try await database.writer.read { db in
+            _ = try await database.grdbWriter.read { db in
                 try AppDatabase.readingListMatches(HistoryQuery(query), limit: FixedChoices.maxPageSuggestions, in: db)
             }
             saved.append(ContinuousClock.now - start)
@@ -137,7 +137,7 @@ import Testing
             rows.append(("https://www." + address, address, title, count, last, frecency!))
         }
         let batch = rows
-        try await database.writer.write { db in
+        try await database.grdbWriter.write { db in
             let statement = try db.makeStatement(sql: """
                 INSERT INTO historyPlace (url, address, title, visitCount, lastVisitedAt, frecency)
                 VALUES (?, ?, ?, ?, ?, ?)
@@ -154,7 +154,7 @@ import Testing
                 try pick.execute(arguments: [input, row.url, 1 + Double(index % 7), row.last])
             }
         }
-        try await database.writer.write { db in try db.execute(sql: "ANALYZE") }
+        try await database.grdbWriter.write { db in try db.execute(sql: "ANALYZE") }
     }
 }
 

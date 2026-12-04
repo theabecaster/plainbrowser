@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import GRDB
+import PlainSQLite
 @testable import Storage
 import Testing
 
@@ -11,8 +12,8 @@ struct SchemaSnapshot: Codable, Equatable {
     var objects: [[String?]]
     var migrations: [String]
 
-    static func read(_ db: Database) throws -> SchemaSnapshot {
-        let objects = try Row.fetchAll(db, sql: "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name")
+    static func read(_ db: PlainSQLite.Database) throws -> SchemaSnapshot {
+        let objects = try PlainSQLite.Row.fetchAll(db, sql: "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name")
             .map { row in (0 ..< 4).map { row[$0] as String? } }
         let migrations = try db.tableExists("grdb_migrations")
             ? String.fetchAll(db, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid") : []
@@ -25,7 +26,7 @@ struct SchemaSnapshot: Codable, Equatable {
 enum FTSIntegrity {
     static let indexes = ["historySearch", "historyRanked", "historyLead", "tabSearch", "readingListSearch"]
 
-    static func check(_ db: Database, except skipped: Set<String> = []) throws -> [String] {
+    static func check(_ db: PlainSQLite.Database, except skipped: Set<String> = []) throws -> [String] {
         var checked: [String] = []
         for index in indexes where !skipped.contains(index) {
             guard try db.tableExists(index) else { continue }
@@ -40,7 +41,7 @@ enum FTSIntegrity {
     @Test func freshSchemaMatchesTheGolden() async throws {
         let database = try AppDatabase.inMemory()
         let schema = try await database.writer.read { try SchemaSnapshot.read($0) }
-        #expect(schema.migrations == AppDatabase.migrator.migrations)
+        #expect(schema.migrations == AppDatabase.grdbMigrator.migrations)
         try Goldens.check(schema, "schema.json")
     }
 

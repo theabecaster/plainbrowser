@@ -2,29 +2,6 @@ import BrowserCore
 import Foundation
 import GRDB
 
-/// One page load the user saw.
-public struct HistoryVisit: Hashable, Sendable, Codable, FetchableRecord, MutablePersistableRecord {
-    public static let databaseTableName = Schema.historyVisit
-
-    public var id: Int64?
-    public var url: URL
-    public var title: String?
-    public var visitedAt: Date
-    /// How the user reached the page; typed visits weigh more in frecency.
-    public var kind: VisitKind
-
-    public init(url: URL, title: String?, visitedAt: Date, kind: VisitKind = .link) {
-        self.url = url
-        self.title = title
-        self.visitedAt = visitedAt
-        self.kind = kind
-    }
-
-    public mutating func didInsert(_ inserted: InsertionSuccess) {
-        id = inserted.rowID
-    }
-}
-
 /// A change to history, applied in order as part of a batch (see `HistoryRecorder`).
 public enum HistoryChange: Hashable, Sendable {
     /// The user saw `url`.
@@ -51,41 +28,7 @@ public enum HistoryChange: Hashable, Sendable {
     static let visitDateTolerance: TimeInterval = 0.002
 }
 
-/// One row per address: the aggregate the address bar ranks and searches.
-struct HistoryPlace: Codable, FetchableRecord, MutablePersistableRecord {
-    static let databaseTableName = Schema.historyPlace
-
-    var id: Int64?
-    var url: URL
-    var address: String
-    var title: String?
-    var visitCount: Int
-    var lastVisitedAt: Date
-    var frecency: Double
-
-    mutating func didInsert(_ inserted: InsertionSuccess) {
-        id = inserted.rowID
-    }
-
-    /// Adds one visit to the place for `url`, creating it on first visit. `weight` is the
-    /// visit's `VisitKind.weight`.
-    static func recordVisit(url: URL, title: String?, at date: Date, weight: Double = 1, in db: Database) throws {
-        let title = title.flatMap { $0.isEmpty ? nil : $0 }
-        if var place = try HistoryPlace.filter(Column("url") == url).fetchOne(db) {
-            place.visitCount += 1
-            place.lastVisitedAt = max(place.lastVisitedAt, date)
-            place.frecency = Frecency.adding(visitAt: date, weight: weight, to: place.frecency)
-            if let title { place.title = title }
-            try place.update(db)
-        } else {
-            var place = HistoryPlace(
-                url: url, address: searchableAddress(url), title: title, visitCount: 1,
-                lastVisitedAt: date, frecency: Frecency.adding(visitAt: date, weight: weight, to: nil)
-            )
-            try place.insert(db)
-        }
-    }
-
+extension HistoryPlace {
     /// Recomputes the place for `url` from its visits: count, last visit, frecency and the title
     /// of its newest titled visit. A place with no visits left goes, with its address-bar picks;
     /// a place not yet stored is made (an import). An imported visit (a row with a count, see
@@ -158,7 +101,7 @@ extension AppDatabase {
 
     /// Applies history changes in order, in one transaction.
     func apply(_ changes: [HistoryChange]) async throws {
-        try await Self.apply(changes, to: writer)
+        try await Self.apply(changes, to: grdbWriter)
     }
 
     static func apply(_ changes: [HistoryChange], to writer: any DatabaseWriter) async throws {
@@ -289,7 +232,7 @@ extension AppDatabase {
         guard !trimmed.isEmpty else { return try await recentVisits(limit: limit) }
         guard let pattern = HistoryQuery(trimmed).pattern, limit > 0 else { return [] }
         let historyIndex = historyIndex
-        return try await writer.read { db in
+        return try await grdbWriter.read { db in
             // Either index finds the same pages; the first one joins on the page's id.
             let firstIndex = try historyIndex.readsFirstIndex(db)
             let (index, key) = firstIndex ? (Schema.historySearch, "id") : (Schema.historyRanked, "searchOrder")
@@ -314,7 +257,7 @@ extension AppDatabase {
 
     /// The newest visits first.
     public func recentVisits(limit: Int) async throws -> [HistoryVisit] {
-        try await writer.read { db in
+        try await grdbWriter.read { db in
             try HistoryVisit.order(Column("visitedAt").desc).limit(limit).fetchAll(db)
         }
     }
@@ -326,7 +269,7 @@ extension AppDatabase {
     /// page's.
     public func recentPages(limit: Int) async throws -> [PageCandidate] {
         guard limit > 0 else { return [] }
-        return try await writer.read { db in
+        return try await grdbWriter.read { db in
             let visits = try HistoryVisit.order(Column("visitedAt").desc)
                 .limit(FixedChoices.recentPagesScan).fetchAll(db)
             var seen: Set<String> = []
@@ -362,7 +305,7 @@ extension AppDatabase {
     public func searchHistory(_ text: String, limit: Int = FixedChoices.maxPageSuggestions) async throws -> [PageCandidate] {
         let query = HistoryQuery(text)
         let historyIndex = historyIndex
-        return try await writer.read { db in
+        return try await grdbWriter.read { db in
             try Self.historyMatches(query, limit: limit, firstIndex: historyIndex.readsFirstIndex(db), in: db)
         }
     }
@@ -375,7 +318,7 @@ extension AppDatabase {
     ) async throws -> (history: [PageCandidate], favorites: [PageCandidate], saved: [PageCandidate]) {
         let query = HistoryQuery(text)
         let historyIndex = historyIndex
-        return try await writer.read { db in
+        return try await grdbWriter.read { db in
             var history = try Self.historyMatches(
                 query, limit: historyLimit, firstIndex: historyIndex.readsFirstIndex(db), in: db)
             // The site itself, so `AddressBarSuggestions` can make it the top hit even when deep
@@ -723,5 +666,3 @@ struct HistoryQuery {
     }
 }
 
-/// Stored as its raw value in `historyVisit.kind`.
-extension VisitKind: DatabaseValueConvertible {}

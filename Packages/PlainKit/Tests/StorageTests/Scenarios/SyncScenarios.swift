@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 @testable import Storage
 import Testing
 
@@ -219,14 +219,14 @@ import Testing
             /// The stored toDate and the outbox stamp, as stored.
             var toValue: DatabaseValue, stamp: DatabaseValue?
         }
-        let (clears, visits) = try await db.writer.read { database in
+        let (clears, visits) = try await db.writer.read { database -> ([Clear], [(String, Date)]) in
             let stamps = try Row.fetchAll(
                 database, sql: "SELECT key, changedAt FROM syncOutbox WHERE kind = ?", arguments: [SyncKind.historyClear.rawValue])
             let clears = try Row.fetchAll(database, sql: "SELECT id, url, fromDate, toDate FROM syncHistoryClear").map { row in
                 let id: String = row["id"]
                 return Clear(
                     id: id, url: row["url"], from: row["fromDate"], to: row["toDate"], toValue: row["toDate"],
-                    stamp: stamps.first { ($0["key"] as String) == id }?["changedAt"])
+                    stamp: stamps.first { ($0["key"] as String) == id }.map { $0["changedAt"] as DatabaseValue })
             }
             let visits = try Row.fetchAll(database, sql: "SELECT url, visitedAt FROM historyVisit ORDER BY visitedAt").map {
                 ($0["url"] as String, $0["visitedAt"] as Date)

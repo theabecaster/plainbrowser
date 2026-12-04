@@ -35,15 +35,15 @@ public actor HistoryRecorder {
         interval: Duration = FixedChoices.historyFlushInterval,
         batchSize: Int = FixedChoices.historyFlushBatchSize
     ) {
-        self.init(writer: database.writer, interval: interval, batchSize: batchSize)
+        self.init(writers: database.writers, interval: interval, batchSize: batchSize)
     }
 
     init(
-        writer: any DatabaseWriter,
+        writers: StorageWriters,
         interval: Duration = FixedChoices.historyFlushInterval,
         batchSize: Int = FixedChoices.historyFlushBatchSize
     ) {
-        self.writer = writer
+        writer = writers.grdb
         self.interval = interval
         self.batchSize = max(1, batchSize)
     }

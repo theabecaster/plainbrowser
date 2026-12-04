@@ -38,7 +38,7 @@ import Testing
 
         #expect(try await database.recentVisits(limit: 10).map(\.url.host) == ["kept.example", "old.example"])
         #expect(try await database.searchHistory("new").isEmpty)
-        let place = try await database.writer.read { db in
+        let place = try await database.grdbWriter.read { db in
             try HistoryPlace.filter(Column("url") == URL(string: kept)!).fetchOne(db)
         }
         #expect(place?.visitCount == 1)

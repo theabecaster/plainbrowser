@@ -47,7 +47,7 @@ extension AppDatabase {
     /// history writer still holds are written.
     public func privacyReport(now: Date = Date()) async throws -> PrivacyReportSummary {
         await historyRecorder.flush()
-        return try await writer.read { db in try PrivacyReportRows.summary(now: now, in: db) }
+        return try await grdbWriter.read { db in try PrivacyReportRows.summary(now: now, in: db) }
     }
 
     /// Records trackers blocked on a page of `host`, through the one history writer.

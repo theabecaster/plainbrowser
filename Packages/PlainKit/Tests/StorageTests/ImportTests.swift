@@ -57,7 +57,7 @@ import Testing
         #expect(visits.allSatisfy { abs($0.visitedAt.timeIntervalSince(days(2))) < 0.01 }, "the History screen shows them on their day")
         let ranked = try await database.searchHistory("example")
         #expect(ranked.first?.url == url("https://daily.example/"), "a page visited daily ranks first")
-        let counts = try await database.writer.read { db in
+        let counts = try await database.grdbWriter.read { db in
             try Row.fetchAll(db, sql: "SELECT url, visitCount, frecency FROM historyPlace ORDER BY url").map {
                 (url: $0["url"] as String, visitCount: $0["visitCount"] as Int, frecency: $0["frecency"] as Double)
             }
@@ -76,7 +76,7 @@ import Testing
         #expect(try await database.importHistory(first).added == 0)
         let later = [ImportedPage(url: url("https://a.example/"), title: "A new", date: days(1), count: 5)]
         #expect(try await database.importHistory(later).added == 1)
-        let (visits, count) = try await database.writer.read { db in
+        let (visits, count) = try await database.grdbWriter.read { db in
             (
                 try Int.fetchOne(db, sql: "SELECT count(*) FROM historyVisit") ?? 0,
                 try Int.fetchOne(db, sql: "SELECT visitCount FROM historyPlace") ?? 0
@@ -96,7 +96,7 @@ import Testing
         ]
         #expect(try await database.importHistory(visits).added == 2)
         #expect(try await database.importHistory(visits).added == 0)
-        let place = try await database.writer.read { db in
+        let place = try await database.grdbWriter.read { db in
             try Row.fetchOne(db, sql: "SELECT title, visitCount FROM historyPlace").map { (title: $0["title"] as String, count: $0["visitCount"] as Int) }!
         }
         #expect(place.title == "Mine, newer", "a newer local title wins")
@@ -109,7 +109,7 @@ import Testing
         let database = try AppDatabase.inMemory()
         let visits = (0..<2_000).map { ImportedPage(url: url("https://busy.example/"), title: "Busy", date: days(Double($0) / 100)) }
         #expect(try await database.importHistory(visits).added == 2_000)
-        let count = try await database.writer.read { db in try Int.fetchOne(db, sql: "SELECT visitCount FROM historyPlace") }
+        let count = try await database.grdbWriter.read { db in try Int.fetchOne(db, sql: "SELECT visitCount FROM historyPlace") }
         #expect(count == 2_000)
     }
 
@@ -118,7 +118,7 @@ import Testing
         _ = try await database.importHistory([ImportedPage(url: url("https://a.example/"), title: "A", date: days(10), count: 8)])
         try await database.record(HistoryVisit(url: url("https://a.example/"), title: "A", visitedAt: now))
         try await database.clearHistory(since: now.addingTimeInterval(-3_600))
-        let place = try await database.writer.read { db in
+        let place = try await database.grdbWriter.read { db in
             try Row.fetchOne(db, sql: "SELECT visitCount, frecency FROM historyPlace").map { (count: $0["visitCount"] as Int, frecency: $0["frecency"] as Double) }!
         }
         #expect(place.count == 8)
@@ -179,7 +179,7 @@ import Testing
         let database = try AppDatabase.inMemory()
         try await SearchIndexTests.addFirstIndex(to: database)
         _ = try await database.importHistory([ImportedPage(url: url("https://tides.example/"), title: "Tide Tables", date: days(1), count: 2)])
-        try await database.writer.read { db in
+        try await database.grdbWriter.read { db in
             let first = try AppDatabase.historyMatches(HistoryQuery("tide"), limit: 5, firstIndex: true, in: db)
             let ranked = try AppDatabase.historyMatches(HistoryQuery("tide"), limit: 5, in: db)
             #expect(first.map(\.url) == [url("https://tides.example/")])
@@ -191,11 +191,11 @@ import Testing
 
     @Test func migrationAddsTheCountToAnExistingHistory() throws {
         let queue = try DatabaseQueue()
-        try AppDatabase.migrator.migrate(queue, upTo: "v15.closedSplitFocus")
+        try AppDatabase.grdbMigrator.migrate(queue, upTo: "v15.closedSplitFocus")
         try queue.write { db in
             try db.execute(sql: "INSERT INTO historyVisit (url, title, visitedAt, kind) VALUES ('https://a.example/', 'A', '2026-11-01 10:00:00.000', 0)")
         }
-        try AppDatabase.migrator.migrate(queue)
+        try AppDatabase.grdbMigrator.migrate(queue)
         let count = try queue.read { db in try Row.fetchOne(db, sql: "SELECT count FROM historyVisit")! }
         #expect(count["count"] as Int? == nil, "a visit recorded before stands for one")
     }
@@ -211,7 +211,7 @@ import Testing
             ImportedFavorite(url: url("https://other.example/"), title: "Other"),
         ])
         let inputs = ["café menu", "cafe", "50% off_", "50_ off", "sh", "ot"]
-        let found = try await database.writer.read { db in
+        let found = try await database.grdbWriter.read { db in
             try inputs.map { try AppDatabase.favoriteMatches($0, in: db).map(\.title) }
         }
         #expect(found[0] == ["Café Menu"])
@@ -231,7 +231,7 @@ import Testing
         }
         favorites.append(ImportedFavorite(url: url("https://tides.example/"), title: "Harbor"))
         _ = try await database.importFavorites(favorites)
-        let found = try await database.writer.read { db in try AppDatabase.favoriteMatches("tide", in: db) }
+        let found = try await database.grdbWriter.read { db in try AppDatabase.favoriteMatches("tide", in: db) }
         #expect(found.count == FixedChoices.favoriteMatchLimit + 1, "the best ranked, and the top hit past the cut")
         #expect(found.contains { $0.url == url("https://tides.example/") })
         #expect(found.first?.title == "Tide table 0", "returned in the favorites' own order")
@@ -246,7 +246,7 @@ import Testing
             ImportedFavorite(url: url("https://tide\($0).example/"), title: "Harbor \($0)")
         }
         _ = try await database.importFavorites(favorites)
-        let found = try await database.writer.read { db in try AppDatabase.favoriteMatches("tide", in: db) }
+        let found = try await database.grdbWriter.read { db in try AppDatabase.favoriteMatches("tide", in: db) }
         #expect(found.first?.title == "Tide charts")
         #expect(found.count == FixedChoices.favoriteMatchLimit)
     }
@@ -260,7 +260,7 @@ import Testing
         }
         favorites.append(ImportedFavorite(url: url("https://reader@tides.example/"), title: "Tide reader"))
         _ = try await database.importFavorites(favorites)
-        let found = try await database.writer.read { db in try AppDatabase.favoriteMatches("tide", in: db) }
+        let found = try await database.grdbWriter.read { db in try AppDatabase.favoriteMatches("tide", in: db) }
         #expect(found.contains { $0.url == url("https://reader@tides.example/") })
     }
 
@@ -274,7 +274,7 @@ import Testing
         // Spelled as the key reduces to the host: `www.`, two slashes, a fragment.
         favorites.append(ImportedFavorite(url: url("https://www.tides.example//#top"), title: "Tides home"))
         _ = try await database.importFavorites(favorites)
-        let found = try await database.writer.read { db in try AppDatabase.favoriteMatches("tides", in: db) }
+        let found = try await database.grdbWriter.read { db in try AppDatabase.favoriteMatches("tides", in: db) }
         #expect(found.contains { $0.url == url("https://tides.example/charts") })
         #expect(found.contains { $0.url == url("https://www.tides.example//#top") })
     }
@@ -289,7 +289,7 @@ import Testing
         favorites.append(ImportedFavorite(url: url("https://www.inbox.example/"), title: "Tide inbox"))
         favorites.append(ImportedFavorite(url: url("https://charts.example/"), title: "Tide charts"))
         _ = try await database.importFavorites(favorites)
-        let found = try await database.writer.read { db in try AppDatabase.favoriteMatches("tide", in: db) }
+        let found = try await database.grdbWriter.read { db in try AppDatabase.favoriteMatches("tide", in: db) }
         #expect(found.map { $0.url.host() } == ["inbox.example", "charts.example"], "one per page, and the other page kept")
         #expect(found.first?.title == "Tide view 0", "the best ranked variant stands for the page")
     }
@@ -303,7 +303,7 @@ import Testing
         }
         _ = try await database.importFavorites(favorites)
         let clock = ContinuousClock()
-        let worst = try await database.writer.read { db in
+        let worst = try await database.grdbWriter.read { db in
             try ["s", "si", "sit", "site1", "bookmark 12"].map { text in
                 var matched = 0
                 let time = try clock.measure { matched = try AppDatabase.favoriteMatches(text, in: db).count }

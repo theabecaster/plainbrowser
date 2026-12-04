@@ -268,7 +268,7 @@ extension AppDatabase {
         guard historyIndex.isMoving else { return }
         while true {
             try Task.checkCancellation()
-            let done = try await writer.write { db in
+            let done = try await grdbWriter.write { db in
                 _ = try HistorySearchIndex.assignOrder(limit: batch, in: db)
                 return try HistorySearchIndex.finishIfDone(in: db)
             }

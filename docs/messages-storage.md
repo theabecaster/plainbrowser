@@ -417,6 +417,7 @@ CREATE INDEX held_envelope_on_sender ON held_envelope(sender_account);
 CREATE INDEX held_envelope_on_received ON held_envelope(received_at);
 
 CREATE TABLE receive_failure (
+  conversation_server_id TEXT NOT NULL,
   sender_account TEXT NOT NULL,
   sender_device TEXT NOT NULL,
   client_id BLOB NOT NULL,
@@ -425,7 +426,7 @@ CREATE TABLE receive_failure (
   at INTEGER NOT NULL,
   resend_requests INTEGER NOT NULL DEFAULT 0,
   last_request_at INTEGER,
-  PRIMARY KEY (sender_account, sender_device, client_id)
+  PRIMARY KEY (conversation_server_id, sender_account, sender_device, client_id)
 ) WITHOUT ROWID;
 CREATE INDEX receive_failure_on_at ON receive_failure(at);
 CREATE INDEX receive_failure_on_message ON receive_failure(message_id) WHERE message_id IS NOT NULL;
@@ -793,11 +794,14 @@ Accepted limits:
   entry ends as exactly one of:
   - **`undecryptable`** (no private prekey, or HPKE fails; for example the prekey is gone after
     a restore): nothing is authenticated, because the signature is inside the sealed bytes. A
-    `receive_failure` row keyed by the queue row's cleartext sender and client id, and a
+    `receive_failure` row keyed by the queue row's cleartext conversation, sender and client
+    id (per conversation, so a forged row in one conversation cannot stop a placeholder or a
+    resend in another), and a
     placeholder `message` row of kind 4 ("Waiting for this message."). No replay record, so a
     forged row cannot block the real message. **No placeholder is stored**, only the failure
     row, in five cases, and no `resend_request` is sent for a failure row without a
-    placeholder: (e) the row's `seq` is at or below `cleared_seq` (R4's gate); (d) a failure row for the claimed sender device and client id already exists
+    placeholder: (e) the row's `seq` is at or below `cleared_seq` (R4's gate); (d) a failure row for the row's conversation, claimed sender device and client id already
+    exists
     (the row has its placeholder, was refused one, or the user deleted it with its
     conversation: it is not made twice); (a) the row's claimed
     sender account and client id already have a message row, or a replay key under any sender
@@ -809,8 +813,8 @@ Accepted limits:
     content itself, in its outbox or a handoff record). The engine sends `resend_request`s by the
     counters in the failure row (protocol §11). A message or a `resend` that later opens for the
     same conversation, sender and client id fills the placeholder row in place and deletes the
-    failure row. A `resend` is applied only when its original's failure row still has its
-    placeholder and the original has no replay key; otherwise it is dropped and writes
+    failure row. A `resend` is applied only when its original's failure row in the resend's own
+    conversation still has its placeholder and the original has no replay key; otherwise it is dropped and writes
     nothing. When the recovered body is not a message (an edit, reaction, unsend or other
     kind), the placeholder is deleted and the body is applied as its S6.6 effect at the
     placeholder's `seq` (the original row's, not the resend's), checked like any effect
@@ -1508,7 +1512,7 @@ need WAL or `fsync` behavior:
 - **Change events:** commit order, none for a rolled-back write (S6.10).
 - **Unread:** S6.11 and S6.12: a summary counting messages not yet stored locally, a partial local read, a full local read, a read on another device, an omitted conversation, new arrivals, and a summary answered after a local read, in every order.
 - **Handoff race:** a self copy committed between import steps 1 and 3 (S6.21).
-- **Invariants (I1 to I5):** after every step of every scenario here: no message row has a `seq` ≤ `cleared_seq`; no state-4 row has content; and deleting all outbox rows, then replaying the remaining queue, gives the same stored content. Scenarios: the same own edit, reaction and message copy delivered twice, the second with a new `seq` and queue number, before and after the answer, and after the outbox row is gone (one effect, one history row); a copy of a message deleted with its conversation, delivered late with a higher `seq` (nothing); a `sealed` send whose conversation is deleted, then its answer, then its copy (nothing); an answer with a `seq` ≤ `cleared_seq` (row deleted); a `sync` deletion on device B while B's own send at a lower `seq` is unanswered; an expired send retried under a new client id, then the old id's copy (one bubble); a handoff record imported after its message was deleted, after its copy was discarded by the gate, and after a crash between commit and directory removal (nothing returns); a `resend` for a placeholder deleted with its conversation; two devices that process the same rows, one of them the sender of each edit, end with equal content; an edit held on one device and released after a later edit (same text and count, L5), and a `text` edit held while a later `card_data` edit applies (the text edit still applies); a rebind with a pending edit and reaction (their targets keep their state); an unsent message through a refusal, an expiry and a rebind (still state 4, no Retry); a consumed message's ciphertext redelivered after its prekey is deleted (no placeholder); an undecryptable copy of this device's own handoff send, then the import (the message is imported); a send, a rebind, the conversation deleted, then the old device's copy redelivered undecryptable (no placeholder); a deleted message's ciphertext redelivered after 61 days and maintenance (no placeholder); a placeholder deleted with its conversation, then the same ciphertext and a `resend` (no placeholder, nothing stored), and a forged row in another conversation claiming a real message's sender and client id, deleted, then the real message (stored); an edit of a message that is still a placeholder, then its `resend` (the edit applies after the fill); answer then copy for a media send after `Outgoing/` was swept (the attachment stays `stored`); a `sealed` edit whose target is unsent, then `prekey_stale` (the item is deleted); an undecryptable row at a `seq` ≤ `cleared_seq` (no placeholder); an undecryptable edit, a later edit, then the first one's `resend` (applied as an effect at its own `seq`, the placeholder gone); a held edit, then an unsend of its target (the held row is deleted); an edit's `sent_record` after its target is unsent and after its conversation is deleted (gone, S10.4); an own edit accepted, the message unsent locally before the edit's copy, then both copies (the unsent row equals the other device's).
+- **Invariants (I1 to I5):** after every step of every scenario here: no message row has a `seq` ≤ `cleared_seq`; no state-4 row has content; and deleting all outbox rows, then replaying the remaining queue, gives the same stored content. Scenarios: the same own edit, reaction and message copy delivered twice, the second with a new `seq` and queue number, before and after the answer, and after the outbox row is gone (one effect, one history row); a copy of a message deleted with its conversation, delivered late with a higher `seq` (nothing); a `sealed` send whose conversation is deleted, then its answer, then its copy (nothing); an answer with a `seq` ≤ `cleared_seq` (row deleted); a `sync` deletion on device B while B's own send at a lower `seq` is unanswered; an expired send retried under a new client id, then the old id's copy (one bubble); a handoff record imported after its message was deleted, after its copy was discarded by the gate, and after a crash between commit and directory removal (nothing returns); a `resend` for a placeholder deleted with its conversation; two devices that process the same rows, one of them the sender of each edit, end with equal content; an edit held on one device and released after a later edit (same text and count, L5), and a `text` edit held while a later `card_data` edit applies (the text edit still applies); a rebind with a pending edit and reaction (their targets keep their state); an unsent message through a refusal, an expiry and a rebind (still state 4, no Retry); a consumed message's ciphertext redelivered after its prekey is deleted (no placeholder); an undecryptable copy of this device's own handoff send, then the import (the message is imported); a send, a rebind, the conversation deleted, then the old device's copy redelivered undecryptable (no placeholder); a deleted message's ciphertext redelivered after 61 days and maintenance (no placeholder); a placeholder deleted with its conversation, then the same ciphertext and a `resend` (no placeholder, nothing stored), and a forged row in another conversation claiming a real message's sender and client id, deleted, then the real message (stored), and the same with the real message undecryptable in its own conversation (it gets its placeholder and its resend); an edit of a message that is still a placeholder, then its `resend` (the edit applies after the fill); answer then copy for a media send after `Outgoing/` was swept (the attachment stays `stored`); a `sealed` edit whose target is unsent, then `prekey_stale` (the item is deleted); an undecryptable row at a `seq` ≤ `cleared_seq` (no placeholder); an undecryptable edit, a later edit, then the first one's `resend` (applied as an effect at its own `seq`, the placeholder gone); a held edit, then an unsend of its target (the held row is deleted); an edit's `sent_record` after its target is unsent and after its conversation is deleted (gone, S10.4); an own edit accepted, the message unsent locally before the edit's copy, then both copies (the unsent row equals the other device's).
 - **Restore:** a `sealed` media send accepted after a restore with `Outgoing/` empty (S12.4).
 - **Effects:** an own edit's self copy before and after its POST answer (applied once, one history row); a refused edit and a refused reaction change no stored row; two devices editing at once end with the same text, history and count; unsend of a `sealed` own send; an original self copy after a local edit and after an unsend (S6.18); unsend at 24 hours and one millisecond past; a late answer for an edit or attachment of an unsent message restores nothing (S6.15, S12.4).
 - **Trust generation:** a write to each trust table bumps `trust_state` in the same transaction (S6.19).
@@ -1550,6 +1554,25 @@ everyone, storage full, sign in to finish deleting the account.
 
 - **Whole-set reconciliation, 2026-12-04 (reconcile lane): the six specs were made consistent, then reviewed together by Codex in four rounds (23, 19, 10 and 6 blocking findings; the limit was four rounds). Every finding was fixed, by narrowing where possible. Round 5 reviewed round 4's fixes and found 5 more blocking findings, fixed the same day; round 6, the last, found 2 (edits and reactions applied only from the queue, in `seq` order, storage S6.15 and S6.18; a deleted account's last list stays readable for bootstrap, protocol §10, wire §4). Round 7 reviewed those and found 4 more (own self copies pass the body and membership checks before they apply; nothing at or below `cleared_seq` returns; bundles check a prekey's upper time bound themselves; conversation history is kept while any past member's account exists), fixed the same day. Round 8, the last, found 2 (an own edit or reaction applies from its self copy once, only while its outbox item exists; a handoff import discards a record whose message was deleted after its self copy came; storage S6.18, S6.21). **Those two fixes were not reviewed again.**** Here: the "Protocol state" tables (list and commit chains, removal positions, held envelopes, failure records, resend records), `report_outbox`, `pending_rebind`, `ingest_seq`; S6.5's outcomes are the protocol's; replay and parked-effect life 61 days; handoff records use a lock file, not a lease; S6.6a (conversation deletion with a cutoff); S11.1 rebinds on every return, journaled, same account only; S11.6's marker carries what later steps need, and a repeat of Delete Account confirms by token hash. Round 4's unreviewed fixes here: attachment refs may repeat; nothing writes content into an unsent message; the deletion cutoff covers dependent rows; evidence for `card_data` edits; reaction `seq` on acceptance. Round 5 (5 blocking) then removed optimistic writes: own edits and reactions change stored rows only when accepted, in `seq` order (S6.13, S6.15), which also removed the `rollback` column; an unsent message's attachments stay deleted on a late acceptance (S12.4); `card_data` edits have their own guard (S6.6).
 
+- **Own actions, self copies and deletion, 2026-12-04 (selfcopy lane).** Whole-set rounds 5 to
+  8 had all landed in S6.13 to S6.21 and protocol §8 to §11, each fix a narrower special case.
+  This lane replaced them with invariants I1 to I5 and rules R1 to R4 (section 6): no replay
+  record at send; an own `self` copy is an ordinary envelope, applied once by the one ingest
+  path; the replay key is the only idempotency key; the outbox never decides whether an
+  envelope applies; deletion leaves `cleared_seq` and replay keys, checked at one gate; limits
+  L1 to L5. Codex, focused on this area, four rounds: 4, 3, 2, 2 blocking, all fixed (state 4
+  absorbing through refusal, expiry and rebind; no placeholder for a consumed, too old or own
+  row; `last_effect_seq` for `text` edits only and late edits still count; rebind drops pending
+  effects without failing their target; unsend resets edit metadata). Then four whole-set
+  rounds: 6, 4, 3, 2 blocking, all fixed. None was in R1 to R4 for own actions; they were in
+  undecryptable placeholders and resends (a deleted placeholder writes no key and keeps its
+  failure row; a resend fills only a live placeholder and applies a recovered effect at the
+  original `seq`; a placeholder is never an effect's target, none at or below `cleared_seq`;
+  failure rows keyed per conversation), in erasure (`sent_record.target_client_id`; held
+  effects of an unsent target; an emptied item is deleted, not resealed), in S12.4 (acceptance
+  acts once per attachment), and outside storage (notifications §5 same-sender rebuild; plan §8
+  prekey deadline; protocol §8 size table). **The last round's two fixes (failure rows per
+  conversation; the 32,768 bucket in the size table) were not reviewed again.**
 - **Round 1 (Codex, 2026-12-04): 20 blocking, 3 polish; all taken in revision 2.** Replay
   records only after authentication (S6.5); handoff records with a lease, a session generation and
   the sealed bundle written before any POST, so import never races the extension (S6.20, S6.21);

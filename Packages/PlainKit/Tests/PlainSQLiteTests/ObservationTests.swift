@@ -75,7 +75,9 @@ import Testing
         try await database.writer.write { db in try db.execute(sql: "INSERT INTO syncOutbox VALUES ('a', 'x')") }
         try await database.writer.write { db in try db.execute(sql: "UPDATE syncOutbox SET op = 'y'") }
         try await database.writer.write { db in try db.execute(sql: "INSERT INTO syncOutbox VALUES ('b', 'x')") }
-        #expect(try await values.wait { $0.last == 2 } == [0, 1, 2])
+        // Bursts coalesce, so a loaded machine may skip the 1. The update never yields a repeat.
+        let seen = try await values.wait { $0.last == 2 }
+        #expect(seen == [0, 1, 2] || seen == [0, 2])
     }
 
     @Test(arguments: WriterKind.allCases)

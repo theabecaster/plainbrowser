@@ -448,7 +448,7 @@ import Testing
             }
         }
         await inRead.wait()
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             do { try writer.close() } catch { Issue.record("close threw \(error)") }
             events.withLock { $0.append("close returned") }
             closeReturned.fire()

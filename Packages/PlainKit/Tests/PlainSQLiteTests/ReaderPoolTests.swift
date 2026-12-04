@@ -121,12 +121,12 @@ import Testing
     }
 
     /// The hook closes the pool: T2 gets `CancellationError`, exactly once. Close waits for the
-    /// held read, so it runs on another queue; the hook returns once the pool is marked closed.
+    /// held read, so it runs on its own thread (a global queue started it late under TSan); the hook returns once the pool is marked closed.
     @Test func aCloseBetweenThePhasesCancelsTheWaiter() async throws {
         let poolBox = Mutex<Pool?>(nil)
         let database = try Pool(readerCount: 1, afterPendingIssued: { _ in
             let readers = poolBox.withLock { $0 }!.pool.readers
-            DispatchQueue.global().async { try? readers.close() }
+            Thread.detachNewThread { try? readers.close() }
             while !readers.isClosed { try? await Task.sleep(for: .milliseconds(1)) }
         })
         poolBox.withLock { $0 = database }
@@ -243,7 +243,7 @@ import Testing
         let returned = Atomic<Bool>(false)
         let holding = database.hold(release, started: started)
         await started.wait()
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             do {
                 try database.pool.close()
                 try database.pool.close()

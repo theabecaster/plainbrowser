@@ -194,6 +194,9 @@ extension StoredRecord {
             (buffer + count).initialize(to: try Self(row: Row(borrowing: statement)))
             count += 1
         }
+        // No rows: `[]`, not the initializer, which writes the count into the shared empty-array
+        // storage (a race TSan reports between two fetches of nothing).
+        guard count > 0 else { return [] }
         let records = [Self](unsafeUninitializedCapacity: count) { destination, initialized in
             destination.baseAddress!.moveInitialize(from: buffer, count: count)
             initialized = count

@@ -420,8 +420,8 @@ In this order; the first failure decides (§11 says what each failure does):
 9. The body parses under §9's JSON rules; kind, class and `notify` are in the matrix above;
    `self` only when `sender_account` = own account; kind-specific checks (§9: edit and unsend
    windows, the author of the target). Failure: `malformed`.
-10. Membership (§10): `membership_version` and `membership_hash` equal this device's receive
-    state for the conversation, and the sender is a member there. Failure: `not_member` or
+10. Membership (§10): `membership_version` and `membership_hash` equal the version of this
+    device's receive chain that covers the row's `seq`, and the sender is a member there. Failure: `not_member` or
     `membership_fork`.
 11. Commit the message and the replay record in one database transaction.
 
@@ -599,8 +599,11 @@ conversation row, so every device sees a conversation's commits and envelopes in
 
 A device keeps two membership states per conversation:
 
-- **Receive state** (version, `commit_hash`, members): moved only by processing `commit` rows in
-  queue order. Envelopes are checked against it.
+- **Receive chain**: every commit it has validated, each with its version, `commit_hash`, member
+  list and the `seq` the server gave it. Version `v` **covers** the `seq` values above commit
+  `v`'s `seq` and below commit `v + 1`'s (or all above, for the head). Envelopes are checked
+  against the version that covers their row's `seq`, so a check never depends on when it runs. The
+  **receive state** is the newest version reached by processing `commit` rows in queue order.
 - **Send state**: the receive state, or a later state the device validated from commits it fetched
   (after a 409 `membership_stale`). Bundles are sealed for it. When the matching `commit` rows
   arrive, the receive state catches up; a row whose hash differs from the send state's at that
@@ -618,26 +621,36 @@ Rules:
    lists signed by an earlier key of that account count, because the chain links them. A chain that
    fails leaves the conversation unusable: "Can't verify this group.", with Leave. Then the receive
    state is that commit.
-2. A later `commit` row is applied when `pred_version` and `pred_hash` equal the receive state, its
-   actor device passes §5's queue-relative check at the row's queue number, and it is valid by the
-   table. A row whose `pred_hash` differs, or a second commit at a version already applied with a
+2. A later `commit` row is applied when `pred_version` and `pred_hash` equal the receive state (or
+   after rule 4 fills a gap), its actor device passes §5's queue-relative check at the row's queue
+   number, and it is valid by the table. A row whose `pred_hash` differs, or a second commit at a version already applied with a
    different hash, is `membership_fork`: refused and logged; the conversation shows "Can't verify
    this group." and accepts nothing more. Recovery in v1 is leaving and making a new group.
 3. An envelope is accepted only if its `membership_version` and `membership_hash` equal the
-   receive state and the sender is a member there. The server orders every commit and envelope of a
-   conversation by `seq` into each device's queue, so an honest server never delivers anything
-   else; any other version is refused (`not_member`, or `membership_fork` for the same version with
-   another hash).
-4. Removal stops routing at once on the server. A removed member's devices keep their history and
+   chain's version that covers the row's `seq`, and the sender is a member at that version. Row
+   `seq` values of one conversation MUST strictly increase in queue order; a lower or repeated one
+   is refused. The server orders every commit and envelope of a conversation by `seq` into each
+   device's queue, so an honest server never delivers anything else; any other version is refused
+   (`not_member`, or `membership_fork` for the same version with another hash). Pending and held
+   envelopes are re-checked against the version that covered their own `seq`.
+4. **Gaps.** When rows expired (`expired_through` passed rows the device never processed), or the
+   device's account rejoins after a removal (it got no commits while removed), a `commit` row can
+   arrive whose `pred_version` is above the receive state. The device then fetches the missing
+   commits with their `seq` (`GET .../commits?after=<receive version>&through=<pred_version>`),
+   validates them in order (actor devices by §5's chain rule, as in bootstrap), adds them to the
+   chain, and applies the row. This is not a fork: a fork is only a commit whose `pred_hash`
+   disagrees with a commit the device already holds at that version. Messages from the gap stay
+   missing; a rejoined member never gets what was sent while it was out.
+5. Removal stops routing at once on the server. A removed member's devices keep their history and
    show "You were removed."
-5. Rejoining is a new `add`. A new member, or a new device of a member, gets only envelopes sealed
+6. Rejoining is a new `add`. A new member, or a new device of a member, gets only envelopes sealed
    to it after the sender knew of it; it never sees earlier messages (the chain gives it the member
    history, not the messages).
-6. When the group has a name or photo, the admin who adds or creates sends the current
+7. When the group has a name or photo, the admin who adds or creates sends the current
    `group_meta` in the same request, at the new version, to every member device (`messages-api.md`
    §5). A photo chosen at creation is uploaded once the conversation exists and follows in a second
    `group_meta`. Renaming is a `group_meta` from an admin at any time.
-7. A malicious server can show different members different chains only by forking at some
+8. A malicious server can show different members different chains only by forking at some
    version; each side then refuses the other's commits and envelopes, so a fork stops the
    conversation instead of adding a reader.
 
@@ -685,7 +698,8 @@ Acknowledgement (`messages-api.md` §6) is cumulative, so no failure may block t
 | `unverified` | The decrypted envelope, marked pending, up to 7 days | yes | nothing until verified; after 7 days dropped and "This message couldn't be opened." |
 | `held` | The decrypted envelope, marked held | yes | after Accept (§6) |
 
-Pending and held envelopes are re-checked from step 5 of "Opening", at their own queue number, when the list arrives;
+Pending and held envelopes are re-checked from step 5 of "Opening", at their own queue number and
+`seq` (§10 rule 3), when the list arrives;
 the replay record is written when they are finally committed or dropped.
 
 ### Resend requests
@@ -818,7 +832,10 @@ own outbox follows the same rules:
    a timeout, a 5xx, a dropped connection): the next attempt, by any process, resends those exact
    bytes. Only an answer that proves nothing was accepted (`messages-api.md` §13) allows a reseal,
    which replaces the stored bundle before the next send.
-4. On 200 (first or `duplicate`), delete the record.
+4. On 200 (first or `duplicate`), mark the record `sent` with the answer's `seq`; keep its
+   content. The app imports `sent` records into `messages.sqlite` (deduplicated with any `self`
+   copy by client id) and deletes them only after that commit. A dormant sending device gets no
+   `self` copy, so the record is the app's only source for it.
 5. The app takes over a record whenever it can take the lock. It resends the stored bundle
    unchanged; a record without a stored bundle was never sent, so the app seals it fresh with the
    same client id.
@@ -930,3 +947,4 @@ None. Every decision above follows the plan or is recorded with its reason.
 |---|---|---|---|---|
 | 1 | 2026-12-04 | 17 | 3 | Commits sign `pred_hash`; envelopes carry `membership_hash`; full chain bootstrap from version 1 with list history; DM actor must be one of the pair; deterministic admin on leave. Removal ordered in the queue (`removed_at_q`) with server locks; equal-version lists refused instead of a `conflict` state; kept devices' keys checked; replacement uses a new device id; revocation guarantee qualified as needing an honest server. Prekey retirement with server watermarks instead of clock margins. A separate NSE opening procedure; snapshot generations and Darwin notifications; handoff records store the sealed bundle, so `id_reused` is an error. Resends limited to the original audience. Report checks include the body hash. Card enrichment separated from text edits. Strict JSON rules and the full kind, class and `notify` matrix. `push_ref` label written into the notifications spec. Attachment framing by length. Report context is not proof of completeness |
 | 2 | 2026-12-04 | 11 | 2 | Device lists chain by `prev_hash` (forks refused; a server chain that does not extend the pin moves the contact to `changed`); a key replacement links to the old chain, so history verifies across keys; deleted accounts' lists kept while their commits exist. Membership split into a queue-ordered receive state and a send state; bootstrap starts at the first `commit` row (the server enqueues the head commit to a newly enrolled device); commits use the queue-relative device rule. Bundles hold `FOR SHARE` on every member account row, which publications, prekey uploads and revocations lock `FOR UPDATE`. Handoff records use a kernel `flock` and an immutable stored bundle while the outcome is unknown. The leftover 20-minute deletion constant removed. The NSE handles filtered unsends (rebuild only from the unsender's own previous message), checks the push ref and a 7-day age; replayed pushes are an accepted limit. One normative `ping` rule (account in `mentions` and `@handle` in the text, or a reply). `resend` carries the body as base64url with its own 21,000-byte limit and 32,768 bucket. Snapshot encoding, bidi set and grapheme rule written down; state tests named for phase 1 |
+| 3 | 2026-12-04 | 4 | 0 | Envelopes checked against the chain version that covers their row's `seq` (commits keep their `seq`), so pending and held envelopes re-check correctly; strictly increasing `seq` per conversation; gap recovery for expired commits and rejoins (fetch and validate, not a fork); a Share send stays as a `sent` handoff record until the app imports it, since a dormant sender gets no `self` copy. The brief's limit of three rounds was reached, so no fourth round ran: these fixes are unreviewed and go to the external review with the rest |

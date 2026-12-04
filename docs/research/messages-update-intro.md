@@ -1,6 +1,6 @@
 # Messages: the update intro
 
-Status: plan, revision 2, 2026-12-04, branch `messages` (lane `msg-update-intro`). Planning only;
+Status: plan, revision 3, 2026-12-04, branch `messages` (lane `msg-update-intro`). Planning only;
 built in phase 1 (`messages.md` §12). Companion to `messages-placement.md` §7 (the intro's
 Messages step), `messages-auth.md` (sign-in) and `messages.md` §3 (owner decision 9).
 
@@ -42,8 +42,10 @@ happens on every failure, so phase 1 can build it with no new design decisions.
   Passport screen as it does for anyone signed out. No tip, badge, reminder or second showing.
 - **Alpha:** off while sign-up needs an invite (`FixedChoices.messagesUpdateIntroEnabled`); the
   invite link is the alpha's door. On in the build that lifts the gate.
-- **New-user intro:** unchanged in steps, words and motion. Its one addition is a flag write when
-  it ends.
+- **New-user intro:** no added step and nothing updater-specific. Its steps, rings, Skip,
+  progression and motion stay. It writes one flag when it ends. Three requirements this plan puts
+  on the shared Messages step (§4.2's surfaces, §5.2's overflow, §5.3's model-owned state) apply
+  to both.
 
 ## 1. Who sees it
 
@@ -122,14 +124,16 @@ key iCloud Keychain already syncs. A person with no account sees the slice once 
 |---|---|---|
 | A real launch | §1.1 | — |
 | Isolated (`TestIsolation.mode != .off`: UI, perf, smoke) | Never | Isolation turns it off, as it does the intro |
-| Unisolated harness (the device perf gate) | Never | It passes `-PlainMessagesOffered YES` (argument domain, Release too) beside `-PlainIntroSeen YES` |
+| Every harness launch that passes `-PlainIntroSeen YES` (perf gate, smoke, captures; isolated today) | Never | It also passes `-PlainMessagesOffered YES` (argument domain, Release too): a second guard if a harness ever runs unisolated |
 | `-PlainShowMessagesIntro` (Debug, isolated only) | Due whatever the flags say; checks 5 and 6 read the run's isolated Keychain group; the network check is skipped | The slice's UI tests and captures |
 | `-PlainRespectMessagesOffered` (Debug, isolated only) | Due by the isolated run's own defaults, as for a real user | The "never twice" tests |
-| `-PlainMessagesIntroDue` (Debug, isolated only, perf A/B) | Due by force, checks answered "absent" at once, network skipped | Perf A/B arm "due" (§13). The arm "not due" is the same launch without it |
+| `-PlainMessagesIntroDue` (isolated runs only, **Debug and Release**) | Due by force; the checks answer "absent" and "satisfied" at once from a scripted double; the slice shows on the natural splash end | The perf A/B's "due" arm (§13), which the device gate runs in Release. The "not due" arm is the same launch without it. Ignored outside an isolated run, so it can never reach a user |
 
 Precedence, first match wins: `-PlainMessagesIntroDue`, `-PlainShowMessagesIntro`,
-`-PlainRespectMessagesOffered`, isolation off-switch, then the defaults. The Debug arguments do
-nothing in Release.
+`-PlainRespectMessagesOffered`, the isolation off-switch, then the defaults.
+`-PlainShowMessagesIntro` and `-PlainRespectMessagesOffered` do nothing in Release. Each due
+launch emits `messagesIntro.decide` with `mightShow` before the first frame and
+`messagesIntro.hold` when the second keyboard hold is taken, so a test can assert both ran.
 
 ## 3. When it shows
 
@@ -181,42 +185,73 @@ After the first frame, off the main thread, one task per process. Each read retu
 Any `unavailable`: abandoned, flag untouched (next calm startup). No request goes to Plain's
 server; whether it is up is learned only when the user taps a sign-in button (§9).
 
-### 3.4 The attempt
+### 3.4 The attempt and its presentation
 
-One attempt per process, owned by the `SceneDelegate` of the scene with the launch splash (the
-splash is one per process, made only by the first scene of a cold launch, so no other scene can
-own one). The attempt is `pending`, then exactly one of `shown` or `abandoned`; nothing moves it
-back. Every callback carries the attempt and does nothing unless it is still `pending`.
+**One registry per process.** `MessagesIntroAttempt` (main actor, process-wide) holds the one
+attempt, its owner scene (the scene with the launch splash, which is one per process) and a
+generation number. Every callback carries the generation and returns at once if it is stale or
+its phase does not allow it.
 
-On the splash's `onEnd`, which this plan changes to pass its `Ending` (today it carries none), on
-the main actor, in one turn:
+**Phases:** `pending → abandoned`, or `pending → shown → closing(reason) → closed`. No phase moves
+back. `abandoned` and `closed` are final.
 
-1. The ending is `.metal`, `.iris` or `.crossfade`; else abandon.
-2. The checks have answered, all `absent` and the path satisfied; else abandon. (They normally
-   take a few milliseconds against a dive of 0.66 s.)
-3. The scene is foreground active.
-4. The browser is still in its launch search: the field focused and empty, no sheet, gallery or
-   menu up, the window regular, no pending command, import or new-window request.
-5. `FeatureTips.claimLaunchSlot()` returns true. False: abandon (a tip already showed).
-6. Build the slice's window, make it key and visible, mark `shown`, set `PlainMessagesOffered`.
+**Any scene's command ends it.** Every scene's command, import and new-window path calls
+`MessagesIntroAttempt.commandArrived()` before it acts: in `pending` it abandons; in `shown` or
+`closing` it closes with reason `.command` (§4.4); afterwards it does nothing. Disconnection of
+the owner scene closes with `.disconnected`.
 
-Abandoning drops the attempt's keyboard hold (§3.5); the keyboard then rises as on any launch.
+**Validation.** On the splash's `onEnd`, which this plan changes to pass its `Ending` (today it
+carries none), on the main actor, in one turn:
+
+1. The phase is `pending` and the ending is `.metal`, `.iris` or `.crossfade`.
+2. The checks have answered, all `absent` and the path satisfied. (They normally take a few
+   milliseconds against a dive of 0.66 s.)
+3. Read again now: `PlainMessagesOffered` is still false, and the Messages engine's main-actor
+   `hasSession` mirror (set the moment any sign-in in this process gets a token) is false. This
+   catches a sign-in in another window during the splash.
+4. The owner scene is foreground active.
+5. Its browser is still in its launch search: the field focused and empty, no sheet, gallery or
+   menu up, the window regular, no pending command, import or new-window request. The browser
+   returns a `LaunchSearchToken` for that search (its tab id and the search's own counter).
+6. `BrowserViewController.claimLaunchTipSlot()` (public; it calls ShellUI's internal
+   `FeatureTips.claimLaunchSlot()`) returns true.
+7. Build the slice's window, make it key and visible, set `PlainMessagesOffered`, phase `shown`.
+
+Any failed step: `abandoned`, and the `.messagesIntro` keyboard hold is released (§3.5).
+
+**Closing.** `close(reason)` is idempotent: the first call moves `shown → closing(reason)`; a
+later call can only upgrade a closing to `.command` or `.disconnected`, which cut the dissolve
+short (the window is removed at once). Teardown runs exactly once, at `closed`:
+
+| Reason | Teardown | Focus |
+|---|---|---|
+| `.notNow`, `.done`, `.escape`, `.banned` | After the dissolve | Restored only if the browser's current `LaunchSearchToken` equals the saved one |
+| `.command` | At once | Never restored: the command's screen decides |
+| `.disconnected` | At once | None |
+
+The intro's delayed callbacks (`finished()`'s 0.22 s wait, the dissolve's completion) carry the
+generation and phase, so a link during either runs no stale cleanup, key change or focus
+restore. A sign-in request still in flight at any close is detached (§4.4).
 
 ### 3.5 The keyboard and focus
 
-- `BrowserViewController` gains named holds: `launchUI.keyboardHolds: Set<KeyboardHold>`
-  (`.splash`, `.messagesIntro`). `holdLaunchKeyboard(_:)` adds one; `releaseLaunchKeyboard(_:)`
-  removes it and puts the input view back only when the set is empty. The splash's `onOpening`
-  removes `.splash` only. A late or repeated release of a hold already gone does nothing.
-- While the slice is up, the browser's field keeps focus in its own window with the empty input
-  view, so the launch search stays open and the first-frame focus that `searchFieldMs` measures is
-  untouched. The slice's window is key, so the handle field and hardware typing go to the slice
-  and never into the hidden search. UI test 9 proves it; if iOS moves the responder anyway, the
-  browser marks the resign as the slice's, so it does not close the search, and focuses the field
-  again at the end.
-- At the end (§4.3), the browser's window becomes key. If step 4 of §3.4 still holds, `.messagesIntro`
-  is released and the keyboard rises. If a link or command took over, nothing is restored: the
-  command's own screen decides.
+- **Holds.** `launchUI.keyboardHolds: Set<KeyboardHold>` (`.splash`, `.messagesIntro`).
+  `holdLaunchKeyboard(_:)` does today's work (the empty input view; on iPad, saving and clearing
+  the shortcuts bar's groups) only when the set goes from empty to non-empty; a second hold only
+  joins the set. `releaseLaunchKeyboard(_:reload:)` removes one hold; when the set becomes empty
+  it puts the input view and the saved groups back, and calls `reloadInputViews()` only if
+  `reload` is true. Releasing a hold that is not held does nothing. The splash's `onOpening`
+  releases `.splash` with `reload: true`, as today.
+- **Teardown always releases `.messagesIntro`**, whatever happened. Focus is a separate decision
+  (§3.4's table): restore means `reload: true`, then the field takes focus again if it lost it;
+  no restore means `reload: false`, so a still-focused field never raises a keyboard while a
+  command's page opens.
+- **While the slice is up** the browser's field keeps focus in its own window with the empty
+  input view, so the launch search stays open and the first-frame focus that `searchFieldMs`
+  measures is untouched. The slice's window is key: the handle field and hardware typing go to the
+  slice, never into the hidden search (UI test 9). If iOS takes the browser field's focus anyway,
+  the browser marks that resign as the slice's, so it does not close the search, and the token
+  still matches for the restore.
 
 ### 3.6 Plain's other offers while it is up
 
@@ -224,10 +259,10 @@ Abandoning drops the attempt's keyboard hold (§3.5); the keyboard then rises as
   is up) joins the predicates that already wait for a sheet: toasts, the Page Appearance
   suggestion, the tabs tip. Anything that waited is checked again against its own rules (private,
   same page, still relevant) when the cover lifts, never replayed blindly.
-- The default-browser card: `DefaultBrowserPrompts.showsEmptyTabCard` gains
-  `messagesIntroShownThisLaunch` (false in the process that showed the slice, as after the intro),
-  and the slice posts `DefaultBrowserPrompts.changed` when it shows so a start screen already up
-  hides it.
+- The default-browser card: `MessagesIntroAttempt.shownThisLaunch` is true once the slice has
+  shown in this process, and `DefaultBrowserPrompts.showsEmptyTabCard` returns false while it is
+  true, as after the intro. The slice posts `DefaultBrowserPrompts.changed` when it shows, so a
+  start screen already up hides the card.
 
 ## 4. What it is
 
@@ -293,6 +328,21 @@ enrollment runs, as on every sign-in. It has no screen of its own: Continue (or,
 account, the sign-in) shows its busy state until it ends. A failure shows "Couldn't sign in." with
 Try Again (auth §10, `device_required`); Not Now ends the slice, and the chip resumes enrollment.
 
+**Failures after sign-in,** by state. Typed input is kept unless the row says otherwise:
+
+| State | Failure (auth §10) | Where it lands | Shown |
+|---|---|---|---|
+| C | `handle_invalid`, `handle_reserved`, `handle_taken` | C, field kept | Red ring, "Handle unavailable", `nothingThere` |
+| C | Network failure, 5xx | C, field kept | "You're offline." or "Messages can't be reached right now." under the field; Continue retries |
+| C | `rate_limited` | C, field kept | "Try again later." |
+| C or D | `session_invalid` | The token is cleared (auth §7); back to A | "Couldn't sign in." |
+| D | Network failure, 5xx | D; Try Again retries enrollment only, with the same session | "Couldn't sign in." |
+| D | `session_bound`, `session_limit` | Signed out on this device (token cleared; auth §10 says "sign out and in"); back to A | "Couldn't sign in." |
+| D | `handle_required` | C | — |
+| Any | `account_banned` | Moderation's notice; its close ends the slice | As moderation writes it |
+
+Back to A means a fresh sign-in: Apple's codes and challenges are single use (auth §10).
+
 **E. The print** (`created: true`): slide, type, stamp, a tap ends it, Done live at once.
 
 **E′. An existing account** (`created: false`, handle set, enrolled): no print (the print is once,
@@ -321,9 +371,10 @@ A link always wins, and never waits on the network.
 
 1. `performPendingCommands` (and the import and new-window paths) first call
    `messagesIntro.dismissForCommand()`, synchronously, on the main actor.
-2. That cancels any system sheet (`ASAuthorizationController.cancel()`), closes any dialog,
-   takes the slice's window out of input at once, makes the browser's window key, removes the
-   keyboard hold without restoring focus, and starts a `Motion.crossfadeDuration` fade-out.
+2. `MessagesIntroAttempt.commandArrived()` (§3.4), from any scene's command path, closes with
+   `.command`: it cancels any system sheet (`ASAuthorizationController.cancel()`), closes any
+   dialog, removes the slice's window at once (no dissolve), makes the browser's window key and
+   releases the hold with `reload: false` (§3.5).
 3. The command runs in the same turn.
 4. A request in flight is detached, not cancelled on the server: if it creates an account, the
    Messages engine keeps the session as for any sign-in, and the chip resumes the handle or
@@ -353,14 +404,21 @@ rings are; wide, the top of the words column, on paper, in ink. It caps at `.xxx
 44 pt, as Skip's); at the accessibility sizes it moves to the line above the headline and scrolls
 with the step.
 
-### 5.2 The handle with the keyboard up
+### 5.2 When it does not fit: errors, large text, the keyboard
 
-A requirement on the step itself (the full intro has the same state). With the keyboard up, in
-this order until it fits: the picture leaves (a crossfade), the dawn window shrinks to the busy
-steps' band (`IntroLayout.isBand`), the step's space above the field closes, then the step
-scrolls on `UIKeyboardLayoutGuide`. The field, its "Handle unavailable" line, Continue and Not Now
-always stay reachable above the keyboard. Checked on `se`, `duo-outer`, `se-ax3`, an iPad
-compact window and a Duo fold with the field focused (§13).
+A requirement on the shared step (the full intro gets the same). The buttons are pinned at the
+foot only while the whole step fits: its content at its smallest (picture gone, dawn as a band),
+the error line and the buttons at the current text size, above the keyboard when it is up. When
+that no longer fits, the step and its buttons become **one scroll view**: field, error line,
+Continue and Not Now scroll together, nothing is pinned and nothing is clipped.
+
+Before that point, in this order: the picture leaves (a crossfade), the dawn window shrinks to the
+busy steps' band (`IntroLayout.isBand`), the space above the field closes. The layout rides
+`UIKeyboardLayoutGuide`. The focused field and its error line are scrolled into view whenever the
+keyboard rises, an error appears or the size changes. Not Now is always reachable by scrolling.
+
+Checked with the keyboard up and an error showing (§13): `se`, `se-land`, `17-land`, `max-land`,
+`duo-outer`, `17-xxxl`, `se-ax3`, `ipad-stage-small`, and a Duo fold with the field focused.
 
 ### 5.3 Folding mid-slice
 
@@ -380,14 +438,14 @@ Every value is already in `IntroMotion` or `Motion`. Nothing new.
 
 | Moment | What it says | Motion | Reduce Motion | Haptic |
 |---|---|---|---|---|
-| Arrival | "This comes from the intro you know" | The splash's dive has just landed on the browser; the slice's paper and settled dawn fade in over it on `IntroMotion.exit` (`.smooth(0.3)`). No zoom: the dive already carried the movement | 0.2 s crossfade | None |
+| Arrival | "This comes from the intro you know" | The slice's paper and settled dawn start to fade in on `IntroMotion.exit` (`.smooth(0.3)`) on the frame after the splash's window is removed: no idle browser frame, no pause. No zoom: the dive already carried the movement | 0.2 s crossfade | None |
 | The step's parts | Reading order | `IntroMotion.enter` (`.spring(0.42, bounce 0)`), the first 0.12 s after the fade starts, 0.065 s apart, rising 16 pt: "New in Plain", headline, line, picture, buttons. Buttons take taps from their first frame | All in the crossfade | None |
 | Offer to handle, handle to print | One state replacing another | The step's own (lift away, parts arrive) | Crossfade | Print stamp: `tap` |
 | Handle keyboard rises | Room for typing | §5.2, riding the keyboard | The same, no picture fade | None |
 | An error line | A fact appeared | Fades in under the buttons, `IntroMotion.crossfade` | The same | None (haptics rule 6) |
 | "Handle unavailable" | Fix it | Red ring (placement §9) | The same | `nothingThere` |
 | Not Now, Done | Back to the browser | Step lift (`introLift`), then the dissolve (0.5 s, dawn to 1.06), the keyboard rising under it | 0.2 s crossfade | Done: `success`; Not Now: none |
-| A link arrives | The page wins | Fade out, `Motion.crossfadeDuration`, input off at once | The same | None |
+| A link arrives | The page wins | Removed at once; the page's own motion is the change | The same | None |
 | Fold, unfold, rotate | Same content, new room | Rebuilt at once, no arrival (§5.3) | The same | None |
 
 ## 7. String inventory
@@ -405,7 +463,7 @@ the full intro's step uses too). The rest are the step's and the auth spec's.
 | Not Now | Button | Optional; the way out | — | Placement §7 |
 | Done | Last button (E, E′) | Close it; the browser is under it | — | **Done**. The system's word for closing. Not "Let's Go" (reads as entering Messages) and not "Continue Browsing" (longer, and the user may not have been browsing yet) |
 | No passkey was used. · Create Passkey · Use Another Device · Cancel | Dialog | Auth §5.1 | — | As written there |
-| Couldn't sign in. · That invite code doesn't work. · Try again later. · You have the most passkeys a Passport can hold. | Under the buttons | Auth §10 | — | As written there |
+| Couldn't sign in. · That invite code doesn't work. · Try again later. | Under the buttons and the field | Auth §10 | — | As written there. (`passkey_limit` cannot occur here: registration from this screen is always for a new account, which has no passkeys yet) |
 | You're offline. · Cellular data is off for Plain. · Messages can't be reached right now. | Under the buttons, on a tap | Why it failed, named when known | — | Placement §5 |
 | Handle unavailable | Handle field | Fix it | Red ring | Placement §9 |
 | VoiceOver: "New in Plain", then "Messages, heading" | Top row, headline | Context first | — | — |
@@ -499,8 +557,10 @@ In `PerfSignposts`, beside the intro's:
 |---|---|---|
 | `messagesIntro.decide` | Event | `show`, or why not: `notDue`, `notCalm:<opening>`, `splash:<ending>`, `session`, `accountKey`, `offline`, `keychain`, `late`, `busy`, `tipSlot` |
 | `messagesIntro.checks` | Interval | The checks' task, from start to its last answer |
+| `messagesIntro.hold` | Event | The second keyboard hold was taken (before the first frame) |
+| `messagesIntro.build` | Interval | From the splash's `onEnd` to the slice's first committed frame |
 | `messagesIntro.show` | Animation interval | From the window becoming visible to the last part settled (`IntroMotion.stepSettle`) |
-| `messagesIntro.end` | Event | `notNow`, `done`, `escape`, `banned`, `command` |
+| `messagesIntro.end` | Event | The close reason: `notNow`, `done`, `escape`, `banned`, `command`, `disconnected` |
 | `intro.finish` | Existing interval | The dissolve, reused |
 
 Sign-in, the handle, enrollment and the print emit the Messages step's own signposts
@@ -516,7 +576,13 @@ Sign-in, the handle, enrollment and the print emit the Messages step's own signp
   ends, every `Ending`, a command arriving before, during and after validation, a duplicate and a
   late `onEnd`; only `pending → shown` or `pending → abandoned` ever happen, each once.
 - Keyboard holds: every order of adding and removing `.splash` and `.messagesIntro`, repeated and
-  late releases; the input view returns only when the set is empty.
+  late releases; the input view and the iPad shortcuts groups are set once and come back as they
+  were (compare the saved groups, not only the set); `reload: false` never reloads input views.
+- Presentation lifecycle with scripted callbacks: a command during `shown`, during `closing`
+  (inside `finished()`'s delay and inside the dissolve), in another scene, and after `closed`;
+  owner scene disconnection; Not Now with a request in flight. Teardown runs once; focus is
+  restored only on a matching token, never after `.command`.
+- Validation step 3: a sign-in in another scene between the checks and `onEnd` abandons.
 - `MessagesIntroGate` with an isolated defaults suite: every writer of §2.2; every row of §2.4
   and its precedence.
 - **The full intro, unchanged:** step lists for every combination of AI availability, icon
@@ -533,7 +599,9 @@ Sign-in, the handle, enrollment and the print emit the Messages step's own signp
 2. Sign up (scripted Apple): handle, print, Done: search focused; relaunch: no slice; the chip
    opens the list.
 3. Existing account: the card at rest, Done. An account in `pending_handle`: the handle state.
-4. Scripted server unreachable; scripted `invite_required`; scripted `account_banned`.
+4. Scripted server unreachable; scripted `invite_required`; scripted `account_banned`; on C,
+   `handle_taken`, a network failure and `session_invalid`; on D, a 5xx (Try Again) and
+   `session_bound`.
 5. A link delivered on A, during a scripted sign-in request, and on the handle: the page shows at
    once; a scripted account creation that completes later is kept, and nothing redraws.
 6. Only calm startups: `.lastTab`, a splash ended by a tap, and a link launch show no slice; the
@@ -545,12 +613,19 @@ Sign-in, the handle, enrollment and the print emit the Messages step's own signp
 9. Hardware keyboard typing while the slice is up reaches the slice, never the search field.
 10. Kill the app on A (terminate and relaunch): no slice.
 
-**Perf:** simulator A/B, `-PlainMessagesIntroDue` against the same launch without it, 3
-interleaved rounds of `testLaunch`, `testLaunchToSearchFieldReady` and `testLaunchToLastTab`.
-Pass: each due median within the metric's `slack` (8.3 ms) of the not-due median. Also the splash
-dive's frame timing on a due launch against a not-due one (no extra dropped frames), and the
-`messagesIntro.show` interval reported. The lead runs the device gate at merge, including the
-due arm.
+**Perf:** `PerfTests`' launch factories gain a due variant that adds `-PlainMessagesIntroDue`
+(isolated, Release-capable, §2.4) and `-PlainSplash`, and asserts the `messagesIntro.decide`
+(`mightShow`) and `messagesIntro.hold` events. A/B, 3 interleaved rounds, due against not due,
+both with the splash:
+
+| Measure | Pass |
+|---|---|
+| `launchMs`, `searchFieldMs`, `lastTabMs` | Due median within the metric's `slack` (8.3 ms) of the not-due median; the normal budgets still apply to both |
+| The dive's frames | Compared only between runs whose splash took the same path (`metal`, `iris`, `crossfade`, from the splash's report). The due median of dropped frames during the dive is no higher than the not-due median |
+| `messagesIntro.build` (`onEnd` to the slice's first committed frame) | 50 ms or less on the device (three 60 Hz frames; it happens once per install) |
+| `messagesIntro.show` | Ends within 50 ms after `IntroMotion.stepSettle` from its start (the parts' own timing, nothing waiting on the main thread) |
+
+The lead runs the device gate at merge, with the due arm.
 
 **Matrix:** `scripts/matrix.sh --quick --rows 17,se,max,duo-outer,duo-inner,ipad-mini` for A, B's
 dialog, C with the keyboard up and with "Handle unavailable", E and E′, light and dark; full tier
@@ -571,7 +646,7 @@ judges them and the motion against the intro's.
 
 ## 15. Things it does not do
 
-- Never changes the new-user intro's steps, words or motion.
+- Never adds a step, or anything updater-specific, to the new-user intro.
 - Never at launch's first frame, never on a return, never over a page from a link, never in
   private, never mid-task.
 - Never a notification, camera or other permission prompt.
@@ -628,3 +703,15 @@ None.
   - Polish: the reverse zoom on arrival removed; "Done" replaces "Let's Go"; the picture's text and
     the cellular line added; the splash timing cited by constant; "owner picks" relabelled as
     proposals.
+- 2026-12-04, Codex round 2: adversarial 6 blocking, 3 polish; UX 1 blocking, 3 polish. All taken
+  in revision 3: a Release-capable, isolated due argument with asserted signposts for the device
+  perf arm (§2.4, §13); hold transitions that set and restore the input view and iPad groups once,
+  and teardown that always releases the hold while focus is a separate, token-checked decision
+  (§3.5); a full presentation lifecycle with idempotent, generation-checked closing, a process
+  registry that any scene's command reaches, and a re-read of the flag and session at validation
+  (§3.4); failures after sign-in routed by state (§4.2); one scroll view when the step and its
+  buttons do not fit, with landscape and compact rows tested (§5.2); arrival with no idle frame;
+  the default-browser flag's wording; a public tip-slot claim; numeric pass conditions for the
+  dive's frames, the build and the arrival; the shared-step wording of "unchanged". The
+  passkey-limit line is dropped here (it cannot occur on this screen); its wording in the auth
+  spec is the auth lane's.

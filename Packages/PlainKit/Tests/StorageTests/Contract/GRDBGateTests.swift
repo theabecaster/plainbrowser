@@ -312,9 +312,21 @@ import Testing
         var found: [(Int, String)] = []
         for (index, line) in lines.enumerated() {
             var rest = Substring(line.text)
-            while let start = rest.range(of: "sqlite3_stmt_status(") {
+            while let start = rest.range(of: "sqlite3_stmt_status") {
+                // Comments are already blanked, so only whitespace may sit between the name and its
+                // `(`. Anything else (a reference, a longer identifier) counts as an unknown flag.
+                let after = rest[start.upperBound...] + lines[(index + 1)...].map { "\n" + $0.text }.joined()
+                guard let open = after.firstIndex(where: { !$0.isWhitespace }), after[open] == "(" else {
+                    if let next = after.first, next.isLetter || next.isNumber || next == "_" {
+                        rest = rest[start.upperBound...]
+                        continue
+                    }
+                    found.append((line.number, "?"))
+                    rest = rest[start.upperBound...]
+                    continue
+                }
                 // The call's arguments, across lines, to its closing parenthesis.
-                let source = rest[start.upperBound...] + lines[(index + 1)...].map { "\n" + $0.text }.joined()
+                let source = after[after.index(after: open)...]
                 var depth = 1
                 var arguments = [""]
                 for character in source {
@@ -339,8 +351,11 @@ import Testing
                 f(s, 2), SQLITE_STMTSTATUS_RUN,
                 1)
             let c = "sqlite3_stmt_status(s, 0, 1)"
+            let d = sqlite3_stmt_status /* reset */ (s, SQLITE_STMTSTATUS_VM_STEP, 1)
+            let e = sqlite3_stmt_status
+            let f = sqlite3_stmt_status_reset_everything()
             """)))
-        #expect(fixture.map(\.flag) == ["0", "1"])
+        #expect(fixture.map(\.flag) == ["0", "1", "1", "?"])
         var files = try Self.files()
         let checkout = Self.root.appending(path: ".build/checkouts/GRDB.swift/GRDB")
         let walker = FileManager.default.enumerator(at: checkout, includingPropertiesForKeys: nil)

@@ -94,10 +94,11 @@ The mechanism's table (`update-intro.md` §2.4) holds; these rows are Messages' 
 
 ### 1.4 Test arguments
 
-The mechanism's (`update-intro.md` §2.5). Under `-PlainShowUpdateIntro`, `check()` steps 1 and 2
-read the run's isolated Keychain group and step 3 is skipped. Under `-PlainUpdateIntroDue real`,
-the real Keychain reads run against the isolated access group (which holds no Messages item) and a
-real `NWPathMonitor`. `-PlainTestMessages` (the scripted server and isolated Keychain group of
+The mechanism's (`update-intro.md` §2.5). Under `-PlainShowUpdateIntro` and
+`-PlainUpdateIntroDue scripted`, `check()` is a double answering `.show`. Under
+`-PlainRespectUpdateIntroSeen` and `-PlainUpdateIntroDue real`, the real Keychain reads run against
+the run's isolated access group and a real `NWPathMonitor`; a UI test seeds that group with a
+session or an account key to prove `.notNeeded`. `-PlainTestMessages` (the scripted server and isolated Keychain group of
 `messages.md` §8) drives the slide's sign-in.
 
 ## 2. The slide
@@ -182,6 +183,8 @@ sheet is the way back to Messages.
 
 One slide: rung 4 of the update ladder (warm, the tune low). C moves to `.passportHandle`, E to
 `.passportPrint`, the stamp plays `accent(.stamp)`, as in onboarding (`intro-sound.md` §2, §7).
+Back to A from B, C or D moves back to rung 4 (`update-intro.md` §7). A sign-in callback that
+arrives after the slide was left draws nothing (the slide generation, `update-intro.md` §3.4).
 
 ### 2.4 A link while it is up
 
@@ -255,7 +258,8 @@ New in `FixedChoices.swift`, with its reason as the comment:
 The mechanism's tests (`update-intro.md` §12) run with this instance as `current`. Added:
 
 **Unit:** `MessagesUpdateEligibility` with doubles: every `check()` outcome (session, account key,
-offline, each `unavailable`, all clear); `stillDue` after a sign-in in another scene between the
+offline, each `unavailable`, all clear), and `.notNeeded` marking the id while `.notNow` writes
+nothing; `stillDue` after a sign-in in another scene between the
 check and `onEnd`; every sign-in entry marks the id; the Share extension writes no defaults.
 
 **UI tests** (`-PlainTestMessages`, `-PlainShowUpdateIntro`):
@@ -271,6 +275,8 @@ check and `onEnd`; every sign-in entry marks the id; the Share extension writes 
 5. A link delivered on A, during a scripted sign-in request, and on the handle: the page shows at
    once; a scripted account creation that completes later is kept, and nothing redraws.
 6. Hardware typing on C reaches the handle field, never the search field.
+7. `-PlainRespectUpdateIntroSeen` with a seeded session, then with a seeded account key: no
+   update intro, and the id is marked.
 
 **Matrix:** A, B's dialog, C with the keyboard up and with "Handle unavailable", E and E′, light
 and dark, on the mechanism's rows; the overflow rows of §3.
@@ -299,7 +305,6 @@ owner-ordered and once per id. These are this plan's proposals, each reversible 
    list's empty state with Add a Friend.
 5. **Per device,** with the account-key check. Alternative: sync "seen" across devices.
 6. **Cold startups only.** Alternative: also returns after 4 hours.
-7. **At most three slides per update intro** (`update-intro.md` §10). Alternative: no cap.
 
 ## Open questions for the owner
 

@@ -1,6 +1,6 @@
 # Update intros
 
-Status: plan, revision 1, 2026-12-04, branch `messages` (lane `msg-update-intro-2`). Planning
+Status: plan, revision 2, 2026-12-04, branch `messages` (lane `msg-update-intro-2`). Planning
 only; built in phase 1 of Messages (`messages.md` §12) with its first instance. Generalizes
 revision 4 of `messages-update-intro.md`, which is now the first instance and keeps only what is
 Messages' own.
@@ -27,13 +27,14 @@ doc for its slides, eligibility and strings. Instances:
 |---|---|
 | `intro.md`, `FeatureUI/Intro` | The onboarding intro: `IntroViewController`, `IntroModel.Step`, `IntroLayout`, `IntroMotion`, the dissolve, `IntroGate` (`PlainIntroSeen`) |
 | `intro-sound.md` (lane `msg-intro-sound`) | The soundtrack: onboarding plays its own fixed score; update intros play the update ladder `Cue.update(slide:of:)` for any slide count, with no new render per intro (its §2 "Update intros", §7). `begin` / `move` / `accent` / `end(.resolve | .fade | .cut)` |
-| `intro-haptics.md` (lane `msg-intro-haptics`) | The haptic companion and its glyph, trailing in the update intro's top row (its §5). This plan keeps that slot free |
+| `intro-haptics.md` (lane `msg-intro-haptics`) | The haptic companion: it already maps the update rungs `update-1` to `update-5` (its §2.2), so any slide count needs nothing new. Its glyph sits trailing in the update intro's top row (its §6). With two or more slides, Skip is there too, and the glyph leads Skip, as in onboarding (that lane's row for this case) |
 | `docs/state-rules.md` "Launch and return", "Launch splash" | `LaunchRules` decides the opening screen; the splash plays on a startup only, ends early on a touch, typing, a link or a resize, and is missed when its pictures are late |
 
 ## Bottom line
 
-- **What an update intro is:** an id, 1 to 3 slides (each an onboarding step, reused), its own
-  eligibility rules, and a ship flag in `FixedChoices`. Declared in one file,
+- **What an update intro is:** an id, 1 to N slides (each a reusable intro step type), its own
+  eligibility rules, and a ship flag in `FixedChoices`. One slide is the norm; more only when the
+  owner's order asks. Declared in one file,
   `UpdateIntros.swift`. **At most one is current.**
 - **Who:** an install whose onboarding finished or was skipped, that has not seen the current
   intro's id, and that the intro's own eligibility allows. **Once per id per device, counted the
@@ -59,7 +60,7 @@ doc for its slides, eligibility and strings. Instances:
 struct UpdateIntro {
     let id: String              // "<feature>-<yyyy-mm>", never reused: "messages-2026-12"
     let sequence: Int           // strictly increasing across all intros ever declared: 1, 2, ...
-    let slides: [IntroModel.Step]          // 1...FixedChoices.updateIntroMaxSlides
+    let slides: [IntroModel.Step]          // 1...N, never empty
     let ships: Bool             // a FixedChoices flag, e.g. updateIntroMessagesShips
     let eligibility: any UpdateIntroEligibility
 }
@@ -73,10 +74,19 @@ enum UpdateIntros {
   match a different intro.
 - **Sequence.** Each new intro takes the last one's sequence plus one. It makes "seen" safe
   across a downgrade (§2.2).
-- **Slides** are onboarding steps, the same `IntroModel.Step` and the same views. An update intro
-  never designs a second version of a step. A slide type must work with no earlier step before it
-  (no state from earlier steps), keep its state in its model (§5.3) and pass the overflow rule
-  (§5.2). Messages' slide is `.messages`.
+- **Slides** are intro step types, the same `IntroModel.Step` and the same views that onboarding
+  uses. An update intro never designs a second version of a step. Whether a step type is also in
+  onboarding's step list is onboarding's own decision (§13 item 4). Messages' slide is `.messages`.
+- **A slide type must:**
+  1. work with no earlier step before it (no state from earlier steps);
+  2. keep its state in its model (§5.3) and pass the overflow rule (§5.2);
+  3. show a visible exit that works on one tap in **every** state: its own Not Now, or Done, or the
+     top row's Skip (§4.1). An informational step with no buttons of its own gets the flavor's
+     "Done" (last slide) or "Next" (any other);
+  4. keep any setup it offers voluntary: the unsolicited path is one read and one tap out;
+  5. run its async work with the slide generation of §3.4, so a late callback never draws on a
+     slide that was left;
+  6. list the system sheets and dialogs it can raise, so a command can close them (§4.3).
 - **Ships** is a `FixedChoices` flag with its reason. Off: the intro is declared and current, never
   shown, and onboarding still marks it seen (§2.3). On: shown to those eligible.
 - `current` is `nil` when the build has no intro, or when its feature is not in the build.
@@ -114,11 +124,18 @@ One key, `PlainUpdateIntrosSeen` (a dictionary from id to sequence, `TestIsolati
 beside `IntroGate`). Per device, in backups, never synced.
 
 - **Mark seen:** add `current.id: current.sequence`.
-- **Seen:** the id is in the dictionary, **or** any stored sequence is equal to or greater than
-  the current sequence. The second half covers a downgrade: someone who saw intro 2 and installs
-  an older build whose current intro is 1 does not see intro 1.
+- **Newest:** a second key, `PlainUpdateIntroNewest` (Int), the highest sequence any build on this
+  device has declared as current. Raised to `current.sequence` once per launch after the first
+  frame (whether the intro ships, shows or is deferred), and at every mark.
+- **Seen:** the id is in the dictionary, **or** `current.sequence` is lower than `Newest`. The
+  second half retires an intro on a downgrade: someone who ran intro 2's build, seen or not, and
+  installs an older build whose current intro is 1 never sees intro 1.
 - Retired ids stay in the dictionary. It grows by one entry per intro the owner orders; nothing
   prunes it.
+- **One owner.** `UpdateIntroGate` (main actor) is the only reader and writer of both keys. Every
+  write is a monotonic merge (add an id, raise `Newest`), never a remove or a lower value, so
+  writers in any order give the same result. A writer passes an explicit intro, never "the
+  current one" implicitly; `check()` results hop to the main actor before they write.
 
 ### 2.3 Who writes it
 
@@ -127,7 +144,7 @@ beside `IntroGate`). Per device, in backups, never synced.
 | Onboarding | In `finished()`, beside `IntroGate.markSeen()`, for finish and skip alike, whenever `UpdateIntros.current` exists, whatever its `ships` flag says. The new user met the feature in onboarding, or skipped onboarding (Apple HIG: don't present it again) |
 | The update intro | On the frame its window becomes visible (§3.4 step 7), before any button can be pressed |
 | `check()` | Returning `.notNeeded` |
-| The feature itself | Where an instance says so: an action that makes the intro pointless (Messages: each sign-in the app makes) |
+| The feature itself | Where an instance says so: an action that makes the intro pointless (Messages: each sign-in the app makes). The call names the instance's declaration (`UpdateIntro.messages`), so deleting a retired declaration (§13 item 3) fails to compile until its writers are deleted too |
 
 ### 2.4 Every kind of install
 
@@ -144,9 +161,10 @@ beside `IntroGate`). Per device, in backups, never synced.
 | Reinstall | Onboarding, as a new user | Deleting the app deletes its defaults |
 | Restore of a backup made before the update | The current intro, once | The backup has `PlainIntroSeen` and not the id |
 | Restore of a backup made after the update | What the restored dictionary says | Defaults travel with the backup: "once per device" is "once per restored defaults" |
-| A second device of the same person | Once per device, unless the instance's eligibility finds the feature in use | Per device (§2.4.1) |
+| A second device of the same person | Once per device, unless the instance's eligibility finds the feature in use | Per device (below) |
 | Plain Dev beside the TestFlight app | Each on its own | Separate bundle ids and defaults |
-| Downgrade, then the update again | Nothing new | Sequence rule, §2.2 |
+| Ran a newer build (seen or not), then downgraded to a build with an older intro | Nothing | `Newest`, §2.2 |
+| Downgrade, then the update again | The current intro if not yet seen | Keyed to ids, not versions |
 
 **Per device, not per iCloud account.** Onboarding is per device; an update intro is a slice of
 it. Plain's iCloud sync carries tabs, favorites, reading list and history, never settings or
@@ -161,15 +179,16 @@ account key).
 | A real launch | §2.1 | — |
 | Isolated (`TestIsolation.mode != .off`: UI, perf, smoke) | Never | Isolation turns it off, as it does onboarding |
 | `-PlainSkipUpdateIntro` (any build, any run) | Never | Every harness launch that passes `-PlainIntroSeen YES` passes it too, unless it tests the update intro: a second guard if a harness ever runs unisolated |
-| `-PlainShowUpdateIntro` (Debug, isolated only) | Due whatever the dictionary says; `check()` runs against the run's isolated stores, its network part skipped | UI tests and captures |
-| `-PlainRespectUpdateIntroSeen` (Debug, isolated only) | Due by the isolated run's own defaults, as for a real user | The "never twice" tests |
-| `-PlainUpdateIntroDue scripted` or `real` (isolated runs only, **Debug and Release**) | Due by force. `scripted`: `check()` answers `.show` at once from a double. `real`: the real `check()` against the run's isolated stores | The perf A/B's due arms (§12), which the device gate runs in Release. Ignored outside an isolated run, so it never reaches a user |
+| `-PlainShowUpdateIntro` (Debug, isolated only) | Due whatever the keys say; `check()` is replaced by a double answering `.show`; validation steps 2 and 3 pass by force | UI tests and captures of the slides |
+| `-PlainRespectUpdateIntroSeen` (Debug, isolated only) | Due by the isolated run's own defaults and the **real** `check()` against its isolated stores, as for a real user | The "never twice" tests and end-to-end eligibility |
+| `-PlainUpdateIntroDue scripted` or `real` (isolated runs only, **Debug and Release**) | Due whatever the keys say; validation step 3 passes by force. `scripted`: `check()` answers `.show` at once from a double. `real`: the real `check()` against the run's isolated stores (which hold none of the feature's state). If `real`'s check answers anything but `.show` (say, the device is offline), the run fails as a setup error with the `decide` reason, never as a perf result | The perf A/B's due arms (§12), which the device gate runs in Release. Ignored outside an isolated run, so it never reaches a user |
 
 Precedence, first match wins: `-PlainSkipUpdateIntro`, `-PlainUpdateIntroDue`,
 `-PlainShowUpdateIntro`, `-PlainRespectUpdateIntroSeen`, the isolation off-switch, then the
-defaults. The precedence holds through the whole path: under `-PlainUpdateIntroDue` and
-`-PlainShowUpdateIntro`, validation (§3.4 step 3) reads the forced answer, so a forced run always
-reaches step 7 on a calm startup. `-PlainShowUpdateIntro` and `-PlainRespectUpdateIntroSeen` do
+defaults. What each overrides is exactly its row: the forced arguments override the keys and
+validation steps 2 (`scripted` and Show only) and 3; steps 1, 4, 5 and 6 (the calm startup) always
+run, so a forced run reaches step 7 on a calm startup and nowhere else. Eligibility outcomes
+(`.notNeeded`, `.notNow`) are tested with `-PlainRespectUpdateIntroSeen` and with unit doubles. `-PlainShowUpdateIntro` and `-PlainRespectUpdateIntroSeen` do
 nothing in Release.
 
 ## 3. When it shows
@@ -231,7 +250,7 @@ back. `abandoned` and `closed` are final.
 
 **Any scene's command ends it.** Every scene's command, import and new-window path calls
 `UpdateIntroAttempt.commandArrived()` before it acts: in `pending` it abandons; in `shown` or
-`closing` it closes with `.command` (§4.4); afterwards it does nothing. Disconnection of the owner
+`closing` it closes with `.command` (§4.3); afterwards it does nothing. Disconnection of the owner
 scene closes with `.disconnected`.
 
 **Validation.** On the splash's `onEnd`, which this plan changes to pass its `Ending` (today it
@@ -277,6 +296,13 @@ generation and phase, so a link during either runs no stale cleanup, key change 
 restore. Work a slide started that is still in flight at a close is detached; the instance says
 what that means (Messages: a sign-in request, `messages-update-intro.md` §2.4).
 
+**Slide generation.** Inside `shown`, the model holds a slide generation, bumped when a slide is
+left (Next, Not Now on a middle slide, Skip) and at the close. Every async callback a slide starts
+carries the presentation generation and the slide generation; a callback whose slide generation
+is stale draws nothing and cannot advance, while the engine work behind it is kept (Messages: a
+session from a late sign-in is stored, and the chip resumes it). Leaving a slide first cancels its
+system sheet and closes its dialog, as §4.3 does.
+
 ### 3.5 The keyboard and focus
 
 - **Holds.** `launchUI.keyboardHolds: Set<KeyboardHold>` (`.splash`, `.updateIntro`).
@@ -321,8 +347,8 @@ flavor is a switch read in five places, each listed so onboarding's paths are un
 |---|---|---|
 | Steps | As today | `intro.slides`, fixed |
 | Start | Splash mark assembles, the AI check, icon previews, the default-browser refresh | None of these. The dawn is at the first slide's scene from the first frame. A slide that needs a check of its own (as Browse for Me needs the AI check) runs it in the instance's `check()`, before the slide is shown |
-| Top row | Rings, Skip | "New in Plain" in the rings' place. One slide: nothing else (the slide's own Not Now is the way out; two exits would repeat each other, state-rules principle 1). Two or three slides: the rings after the words, and Skip. The haptics glyph trailing, or leading Skip (`intro-haptics.md` §5) |
-| Last button | Per the step list | "Done", replacing the last slide's forward button |
+| Top row | Rings, Skip | "New in Plain" in the rings' place. One slide: nothing else (the slide's own exit is the way out; two exits would repeat each other, state-rules principle 1). Two or more slides: the rings after the words, and Skip on every slide but the last, where the slide's own exit is the way out. The haptics glyph trailing, or leading Skip (`intro-haptics.md` §6) |
+| Last button | Per the step list | "Done", replacing the last slide's forward button (or added, for a step with none) |
 | End | `IntroGate.markSeen()` and the update intro's mark (§2.3), then `onFinish`; the browser is built under it | No `IntroGate.markSeen()` (the id was marked when the window showed). `onFinish(outcome)`; the browser already exists under it |
 
 A slide's own "Not Now" moves to the next slide, as in onboarding; on the last slide it ends the
@@ -334,7 +360,7 @@ update intro. The window is the intro's: its own, `windowLevel = .normal + 1`.
 |---|---|---|---|
 | Done | The last slide lifts away and the window dissolves; the keyboard rises under it (§3.5) | `success`, the intro's one completion haptic | `end(.resolve)` |
 | Not Now on the last slide, Skip | The same dissolve | None | `end(.fade)` |
-| VoiceOver escape, Esc on a hardware keyboard | Not Now (or Skip with two or more slides), or the open dialog's Cancel when one is up | None | `.fade` when it closes |
+| VoiceOver escape, Esc on a hardware keyboard | The open dialog's Cancel when one is up; else Skip where it shows; else the slide's own exit | None | `.fade` when it closes |
 | A link, widget, shortcut or Handoff arrives | §4.3 | None | `end(.cut)` |
 | The app is killed or evicted | Nothing that launch; the id is spent | — | — |
 
@@ -364,13 +390,13 @@ The flavor adds no layout beyond the top row. Every slide lays out in the intro'
 
 | Matrix row | Mode | Top row |
 |---|---|---|
-| `17`, `se`, `max`, `duo-outer`, iPad compact windows, Display Zoom | phone | On the sky: "New in Plain" (and rings, Skip with two or more slides) |
+| `17`, `se`, `max`, `duo-outer`, iPad compact windows, Display Zoom | phone | On the sky: "New in Plain" (and rings, and Skip but on the last slide, with two or more slides) |
 | `duo-inner`, iPad landscape | wide | The top of the words column, on paper, in ink. RTL mirrors |
 | `duo-inner-portrait`, `ipad-mini` | regular | As phone |
 
 "New in Plain": phone and regular, white `.footnote` semibold where the rings are; wide, in ink.
 It caps at `.xxxLarge` (the row is 44 pt, as Skip's); at the accessibility sizes it moves to the
-line above the slide's headline and scrolls with it. With two or three slides at the
+line above the slide's headline and scrolls with it. With two or more slides at the
 accessibility sizes, the rings stay in the row and the words move.
 
 ### 5.2 When it does not fit
@@ -413,15 +439,17 @@ Every value is already in `IntroMotion` or `Motion`. Nothing new.
 
 - **Onboarding** plays its own fixed score; **every update intro** plays the update ladder, for
   any slide count: `begin(.update(slide: 0, of: n), pageAudioPlaying:)` when the window shows,
-  `move(to: .update(slide: i, of: n))` on each slide change, `end` per §4.2. The rung for each
+  `move(to: .update(slide: i, of: n))` on each slide change, `end` per §4.2. A slide whose own
+  state cue ends without leaving the slide (Messages: back to the offer from the handle) moves
+  back to its rung, `move(to: .update(slide: i, of: n))`. The rung for each
   slide comes from the sound plan's pure function (`intro-sound.md` §2, "Update intros").
 - A slide type keeps its own cues for its own states (Messages: `.passportHandle`,
   `.passportPrint`, `accent(.stamp)`), the same in onboarding and in an update intro. They come
   with the slide type.
 - So a new update intro needs no music work: no render, no new cue, no new gain. A brand-new
   slide type plays its rung with no cues of its own until the sound lane gives it some.
-- The haptic companion follows the soundtrack's clock, and its glyph sits trailing in the top row
-  (`intro-haptics.md`). Nothing here designs either.
+- The haptic companion follows the soundtrack's clock and already maps every rung
+  (`intro-haptics.md` §2.2); its glyph sits in the top row (§6 there). Nothing here designs either.
 
 ## 8. Accessibility
 
@@ -456,7 +484,6 @@ New in `FixedChoices.swift`, with its reason as the comment:
 
 | Name | Value | Reason |
 |---|---|---|
-| `updateIntroMaxSlides` | 3 | An update intro interrupts someone who did not ask for it. One slide says one new thing; three is the most that still reads as "a moment", not a second onboarding. A fourth is refused by a unit test over `UpdateIntros.current` |
 | One `ships` flag per intro (`updateIntroMessagesShips` today) | Per instance | Each instance's doc gives its value and reason |
 
 Reused, not added: `freshSearchAfter`, `splashHandoff`, `splashDive`, every `IntroMotion` value,
@@ -469,8 +496,8 @@ Reused, not added: `freshSearchAfter`, `splashHandoff`, `splashDive`, every `Int
 > ### Update intros
 >
 > A short intro to one new feature, ordered by the owner, shown once per device to people who
-> finished the intro before it (docs/research/update-intro.md). One to three of the intro's own
-> steps, with "New in Plain" in the rings' place, and Done.
+> finished the intro before it (docs/research/update-intro.md). The intro's own step for that
+> feature (rarely a few), with "New in Plain" in the rings' place, and Done.
 >
 > | Situation | Shows | Why |
 > |---|---|---|
@@ -495,7 +522,7 @@ In "Teaching gestures to people who never saw the intro", "never a what's-new sc
 
 **`docs/ui-reference.md`**, "First run", after the intro's paragraph: "People who finished the
 intro before a feature the owner chose see an update intro for it once: that feature's intro
-step, alone, at a calm startup. Only owner-ordered update intros; never one for every feature,
+steps, at a calm startup. Only owner-ordered update intros; never one for every feature,
 and never a new step in their intro."
 
 **`docs/decisions.md`**: "Update intros (owner, 2026-12-04)": the 2026-12-02 rule "never a
@@ -527,14 +554,16 @@ In `PerfSignposts`, beside the intro's; every message starts with the id:
 
 - `UpdateIntroRules.mightShow` and §3.4's validation as pure functions: one test per row of §2.4
   and §3.1, and per step of §3.4.
-- `UpdateIntroGate` with an isolated defaults suite: mark and read per id; the sequence rule
-  (seen 2, current 1: seen); a retired id never matches; every writer of §2.3; every row of §2.5
-  and its precedence.
-- `UpdateIntros.current`: 1 to `updateIntroMaxSlides` slides; ids unique and sequences strictly
-  increasing against a committed list of every id ever declared (`UpdateIntrosHistoryTests`), so
+- `UpdateIntroGate` with an isolated defaults suite: mark and read per id; `Newest` raised at
+  launch whether the intro ships, shows or is deferred, and a lower current then reads seen (a
+  downgrade after a deferred, a ship-disabled and a backup-restored launch); a retired id never
+  matches; every writer of §2.3, and interleaved writes from the main actor and a hopped `check()`
+  in every order give the same keys; every row of §2.5 and its precedence.
+- `UpdateIntros.current`: at least one slide; ids unique and sequences strictly increasing against a committed list of every id ever declared (`UpdateIntrosHistoryTests`), so
   a reused id or sequence fails.
-- Onboarding: finish and skip from each step mark `PlainIntroSeen` and the current id, with
-  `ships` on and off, and with no current intro mark nothing.
+- **Onboarding, unchanged:** step lists for every combination of AI availability, icon support,
+  default-browser prompts and Messages; Skip from each step and finish set `PlainIntroSeen` and
+  mark the current id, with `ships` on and off; with no current intro they mark nothing.
 - The attempt's state machine with scripted callback orders: `check()` before and after the
   splash ends, each of its three answers, every `Ending`, a command before, during and after
   validation, a duplicate and a late `onEnd`.
@@ -547,8 +576,11 @@ In `PerfSignposts`, beside the intro's; every message starts with the id:
 - The token: session restoration finishing before, during and after keeps it; a keystroke,
   closing the field, a navigation or a command bumps it.
 - Flavor: `.update` starts no splash mark, AI check, previews or refresh; `.firstRun` still does
-  all four. Two- and three-slide fixtures (from existing onboarding steps) show the rings and Skip;
-  one slide shows neither. Not Now on a middle slide advances.
+  all four. Two- and three-slide fixtures (from existing step types) show the rings, and Skip on
+  every slide but the last; one slide shows neither. Not Now on a middle slide advances. Every
+  slide type's every state exposes an exit (a test walks the states of each step type).
+- Slide generation: a callback from a left slide draws nothing and does not advance; its engine
+  work is kept.
 - `showsEmptyTabCard` is false in a process that showed an update intro.
 
 **UI tests** (`-PlainShowUpdateIntro`, `-PlainSplash` where the splash matters; instance tests in
@@ -599,11 +631,12 @@ feature, never two current at once.
 3. **Replace, don't add.** Change `UpdateIntros.current` to the new intro and delete the old one's
    declaration and its eligibility code. Leave the old id in the history list. Delete its ships
    flag from `FixedChoices`.
-4. **Slides.** 1 to 3 onboarding steps, the feature's own step first. If the feature has no
-   onboarding step, the order must say whether one is designed; it is then added to onboarding
-   too, in the same build, so new users get it.
-5. **Same build as the onboarding step.** The intro ships in the build that adds its step to
-   onboarding, never later: someone who onboarded in between would see a slide they already saw.
+4. **Slides.** Usually one: the feature's own step type. More only when the order asks. Each meets
+   §1.1's slide rules. If the feature has no step type, one is designed under the order; whether
+   it also joins onboarding is a separate onboarding decision.
+5. **Same build as the onboarding step.** When a slide is also an onboarding step, the intro is
+   declared (`ships` on or off) in the build that adds that step to onboarding, never later:
+   someone who onboarded in between would see a slide they already saw.
 6. **Strings.** "New in Plain" and "Done" are fixed. The slides' strings are their onboarding
    step's. Anything new goes through `docs/ui-reference.md`'s wording rules and the clarity rule
    (every string earns its place).
@@ -611,7 +644,8 @@ feature, never two current at once.
    it (`.notNeeded`), when it could only fail (`.notNow`). Unit tests per rule.
 8. **Ships flag.** `updateIntro<Feature>Ships` in `FixedChoices` with its reason; on in the build
    the owner says.
-9. **Music.** Nothing: the update ladder covers any slide count (§7).
+9. **Music and haptics.** Nothing: the update ladder and the companion cover any slide count
+   (§7). A new step type plays its rung with no cues of its own until those lanes add some.
 10. **Instance doc.** A short `docs/research/<feature>-update-intro.md`: id, slides, eligibility,
     strings, instance tests; add it to this doc's instance table.
 11. **Gates.** Perf gate with the due arm, `matrix.sh --quick` on every slide, the lead reads the
@@ -619,12 +653,12 @@ feature, never two current at once.
 
 ## 14. Things it does not do
 
-- Never adds a step, or anything updater-specific, to onboarding.
+- Never adds anything updater-specific to onboarding.
 - Never at launch's first frame, never on a return, never over a page from a link, never in
   private, never mid-task.
 - Never a permission prompt of its own.
 - Never a tip, badge, dot, reminder or second showing of the same id.
-- Never more than one per launch, never more than three slides.
+- Never more than one per launch. Never a mandatory setup: every state can be left on one tap.
 - Never a changelog, a version number, or a list of every change in a release.
 - Never added without the owner's order.
 
@@ -638,5 +672,16 @@ None.
   direction (a reusable "what's new" screen, owner-ordered, once per id). Everything revision 4
   decided about timing, launch cost, presentation, keyboard, layout, motion and edge cases is
   kept and made generic. New: ids, sequences and the seen dictionary (§2.2), the writers (§2.3),
-  three-part eligibility (§1.2), 1 to 3 slides with rings and Skip from two (§4.1), the music
+  three-part eligibility (§1.2), 1 to N slides with rings and Skip from two (§4.1), the music
   contract (§7), the checklist (§13).
+- 2026-12-04, Codex round 1: adversarial 7 blocking, 1 polish; UX 1 blocking, 2 polish. All
+  taken in revision 2: any slide count (the 3-slide cap dropped; one slide is the norm, more only
+  on the order); slide types separate from onboarding membership; `Newest` raised at every launch
+  so a downgrade never revives a retired intro, seen or not (§2.2); `UpdateIntroGate` the one
+  owner, monotonic merges, explicit intros, writers that fail to compile once their intro is
+  retired (§2.2, §2.3); a slide generation so late callbacks never draw on a left slide (§3.4);
+  forced arguments say exactly what they override, eligibility tested by the respect argument
+  and doubles, a `real` arm that fails as a setup error when not `.show` (§2.5); the haptics
+  lane's rung mapping cited and the glyph beside Skip; a return to a slide's rung; onboarding's
+  step-list regression tests restored; every slide state must expose a one-tap exit, Skip hidden
+  on the last slide, setup always voluntary (§1.1, §4.1); references fixed.

@@ -29,9 +29,11 @@ final class ProofHubViewController: UITableViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
+        let close = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
             self?.dismiss(animated: true)
         })
+        close.accessibilityIdentifier = "proofHubClose"
+        navigationItem.rightBarButtonItem = close
         noteField.placeholder = "Run note (place, network)"
         noteField.text = proofs.note
         noteField.clearButtonMode = .whileEditing

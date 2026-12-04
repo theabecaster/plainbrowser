@@ -48,6 +48,7 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
     private var recoverStarts: [ContinuousClock.Instant?] = [nil, nil]
     private let status = UILabel()
     private var sampler: Task<Void, Never>?
+    private var opening: Task<Void, Never>?
     private var tabsOpened = 0
     private var summary: MemoryProofSummary?
     private let name: String
@@ -139,18 +140,19 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
 
     /// Ten tabs through the normal tab path, each shown so it loads, under this screen.
     @objc private func openTabs() {
-        guard let browser, tabsOpened == 0 else { return }
-        Task { [weak self, weak browser, sites] in
+        guard browser != nil, tabsOpened == 0, opening == nil else { return }
+        opening = Task { [weak self, sites] in
             for url in sites {
-                guard let browser else { return }
+                guard let self, let browser = self.browser, !Task.isCancelled else { return }
                 let tab = browser.session.tabs.newTab()
                 browser.show(tab)
                 tab.load(url)
-                self?.tabsOpened += 1
-                self?.status.text = "Opened \(self?.tabsOpened ?? 0) tabs"
+                tabsOpened += 1
+                status.text = "Opened \(tabsOpened) tabs"
                 try? await Task.sleep(for: .seconds(2))
             }
             self?.status.text = "10 tabs open. Start, then tap play on both."
+            self?.opening = nil
         }
     }
 
@@ -224,6 +226,8 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
     }
 
     @objc private func stop() {
+        opening?.cancel()
+        opening = nil
         guard let sampler else { return }
         sampler.cancel()
         self.sampler = nil

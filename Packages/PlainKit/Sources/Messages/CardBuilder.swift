@@ -137,7 +137,7 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
             endPhase = phase(Signposts.proofCardParse)
             let parseStart = ContinuousClock.now
             let tags = OpenGraph.parse(String(decoding: data, as: UTF8.self))
-            imageURL = (tags["og:image"] ?? tags["twitter:image"]).flatMap(URL.init(string:))
+            imageURL = OpenGraph.imageURL(tags)
             let parseMs = Self.ms(since: parseStart)
             box.update { build in
                 build.fetchMs = fetchMs
@@ -147,10 +147,15 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
             }
             endPhase()
         }
+        try Task.checkCancellation()
         if let imageURL, LinkFetchRules.isAllowed(imageURL), ContinuousClock.now < deadline {
             endPhase = phase(Signposts.proofCardImage)
             let imageStart = ContinuousClock.now
             let data = try await fetch(imageURL, limit: LinkFetchRules.imageBytes, stopAtHead: false)
+            // The decode cannot be interrupted: it starts only with time left (a 2400 px
+            // thumbnail takes tens of milliseconds).
+            try Task.checkCancellation()
+            guard ContinuousClock.now < deadline else { throw BuildError.timedOut }
             let thumbnail = Self.thumbnail(data)
             let imageMs = Self.ms(since: imageStart)
             box.update { build in
@@ -190,6 +195,8 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
     private func fetch(_ url: URL, limit: Int, stopAtHead: Bool) async throws -> Data {
         guard LinkFetchRules.isAllowed(url) else { throw BuildError.refusedHost }
         let (bytes, response) = try await session.bytes(from: url, delegate: self)
+        // Every way out stops the transfer: what is not read is not downloaded.
+        defer { bytes.task.cancel() }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw BuildError.httpStatus
         }

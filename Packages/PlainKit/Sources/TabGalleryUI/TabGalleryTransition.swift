@@ -50,6 +50,9 @@ public final class TabGalleryTransition {
     private let wrapper = UIView()
     /// Read once: a run never switches between moving and crossfading half way.
     private let crossfades: Bool
+    /// The moving page fades into the card over the last stretch (Debug, Messages proofs: a
+    /// card's picture is not the page, so the page dissolves into it rather than cutting to it).
+    private var fadesIntoCard = false
     /// The card preview's edge (the grid's selection ring, the dark hairline): the page draws it
     /// as it lands.
     private let edgeWidth: CGFloat
@@ -129,7 +132,7 @@ public final class TabGalleryTransition {
     public convenience init(
         itemID: UUID, source: any CardZoomSource, container: UIView, snapshot: UIView,
         pageFrame: CGRect, contentTop: CGFloat = 0, from start: End, fades: Bool,
-        signposts: (run: StaticString, firstFrame: StaticString),
+        signposts: (run: StaticString, firstFrame: StaticString), fadesIntoCard: Bool = false,
         interval: OSSignpostIntervalState? = nil, firstFrameInterval: OSSignpostIntervalState? = nil,
         completion: @escaping (End) -> Void
     ) {
@@ -138,6 +141,15 @@ public final class TabGalleryTransition {
             contentTop: contentTop, from: start, interval: interval, firstFrameInterval: firstFrameInterval,
             crossfades: fades || Motion.prefersCrossfade, signposts: signposts, completion: completion
         )
+        self.fadesIntoCard = fadesIntoCard
+        if fadesIntoCard, !crossfades { wrapper.alpha = Self.cardFade(progress(of: start)) }
+    }
+
+    /// The moving page's opacity at `progress` when it fades into the card: whole until 60% of
+    /// the way, gone on landing, eased.
+    private static func cardFade(_ progress: CGFloat) -> CGFloat {
+        let t = min(max((progress - 0.6) / 0.4, 0), 1)
+        return 1 - t * t * (3 - 2 * t)
     }
     #endif
 
@@ -524,7 +536,11 @@ public final class TabGalleryTransition {
             wrapper.layer.removeAnimation(forKey: Self.ringKey)
             wrapper.layer.borderWidth = edgeWidth * max(0, (t - 0.7) / 0.3)
         }
+        #if DEBUG
+        wrapper.alpha = fadesIntoCard ? Self.cardFade(progress) : 1
+        #else
         wrapper.alpha = 1
+        #endif
         if let cards = content.first {
             // The other cards move with the finger too: the stack is one surface.
             cards.transform = zoomTransform(for: cards, progress: progress)

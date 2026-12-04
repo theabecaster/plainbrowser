@@ -85,6 +85,7 @@ import Testing
         let tags = OpenGraph.parse(html)
         #expect(tags["og:title"] == "NASA on Instagram: &quot;It takes two to tango&quot;")
         #expect(tags["og:image"] == "https://cdn.example.com/a.jpg")
+        #expect(OpenGraph.imageURL(["og:image": "https://cdn.example.com/a.jpg?a=1&amp;oe=2"])?.query == "a=1&oe=2")
         #expect(tags["description"] == "desc")
         #expect(tags["title"] == "NASA &amp; friends")
         var card = PostCard(url: URL(string: "https://www.instagram.com/p/CUyGAcRJBLx/")!, platform: .instagram)

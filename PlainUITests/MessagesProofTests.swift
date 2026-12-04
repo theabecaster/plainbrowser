@@ -78,7 +78,7 @@ final class MessagesProofTests: XCTestCase {
         pause(1.5)
         app.terminate()
         let relaunched = launch("hub", reset: false)
-        let close = relaunched.buttons["Close"].firstMatch
+        let close = relaunched.buttons["proofHubClose"].firstMatch
         if close.waitForExistence(timeout: 10) { close.tap() }
         let backAgain = relaunched.buttons["back"]
         XCTAssertTrue(backAgain.waitForExistence(timeout: 15))

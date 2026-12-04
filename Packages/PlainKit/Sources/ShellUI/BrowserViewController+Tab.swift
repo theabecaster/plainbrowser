@@ -137,6 +137,13 @@ extension BrowserViewController {
     func performBack() {
         guard let tab = currentTab else { return }
         dropLaunchCover(animated: true)
+        #if DEBUG
+        // The Messages proofs' post tab on its first page zooms back into its card (after Reader,
+        // the page's own history and a summary's source, as the chain below orders them).
+        if !isShowingReader, !tab.canGoBack, summaryUI.returnTab !== tab, proofReturnsToConversation(tab) {
+            return proofBackToConversation(tab)
+        }
+        #endif
         if isShowingReader {
             closeReader(animated: true)
         } else if tab.canGoBack {
@@ -145,23 +152,9 @@ extension BrowserViewController {
             // A source opened from a summary: Back closes it and the summary comes back.
             closeTab(tab, offer: .undoOnly)
             reopenSummary()
-        } else if proofBacksToConversation(tab) {
-            // Debug: the Messages proofs' post tab zoomed back into its card.
         } else if returnsToOpener(tab) {
             closeReturningToOpener(tab)
         }
-    }
-
-    /// Debug (Messages proofs): Back on a post tab's first page zooms it back into its card.
-    /// Always false in Release.
-    private func proofBacksToConversation(_ tab: Tab) -> Bool {
-        #if DEBUG
-        guard proofReturnsToConversation(tab) else { return false }
-        proofBackToConversation(tab)
-        return true
-        #else
-        return false
-        #endif
     }
 
     /// Back on a link-opened tab's first page closes it and shows its opener with a pop: the

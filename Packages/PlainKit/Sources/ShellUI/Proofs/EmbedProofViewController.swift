@@ -150,12 +150,11 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         address.text = link.url.absoluteString
         standIn.text = "\(link.platform.displayName) \(link.kind.rawValue)\nLoading…"
         standIn.isHidden = false
-        result = proofs.embedResults[index] ?? EmbedProofResult(
+        // Every look at a link measures afresh; only an earlier verdict stays until changed.
+        result = EmbedProofResult(
             url: link.url.absoluteString, platform: link.platform.rawValue, expectedKind: link.kind.rawValue,
-            autoVerdict: "none", context: proofs.context()
+            verdict: proofs.embedResults[index]?.verdict, autoVerdict: "none", context: proofs.context()
         )
-        // A second look at a link starts its measures over; its verdict stays until changed.
-        result?.context = proofs.context()
         guard let social = SocialLink(link.url), let page = EmbedHostPage(social) else {
             result?.failure = "not an embeddable link"
             updateMetrics()

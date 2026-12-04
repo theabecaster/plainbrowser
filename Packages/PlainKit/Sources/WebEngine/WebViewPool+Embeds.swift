@@ -197,6 +197,12 @@ final class EmbedHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
             return (.cancel, preferences)
         }
+        // A link the user tapped inside the embed leaves it, even when it targets the embed's own
+        // frame: the post frame loads it as the full site.
+        if action.navigationType == .linkActivated {
+            report(scheme == "https" || scheme == "http" ? .leftEmbed(url, tapped: true) : .refusedScheme(url))
+            return (.cancel, preferences)
+        }
         // The embed's own frame: https pages (and the blank pages frames start on).
         if scheme == "https" || scheme == "about" || scheme == "blob" || scheme == "data" {
             if scheme == "https", let url { report(.frameNavigation(url)) }

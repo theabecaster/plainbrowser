@@ -73,6 +73,8 @@ extension BrowserViewController {
             if let state { proofs.zoomState = state }
             // Openers of tabs that are gone (closed while the proof was off) are dropped.
             proofs.zoomState.openers = proofs.zoomState.openers.filter { self.session.tabs.existingTab($0.key) != nil }
+            // A restored post tab's Back now goes to its conversation.
+            self.updateButtons()
             switch ProofsController.requestedProof {
             case "zoom": showProofConversation()
             default: showProofHub(opening: ProofsController.requestedProof)
@@ -124,6 +126,8 @@ extension BrowserViewController {
     func showProofConversation() {
         guard proofs != nil else { return }
         Signposts.signposter.emitEvent(Signposts.proofOpen, "zoom")
+        // The field and its keyboard close: the conversation is the screen.
+        if isEditingAddress { endAddressEditing() }
         let conversation = proofConversation()
         let fresh = conversation.view.isHidden
         view.bringSubviewToFront(conversation.view)
@@ -151,9 +155,10 @@ extension BrowserViewController {
         let interval = Signposts.signposter.beginInterval(Signposts.messagesOpenPost)
         let firstFrame = Signposts.signposter.beginInterval(Signposts.messagesOpenPostFirstFrame)
         if isEditingAddress { endAddressEditing() }
-        let tab = session.tabs.newTab()
+        // A tab with its address from the start: an empty one would open the search field.
+        let tab = session.tabs.newTab(url: card.url)
         show(tab)
-        tab.load(card.url)
+        if tab.url == nil { tab.load(card.url) }
         proofs.zoomState.openers[tab.id] = ProofOpener(conversationID: ProofConversationViewController.conversationID, messageID: message.id)
         proofs.saveZoomState()
         // After `show`: the web view is attached and carries the page's insets.
@@ -192,7 +197,11 @@ extension BrowserViewController {
             }
         case .gallery:
             // Turned back to the card mid-way (a tap on the moving page): the tab goes.
-            view.bringSubviewToFront(conversation.view)
+            if isShowingGallery {
+                conversation.view.isHidden = true
+            } else {
+                view.bringSubviewToFront(conversation.view)
+            }
             setChromeHiddenForGallery(false, animated: false)
             if let tab {
                 proofs.zoomState.openers[tab.id] = nil
@@ -227,7 +236,10 @@ extension BrowserViewController {
     /// Back on a post tab's first page: the page zooms back into its card, or fades when the card
     /// is gone (deleted, or the conversation with it).
     func proofBackToConversation(_ tab: Tab) {
+        // Busy (a zoom runs, the switcher or a sheet is up, another tab is on screen): nothing.
+        guard let proofs, proofs.zoom == nil, !isShowingGallery, presentedViewController == nil, tab === currentTab else { return }
         guard let transition = proofBeginBack(tab) else {
+            // The page could not be pictured: Back still goes, without the zoom.
             proofs?.zoomState.openers[tab.id] = nil
             proofs?.saveZoomState()
             closeTab(tab, offer: .undoOnly)
@@ -261,7 +273,7 @@ extension BrowserViewController {
             itemID: opener.messageID, source: conversation, container: view, snapshot: snapshot,
             pageFrame: pageClip.convert(pageClip.bounds, to: view), contentTop: session.pool.obscuredTop(for: tab),
             from: .page, fades: fades, signposts: (Signposts.messagesBackToConversation, Signposts.messagesBackFirstFrame),
-            interval: interval, firstFrameInterval: firstFrame
+            fadesIntoCard: true, interval: interval, firstFrameInterval: firstFrame
         ) { [weak self, weak tab] end in
             self?.proofBackEnded(at: end, tab: tab, generation: generation)
         }
@@ -284,16 +296,21 @@ extension BrowserViewController {
         proofs.zoom = nil
         switch end {
         case .gallery:
-            // In the card: the conversation is the screen now, the tab goes.
+            // The switcher came up meanwhile: it is the screen; the conversation steps aside.
+            guard !isShowingGallery else {
+                conversation.view.isHidden = true
+                setChromeHiddenForGallery(false, animated: false)
+                return
+            }
+            // In the card: the conversation is the screen now, the tab goes, unless it changed
+            // meanwhile (navigated, Reader, another tab on screen): then it stays, under it.
             view.bringSubviewToFront(conversation.view)
             setChromeHiddenForGallery(false, animated: false)
-            if let tab {
+            if let tab, session.tabs.existingTab(tab.id) != nil, proofMayCloseForBack(tab) {
                 proofs.zoomState.openers[tab.id] = nil
                 proofs.saveZoomState()
-                if session.tabs.existingTab(tab.id) != nil {
-                    dropLaunchCover(animated: false)
-                    closeTab(tab, offer: .undoOnly)
-                }
+                dropLaunchCover(animated: false)
+                closeTab(tab, offer: .undoOnly)
             }
         case .page:
             // Back on the page (the swipe let go short, or a tap turned it): the conversation

@@ -97,6 +97,12 @@ final class ProofConversationViewController: UIViewController, UICollectionViewD
         header.addSubview(glass)
         header.addSubview(titleLabel)
         view.addSubview(header)
+        // The list softens under the header as it scrolls there (the system's top edge effect).
+        let edge = UIScrollEdgeElementContainerInteraction()
+        edge.scrollView = collectionView
+        edge.edge = .top
+        header.addInteraction(edge)
+        collectionView.topEdgeEffect.style = .soft
         NSLayoutConstraint.activate([
             collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),

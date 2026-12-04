@@ -187,6 +187,12 @@ public enum OpenGraph {
         return values
     }
 
+    /// The card's picture: `og:image` (else `twitter:image`), its entities decoded (Instagram's
+    /// signed links carry `&amp;`, and a link left encoded is refused by the CDN).
+    public static func imageURL(_ tags: [String: String]) -> URL? {
+        (tags["og:image"] ?? tags["twitter:image"]).map(HTMLEntities.decode).flatMap(URL.init(string:))
+    }
+
     /// The value of attribute `name` in a tag's text, quoted or not.
     static func attribute(_ name: String, in tag: Substring) -> String? {
         var search = tag.startIndex

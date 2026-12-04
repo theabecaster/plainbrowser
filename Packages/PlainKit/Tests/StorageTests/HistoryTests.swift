@@ -19,28 +19,23 @@ extension HistoryPlace {
 }
 
 /// An in-memory database migrated only up to one release, to fill as that release left it, then
-/// migrated the rest of the way. Step 1 only: production still migrates on GRDB
-/// (`AppDatabase.grdbMigrator`), so this holds a GRDB queue; tests read and write it through
-/// `writer`, the PlainSQLite writer on the same connection. When lane M's migrator lands this
-/// becomes `InMemoryDatabase()` + `AppDatabase.migrator.migrate(_, upTo:)`, and this file's
-/// `import GRDB` goes.
+/// migrated the rest of the way.
 struct SteppedMigration {
-    private let queue: GRDB.DatabaseQueue
     let writer: any PlainSQLite.DatabaseWriter
 
     init(upTo identifier: String) throws {
-        queue = try GRDB.DatabaseQueue()
-        try AppDatabase.grdbMigrator.migrate(queue, upTo: identifier)
-        writer = PlainSQLite.makeWriter(wrapping: queue)
+        writer = try InMemoryDatabase()
+        try AppDatabase.migrator.migrate(writer, upTo: identifier)
     }
 
     /// Runs every migration after the one it stopped at.
     func finish() throws {
-        try AppDatabase.grdbMigrator.migrate(queue)
+        try AppDatabase.migrator.migrate(writer)
     }
 }
 
-// Step 1 only: SearchIndexTests (lane M) reads these plans inside GRDB closures until it is ported.
+// Step 1 only: SearchIndexTests (lane M) still reads these plans inside GRDB closures; this file's
+// `import GRDB` is for these two overloads alone. Close-out X removes them.
 extension ComplexityCurveTests {
     static func rankedPlans(in db: GRDB.Database) throws -> [[String]] { try rankedPlans(in: db.plain) }
     static func addressRangePlan(in db: GRDB.Database) throws -> [String] { try addressRangePlan(in: db.plain) }
@@ -82,8 +77,8 @@ extension ComplexityCurveTests {
         _ = try await AppDatabase.open(at: folder.appending(path: "Plain.sqlite"))
         // Reopening an up-to-date database is a no-op.
         let database = try await AppDatabase.open(at: folder.appending(path: "Plain.sqlite"))
-        let applied = try await database.grdbWriter.read { db in try AppDatabase.grdbMigrator.appliedMigrations(db) }
-        #expect(applied == AppDatabase.grdbMigrator.migrations)
+        let applied = try await database.writer.read { db in try AppDatabase.migrator.appliedMigrations(db) }
+        #expect(applied == AppDatabase.migrator.identifiers)
     }
 }
 

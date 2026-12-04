@@ -120,8 +120,8 @@ extension AppDatabase {
                     let address = visit.url.absoluteString
                     if clears.contains(where: { $0.covers(url: address, at: visit.visitedAt) }) { continue }
                     try visit.insert(db)
-                    try HistoryPlace.recordVisit( // BRIDGE
-                        url: visit.url, title: visit.title, at: visit.visitedAt, weight: visit.kind.weight, in: db.grdb)
+                    try HistoryPlace.recordVisit(
+                        url: visit.url, title: visit.title, at: visit.visitedAt, weight: visit.kind.weight, in: db)
                 case .pick(let input, let url, let date):
                     try InputHistory.recordPick(input: input, url: url, at: date, in: db)
                 case .trackers(let trackers, let site, let date):
@@ -238,7 +238,7 @@ extension AppDatabase {
         let historyIndex = historyIndex
         return try await writer.read { db in
             // Either index finds the same pages; the first one joins on the page's id.
-            let firstIndex = try historyIndex.readsFirstIndex(db.grdb) // BRIDGE
+            let firstIndex = try historyIndex.readsFirstIndex(db)
             let (index, key) = firstIndex ? (Schema.historySearch, "id") : (Schema.historyRanked, "searchOrder")
             // The index finds the pages; their visits come from `historyVisit_on_url`, and the
             // newest `limit` are kept with a top-N sort.
@@ -322,7 +322,7 @@ extension AppDatabase {
         let historyIndex = historyIndex
         return try await writer.read { db in
             try Self.historyMatches(
-                query, limit: limit, firstIndex: historyIndex.readsFirstIndex(db.grdb), in: db) // BRIDGE
+                query, limit: limit, firstIndex: historyIndex.readsFirstIndex(db), in: db)
         }
     }
 
@@ -336,7 +336,7 @@ extension AppDatabase {
         let historyIndex = historyIndex
         return try await writer.read { db in
             var history = try Self.historyMatches(
-                query, limit: historyLimit, firstIndex: historyIndex.readsFirstIndex(db.grdb), in: db) // BRIDGE
+                query, limit: historyLimit, firstIndex: historyIndex.readsFirstIndex(db), in: db)
             // The site itself, so `AddressBarSuggestions` can make it the top hit even when deep
             // pages on it rank higher.
             var keys = history.map { AddressBarSuggestions.addressKey($0.url) }

@@ -436,6 +436,10 @@ struct FuzzGenerator {
                 guard case .sql(let sql, let arguments, _, _) = statement else { return false }
                 if FuzzTemplates.transactions.contains(sql) && !FuzzTemplates.savepoints.contains(sql) { return true }
                 if sql.contains("OR ROLLBACK") { return true }
+                // KNOWN (Z2): a COMMIT that fails (a deferred foreign key) with two writing
+                // callbacks pending: GRDB reports the first callback's own write to the second
+                // as its commit; the step 2 backend reports the rollback to both (seed 121156).
+                if sql.contains("defer_foreign_keys") { return true }
                 return sql.contains("INTO keyValue") && arguments.positional.contains { value in
                     if case .text(let key) = value { return ["rollback", "abort", "fail"].contains(key) }
                     return false

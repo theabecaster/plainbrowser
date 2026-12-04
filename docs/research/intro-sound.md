@@ -1,6 +1,6 @@
 # Intro soundtrack
 
-Status: plan, revision 2 (after Codex plan review 1), 2026-12-04, branch `msg-intro-sound` (based on `messages`).
+Status: plan, revision 3 (after Codex plan review 1 and the owner's update-intro scope), 2026-12-04, branch `msg-intro-sound` (based on `messages`).
 
 Owner, 2026-12-04: the onboarding intro, the Messages update intro and the Passport sign-up get
 a premium background soundtrack: real instruments, soft jazz such as bossa nova, matched to the
@@ -19,6 +19,8 @@ performant, pleasant way to do something like this and implement it properly wit
 - **No mute control.** The Silent switch and the volume buttons are the controls (`.ambient`).
 - **Silent when it should be:** Silent switch, the user's own audio playing, VoiceOver, a call,
   Plain not active, headphones pulled, a page playing sound.
+- **Update intros of any length:** a five-rung ladder of scenes, picked from the slide count at
+  run time; a new update intro needs no new render (§2).
 - **Ready for haptics:** the score's notes ship as JSON beside the clips, and the engine
   publishes its clock and every transition, for a later Core Haptics companion (§5, §6).
 - **Cost:** about 1.8 MB of AAC in the app (budget 2 MB). Nothing runs before the first frame.
@@ -110,13 +112,51 @@ The sun climbs a little on each step of the intro; the band grows with it.
 | `icon` | Pick your icon | in | in | in | in | | Color |
 | `blocking` | The page, minus the junk | in | in | in | | in | The tune, over a clear band (the Rhodes steps out, as the clutter does) |
 | `browseForMe` | Browse for Me | in | in | in | in | in | Everyone |
-| `messages` | The Messages step, the update intro, Passport's offer | in | in | in | in | low | Warm, with the tune behind |
+| `messages` | Onboarding's Messages step, Passport's offer from the chip | in | in | in | in | low | Warm, with the tune behind (the same mix as `update-4`) |
 | `passportHandle` | Typing a handle | in | in | | low | | Thinner while the user types |
 | `passportPrint` | The print | in | in | in | in | in | Everyone, for the stamp |
 | `defaultBrowser` | Make Plain your default | in | in | in | in | in | Everyone |
 
 Exact gains per scene come from the render script, which trims each scene so its loudness lands
 in the target window (§4), and are written to the manifest. The engine reads them.
+
+### Update intros: any number of slides (owner, 2026-12-04)
+
+The update intro becomes a reusable "what's new" screen: Messages today, later one for each
+feature the owner picks, each with 1 to N slides, each shown once. The music must work for any
+of them **with no new render**. Layers make that free: every slide plays the same loop, so
+slides can come in any number and any order. Onboarding keeps its own fixed score (the table
+above).
+
+- **A ladder of five scenes**, `update-1` to `update-5`, from guitar and bass up to the whole
+  band, each trimmed to the loudness window by the render script like any scene.
+- **The slide count picks the rungs at run time.** `Cue.update(slide: i, of: n)` (i from 0) is
+  rung `round(i / (n - 1) x 4)`: the first slide is always rung 1 and the last always rung 5,
+  with the rungs between spread evenly. With more than five slides, neighbors share a rung (the
+  stinger still marks the change). One slide (Messages today) plays rung 4: warm, the tune low.
+- **Opening:** the fade-in on the first slide's scene. **Transitions:** the stingers, as in
+  onboarding; going back a slide is the same call. **Ending:** `end(.resolve)` or `.fade`.
+- **Within a slide** a feature may still use a named cue for a state of its own (Messages:
+  `passportHandle`, `passportPrint`) and the `stamp` accent.
+
+| Slides | Rungs played |
+|---|---|
+| 1 | 4 |
+| 2 | 1, 5 |
+| 3 | 1, 3, 5 |
+| 4 | 1, 2, 4, 5 |
+| 5 | 1, 2, 3, 4, 5 |
+| 8 | 1, 2, 2, 3, 3, 4, 4, 5 |
+
+| Rung | guitar | bass | brushes | rhodes | vibes |
+|---|---|---|---|---|---|
+| `update-1` | in | in | | | |
+| `update-2` | in | in | in | | |
+| `update-3` | in | in | in | in | |
+| `update-4` | in | in | in | in | low |
+| `update-5` | in | in | in | in | in |
+
+The pure function that maps (slide, count) to a rung is unit tested for every count from 1 to 12.
 
 ### One-shots
 
@@ -209,7 +249,7 @@ A new leaf target `Soundtrack` (depends on `BrowserCore` for `FixedChoices` and 
     public func events() -> AsyncStream<Event>
 }
 @MainActor public final class Run {              // one presentation's music
-    public func move(to cue: Cue)                // a slide change: mix ramp + stinger
+    public func move(to cue: Cue)                // a slide change: mix ramp + stinger. Cue.update(slide:of:) for update intros
     public func accent(_ accent: Accent)         // .stamp
     public func end(_ ending: Ending)            // .resolve, .fade, .cut
 }
@@ -377,7 +417,7 @@ code and the audio cannot disagree.
 | Surface | Calls | Built |
 |---|---|---|
 | First-run intro | `prepare` when the first frame has committed; `begin(.splash)` in `playSplash`; `move(to:)` in `stepChanged`; `end` when the model finishes | This lane |
-| Update intro (`flavor: .messagesOnly`) | `begin(.messages, pageAudioPlaying:)` when its window shows; `move` to `.passportHandle`, `.passportPrint`; `accent(.stamp)`; `end(.resolve)` on Done, `.fade` on Not Now and escape, `.cut` on `dismissForCommand` | Phase 1 of Messages |
+| Update intro (any feature, 1 to N slides) | `begin(.update(slide: 0, of: n), pageAudioPlaying:)` when its window shows; `move(to: .update(slide: i, of: n))` on each slide; for Messages `move` to `.passportHandle`, `.passportPrint`; `accent(.stamp)`; `end(.resolve)` on Done, `.fade` on Not Now and escape, `.cut` on `dismissForCommand` | Phase 1 of Messages |
 | Passport sign-up from the chip | The same cues, only while signed out, ending when the sheet closes; at most once per launch, so a second visit is quiet. Not on Passport when signed in | Phase 1 of Messages |
 
 **The finish.** `IntroModel.finish(completed:)` today drops `completed` before the view

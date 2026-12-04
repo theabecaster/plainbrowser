@@ -1,6 +1,6 @@
 # Intro soundtrack
 
-Status: plan, revision 1, 2026-12-04, branch `msg-intro-sound` (based on `messages`).
+Status: plan, revision 2 (after Codex plan review 1), 2026-12-04, branch `msg-intro-sound` (based on `messages`).
 
 Owner, 2026-12-04: the onboarding intro, the Messages update intro and the Passport sign-up get
 a premium background soundtrack: real instruments, soft jazz such as bossa nova, matched to the
@@ -13,14 +13,16 @@ performant, pleasant way to do something like this and implement it properly wit
   sampled instruments: nylon guitar, upright bass, brushes and shaker, Rhodes, vibraphone.
 - **Adaptive by layers.** The five stems play in sample sync for the whole intro. A slide is a mix
   of them (a *scene*). A slide change ramps the mix at once and lands a short vibraphone figure
-  (a *stinger*) on the next eighth note, at most 0.31 s after the tap. The UI never waits.
+  (a *stinger*) on the next eighth note, at most about 0.34 s after the tap. The UI never waits.
 - **Holds forever.** Every scene is the same seamless loop; a slide can stay up for an hour.
 - **Ending:** Let's Go lands a resolving D6/9 chord with the dissolve. Skip and Not Now fade out.
 - **No mute control.** The Silent switch and the volume buttons are the controls (`.ambient`).
 - **Silent when it should be:** Silent switch, the user's own audio playing, VoiceOver, a call,
   Plain not active, headphones pulled, a page playing sound.
+- **Ready for haptics:** the score's notes ship as JSON beside the clips, and the engine
+  publishes its clock and every transition, for a later Core Haptics companion (§5, §6).
 - **Cost:** about 1.8 MB of AAC in the app (budget 2 MB). Nothing runs before the first frame.
-  The engine streams from disk (about 2 MB of memory) and is torn down when the intro ends.
+  The engine streams from disk (a few MB of memory, measured in §8) and is torn down when the intro ends.
 - **Engine:** `AVAudioEngine` with one `AVAudioPlayerNode` per stem and one for stingers, in a
   new leaf module `Soundtrack`. No dependency.
 - **Sources:** rendered offline with FluidSynth 2.6.3 from MuseScore_General.sf3 (MIT). Only the
@@ -41,9 +43,11 @@ starts to move on the tap and the stinger lands inside the step's own entrance (
 0.12 to 0.72 s after the tap, `IntroMotion`).
 
 **A stinger that fits any bar.** The loop's chords are Dmaj9, Dmaj9, Em9, A13, F#m7, Bm9, Em9,
-A13 (I, I, ii, V, iii, vi, ii, V; all diatonic). The notes A, C#, E, F# are a chord tone or a
-soft extension of every one of them, so a figure built only from those four notes is in key at
-any eighth note of the loop. No per-chord variants are needed.
+A13 (I, I, ii, V, iii, vi, ii, V; all diatonic). The notes E, F#, A, B are a chord tone or a
+soft extension of every one of them, and none is a semitone from any chord tone (C# is left out:
+it rubs against the D of Em9). A figure built only from those four notes is in key at any eighth
+note of the loop. No per-chord variants are needed. Diatonic is not yet pleasant: the tune's
+long notes are kept off the stinger's register, and the lead listens to every entry (§8).
 
 ### Apple's playback APIs
 
@@ -118,12 +122,13 @@ in the target window (§4), and are written to the manifest. The engine reads th
 
 | Clip | Sound | When | Timing |
 |---|---|---|---|
-| `step-1`, `step-2`, `step-3` | Vibraphone with a quiet guitar harmonic: four notes of A, C#, E, F#, rising, each a different inversion | A scene change, in rotation | Next eighth note |
-| `ending` | Guitar strum, bass D and vibraphone: D6/9, let ring 3.5 s | Let's Go, Done | Next eighth note, while the stems fade over the dissolve |
-| `stamp` | One low soft vibraphone note (A) with a brushed tap | The Passport print's stamp | At once: one note is free of the grid, and the stamp must not wait |
+| `step-1`, `step-2`, `step-3` | Vibraphone with a quiet guitar harmonic: four notes of E, F#, A, B, rising, each a different inversion | A scene change, in rotation | Next eighth note |
+| `ending` | One beat of pickup (bass D, three vibraphone notes), then a guitar strum and vibraphone on D6/9, let ring 3.5 s | Let's Go, Done | Next eighth note, while the stems fade over 0.7 s |
+| `stamp` | One low soft vibraphone note (A) with a brushed tap, on its own voice | The Passport print's stamp | At once: one note is free of the grid, and the stamp must not wait |
 
 A stinger is skipped when the last one began under two beats (1.25 s) earlier, so tapping Next
-quickly gives a moving mix, not a pile of figures.
+quickly gives a moving mix, not a pile of figures. Stingers alternate between two voices and the
+stamp and ending have a third, so no clip cuts another's ring (§6).
 
 ## 3. Music and motion
 
@@ -134,13 +139,13 @@ the music's clock.
 |---|---|---|
 | Splash starts (`playSplash`) | The mark assembles, 1.12 s | `begin(.splash)`: the guitar fades in over 1.2 s. Starts when the engine is ready (about 0.1 to 0.2 s later); the splash never waits for it |
 | First step (the dawn opens, 0.85 s spring) | `IntroMotion.dawn` | `move(to: .promise)`: mix ramps over 0.6 s, stinger on the next eighth |
-| Next (exit 0.3 s, parts from 0.12 s, settled 0.72 s) | `IntroMotion.exit`, `.enter` | `move(to:)`: the ramp starts on the tap and ends as the parts settle; the stinger lands 0 to 0.31 s after the tap, inside the entrance |
+| Next (exit 0.3 s, parts from 0.12 s, settled 0.72 s) | `IntroMotion.exit`, `.enter` | `move(to:)`: the ramp starts on the tap and ends as the parts settle; the stinger lands 0.02 to 0.34 s after the tap, inside the entrance |
 | Fold, unfold, rotation | Parts rebuilt in place | Nothing: same scene |
-| Let's Go (dissolve 0.5 s, `success` haptic) | `dissolve` | `end(.resolve)`: stems fade over 0.5 s, the ending chord lands on the next eighth and rings out over the search field. The engine is torn down when it has rung out |
-| Skip, Not Now, Set as Default | Dissolve, no haptic | `end(.fade)`: 0.5 s fade, no chord, as the haptics rule (completion only) |
+| Let's Go (dissolve 0.5 s, `success` haptic) | `dissolve` | `end(.resolve)` on the tap: stems fade over 0.7 s (the lift plus the dissolve), the ending starts on the next eighth and rings out over the search field. The engine is torn down when it has rung out |
+| Skip, Not Now, Set as Default | Dissolve, no haptic | `end(.fade)`: 0.7 s fade, no chord, as the haptics rule (completion only) |
 | Reduce Motion | 0.2 s crossfades | The same music: sound is not motion |
 
-Why the eighth note and not the beat or the bar: the wait is at most 312 ms and 156 ms on
+Why the eighth note and not the beat or the bar: the wait is at most about 340 ms and 170 ms on
 average, shorter than a step's entrance, so the figure always lands with the arriving parts. A
 beat (625 ms) could land after they settle; a bar (2.5 s) would be a different moment.
 
@@ -195,75 +200,154 @@ A new leaf target `Soundtrack` (depends on `BrowserCore` for `FixedChoices` and 
 ```swift
 @MainActor public final class Soundtrack {
     public static let shared: Soundtrack
-    public func prepare()                       // after the first frame: opens files off the main thread
-    public func begin(_ cue: Cue, pageAudioPlaying: Bool = false)
-    public func move(to cue: Cue)               // a slide change: mix ramp + stinger
-    public func accent(_ accent: Accent)        // .stamp
-    public func end(_ ending: Ending)           // .resolve, .fade
-    public func pageAudioBegan()                // a page started to play sound: go silent
-
-    public private(set) var audibility: Audibility   // observable, see below
-    public var timeline: Timeline? { get }           // the shared clock, see below
-    public func events() -> AsyncStream<Event>       // began, moved(cue, at beat), accent, ended
+    public func prepare()                        // after the first frame; opens files off the main thread
+    public func begin(_ cue: Cue, pageAudioPlaying: Bool = false) -> Run
+    public func pageAudioBegan()                 // any tab in any window became audible: hand the session over
+    public var muted: Bool                       // an input for a later glyph (haptics lane); false today
+    public var silentSwitchOn: Bool?             // an input; nil: unknown (see "The clock")
+    public private(set) var audibility: Audibility
+    public func events() -> AsyncStream<Event>
+}
+@MainActor public final class Run {              // one presentation's music
+    public func move(to cue: Cue)                // a slide change: mix ramp + stinger
+    public func accent(_ accent: Accent)         // .stamp
+    public func end(_ ending: Ending)            // .resolve, .fade, .cut
 }
 ```
 
-- **Three pieces.** `SoundtrackRules` (a pure state machine: events in, commands out; unit
-  tested), `SoundtrackGraph` (the engine, nodes, loop scheduling and one-shot scheduling; used
-  in real time and offline in tests) and `SoundtrackPlayer` (an actor on its own serial queue
-  that owns the graph, the audio session and the fades). The main thread only sends messages.
-- **Start.** `prepare()` opens the five files and decodes the one-shots (about 1 MB) on the
-  actor's queue. `begin` sets the session, starts the engine, starts every node with one
-  `play(at:)` time and ramps to the scene. All off the main thread.
-- **Loop.** Each stem node always has two passes queued; a pass's completion queues the next.
-- **Clock.** Every node starts on the same sample, so player time is the music's clock: the
-  loop's position is `playerTime mod 960 000`. A one-shot is scheduled at a sample time on that
-  clock: the next multiple of an eighth (15 000 samples) at least 30 ms ahead.
-- **Ramps.** Stem volumes step every 16 ms on the actor's queue; the mixer smooths each step.
+### Ownership and lifetime
+
+- **A run is one presentation's music** (the intro, the update slice, one Passport sign-up).
+  `begin` returns it; the presenting view controller keeps it and calls `end` from every exit
+  (finish, skip, a link's `dismissForCommand`, the sheet closing, scene disconnection, `deinit`).
+  `.cut` is for a command or a disconnection: silent within 30 ms, no ending.
+- **Generations.** Every `begin` takes the next generation number. Everything asynchronous
+  carries it and returns at once when it is stale: preparation, the engine start, loop refills
+  (a stopped node also calls its completions), ramps, one-shot scheduling, system notifications
+  and teardown. A `Run` whose generation is not current does nothing. A new `begin` while an old
+  run is ringing out cuts the old one first; the old run's teardown can never stop the new one.
+- **Terminal states.** After `end`, a run never sounds again: an interruption ending, a return
+  to the foreground or a late preparation finds the generation ended and does nothing.
+
+### The audio session
+
+- Category `.ambient`, mode default, no options, set once before the engine starts. Starting
+  the engine activates the session.
+- **Plain never deactivates the session and never puts a category back.** An idle `.ambient`
+  session interrupts nobody, so there is nothing to give back, and stale cleanup can then never
+  undo a session WebKit took in the meantime. WebKit sets `.playback` itself when a page plays
+  (`media-playback.md`); dictation sets its own.
+- **Handing over to a page.** `begin(pageAudioPlaying: true)` never touches the session or the
+  engine. `pageAudioBegan()` (the shell calls it when any tab in any window becomes audible, also
+  during preparation or the ending's ring-out) cuts the run and marks it handed over: from then on
+  it changes nothing. As a second guard, before the engine is started or restarted the category is
+  read: if it is no longer `.ambient`, someone else owns the session and the run goes silent.
+
+### Pieces
+
+- `SoundtrackRules`: a pure state machine. Events in (begin, move, accent, end, every condition
+  below), commands out (start, ramp, schedule, stop). Unit tested.
+- `SoundtrackGraph`: the engine, the nodes, loop and one-shot scheduling, gains. Not `Sendable`;
+  it knows nothing about time of day. Used by the player in real time and by tests offline.
+- `SoundtrackPlayer`: an actor whose executor is its own `DispatchSerialQueue` (a custom
+  `unownedExecutor`), so blocking audio calls never run on the main thread or the shared pool,
+  and commands run in the order sent. It owns the graph and the session. Only `Sendable` values
+  cross: commands in, `Audibility`, `Timeline` and events out.
+- `Soundtrack` and `Run`: the main-actor face. They only send messages.
+
+### The graph
+
+- Eight player nodes into the main mixer: five stems and three one-shot voices. Every connection
+  uses the files' format (48 kHz, stereo, float); the mixer converts to the hardware's rate.
+- **One epoch.** All eight nodes are started with the same `play(at:)` host time (offline: all
+  before the first render). Their player times are then one clock, in 48 kHz samples: the
+  *music clock*. Three clocks are kept apart in the code: player time (the music clock), node
+  time (the engine's, in hardware samples; only used to read "now") and file frames (the stem
+  file's own, offset by the pre-roll).
+- **Loop.** Each stem node gets `scheduleSegment(file, startingFrame: preRoll, frameCount:
+  960 000, at: nil, completionCallbackType: .dataConsumed)`. Two passes are queued at the start;
+  each completion (checked against the generation) queues one more, so one to two passes (20 to
+  40 s) are always ahead.
+- **One-shots.** Decoded once to PCM buffers. Scheduled with `scheduleBuffer(at:)` at a
+  player-time sample: the next multiple of an eighth (15 000 samples) that is at least the lead
+  ahead of now. The lead is two I/O buffers plus 10 ms, read from the running configuration
+  (about 20 to 30 ms). So a stinger starts at most an eighth plus the lead (about 0.34 s) after
+  the tap, plus the route's output latency, which also delays everything else heard.
+- **Voices.** Stingers alternate between two voices, so one figure's ring never cuts the next.
+  The third voice is for `stamp` and `ending`. `end` clears pending stingers (the voices are
+  stopped after a 30 ms ramp) before the ending is scheduled.
+- **Ramps.** A ramp is a value (from, to, start, duration, smoothstep). While any ramp runs, a
+  timer on the player's queue sets node volumes every 5 ms (steps under 1% of full level); a new
+  target starts from the current value. Offline, the test steps the same ramp values between
+  render chunks, so ramp shape is tested without wall time. The offline test also checks that a
+  ramp on a steady tone adds no energy above the tone (no zipper noise).
 - **End.** After the fade or the ending's ring-out: nodes stopped, engine stopped and released,
-  session deactivated with `notifyOthersOnDeactivation`, the previous category put back.
+  files closed. The session is left alone (above).
 
 ### The clock, for a second consumer (lead, 2026-12-04)
 
-`Timeline` is a small `Sendable` value: the host time of beat 0, the tempo and the loop length.
-From it anyone computes "which beat is it now" and "the host time of beat n". The stems are
-started at a host time and one-shots are placed on the same grid, and `events()` reports every
-transition with the beat it lands on. A `CHHapticAdvancedPatternPlayer` can therefore start its
-pattern at `timeline.hostTime(ofBeat:)` and place its transients for a stinger at the reported
-beat. The timeline is published even when the audio is silent, so haptics can play alone.
+A haptic companion (Core Haptics, later lane) will follow the same music. What it gets:
 
-`Audibility` says why sound is or is not coming out: `.playing`, `.silent(reason)` with reasons
-`voiceOver`, `otherAudio`, `inactive`, `interrupted`, `routeLost`, `pageAudio`, `failed`, and
-`.off`. **The Silent switch has no public API**: with `.ambient` the system mutes the output and
-tells the app nothing. So the engine takes it as an input, `Soundtrack.silentSwitchOn: Bool?`
-(nil: unknown), set by whoever can measure it (the haptics lane's research decides how), and
-reports `.silent(.silentSwitch)` when set. This lane does not detect it.
+- **`Timeline`**, a `Sendable` value published when a transport starts: `generation`, the host
+  time of beat 0 (mach time), tempo, loop length in beats, and the route's output latency.
+  It converts beat to host time and back.
+- **`Event`s**, in order, each with the generation: `started(Timeline)`, `scene(cue, atBeat)`,
+  `oneShot(clip, atBeat, hostTime)` (sent when scheduled, before it sounds; a suppressed stinger
+  sends only `scene`), `ducked(Bool)`, `stopped(reason)`. Every restart (a foreground return, an
+  interruption ending) is `stopped` then a new `started` with a new timeline from bar 1, so a
+  follower never extrapolates across a gap.
+- **Clock conversion is the follower's job, and is specified here.** Core Haptics has its own
+  clock (`CHHapticEngine.currentTime`, seconds). The follower samples it together with the host
+  clock to get an offset, converts `Timeline` host times through it, adds the timeline's output
+  latency so taps land with the sound heard, and takes a new offset whenever either engine
+  restarts (`stopped`/`started` here, the haptic engine's reset handler there).
+- **`Audibility`**: `.playing`, `.silent(reason)` (`voiceOver`, `otherAudio`, `inactive`,
+  `interrupted`, `routeLost`, `pageAudio`, `muted`, `silentSwitch`, `failed`) or `.off`.
+- **The Silent switch.** With `.ambient` the system mutes the output and tells the app nothing,
+  and there is no supported API that reads the switch (`AVAudioSession.isOutputMuted`, iOS 26,
+  is the app's own mute, not the switch). So it stays an input: `silentSwitchOn` is nil (unknown)
+  unless a later lane sets it, and then `audibility` reports `.silent(.silentSwitch)`. With the
+  switch on the engine still runs, so the timeline and events are live and haptics can follow.
+- **When the engine does not run** (VoiceOver, the user's audio, a page's audio) there is no
+  timeline. The scheduling math is pure and works from host time alone, so a transport without
+  a graph is a small addition if the haptics lane wants haptics there.
+- **`score.json`** (§5) has `"version": 1`; for every stem and one-shot, each note's onset and
+  length in samples and in beats, instrument, MIDI pitch (for the kit: the drum's name too),
+  velocity, and `wraps: true` on a note that rings past the loop's end; and each scene's gains,
+  so a haptic pattern can leave out the stems a scene mutes.
 
 ### Conditions
 
+Every condition is an input to `SoundtrackRules`. The engine runs only when the run is live and
+none of the stopping conditions holds; each time one clears, **all** of them are read again.
+
 | Condition | Behavior | Why |
 |---|---|---|
-| Silent switch on | Silent (the system mutes `.ambient`) | The switch is the control |
-| The user's audio is playing (`secondaryAudioShouldBeSilencedHint`) | Never starts; stops if it begins, returns if it ends | Never over their music; `.ambient` never interrupts or ducks it |
-| VoiceOver running | Silent, at start and if it turns on | Speech must be clear; there is no mute to find |
-| Call, Siri, alarm (interruption) | The system stops the engine. When it ends and Plain is active: starts again from bar 1 with the fade-in | A fresh phrase is the natural re-entry |
-| Plain not active (system alert, Apple's sign-in sheet, Control Center, the app switcher) | Mix fades to nothing in 0.4 s, the engine keeps its place; fades back in 0.6 s on return | Music only while Plain is in front; a fold that briefly resigns loses nothing |
-| Background | Engine torn down. On return: from bar 1, fade-in | No background audio |
-| Headphones pulled (`oldDeviceUnavailable`) | Silent for the rest of this intro | Sound must not jump to the speaker |
-| Route or format change otherwise | Engine rebuilt, fade-in | AVAudioEngine stops on a configuration change |
-| A page is playing sound (update intro, Passport over a tab) | Never starts, and never touches the session | WebKit owns the session while media plays (`media-playback.md`) |
-| The fold | Nothing | Same scene |
-| Reduce Motion | Plays | Sound is not motion |
-| Engine or session error | Silent, no retry | The intro matters more |
-| UI tests (isolated runs) | Off. `-PlainSoundtrack silent` runs the whole engine with the output at zero | Test Macs and the owner's Mac must stay quiet |
+| Silent switch on | Silent (the system mutes `.ambient`); the engine runs | The switch is the control |
+| Other audio at `begin` (`isOtherAudioPlaying` or `secondaryAudioShouldBeSilencedHint`) | Silent for the whole run. Read again only on a return from the background | Never over their music. The narrower promise is honest: the hint's notification needs an active session, which a silent run does not have, so the run does not wait for their audio to end |
+| Other audio begins mid-run (`silenceSecondaryAudioHintNotification`, begin) | Fades out in 0.4 s, silent for the rest of the run | The same |
+| VoiceOver running | Silent, at start and if it turns on; if it turns off mid-run, starts from bar 1 | Speech must be clear |
+| Session became inactive (`didBecomeInactiveNotification`; a call, Siri, an alarm) | The run stops. On `resumptionRecommendationNotification` with `shouldResume`, if the run is live and every condition allows: from bar 1 with the fade-in | iOS 27's lifecycle; the pre-27 interruption notification is deprecated and not used |
+| Plain not active (a system alert, Apple's sign-in sheet, Control Center, the app switcher, a fold if the system makes it one) | The mix fades to nothing in 0.4 s and the engine keeps its place; back in 0.6 s on return | Music only while Plain is in front; nothing is lost |
+| Background | Engine torn down. On return, if every condition allows: from bar 1, fade-in | No background audio |
+| Headphones pulled (`oldDeviceUnavailable`) | Silent for the rest of the run | Sound must not jump to the speaker |
+| `AVAudioEngineConfigurationChange` (another route or rate) | Engine rebuilt, from bar 1, fade-in | The engine stops itself on a change |
+| Media services reset | Silent for the rest of the run | Rare; the intro matters more |
+| A page is playing sound | "Handing over to a page", above | WebKit owns the session |
+| `muted` | Silent; the engine keeps running so unmuting is instant | For a later glyph |
+| A fold, a rotation, Reduce Motion | Nothing | Not a scene change; sound is not motion |
+| Engine or file error | Silent, no retry | The intro matters more |
+| UI tests (isolated runs) | Off. `-PlainSoundtrack silent` runs the whole engine with the main mixer at zero | Test Macs and the owner's Mac stay quiet |
 
 ### No mute control
 
-Decided: none. Plain adds a control only when no default can be right (`AGENTS.md`). The Silent
-switch silences it, the volume buttons set its level from the first note (an active `.ambient`
-session), it fades in rather than starting at full level, and it ends with the intro. A mute
-glyph would be one more thing on every slide for a sound that lasts under a minute, once.
-Alternative for the owner: a small speaker glyph beside Skip.
+Decided: none in this lane. Plain adds a control only when no default can be right
+(`AGENTS.md`). The Silent switch silences it, the volume buttons set its level from the first
+note, it fades in rather than starting at full level, and it ends with its screen. This holds
+for the longer journeys too (reading a step for minutes, typing a handle, an error line): the
+loop is quiet, and the switch is one move away. The haptics lane plans a glyph on these screens;
+`Soundtrack.muted` is the input it would drive, so one glyph can silence both.
+Alternative for the owner: a speaker glyph beside Skip now.
 
 ### Fixed values (`FixedChoices`)
 
@@ -272,10 +356,9 @@ Alternative for the owner: a small speaker glyph beside Skip.
 | `soundtrackEnabled` | true | The owner's ask |
 | `soundtrackFadeIn` | 1.2 s | Never starts at full level; time to reach the volume buttons |
 | `soundtrackSceneFade` | 0.6 s | Ends as a step's parts settle (0.72 s) |
-| `soundtrackEndFade` | 0.5 s | The dissolve's length |
+| `soundtrackEndFade` | 0.7 s | The step's lift (0.22 s) plus the dissolve (0.5 s): silent when the intro is gone |
 | `soundtrackDuckFade` / `soundtrackReturnFade` | 0.4 s / 0.6 s | Out faster than in |
 | `soundtrackStingerGapBeats` | 2 | One figure per tap at most when tapping fast |
-| `soundtrackSchedulingLead` | 30 ms | Three render cycles: a one-shot is never scheduled into the past |
 | `soundtrackSilentUnderVoiceOver` | true | Above |
 
 Musical values (tempo, loop length, gains) live in `score.json`, written with the clips, so the
@@ -286,36 +369,48 @@ code and the audio cannot disagree.
 | Name | Kind | What |
 |---|---|---|
 | `soundtrack.start` | Interval | `begin` to the nodes started |
-| `soundtrack.scene` | Event | The cue, and the stinger's delay in ms |
+| `soundtrack.scene` | Event | The cue, and the stinger's delay in ms (or "none") |
 | `soundtrack.end` | Interval | `end` to the engine released |
 
 ## 7. Wiring
 
 | Surface | Calls | Built |
 |---|---|---|
-| First-run intro | `prepare` when the first frame has committed; `begin(.splash)` in `playSplash`; `move(to:)` in `stepChanged`; `end(.resolve / .fade)` in `finished` | This lane |
-| Update intro (`flavor: .messagesOnly`) | `begin(.messages, pageAudioPlaying:)` when its window shows; `move` to `.passportHandle`, `.passportPrint`; `accent(.stamp)`; `end` | Phase 1 of Messages |
-| Passport sign-up from the chip | The same cues, only while signed out, ending when the sheet closes. Not on Passport when signed in | Phase 1 of Messages |
+| First-run intro | `prepare` when the first frame has committed; `begin(.splash)` in `playSplash`; `move(to:)` in `stepChanged`; `end` when the model finishes | This lane |
+| Update intro (`flavor: .messagesOnly`) | `begin(.messages, pageAudioPlaying:)` when its window shows; `move` to `.passportHandle`, `.passportPrint`; `accent(.stamp)`; `end(.resolve)` on Done, `.fade` on Not Now and escape, `.cut` on `dismissForCommand` | Phase 1 of Messages |
+| Passport sign-up from the chip | The same cues, only while signed out, ending when the sheet closes; at most once per launch, so a second visit is quiet. Not on Passport when signed in | Phase 1 of Messages |
+
+**The finish.** `IntroModel.finish(completed:)` today drops `completed` before the view
+controller hears of it. The model's `onFinish` gains the outcome, and the view controller's
+`finished()` calls `run.end(completed ? .resolve : .fade)` at that moment, the tap. The stems
+fade over 0.7 s from the tap, which is the step's lift (0.22 s) plus the dissolve (0.5 s). The
+ending clip opens with one beat of pickup (bass D and three vibraphone notes from the safe set)
+and its chord lands a beat in, when the stems are nearly gone, so the D6/9 never sits on top of
+another chord. The window's teardown and scene disconnection call `end(.cut)`.
 
 Journeys: a new user (the whole intro); a new user who skips (fade); an updater (the Messages
 scene alone, once); someone with music playing (silence throughout); the Silent switch (silence);
-VoiceOver (silence); the Duo folded and unfolded mid-step (unchanged music); iPad; a call during
-the intro; leaving for Settings from the Browse for Me step and coming back (fade-in from bar 1).
+VoiceOver on, and turned on or off mid-intro; the Duo folded and unfolded mid-step, during a
+ramp and while a sign-in sheet is up; iPad; a call during the intro; leaving for Settings from
+the Browse for Me step and coming back (fade-in from bar 1); a link arriving while the update
+slice is up (cut); reading one step for minutes (the loop holds); a second Passport visit (quiet).
 
 ## 8. Checks
 
 | What | How |
 |---|---|
-| Audio | `scripts/check-soundtrack.swift`: §4, on the shipped files |
-| Scheduler math | Unit tests: next eighth with the lead, loop position, the stinger gap, timeline round trips |
-| State machine | Unit tests: every condition in §6 in and out, in each phase |
-| Manifest | Unit test: every cue has a scene, every file exists and has the manifest's length |
-| The real graph | Unit test, offline render: stems stay in sync over two loop passes, the seam equals the file's own samples, a one-shot lands on the asked sample |
-| The intro, sound on and off | UI tests: the full path with `-PlainSoundtrack silent` (state reaches playing, then off) and with it off |
-| Launch and intro timings | Simulator A/B against `messages`, 3 interleaved Release rounds: `launchMs`, `searchFieldMs`, `intro.splash`, `intro.step` |
-| Memory | Footprint while a full scene plays against the same step with sound off |
+| Audio files | `scripts/check-soundtrack.swift`: §4 on the shipped files, plus every stinger against every eighth-note slot of the full mix for peak |
+| Masters are periodic | In the render script: pass 2 against pass 3 of each stem, sample by sample, before the cut. If a stem is not periodic the script crossfades the loop's last 30 ms into the samples before its start and says so |
+| Scheduler math | Unit tests: next eighth with the lead, loop position, the stinger gap, timeline round trips, ramp values and retargeting |
+| State machine | Unit tests: every condition in §6 alone and combined, in each phase; stale generations; `end` in every phase including during preparation |
+| Manifest and score | Unit test: every cue has a scene, every file exists with the manifest's length, the note data covers every stem |
+| The real graph, offline | Unit test (`enableManualRenderingMode`, the shipped AAC files): five passes, so the refill path runs three times; all stems in sync on every pass; each seam as played has no click (the same detector as the script) and matches a continuous decode of the file; a one-shot lands on the asked sample; two overlapping stingers both ring; `end` clears a pending stinger; a ramp adds no zipper noise; stopping mid-pass queues nothing more |
+| If a seam clicks | Fallback, decided now: that stem is decoded to a PCM buffer and looped with `.loops` (7.7 MB each) |
+| The intro, sound on and off | UI tests: the full path and the skip with `-PlainSoundtrack silent` (state reaches playing, then off) and with sound off; fast taps through every step |
+| Launch and intro timings | Simulator A/B against `messages`, 3 interleaved Release rounds: `launchMs` and `searchFieldMs` (no intro: the cost of linking the module must be nothing), `intro.splash`, `intro.step` with the engine running |
+| Memory and CPU | Simulator: footprint and CPU of the app on a full scene against the same step with sound off, and footprint after `end` (released). Reported as measured; the 2 MB and 1% above are estimates until then |
 | Looks the same | Captures of the intro's steps, before and after |
-| The lead, on the Duo | Listening; Silent switch; music playing; a call; fold mid-step; the device perf gate |
+| The lead, on the Duo | Listening, every eighth-note entry of a stinger and the ending from each chord; Silent switch; music playing; a call; fold mid-step; Bluetooth; memory, CPU and energy in Instruments; the device perf gate |
 
 ## 9. Licenses
 

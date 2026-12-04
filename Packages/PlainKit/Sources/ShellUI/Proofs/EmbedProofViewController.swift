@@ -127,6 +127,7 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         super.viewDidDisappear(animated)
         // Off screen, the embed goes (no web view left behind).
         guard isMovingFromParent || navigationController?.isBeingDismissed == true else { return }
+        save()
         tearDown()
     }
 
@@ -202,6 +203,8 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
     private func move(by step: Int) {
         let next = min(max(proofs.embedIndex + step, 0), links.count - 1)
         guard next != proofs.embedIndex || webView == nil else { return }
+        // What this link measured is kept even without a verdict.
+        save()
         show(next)
     }
 

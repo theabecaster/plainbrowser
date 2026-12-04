@@ -28,14 +28,34 @@ why.
 
    Results recorded in transcripts use the same encoding.
 
+4. **Ambiguous bound inputs need an exact witness** (revision 4; section 8). A value is ambiguous
+   when it is a REAL whose shortest round-trip form has more than 15 significant digits, or a TEXT
+   or BLOB containing a NUL byte.
+   - Scenarios declare every input they pass to the API through `ScenarioInputs` (`.real`, `.text`,
+     `.blob`, …).
+   - An input that is ambiguous may reach a bound argument only if the scenario also declares a
+     witness: a stored cell (table, row key, column) or a result path whose exact value (bits or
+     bytes) equals the input.
+   - `ScenarioInputCheck` enforces this and fails the scenario otherwise.
+   - It also flags every captured REAL argument whose `decodedArguments` text has 15 significant
+     digits (a possibly cut production-computed double) and every TEXT argument that ends at a NUL.
+     A flagged position needs a witness, or an entry with a reason in
+     `Goldens/lossy-positions.json`, which the lead reviews.
+
 **Rest of the design:**
-4. GRDB writers of both kinds are wrapped by one frozen adapter, `GRDBWriterAdapter`. F covers both
-   construction paths, `open` (`DatabasePool`) and `inMemory()` (`DatabaseQueue`) (section 7).
+4a. Revision 4: GRDB writers are wrapped by one frozen adapter, `GRDBWriterAdapter`, built through
+    two concrete initializers: `init(pool: GRDB.DatabasePool)` and `init(queue: GRDB.DatabaseQueue)`.
+    Each captures the concrete writer's `releaseMemory` in a closure, because GRDB 7.12 has
+    `releaseMemory()` only on the concrete types (section 7). F covers both construction paths,
+    `open` and `inMemory()`.
 5. Reader acquisition re-checks availability atomically when the waiter registers. A deterministic
    test covers a release between the two phases (section 2).
-6. From C onward, a lossless typed binding tap in `PlainSQLite` records every binding. Step 1 gates
-   check it against S0's `expanded` with an explicit lossy-position rule, and step 2 compares it
-   bit for bit with step 1 (section 8).
+6. From C onward, a lossless typed binding tap in `PlainSQLite` records every binding (section 8).
+   - **S0 to step 1** (revision 4): the SQL shape is validated first, against an allowlist pair
+     with a declared parameter mapping.
+   - Then **S0's own SQL** is re-expanded by SQLite with step 1's tapped bindings, and must equal
+     S0's `expanded` byte for byte.
+   - **Step 1 to step 2** compares the taps bit for bit.
 7. The step 1 GRDB backend keeps its internal GRDB wrapping in `PlainSQLite/Backend/`. Close-out
    (X) removes only the cross-module bridge exposure. `Backend/**` is exempt from the step 1 grep
    gate until K replaces it (sections 7 and 9).
@@ -115,7 +135,8 @@ Sources/PlainSQLite/
     DatabaseFunction.swift          DatabaseFunction
     GRDBAdapter.swift               step 1 only, backend-internal: GRDBWriterAdapter, Database(grdb:) (internal access)
     GRDBBridge.swift                step 1 only, cross-module exposure (`package`): db.grdb, Database.bridging(_:),
-                                    makeWriter(wrapping: any GRDB.DatabaseWriter). Deleted at close-out X.
+                                    makeWriter(wrapping: GRDB.DatabasePool), makeWriter(wrapping: GRDB.DatabaseQueue).
+                                    Deleted at close-out X.
     (step 2 adds, all private to Backend/: Connection.swift, SerialConnection.swift,
      OperationCancellation.swift, ReaderPool.swift, ObservationRegistry.swift, StatementCache.swift)
 
@@ -1000,14 +1021,14 @@ close-out. No code outside Storage uses them (verified by grep).
 
 | Contract | Step 1 implementation |
 |---|---|
-| `GRDBWriterAdapter` (`GRDBAdapter.swift`, internal) | **one adapter for every GRDB writer**: `init(_ writer: any GRDB.DatabaseWriter)`. It accepts a `GRDB.DatabasePool` (file databases) and a `GRDB.DatabaseQueue` (in-memory databases, `AppDatabase.swift:73`) alike. `read`, `write` and `writeWithoutTransaction` forward with `{ try body(Database(grdb: $0)) }`; GRDB keeps its cancellation. `bootstrapWrite` maps to `barrierWriteWithoutTransaction`, and `bootstrapRead` to the synchronous `read`; both are on GRDB's writer and reader protocols, so both kinds work. `releaseMemory` maps to GRDB's. `observe` is described below. A `DatabaseQueue` gives the in-memory semantics (reads under `query_only`) by itself. |
+| `GRDBWriterAdapter` (`GRDBAdapter.swift`, internal) | **one adapter for both GRDB writers**, frozen with two concrete initializers: `convenience init(pool: GRDB.DatabasePool) { self.init(pool, releaseMemory: { pool.releaseMemory() }) }`, `convenience init(queue: GRDB.DatabaseQueue) { self.init(queue, releaseMemory: { queue.releaseMemory() }) }`, and the private designated `init(_ writer: any GRDB.DatabaseWriter, releaseMemory: @escaping @Sendable () -> Void)`. GRDB 7.12 declares `releaseMemory()` only on the concrete `DatabasePool` (`G/Core/DatabasePool.swift:164`) and `DatabaseQueue` (`G/Core/DatabaseQueue.swift:136`), not on its writer protocol, so the closure is captured where the concrete type is known. The pool serves file databases, and the queue serves in-memory ones (`AppDatabase.swift:73`). `read`, `write` and `writeWithoutTransaction` forward with `{ try body(Database(grdb: $0)) }`; GRDB keeps its cancellation. `bootstrapWrite` maps to `barrierWriteWithoutTransaction`, and `bootstrapRead` to the synchronous `read`; both are on GRDB's writer and reader protocols, so both kinds work. `releaseMemory()` calls the captured closure. `observe` is described below. A `DatabaseQueue` gives the in-memory semantics (reads under `query_only`) by itself. |
 | `Database` | wraps `unowned let grdb: GRDB.Database`, created per closure call. `execute(sql:arguments:)` forwards; GRDB runs the same binding algorithm (source, section 5). `changesCount`, `totalChangesCount`, `lastInsertedRowID`, `isInsideTransaction`, `tableExists` and `checkpoint` forward. `afterNextTransaction(onCommit:onRollback:)` forwards as `grdb.afterNextTransaction(onCommit: { g in onCommit(Database(grdb: g)) }, onRollback: { g in onRollback(Database(grdb: g)) })`: both closures are `@Sendable` and capture only the `@Sendable` callbacks, never a wrapper (source: `G/Core/TransactionObserver.swift:115-125`). `trace` maps `TraceEvent.statement`. |
 | `Statement` | wraps `GRDB.Statement`. `execute` forwards. `start(arguments:)` resolves the bindings with Plain's `extractBindings`, then creates `GRDB.Row.fetchCursor(grdbStatement, arguments: StatementArguments(resolvedPositional))`. Positional values in parameter-index order bind the same in GRDB. `step()` is `try cursor.next() != nil`, then `rowGeneration += 1`. `reset()` drops the cursor; GRDB's `RowCursor.deinit` resets the statement (source: `G/Core/Row.swift:1695-1699`). `sqliteStatement` is `grdbStatement.sqliteStatement`, which is public. So decoding is Plain's code from step 1 on, and GRDB still runs its cancellation checks and observation bookkeeping on every step. |
 | `DatabasePool` | the contract initializer builds a `GRDB.DatabasePool` with today's configuration (`Configuration.label`, `prepareDatabase` running `prepare(Database(grdb:))`, default QoS) and forwards everything to an internal `GRDBWriterAdapter`. |
 | `InMemoryDatabase` | the same, over `GRDB.DatabaseQueue(configuration:)`. |
 | `observe` | `ValueObservation.tracking { try fetch(Database(grdb: $0)) }`, plus `.removeDuplicates()` when asked, consumed with `.values(in:)` into the `AsyncThrowingStream`. Debug builds assert, through `handleEvents(willTrackRegion:)`, that the region's tables equal `tracking`. |
 | `DatabaseFunction` | a `GRDB.DatabaseFunction` with `pure: false`, converting arguments both ways. |
-| `GRDBBridge.swift` (`package`, step 1 only, deleted at X) | `package static func bridging(_ db: GRDB.Database) -> Database`, `package var grdb: GRDB.Database`, `package func makeWriter(wrapping: any GRDB.DatabaseWriter) -> any DatabaseWriter`, which returns a `GRDBWriterAdapter`. These are thin `package` doors onto the internal adapter, used only by `Storage/SQLiteBridge/` and `AppDatabase.swift`. |
+| `GRDBBridge.swift` (`package`, step 1 only, deleted at X) | `package static func bridging(_ db: GRDB.Database) -> Database`, `package var grdb: GRDB.Database`, `package func makeWriter(wrapping pool: GRDB.DatabasePool) -> any DatabaseWriter` and `package func makeWriter(wrapping queue: GRDB.DatabaseQueue) -> any DatabaseWriter`, which call the matching adapter initializer. These are thin `package` doors onto the internal adapter, used only by `Storage/SQLiteBridge/` and `AppDatabase.swift`. |
 
 **Construction paths during step 1:**
 
@@ -1087,22 +1108,46 @@ enum TypedValue: Codable, Equatable {    // lossless
 }
 ```
 
-**Gate, S0 to step 1** (every lane and X):
-1. `sql` must equal the golden at the same index, or match an allowlist pair.
-2. **Re-expansion:** render the step 1 `typedArguments` into the step 1 `sql` with SQLite's own
-   rules (`%!.15g` for REAL, quoting for TEXT, cut at NUL, `x'..'` for BLOB). The result must equal
-   S0's `expanded` byte for byte. This catches any binding change that shows in the expansion:
-   wrong value, order, type or count.
-3. **Lossy positions:** a typed argument is lossy when the rendering is not injective for it,
-   meaning TEXT containing a NUL, or a REAL whose `%!.15g` text does not parse back to the same
-   bits. The gate lists every lossy position, so the set is explicit.
-   - If the statement writes, the position must be witnessed by a lossless dump cell: the written
-     value (bits or bytes) equals S0's.
-   - If the statement only reads (or its `UPDATE` changed no row), the position must be witnessed
-     by a lossless result value equal to S0's. Otherwise the gate fails with "unwitnessed lossy
-     binding", and the scenario is changed until a witness exists. Example fix: make the row match,
-     so the value comes back.
-4. `parameterNames` and `readonly` must be equal.
+**S0 input rule** (revision 4, lead decision): S0 itself cannot record exact bindings, so
+ambiguity is kept out of the S0 goldens instead.
+- **Ambiguous** means a REAL whose shortest round-trip form has more than 15 significant digits,
+  or a TEXT or BLOB containing a NUL byte. These are exactly the values `sqlite3_expanded_sql`
+  can collapse.
+- Scenarios pass every API input through `ScenarioInputs`, which records each value exactly.
+- An ambiguous input may reach a bound argument only if the scenario declares a witness: a stored
+  cell or a result path whose recorded exact value (bits or bytes, change 3) equals the input.
+- `ScenarioInputCheck` runs after every scenario and fails it on an ambiguous input that has no
+  matching witness.
+- The same check flags **captured** positions that may hide a production-computed ambiguous
+  value: a REAL whose decoded text has 15 significant digits, or a TEXT literal that ends at a NUL
+  boundary. These are matched by statement index and parameter index.
+- Each flagged position needs a witness, or an entry with its reason in
+  `Goldens/lossy-positions.json`. The lead reviews that file when S0 lands.
+
+**Gate, S0 to step 1** (every lane and X), per statement at the same index:
+1. **Shape.** If the step 1 `sql` equals S0's `sql`, the parameter mapping is the identity.
+   Otherwise the pair `(S0 sql, step 1 sql)` must match one allowlist entry exactly, and that
+   entry's shape rule is validated on its own:
+
+   | Allowlist kind | Shape rule checked | Parameter mapping |
+   |---|---|---|
+   | Projection expansion (`SELECT *`, `SELECT t.*`, key select via `RecordTable.selectByKeySQL`) | Only the result-column list differs; with it removed, both texts are byte-identical. The new list names exactly the record's `RecordTable.columns`, with the alias if any. | identity: the replaced projection contains no parameters |
+   | `RETURNING "rowid"` removed from a record upsert | The S0 text equals the step 1 text plus ` RETURNING "rowid"` | identity: the removed clause contains no parameters |
+
+   Every allowlist entry carries `kind` and `mapping`: an array where `ours[i]` binds
+   `s0[mapping[i]]`. An entry without both is rejected. A new kind needs a design change.
+2. **Bindings.** Prepare **S0's** `sql` on a scratch connection with the migrated schema. Bind step
+   1's tapped `typedArguments` through the mapping, then call `sqlite3_expanded_sql`. The result,
+   normalized, must equal S0's `expanded` byte for byte. SQLite renders both sides, so no
+   reimplemented expansion rules can drift.
+3. `parameterNames` (mapped) and `readonly` must be equal.
+4. Witnesses: the S0 input rule makes every ambiguous S0 binding visible in an exact dump cell or
+   result. A step 1 value that differs only where the expansion collapses therefore fails as a
+   dump or result difference.
+
+**Residual risk:** a change confined to the digits after the 15th of a production-computed double,
+or to the bytes after a NUL, at a read-only position listed in `lossy-positions.json`, passes the
+S0 to step 1 gate. The step 1 to step 2 gate is exact.
 
 **Gate, step 1 to step 2** (K, after rebasing): `typedArguments` are compared exactly, bit for bit
 and byte for byte, against step 1 goldens recorded at X. Step 1 has then passed the S0 gate, so
@@ -1114,10 +1159,8 @@ step 2 has a lossless oracle with no exceptions.
 - It applies the same mapping token by token to `sql`, `expanded`, the decoded and typed arguments,
   and the dumps. So relations between arguments and rows hold.
 - Statement order inside a step is kept and compared.
-- Allowlist entries (`sql-allowlist.json`) are `{grdb, ours, reason}` pairs over `sql` only. Their
-  bindings are checked like any other statement. Expected entries: builder `SELECT *` becomes an
-  explicit projection; record upserts lose ` RETURNING "rowid"`; key selects use
-  `RecordTable.selectByKeySQL`.
+- Allowlist entries (`sql-allowlist.json`) are `{grdb, ours, kind, mapping, reason}` over
+  normalized `sql`. They are validated and their bindings checked as in "Gate, S0 to step 1".
 
 **Query plans:**
 - For each distinct application `SELECT`, the replay prepares the unexpanded `sql` and binds that
@@ -1450,3 +1493,11 @@ Every finding was checked against Plain's code and the GRDB 7.12 source. All 11 
 | 7 | Lost wakeup between `.pending` and parking | correct | §2: an atomic re-check at registration (closed, idle, capacity), plus the hook-driven deterministic test |
 | 9 | Arguments reconstructed from `expanded` are lossy | correct, but a lossless capture on GRDB is impossible without production changes, which the plan forbids in S0 | §8: lossless typed tap from C on. The S0 to step 1 gate is re-expansion equality plus explicitly listed lossy positions, each needing a lossless witness. Step 1 to step 2 is exact. S0 change list at the top |
 | new | X deletes the API the step 1 backend needs | correct | §1 and §7: internal `GRDBAdapter.swift` stays until K, and X deletes only the `package` bridge. §9: `Backend/**` exempt from the grep gate until K |
+
+## Review notes (round 3, Codex; final)
+
+| # | Finding | Verdict | Where fixed |
+|---|---|---|---|
+| 9 | The loss check looked only at the new value: `1.0000000000000002` changed to `1.0` passes | correct | §8: S0 input rule with witnesses and `ScenarioInputCheck` (lead decision); re-expansion of S0's SQL with step 1's taps; exact taps from step 1 to step 2; residual risk stated |
+| B1 | `releaseMemory()` is not on GRDB's writer protocol | correct (`DatabasePool.swift:164`, `DatabaseQueue.swift:136`) | §7: concrete `init(pool:)` and `init(queue:)` capture a release closure; two `makeWriter(wrapping:)` overloads |
+| B2 | Re-expanding step 1 SQL rejects allowlisted shape changes | correct | §8: shape validated per allowlist kind with a parameter mapping (both current kinds: identity, no parameters), then S0's SQL is re-expanded with step 1's bindings |

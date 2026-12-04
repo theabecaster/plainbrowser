@@ -215,6 +215,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -227,6 +228,7 @@
           ],
           "expanded" : "SELECT value FROM syncState WHERE key = 'deviceID'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -240,6 +242,7 @@
           ],
           "expanded" : "INSERT INTO syncState (key, value) VALUES ('deviceID', x'3c757569643a313e')",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -253,6 +256,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -275,6 +279,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -287,6 +292,7 @@
           ],
           "expanded" : "SELECT value FROM syncState WHERE key = 'deviceID'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -299,6 +305,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -392,6 +399,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -405,6 +413,7 @@
           ],
           "expanded" : "INSERT OR REPLACE INTO syncState (key, value) VALUES ('tracking', x'01')",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -419,6 +428,7 @@
           ],
           "expanded" : "INSERT OR REPLACE INTO syncState (key, value) VALUES ('account', x'616363742d31')",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -433,6 +443,7 @@
           ],
           "expanded" : "INSERT OR IGNORE INTO syncOutbox (kind, key, changedAt) SELECT 'favorite', url, '1970-01-01 00:00:00.000' FROM favorite",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -446,6 +457,7 @@
           ],
           "expanded" : "SELECT COUNT(*) FROM \"favorite\"",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -459,6 +471,7 @@
           ],
           "expanded" : "INSERT OR IGNORE INTO syncOutbox (kind, key, changedAt) VALUES ('favoritesOrder', '', '1970-01-01 00:00:00.000')",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -473,6 +486,7 @@
           ],
           "expanded" : "INSERT OR IGNORE INTO syncOutbox (kind, key, changedAt) SELECT 'readingItem', url, '1970-01-01 00:00:00.000' FROM readingListItem",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -488,6 +502,7 @@
           ],
           "expanded" : "INSERT OR IGNORE INTO syncOutbox (kind, key, changedAt)\nSELECT 'historyPage', url, '1970-01-01 00:00:00.000' FROM historyPlace WHERE lastVisitedAt >= '2024-03-11 00:00:00.000'",
           "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -503,6 +518,7 @@
           ],
           "expanded" : "INSERT OR IGNORE INTO syncOutbox (kind, key, changedAt) SELECT 'profile', id, '1970-01-01 00:00:00.000' FROM profile",
           "index" : 8,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -517,6 +533,7 @@
           ],
           "expanded" : "INSERT OR IGNORE INTO syncOutbox (kind, key, changedAt) SELECT 'historyClear', id, '1970-01-01 00:00:00.000' FROM syncHistoryClear",
           "index" : 9,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -530,6 +547,7 @@
           ],
           "expanded" : "SELECT COUNT(*) FROM \"tab\" WHERE NOT \"isArchived\"",
           "index" : 10,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -543,6 +561,7 @@
           ],
           "expanded" : "INSERT OR IGNORE INTO syncOutbox (kind, key, changedAt) VALUES ('device', '', '1970-01-01 00:00:00.000')",
           "index" : 11,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -556,6 +575,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 12,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -646,6 +666,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -658,6 +679,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -670,6 +692,7 @@
           ],
           "expanded" : "SELECT revision, kind, key, changedAt FROM syncOutbox ORDER BY revision LIMIT 10000",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -682,6 +705,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -694,6 +718,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -733,6 +758,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -745,6 +771,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -757,6 +784,7 @@
           ],
           "expanded" : "SELECT revision, kind, key, changedAt FROM syncOutbox ORDER BY revision LIMIT 2",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -769,6 +797,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -781,6 +810,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -803,6 +833,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -815,6 +846,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -827,6 +859,7 @@
           ],
           "expanded" : "SELECT value FROM syncState WHERE key = 'account'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -839,6 +872,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -851,6 +885,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -898,6 +933,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -911,6 +947,7 @@
           ],
           "expanded" : "INSERT OR REPLACE INTO syncState (key, value) VALUES ('engine', x'00010200')",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -924,6 +961,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -946,6 +984,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -958,6 +997,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -970,6 +1010,7 @@
           ],
           "expanded" : "SELECT value FROM syncState WHERE key = 'engine'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -982,6 +1023,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -994,6 +1036,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1037,6 +1080,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1049,6 +1093,7 @@
           ],
           "expanded" : "DELETE FROM syncState WHERE key = 'engine'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -1061,6 +1106,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1090,6 +1136,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1102,6 +1149,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1115,6 +1163,7 @@
           ],
           "expanded" : "SELECT revision, kind, key, changedAt FROM syncOutbox WHERE kind = 'favorite' AND key = 'https://fav.example/'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1128,6 +1177,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1140,6 +1190,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1231,6 +1282,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1243,6 +1295,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1255,6 +1308,7 @@
           ],
           "expanded" : "SELECT * FROM \"favorite\" WHERE \"url\" = 'https://fav.example/'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -1267,6 +1321,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1279,6 +1334,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1291,6 +1347,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 5,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1304,6 +1361,7 @@
           ],
           "expanded" : "UPDATE \"favorite\" SET \"title\" = 'Fav renamed' WHERE \"id\" = 1",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1317,6 +1375,7 @@
           ],
           "expanded" : "",
           "index" : 7,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -1327,20 +1386,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 8,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('favorite', new.url, strftime('%Y-%m-%d %H:%M:%f', 'now'))"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 9,
+          "index" : 8,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1365,6 +1413,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1379,6 +1428,7 @@
           ],
           "expanded" : "DELETE FROM syncOutbox WHERE kind = 'favorite' AND key = 'https://fav.example/' AND revision = 1",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1393,6 +1443,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1422,6 +1473,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1434,6 +1486,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1447,6 +1500,7 @@
           ],
           "expanded" : "SELECT revision, kind, key, changedAt FROM syncOutbox WHERE kind = 'favorite' AND key = 'https://fav.example/'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1460,6 +1514,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1472,6 +1527,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1541,6 +1597,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1555,6 +1612,7 @@
           ],
           "expanded" : "DELETE FROM syncOutbox WHERE kind = 'favorite' AND key = 'https://fav.example/' AND revision = 8",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1569,6 +1627,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1644,6 +1703,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1658,6 +1718,7 @@
           ],
           "expanded" : "INSERT OR IGNORE INTO syncOutbox (kind, key, changedAt) VALUES ('favorite', 'https://fav.example/', '2024-03-01 00:00:50.000')",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1672,6 +1733,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1696,6 +1758,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1710,6 +1773,7 @@
           ],
           "expanded" : "INSERT OR IGNORE INTO syncOutbox (kind, key, changedAt) VALUES ('favorite', 'https://fav.example/', '2024-03-01 00:01:00.000')",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1724,6 +1788,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1793,6 +1858,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1806,6 +1872,7 @@
           ],
           "expanded" : "DELETE FROM syncOutbox WHERE kind = 'favorite' AND key = 'https://fav.example/'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1819,6 +1886,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1841,6 +1909,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1854,6 +1923,7 @@
           ],
           "expanded" : "SELECT recordName FROM syncRecord WHERE kind = 'favorite' AND key = 'https://fav.example/'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1867,6 +1937,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1908,6 +1979,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1921,6 +1993,7 @@
           ],
           "expanded" : "SELECT recordName FROM syncRecord WHERE kind = 'favorite' AND key = 'https://fav.example/'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1936,6 +2009,7 @@
           ],
           "expanded" : "INSERT INTO syncRecord (kind, key, recordName) VALUES ('favorite', 'https://fav.example/', '<uuid:2>')",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1950,6 +2024,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1999,6 +2074,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2012,6 +2088,7 @@
           ],
           "expanded" : "SELECT recordName FROM syncRecord WHERE kind = 'favoritesOrder' AND key = ''",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -2027,6 +2104,7 @@
           ],
           "expanded" : "INSERT INTO syncRecord (kind, key, recordName) VALUES ('favoritesOrder', '', 'rec-order')",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -2041,6 +2119,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2098,6 +2177,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2111,6 +2191,7 @@
           ],
           "expanded" : "SELECT recordName FROM syncRecord WHERE kind = 'historyPage' AND key = 'https://page.example/article'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -2126,6 +2207,7 @@
           ],
           "expanded" : "INSERT INTO syncRecord (kind, key, recordName) VALUES ('historyPage', 'https://page.example/article', 'rec-page')",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -2140,6 +2222,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2165,6 +2248,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -2177,6 +2261,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2189,6 +2274,7 @@
           ],
           "expanded" : "SELECT kind, key FROM syncRecord WHERE recordName = 'rec-order'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -2201,6 +2287,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2213,6 +2300,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -2235,6 +2323,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -2247,6 +2336,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2259,6 +2349,7 @@
           ],
           "expanded" : "SELECT kind, key FROM syncRecord WHERE recordName = 'missing'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -2271,6 +2362,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2283,6 +2375,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -2366,6 +2459,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2381,6 +2475,7 @@
           ],
           "expanded" : "UPDATE syncRecord SET systemFields = x'cafe', lastHash = COALESCE('h-order', lastHash),\n    modifiedAt = COALESCE('2024-03-01 00:01:10.000', modifiedAt)\nWHERE recordName = 'rec-order'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -2396,6 +2491,7 @@
           ],
           "expanded" : "SELECT kind, key FROM syncRecord WHERE recordName = 'rec-order'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -2408,6 +2504,7 @@
           ],
           "expanded" : "SELECT * FROM \"favorite\" ORDER BY \"position\"",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -2421,6 +2518,7 @@
           ],
           "expanded" : "INSERT OR REPLACE INTO syncState (key, value) VALUES ('favoritesOrder', x'5b2268747470733a2f2f6661762e6578616d706c652f225d')",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -2434,6 +2532,7 @@
           ],
           "expanded" : "SELECT recordName FROM syncLoser WHERE winnerName = 'rec-order'",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -2446,6 +2545,7 @@
           ],
           "expanded" : "DELETE FROM syncLoser WHERE winnerName = 'rec-order'",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -2458,6 +2558,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 7,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2517,6 +2618,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2532,6 +2634,7 @@
           ],
           "expanded" : "UPDATE syncRecord SET systemFields = x'01', lastHash = COALESCE(NULL, lastHash),\n    modifiedAt = COALESCE(NULL, modifiedAt)\nWHERE recordName = 'rec-page'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -2547,6 +2650,7 @@
           ],
           "expanded" : "SELECT recordName FROM syncLoser WHERE winnerName = 'rec-page'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -2559,6 +2663,7 @@
           ],
           "expanded" : "DELETE FROM syncLoser WHERE winnerName = 'rec-page'",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -2571,6 +2676,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 4,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2593,6 +2699,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -2605,6 +2712,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2617,6 +2725,7 @@
           ],
           "expanded" : "SELECT systemFields FROM syncRecord WHERE recordName = 'rec-order'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -2629,6 +2738,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2641,6 +2751,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -2663,6 +2774,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -2675,6 +2787,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2687,6 +2800,7 @@
           ],
           "expanded" : "SELECT lastHash FROM syncRecord WHERE recordName = 'rec-order'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -2699,6 +2813,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2711,6 +2826,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -2738,6 +2854,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -2750,6 +2867,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2762,6 +2880,7 @@
           ],
           "expanded" : "SELECT key FROM syncExcluded WHERE kind = 'favorite'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -2774,6 +2893,7 @@
           ],
           "expanded" : "SELECT value FROM syncState WHERE key = 'eligibleSince'",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -2786,6 +2906,7 @@
           ],
           "expanded" : "SELECT * FROM \"favorite\" WHERE \"url\" = 'https://fav.example/'",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -2798,6 +2919,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 5,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2810,6 +2932,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 6,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -2836,6 +2959,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -2848,6 +2972,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2860,6 +2985,7 @@
           ],
           "expanded" : "SELECT key FROM syncExcluded WHERE kind = 'favorite'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -2872,6 +2998,7 @@
           ],
           "expanded" : "SELECT value FROM syncState WHERE key = 'eligibleSince'",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -2884,6 +3011,7 @@
           ],
           "expanded" : "SELECT * FROM \"favorite\" ORDER BY \"position\"",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -2896,6 +3024,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 5,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2908,6 +3037,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 6,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -2939,6 +3069,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -2951,6 +3082,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2963,6 +3095,7 @@
           ],
           "expanded" : "SELECT key FROM syncExcluded WHERE kind = 'readingItem'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -2975,6 +3108,7 @@
           ],
           "expanded" : "SELECT value FROM syncState WHERE key = 'eligibleSince'",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -2987,6 +3121,7 @@
           ],
           "expanded" : "SELECT * FROM \"readingListItem\" WHERE \"url\" = 'https://read.example/later'",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -2999,6 +3134,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 5,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3011,6 +3147,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 6,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3044,6 +3181,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3056,6 +3194,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3068,6 +3207,7 @@
           ],
           "expanded" : "SELECT key FROM syncExcluded WHERE kind = 'historyPage'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -3080,6 +3220,7 @@
           ],
           "expanded" : "SELECT value FROM syncState WHERE key = 'eligibleSince'",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -3094,6 +3235,7 @@
           ],
           "expanded" : "SELECT visitedAt, kind FROM historyVisit\nWHERE url = 'https://page.example/article' AND visitedAt >= '2024-03-11 00:00:00.000' ORDER BY visitedAt DESC LIMIT 50",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -3109,6 +3251,7 @@
           ],
           "expanded" : "SELECT title FROM historyVisit\nWHERE url = 'https://page.example/article' AND visitedAt >= '2024-03-11 00:00:00.000' AND title IS NOT NULL AND title != ''\nORDER BY visitedAt DESC LIMIT 1",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -3122,6 +3265,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 6,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3134,6 +3278,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 7,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3156,6 +3301,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3168,6 +3314,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3180,6 +3327,7 @@
           ],
           "expanded" : "SELECT key FROM syncExcluded WHERE kind = 'historyPage'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -3192,6 +3340,7 @@
           ],
           "expanded" : "SELECT value FROM syncState WHERE key = 'eligibleSince'",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -3206,6 +3355,7 @@
           ],
           "expanded" : "SELECT visitedAt, kind FROM historyVisit\nWHERE url = 'https://stale.example/' AND visitedAt >= '2024-03-11 00:00:00.000' ORDER BY visitedAt DESC LIMIT 50",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -3220,6 +3370,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 5,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3232,6 +3383,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 6,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3260,6 +3412,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3272,6 +3425,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3284,6 +3438,7 @@
           ],
           "expanded" : "SELECT key FROM syncExcluded WHERE kind = 'profile'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -3296,6 +3451,7 @@
           ],
           "expanded" : "SELECT value FROM syncState WHERE key = 'eligibleSince'",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -3308,6 +3464,7 @@
           ],
           "expanded" : "SELECT id, name, position FROM profile WHERE id = '00000000-0000-4000-8000-000000000200'",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -3320,6 +3477,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 5,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3332,6 +3490,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 6,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3365,6 +3524,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3377,6 +3537,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3389,6 +3550,7 @@
           ],
           "expanded" : "SELECT key FROM syncExcluded WHERE kind = 'device'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -3401,6 +3563,7 @@
           ],
           "expanded" : "SELECT value FROM syncState WHERE key = 'eligibleSince'",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -3414,6 +3577,7 @@
           ],
           "expanded" : "SELECT url, title, profileID, lastActiveAt FROM tab\nWHERE NOT isArchived AND url IS NOT NULL AND lastActiveAt >= '0001-01-01 00:00:00.000' ORDER BY lastActiveAt DESC LIMIT 100",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -3427,6 +3591,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 5,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3439,6 +3604,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 6,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3461,6 +3627,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3473,6 +3640,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3485,6 +3653,7 @@
           ],
           "expanded" : "SELECT key FROM syncExcluded WHERE kind = 'favorite'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -3497,6 +3666,7 @@
           ],
           "expanded" : "SELECT value FROM syncState WHERE key = 'eligibleSince'",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -3509,6 +3679,7 @@
           ],
           "expanded" : "SELECT * FROM \"favorite\" WHERE \"url\" = 'https://gone.example/'",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -3521,6 +3692,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 5,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3533,6 +3705,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 6,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3580,6 +3753,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3592,6 +3766,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3605,6 +3780,7 @@
           ],
           "expanded" : "SELECT EXISTS (SELECT 1 FROM syncExcluded WHERE kind = 'historyPage' AND key = 'https://page.example/article')",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -3619,6 +3795,7 @@
           ],
           "expanded" : "SELECT revision, kind, key, changedAt FROM syncOutbox WHERE kind = 'historyPage' AND key = 'https://page.example/article'",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -3632,6 +3809,7 @@
           ],
           "expanded" : "SELECT systemFields, lastHash FROM syncRecord WHERE recordName = 'rec-page'",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -3644,6 +3822,7 @@
           ],
           "expanded" : "SELECT key FROM syncExcluded WHERE kind = 'historyPage'",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -3656,6 +3835,7 @@
           ],
           "expanded" : "SELECT value FROM syncState WHERE key = 'eligibleSince'",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -3670,6 +3850,7 @@
           ],
           "expanded" : "SELECT visitedAt, kind FROM historyVisit\nWHERE url = 'https://page.example/article' AND visitedAt >= '2024-03-11 00:00:00.000' ORDER BY visitedAt DESC LIMIT 50",
           "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -3685,6 +3866,7 @@
           ],
           "expanded" : "SELECT title FROM historyVisit\nWHERE url = 'https://page.example/article' AND visitedAt >= '2024-03-11 00:00:00.000' AND title IS NOT NULL AND title != ''\nORDER BY visitedAt DESC LIMIT 1",
           "index" : 8,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -3698,6 +3880,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 9,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3710,6 +3893,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 10,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3732,6 +3916,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3744,6 +3929,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3757,6 +3943,7 @@
           ],
           "expanded" : "SELECT changedAt FROM syncOutbox WHERE kind = 'favorite' AND key = 'https://fav.example/'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -3771,6 +3958,7 @@
           ],
           "expanded" : "SELECT modifiedAt FROM syncRecord WHERE kind = 'favorite' AND key = 'https://fav.example/'",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -3784,6 +3972,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 4,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3796,6 +3985,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 5,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3885,6 +4075,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3898,6 +4089,7 @@
           ],
           "expanded" : "SELECT changedAt FROM syncOutbox WHERE kind = 'favorite' AND key = 'https://fav2.example/x'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -3912,6 +4104,7 @@
           ],
           "expanded" : "SELECT modifiedAt FROM syncRecord WHERE kind = 'favorite' AND key = 'https://fav2.example/x'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -3925,6 +4118,7 @@
           ],
           "expanded" : "SELECT kind, key FROM syncRecord WHERE recordName = 'r-fav2'",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -3938,6 +4132,7 @@
           ],
           "expanded" : "SELECT recordName FROM syncRecord WHERE kind = 'favorite' AND key = 'https://fav2.example/x'",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -3952,6 +4147,7 @@
           ],
           "expanded" : "SELECT modifiedAt FROM syncRecord WHERE kind = 'favorite' AND key = 'https://fav2.example/x'",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -3970,6 +4166,7 @@
           ],
           "expanded" : "INSERT OR REPLACE INTO syncRecord (kind, key, recordName, systemFields, lastHash, modifiedAt)\nVALUES ('favorite', 'https://fav2.example/x', 'r-fav2', x'02', '3aff4f553432c7b3', NULL)",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -3988,6 +4185,7 @@
           ],
           "expanded" : "DELETE FROM syncExcluded WHERE kind = 'favorite' AND key = 'https://fav2.example/x'",
           "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -4003,6 +4201,7 @@
           ],
           "expanded" : "UPDATE syncRecord SET modifiedAt = '2024-03-01 00:01:20.000' WHERE kind = 'favorite' AND key = 'https://fav2.example/x'",
           "index" : 8,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -4017,6 +4216,7 @@
           ],
           "expanded" : "SELECT COUNT(*) FROM \"favorite\" WHERE \"url\" = 'https://fav2.example/x'",
           "index" : 9,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -4029,6 +4229,7 @@
           ],
           "expanded" : "SELECT COALESCE(MAX(position) + 1, 0) FROM favorite",
           "index" : 10,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -4044,6 +4245,7 @@
           ],
           "expanded" : "INSERT INTO \"favorite\" (\"id\", \"url\", \"title\", \"position\") VALUES (NULL,'https://fav2.example/x','Remote fav',1)",
           "index" : 11,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -4059,6 +4261,7 @@
           ],
           "expanded" : "",
           "index" : 12,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -4072,6 +4275,7 @@
           ],
           "expanded" : "SELECT changedAt FROM syncOutbox WHERE kind = 'favoritesOrder' AND key = ''",
           "index" : 13,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -4085,6 +4289,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 14,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -4238,6 +4443,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -4251,6 +4457,7 @@
           ],
           "expanded" : "SELECT changedAt FROM syncOutbox WHERE kind = 'favorite' AND key = 'https://fav.example/'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -4265,6 +4472,7 @@
           ],
           "expanded" : "SELECT modifiedAt FROM syncRecord WHERE kind = 'favorite' AND key = 'https://fav.example/'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -4278,6 +4486,7 @@
           ],
           "expanded" : "SELECT kind, key FROM syncRecord WHERE recordName = 'a-fav-other'",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -4291,6 +4500,7 @@
           ],
           "expanded" : "SELECT recordName FROM syncRecord WHERE kind = 'favorite' AND key = 'https://fav.example/'",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -4305,6 +4515,7 @@
           ],
           "expanded" : "INSERT OR REPLACE INTO syncLoser (recordName, winnerName) VALUES ('a-fav-other', '<uuid:2>')",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -4320,6 +4531,7 @@
           ],
           "expanded" : "INSERT OR IGNORE INTO syncOutbox (kind, key, changedAt) VALUES ('favorite', 'https://fav.example/', '2024-03-01 00:01:30.000')",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -4335,6 +4547,7 @@
           ],
           "expanded" : "DELETE FROM syncExcluded WHERE kind = 'favorite' AND key = 'https://fav.example/'",
           "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -4350,6 +4563,7 @@
           ],
           "expanded" : "UPDATE syncRecord SET modifiedAt = '2024-03-01 00:01:30.000' WHERE kind = 'favorite' AND key = 'https://fav.example/'",
           "index" : 8,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -4364,6 +4578,7 @@
           ],
           "expanded" : "SELECT COUNT(*) FROM \"favorite\" WHERE \"url\" = 'https://fav.example/'",
           "index" : 9,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -4377,6 +4592,7 @@
           ],
           "expanded" : "UPDATE \"favorite\" SET \"title\" = 'Merged' WHERE \"url\" = 'https://fav.example/'",
           "index" : 10,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -4390,6 +4606,7 @@
           ],
           "expanded" : "",
           "index" : 11,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -4402,6 +4619,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 12,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -4426,6 +4644,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -4438,6 +4657,7 @@
           ],
           "expanded" : "SELECT recordName FROM syncLoser WHERE winnerName = 'a-fav-other'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -4450,6 +4670,7 @@
           ],
           "expanded" : "DELETE FROM syncLoser WHERE winnerName = 'a-fav-other'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -4462,6 +4683,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -4621,6 +4843,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -4634,6 +4857,7 @@
           ],
           "expanded" : "SELECT changedAt FROM syncOutbox WHERE kind = 'favoritesOrder' AND key = ''",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -4648,6 +4872,7 @@
           ],
           "expanded" : "SELECT modifiedAt FROM syncRecord WHERE kind = 'favoritesOrder' AND key = ''",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -4661,6 +4886,7 @@
           ],
           "expanded" : "SELECT kind, key FROM syncRecord WHERE recordName = 'rec-order'",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -4674,6 +4900,7 @@
           ],
           "expanded" : "SELECT recordName FROM syncRecord WHERE kind = 'favoritesOrder' AND key = ''",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -4688,6 +4915,7 @@
           ],
           "expanded" : "SELECT modifiedAt FROM syncRecord WHERE kind = 'favoritesOrder' AND key = ''",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -4706,6 +4934,7 @@
           ],
           "expanded" : "INSERT OR REPLACE INTO syncRecord (kind, key, recordName, systemFields, lastHash, modifiedAt)\nVALUES ('favoritesOrder', '', 'rec-order', NULL, '9375a624cdc27aba', '2024-03-01 00:01:10.000')",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -4724,6 +4953,7 @@
           ],
           "expanded" : "DELETE FROM syncExcluded WHERE kind = 'favoritesOrder' AND key = ''",
           "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -4739,6 +4969,7 @@
           ],
           "expanded" : "UPDATE syncRecord SET modifiedAt = '2024-03-01 00:01:35.000' WHERE kind = 'favoritesOrder' AND key = ''",
           "index" : 8,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -4754,6 +4985,7 @@
           ],
           "expanded" : "INSERT OR REPLACE INTO syncState (key, value) VALUES ('favoritesOrder', x'5b2268747470733a2f2f666176322e6578616d706c652f78222c2268747470733a2f2f6661762e6578616d706c652f225d')",
           "index" : 9,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -4767,6 +4999,7 @@
           ],
           "expanded" : "DELETE FROM syncOutbox WHERE kind = 'favoritesOrder'",
           "index" : 10,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -4779,6 +5012,7 @@
           ],
           "expanded" : "SELECT id, url FROM favorite ORDER BY position",
           "index" : 11,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -4792,6 +5026,7 @@
           ],
           "expanded" : "UPDATE favorite SET position = 0 WHERE id = 2",
           "index" : 12,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -4805,6 +5040,7 @@
           ],
           "expanded" : "",
           "index" : 13,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -4818,6 +5054,7 @@
           ],
           "expanded" : "UPDATE favorite SET position = 1 WHERE id = 1",
           "index" : 14,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -4831,6 +5068,7 @@
           ],
           "expanded" : "",
           "index" : 15,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -4843,6 +5081,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 16,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -4955,6 +5194,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -4968,6 +5208,7 @@
           ],
           "expanded" : "SELECT changedAt FROM syncOutbox WHERE kind = 'readingItem' AND key = 'https://read.example/remote'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -4982,6 +5223,7 @@
           ],
           "expanded" : "SELECT modifiedAt FROM syncRecord WHERE kind = 'readingItem' AND key = 'https://read.example/remote'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -4995,6 +5237,7 @@
           ],
           "expanded" : "SELECT kind, key FROM syncRecord WHERE recordName = 'r-read2'",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -5008,6 +5251,7 @@
           ],
           "expanded" : "SELECT recordName FROM syncRecord WHERE kind = 'readingItem' AND key = 'https://read.example/remote'",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -5022,6 +5266,7 @@
           ],
           "expanded" : "SELECT modifiedAt FROM syncRecord WHERE kind = 'readingItem' AND key = 'https://read.example/remote'",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -5040,6 +5285,7 @@
           ],
           "expanded" : "INSERT OR REPLACE INTO syncRecord (kind, key, recordName, systemFields, lastHash, modifiedAt)\nVALUES ('readingItem', 'https://read.example/remote', 'r-read2', NULL, 'e2bcd39c035b0151', NULL)",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -5058,6 +5304,7 @@
           ],
           "expanded" : "DELETE FROM syncExcluded WHERE kind = 'readingItem' AND key = 'https://read.example/remote'",
           "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -5073,6 +5320,7 @@
           ],
           "expanded" : "UPDATE syncRecord SET modifiedAt = '2024-03-01 00:01:50.000' WHERE kind = 'readingItem' AND key = 'https://read.example/remote'",
           "index" : 8,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -5087,6 +5335,7 @@
           ],
           "expanded" : "SELECT * FROM \"readingListItem\" WHERE \"url\" = 'https://read.example/remote'",
           "index" : 9,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -5107,6 +5356,7 @@
           ],
           "expanded" : "INSERT INTO \"readingListItem\" (\"id\", \"url\", \"address\", \"title\", \"siteName\", \"excerpt\", \"addedAt\", \"readAt\", \"copyLength\") VALUES (NULL,'https://read.example/remote','read.example/remote','Remote read',NULL,'','2024-03-01 00:01:40.000','2024-03-01 00:01:50.000',NULL)",
           "index" : 10,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -5127,18 +5377,7 @@
           ],
           "expanded" : "",
           "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -5150,7 +5389,8 @@
 
           ],
           "expanded" : "",
-          "index" : 13,
+          "index" : 12,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -5161,97 +5401,14 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"readingListSearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 15,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 16,
+          "index" : 13,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : true,
           "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 17,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 18,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 19,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 20,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'readingListSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 21,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
         }
       ]
     },
@@ -5392,6 +5549,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -5405,6 +5563,7 @@
           ],
           "expanded" : "SELECT changedAt FROM syncOutbox WHERE kind = 'historyPage' AND key = 'https://page.example/article'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -5419,6 +5578,7 @@
           ],
           "expanded" : "SELECT modifiedAt FROM syncRecord WHERE kind = 'historyPage' AND key = 'https://page.example/article'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -5432,6 +5592,7 @@
           ],
           "expanded" : "SELECT kind, key FROM syncRecord WHERE recordName = 'rec-page'",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -5445,6 +5606,7 @@
           ],
           "expanded" : "SELECT recordName FROM syncRecord WHERE kind = 'historyPage' AND key = 'https://page.example/article'",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -5459,6 +5621,7 @@
           ],
           "expanded" : "SELECT modifiedAt FROM syncRecord WHERE kind = 'historyPage' AND key = 'https://page.example/article'",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -5477,6 +5640,7 @@
           ],
           "expanded" : "INSERT OR REPLACE INTO syncRecord (kind, key, recordName, systemFields, lastHash, modifiedAt)\nVALUES ('historyPage', 'https://page.example/article', 'rec-page', NULL, '16143fe4790c260f', NULL)",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -5495,6 +5659,7 @@
           ],
           "expanded" : "DELETE FROM syncExcluded WHERE kind = 'historyPage' AND key = 'https://page.example/article'",
           "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -5510,6 +5675,7 @@
           ],
           "expanded" : "UPDATE syncRecord SET modifiedAt = '2024-04-09 00:00:40.000' WHERE kind = 'historyPage' AND key = 'https://page.example/article'",
           "index" : 8,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -5524,6 +5690,7 @@
           ],
           "expanded" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear",
           "index" : 9,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -5536,6 +5703,7 @@
           ],
           "expanded" : "SELECT visitedAt FROM historyVisit WHERE url = 'https://page.example/article'",
           "index" : 10,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -5552,6 +5720,7 @@
           ],
           "expanded" : "INSERT INTO \"historyVisit\" (\"id\", \"url\", \"title\", \"visitedAt\", \"kind\") VALUES (NULL,'https://page.example/article','Remote title','2024-04-09 00:00:30.001',0)",
           "index" : 11,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -5568,6 +5737,7 @@
           ],
           "expanded" : "",
           "index" : 12,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -5580,6 +5750,7 @@
           ],
           "expanded" : "SELECT * FROM \"historyPlace\" WHERE \"url\" = 'https://page.example/article'",
           "index" : 13,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -5598,6 +5769,7 @@
           ],
           "expanded" : "UPDATE \"historyPlace\" SET \"url\"='https://page.example/article', \"address\"='page.example/article', \"title\"='Remote title', \"visitCount\"=2, \"lastVisitedAt\"='2024-04-09 00:00:30.001', \"frecency\"=197.978035769606 WHERE \"id\"=1",
           "index" : 14,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -5616,30 +5788,7 @@
           ],
           "expanded" : "",
           "index" : 15,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 16,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 17,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -5651,7 +5800,8 @@
 
           ],
           "expanded" : "",
-          "index" : 18,
+          "index" : 16,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -5662,337 +5812,14 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 19,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyRanked(historyRanked, rowid, title, address)     SELECT 'delete', old.searchOrder, old.title, old.address WHERE old.searchOrder IS NOT NULL"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 20,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'historyRanked_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 21,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyLead(historyLead, rowid, lead)     SELECT 'delete', old.searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT old.address AS a, ltrim(old.address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) WHERE old.searchOrder IS NOT NULL"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 22,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'historyLead_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 23,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- UPDATE historyPlace SET searchOrder = (SELECT CASE     WHEN max(searchOrder) IS NULL THEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216))     WHEN max(searchOrder) < (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215 THEN max(searchOrder) + 1     ELSE (SELECT max(searchOrder) + 1 FROM historyPlace)  END FROM historyPlace  WHERE searchOrder BETWEEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) AND (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215) WHERE id = new.id"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 24,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyRanked(rowid, title, address) SELECT searchOrder, title, address FROM historyPlace WHERE id = new.id"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 25,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 26,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 27,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyRanked_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 28,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 29,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 30,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyLead(rowid, lead) SELECT searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT address AS a, ltrim(address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) FROM historyPlace WHERE id = new.id"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 31,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 32,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 33,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyLead_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 34,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 35,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 36,
+          "index" : 17,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : true,
           "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 37,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 38,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 39,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 40,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyRanked_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 41,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 42,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 43,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 44,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 45,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyLead_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 46,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
         }
       ]
     },
@@ -6071,6 +5898,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -6084,6 +5912,7 @@
           ],
           "expanded" : "SELECT changedAt FROM syncOutbox WHERE kind = 'profile' AND key = '00000000-0000-4000-8000-000000000200'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -6098,6 +5927,7 @@
           ],
           "expanded" : "SELECT modifiedAt FROM syncRecord WHERE kind = 'profile' AND key = '00000000-0000-4000-8000-000000000200'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -6111,6 +5941,7 @@
           ],
           "expanded" : "SELECT kind, key FROM syncRecord WHERE recordName = 'r-work'",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -6124,6 +5955,7 @@
           ],
           "expanded" : "SELECT recordName FROM syncRecord WHERE kind = 'profile' AND key = '00000000-0000-4000-8000-000000000200'",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -6138,6 +5970,7 @@
           ],
           "expanded" : "SELECT modifiedAt FROM syncRecord WHERE kind = 'profile' AND key = '00000000-0000-4000-8000-000000000200'",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -6156,6 +5989,7 @@
           ],
           "expanded" : "INSERT OR REPLACE INTO syncRecord (kind, key, recordName, systemFields, lastHash, modifiedAt)\nVALUES ('profile', '00000000-0000-4000-8000-000000000200', 'r-work', NULL, '4c29c9b732065e12', NULL)",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -6174,6 +6008,7 @@
           ],
           "expanded" : "DELETE FROM syncExcluded WHERE kind = 'profile' AND key = '00000000-0000-4000-8000-000000000200'",
           "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -6189,6 +6024,7 @@
           ],
           "expanded" : "UPDATE syncRecord SET modifiedAt = '2024-03-01 00:02:00.000' WHERE kind = 'profile' AND key = '00000000-0000-4000-8000-000000000200'",
           "index" : 8,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -6203,6 +6039,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 9,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -6228,6 +6065,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -6240,6 +6078,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -6252,6 +6091,7 @@
           ],
           "expanded" : "SELECT id, name FROM profile",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -6264,6 +6104,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -6276,6 +6117,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -6445,6 +6287,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -6458,6 +6301,7 @@
           ],
           "expanded" : "SELECT changedAt FROM syncOutbox WHERE kind = 'historyClear' AND key = 'clear-1'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -6472,6 +6316,7 @@
           ],
           "expanded" : "SELECT modifiedAt FROM syncRecord WHERE kind = 'historyClear' AND key = 'clear-1'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -6485,6 +6330,7 @@
           ],
           "expanded" : "SELECT kind, key FROM syncRecord WHERE recordName = 'r-clear'",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -6498,6 +6344,7 @@
           ],
           "expanded" : "SELECT recordName FROM syncRecord WHERE kind = 'historyClear' AND key = 'clear-1'",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -6512,6 +6359,7 @@
           ],
           "expanded" : "SELECT modifiedAt FROM syncRecord WHERE kind = 'historyClear' AND key = 'clear-1'",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -6530,6 +6378,7 @@
           ],
           "expanded" : "INSERT OR REPLACE INTO syncRecord (kind, key, recordName, systemFields, lastHash, modifiedAt)\nVALUES ('historyClear', 'clear-1', 'r-clear', NULL, '228be8d22521d377', NULL)",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -6548,6 +6397,7 @@
           ],
           "expanded" : "DELETE FROM syncExcluded WHERE kind = 'historyClear' AND key = 'clear-1'",
           "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -6563,6 +6413,7 @@
           ],
           "expanded" : "UPDATE syncRecord SET modifiedAt = '2024-04-09 00:00:10.000' WHERE kind = 'historyClear' AND key = 'clear-1'",
           "index" : 8,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -6577,6 +6428,7 @@
           ],
           "expanded" : "SELECT EXISTS (SELECT 1 FROM syncHistoryClear WHERE id = 'clear-1')",
           "index" : 9,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -6592,6 +6444,7 @@
           ],
           "expanded" : "INSERT INTO syncHistoryClear (id, url, fromDate, toDate) VALUES ('clear-1', 'https://page.example/article', NULL, '2024-04-09 00:00:10.000')",
           "index" : 10,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -6607,6 +6460,7 @@
           ],
           "expanded" : "SELECT value FROM syncState WHERE key = 'eligibleSince'",
           "index" : 11,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -6620,6 +6474,7 @@
           ],
           "expanded" : "SELECT DISTINCT url FROM historyVisit WHERE visitedAt <= '2024-04-09 00:00:10.000' AND url = 'https://page.example/article'",
           "index" : 12,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -6634,6 +6489,7 @@
           ],
           "expanded" : "DELETE FROM historyVisit WHERE visitedAt <= '2024-04-09 00:00:10.000' AND url = 'https://page.example/article'",
           "index" : 13,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -6647,6 +6503,7 @@
           ],
           "expanded" : "",
           "index" : 14,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -6659,6 +6516,7 @@
           ],
           "expanded" : "DELETE FROM inputHistory WHERE url = 'https://page.example/article'",
           "index" : 15,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -6671,6 +6529,7 @@
           ],
           "expanded" : "SELECT visitedAt, kind, count FROM historyVisit WHERE url = 'https://page.example/article' ORDER BY visitedAt",
           "index" : 16,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -6683,6 +6542,7 @@
           ],
           "expanded" : "SELECT title FROM historyVisit\nWHERE url = 'https://page.example/article' AND title IS NOT NULL AND title != ''\nORDER BY visitedAt DESC LIMIT 1",
           "index" : 17,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -6699,6 +6559,7 @@
           ],
           "expanded" : "UPDATE historyPlace SET visitCount = 1, lastVisitedAt = '2024-04-09 00:00:30.001', frecency = 196.368604275437, title = 'Remote title' WHERE url = 'https://page.example/article'",
           "index" : 18,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -6715,30 +6576,7 @@
           ],
           "expanded" : "",
           "index" : 19,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 20,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 21,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -6750,7 +6588,8 @@
 
           ],
           "expanded" : "",
-          "index" : 22,
+          "index" : 20,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -6761,241 +6600,14 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 23,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyRanked(historyRanked, rowid, title, address)     SELECT 'delete', old.searchOrder, old.title, old.address WHERE old.searchOrder IS NOT NULL"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 24,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'historyRanked_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 25,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyLead(historyLead, rowid, lead)     SELECT 'delete', old.searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT old.address AS a, ltrim(old.address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) WHERE old.searchOrder IS NOT NULL"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 26,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'historyLead_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 27,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- UPDATE historyPlace SET searchOrder = (SELECT CASE     WHEN max(searchOrder) IS NULL THEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216))     WHEN max(searchOrder) < (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215 THEN max(searchOrder) + 1     ELSE (SELECT max(searchOrder) + 1 FROM historyPlace)  END FROM historyPlace  WHERE searchOrder BETWEEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) AND (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215) WHERE id = new.id"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 28,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyRanked(rowid, title, address) SELECT searchOrder, title, address FROM historyPlace WHERE id = new.id"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 29,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 30,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyLead(rowid, lead) SELECT searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT address AS a, ltrim(address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) FROM historyPlace WHERE id = new.id"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 31,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 32,
+          "index" : 21,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : true,
           "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 33,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 34,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 35,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 36,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyRanked_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 37,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 38,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 39,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 40,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 41,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyLead_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 42,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
         }
       ]
     },
@@ -7028,6 +6640,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -7040,6 +6653,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -7052,6 +6666,7 @@
           ],
           "expanded" : "SELECT * FROM \"historyVisit\" ORDER BY \"visitedAt\" DESC LIMIT 10",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -7064,6 +6679,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -7076,6 +6692,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -7175,6 +6792,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -7187,6 +6805,7 @@
           ],
           "expanded" : "SELECT kind, key FROM syncRecord WHERE recordName = 'r-fav2'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -7199,6 +6818,7 @@
           ],
           "expanded" : "DELETE FROM syncRecord WHERE recordName = 'r-fav2'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -7212,6 +6832,7 @@
           ],
           "expanded" : "SELECT changedAt FROM syncOutbox WHERE kind = 'favorite' AND key = 'https://fav2.example/x'",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -7225,6 +6846,7 @@
           ],
           "expanded" : "DELETE FROM \"favorite\" WHERE \"url\" = 'https://fav2.example/x'",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -7237,6 +6859,7 @@
           ],
           "expanded" : "",
           "index" : 5,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -7249,6 +6872,7 @@
           ],
           "expanded" : "SELECT id FROM favorite ORDER BY position",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -7262,6 +6886,7 @@
           ],
           "expanded" : "UPDATE favorite SET position = 0 WHERE id = 1",
           "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -7275,6 +6900,7 @@
           ],
           "expanded" : "",
           "index" : 8,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -7287,6 +6913,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 9,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -7311,6 +6938,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -7323,6 +6951,7 @@
           ],
           "expanded" : "SELECT kind, key FROM syncRecord WHERE recordName = 'unknown'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -7335,6 +6964,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -7476,6 +7106,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -7488,6 +7119,7 @@
           ],
           "expanded" : "SELECT plain_sync_tracking()",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -7503,6 +7135,7 @@
           ],
           "expanded" : "INSERT INTO syncHistoryClear (id, url, fromDate, toDate) VALUES ('<uuid:3>', 'https://page.example/article', NULL, '<now>')",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -7520,6 +7153,7 @@
           ],
           "expanded" : "INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('historyClear', '<uuid:3>', '<now>')",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -7534,6 +7168,7 @@
           ],
           "expanded" : "DELETE FROM \"historyVisit\" WHERE \"url\" = 'https://page.example/article'",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -7546,6 +7181,7 @@
           ],
           "expanded" : "",
           "index" : 5,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -7554,22 +7190,11 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('historyPage', old.url, strftime('%Y-%m-%d %H:%M:%f', 'now'))"
-        },
-        {
-          "decodedArguments" : [
             "text:https://page.example/article"
           ],
           "expanded" : "DELETE FROM \"historyPlace\" WHERE \"url\" = 'https://page.example/article'",
-          "index" : 7,
+          "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -7581,31 +7206,8 @@
 
           ],
           "expanded" : "",
-          "index" : 8,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 9,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 10,
+          "index" : 7,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -7614,58 +7216,11 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyRanked(historyRanked, rowid, title, address)     SELECT 'delete', old.searchOrder, old.title, old.address WHERE old.searchOrder IS NOT NULL"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'historyRanked_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyLead(historyLead, rowid, lead)     SELECT 'delete', old.searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT old.address AS a, ltrim(old.address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) WHERE old.searchOrder IS NOT NULL"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'historyLead_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
             "text:https://page.example/article"
           ],
           "expanded" : "DELETE FROM inputHistory WHERE url = 'https://page.example/article'",
-          "index" : 15,
+          "index" : 8,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -7677,7 +7232,8 @@
             "text:page.example"
           ],
           "expanded" : "DELETE FROM trackerBlock WHERE site = 'page.example'",
-          "index" : 16,
+          "index" : 9,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -7689,132 +7245,13 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 17,
+          "index" : 10,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : true,
           "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 18,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 19,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 20,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 21,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyRanked_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 22,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 23,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 24,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 25,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 26,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyLead_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 27,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
         }
       ]
     },
@@ -7953,6 +7390,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -7965,6 +7403,7 @@
           ],
           "expanded" : "SELECT plain_sync_tracking()",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -7980,6 +7419,7 @@
           ],
           "expanded" : "INSERT INTO syncHistoryClear (id, url, fromDate, toDate) VALUES ('<uuid:4>', NULL, '2024-03-01 00:00:00.000', '<now>')",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -7997,6 +7437,7 @@
           ],
           "expanded" : "INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('historyClear', '<uuid:4>', '<now>')",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -8011,6 +7452,7 @@
           ],
           "expanded" : "DELETE FROM trackerBlock WHERE lastBlockedAt >= '2024-03-01 00:00:00.000'",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -8023,6 +7465,7 @@
           ],
           "expanded" : "DELETE FROM inputHistory WHERE lastUsedAt >= '2024-03-01 00:00:00.000'",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -8035,6 +7478,7 @@
           ],
           "expanded" : "SELECT DISTINCT url FROM historyVisit WHERE visitedAt >= '2024-03-01 00:00:00.000'",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -8047,6 +7491,7 @@
           ],
           "expanded" : "DELETE FROM \"historyVisit\" WHERE \"visitedAt\" >= '2024-03-01 00:00:00.000'",
           "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -8059,6 +7504,7 @@
           ],
           "expanded" : "",
           "index" : 8,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -8067,22 +7513,11 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 9,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('historyPage', old.url, strftime('%Y-%m-%d %H:%M:%f', 'now'))"
-        },
-        {
-          "decodedArguments" : [
             "text:https://stale.example/"
           ],
           "expanded" : "SELECT visitedAt, kind, count FROM historyVisit WHERE url = 'https://stale.example/' ORDER BY visitedAt",
-          "index" : 10,
+          "index" : 9,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -8094,7 +7529,8 @@
             "text:https://stale.example/"
           ],
           "expanded" : "DELETE FROM historyPlace WHERE url = 'https://stale.example/'",
-          "index" : 11,
+          "index" : 10,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -8106,31 +7542,8 @@
 
           ],
           "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 14,
+          "index" : 11,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -8139,58 +7552,11 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 15,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyRanked(historyRanked, rowid, title, address)     SELECT 'delete', old.searchOrder, old.title, old.address WHERE old.searchOrder IS NOT NULL"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 16,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'historyRanked_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 17,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyLead(historyLead, rowid, lead)     SELECT 'delete', old.searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT old.address AS a, ltrim(old.address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) WHERE old.searchOrder IS NOT NULL"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 18,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'historyLead_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
             "text:https://stale.example/"
           ],
           "expanded" : "DELETE FROM inputHistory WHERE url = 'https://stale.example/'",
-          "index" : 19,
+          "index" : 12,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -8202,132 +7568,13 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 20,
+          "index" : 13,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : true,
           "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 21,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 22,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 23,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 24,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyRanked_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 25,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 26,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 27,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 28,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 29,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyLead_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 30,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
         }
       ]
     },
@@ -8352,6 +7599,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -8364,6 +7612,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -8376,6 +7625,7 @@
           ],
           "expanded" : "SELECT revision, kind, key, changedAt FROM syncOutbox ORDER BY revision LIMIT 10000",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -8388,6 +7638,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -8400,6 +7651,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -8412,6 +7664,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 5,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -8424,6 +7677,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 6,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -8436,6 +7690,7 @@
           ],
           "expanded" : "SELECT key FROM syncExcluded WHERE kind = 'historyClear'",
           "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -8448,6 +7703,7 @@
           ],
           "expanded" : "SELECT value FROM syncState WHERE key = 'eligibleSince'",
           "index" : 8,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -8460,6 +7716,7 @@
           ],
           "expanded" : "SELECT url, fromDate, toDate FROM syncHistoryClear WHERE id = '<uuid:3>'",
           "index" : 9,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -8472,6 +7729,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 10,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -8484,6 +7742,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 11,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -8581,6 +7840,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -8593,6 +7853,7 @@
           ],
           "expanded" : "SELECT id FROM syncHistoryClear WHERE toDate < '2026-03-01 00:00:00.000'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -8605,6 +7866,7 @@
           ],
           "expanded" : "DELETE FROM syncHistoryClear WHERE id = 'clear-1'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -8618,6 +7880,7 @@
           ],
           "expanded" : "SELECT recordName FROM syncRecord WHERE kind = 'historyClear' AND key = 'clear-1'",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -8631,6 +7894,7 @@
           ],
           "expanded" : "DELETE FROM syncRecord WHERE recordName = 'r-clear'",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -8644,6 +7908,7 @@
           ],
           "expanded" : "DELETE FROM syncOutbox WHERE kind = 'historyClear' AND key = 'clear-1'",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -8659,6 +7924,7 @@
           ],
           "expanded" : "INSERT OR IGNORE INTO syncOutbox (kind, key, changedAt)\nSELECT r.kind, r.key, '2027-03-01 00:00:00.000' FROM syncRecord r\nLEFT JOIN historyPlace p ON p.url = r.key\nWHERE r.kind = 'historyPage' AND (p.url IS NULL OR p.lastVisitedAt < '2027-01-30 00:00:00.000')",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -8673,6 +7939,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 7,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -8714,6 +7981,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -8730,6 +7998,7 @@
           ],
           "expanded" : "INSERT OR REPLACE INTO syncDevice (id, name, kind, updatedAt, tabs) VALUES ('dev-1', 'iPad ✦', 'pad', '2024-04-10 00:00:00.000', x'5b7b2261223a3733303934343030352c2270223a2230303030303030302d303030302d303030302d303030302d303030303030303030303031222c2274223a224f6e65222c2275223a2268747470733a2f2f697061642e6578616d706c652f31227d2c7b2261223a3733303934343030362c2270223a2230303030303030302d303030302d343030302d383030302d303030303030303030323030222c2275223a2268747470733a2f2f697061642e6578616d706c652f32227d5d')",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -8746,6 +8015,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -8789,6 +8059,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -8801,6 +8072,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -8813,6 +8085,7 @@
           ],
           "expanded" : "SELECT * FROM syncDevice WHERE updatedAt >= '2024-03-27 00:00:00.000' ORDER BY updatedAt DESC",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -8825,6 +8098,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -8837,6 +8111,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -8874,6 +8149,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -8886,6 +8162,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -8898,6 +8175,7 @@
           ],
           "expanded" : "SELECT * FROM syncDevice WHERE updatedAt >= '2024-03-27 00:00:00.000' ORDER BY updatedAt DESC",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -8910,6 +8188,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -8922,6 +8201,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -8946,6 +8226,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -8958,6 +8239,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -8970,6 +8252,7 @@
           ],
           "expanded" : "SELECT * FROM syncDevice WHERE updatedAt >= '2028-02-15 00:00:00.000' ORDER BY updatedAt DESC",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -8982,6 +8265,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -8994,6 +8278,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -9029,6 +8314,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -9041,6 +8327,7 @@
           ],
           "expanded" : "DELETE FROM syncDevice WHERE id = 'dev-1'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -9053,6 +8340,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -9120,6 +8408,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -9132,6 +8421,7 @@
           ],
           "expanded" : "DELETE FROM syncRecord WHERE recordName = 'rec-page'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -9144,6 +8434,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -9263,6 +8554,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -9275,6 +8567,7 @@
           ],
           "expanded" : "DELETE FROM syncRecord WHERE kind != 'device'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -9287,6 +8580,7 @@
           ],
           "expanded" : "DELETE FROM syncLoser",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -9300,6 +8594,7 @@
           ],
           "expanded" : "INSERT OR IGNORE INTO syncOutbox (kind, key, changedAt) SELECT 'favorite', url, '1970-01-01 00:00:00.000' FROM favorite",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -9313,6 +8608,7 @@
           ],
           "expanded" : "SELECT COUNT(*) FROM \"favorite\"",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -9326,6 +8622,7 @@
           ],
           "expanded" : "INSERT OR IGNORE INTO syncOutbox (kind, key, changedAt) VALUES ('favoritesOrder', '', '1970-01-01 00:00:00.000')",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -9340,6 +8637,7 @@
           ],
           "expanded" : "INSERT OR IGNORE INTO syncOutbox (kind, key, changedAt) SELECT 'readingItem', url, '1970-01-01 00:00:00.000' FROM readingListItem",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -9355,6 +8653,7 @@
           ],
           "expanded" : "INSERT OR IGNORE INTO syncOutbox (kind, key, changedAt)\nSELECT 'historyPage', url, '1970-01-01 00:00:00.000' FROM historyPlace WHERE lastVisitedAt >= '2024-03-11 00:00:00.000'",
           "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -9370,6 +8669,7 @@
           ],
           "expanded" : "INSERT OR IGNORE INTO syncOutbox (kind, key, changedAt) SELECT 'profile', id, '1970-01-01 00:00:00.000' FROM profile",
           "index" : 8,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -9384,6 +8684,7 @@
           ],
           "expanded" : "INSERT OR IGNORE INTO syncOutbox (kind, key, changedAt) SELECT 'historyClear', id, '1970-01-01 00:00:00.000' FROM syncHistoryClear",
           "index" : 9,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -9397,6 +8698,7 @@
           ],
           "expanded" : "SELECT COUNT(*) FROM \"tab\" WHERE NOT \"isArchived\"",
           "index" : 10,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -9410,6 +8712,7 @@
           ],
           "expanded" : "INSERT OR IGNORE INTO syncOutbox (kind, key, changedAt) VALUES ('device', '', '1970-01-01 00:00:00.000')",
           "index" : 11,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -9423,6 +8726,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 12,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -9484,6 +8788,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -9496,6 +8801,7 @@
           ],
           "expanded" : "DELETE FROM syncOutbox",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -9508,6 +8814,7 @@
           ],
           "expanded" : "DELETE FROM syncRecord",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -9520,6 +8827,7 @@
           ],
           "expanded" : "DELETE FROM syncLoser",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -9532,6 +8840,7 @@
           ],
           "expanded" : "DELETE FROM syncHistoryClear",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -9544,6 +8853,7 @@
           ],
           "expanded" : "DELETE FROM syncDevice",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -9559,6 +8869,7 @@
           ],
           "expanded" : "DELETE FROM syncState WHERE key NOT IN ('deviceID','account','eligibleSince','accountsSeen')",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -9574,6 +8885,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 7,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -9622,6 +8934,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -9634,6 +8947,7 @@
           ],
           "expanded" : "SELECT * FROM \"favorite\" WHERE \"url\" = 'https://after.example/'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -9646,6 +8960,7 @@
           ],
           "expanded" : "SELECT COALESCE(MAX(position) + 1, 0) FROM favorite",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -9661,6 +8976,7 @@
           ],
           "expanded" : "INSERT INTO \"favorite\" (\"id\", \"url\", \"title\", \"position\") VALUES (NULL,'https://after.example/',NULL,1)",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -9676,6 +8992,7 @@
           ],
           "expanded" : "",
           "index" : 4,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -9688,6 +9005,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 5,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -9765,6 +9083,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -9777,6 +9096,7 @@
           ],
           "expanded" : "DELETE FROM syncOutbox",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -9789,6 +9109,7 @@
           ],
           "expanded" : "DELETE FROM syncRecord",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -9801,6 +9122,7 @@
           ],
           "expanded" : "DELETE FROM syncLoser",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -9813,6 +9135,7 @@
           ],
           "expanded" : "DELETE FROM syncHistoryClear",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -9825,6 +9148,7 @@
           ],
           "expanded" : "DELETE FROM syncDevice",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -9840,6 +9164,7 @@
           ],
           "expanded" : "DELETE FROM syncState WHERE key NOT IN ('deviceID','account','eligibleSince','accountsSeen')",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -9856,6 +9181,7 @@
           ],
           "expanded" : "INSERT OR REPLACE INTO syncState (key, value) VALUES ('tracking', x'01')",
           "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -9870,6 +9196,7 @@
           ],
           "expanded" : "INSERT OR REPLACE INTO syncState (key, value) VALUES ('account', x'616363742d32')",
           "index" : 8,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -9883,6 +9210,7 @@
           ],
           "expanded" : "INSERT OR IGNORE INTO syncExcluded (kind, key) SELECT 'favorite', url FROM favorite",
           "index" : 9,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -9895,6 +9223,7 @@
           ],
           "expanded" : "INSERT OR IGNORE INTO syncExcluded (kind, key) SELECT 'readingItem', url FROM readingListItem",
           "index" : 10,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -9907,6 +9236,7 @@
           ],
           "expanded" : "INSERT OR IGNORE INTO syncExcluded (kind, key) SELECT 'profile', id FROM profile",
           "index" : 11,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -9920,6 +9250,7 @@
           ],
           "expanded" : "INSERT OR REPLACE INTO syncState (key, value) VALUES ('eligibleSince', x'313731323730373230302e30')",
           "index" : 12,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -9933,6 +9264,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 13,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -9960,6 +9292,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -9972,6 +9305,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -9985,6 +9319,7 @@
           ],
           "expanded" : "SELECT EXISTS (SELECT 1 FROM syncExcluded WHERE kind = 'favorite' AND key = 'https://after.example/')",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -9999,6 +9334,7 @@
           ],
           "expanded" : "SELECT revision, kind, key, changedAt FROM syncOutbox WHERE kind = 'favorite' AND key = 'https://after.example/'",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -10012,6 +9348,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 4,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -10024,6 +9361,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 5,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -10046,6 +9384,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -10058,6 +9397,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -10070,6 +9410,7 @@
           ],
           "expanded" : "SELECT value FROM syncState WHERE key = 'account'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -10082,6 +9423,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -10094,6 +9436,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],

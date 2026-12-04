@@ -24,6 +24,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -36,6 +37,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -48,6 +50,7 @@
           ],
           "expanded" : "SELECT tracker, count(DISTINCT site) AS n FROM trackerBlock WHERE day >= 19763\nGROUP BY tracker ORDER BY n DESC, tracker ASC",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -60,6 +63,7 @@
           ],
           "expanded" : "SELECT site, count(DISTINCT tracker) AS n FROM trackerBlock WHERE day >= 19763\nGROUP BY site ORDER BY n DESC, site ASC",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -72,6 +76,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 4,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -84,6 +89,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 5,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -123,6 +129,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -135,6 +142,7 @@
           ],
           "expanded" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -150,6 +158,7 @@
           ],
           "expanded" : "INSERT INTO trackerBlock (day, site, tracker, lastBlockedAt) VALUES (19791, 'a.example', 't1.example', '2024-03-10 00:00:00.000')\nON CONFLICT(day, site, tracker) DO UPDATE SET lastBlockedAt = max(lastBlockedAt, excluded.lastBlockedAt)",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -165,6 +174,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -216,6 +226,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -226,13 +237,14 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "COMMIT TRANSACTION",
+          "expanded" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
           "readonly" : true,
-          "sql" : "COMMIT TRANSACTION"
+          "sql" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear"
         },
         {
           "decodedArguments" : [
@@ -243,6 +255,7 @@
           ],
           "expanded" : "INSERT INTO trackerBlock (day, site, tracker, lastBlockedAt) VALUES (19791, 'b.example', 't1.example', '2024-03-10 00:01:00.000')\nON CONFLICT(day, site, tracker) DO UPDATE SET lastBlockedAt = max(lastBlockedAt, excluded.lastBlockedAt)",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -261,6 +274,7 @@
           ],
           "expanded" : "INSERT INTO trackerBlock (day, site, tracker, lastBlockedAt) VALUES (19791, 'b.example', 't2.example', '2024-03-10 00:01:00.000')\nON CONFLICT(day, site, tracker) DO UPDATE SET lastBlockedAt = max(lastBlockedAt, excluded.lastBlockedAt)",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -274,13 +288,14 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear",
+          "expanded" : "COMMIT TRANSACTION",
           "index" : 4,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : true,
-          "sql" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear"
+          "sql" : "COMMIT TRANSACTION"
         }
       ]
     },
@@ -327,6 +342,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -339,6 +355,7 @@
           ],
           "expanded" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -354,6 +371,7 @@
           ],
           "expanded" : "INSERT INTO trackerBlock (day, site, tracker, lastBlockedAt) VALUES (19791, 'a.example', 't1.example', '2024-03-10 00:02:00.000')\nON CONFLICT(day, site, tracker) DO UPDATE SET lastBlockedAt = max(lastBlockedAt, excluded.lastBlockedAt)",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -369,6 +387,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -426,6 +445,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -438,6 +458,7 @@
           ],
           "expanded" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -453,6 +474,7 @@
           ],
           "expanded" : "INSERT INTO trackerBlock (day, site, tracker, lastBlockedAt) VALUES (19732, 'old.example', 't3.example', '2024-01-11 00:00:00.000')\nON CONFLICT(day, site, tracker) DO UPDATE SET lastBlockedAt = max(lastBlockedAt, excluded.lastBlockedAt)",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -468,6 +490,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -513,6 +536,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -525,6 +549,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -537,6 +562,7 @@
           ],
           "expanded" : "SELECT tracker, count(DISTINCT site) AS n FROM trackerBlock WHERE day >= 19763\nGROUP BY tracker ORDER BY n DESC, tracker ASC",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -549,6 +575,7 @@
           ],
           "expanded" : "SELECT site, count(DISTINCT tracker) AS n FROM trackerBlock WHERE day >= 19763\nGROUP BY site ORDER BY n DESC, site ASC",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -561,6 +588,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 4,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -573,6 +601,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 5,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -618,6 +647,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -630,6 +660,7 @@
           ],
           "expanded" : "SELECT plain_sync_tracking()",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -642,6 +673,7 @@
           ],
           "expanded" : "DELETE FROM \"historyVisit\" WHERE \"url\" = 'https://b.example/x'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -650,34 +682,11 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "SELECT k, v FROM 'main'.'historyRanked_config'",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "SELECT k, v FROM 'main'.'historyRanked_config'"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "SELECT k, v FROM 'main'.'historyLead_config'",
-          "index" : 4,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "SELECT k, v FROM 'main'.'historyLead_config'"
-        },
-        {
-          "decodedArguments" : [
             "text:https://b.example/x"
           ],
           "expanded" : "DELETE FROM \"historyPlace\" WHERE \"url\" = 'https://b.example/x'",
-          "index" : 5,
+          "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -686,34 +695,11 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
             "text:https://b.example/x"
           ],
           "expanded" : "DELETE FROM inputHistory WHERE url = 'https://b.example/x'",
-          "index" : 8,
+          "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -725,7 +711,8 @@
             "text:b.example"
           ],
           "expanded" : "DELETE FROM trackerBlock WHERE site = 'b.example'",
-          "index" : 9,
+          "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -737,7 +724,8 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 10,
+          "index" : 6,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -777,6 +765,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -789,6 +778,7 @@
           ],
           "expanded" : "SELECT plain_sync_tracking()",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -801,6 +791,7 @@
           ],
           "expanded" : "DELETE FROM trackerBlock WHERE lastBlockedAt >= '2024-03-10 00:01:30.000'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -813,6 +804,7 @@
           ],
           "expanded" : "DELETE FROM inputHistory WHERE lastUsedAt >= '2024-03-10 00:01:30.000'",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -825,6 +817,7 @@
           ],
           "expanded" : "SELECT DISTINCT url FROM historyVisit WHERE visitedAt >= '2024-03-10 00:01:30.000'",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -837,6 +830,7 @@
           ],
           "expanded" : "DELETE FROM \"historyVisit\" WHERE \"visitedAt\" >= '2024-03-10 00:01:30.000'",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -849,6 +843,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 6,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -880,6 +875,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -892,6 +888,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -904,6 +901,7 @@
           ],
           "expanded" : "SELECT tracker, count(DISTINCT site) AS n FROM trackerBlock WHERE day >= 19763\nGROUP BY tracker ORDER BY n DESC, tracker ASC",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -916,6 +914,7 @@
           ],
           "expanded" : "SELECT site, count(DISTINCT tracker) AS n FROM trackerBlock WHERE day >= 19763\nGROUP BY site ORDER BY n DESC, site ASC",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -928,6 +927,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 4,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -940,6 +940,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 5,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],

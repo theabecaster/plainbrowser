@@ -26,6 +26,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -38,6 +39,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -50,6 +52,7 @@
           ],
           "expanded" : "SELECT key, value FROM setting",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -62,6 +65,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -74,6 +78,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -96,6 +101,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -108,6 +114,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -120,6 +127,7 @@
           ],
           "expanded" : "SELECT value FROM setting WHERE key = 'customSearchEngine'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -132,6 +140,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -144,6 +153,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -195,6 +205,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -208,6 +219,7 @@
           ],
           "expanded" : "INSERT INTO setting (key, value) VALUES ('searchEngine', 'google') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -222,6 +234,7 @@
           ],
           "expanded" : "INSERT INTO setting (key, value) VALUES ('tabLayout', 'above') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -236,6 +249,7 @@
           ],
           "expanded" : "INSERT INTO setting (key, value) VALUES ('archiveAfter', 'oneWeek') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -250,6 +264,7 @@
           ],
           "expanded" : "INSERT INTO setting (key, value) VALUES ('appearance', 'dark') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -264,6 +279,7 @@
           ],
           "expanded" : "INSERT INTO setting (key, value) VALUES ('pageAppearance', 'light') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -277,6 +293,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 6,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -310,6 +327,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -322,6 +340,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -334,6 +353,7 @@
           ],
           "expanded" : "SELECT key, value FROM setting",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -346,6 +366,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -358,6 +379,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -422,6 +444,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -434,6 +457,7 @@
           ],
           "expanded" : "SELECT key, value FROM setting",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -447,6 +471,7 @@
           ],
           "expanded" : "INSERT INTO setting (key, value) VALUES ('searchEngine', 'custom') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -461,6 +486,7 @@
           ],
           "expanded" : "INSERT INTO setting (key, value) VALUES ('tabLayout', 'above') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -475,6 +501,7 @@
           ],
           "expanded" : "INSERT INTO setting (key, value) VALUES ('archiveAfter', 'oneWeek') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -489,6 +516,7 @@
           ],
           "expanded" : "INSERT INTO setting (key, value) VALUES ('appearance', 'dark') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -503,6 +531,7 @@
           ],
           "expanded" : "INSERT INTO setting (key, value) VALUES ('pageAppearance', 'light') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -517,6 +546,7 @@
           ],
           "expanded" : "INSERT INTO setting (key, value) VALUES ('customSearchEngine', '{\"name\":\"Mine \\\"q\\\"\",\"template\":\"https://search.example/?q=%s&x=é\"}') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
           "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -530,6 +560,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 8,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -557,6 +588,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -569,6 +601,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -581,6 +614,7 @@
           ],
           "expanded" : "SELECT value FROM setting WHERE key = 'customSearchEngine'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -593,6 +627,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -605,6 +640,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -669,6 +705,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -681,6 +718,7 @@
           ],
           "expanded" : "SELECT key, value FROM setting",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -694,6 +732,7 @@
           ],
           "expanded" : "INSERT INTO setting (key, value) VALUES ('searchEngine', 'google') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -708,6 +747,7 @@
           ],
           "expanded" : "INSERT INTO setting (key, value) VALUES ('tabLayout', 'above') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -722,6 +762,7 @@
           ],
           "expanded" : "INSERT INTO setting (key, value) VALUES ('archiveAfter', 'oneWeek') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -736,6 +777,7 @@
           ],
           "expanded" : "INSERT INTO setting (key, value) VALUES ('appearance', 'dark') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -750,6 +792,7 @@
           ],
           "expanded" : "INSERT INTO setting (key, value) VALUES ('pageAppearance', '') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -763,6 +806,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 7,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -790,6 +834,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -802,6 +847,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -814,6 +860,7 @@
           ],
           "expanded" : "SELECT value FROM setting WHERE key = 'customSearchEngine'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -826,6 +873,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -838,6 +886,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],

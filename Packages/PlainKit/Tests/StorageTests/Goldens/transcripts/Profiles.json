@@ -69,6 +69,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -81,6 +82,7 @@
           ],
           "expanded" : "SELECT id FROM tab WHERE NOT isArchived",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -94,6 +96,7 @@
           ],
           "expanded" : "DELETE FROM \"profile\" WHERE \"id\" NOT IN ('00000000-0000-0000-0000-000000000001', '00000000-0000-4000-8000-000000000200')",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -109,6 +112,7 @@
           ],
           "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-0000-0000-000000000001', 'Personal', 0)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -123,6 +127,7 @@
           ],
           "expanded" : "",
           "index" : 4,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -131,24 +136,13 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('profile', new.id, strftime('%Y-%m-%d %H:%M:%f', 'now'))"
-        },
-        {
-          "decodedArguments" : [
             "text:00000000-0000-4000-8000-000000000200",
             "text:Work",
             "int:1"
           ],
           "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-4000-8000-000000000200', 'Work', 1)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
-          "index" : 6,
+          "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -162,7 +156,8 @@
 
           ],
           "expanded" : "",
-          "index" : 7,
+          "index" : 6,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -173,20 +168,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 8,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('profile', new.id, strftime('%Y-%m-%d %H:%M:%f', 'now'))"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "DELETE FROM \"tabWindow\"",
-          "index" : 9,
+          "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -198,7 +182,8 @@
 
           ],
           "expanded" : "DELETE FROM \"closedTab\"",
-          "index" : 10,
+          "index" : 8,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -210,7 +195,8 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 11,
+          "index" : 9,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -286,6 +272,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -300,6 +287,7 @@
           ],
           "expanded" : "DELETE FROM \"profile\" WHERE \"id\" NOT IN ('00000000-0000-0000-0000-000000000001', '00000000-0000-4000-8000-000000000200', '00000000-0000-4000-8000-000000000201')",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -316,6 +304,7 @@
           ],
           "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-0000-0000-000000000001', 'Personal', 0)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -332,6 +321,7 @@
           ],
           "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-4000-8000-000000000200', 'Work', 1)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -348,6 +338,7 @@
           ],
           "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-4000-8000-000000000201', 'Play 🎮', 2)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -362,6 +353,7 @@
           ],
           "expanded" : "",
           "index" : 5,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -372,20 +364,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('profile', new.id, strftime('%Y-%m-%d %H:%M:%f', 'now'))"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 7,
+          "index" : 6,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -410,6 +391,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -424,6 +406,7 @@
           ],
           "expanded" : "DELETE FROM \"profile\" WHERE \"id\" NOT IN ('00000000-0000-0000-0000-000000000001', '00000000-0000-4000-8000-000000000200', '00000000-0000-4000-8000-000000000201')",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -440,6 +423,7 @@
           ],
           "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-0000-0000-000000000001', 'Personal', 0)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -456,6 +440,7 @@
           ],
           "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-4000-8000-000000000200', 'Job', 1)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -470,6 +455,7 @@
           ],
           "expanded" : "",
           "index" : 4,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -480,46 +466,37 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
+          "expanded" : "ROLLBACK TRANSACTION",
           "index" : 5,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
-          "readonly" : false,
-          "sql" : "-- INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('profile', new.id, strftime('%Y-%m-%d %H:%M:%f', 'now'))"
+          "readonly" : true,
+          "sql" : "ROLLBACK TRANSACTION"
         },
         {
           "decodedArguments" : [
 
           ],
-          "expanded" : "ROLLBACK TRANSACTION",
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 6,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
-          "readonly" : true,
-          "sql" : "ROLLBACK TRANSACTION"
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
         },
         {
           "decodedArguments" : [
-
+            "text:00000000-0000-0000-0000-000000000001",
+            "text:00000000-0000-4000-8000-000000000200",
+            "text:00000000-0000-4000-8000-000000000201"
           ],
-          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "expanded" : "DELETE FROM \"profile\" WHERE \"id\" NOT IN ('00000000-0000-0000-0000-000000000001', '00000000-0000-4000-8000-000000000200', '00000000-0000-4000-8000-000000000201')",
           "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "BEGIN IMMEDIATE TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-            "text:00000000-0000-0000-0000-000000000001",
-            "text:00000000-0000-4000-8000-000000000200",
-            "text:00000000-0000-4000-8000-000000000201"
-          ],
-          "expanded" : "DELETE FROM \"profile\" WHERE \"id\" NOT IN ('00000000-0000-0000-0000-000000000001', '00000000-0000-4000-8000-000000000200', '00000000-0000-4000-8000-000000000201')",
-          "index" : 8,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -535,7 +512,8 @@
             "int:0"
           ],
           "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-0000-0000-000000000001', 'Personal', 0)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
-          "index" : 9,
+          "index" : 8,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -551,7 +529,8 @@
             "int:1"
           ],
           "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-4000-8000-000000000200', 'Job', 1)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
-          "index" : 10,
+          "index" : 9,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -565,7 +544,8 @@
 
           ],
           "expanded" : "",
-          "index" : 11,
+          "index" : 10,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -576,20 +556,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('profile', new.id, strftime('%Y-%m-%d %H:%M:%f', 'now'))"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "ROLLBACK TRANSACTION",
-          "index" : 13,
+          "index" : 11,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -601,7 +570,8 @@
 
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
-          "index" : 14,
+          "index" : 12,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -615,7 +585,8 @@
             "text:00000000-0000-4000-8000-000000000201"
           ],
           "expanded" : "DELETE FROM \"profile\" WHERE \"id\" NOT IN ('00000000-0000-0000-0000-000000000001', '00000000-0000-4000-8000-000000000200', '00000000-0000-4000-8000-000000000201')",
-          "index" : 15,
+          "index" : 13,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -631,7 +602,8 @@
             "int:0"
           ],
           "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-0000-0000-000000000001', 'Personal', 0)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
-          "index" : 16,
+          "index" : 14,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -647,7 +619,8 @@
             "int:1"
           ],
           "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-4000-8000-000000000200', 'Job', 1)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
-          "index" : 17,
+          "index" : 15,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -661,7 +634,8 @@
 
           ],
           "expanded" : "",
-          "index" : 18,
+          "index" : 16,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -672,20 +646,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 19,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('profile', new.id, strftime('%Y-%m-%d %H:%M:%f', 'now'))"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "ROLLBACK TRANSACTION",
-          "index" : 20,
+          "index" : 17,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -710,6 +673,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -724,6 +688,7 @@
           ],
           "expanded" : "DELETE FROM \"profile\" WHERE \"id\" NOT IN ('00000000-0000-4000-8000-000000000201', '00000000-0000-0000-0000-000000000001', '00000000-0000-4000-8000-000000000200')",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -740,6 +705,7 @@
           ],
           "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-4000-8000-000000000201', 'Play 🎮', 0)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -754,6 +720,7 @@
           ],
           "expanded" : "",
           "index" : 3,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -764,46 +731,37 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
+          "expanded" : "ROLLBACK TRANSACTION",
           "index" : 4,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
-          "readonly" : false,
-          "sql" : "-- INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('profile', new.id, strftime('%Y-%m-%d %H:%M:%f', 'now'))"
+          "readonly" : true,
+          "sql" : "ROLLBACK TRANSACTION"
         },
         {
           "decodedArguments" : [
 
           ],
-          "expanded" : "ROLLBACK TRANSACTION",
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 5,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
-          "readonly" : true,
-          "sql" : "ROLLBACK TRANSACTION"
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
         },
         {
           "decodedArguments" : [
-
+            "text:00000000-0000-4000-8000-000000000201",
+            "text:00000000-0000-0000-0000-000000000001",
+            "text:00000000-0000-4000-8000-000000000200"
           ],
-          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "expanded" : "DELETE FROM \"profile\" WHERE \"id\" NOT IN ('00000000-0000-4000-8000-000000000201', '00000000-0000-0000-0000-000000000001', '00000000-0000-4000-8000-000000000200')",
           "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "BEGIN IMMEDIATE TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-            "text:00000000-0000-4000-8000-000000000201",
-            "text:00000000-0000-0000-0000-000000000001",
-            "text:00000000-0000-4000-8000-000000000200"
-          ],
-          "expanded" : "DELETE FROM \"profile\" WHERE \"id\" NOT IN ('00000000-0000-4000-8000-000000000201', '00000000-0000-0000-0000-000000000001', '00000000-0000-4000-8000-000000000200')",
-          "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -819,7 +777,8 @@
             "int:0"
           ],
           "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-4000-8000-000000000201', 'Play 🎮', 0)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
-          "index" : 8,
+          "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -833,7 +792,8 @@
 
           ],
           "expanded" : "",
-          "index" : 9,
+          "index" : 8,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -844,20 +804,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('profile', new.id, strftime('%Y-%m-%d %H:%M:%f', 'now'))"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "ROLLBACK TRANSACTION",
-          "index" : 11,
+          "index" : 9,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -869,7 +818,8 @@
 
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
-          "index" : 12,
+          "index" : 10,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -883,7 +833,8 @@
             "text:00000000-0000-4000-8000-000000000200"
           ],
           "expanded" : "DELETE FROM \"profile\" WHERE \"id\" NOT IN ('00000000-0000-4000-8000-000000000201', '00000000-0000-0000-0000-000000000001', '00000000-0000-4000-8000-000000000200')",
-          "index" : 13,
+          "index" : 11,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -899,7 +850,8 @@
             "int:0"
           ],
           "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-4000-8000-000000000201', 'Play 🎮', 0)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
-          "index" : 14,
+          "index" : 12,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -913,7 +865,8 @@
 
           ],
           "expanded" : "",
-          "index" : 15,
+          "index" : 13,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -924,20 +877,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 16,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('profile', new.id, strftime('%Y-%m-%d %H:%M:%f', 'now'))"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "ROLLBACK TRANSACTION",
-          "index" : 17,
+          "index" : 14,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -962,6 +904,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -975,6 +918,7 @@
           ],
           "expanded" : "DELETE FROM \"profile\" WHERE \"id\" NOT IN ('00000000-0000-4000-8000-000000000201', '00000000-0000-0000-0000-000000000001')",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -988,6 +932,7 @@
           ],
           "expanded" : "",
           "index" : 2,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -996,24 +941,13 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('profile', old.id, strftime('%Y-%m-%d %H:%M:%f', 'now'))"
-        },
-        {
-          "decodedArguments" : [
             "text:00000000-0000-4000-8000-000000000201",
             "text:Play 🎮",
             "int:0"
           ],
           "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-4000-8000-000000000201', 'Play 🎮', 0)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
-          "index" : 4,
+          "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1027,7 +961,8 @@
 
           ],
           "expanded" : "",
-          "index" : 5,
+          "index" : 4,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -1038,20 +973,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('profile', new.id, strftime('%Y-%m-%d %H:%M:%f', 'now'))"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "ROLLBACK TRANSACTION",
-          "index" : 7,
+          "index" : 5,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1063,7 +987,8 @@
 
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
-          "index" : 8,
+          "index" : 6,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1076,13 +1001,44 @@
             "text:00000000-0000-0000-0000-000000000001"
           ],
           "expanded" : "DELETE FROM \"profile\" WHERE \"id\" NOT IN ('00000000-0000-4000-8000-000000000201', '00000000-0000-0000-0000-000000000001')",
-          "index" : 9,
+          "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
           ],
           "readonly" : false,
           "sql" : "DELETE FROM \"profile\" WHERE \"id\" NOT IN (?, ?)"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 8,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER sync_profile_ad"
+        },
+        {
+          "decodedArguments" : [
+            "text:00000000-0000-4000-8000-000000000201",
+            "text:Play 🎮",
+            "int:0"
+          ],
+          "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-4000-8000-000000000201', 'Play 🎮', 0)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
+          "index" : 9,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO profile (id, name, position) VALUES (?, ?, ?)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position"
         },
         {
           "decodedArguments" : [
@@ -1090,46 +1046,7 @@
           ],
           "expanded" : "",
           "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER sync_profile_ad"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('profile', old.id, strftime('%Y-%m-%d %H:%M:%f', 'now'))"
-        },
-        {
-          "decodedArguments" : [
-            "text:00000000-0000-4000-8000-000000000201",
-            "text:Play 🎮",
-            "int:0"
-          ],
-          "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-4000-8000-000000000201', 'Play 🎮', 0)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
-          "index" : 12,
-          "parameterNames" : [
-            null,
-            null,
-            null
-          ],
-          "readonly" : false,
-          "sql" : "INSERT INTO profile (id, name, position) VALUES (?, ?, ?)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -1140,20 +1057,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('profile', new.id, strftime('%Y-%m-%d %H:%M:%f', 'now'))"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "ROLLBACK TRANSACTION",
-          "index" : 15,
+          "index" : 11,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1165,7 +1071,8 @@
 
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
-          "index" : 16,
+          "index" : 12,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1178,7 +1085,8 @@
             "text:00000000-0000-0000-0000-000000000001"
           ],
           "expanded" : "DELETE FROM \"profile\" WHERE \"id\" NOT IN ('00000000-0000-4000-8000-000000000201', '00000000-0000-0000-0000-000000000001')",
-          "index" : 17,
+          "index" : 13,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1191,7 +1099,8 @@
 
           ],
           "expanded" : "",
-          "index" : 18,
+          "index" : 14,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -1200,24 +1109,13 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 19,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('profile', old.id, strftime('%Y-%m-%d %H:%M:%f', 'now'))"
-        },
-        {
-          "decodedArguments" : [
             "text:00000000-0000-4000-8000-000000000201",
             "text:Play 🎮",
             "int:0"
           ],
           "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-4000-8000-000000000201', 'Play 🎮', 0)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
-          "index" : 20,
+          "index" : 15,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1231,7 +1129,8 @@
 
           ],
           "expanded" : "",
-          "index" : 21,
+          "index" : 16,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -1242,20 +1141,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 22,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('profile', new.id, strftime('%Y-%m-%d %H:%M:%f', 'now'))"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "ROLLBACK TRANSACTION",
-          "index" : 23,
+          "index" : 17,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1282,6 +1170,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1294,6 +1183,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1306,6 +1196,7 @@
           ],
           "expanded" : "SELECT id, name FROM profile",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -1318,6 +1209,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1330,6 +1222,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1377,6 +1270,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1389,6 +1283,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1401,6 +1296,7 @@
           ],
           "expanded" : "SELECT revision, kind, key, changedAt FROM syncOutbox ORDER BY revision LIMIT 10000",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -1413,6 +1309,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1425,6 +1322,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1460,6 +1358,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1472,6 +1371,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1484,6 +1384,7 @@
           ],
           "expanded" : "SELECT * FROM \"tabWindow\" ORDER BY \"position\"",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -1492,58 +1393,11 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "SELECT k, v FROM 'main'.'historyLead_config'",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "SELECT k, v FROM 'main'.'historyLead_config'"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "SELECT k, v FROM 'main'.'tabSearch_config'",
-          "index" : 4,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "SELECT k, v FROM 'main'.'tabSearch_config'"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "SELECT k, v FROM 'main'.'historyRanked_config'",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "SELECT k, v FROM 'main'.'historyRanked_config'"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "SELECT k, v FROM 'main'.'readingListSearch_config'",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "SELECT k, v FROM 'main'.'readingListSearch_config'"
-        },
-        {
-          "decodedArguments" : [
             "int:0"
           ],
           "expanded" : "SELECT * FROM \"tab\" WHERE \"isArchived\" = 0 ORDER BY \"position\"",
-          "index" : 7,
+          "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -1555,7 +1409,8 @@
 
           ],
           "expanded" : "SELECT * FROM \"profile\" ORDER BY \"position\"",
-          "index" : 8,
+          "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -1567,7 +1422,8 @@
 
           ],
           "expanded" : "SELECT * FROM \"closedTab\" ORDER BY \"rowID\"",
-          "index" : 9,
+          "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -1579,7 +1435,8 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 10,
+          "index" : 6,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1591,7 +1448,8 @@
 
           ],
           "expanded" : "PRAGMA query_only = 0",
-          "index" : 11,
+          "index" : 7,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],

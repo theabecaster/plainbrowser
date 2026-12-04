@@ -45,8 +45,9 @@ final class SQLRecorder: Sendable {
     private static let introspection = try! NSRegularExpression(
         pattern: "^PRAGMA (main\\.)?(table_xinfo|table_info|table_list|index_list|index_info|index_xinfo|foreign_key_list)\\(")
 
-    /// GRDB's schema introspection and pool setup: dropped before comparing, because the new
-    /// layer reads the schema its own way.
+    /// GRDB's schema introspection and pool setup, and SQLite's own nested statements (FTS5
+    /// shadow-table traffic): dropped before comparing, because the new layer reads the schema its
+    /// own way and FTS5's caches depend on connection history, not on Plain's SQL.
     static func isHousekeeping(_ sql: String) -> Bool {
         let text = sql.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.hasPrefix("PRAGMA database_list") || text.hasPrefix("PRAGMA schema_version")
@@ -58,6 +59,7 @@ final class SQLRecorder: Sendable {
             return true
         }
         if text.contains("grdb_issue_102") { return true }
+        if SQLGate.isEngineInternal(text) { return true }
         return introspection.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) != nil
     }
 
@@ -75,13 +77,11 @@ final class SQLRecorder: Sendable {
                 }
             }
             return CapturedStatement(
-                index: 0, sql: normalizer.sql(statement.sql), expanded: normalizer.sql(statement.expanded),
+                index: 0, kind: SQLGate.kind(of: statement.sql), sql: normalizer.sql(statement.sql), expanded: normalizer.sql(statement.expanded),
                 parameterNames: statement.parameterNames, readonly: statement.readonly,
                 decodedArguments: arguments.map(normalizer.value), typedArguments: nil)
         }
-        if !ordered {
-            list.sort { ($0.sql, $0.expanded) < ($1.sql, $1.expanded) }
-        }
+        if !ordered { list = SQLGate.sortingIndependentRuns(list) }
         for index in list.indices { list[index].index = index }
         return list
     }
@@ -139,10 +139,11 @@ final class ScenarioRun {
     let database: AppDatabase
     /// Every API input, recorded exactly (`ScenarioInputCheck`).
     let inputs = ScenarioInputs()
-    private var witnesses: Set<String> = []
+    /// Explicit witnesses for bound positions the expansion can hide (`witness(...)`).
+    private var witnesses: [Witness] = []
     private let recorder: SQLRecorder
     private let started = Date()
-    private var steps: [(call: String, ordered: Bool, result: JSONValue, statements: [RawStatement], dumps: [String: TableDump])] = []
+    private var steps: [(call: String, ordered: Bool, result: JSONValue, statements: [RawStatement], dumps: [String: TableDump], tables: [String: TableDump])] = []
     private var lastDumps: [String: TableDump]
 
     init(_ name: String, database: AppDatabase? = nil) throws {
@@ -174,18 +175,23 @@ final class ScenarioRun {
         for (table, dump) in dumps where lastDumps[table] != dump { changed[table] = dump }
         for table in lastDumps.keys where dumps[table] == nil { changed[table] = TableDump(columns: [], rows: []) }
         lastDumps = dumps
-        for dump in changed.values { for row in dump.rows { witnesses.formUnion(row) } }
-        collectLeaves(result)
-        steps.append((call, ordered, result, statements, changed))
+        steps.append((call, ordered, result, statements, changed, dumps))
     }
 
-    private func collectLeaves(_ value: JSONValue) {
-        switch value {
-        case .string(let v): witnesses.insert(v)
-        case .array(let v): v.forEach(collectLeaves)
-        case .object(let v): v.values.forEach(collectLeaves)
-        default: break
-        }
+    /// The frecency REAL every history write binds, witnessed by the row it wrote.
+    func witnessFrecency() {
+        witness(#"INSERT INTO "historyPlace" ("id", "url", "address", "title", "visitCount", "lastVisitedAt", "frecency")"#,
+                parameter: 7, .cell(table: "historyPlace", column: "frecency", key: [("url", 2)]))
+        witness(#"UPDATE "historyPlace" SET "url"=?, "address"=?, "title"=?, "visitCount"=?, "lastVisitedAt"=?, "frecency"=? WHERE "id"=?"#,
+                parameter: 6, .cell(table: "historyPlace", column: "frecency", key: [("id", 7)]))
+        witness("UPDATE historyPlace SET visitCount = ?, lastVisitedAt = ?, frecency = ?, title = ? WHERE url = ?",
+                parameter: 3, .cell(table: "historyPlace", column: "frecency", key: [("url", 5)]))
+    }
+
+    /// Declares that parameter `parameter` of the statements starting with `sqlPrefix` (in
+    /// `step`, or in any step) holds exactly the value at `target`.
+    func witness(_ sqlPrefix: String, parameter: Int, step: String? = nil, _ target: Witness.Target) {
+        witnesses.append(Witness(step: step, sqlPrefix: sqlPrefix, parameter: parameter, target: target))
     }
 
     /// The transcript, normalized, without checking it.
@@ -206,7 +212,10 @@ final class ScenarioRun {
     func finish(sourceLocation: SourceLocation = #_sourceLocation) throws {
         let transcript = try transcript()
         try? FileManager.default.removeItem(at: database.tabStates.directory)
-        ScenarioInputCheck.run(transcript, inputs: inputs, rawWitnesses: witnesses, sourceLocation: sourceLocation)
+        ScenarioInputCheck.run(
+            scenario: name,
+            steps: steps.map { RawStep(call: $0.call, result: $0.result, statements: $0.statements, tables: $0.tables) },
+            inputs: inputs, witnesses: witnesses, sourceLocation: sourceLocation)
         try Goldens.check(transcript, "transcripts/\(name).json", sourceLocation: sourceLocation)
     }
 }

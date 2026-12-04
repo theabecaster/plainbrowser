@@ -9,6 +9,7 @@ import Testing
 @Suite struct HistoryScenarios {
     @Test func history() async throws {
         let run = try ScenarioRun("History")
+        run.witnessFrecency()
         let db = run.database, i = run.inputs, recorder = db.historyRecorder
         let a = i.url("https://www.a.example/"), a2 = i.url("https://a.example/docs/guide#intro")
         let b = i.url("https://b.example/caf%C3%A9?x=1&y=%20"), c = i.url("http://user:pw@c.example:8080/p")
@@ -68,6 +69,7 @@ import Testing
     /// first index being read while forced, and the ordered one after.
     @Test func historyIndexes() async throws {
         let run = try ScenarioRun("HistoryIndexes")
+        run.witnessFrecency()
         let db = run.database, i = run.inputs
         for n in 0 ..< 5 {
             try await db.apply([.visit(HistoryVisit(

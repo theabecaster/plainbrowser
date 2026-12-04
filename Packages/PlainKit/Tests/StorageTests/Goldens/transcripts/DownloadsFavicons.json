@@ -17,6 +17,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -29,6 +30,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -41,6 +43,7 @@
           ],
           "expanded" : "SELECT * FROM \"downloadEntry\" ORDER BY \"finishedAt\"",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -53,6 +56,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -65,6 +69,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -106,59 +111,12 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : false,
           "sql" : "BEGIN IMMEDIATE TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "SELECT k, v FROM 'main'.'historyLead_config'",
-          "index" : 1,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "SELECT k, v FROM 'main'.'historyLead_config'"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "SELECT k, v FROM 'main'.'tabSearch_config'",
-          "index" : 2,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "SELECT k, v FROM 'main'.'tabSearch_config'"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "SELECT k, v FROM 'main'.'historyRanked_config'",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "SELECT k, v FROM 'main'.'historyRanked_config'"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "SELECT k, v FROM 'main'.'readingListSearch_config'",
-          "index" : 4,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "SELECT k, v FROM 'main'.'readingListSearch_config'"
         },
         {
           "decodedArguments" : [
@@ -169,7 +127,8 @@
             "text:00000000-0000-4000-8000-000000000501"
           ],
           "expanded" : "UPDATE \"downloadEntry\" SET \"fileName\"='report final.pdf', \"sourceURL\"='https://files.example/r.pdf?sig=a%2Fb', \"bytes\"=9223372036854775807, \"finishedAt\"='2024-03-01 00:00:10.002' WHERE \"id\"='00000000-0000-4000-8000-000000000501'",
-          "index" : 5,
+          "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -189,7 +148,8 @@
             "text:2024-03-01 00:00:10.002"
           ],
           "expanded" : "INSERT INTO \"downloadEntry\" (\"id\", \"fileName\", \"sourceURL\", \"bytes\", \"finishedAt\") VALUES ('00000000-0000-4000-8000-000000000501','report final.pdf','https://files.example/r.pdf?sig=a%2Fb',9223372036854775807,'2024-03-01 00:00:10.002')",
-          "index" : 6,
+          "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -205,7 +165,8 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 7,
+          "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -254,6 +215,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -270,6 +232,7 @@
           ],
           "expanded" : "UPDATE \"downloadEntry\" SET \"fileName\"='ünïcode.zip', \"sourceURL\"=NULL, \"bytes\"=0, \"finishedAt\"='2024-03-01 00:00:05.000' WHERE \"id\"='00000000-0000-4000-8000-000000000502'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -290,6 +253,7 @@
           ],
           "expanded" : "INSERT INTO \"downloadEntry\" (\"id\", \"fileName\", \"sourceURL\", \"bytes\", \"finishedAt\") VALUES ('00000000-0000-4000-8000-000000000502','ünïcode.zip',NULL,0,'2024-03-01 00:00:05.000')",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -306,6 +270,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -354,6 +319,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -370,6 +336,7 @@
           ],
           "expanded" : "UPDATE \"downloadEntry\" SET \"fileName\"='report final (1).pdf', \"sourceURL\"='https://files.example/r.pdf?sig=a%2Fb', \"bytes\"=9223372036854775807, \"finishedAt\"='2024-03-01 00:00:10.002' WHERE \"id\"='00000000-0000-4000-8000-000000000501'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -386,6 +353,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -423,6 +391,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -435,6 +404,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -447,6 +417,7 @@
           ],
           "expanded" : "SELECT * FROM \"downloadEntry\" ORDER BY \"finishedAt\"",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -459,6 +430,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -471,6 +443,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -512,6 +485,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -525,6 +499,7 @@
           ],
           "expanded" : "DELETE FROM \"downloadEntry\" WHERE \"id\" IN ('00000000-0000-4000-8000-000000000502', '00000000-0000-4000-8000-0000000005FF')",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -538,6 +513,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -586,6 +562,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -598,6 +575,7 @@
           ],
           "expanded" : "DELETE FROM \"downloadEntry\"",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -610,6 +588,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -632,6 +611,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -644,6 +624,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -656,6 +637,7 @@
           ],
           "expanded" : "SELECT * FROM \"favicon\" WHERE \"host\" = 'www.apple.com'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -668,6 +650,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -680,6 +663,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -717,6 +701,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -731,6 +716,7 @@
           ],
           "expanded" : "INSERT INTO \"favicon\" (\"host\", \"data\", \"updatedAt\") VALUES ('www.apple.com',x'89504e470001','2024-03-01 00:01:40.000') ON CONFLICT DO UPDATE SET \"data\" = \"excluded\".\"data\", \"updatedAt\" = \"excluded\".\"updatedAt\" RETURNING \"rowid\"",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -745,6 +731,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -787,6 +774,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -801,6 +789,7 @@
           ],
           "expanded" : "INSERT INTO \"favicon\" (\"host\", \"data\", \"updatedAt\") VALUES ('empty.example',x'','2024-03-01 00:03:20.000') ON CONFLICT DO UPDATE SET \"data\" = \"excluded\".\"data\", \"updatedAt\" = \"excluded\".\"updatedAt\" RETURNING \"rowid\"",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -815,6 +804,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -857,6 +847,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -871,6 +862,7 @@
           ],
           "expanded" : "INSERT INTO \"favicon\" (\"host\", \"data\", \"updatedAt\") VALUES ('www.apple.com',x'89504e470001','2024-03-01 00:05:00.000') ON CONFLICT DO UPDATE SET \"data\" = \"excluded\".\"data\", \"updatedAt\" = \"excluded\".\"updatedAt\" RETURNING \"rowid\"",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -885,6 +877,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -911,6 +904,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -923,6 +917,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -935,6 +930,7 @@
           ],
           "expanded" : "SELECT * FROM \"favicon\" WHERE \"host\" = 'www.apple.com'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -947,6 +943,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -959,6 +956,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -985,6 +983,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -997,6 +996,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1009,6 +1009,7 @@
           ],
           "expanded" : "SELECT * FROM \"favicon\" WHERE \"host\" = 'empty.example'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -1021,6 +1022,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1033,6 +1035,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1070,6 +1073,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1082,6 +1086,7 @@
           ],
           "expanded" : "DELETE FROM \"favicon\" WHERE \"updatedAt\" < '2024-03-01 00:04:10.000'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -1094,6 +1099,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1127,6 +1133,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1139,6 +1146,7 @@
           ],
           "expanded" : "DELETE FROM \"favicon\" WHERE \"host\" = 'www.apple.com'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -1151,6 +1159,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1175,6 +1184,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1189,6 +1199,7 @@
           ],
           "expanded" : "INSERT INTO \"favicon\" (\"host\", \"data\", \"updatedAt\") VALUES ('empty.example',x'','2024-03-01 00:03:20.000') ON CONFLICT DO UPDATE SET \"data\" = \"excluded\".\"data\", \"updatedAt\" = \"excluded\".\"updatedAt\" RETURNING \"rowid\"",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1203,6 +1214,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1215,6 +1227,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1227,6 +1240,7 @@
           ],
           "expanded" : "DELETE FROM \"favicon\"",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -1239,6 +1253,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 5,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],

@@ -43,7 +43,25 @@ final class ScenarioInputs {
     func value<T>(_ value: T) -> T { all.append(.other("\(value)")); return value }
 }
 
-/// One captured position the check flags and the lead accepted (`Goldens/lossy-positions.json`).
+/// A scenario's explicit witness for a bound position `sqlite3_expanded_sql` can hide: the
+/// statements whose SQL starts with `sqlPrefix` (in `step`, or in every step when nil), parameter
+/// `parameter` (1-based), is witnessed by one exact cell or one result leaf, which must render to
+/// the same expanded text as the binding (and, for an ambiguous input, equal it exactly).
+struct Witness {
+    enum Target {
+        /// The row of `table` whose `key` columns equal the statement's parameters, after the step.
+        case cell(table: String, column: String, key: [(column: String, parameter: Int)])
+        /// A leaf of the step's result: object keys and array indexes.
+        case result(path: [String])
+    }
+
+    var step: String?
+    var sqlPrefix: String
+    var parameter: Int
+    var target: Target
+}
+
+/// One captured position the lead accepted without a witness (`Goldens/lossy-positions.json`).
 struct LossyPosition: Codable, Equatable {
     var scenario: String
     var step: String
@@ -52,51 +70,126 @@ struct LossyPosition: Codable, Equatable {
     var reason: String
 }
 
+/// One step as captured, before normalization: what the check reads.
+struct RawStep {
+    var call: String
+    var result: JSONValue
+    var statements: [RawStatement]
+    /// Every table after the step.
+    var tables: [String: TableDump]
+}
+
 enum ScenarioInputCheck {
-    /// Fails on an ambiguous input with no witness, and on a captured REAL argument with 15
-    /// significant digits (possibly a cut production-computed double) that no stored cell or
-    /// result witnesses and `lossy-positions.json` does not list.
+    /// Flags every bound position the expansion can hide: a REAL whose text has 15 significant
+    /// digits (possibly a cut double, computed or given), and a TEXT equal to the part before the
+    /// NUL of a scenario input. Each needs a declared witness that holds, or an accepted entry in
+    /// `lossy-positions.json`. Every ambiguous input must be witnessed exactly by one of them.
     static func run(
-        _ transcript: Transcript, inputs: ScenarioInputs, rawWitnesses: Set<String>,
+        scenario: String, steps: [RawStep], inputs: ScenarioInputs, witnesses: [Witness],
         sourceLocation: SourceLocation = #_sourceLocation
     ) {
-        for input in inputs.all where input.isAmbiguous {
-            if input.exact.allSatisfy({ !rawWitnesses.contains($0) }) {
-                Issue.record("\(transcript.scenario): ambiguous input \(input) has no exact witness", sourceLocation: sourceLocation)
-            }
-        }
-        let storedReals: Set<String> = Set(rawWitnesses.compactMap { cell in
-            guard cell.hasPrefix("real:") || cell.hasPrefix("date:") else { return nil }
-            return expandedText(Exact.double(bits: cell.dropFirst(5)))
-        })
         let accepted = acceptedPositions()
-        for step in transcript.steps {
-            for statement in step.statements {
-                for (index, argument) in statement.decodedArguments.enumerated() {
-                    guard case .real(let text) = argument, significantDigits(text) >= 15 else { continue }
-                    if storedReals.contains(canonicalReal(text)) { continue }
-                    let position = (transcript.scenario, step.call, statement.index, index + 1)
-                    if accepted.contains(where: { ($0.scenario, $0.step, $0.statement, $0.parameter) == position }) { continue }
-                    Issue.record(
-                        "\(transcript.scenario) / \(step.call) / statement \(statement.index) / parameter \(index + 1): REAL \(text) may be cut and has no witness",
-                        sourceLocation: sourceLocation)
+        let nulPrefixes = Set(inputs.all.compactMap { input -> String? in
+            guard case .text(let text) = input, let nul = text.firstIndex(of: "\u{0}") else { return nil }
+            return String(text[..<nul])
+        })
+        var exactlyWitnessed: [String] = []
+        for step in steps {
+            let statements = step.statements.filter { !$0.expanded.isEmpty }
+            for (index, statement) in statements.enumerated() {
+                guard let arguments = try? SQLLexer.arguments(sql: statement.sql, expanded: statement.expanded) else { continue }
+                for (offset, argument) in arguments.enumerated() {
+                    let parameter = offset + 1
+                    // A BLOB expands as X'…', every byte: the binding is its own exact witness.
+                    if case .blob(let hex) = argument { exactlyWitnessed.append("blob:" + hex) }
+                    let flagged: Bool = switch argument {
+                    case .real(let text): significantDigits(text) >= 15
+                    case .text(let text): nulPrefixes.contains(text)
+                    default: false
+                    }
+                    guard flagged else { continue }
+                    let where_ = "\(scenario) / \(step.call) / \(statement.sql.prefix(60)) / parameter \(parameter)"
+                    guard let witness = witnesses.first(where: {
+                        ($0.step == nil || $0.step == step.call) && statement.sql.hasPrefix($0.sqlPrefix) && $0.parameter == parameter
+                    }) else {
+                        if !accepted.contains(where: { ($0.scenario, $0.step, $0.statement, $0.parameter) == (scenario, step.call, index, parameter) }) {
+                            Issue.record("\(where_): \(argument) may be cut and has no witness (statement \(index))", sourceLocation: sourceLocation)
+                        }
+                        continue
+                    }
+                    guard let exact = resolve(witness.target, step: step, arguments: arguments) else {
+                        Issue.record("\(where_): the witness names no cell or result", sourceLocation: sourceLocation)
+                        continue
+                    }
+                    guard rendered(exact) == argument else {
+                        Issue.record("\(where_): witness \(exact) does not render to \(argument)", sourceLocation: sourceLocation)
+                        continue
+                    }
+                    exactlyWitnessed.append(exact)
                 }
             }
+        }
+        for input in inputs.all where input.isAmbiguous {
+            if !input.exact.contains(where: exactlyWitnessed.contains) {
+                Issue.record("\(scenario): ambiguous input \(input) is not witnessed exactly at a binding", sourceLocation: sourceLocation)
+            }
+        }
+    }
+
+    /// The witness's exact value (`Exact` / `Reflect` leaf).
+    static func resolve(_ target: Witness.Target, step: RawStep, arguments: [CapturedValue]) -> String? {
+        switch target {
+        case .cell(let table, let column, let key):
+            guard let dump = step.tables[table], let columnIndex = dump.columns.firstIndex(of: column) else { return nil }
+            let wanted = key.map { pair -> (Int, String)? in
+                guard let index = dump.columns.firstIndex(of: pair.column), pair.parameter <= arguments.count else { return nil }
+                let cell: String = switch arguments[pair.parameter - 1] {
+                case .integer(let v): "integer:\(v)"
+                case .text(let v): "text:" + Exact.hex(v.utf8)
+                case .real(let v): "real:" + Exact.bits(Double(v) ?? .nan)
+                case .blob(let v): "blob:" + v
+                case .null: "null"
+                }
+                return (index, cell)
+            }
+            guard wanted.allSatisfy({ $0 != nil }) else { return nil }
+            let row = dump.rows.first { row in wanted.allSatisfy { row[$0!.0] == $0!.1 } }
+            return row?[columnIndex]
+        case .result(let path):
+            var value = step.result
+            for key in path {
+                switch value {
+                case .object(let object): guard let next = object[key] else { return nil }; value = next
+                case .array(let array): guard let i = Int(key), i < array.count else { return nil }; value = array[i]
+                default: return nil
+                }
+            }
+            if case .string(let leaf) = value { return leaf }
+            return nil
+        }
+    }
+
+    /// What `sqlite3_expanded_sql` makes of an exact value: REAL as `%!.15g`, TEXT cut at a NUL.
+    static func rendered(_ exact: String) -> CapturedValue? {
+        guard let colon = exact.firstIndex(of: ":") else { return nil }
+        let tag = exact[..<colon], rest = exact[exact.index(after: colon)...]
+        switch tag {
+        case "real", "date":
+            let value = Exact.double(bits: rest)
+            var text = String(format: "%.15g", value)
+            if !text.contains("."), !text.contains("e"), !text.contains("n"), !text.contains("i") { text += ".0" }
+            return .real(text)
+        case "text":
+            let bytes = Exact.bytes(hex: rest)
+            return .text(String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self))
+        default:
+            return nil
         }
     }
 
     static func acceptedPositions() -> [LossyPosition] {
         guard let data = try? Data(contentsOf: Goldens.bundled("Goldens", "lossy-positions.json")) else { return [] }
         return (try? JSONDecoder().decode([LossyPosition].self, from: data)) ?? []
-    }
-
-    /// SQLite's `%!.15g` digits, as a canonical number text for comparing.
-    static func expandedText(_ value: Double) -> String {
-        canonicalReal(String(format: "%.15g", value))
-    }
-
-    static func canonicalReal(_ text: String) -> String {
-        Double(text).map { "\($0)" } ?? text
     }
 
     static func significantDigits(_ text: String) -> Int {

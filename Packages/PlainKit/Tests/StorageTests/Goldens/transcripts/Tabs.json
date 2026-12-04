@@ -28,6 +28,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -40,6 +41,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -52,6 +54,7 @@
           ],
           "expanded" : "SELECT * FROM \"tabWindow\" ORDER BY \"position\"",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -60,58 +63,11 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "SELECT k, v FROM 'main'.'historyLead_config'",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "SELECT k, v FROM 'main'.'historyLead_config'"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "SELECT k, v FROM 'main'.'tabSearch_config'",
-          "index" : 4,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "SELECT k, v FROM 'main'.'tabSearch_config'"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "SELECT k, v FROM 'main'.'historyRanked_config'",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "SELECT k, v FROM 'main'.'historyRanked_config'"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "SELECT k, v FROM 'main'.'readingListSearch_config'",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "SELECT k, v FROM 'main'.'readingListSearch_config'"
-        },
-        {
-          "decodedArguments" : [
             "int:0"
           ],
           "expanded" : "SELECT * FROM \"tab\" WHERE \"isArchived\" = 0 ORDER BY \"position\"",
-          "index" : 7,
+          "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -123,7 +79,8 @@
 
           ],
           "expanded" : "SELECT * FROM \"profile\" ORDER BY \"position\"",
-          "index" : 8,
+          "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -135,7 +92,8 @@
 
           ],
           "expanded" : "SELECT * FROM \"closedTab\" ORDER BY \"rowID\"",
-          "index" : 9,
+          "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -147,7 +105,8 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 10,
+          "index" : 6,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -159,7 +118,8 @@
 
           ],
           "expanded" : "PRAGMA query_only = 0",
-          "index" : 11,
+          "index" : 7,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -328,639 +288,14 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 0,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 1,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 2,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 4,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'tabSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'tabSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'tabSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 8,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'tabSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 9,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'tabSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 15,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 16,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 17,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 18,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 19,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 20,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 21,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 22,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 23,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 24,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 25,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 26,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 27,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 28,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 29,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 30,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 31,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 32,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 33,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 34,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 35,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 36,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT k, v FROM 'main'.'tabSearch_config'"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 37,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER __tabSearch_ai"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 38,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER __tabSearch_ai"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 39,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER __tabSearch_ai"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 40,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER __tabSearch_ai"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 41,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER __tabSearch_ai"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 42,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER sync_profile_ai"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 43,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER sync_profile_ai"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 44,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER sync_tab_ai"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 45,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER sync_tab_ai"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 46,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER sync_tab_ai"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 47,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER sync_tab_ai"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 48,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER sync_tab_ai"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
-          "index" : 49,
+          "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : false,
           "sql" : "BEGIN IMMEDIATE TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "COMMIT TRANSACTION",
-          "index" : 50,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-            "text:00000000-0000-0000-0000-000000000001",
-            "text:00000000-0000-4000-8000-000000000200"
-          ],
-          "expanded" : "DELETE FROM \"profile\" WHERE \"id\" NOT IN ('00000000-0000-0000-0000-000000000001', '00000000-0000-4000-8000-000000000200')",
-          "index" : 51,
-          "parameterNames" : [
-            null,
-            null
-          ],
-          "readonly" : false,
-          "sql" : "DELETE FROM \"profile\" WHERE \"id\" NOT IN (?, ?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "DELETE FROM \"tabWindow\"",
-          "index" : 52,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "DELETE FROM \"tabWindow\""
         },
         {
           "decodedArguments" : [
@@ -980,7 +315,8 @@
             "text:00000000-0000-0000-0000-000000000001"
           ],
           "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000001','https://t1.example/page?n=1','One',1,'2024-03-01 00:00:01.000',0,NULL,'00000000-0000-4000-8000-000000000100',NULL,0,'2024-03-01 00:00:01.000',NULL,NULL,'00000000-0000-0000-0000-000000000001') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
-          "index" : 53,
+          "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -999,6 +335,32 @@
           ],
           "readonly" : false,
           "sql" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\""
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 2,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER sync_tab_ai"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 3,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER __tabSearch_ai"
         },
         {
           "decodedArguments" : [
@@ -1018,7 +380,8 @@
             "text:00000000-0000-0000-0000-000000000001"
           ],
           "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000002','https://t2.example/page?n=2',NULL,2,'2024-03-01 00:00:02.000',0,NULL,'00000000-0000-4000-8000-000000000100','00000000-0000-4000-8000-000000000001',0,'2024-03-01 00:00:02.000',NULL,NULL,'00000000-0000-0000-0000-000000000001') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
-          "index" : 54,
+          "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1037,6 +400,32 @@
           ],
           "readonly" : false,
           "sql" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\""
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 5,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER sync_tab_ai"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 6,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER __tabSearch_ai"
         },
         {
           "decodedArguments" : [
@@ -1056,7 +445,8 @@
             "text:00000000-0000-0000-0000-000000000001"
           ],
           "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000003','https://t3.example/page?n=3','Three',0,'2024-03-01 00:00:03.000',0,NULL,'00000000-0000-4000-8000-000000000100',NULL,1,'2024-03-01 00:00:03.000',NULL,NULL,'00000000-0000-0000-0000-000000000001') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
-          "index" : 55,
+          "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1075,6 +465,32 @@
           ],
           "readonly" : false,
           "sql" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\""
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 8,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER sync_tab_ai"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 9,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER __tabSearch_ai"
         },
         {
           "decodedArguments" : [
@@ -1094,7 +510,8 @@
             "text:00000000-0000-0000-0000-000000000001"
           ],
           "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000004','https://t4.example/page?n=4','Four 🍕',3,'2024-03-01 00:00:04.000',0,NULL,'00000000-0000-4000-8000-000000000100',NULL,0,'2024-03-01 00:00:04.000','t4.jpg',7,'00000000-0000-0000-0000-000000000001') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
-          "index" : 56,
+          "index" : 10,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1113,6 +530,32 @@
           ],
           "readonly" : false,
           "sql" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\""
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 11,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER sync_tab_ai"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 12,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER __tabSearch_ai"
         },
         {
           "decodedArguments" : [
@@ -1132,7 +575,8 @@
             "text:00000000-0000-4000-8000-000000000200"
           ],
           "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000005','https://t5.example/page?n=5','Work tab',0,'2024-03-01 00:00:05.000',0,NULL,'00000000-0000-4000-8000-000000000101',NULL,0,'2024-03-01 00:00:05.000',NULL,NULL,'00000000-0000-4000-8000-000000000200') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
-          "index" : 57,
+          "index" : 13,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1154,6 +598,120 @@
         },
         {
           "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 14,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER sync_tab_ai"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 15,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER __tabSearch_ai"
+        },
+        {
+          "decodedArguments" : [
+            "text:00000000-0000-0000-0000-000000000001",
+            "text:00000000-0000-4000-8000-000000000200"
+          ],
+          "expanded" : "DELETE FROM \"profile\" WHERE \"id\" NOT IN ('00000000-0000-0000-0000-000000000001', '00000000-0000-4000-8000-000000000200')",
+          "index" : 16,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM \"profile\" WHERE \"id\" NOT IN (?, ?)"
+        },
+        {
+          "decodedArguments" : [
+            "text:00000000-0000-0000-0000-000000000001",
+            "text:Personal",
+            "int:0"
+          ],
+          "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-0000-0000-000000000001', 'Personal', 0)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
+          "index" : 17,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO profile (id, name, position) VALUES (?, ?, ?)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 18,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER sync_profile_ai"
+        },
+        {
+          "decodedArguments" : [
+            "text:00000000-0000-4000-8000-000000000200",
+            "text:Work",
+            "int:1"
+          ],
+          "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-4000-8000-000000000200', 'Work', 1)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
+          "index" : 19,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO profile (id, name, position) VALUES (?, ?, ?)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 20,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER sync_profile_ai"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "DELETE FROM \"tabWindow\"",
+          "index" : 21,
+          "kind" : "application",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM \"tabWindow\""
+        },
+        {
+          "decodedArguments" : [
             "text:00000000-0000-4000-8000-000000000100",
             "int:0",
             "text:00000000-0000-4000-8000-000000000001,00000000-0000-4000-8000-000000000002",
@@ -1162,7 +720,8 @@
             "text:[{\"focused\":1,\"id\":\"00000000-0000-4000-8000-000000000300\",\"tabs\":[\"00000000-0000-4000-8000-000000000001\",\"00000000-0000-4000-8000-000000000002\"]}]"
           ],
           "expanded" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES ('00000000-0000-4000-8000-000000000100',0,'00000000-0000-4000-8000-000000000001,00000000-0000-4000-8000-000000000002',1,'00000000-0000-0000-0000-000000000001','[{\"focused\":1,\"id\":\"00000000-0000-4000-8000-000000000300\",\"tabs\":[\"00000000-0000-4000-8000-000000000001\",\"00000000-0000-4000-8000-000000000002\"]}]')",
-          "index" : 58,
+          "index" : 22,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1184,7 +743,8 @@
             "text:"
           ],
           "expanded" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES ('00000000-0000-4000-8000-000000000101',1,'',0,'00000000-0000-4000-8000-000000000200','')",
-          "index" : 59,
+          "index" : 23,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1198,35 +758,16 @@
         },
         {
           "decodedArguments" : [
-            "text:00000000-0000-0000-0000-000000000001",
-            "text:Personal",
-            "int:0"
+
           ],
-          "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-0000-0000-000000000001', 'Personal', 0)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
-          "index" : 60,
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 24,
+          "kind" : "transaction",
           "parameterNames" : [
-            null,
-            null,
-            null
+
           ],
-          "readonly" : false,
-          "sql" : "INSERT INTO profile (id, name, position) VALUES (?, ?, ?)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position"
-        },
-        {
-          "decodedArguments" : [
-            "text:00000000-0000-4000-8000-000000000200",
-            "text:Work",
-            "int:1"
-          ],
-          "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-4000-8000-000000000200', 'Work', 1)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
-          "index" : 61,
-          "parameterNames" : [
-            null,
-            null,
-            null
-          ],
-          "readonly" : false,
-          "sql" : "INSERT INTO profile (id, name, position) VALUES (?, ?, ?)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position"
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
         }
       ]
     },
@@ -1364,6 +905,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1376,6 +918,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1388,6 +931,7 @@
           ],
           "expanded" : "SELECT * FROM \"tabWindow\" ORDER BY \"position\"",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -1400,6 +944,7 @@
           ],
           "expanded" : "SELECT * FROM \"tab\" WHERE \"isArchived\" = 0 ORDER BY \"position\"",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -1412,6 +957,7 @@
           ],
           "expanded" : "SELECT * FROM \"profile\" ORDER BY \"position\"",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -1424,6 +970,7 @@
           ],
           "expanded" : "SELECT * FROM \"closedTab\" ORDER BY \"rowID\"",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -1436,6 +983,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 6,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1448,6 +996,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 7,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1569,313 +1118,14 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 0,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 1,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 2,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 4,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'tabSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'tabSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 8,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 9,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 15,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 16,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 17,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 18,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 19,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER __tabSearch_au"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 20,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER __tabSearch_au"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 21,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER sync_tab_au"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 22,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER sync_tab_au"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
-          "index" : 23,
+          "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : false,
           "sql" : "BEGIN IMMEDIATE TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "COMMIT TRANSACTION",
-          "index" : 24,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "DELETE FROM \"tabWindow\"",
-          "index" : 25,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "DELETE FROM \"tabWindow\""
         },
         {
           "decodedArguments" : [
@@ -1895,7 +1145,8 @@
             "text:00000000-0000-0000-0000-000000000001"
           ],
           "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000001','https://t1.example/page?n=1','One renamed',2,'2024-03-01 00:08:20.000',0,NULL,'00000000-0000-4000-8000-000000000100',NULL,0,'2024-03-01 00:00:01.000',NULL,NULL,'00000000-0000-0000-0000-000000000001') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
-          "index" : 26,
+          "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1914,6 +1165,32 @@
           ],
           "readonly" : false,
           "sql" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\""
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 2,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER sync_tab_au"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 3,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER __tabSearch_au"
         },
         {
           "decodedArguments" : [
@@ -1933,7 +1210,8 @@
             "text:00000000-0000-0000-0000-000000000001"
           ],
           "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000002','https://t2.example/page?n=2',NULL,1,'2024-03-01 00:00:02.000',0,NULL,'00000000-0000-4000-8000-000000000100','00000000-0000-4000-8000-000000000001',0,'2024-03-01 00:00:02.000',NULL,NULL,'00000000-0000-0000-0000-000000000001') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
-          "index" : 27,
+          "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1955,6 +1233,45 @@
         },
         {
           "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 5,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER sync_tab_au"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 6,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER __tabSearch_au"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "DELETE FROM \"tabWindow\"",
+          "index" : 7,
+          "kind" : "application",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM \"tabWindow\""
+        },
+        {
+          "decodedArguments" : [
             "text:00000000-0000-4000-8000-000000000100",
             "int:0",
             "text:00000000-0000-4000-8000-000000000001,00000000-0000-4000-8000-000000000002",
@@ -1963,7 +1280,8 @@
             "text:[{\"focused\":1,\"id\":\"00000000-0000-4000-8000-000000000300\",\"tabs\":[\"00000000-0000-4000-8000-000000000001\",\"00000000-0000-4000-8000-000000000002\"]}]"
           ],
           "expanded" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES ('00000000-0000-4000-8000-000000000100',0,'00000000-0000-4000-8000-000000000001,00000000-0000-4000-8000-000000000002',1,'00000000-0000-0000-0000-000000000001','[{\"focused\":1,\"id\":\"00000000-0000-4000-8000-000000000300\",\"tabs\":[\"00000000-0000-4000-8000-000000000001\",\"00000000-0000-4000-8000-000000000002\"]}]')",
-          "index" : 28,
+          "index" : 8,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1985,7 +1303,8 @@
             "text:"
           ],
           "expanded" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES ('00000000-0000-4000-8000-000000000101',1,'',0,'00000000-0000-4000-8000-000000000200','')",
-          "index" : 29,
+          "index" : 9,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1996,6 +1315,19 @@
           ],
           "readonly" : false,
           "sql" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES (?,?,?,?,?,?)"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 10,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
         }
       ]
     },
@@ -2096,25 +1428,29 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_docsize' WHERE id=?"
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
         },
         {
           "decodedArguments" : [
-
+            "int:0",
+            "text:00000000-0000-4000-8000-000000000004"
           ],
-          "expanded" : "",
+          "expanded" : "DELETE FROM tab WHERE isArchived = 0 AND id IN ('00000000-0000-4000-8000-000000000004')",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
-
+            null,
+            null
           ],
           "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\")"
+          "sql" : "DELETE FROM tab WHERE isArchived = ? AND id IN (?)"
         },
         {
           "decodedArguments" : [
@@ -2122,90 +1458,7 @@
           ],
           "expanded" : "",
           "index" : 2,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'tabSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 4,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 8,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER __tabSearch_ad"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 9,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -2216,51 +1469,27 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
-          "index" : 10,
+          "expanded" : "",
+          "index" : 3,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
           "readonly" : false,
-          "sql" : "BEGIN IMMEDIATE TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "COMMIT TRANSACTION",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "COMMIT TRANSACTION"
+          "sql" : "-- TRIGGER __tabSearch_ad"
         },
         {
           "decodedArguments" : [
 
           ],
           "expanded" : "DELETE FROM \"tabWindow\"",
-          "index" : 12,
+          "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
           "readonly" : false,
           "sql" : "DELETE FROM \"tabWindow\""
-        },
-        {
-          "decodedArguments" : [
-            "int:0",
-            "text:00000000-0000-4000-8000-000000000004"
-          ],
-          "expanded" : "DELETE FROM tab WHERE isArchived = 0 AND id IN ('00000000-0000-4000-8000-000000000004')",
-          "index" : 13,
-          "parameterNames" : [
-            null,
-            null
-          ],
-          "readonly" : false,
-          "sql" : "DELETE FROM tab WHERE isArchived = ? AND id IN (?)"
         },
         {
           "decodedArguments" : [
@@ -2272,7 +1501,8 @@
             "text:[{\"focused\":1,\"id\":\"00000000-0000-4000-8000-000000000300\",\"tabs\":[\"00000000-0000-4000-8000-000000000001\",\"00000000-0000-4000-8000-000000000002\"]}]"
           ],
           "expanded" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES ('00000000-0000-4000-8000-000000000100',0,'00000000-0000-4000-8000-000000000001,00000000-0000-4000-8000-000000000002',1,'00000000-0000-0000-0000-000000000001','[{\"focused\":1,\"id\":\"00000000-0000-4000-8000-000000000300\",\"tabs\":[\"00000000-0000-4000-8000-000000000001\",\"00000000-0000-4000-8000-000000000002\"]}]')",
-          "index" : 14,
+          "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -2294,7 +1524,8 @@
             "text:"
           ],
           "expanded" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES ('00000000-0000-4000-8000-000000000101',1,'',0,'00000000-0000-4000-8000-000000000200','')",
-          "index" : 15,
+          "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -2311,12 +1542,26 @@
 
           ],
           "expanded" : "SELECT id FROM tab UNION SELECT id FROM closedTab",
-          "index" : 16,
+          "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
           "readonly" : true,
           "sql" : "SELECT id FROM tab UNION SELECT id FROM closedTab"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 8,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
         }
       ]
     },
@@ -2467,6 +1712,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2492,6 +1738,7 @@
           ],
           "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000006','https://t6.example/page?n=6','Six',0,'2024-03-01 00:00:06.000',1,'2024-03-01 00:16:40.000',NULL,NULL,0,'2024-03-01 00:00:06.000',NULL,NULL,'00000000-0000-0000-0000-000000000001') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -2517,18 +1764,7 @@
           ],
           "expanded" : "",
           "index" : 2,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 3,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -2540,36 +1776,13 @@
 
           ],
           "expanded" : "",
-          "index" : 4,
+          "index" : 3,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
           "readonly" : false,
           "sql" : "-- TRIGGER __tabSearch_ai"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_docsize' VALUES(?,?)"
         },
         {
           "decodedArguments" : [
@@ -2589,7 +1802,8 @@
             "text:00000000-0000-0000-0000-000000000001"
           ],
           "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000007','https://t7.example/page?n=7','Seven recipes',0,'2024-03-01 00:00:07.000',1,'2024-03-01 00:16:40.000',NULL,NULL,0,'2024-03-01 00:00:07.000',NULL,NULL,'00000000-0000-0000-0000-000000000001') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
-          "index" : 7,
+          "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -2614,67 +1828,8 @@
 
           ],
           "expanded" : "",
-          "index" : 8,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 9,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'tabSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
+          "index" : 5,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -2686,7 +1841,8 @@
 
           ],
           "expanded" : "",
-          "index" : 14,
+          "index" : 6,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -2695,34 +1851,11 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 15,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 16,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
             "int:1000"
           ],
           "expanded" : "SELECT id FROM tab WHERE isArchived\nORDER BY archivedAt DESC LIMIT -1 OFFSET 1000",
-          "index" : 17,
+          "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -2747,7 +1880,8 @@
             "text:00000000-0000-4000-8000-000000000200"
           ],
           "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000008','https://t8.example/page?n=8','Work archived',0,'2024-03-01 00:00:08.000',1,'2024-03-01 00:33:20.000',NULL,NULL,0,'2024-03-01 00:00:08.000',NULL,NULL,'00000000-0000-4000-8000-000000000200') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
-          "index" : 18,
+          "index" : 8,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -2772,67 +1906,8 @@
 
           ],
           "expanded" : "",
-          "index" : 19,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 20,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 21,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 22,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'tabSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 23,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 24,
+          "index" : 9,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -2844,7 +1919,8 @@
 
           ],
           "expanded" : "",
-          "index" : 25,
+          "index" : 10,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -2853,34 +1929,11 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 26,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 27,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
             "int:1000"
           ],
           "expanded" : "SELECT id FROM tab WHERE isArchived\nORDER BY archivedAt DESC LIMIT -1 OFFSET 1000",
-          "index" : 28,
+          "index" : 11,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -2892,72 +1945,13 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 29,
+          "index" : 12,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : true,
           "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 30,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 31,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 32,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 33,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'tabSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 34,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
         }
       ]
     },
@@ -3021,6 +2015,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3033,6 +2028,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3045,6 +2041,7 @@
           ],
           "expanded" : "SELECT * FROM \"tab\" WHERE \"isArchived\" = 1 ORDER BY \"archivedAt\" DESC LIMIT 200 OFFSET 0",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -3057,6 +2054,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3069,6 +2067,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3107,6 +2106,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3119,6 +2119,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3132,6 +2133,7 @@
           ],
           "expanded" : "SELECT * FROM \"tab\" WHERE (\"isArchived\" = 1) AND (\"profileID\" = '00000000-0000-4000-8000-000000000200') ORDER BY \"archivedAt\" DESC LIMIT 200 OFFSET 0",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -3145,6 +2147,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3157,6 +2160,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3195,6 +2199,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3207,6 +2212,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3219,6 +2225,7 @@
           ],
           "expanded" : "SELECT * FROM \"tab\" WHERE \"isArchived\" = 1 ORDER BY \"archivedAt\" DESC LIMIT 1 OFFSET 1",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -3231,6 +2238,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3243,6 +2251,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3265,6 +2274,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3277,6 +2287,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3289,6 +2300,7 @@
           ],
           "expanded" : "SELECT COUNT(*) FROM \"tab\" WHERE \"isArchived\" = 1",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -3301,6 +2313,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3313,6 +2326,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3335,6 +2349,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3347,6 +2362,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3360,6 +2376,7 @@
           ],
           "expanded" : "SELECT COUNT(*) FROM \"tab\" WHERE (\"isArchived\" = 1) AND (\"profileID\" = '00000000-0000-0000-0000-000000000001')",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -3373,6 +2390,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3385,6 +2403,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3423,6 +2442,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3435,6 +2455,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3450,6 +2471,7 @@
           ],
           "expanded" : "SELECT tab.* FROM tab\nJOIN tabSearch ON tabSearch.rowid = tab.rowid\nWHERE tabSearch MATCH '\"recipes\"*' AND tab.isArchived\n  AND (NULL IS NULL OR tab.profileID = NULL)\nORDER BY tab.archivedAt DESC\nLIMIT 200",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -3463,164 +2485,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 4,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 8,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 9,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 15,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 16,
+          "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3632,7 +2499,8 @@
 
           ],
           "expanded" : "PRAGMA query_only = 0",
-          "index" : 17,
+          "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3671,6 +2539,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3683,6 +2552,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3698,6 +2568,7 @@
           ],
           "expanded" : "SELECT tab.* FROM tab\nJOIN tabSearch ON tabSearch.rowid = tab.rowid\nWHERE tabSearch MATCH '\"t7.ex\"*' AND tab.isArchived\n  AND (NULL IS NULL OR tab.profileID = NULL)\nORDER BY tab.archivedAt DESC\nLIMIT 200",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -3711,284 +2582,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 4,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 8,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 9,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 15,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 16,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 17,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 18,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 19,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 20,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 21,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 22,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 23,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 24,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 25,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 26,
+          "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -4000,7 +2596,8 @@
 
           ],
           "expanded" : "PRAGMA query_only = 0",
-          "index" : 27,
+          "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -4039,6 +2636,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -4051,6 +2649,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -4066,6 +2665,7 @@
           ],
           "expanded" : "SELECT tab.* FROM tab\nJOIN tabSearch ON tabSearch.rowid = tab.rowid\nWHERE tabSearch MATCH '\"\"\"work\"*' AND tab.isArchived\n  AND ('00000000-0000-4000-8000-000000000200' IS NULL OR tab.profileID = '00000000-0000-4000-8000-000000000200')\nORDER BY tab.archivedAt DESC\nLIMIT 200",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -4079,152 +2679,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 4,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 8,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 9,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'tabSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 15,
+          "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -4236,7 +2693,8 @@
 
           ],
           "expanded" : "PRAGMA query_only = 0",
-          "index" : 16,
+          "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -4305,6 +2763,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -4317,6 +2776,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -4329,6 +2789,7 @@
           ],
           "expanded" : "SELECT * FROM \"tab\" WHERE \"isArchived\" = 1 ORDER BY \"archivedAt\" DESC LIMIT 200 OFFSET 0",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -4341,6 +2802,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -4353,6 +2815,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -4492,6 +2955,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -4505,6 +2969,7 @@
           ],
           "expanded" : "DELETE FROM tab WHERE isArchived = 1 AND id IN ('00000000-0000-4000-8000-000000000006')",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -4518,18 +2983,7 @@
           ],
           "expanded" : "",
           "index" : 2,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 3,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -4541,7 +2995,8 @@
 
           ],
           "expanded" : "",
-          "index" : 4,
+          "index" : 3,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -4552,32 +3007,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "SELECT id FROM tab UNION SELECT id FROM closedTab",
-          "index" : 7,
+          "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -4589,60 +3021,13 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 8,
+          "index" : 5,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : true,
           "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 9,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'tabSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
         }
       ]
     },
@@ -4761,6 +3146,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -4774,6 +3160,7 @@
           ],
           "expanded" : "SELECT id FROM tab WHERE isArchived\n  AND (archivedAt < '2024-03-01 00:25:00.000' OR (archivedAt IS NULL AND lastActiveAt < '2024-03-01 00:25:00.000'))",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -4788,6 +3175,7 @@
           ],
           "expanded" : "DELETE FROM tab WHERE isArchived = 1 AND id IN ('00000000-0000-4000-8000-000000000007')",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -4801,18 +3189,7 @@
           ],
           "expanded" : "",
           "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 4,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -4824,7 +3201,8 @@
 
           ],
           "expanded" : "",
-          "index" : 5,
+          "index" : 4,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -4835,32 +3213,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "SELECT id FROM tab UNION SELECT id FROM closedTab",
-          "index" : 8,
+          "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -4872,72 +3227,13 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 9,
+          "index" : 6,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : true,
           "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'tabSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
         }
       ]
     },
@@ -5040,6 +3336,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -5052,6 +3349,7 @@
           ],
           "expanded" : "SELECT id FROM tab WHERE isArchived AND profileID = '00000000-0000-4000-8000-000000000200'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -5065,6 +3363,7 @@
           ],
           "expanded" : "DELETE FROM tab WHERE isArchived = 1 AND id IN ('00000000-0000-4000-8000-000000000008')",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -5078,18 +3377,7 @@
           ],
           "expanded" : "",
           "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 4,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -5101,7 +3389,8 @@
 
           ],
           "expanded" : "",
-          "index" : 5,
+          "index" : 4,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -5112,32 +3401,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "SELECT id FROM tab UNION SELECT id FROM closedTab",
-          "index" : 8,
+          "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -5149,72 +3415,13 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 9,
+          "index" : 6,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : true,
           "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'tabSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
         }
       ]
     },
@@ -5234,6 +3441,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -5259,6 +3467,7 @@
           ],
           "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000006','https://t6.example/page?n=6','Six',0,'2024-03-01 00:00:06.000',1,'2024-03-01 00:50:00.000',NULL,NULL,0,'2024-03-01 00:00:06.000',NULL,NULL,'00000000-0000-0000-0000-000000000001') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -5284,18 +3493,7 @@
           ],
           "expanded" : "",
           "index" : 2,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 3,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -5307,7 +3505,8 @@
 
           ],
           "expanded" : "",
-          "index" : 4,
+          "index" : 3,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -5316,34 +3515,11 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
             "int:1000"
           ],
           "expanded" : "SELECT id FROM tab WHERE isArchived\nORDER BY archivedAt DESC LIMIT -1 OFFSET 1000",
-          "index" : 7,
+          "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -5356,7 +3532,8 @@
             "text:00000000-0000-4000-8000-000000000006"
           ],
           "expanded" : "DELETE FROM tab WHERE isArchived = 1 AND id IN ('00000000-0000-4000-8000-000000000006')",
-          "index" : 8,
+          "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -5369,67 +3546,8 @@
 
           ],
           "expanded" : "",
-          "index" : 9,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'tabSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 14,
+          "index" : 6,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -5441,7 +3559,8 @@
 
           ],
           "expanded" : "",
-          "index" : 15,
+          "index" : 7,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -5452,32 +3571,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 16,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 17,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "SELECT id FROM tab UNION SELECT id FROM closedTab",
-          "index" : 18,
+          "index" : 8,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -5489,480 +3585,13 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 19,
+          "index" : 9,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : true,
           "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 20,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 21,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 22,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 23,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'tabSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 24,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 25,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'tabSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 26,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_data' WHERE id>=? AND id<=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 27,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_idx' WHERE segid=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 28,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_data' WHERE id>=? AND id<=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 29,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_idx' WHERE segid=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 30,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_data' WHERE id>=? AND id<=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 31,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_idx' WHERE segid=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 32,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_data' WHERE id>=? AND id<=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 33,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_idx' WHERE segid=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 34,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_data' WHERE id>=? AND id<=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 35,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_idx' WHERE segid=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 36,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_data' WHERE id>=? AND id<=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 37,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_idx' WHERE segid=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 38,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_data' WHERE id>=? AND id<=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 39,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_idx' WHERE segid=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 40,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_data' WHERE id>=? AND id<=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 41,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_idx' WHERE segid=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 42,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_data' WHERE id>=? AND id<=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 43,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_idx' WHERE segid=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 44,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_data' WHERE id>=? AND id<=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 45,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_idx' WHERE segid=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 46,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_data' WHERE id>=? AND id<=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 47,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_idx' WHERE segid=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 48,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_data' WHERE id>=? AND id<=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 49,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_idx' WHERE segid=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 50,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_data' WHERE id>=? AND id<=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 51,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_idx' WHERE segid=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 52,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_data' WHERE id>=? AND id<=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 53,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_idx' WHERE segid=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 54,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_data' WHERE id>=? AND id<=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 55,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_idx' WHERE segid=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 56,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_data' WHERE id>=? AND id<=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 57,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_idx' WHERE segid=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 58,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
         }
       ]
     },
@@ -5982,6 +3611,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -6007,6 +3637,7 @@
           ],
           "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000006','https://t6.example/page?n=6','Six',0,'2024-03-01 00:00:06.000',1,'2024-03-01 00:50:00.000',NULL,NULL,0,'2024-03-01 00:00:06.000',NULL,NULL,'00000000-0000-0000-0000-000000000001') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -6032,18 +3663,7 @@
           ],
           "expanded" : "",
           "index" : 2,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 3,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -6055,7 +3675,8 @@
 
           ],
           "expanded" : "",
-          "index" : 4,
+          "index" : 3,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -6064,34 +3685,11 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
             "int:1000"
           ],
           "expanded" : "SELECT id FROM tab WHERE isArchived\nORDER BY archivedAt DESC LIMIT -1 OFFSET 1000",
-          "index" : 7,
+          "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -6103,7 +3701,8 @@
 
           ],
           "expanded" : "SELECT id FROM tab WHERE isArchived",
-          "index" : 8,
+          "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -6116,7 +3715,8 @@
             "text:00000000-0000-4000-8000-000000000006"
           ],
           "expanded" : "DELETE FROM tab WHERE isArchived = 1 AND id IN ('00000000-0000-4000-8000-000000000006')",
-          "index" : 9,
+          "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -6129,67 +3729,8 @@
 
           ],
           "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'tabSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 15,
+          "index" : 7,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -6201,7 +3742,8 @@
 
           ],
           "expanded" : "",
-          "index" : 16,
+          "index" : 8,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -6212,32 +3754,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 17,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 18,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "SELECT id FROM tab UNION SELECT id FROM closedTab",
-          "index" : 19,
+          "index" : 9,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -6249,72 +3768,13 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 20,
+          "index" : 10,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : true,
           "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 21,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 22,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 23,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 24,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'tabSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 25,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
         }
       ]
     },
@@ -6337,6 +3797,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -6349,6 +3810,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -6361,6 +3823,7 @@
           ],
           "expanded" : "SELECT id FROM tab UNION SELECT id FROM closedTab",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -6373,6 +3836,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -6385,6 +3849,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -6410,6 +3875,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -6422,6 +3888,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -6434,6 +3901,7 @@
           ],
           "expanded" : "SELECT id FROM tab UNION SELECT id FROM closedTab",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -6446,6 +3914,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -6458,6 +3927,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -6561,459 +4031,14 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 0,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 1,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 2,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'tabSearch_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 4,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 8,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'tabSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 9,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'tabSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'tabSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 15,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 16,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 17,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 18,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 19,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 20,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 21,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 22,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 23,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 24,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 25,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'tabSearch_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 26,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER __tabSearch_ad"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 27,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER __tabSearch_au"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 28,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER __tabSearch_au"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 29,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER sync_profile_ad"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 30,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER sync_tab_ad"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 31,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER sync_tab_au"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 32,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER sync_tab_au"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
-          "index" : 33,
+          "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : false,
           "sql" : "BEGIN IMMEDIATE TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "COMMIT TRANSACTION",
-          "index" : 34,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-            "text:00000000-0000-0000-0000-000000000001"
-          ],
-          "expanded" : "DELETE FROM \"profile\" WHERE \"id\" <> '00000000-0000-0000-0000-000000000001'",
-          "index" : 35,
-          "parameterNames" : [
-            null
-          ],
-          "readonly" : false,
-          "sql" : "DELETE FROM \"profile\" WHERE \"id\" <> ?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "DELETE FROM \"tabWindow\"",
-          "index" : 36,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "DELETE FROM \"tabWindow\""
-        },
-        {
-          "decodedArguments" : [
-            "int:0",
-            "text:00000000-0000-4000-8000-000000000003"
-          ],
-          "expanded" : "DELETE FROM tab WHERE isArchived = 0 AND id IN ('00000000-0000-4000-8000-000000000003')",
-          "index" : 37,
-          "parameterNames" : [
-            null,
-            null
-          ],
-          "readonly" : false,
-          "sql" : "DELETE FROM tab WHERE isArchived = ? AND id IN (?)"
         },
         {
           "decodedArguments" : [
@@ -7033,7 +4058,8 @@
             "text:00000000-0000-0000-0000-000000000001"
           ],
           "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000001','https://t1.example/page?n=1','One renamed',1,'2024-03-01 00:08:20.000',0,NULL,'00000000-0000-4000-8000-000000000100',NULL,0,'2024-03-01 00:00:01.000',NULL,NULL,'00000000-0000-0000-0000-000000000001') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
-          "index" : 38,
+          "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -7052,6 +4078,32 @@
           ],
           "readonly" : false,
           "sql" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\""
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 2,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER sync_tab_au"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 3,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER __tabSearch_au"
         },
         {
           "decodedArguments" : [
@@ -7071,7 +4123,8 @@
             "text:00000000-0000-0000-0000-000000000001"
           ],
           "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000002','https://t2.example/page?n=2',NULL,0,'2024-03-01 00:00:02.000',0,NULL,'00000000-0000-4000-8000-000000000100','00000000-0000-4000-8000-000000000001',0,'2024-03-01 00:00:02.000',NULL,NULL,'00000000-0000-0000-0000-000000000001') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
-          "index" : 39,
+          "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -7093,6 +4146,129 @@
         },
         {
           "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 5,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER sync_tab_au"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 6,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER __tabSearch_au"
+        },
+        {
+          "decodedArguments" : [
+            "int:0",
+            "text:00000000-0000-4000-8000-000000000003"
+          ],
+          "expanded" : "DELETE FROM tab WHERE isArchived = 0 AND id IN ('00000000-0000-4000-8000-000000000003')",
+          "index" : 7,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM tab WHERE isArchived = ? AND id IN (?)"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 8,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER sync_tab_ad"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 9,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER __tabSearch_ad"
+        },
+        {
+          "decodedArguments" : [
+            "text:00000000-0000-0000-0000-000000000001"
+          ],
+          "expanded" : "DELETE FROM \"profile\" WHERE \"id\" <> '00000000-0000-0000-0000-000000000001'",
+          "index" : 10,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM \"profile\" WHERE \"id\" <> ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 11,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER sync_profile_ad"
+        },
+        {
+          "decodedArguments" : [
+            "text:00000000-0000-0000-0000-000000000001",
+            "text:Personal",
+            "int:0"
+          ],
+          "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-0000-0000-000000000001', 'Personal', 0)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
+          "index" : 12,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO profile (id, name, position) VALUES (?, ?, ?)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "DELETE FROM \"tabWindow\"",
+          "index" : 13,
+          "kind" : "application",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM \"tabWindow\""
+        },
+        {
+          "decodedArguments" : [
             "text:00000000-0000-4000-8000-000000000100",
             "int:0",
             "text:00000000-0000-4000-8000-000000000001,00000000-0000-4000-8000-000000000002",
@@ -7101,7 +4277,8 @@
             "text:[{\"focused\":1,\"id\":\"00000000-0000-4000-8000-000000000300\",\"tabs\":[\"00000000-0000-4000-8000-000000000001\",\"00000000-0000-4000-8000-000000000002\"]}]"
           ],
           "expanded" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES ('00000000-0000-4000-8000-000000000100',0,'00000000-0000-4000-8000-000000000001,00000000-0000-4000-8000-000000000002',1,'00000000-0000-0000-0000-000000000001','[{\"focused\":1,\"id\":\"00000000-0000-4000-8000-000000000300\",\"tabs\":[\"00000000-0000-4000-8000-000000000001\",\"00000000-0000-4000-8000-000000000002\"]}]')",
-          "index" : 40,
+          "index" : 14,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -7123,7 +4300,8 @@
             "text:"
           ],
           "expanded" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES ('00000000-0000-4000-8000-000000000101',1,'',0,'00000000-0000-4000-8000-000000000200','')",
-          "index" : 41,
+          "index" : 15,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -7137,31 +4315,29 @@
         },
         {
           "decodedArguments" : [
-            "text:00000000-0000-0000-0000-000000000001",
-            "text:Personal",
-            "int:0"
-          ],
-          "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-0000-0000-000000000001', 'Personal', 0)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
-          "index" : 42,
-          "parameterNames" : [
-            null,
-            null,
-            null
-          ],
-          "readonly" : false,
-          "sql" : "INSERT INTO profile (id, name, position) VALUES (?, ?, ?)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position"
-        },
-        {
-          "decodedArguments" : [
 
           ],
           "expanded" : "SELECT id FROM tab UNION SELECT id FROM closedTab",
-          "index" : 43,
+          "index" : 16,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
           "readonly" : true,
           "sql" : "SELECT id FROM tab UNION SELECT id FROM closedTab"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 17,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
         }
       ]
     },
@@ -7266,6 +4442,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -7278,6 +4455,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -7290,6 +4468,7 @@
           ],
           "expanded" : "SELECT * FROM \"tabWindow\" ORDER BY \"position\"",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -7302,6 +4481,7 @@
           ],
           "expanded" : "SELECT * FROM \"tab\" WHERE \"isArchived\" = 0 ORDER BY \"position\"",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -7314,6 +4494,7 @@
           ],
           "expanded" : "SELECT * FROM \"profile\" ORDER BY \"position\"",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -7326,6 +4507,7 @@
           ],
           "expanded" : "SELECT * FROM \"closedTab\" ORDER BY \"rowID\"",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -7338,6 +4520,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 6,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -7350,6 +4533,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 7,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],

@@ -163,6 +163,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -175,6 +176,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -189,6 +191,7 @@
           ],
           "expanded" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE 'page%' ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH '^ \"page\"*'\nORDER BY s.rowid LIMIT 64",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -199,90 +202,6 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 4,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyLead_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyLead_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyLead_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 8,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyLead_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 9,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyLead_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
             "text:\"page\"*",
             "text:page%",
             "int:-9223372036854775808",
@@ -290,7 +209,8 @@
             "int:8"
           ],
           "expanded" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyRanked s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyRanked MATCH '\"page\"*' AND (p.address LIKE 'page%' ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN -9223372036854775808 AND 9223372036854775807\nORDER BY s.rowid LIMIT 8",
-          "index" : 10,
+          "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -305,92 +225,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyRanked_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyRanked_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 15,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyRanked_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 16,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyRanked_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 17,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyRanked_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 18,
+          "index" : 4,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -402,7 +239,8 @@
 
           ],
           "expanded" : "PRAGMA query_only = 0",
-          "index" : 19,
+          "index" : 5,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -458,6 +296,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -470,6 +309,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -484,6 +324,7 @@
           ],
           "expanded" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE 'page%' ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH '^ \"page\"*'\nORDER BY s.rowid LIMIT 64",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -494,78 +335,6 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 4,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyLead_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyLead_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyLead_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyLead_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 8,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyLead_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
             "text:\"page\"*",
             "text:page%",
             "int:-9223372036854775808",
@@ -573,7 +342,8 @@
             "int:8"
           ],
           "expanded" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyRanked s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyRanked MATCH '\"page\"*' AND (p.address LIKE 'page%' ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN -9223372036854775808 AND 9223372036854775807\nORDER BY s.rowid LIMIT 8",
-          "index" : 9,
+          "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -588,80 +358,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyRanked_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyRanked_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyRanked_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyRanked_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 15,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyRanked_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 16,
+          "index" : 4,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -673,7 +372,8 @@
 
           ],
           "expanded" : "PRAGMA query_only = 0",
-          "index" : 17,
+          "index" : 5,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -704,6 +404,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -716,6 +417,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -729,6 +431,7 @@
           ],
           "expanded" : "SELECT v.* FROM historyVisit v\nWHERE v.url IN (\n    SELECT p.url FROM historyRanked s\n    JOIN historyPlace p ON p.searchOrder = s.rowid\n    WHERE historyRanked MATCH '\"p3\"*'\n)\nORDER BY v.visitedAt DESC\nLIMIT 5",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -740,80 +443,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 4,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyRanked_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyRanked_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyRanked_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyRanked_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 8,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyRanked_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 9,
+          "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -825,7 +457,8 @@
 
           ],
           "expanded" : "PRAGMA query_only = 0",
-          "index" : 10,
+          "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],

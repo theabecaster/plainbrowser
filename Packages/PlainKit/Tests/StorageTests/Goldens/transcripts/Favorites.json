@@ -17,6 +17,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -29,6 +30,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -41,6 +43,7 @@
           ],
           "expanded" : "SELECT * FROM \"favorite\" ORDER BY \"position\"",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -53,6 +56,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -65,6 +69,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -107,6 +112,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -115,58 +121,11 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "SELECT k, v FROM 'main'.'historyLead_config'",
-          "index" : 1,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "SELECT k, v FROM 'main'.'historyLead_config'"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "SELECT k, v FROM 'main'.'tabSearch_config'",
-          "index" : 2,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "SELECT k, v FROM 'main'.'tabSearch_config'"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "SELECT k, v FROM 'main'.'historyRanked_config'",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "SELECT k, v FROM 'main'.'historyRanked_config'"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "SELECT k, v FROM 'main'.'readingListSearch_config'",
-          "index" : 4,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "SELECT k, v FROM 'main'.'readingListSearch_config'"
-        },
-        {
-          "decodedArguments" : [
             "text:https://a.example/one"
           ],
           "expanded" : "SELECT * FROM \"favorite\" WHERE \"url\" = 'https://a.example/one'",
-          "index" : 5,
+          "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -178,7 +137,8 @@
 
           ],
           "expanded" : "SELECT COALESCE(MAX(position) + 1, 0) FROM favorite",
-          "index" : 6,
+          "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -193,7 +153,8 @@
             "int:0"
           ],
           "expanded" : "INSERT INTO \"favorite\" (\"id\", \"url\", \"title\", \"position\") VALUES (NULL,'https://a.example/one','Alpha',0)",
-          "index" : 7,
+          "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -208,7 +169,8 @@
 
           ],
           "expanded" : "",
-          "index" : 8,
+          "index" : 4,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -220,7 +182,8 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 9,
+          "index" : 5,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -269,6 +232,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -281,6 +245,7 @@
           ],
           "expanded" : "SELECT * FROM \"favorite\" WHERE \"url\" = 'https://www.b.example/two?q=1#frag'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -293,6 +258,7 @@
           ],
           "expanded" : "SELECT COALESCE(MAX(position) + 1, 0) FROM favorite",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -308,6 +274,7 @@
           ],
           "expanded" : "INSERT INTO \"favorite\" (\"id\", \"url\", \"title\", \"position\") VALUES (NULL,'https://www.b.example/two?q=1#frag',NULL,1)",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -323,6 +290,7 @@
           ],
           "expanded" : "",
           "index" : 4,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -335,6 +303,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 5,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -389,6 +358,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -401,6 +371,7 @@
           ],
           "expanded" : "SELECT * FROM \"favorite\" WHERE \"url\" = 'https://user@c.example/%C3%A9t%C3%A9'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -413,6 +384,7 @@
           ],
           "expanded" : "SELECT COALESCE(MAX(position) + 1, 0) FROM favorite",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -428,6 +400,7 @@
           ],
           "expanded" : "INSERT INTO \"favorite\" (\"id\", \"url\", \"title\", \"position\") VALUES (NULL,'https://user@c.example/%C3%A9t%C3%A9','Été 🌞',2)",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -443,6 +416,7 @@
           ],
           "expanded" : "",
           "index" : 4,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -455,6 +429,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 5,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -515,6 +490,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -527,6 +503,7 @@
           ],
           "expanded" : "SELECT * FROM \"favorite\" WHERE \"url\" = 'https://xn--caf-dma.example/'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -539,6 +516,7 @@
           ],
           "expanded" : "SELECT COALESCE(MAX(position) + 1, 0) FROM favorite",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -554,6 +532,7 @@
           ],
           "expanded" : "INSERT INTO \"favorite\" (\"id\", \"url\", \"title\", \"position\") VALUES (NULL,'https://xn--caf-dma.example/','',3)",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -569,6 +548,7 @@
           ],
           "expanded" : "",
           "index" : 4,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -581,6 +561,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 5,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -608,6 +589,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -620,6 +602,7 @@
           ],
           "expanded" : "SELECT * FROM \"favorite\" WHERE \"url\" = 'https://a.example/one'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -632,6 +615,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -679,6 +663,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -691,6 +676,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -703,6 +689,7 @@
           ],
           "expanded" : "SELECT * FROM \"favorite\" ORDER BY \"position\"",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -715,6 +702,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -727,6 +715,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -754,6 +743,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -766,6 +756,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -778,6 +769,7 @@
           ],
           "expanded" : "SELECT * FROM \"favorite\" WHERE \"url\" = 'https://www.b.example/two?q=1#frag'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -790,6 +782,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -802,6 +795,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -824,6 +818,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -836,6 +831,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -848,6 +844,7 @@
           ],
           "expanded" : "SELECT * FROM \"favorite\" WHERE \"url\" = 'https://missing.example/'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -860,6 +857,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -872,6 +870,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -929,6 +928,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -942,6 +942,7 @@
           ],
           "expanded" : "UPDATE \"favorite\" SET \"title\" = 'Bravo' WHERE \"id\" = 2",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -955,6 +956,7 @@
           ],
           "expanded" : "",
           "index" : 2,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -967,6 +969,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1024,6 +1027,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1036,6 +1040,7 @@
           ],
           "expanded" : "SELECT id FROM favorite ORDER BY position",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -1049,6 +1054,7 @@
           ],
           "expanded" : "UPDATE favorite SET position = 0 WHERE id = 3",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1062,6 +1068,7 @@
           ],
           "expanded" : "",
           "index" : 3,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -1075,6 +1082,7 @@
           ],
           "expanded" : "UPDATE favorite SET position = 1 WHERE id = 1",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1088,6 +1096,7 @@
           ],
           "expanded" : "",
           "index" : 5,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -1101,6 +1110,7 @@
           ],
           "expanded" : "UPDATE favorite SET position = 2 WHERE id = 2",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1114,6 +1124,7 @@
           ],
           "expanded" : "",
           "index" : 7,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -1127,6 +1138,7 @@
           ],
           "expanded" : "UPDATE favorite SET position = 3 WHERE id = 4",
           "index" : 8,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1140,6 +1152,7 @@
           ],
           "expanded" : "",
           "index" : 9,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -1152,6 +1165,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 10,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1209,6 +1223,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1221,6 +1236,7 @@
           ],
           "expanded" : "SELECT id FROM favorite ORDER BY position",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -1234,6 +1250,7 @@
           ],
           "expanded" : "UPDATE favorite SET position = 0 WHERE id = 1",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1247,6 +1264,7 @@
           ],
           "expanded" : "",
           "index" : 3,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -1260,6 +1278,7 @@
           ],
           "expanded" : "UPDATE favorite SET position = 1 WHERE id = 2",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1273,6 +1292,7 @@
           ],
           "expanded" : "",
           "index" : 5,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -1286,6 +1306,7 @@
           ],
           "expanded" : "UPDATE favorite SET position = 2 WHERE id = 4",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1299,6 +1320,7 @@
           ],
           "expanded" : "",
           "index" : 7,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -1312,6 +1334,7 @@
           ],
           "expanded" : "UPDATE favorite SET position = 3 WHERE id = 3",
           "index" : 8,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1325,6 +1348,7 @@
           ],
           "expanded" : "",
           "index" : 9,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -1337,6 +1361,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 10,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1368,6 +1393,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1380,6 +1406,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1394,6 +1421,7 @@
           ],
           "expanded" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE 'a%' ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH '^ \"a\"*'\nORDER BY s.rowid LIMIT 64",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1404,42 +1432,6 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 4,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT k, v FROM 'main'.'historyLead_config'"
-        },
-        {
-          "decodedArguments" : [
             "text:^ \"a\"*",
             "text:a%",
             "int:-9223372036854775808",
@@ -1447,7 +1439,8 @@
             "int:8"
           ],
           "expanded" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH '^ \"a\"*' AND (p.address LIKE 'a%' ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN -9223372036854775808 AND 9223372036854775807\nORDER BY s.rowid LIMIT 8",
-          "index" : 6,
+          "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1460,23 +1453,12 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
             "text:a",
             "text:a􏿿"
           ],
           "expanded" : "SELECT url, title, frecency FROM historyPlace INDEXED BY historyPlace_sites\nWHERE address >= 'a' AND address < 'a􏿿'\n  AND instr(address, '/') = 0 AND instr(address, '?') = 0\nORDER BY frecency DESC\nLIMIT 1",
-          "index" : 8,
+          "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1491,7 +1473,8 @@
             "int:2"
           ],
           "expanded" : "SELECT i.url, max(i.useCount) AS use, p.title, p.frecency\nFROM inputHistory i\nLEFT JOIN historyPlace p ON p.url = i.url\nWHERE i.input >= 'a' AND i.input < 'a􏿿'\nGROUP BY i.url\nORDER BY use DESC\nLIMIT 2",
-          "index" : 9,
+          "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1508,7 +1491,8 @@
             "text:%@www.a%"
           ],
           "expanded" : "SELECT url, title, frecency, position FROM (\n    SELECT f.url AS url, COALESCE(f.title, p.title) AS title, p.frecency AS frecency,\n           f.position AS position, f.url || ' ' || COALESCE(f.title, p.title, '') AS haystack\n    FROM favorite f\n    LEFT JOIN historyPlace p ON p.url = f.url\n)\nWHERE ((url LIKE '%://a%' ESCAPE '\\' OR url LIKE '%://www.a%' ESCAPE '\\' OR url LIKE '%@a%' ESCAPE '\\' OR url LIKE '%@www.a%' ESCAPE '\\'))\n   OR haystack GLOB '*[^ -~]*' OR instr(url, '%') > 0\nORDER BY frecency IS NULL, frecency DESC, position",
-          "index" : 10,
+          "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1524,7 +1508,8 @@
             "int:4"
           ],
           "expanded" : "SELECT r.url, r.title, r.readAt IS NULL AS unread, p.frecency\nFROM readingListSearch s\nJOIN readingListItem r ON r.id = s.rowid\nLEFT JOIN historyPlace p ON p.url = r.url\nWHERE readingListSearch MATCH 'address : ^ \"a\"*'\nORDER BY unread DESC, r.addedAt DESC\nLIMIT 4",
-          "index" : 11,
+          "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1536,44 +1521,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT k, v FROM 'main'.'readingListSearch_config'"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 15,
+          "index" : 8,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1585,7 +1535,8 @@
 
           ],
           "expanded" : "PRAGMA query_only = 0",
-          "index" : 16,
+          "index" : 9,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1617,6 +1568,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1629,6 +1581,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1643,6 +1596,7 @@
           ],
           "expanded" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE 'bravo%' ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH '^ \"bravo\"*'\nORDER BY s.rowid LIMIT 64",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1653,18 +1607,6 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
             "text:\"bravo\"*",
             "text:bravo%",
             "int:-9223372036854775808",
@@ -1672,7 +1614,8 @@
             "int:8"
           ],
           "expanded" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyRanked s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyRanked MATCH '\"bravo\"*' AND (p.address LIKE 'bravo%' ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN -9223372036854775808 AND 9223372036854775807\nORDER BY s.rowid LIMIT 8",
-          "index" : 4,
+          "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1685,47 +1628,12 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT k, v FROM 'main'.'historyRanked_config'"
-        },
-        {
-          "decodedArguments" : [
             "text:bravo",
             "text:bravo􏿿"
           ],
           "expanded" : "SELECT url, title, frecency FROM historyPlace INDEXED BY historyPlace_sites\nWHERE address >= 'bravo' AND address < 'bravo􏿿'\n  AND instr(address, '/') = 0 AND instr(address, '?') = 0\nORDER BY frecency DESC\nLIMIT 1",
-          "index" : 8,
+          "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1740,7 +1648,8 @@
             "int:2"
           ],
           "expanded" : "SELECT i.url, max(i.useCount) AS use, p.title, p.frecency\nFROM inputHistory i\nLEFT JOIN historyPlace p ON p.url = i.url\nWHERE i.input >= 'bravo' AND i.input < 'bravo􏿿'\nGROUP BY i.url\nORDER BY use DESC\nLIMIT 2",
-          "index" : 9,
+          "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1754,7 +1663,8 @@
             "text:%bravo%"
           ],
           "expanded" : "SELECT url, title, frecency, position FROM (\n    SELECT f.url AS url, COALESCE(f.title, p.title) AS title, p.frecency AS frecency,\n           f.position AS position, f.url || ' ' || COALESCE(f.title, p.title, '') AS haystack\n    FROM favorite f\n    LEFT JOIN historyPlace p ON p.url = f.url\n)\nWHERE (haystack LIKE '%bravo%' ESCAPE '\\')\n   OR haystack GLOB '*[^ -~]*' OR instr(url, '%') > 0\nORDER BY frecency IS NULL, frecency DESC, position",
-          "index" : 10,
+          "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -1767,7 +1677,8 @@
             "int:4"
           ],
           "expanded" : "SELECT r.url, r.title, r.readAt IS NULL AS unread, p.frecency\nFROM readingListSearch s\nJOIN readingListItem r ON r.id = s.rowid\nLEFT JOIN historyPlace p ON p.url = r.url\nWHERE readingListSearch MATCH '\"bravo\"*'\nORDER BY unread DESC, r.addedAt DESC\nLIMIT 4",
-          "index" : 11,
+          "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1779,20 +1690,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 13,
+          "index" : 8,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1804,7 +1704,8 @@
 
           ],
           "expanded" : "PRAGMA query_only = 0",
-          "index" : 14,
+          "index" : 9,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1836,6 +1737,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1848,6 +1750,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1862,6 +1765,7 @@
           ],
           "expanded" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE 'ete%' ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH '^ \"ete\"*'\nORDER BY s.rowid LIMIT 64",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1872,18 +1776,6 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
             "text:\"ete\"*",
             "text:ete%",
             "int:-9223372036854775808",
@@ -1891,7 +1783,8 @@
             "int:8"
           ],
           "expanded" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyRanked s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyRanked MATCH '\"ete\"*' AND (p.address LIKE 'ete%' ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN -9223372036854775808 AND 9223372036854775807\nORDER BY s.rowid LIMIT 8",
-          "index" : 4,
+          "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1904,23 +1797,12 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
             "text:ete",
             "text:ete􏿿"
           ],
           "expanded" : "SELECT url, title, frecency FROM historyPlace INDEXED BY historyPlace_sites\nWHERE address >= 'ete' AND address < 'ete􏿿'\n  AND instr(address, '/') = 0 AND instr(address, '?') = 0\nORDER BY frecency DESC\nLIMIT 1",
-          "index" : 6,
+          "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1935,7 +1817,8 @@
             "int:2"
           ],
           "expanded" : "SELECT i.url, max(i.useCount) AS use, p.title, p.frecency\nFROM inputHistory i\nLEFT JOIN historyPlace p ON p.url = i.url\nWHERE i.input >= 'ete' AND i.input < 'ete􏿿'\nGROUP BY i.url\nORDER BY use DESC\nLIMIT 2",
-          "index" : 7,
+          "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1949,7 +1832,8 @@
             "text:%ete%"
           ],
           "expanded" : "SELECT url, title, frecency, position FROM (\n    SELECT f.url AS url, COALESCE(f.title, p.title) AS title, p.frecency AS frecency,\n           f.position AS position, f.url || ' ' || COALESCE(f.title, p.title, '') AS haystack\n    FROM favorite f\n    LEFT JOIN historyPlace p ON p.url = f.url\n)\nWHERE (haystack LIKE '%ete%' ESCAPE '\\')\n   OR haystack GLOB '*[^ -~]*' OR instr(url, '%') > 0\nORDER BY frecency IS NULL, frecency DESC, position",
-          "index" : 8,
+          "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -1962,7 +1846,8 @@
             "int:4"
           ],
           "expanded" : "SELECT r.url, r.title, r.readAt IS NULL AS unread, p.frecency\nFROM readingListSearch s\nJOIN readingListItem r ON r.id = s.rowid\nLEFT JOIN historyPlace p ON p.url = r.url\nWHERE readingListSearch MATCH '\"ete\"*'\nORDER BY unread DESC, r.addedAt DESC\nLIMIT 4",
-          "index" : 9,
+          "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1974,20 +1859,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 11,
+          "index" : 8,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1999,7 +1873,8 @@
 
           ],
           "expanded" : "PRAGMA query_only = 0",
-          "index" : 12,
+          "index" : 9,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -2051,6 +1926,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2063,6 +1939,7 @@
           ],
           "expanded" : "DELETE FROM \"favorite\" WHERE \"id\" = 2",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -2075,6 +1952,7 @@
           ],
           "expanded" : "",
           "index" : 2,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -2087,6 +1965,7 @@
           ],
           "expanded" : "SELECT id FROM favorite ORDER BY position",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -2100,6 +1979,7 @@
           ],
           "expanded" : "UPDATE favorite SET position = 0 WHERE id = 1",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -2113,6 +1993,7 @@
           ],
           "expanded" : "",
           "index" : 5,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -2126,6 +2007,7 @@
           ],
           "expanded" : "UPDATE favorite SET position = 1 WHERE id = 4",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -2139,6 +2021,7 @@
           ],
           "expanded" : "",
           "index" : 7,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -2152,6 +2035,7 @@
           ],
           "expanded" : "UPDATE favorite SET position = 2 WHERE id = 3",
           "index" : 8,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -2165,6 +2049,7 @@
           ],
           "expanded" : "",
           "index" : 9,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -2177,6 +2062,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 10,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2222,6 +2108,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2234,6 +2121,7 @@
           ],
           "expanded" : "DELETE FROM \"favorite\" WHERE \"url\" = 'https://a.example/one'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -2246,6 +2134,7 @@
           ],
           "expanded" : "",
           "index" : 2,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -2258,6 +2147,7 @@
           ],
           "expanded" : "SELECT id FROM favorite ORDER BY position",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -2271,6 +2161,7 @@
           ],
           "expanded" : "UPDATE favorite SET position = 0 WHERE id = 4",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -2284,6 +2175,7 @@
           ],
           "expanded" : "",
           "index" : 5,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -2297,6 +2189,7 @@
           ],
           "expanded" : "UPDATE favorite SET position = 1 WHERE id = 3",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -2310,6 +2203,7 @@
           ],
           "expanded" : "",
           "index" : 7,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -2322,6 +2216,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 8,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2346,6 +2241,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2358,6 +2254,7 @@
           ],
           "expanded" : "DELETE FROM \"favorite\" WHERE \"url\" = 'https://missing.example/'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -2370,6 +2267,7 @@
           ],
           "expanded" : "SELECT id FROM favorite ORDER BY position",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -2383,6 +2281,7 @@
           ],
           "expanded" : "UPDATE favorite SET position = 0 WHERE id = 4",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -2396,6 +2295,7 @@
           ],
           "expanded" : "",
           "index" : 4,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -2409,6 +2309,7 @@
           ],
           "expanded" : "UPDATE favorite SET position = 1 WHERE id = 3",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -2422,6 +2323,7 @@
           ],
           "expanded" : "",
           "index" : 6,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -2434,6 +2336,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 7,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2469,6 +2372,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -2481,6 +2385,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2493,6 +2398,7 @@
           ],
           "expanded" : "SELECT * FROM \"favorite\" ORDER BY \"position\"",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -2505,6 +2411,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2517,6 +2424,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],

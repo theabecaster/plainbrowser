@@ -17,6 +17,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -29,6 +30,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -41,6 +43,7 @@
           ],
           "expanded" : "SELECT * FROM readingListItem\nORDER BY readAt IS NOT NULL, readAt DESC, addedAt DESC\nLIMIT 1000",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -53,6 +56,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -65,6 +69,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -87,6 +92,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -99,6 +105,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -111,6 +118,7 @@
           ],
           "expanded" : "SELECT EXISTS (SELECT 1 FROM readingListItem WHERE readAt IS NULL)",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -123,6 +131,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -135,6 +144,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -204,6 +214,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -212,58 +223,11 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "SELECT k, v FROM 'main'.'historyLead_config'",
-          "index" : 1,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "SELECT k, v FROM 'main'.'historyLead_config'"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "SELECT k, v FROM 'main'.'tabSearch_config'",
-          "index" : 2,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "SELECT k, v FROM 'main'.'tabSearch_config'"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "SELECT k, v FROM 'main'.'historyRanked_config'",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "SELECT k, v FROM 'main'.'historyRanked_config'"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "SELECT k, v FROM 'main'.'readingListSearch_config'",
-          "index" : 4,
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "SELECT k, v FROM 'main'.'readingListSearch_config'"
-        },
-        {
-          "decodedArguments" : [
             "text:https://news.example/story/1"
           ],
           "expanded" : "SELECT * FROM \"readingListItem\" WHERE \"url\" = 'https://news.example/story/1'",
-          "index" : 5,
+          "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -283,7 +247,8 @@
             "int:1234"
           ],
           "expanded" : "INSERT INTO \"readingListItem\" (\"id\", \"url\", \"address\", \"title\", \"siteName\", \"excerpt\", \"addedAt\", \"readAt\", \"copyLength\") VALUES (NULL,'https://news.example/story/1','news.example/story/1','Story','News','An excerpt ✨','2024-03-01 00:00:10.000',NULL,1234)",
-          "index" : 6,
+          "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -303,19 +268,8 @@
 
           ],
           "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 8,
+          "index" : 3,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -327,7 +281,8 @@
 
           ],
           "expanded" : "",
-          "index" : 9,
+          "index" : 4,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -336,35 +291,12 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"readingListSearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
             "int:1",
             "blob:6276782d240000007b227469746c65223a2253746f7279222c2274657874223a224c6f6e672074657874227d62767824"
           ],
           "expanded" : "INSERT OR REPLACE INTO readingListCopy (itemID, data) VALUES (1, x'6276782d240000007b227469746c65223a2253746f7279222c2274657874223a224c6f6e672074657874227d62767824')",
-          "index" : 12,
+          "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -376,80 +308,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 15,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT k, v FROM 'main'.'readingListSearch_config'"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 16,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 17,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'readingListSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 18,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 19,
+          "index" : 6,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -518,6 +379,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -530,6 +392,7 @@
           ],
           "expanded" : "SELECT * FROM \"readingListItem\" WHERE \"url\" = 'https://www.blog.example/post?id=2#top'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -550,6 +413,7 @@
           ],
           "expanded" : "INSERT INTO \"readingListItem\" (\"id\", \"url\", \"address\", \"title\", \"siteName\", \"excerpt\", \"addedAt\", \"readAt\", \"copyLength\") VALUES (NULL,'https://www.blog.example/post?id=2#top','blog.example/post?id=2',NULL,NULL,NULL,'2024-03-01 00:00:20.001',NULL,NULL)",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -570,18 +434,7 @@
           ],
           "expanded" : "",
           "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 4,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -593,7 +446,8 @@
 
           ],
           "expanded" : "",
-          "index" : 5,
+          "index" : 4,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -604,97 +458,14 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"readingListSearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 8,
+          "index" : 5,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : true,
           "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 9,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'readingListSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
         }
       ]
     },
@@ -722,6 +493,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -734,6 +506,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -746,6 +519,7 @@
           ],
           "expanded" : "SELECT * FROM \"readingListItem\" WHERE \"url\" = 'https://news.example/story/1'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -758,6 +532,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -770,6 +545,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -795,6 +571,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -807,6 +584,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -819,6 +597,7 @@
           ],
           "expanded" : "SELECT COUNT(*) FROM \"favorite\" WHERE \"url\" = 'https://news.example/story/1'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -831,6 +610,7 @@
           ],
           "expanded" : "SELECT COUNT(*) FROM \"readingListItem\" WHERE \"url\" = 'https://news.example/story/1'",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -843,6 +623,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 4,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -855,6 +636,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 5,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -900,6 +682,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -912,6 +695,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -924,6 +708,7 @@
           ],
           "expanded" : "SELECT * FROM readingListItem\nORDER BY readAt IS NOT NULL, readAt DESC, addedAt DESC\nLIMIT 1000",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -936,6 +721,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -948,6 +734,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -982,6 +769,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -994,6 +782,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1007,6 +796,7 @@
           ],
           "expanded" : "SELECT r.* FROM readingListSearch s\nJOIN readingListItem r ON r.id = s.rowid\nWHERE readingListSearch MATCH '\"story\"*'\nORDER BY r.readAt IS NOT NULL, r.readAt DESC, r.addedAt DESC\nLIMIT 1000",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1018,56 +808,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 4,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'readingListSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'readingListSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 7,
+          "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1079,7 +822,8 @@
 
           ],
           "expanded" : "PRAGMA query_only = 0",
-          "index" : 8,
+          "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1114,6 +858,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1126,6 +871,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1139,6 +885,7 @@
           ],
           "expanded" : "SELECT r.* FROM readingListSearch s\nJOIN readingListItem r ON r.id = s.rowid\nWHERE readingListSearch MATCH '\"blog.ex\"*'\nORDER BY r.readAt IS NOT NULL, r.readAt DESC, r.addedAt DESC\nLIMIT 5",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1150,68 +897,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 4,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'readingListSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'readingListSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'readingListSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'readingListSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 8,
+          "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1223,7 +911,8 @@
 
           ],
           "expanded" : "PRAGMA query_only = 0",
-          "index" : 9,
+          "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1246,6 +935,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1258,6 +948,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1270,6 +961,7 @@
           ],
           "expanded" : "SELECT c.data FROM readingListCopy c\nJOIN readingListItem r ON r.id = c.itemID\nWHERE r.url = 'https://news.example/story/1'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -1282,6 +974,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1294,6 +987,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1316,6 +1010,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1328,6 +1023,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1340,6 +1036,7 @@
           ],
           "expanded" : "SELECT c.data FROM readingListCopy c\nJOIN readingListItem r ON r.id = c.itemID\nWHERE r.url = 'https://www.blog.example/post?id=2#top'",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -1352,6 +1049,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1364,6 +1062,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1395,6 +1094,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1407,6 +1107,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1421,6 +1122,7 @@
           ],
           "expanded" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE 'story%' ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH '^ \"story\"*'\nORDER BY s.rowid LIMIT 64",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1431,42 +1133,6 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 4,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT k, v FROM 'main'.'historyLead_config'"
-        },
-        {
-          "decodedArguments" : [
             "text:\"story\"*",
             "text:story%",
             "int:-9223372036854775808",
@@ -1474,7 +1140,8 @@
             "int:8"
           ],
           "expanded" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyRanked s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyRanked MATCH '\"story\"*' AND (p.address LIKE 'story%' ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN -9223372036854775808 AND 9223372036854775807\nORDER BY s.rowid LIMIT 8",
-          "index" : 6,
+          "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1487,47 +1154,12 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 8,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 9,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT k, v FROM 'main'.'historyRanked_config'"
-        },
-        {
-          "decodedArguments" : [
             "text:story",
             "text:story􏿿"
           ],
           "expanded" : "SELECT url, title, frecency FROM historyPlace INDEXED BY historyPlace_sites\nWHERE address >= 'story' AND address < 'story􏿿'\n  AND instr(address, '/') = 0 AND instr(address, '?') = 0\nORDER BY frecency DESC\nLIMIT 1",
-          "index" : 10,
+          "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1542,7 +1174,8 @@
             "int:2"
           ],
           "expanded" : "SELECT i.url, max(i.useCount) AS use, p.title, p.frecency\nFROM inputHistory i\nLEFT JOIN historyPlace p ON p.url = i.url\nWHERE i.input >= 'story' AND i.input < 'story􏿿'\nGROUP BY i.url\nORDER BY use DESC\nLIMIT 2",
-          "index" : 11,
+          "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1556,7 +1189,8 @@
             "text:%story%"
           ],
           "expanded" : "SELECT url, title, frecency, position FROM (\n    SELECT f.url AS url, COALESCE(f.title, p.title) AS title, p.frecency AS frecency,\n           f.position AS position, f.url || ' ' || COALESCE(f.title, p.title, '') AS haystack\n    FROM favorite f\n    LEFT JOIN historyPlace p ON p.url = f.url\n)\nWHERE (haystack LIKE '%story%' ESCAPE '\\')\n   OR haystack GLOB '*[^ -~]*' OR instr(url, '%') > 0\nORDER BY frecency IS NULL, frecency DESC, position",
-          "index" : 12,
+          "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -1569,7 +1203,8 @@
             "int:4"
           ],
           "expanded" : "SELECT r.url, r.title, r.readAt IS NULL AS unread, p.frecency\nFROM readingListSearch s\nJOIN readingListItem r ON r.id = s.rowid\nLEFT JOIN historyPlace p ON p.url = r.url\nWHERE readingListSearch MATCH '\"story\"*'\nORDER BY unread DESC, r.addedAt DESC\nLIMIT 4",
-          "index" : 13,
+          "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1581,44 +1216,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 15,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'readingListSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 16,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'readingListSearch_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 17,
+          "index" : 8,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1630,7 +1230,8 @@
 
           ],
           "expanded" : "PRAGMA query_only = 0",
-          "index" : 18,
+          "index" : 9,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -1691,6 +1292,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1704,6 +1306,7 @@
           ],
           "expanded" : "UPDATE \"readingListItem\" SET \"readAt\" = '2024-03-01 00:00:30.000' WHERE \"id\" = 1",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -1717,18 +1320,7 @@
           ],
           "expanded" : "",
           "index" : 2,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 3,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -1740,7 +1332,8 @@
 
           ],
           "expanded" : "",
-          "index" : 4,
+          "index" : 3,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -1751,109 +1344,14 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"readingListSearch\"(\"readingListSearch\", \"rowid\", \"title\", \"address\") VALUES('delete', old.\"id\", old.\"title\", old.\"address\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'readingListSearch_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"readingListSearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 8,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 9,
+          "index" : 4,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : true,
           "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'readingListSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
         }
       ]
     },
@@ -1909,6 +1407,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1921,6 +1420,7 @@
           ],
           "expanded" : "UPDATE \"readingListItem\" SET \"readAt\" = NULL WHERE \"id\" = 1",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -1933,18 +1433,7 @@
           ],
           "expanded" : "",
           "index" : 2,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 3,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -1956,7 +1445,8 @@
 
           ],
           "expanded" : "",
-          "index" : 4,
+          "index" : 3,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -1967,121 +1457,14 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"readingListSearch\"(\"readingListSearch\", \"rowid\", \"title\", \"address\") VALUES('delete', old.\"id\", old.\"title\", old.\"address\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'readingListSearch_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"readingListSearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 8,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 9,
+          "index" : 4,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : true,
           "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'readingListSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
         }
       ]
     },
@@ -2137,6 +1520,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2150,6 +1534,7 @@
           ],
           "expanded" : "UPDATE \"readingListItem\" SET \"readAt\" = '2024-03-01 00:00:40.000' WHERE (\"url\" = 'https://www.blog.example/post?id=2#top') AND (\"readAt\" IS NULL)",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -2163,18 +1548,7 @@
           ],
           "expanded" : "",
           "index" : 2,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 3,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -2186,7 +1560,8 @@
 
           ],
           "expanded" : "",
-          "index" : 4,
+          "index" : 3,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -2197,121 +1572,14 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"readingListSearch\"(\"readingListSearch\", \"rowid\", \"title\", \"address\") VALUES('delete', old.\"id\", old.\"title\", old.\"address\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'readingListSearch_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"readingListSearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 8,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 9,
+          "index" : 4,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : true,
           "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'readingListSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
         }
       ]
     },
@@ -2331,6 +1599,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2344,6 +1613,7 @@
           ],
           "expanded" : "UPDATE \"readingListItem\" SET \"readAt\" = '2024-03-01 00:00:50.000' WHERE (\"url\" = 'https://www.blog.example/post?id=2#top') AND (\"readAt\" IS NULL)",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null
@@ -2355,20 +1625,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 2,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 3,
+          "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2391,6 +1650,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -2403,6 +1663,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2415,6 +1676,7 @@
           ],
           "expanded" : "SELECT EXISTS (SELECT 1 FROM readingListItem WHERE readAt IS NULL)",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -2427,6 +1689,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 3,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2439,6 +1702,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 4,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -2507,6 +1771,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2519,6 +1784,7 @@
           ],
           "expanded" : "SELECT * FROM \"readingListItem\" WHERE \"url\" = 'https://news.example/story/1'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -2539,6 +1805,7 @@
           ],
           "expanded" : "UPDATE \"readingListItem\" SET \"url\"='https://news.example/story/1', \"address\"='news.example/story/1', \"title\"='Story v2', \"siteName\"='News', \"excerpt\"='An excerpt ✨', \"addedAt\"='2024-03-01 00:01:00.000', \"readAt\"=NULL, \"copyLength\"=1234 WHERE \"id\"=1",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -2559,18 +1826,7 @@
           ],
           "expanded" : "",
           "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 4,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -2582,7 +1838,8 @@
 
           ],
           "expanded" : "",
-          "index" : 5,
+          "index" : 4,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -2593,121 +1850,14 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"readingListSearch\"(\"readingListSearch\", \"rowid\", \"title\", \"address\") VALUES('delete', old.\"id\", old.\"title\", old.\"address\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'readingListSearch_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 8,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"readingListSearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 9,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 10,
+          "index" : 5,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : true,
           "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'readingListSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 15,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
         }
       ]
     },
@@ -2761,6 +1911,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2773,30 +1924,20 @@
           ],
           "expanded" : "DELETE FROM \"readingListItem\" WHERE \"id\" = 1",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
           "readonly" : false,
           "sql" : "DELETE FROM \"readingListItem\" WHERE \"id\" = ?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 2,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
         },
         {
           "decodedArguments" : [
             "int:1"
           ],
           "expanded" : "DELETE FROM \"readingListItem\" WHERE \"id\" = 1",
-          "index" : 3,
+          "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -2808,7 +1949,8 @@
 
           ],
           "expanded" : "",
-          "index" : 4,
+          "index" : 3,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -2820,7 +1962,8 @@
 
           ],
           "expanded" : "",
-          "index" : 5,
+          "index" : 4,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -2831,97 +1974,14 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"readingListSearch\"(\"readingListSearch\", \"rowid\", \"title\", \"address\") VALUES('delete', old.\"id\", old.\"title\", old.\"address\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'readingListSearch_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 8,
+          "index" : 5,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : true,
           "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 9,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'readingListSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
         }
       ]
     },
@@ -2956,6 +2016,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2968,30 +2029,20 @@
           ],
           "expanded" : "DELETE FROM \"readingListItem\" WHERE \"url\" = 'https://www.blog.example/post?id=2#top'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
           "readonly" : false,
           "sql" : "DELETE FROM \"readingListItem\" WHERE \"url\" = ?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 2,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
         },
         {
           "decodedArguments" : [
             "text:https://www.blog.example/post?id=2#top"
           ],
           "expanded" : "DELETE FROM \"readingListItem\" WHERE \"url\" = 'https://www.blog.example/post?id=2#top'",
-          "index" : 3,
+          "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -3003,7 +2054,8 @@
 
           ],
           "expanded" : "",
-          "index" : 4,
+          "index" : 3,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -3015,7 +2067,8 @@
 
           ],
           "expanded" : "",
-          "index" : 5,
+          "index" : 4,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -3026,97 +2079,14 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"readingListSearch\"(\"readingListSearch\", \"rowid\", \"title\", \"address\") VALUES('delete', old.\"id\", old.\"title\", old.\"address\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'readingListSearch_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 8,
+          "index" : 5,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : true,
           "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 9,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'readingListSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
         }
       ]
     },
@@ -3136,6 +2106,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3148,6 +2119,7 @@
           ],
           "expanded" : "DELETE FROM \"readingListItem\" WHERE \"url\" = 'https://none.example/'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -3158,20 +2130,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 2,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 3,
+          "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],

@@ -44,6 +44,9 @@ enum CapturedValue: Codable, Equatable, Hashable, CustomStringConvertible {
 struct CapturedStatement: Codable, Equatable {
     /// Order inside the step, kept (re-numbered after sorting in an unordered step).
     var index: Int
+    /// What the gate does with it (`SQLGate`): application SQL and trigger markers compare
+    /// exactly; transaction statements by kind and position; read wrappers by the allowance.
+    var kind: StatementKind
     /// `sqlite3_sql`, after the normalizer (literals only; whitespace kept).
     var sql: String
     /// `sqlite3_expanded_sql` byte for byte, after the same normalizer.
@@ -55,6 +58,16 @@ struct CapturedStatement: Codable, Equatable {
     var decodedArguments: [CapturedValue]
     /// From `PlainSQLite`'s binding tap, from step 1 on; nil in S0 goldens.
     var typedArguments: [TypedValue]?
+}
+
+enum StatementKind: String, Codable, Equatable {
+    case application
+    /// `-- TRIGGER name`: a schema trigger's program started.
+    case trigger
+    /// BEGIN, COMMIT, ROLLBACK, SAVEPOINT, RELEASE.
+    case transaction
+    /// `PRAGMA query_only = 1/0` around a read (`Goldens/wrapper-allowance.json`).
+    case readWrapper
 }
 
 /// A binding as `PlainSQLite`'s tap records it (lossless). Unused in S0.

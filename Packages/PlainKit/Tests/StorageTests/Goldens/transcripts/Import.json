@@ -71,6 +71,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -83,6 +84,7 @@
           ],
           "expanded" : "SELECT url FROM favorite",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -95,6 +97,7 @@
           ],
           "expanded" : "SELECT COALESCE(MAX(position) + 1, 0) FROM favorite",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -110,6 +113,7 @@
           ],
           "expanded" : "INSERT INTO \"favorite\" (\"id\", \"url\", \"title\", \"position\") VALUES (NULL,'https://www.kept.example/','Same page',1)",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -125,6 +129,7 @@
           ],
           "expanded" : "",
           "index" : 4,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -140,6 +145,7 @@
           ],
           "expanded" : "INSERT INTO \"favorite\" (\"id\", \"url\", \"title\", \"position\") VALUES (NULL,'https://new.example/a','New A',2)",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -155,6 +161,7 @@
           ],
           "expanded" : "",
           "index" : 6,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -167,6 +174,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 7,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -228,6 +236,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -240,6 +249,7 @@
           ],
           "expanded" : "SELECT COUNT(*) FROM \"readingListItem\" WHERE \"url\" = 'https://read.example/1'",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -260,6 +270,7 @@
           ],
           "expanded" : "INSERT INTO \"readingListItem\" (\"id\", \"url\", \"address\", \"title\", \"siteName\", \"excerpt\", \"addedAt\", \"readAt\", \"copyLength\") VALUES (NULL,'https://read.example/1','read.example/1','One',NULL,NULL,'2024-03-01 00:00:10.000',NULL,NULL)",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -280,18 +291,7 @@
           ],
           "expanded" : "",
           "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 4,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -303,7 +303,8 @@
 
           ],
           "expanded" : "",
-          "index" : 5,
+          "index" : 4,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -312,34 +313,11 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"readingListSearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
             "text:https://read.example/2"
           ],
           "expanded" : "SELECT COUNT(*) FROM \"readingListItem\" WHERE \"url\" = 'https://read.example/2'",
-          "index" : 8,
+          "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -359,7 +337,8 @@
             "null"
           ],
           "expanded" : "INSERT INTO \"readingListItem\" (\"id\", \"url\", \"address\", \"title\", \"siteName\", \"excerpt\", \"addedAt\", \"readAt\", \"copyLength\") VALUES (NULL,'https://read.example/2','read.example/2',NULL,NULL,NULL,'2024-03-01 00:00:20.000','2024-03-01 00:00:30.000',NULL)",
-          "index" : 9,
+          "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -379,79 +358,8 @@
 
           ],
           "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT k, v FROM 'main'.'readingListSearch_config'"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'readingListSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 15,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 16,
+          "index" : 7,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -463,7 +371,8 @@
 
           ],
           "expanded" : "",
-          "index" : 17,
+          "index" : 8,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -472,34 +381,11 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 18,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO \"readingListSearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\")"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 19,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
             "text:https://read.example/1"
           ],
           "expanded" : "SELECT COUNT(*) FROM \"readingListItem\" WHERE \"url\" = 'https://read.example/1'",
-          "index" : 20,
+          "index" : 9,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -511,72 +397,13 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 21,
+          "index" : 10,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : true,
           "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 22,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 23,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 24,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 25,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'readingListSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 26,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
         }
       ]
     },
@@ -640,6 +467,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -652,6 +480,7 @@
           ],
           "expanded" : "SELECT id, visitedAt FROM historyVisit WHERE url = 'https://hist.example/page' AND count IS NOT NULL LIMIT 1",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -668,6 +497,7 @@
           ],
           "expanded" : "INSERT INTO historyVisit (url, title, visitedAt, kind, count) VALUES ('https://hist.example/page', 'Imported', '2024-03-01 00:01:40.000', 0, 5)",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -684,6 +514,7 @@
           ],
           "expanded" : "",
           "index" : 3,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -696,6 +527,7 @@
           ],
           "expanded" : "SELECT visitedAt, kind, count FROM historyVisit WHERE url = 'https://hist.example/page' ORDER BY visitedAt",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -708,6 +540,7 @@
           ],
           "expanded" : "SELECT title FROM historyVisit\nWHERE url = 'https://hist.example/page' AND title IS NOT NULL AND title != ''\nORDER BY visitedAt DESC LIMIT 1",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -724,6 +557,7 @@
           ],
           "expanded" : "UPDATE historyPlace SET visitCount = 5, lastVisitedAt = '2024-03-01 00:01:40.000', frecency = 197.076969572128, title = 'Imported' WHERE url = 'https://hist.example/page'",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -736,30 +570,6 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 8,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
             "null",
             "text:https://hist.example/page",
             "text:hist.example/page",
@@ -769,7 +579,8 @@
             "real:197.076969572128"
           ],
           "expanded" : "INSERT INTO \"historyPlace\" (\"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\") VALUES (NULL,'https://hist.example/page','hist.example/page','Imported',5,'2024-03-01 00:01:40.000',197.076969572128)",
-          "index" : 9,
+          "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -787,7 +598,8 @@
 
           ],
           "expanded" : "",
-          "index" : 10,
+          "index" : 8,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -798,217 +610,14 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- UPDATE historyPlace SET searchOrder = (SELECT CASE     WHEN max(searchOrder) IS NULL THEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216))     WHEN max(searchOrder) < (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215 THEN max(searchOrder) + 1     ELSE (SELECT max(searchOrder) + 1 FROM historyPlace)  END FROM historyPlace  WHERE searchOrder BETWEEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) AND (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215) WHERE id = new.id"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyRanked(rowid, title, address) SELECT searchOrder, title, address FROM historyPlace WHERE id = new.id"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyLead(rowid, lead) SELECT searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT address AS a, ltrim(address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) FROM historyPlace WHERE id = new.id"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 15,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 16,
+          "index" : 9,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : true,
           "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 17,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 18,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 19,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT k, v FROM 'main'.'historyRanked_config'"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 20,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 21,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyRanked_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 22,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 23,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 24,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 25,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT k, v FROM 'main'.'historyLead_config'"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 26,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 27,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyLead_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 28,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
         }
       ]
     },
@@ -1029,6 +638,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1041,6 +651,7 @@
           ],
           "expanded" : "SELECT id, visitedAt FROM historyVisit WHERE url = 'https://hist.example/page' AND count IS NOT NULL LIMIT 1",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -1053,6 +664,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 2,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1121,6 +733,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1133,6 +746,7 @@
           ],
           "expanded" : "SELECT id, visitedAt FROM historyVisit WHERE url = 'https://hist.example/page' AND count IS NOT NULL LIMIT 1",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -1148,6 +762,7 @@
           ],
           "expanded" : "UPDATE historyVisit SET title = 'Newer', visitedAt = '2024-03-01 00:03:20.000', count = 1000000 WHERE id = 1",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1163,6 +778,7 @@
           ],
           "expanded" : "",
           "index" : 3,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -1175,6 +791,7 @@
           ],
           "expanded" : "SELECT visitedAt, kind, count FROM historyVisit WHERE url = 'https://hist.example/page' ORDER BY visitedAt",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -1187,6 +804,7 @@
           ],
           "expanded" : "SELECT title FROM historyVisit\nWHERE url = 'https://hist.example/page' AND title IS NOT NULL AND title != ''\nORDER BY visitedAt DESC LIMIT 1",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -1203,6 +821,7 @@
           ],
           "expanded" : "UPDATE historyPlace SET visitCount = 1000000, lastVisitedAt = '2024-03-01 00:03:20.000', frecency = 198.868755783145, title = 'Newer' WHERE url = 'https://hist.example/page'",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1219,30 +838,7 @@
           ],
           "expanded" : "",
           "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 8,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 9,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -1254,7 +850,8 @@
 
           ],
           "expanded" : "",
-          "index" : 10,
+          "index" : 8,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -1265,337 +862,14 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyRanked(historyRanked, rowid, title, address)     SELECT 'delete', old.searchOrder, old.title, old.address WHERE old.searchOrder IS NOT NULL"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'historyRanked_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyLead(historyLead, rowid, lead)     SELECT 'delete', old.searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT old.address AS a, ltrim(old.address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) WHERE old.searchOrder IS NOT NULL"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'historyLead_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 15,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- UPDATE historyPlace SET searchOrder = (SELECT CASE     WHEN max(searchOrder) IS NULL THEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216))     WHEN max(searchOrder) < (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215 THEN max(searchOrder) + 1     ELSE (SELECT max(searchOrder) + 1 FROM historyPlace)  END FROM historyPlace  WHERE searchOrder BETWEEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) AND (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215) WHERE id = new.id"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 16,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyRanked(rowid, title, address) SELECT searchOrder, title, address FROM historyPlace WHERE id = new.id"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 17,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 18,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 19,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyRanked_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 20,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 21,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 22,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyLead(rowid, lead) SELECT searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT address AS a, ltrim(address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) FROM historyPlace WHERE id = new.id"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 23,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 24,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 25,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyLead_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 26,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 27,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 28,
+          "index" : 9,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : true,
           "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 29,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 30,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 31,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 32,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyRanked_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 33,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 34,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 35,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 36,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 37,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyLead_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 38,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
         }
       ]
     },
@@ -1677,6 +951,7 @@
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
           "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -1691,6 +966,7 @@
           ],
           "expanded" : "SELECT 1 FROM historyVisit WHERE url = 'https://hist.example/other' AND visitedAt BETWEEN '2024-03-01 00:04:59.999' AND '2024-03-01 00:05:00.003' LIMIT 1",
           "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1709,6 +985,7 @@
           ],
           "expanded" : "INSERT INTO historyVisit (url, title, visitedAt, kind, count) VALUES ('https://hist.example/other', NULL, '2024-03-01 00:05:00.001', 0, NULL)",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1725,6 +1002,7 @@
           ],
           "expanded" : "",
           "index" : 3,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -1737,6 +1015,7 @@
           ],
           "expanded" : "SELECT visitedAt, kind, count FROM historyVisit WHERE url = 'https://hist.example/other' ORDER BY visitedAt",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -1749,6 +1028,7 @@
           ],
           "expanded" : "SELECT title FROM historyVisit\nWHERE url = 'https://hist.example/other' AND title IS NOT NULL AND title != ''\nORDER BY visitedAt DESC LIMIT 1",
           "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
@@ -1765,6 +1045,7 @@
           ],
           "expanded" : "UPDATE historyPlace SET visitCount = 1, lastVisitedAt = '2024-03-01 00:05:00.001', frecency = 195.46758514354, title = NULL WHERE url = 'https://hist.example/other'",
           "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1777,30 +1058,6 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 8,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
             "null",
             "text:https://hist.example/other",
             "text:hist.example/other",
@@ -1810,7 +1067,8 @@
             "real:195.46758514354"
           ],
           "expanded" : "INSERT INTO \"historyPlace\" (\"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\") VALUES (NULL,'https://hist.example/other','hist.example/other',NULL,1,'2024-03-01 00:05:00.001',195.46758514354)",
-          "index" : 9,
+          "index" : 7,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -1828,7 +1086,8 @@
 
           ],
           "expanded" : "",
-          "index" : 10,
+          "index" : 8,
+          "kind" : "trigger",
           "parameterNames" : [
 
           ],
@@ -1839,193 +1098,14 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- UPDATE historyPlace SET searchOrder = (SELECT CASE     WHEN max(searchOrder) IS NULL THEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216))     WHEN max(searchOrder) < (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215 THEN max(searchOrder) + 1     ELSE (SELECT max(searchOrder) + 1 FROM historyPlace)  END FROM historyPlace  WHERE searchOrder BETWEEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) AND (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215) WHERE id = new.id"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyRanked(rowid, title, address) SELECT searchOrder, title, address FROM historyPlace WHERE id = new.id"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyLead(rowid, lead) SELECT searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT address AS a, ltrim(address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) FROM historyPlace WHERE id = new.id"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 15,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 16,
+          "index" : 9,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
           "readonly" : true,
           "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 17,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 18,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 19,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 20,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyRanked_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 21,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 22,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 23,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 24,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 25,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyLead_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 26,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
         }
       ]
     },
@@ -2121,752 +1201,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 0,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'historyLead_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 1,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'historyLead_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 2,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'historyRanked_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- DELETE FROM 'main'.'historyRanked_docsize' WHERE id=?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 4,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyLead_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyLead_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyLead_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyLead_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 8,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyRanked_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 9,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyRanked_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyRanked_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO 'main'.'historyRanked_idx'(segid,term,pgno) VALUES(?,?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyLead(historyLead, rowid, lead)     SELECT 'delete', old.searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT old.address AS a, ltrim(old.address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) WHERE old.searchOrder IS NOT NULL"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 13,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyLead(historyLead, rowid, lead)     SELECT 'delete', old.searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT old.address AS a, ltrim(old.address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) WHERE old.searchOrder IS NOT NULL"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyLead(rowid, lead) SELECT searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT address AS a, ltrim(address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) FROM historyPlace WHERE id = new.id"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 15,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyLead(rowid, lead) SELECT searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT address AS a, ltrim(address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) FROM historyPlace WHERE id = new.id"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 16,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyRanked(historyRanked, rowid, title, address)     SELECT 'delete', old.searchOrder, old.title, old.address WHERE old.searchOrder IS NOT NULL"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 17,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyRanked(historyRanked, rowid, title, address)     SELECT 'delete', old.searchOrder, old.title, old.address WHERE old.searchOrder IS NOT NULL"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 18,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyRanked(rowid, title, address) SELECT searchOrder, title, address FROM historyPlace WHERE id = new.id"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 19,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- INSERT INTO historyRanked(rowid, title, address) SELECT searchOrder, title, address FROM historyPlace WHERE id = new.id"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 20,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 21,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 22,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 23,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 24,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 25,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 26,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 27,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 28,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 29,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 30,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 31,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 32,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 33,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 34,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 35,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 36,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 37,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 38,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 39,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 40,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 41,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyLead_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 42,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 43,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 44,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 45,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 46,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 47,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 48,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 49,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 50,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 51,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 52,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 53,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- REPLACE INTO 'main'.'historyRanked_docsize' VALUES(?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 54,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER historyRanked_frecency"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 55,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER historyRanked_frecency"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 56,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER historyRanked_text"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 57,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER historyRanked_text"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 58,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER sync_visit_ai"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 59,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER sync_visit_ai"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 60,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- UPDATE historyPlace SET searchOrder = (SELECT CASE     WHEN max(searchOrder) IS NULL THEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216))     WHEN max(searchOrder) < (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215 THEN max(searchOrder) + 1     ELSE (SELECT max(searchOrder) + 1 FROM historyPlace)  END FROM historyPlace  WHERE searchOrder BETWEEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) AND (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215) WHERE id = new.id"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 61,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- UPDATE historyPlace SET searchOrder = (SELECT CASE     WHEN max(searchOrder) IS NULL THEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216))     WHEN max(searchOrder) < (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215 THEN max(searchOrder) + 1     ELSE (SELECT max(searchOrder) + 1 FROM historyPlace)  END FROM historyPlace  WHERE searchOrder BETWEEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) AND (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215) WHERE id = new.id"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
-          "index" : 62,
+          "index" : 0,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -2875,35 +1212,20 @@
         },
         {
           "decodedArguments" : [
-
+            "text:https://hist.example/page",
+            "text:2024-03-01 00:06:39.998",
+            "text:2024-03-01 00:06:40.002"
           ],
-          "expanded" : "COMMIT TRANSACTION",
-          "index" : 63,
+          "expanded" : "SELECT 1 FROM historyVisit WHERE url = 'https://hist.example/page' AND visitedAt BETWEEN '2024-03-01 00:06:39.998' AND '2024-03-01 00:06:40.002' LIMIT 1",
+          "index" : 1,
+          "kind" : "application",
           "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "COMMIT TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-            "text:https://hist.example/other",
-            "text:Other later",
-            "text:2024-03-01 00:08:20.000",
-            "int:0",
-            "null"
-          ],
-          "expanded" : "INSERT INTO historyVisit (url, title, visitedAt, kind, count) VALUES ('https://hist.example/other', 'Other later', '2024-03-01 00:08:20.000', 0, NULL)",
-          "index" : 64,
-          "parameterNames" : [
-            null,
-            null,
             null,
             null,
             null
           ],
-          "readonly" : false,
-          "sql" : "INSERT INTO historyVisit (url, title, visitedAt, kind, count) VALUES (?, ?, ?, ?, ?)"
+          "readonly" : true,
+          "sql" : "SELECT 1 FROM historyVisit WHERE url = ? AND visitedAt BETWEEN ? AND ? LIMIT 1"
         },
         {
           "decodedArguments" : [
@@ -2914,7 +1236,8 @@
             "null"
           ],
           "expanded" : "INSERT INTO historyVisit (url, title, visitedAt, kind, count) VALUES ('https://hist.example/page', 'Visit', '2024-03-01 00:06:40.000', 0, NULL)",
-          "index" : 65,
+          "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -2927,12 +1250,26 @@
         },
         {
           "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 3,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER sync_visit_ai"
+        },
+        {
+          "decodedArguments" : [
             "text:https://hist.example/other",
             "text:2024-03-01 00:04:59.999",
             "text:2024-03-01 00:05:00.003"
           ],
           "expanded" : "SELECT 1 FROM historyVisit WHERE url = 'https://hist.example/other' AND visitedAt BETWEEN '2024-03-01 00:04:59.999' AND '2024-03-01 00:05:00.003' LIMIT 1",
-          "index" : 66,
+          "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -2948,7 +1285,8 @@
             "text:2024-03-01 00:08:20.002"
           ],
           "expanded" : "SELECT 1 FROM historyVisit WHERE url = 'https://hist.example/other' AND visitedAt BETWEEN '2024-03-01 00:08:19.998' AND '2024-03-01 00:08:20.002' LIMIT 1",
-          "index" : 67,
+          "index" : 5,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -2959,67 +1297,63 @@
         },
         {
           "decodedArguments" : [
-            "text:https://hist.example/page",
-            "text:2024-03-01 00:06:39.998",
-            "text:2024-03-01 00:06:40.002"
+            "text:https://hist.example/other",
+            "text:Other later",
+            "text:2024-03-01 00:08:20.000",
+            "int:0",
+            "null"
           ],
-          "expanded" : "SELECT 1 FROM historyVisit WHERE url = 'https://hist.example/page' AND visitedAt BETWEEN '2024-03-01 00:06:39.998' AND '2024-03-01 00:06:40.002' LIMIT 1",
-          "index" : 68,
+          "expanded" : "INSERT INTO historyVisit (url, title, visitedAt, kind, count) VALUES ('https://hist.example/other', 'Other later', '2024-03-01 00:08:20.000', 0, NULL)",
+          "index" : 6,
+          "kind" : "application",
           "parameterNames" : [
+            null,
+            null,
             null,
             null,
             null
           ],
-          "readonly" : true,
-          "sql" : "SELECT 1 FROM historyVisit WHERE url = ? AND visitedAt BETWEEN ? AND ? LIMIT 1"
+          "readonly" : false,
+          "sql" : "INSERT INTO historyVisit (url, title, visitedAt, kind, count) VALUES (?, ?, ?, ?, ?)"
         },
         {
           "decodedArguments" : [
-            "text:https://hist.example/other"
+
           ],
-          "expanded" : "SELECT title FROM historyVisit\nWHERE url = 'https://hist.example/other' AND title IS NOT NULL AND title != ''\nORDER BY visitedAt DESC LIMIT 1",
-          "index" : 69,
+          "expanded" : "",
+          "index" : 7,
+          "kind" : "trigger",
           "parameterNames" : [
-            null
+
           ],
-          "readonly" : true,
-          "sql" : "SELECT title FROM historyVisit\nWHERE url = ? AND title IS NOT NULL AND title != ''\nORDER BY visitedAt DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-            "text:https://hist.example/page"
-          ],
-          "expanded" : "SELECT title FROM historyVisit\nWHERE url = 'https://hist.example/page' AND title IS NOT NULL AND title != ''\nORDER BY visitedAt DESC LIMIT 1",
-          "index" : 70,
-          "parameterNames" : [
-            null
-          ],
-          "readonly" : true,
-          "sql" : "SELECT title FROM historyVisit\nWHERE url = ? AND title IS NOT NULL AND title != ''\nORDER BY visitedAt DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-            "text:https://hist.example/other"
-          ],
-          "expanded" : "SELECT visitedAt, kind, count FROM historyVisit WHERE url = 'https://hist.example/other' ORDER BY visitedAt",
-          "index" : 71,
-          "parameterNames" : [
-            null
-          ],
-          "readonly" : true,
-          "sql" : "SELECT visitedAt, kind, count FROM historyVisit WHERE url = ? ORDER BY visitedAt"
+          "readonly" : false,
+          "sql" : "-- TRIGGER sync_visit_ai"
         },
         {
           "decodedArguments" : [
             "text:https://hist.example/page"
           ],
           "expanded" : "SELECT visitedAt, kind, count FROM historyVisit WHERE url = 'https://hist.example/page' ORDER BY visitedAt",
-          "index" : 72,
+          "index" : 8,
+          "kind" : "application",
           "parameterNames" : [
             null
           ],
           "readonly" : true,
           "sql" : "SELECT visitedAt, kind, count FROM historyVisit WHERE url = ? ORDER BY visitedAt"
+        },
+        {
+          "decodedArguments" : [
+            "text:https://hist.example/page"
+          ],
+          "expanded" : "SELECT title FROM historyVisit\nWHERE url = 'https://hist.example/page' AND title IS NOT NULL AND title != ''\nORDER BY visitedAt DESC LIMIT 1",
+          "index" : 9,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT title FROM historyVisit\nWHERE url = ? AND title IS NOT NULL AND title != ''\nORDER BY visitedAt DESC LIMIT 1"
         },
         {
           "decodedArguments" : [
@@ -3030,7 +1364,8 @@
             "text:https://hist.example/page"
           ],
           "expanded" : "UPDATE historyPlace SET visitCount = 1000001, lastVisitedAt = '2024-03-01 00:06:40.000', frecency = 198.90154733129, title = 'Visit' WHERE url = 'https://hist.example/page'",
-          "index" : 73,
+          "index" : 10,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -3043,6 +1378,58 @@
         },
         {
           "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 11,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER historyRanked_text"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 12,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER historyRanked_frecency"
+        },
+        {
+          "decodedArguments" : [
+            "text:https://hist.example/other"
+          ],
+          "expanded" : "SELECT visitedAt, kind, count FROM historyVisit WHERE url = 'https://hist.example/other' ORDER BY visitedAt",
+          "index" : 13,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT visitedAt, kind, count FROM historyVisit WHERE url = ? ORDER BY visitedAt"
+        },
+        {
+          "decodedArguments" : [
+            "text:https://hist.example/other"
+          ],
+          "expanded" : "SELECT title FROM historyVisit\nWHERE url = 'https://hist.example/other' AND title IS NOT NULL AND title != ''\nORDER BY visitedAt DESC LIMIT 1",
+          "index" : 14,
+          "kind" : "application",
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT title FROM historyVisit\nWHERE url = ? AND title IS NOT NULL AND title != ''\nORDER BY visitedAt DESC LIMIT 1"
+        },
+        {
+          "decodedArguments" : [
             "int:2",
             "text:2024-03-01 00:08:20.000",
             "real:196.160759066113",
@@ -3050,7 +1437,8 @@
             "text:https://hist.example/other"
           ],
           "expanded" : "UPDATE historyPlace SET visitCount = 2, lastVisitedAt = '2024-03-01 00:08:20.000', frecency = 196.160759066113, title = 'Other later' WHERE url = 'https://hist.example/other'",
-          "index" : 74,
+          "index" : 15,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -3060,6 +1448,45 @@
           ],
           "readonly" : false,
           "sql" : "UPDATE historyPlace SET visitCount = ?, lastVisitedAt = ?, frecency = ?, title = ? WHERE url = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 16,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER historyRanked_text"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 17,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER historyRanked_frecency"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 18,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
         }
       ]
     },
@@ -3109,6 +1536,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3121,6 +1549,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3133,6 +1562,7 @@
           ],
           "expanded" : "SELECT COUNT(*) FROM \"favorite\"",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -3145,6 +1575,7 @@
           ],
           "expanded" : "SELECT count(*) FROM historyPlace",
           "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -3157,6 +1588,7 @@
           ],
           "expanded" : "SELECT COUNT(*) FROM \"readingListItem\"",
           "index" : 4,
+          "kind" : "application",
           "parameterNames" : [
 
           ],
@@ -3169,6 +1601,7 @@
           ],
           "expanded" : "COMMIT TRANSACTION",
           "index" : 5,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3181,6 +1614,7 @@
           ],
           "expanded" : "PRAGMA query_only = 0",
           "index" : 6,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3220,6 +1654,7 @@
           ],
           "expanded" : "PRAGMA query_only = 1",
           "index" : 0,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],
@@ -3232,6 +1667,7 @@
           ],
           "expanded" : "BEGIN DEFERRED TRANSACTION",
           "index" : 1,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3246,6 +1682,7 @@
           ],
           "expanded" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE 'hist%' ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH '^ \"hist\"*'\nORDER BY s.rowid LIMIT 64",
           "index" : 2,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -3256,126 +1693,6 @@
         },
         {
           "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 3,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 4,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 5,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyLead_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyLead_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 7,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyLead_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 8,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyLead_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 9,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyLead_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 10,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyLead_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyLead_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyLead_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
             "text:\"hist\"*",
             "text:hist%",
             "int:-9223372036854775808",
@@ -3383,7 +1700,8 @@
             "int:6"
           ],
           "expanded" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyRanked s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyRanked MATCH '\"hist\"*' AND (p.address LIKE 'hist%' ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN -9223372036854775808 AND 9223372036854775807\nORDER BY s.rowid LIMIT 6",
-          "index" : 13,
+          "index" : 3,
+          "kind" : "application",
           "parameterNames" : [
             null,
             null,
@@ -3398,128 +1716,9 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "",
-          "index" : 14,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 15,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- PRAGMA 'main'.data_version"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 16,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyRanked_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 17,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyRanked_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 18,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyRanked_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 19,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyRanked_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 20,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyRanked_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 21,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyRanked_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 22,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyRanked_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 23,
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- SELECT pgno FROM 'main'.'historyRanked_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 24,
+          "index" : 4,
+          "kind" : "transaction",
           "parameterNames" : [
 
           ],
@@ -3531,7 +1730,8 @@
 
           ],
           "expanded" : "PRAGMA query_only = 0",
-          "index" : 25,
+          "index" : 5,
+          "kind" : "readWrapper",
           "parameterNames" : [
 
           ],

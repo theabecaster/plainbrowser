@@ -739,8 +739,8 @@ Accepted limits:
 - **L5 A held envelope is applied late.** An `unverified` or `held` envelope is applied when
   it is released, after rows that followed it. While the author stays within 5 edits, the text
   and the count end the same everywhere (the text edit with the highest `seq` wins, and a late
-  one still counts, S6.6), and the device that held an edit lacks only that edit's history
-  row. If the author's devices together sent more than 5 edits (each device enforces 5 on what
+  one still counts, S6.6), but the history differs on the device that held an edit: that
+  edit's row is missing, and the next row holds the content from before it. If the author's devices together sent more than 5 edits (each device enforces 5 on what
   it has stored, so only a race between them can), the device that held one may keep a
   different one of them as the text. Recomputing the first 5 by `seq` would need every edit
   kept; a hold is rare (a new device whose list could not be fetched, a changed key awaiting
@@ -787,11 +787,14 @@ Accepted limits:
     `receive_failure` row keyed by the queue row's cleartext sender and client id, and a
     placeholder `message` row of kind 4 ("Waiting for this message."). No replay record, so a
     forged row cannot block the real message. **No placeholder is stored**, only the failure
-    row, when the row's claimed sender and client id already have a replay key or a message row
-    (a consumed or deleted message redelivered after its prekey went must not return, R4; the
-    check reads the key and writes none), or when the claimed sender device is this device (it
-    holds the content itself, in its outbox or a handoff record); no `resend_request` is sent
-    for such a row. The engine sends `resend_request`s by the
+    row, in three cases, and no `resend_request` is sent for such a row: (a) the row's claimed
+    sender account and client id already have a message row, or a replay key under any sender
+    device (a consumed or deleted message redelivered after its prekey went must not return,
+    R4; any device, because a rebind changes this device's id and R4's keys carry the id of
+    the time; the check reads keys and writes none); (b) the client id's own time (UUIDv7) is
+    more than 61 days behind or 10 minutes ahead of now (opened, it would be `stale`, and its
+    replay key may be gone, S13.2); (c) the claimed sender device is this device (it holds the
+    content itself, in its outbox or a handoff record). The engine sends `resend_request`s by the
     counters in the failure row (protocol §11). A message or a `resend` that later opens for the
     same conversation, sender and client id fills the placeholder row in place and deletes the
     failure row (when the placeholder is gone, deleted with its conversation, the envelope
@@ -1477,7 +1480,7 @@ need WAL or `fsync` behavior:
 - **Change events:** commit order, none for a rolled-back write (S6.10).
 - **Unread:** S6.11 and S6.12: a summary counting messages not yet stored locally, a partial local read, a full local read, a read on another device, an omitted conversation, new arrivals, and a summary answered after a local read, in every order.
 - **Handoff race:** a self copy committed between import steps 1 and 3 (S6.21).
-- **Invariants (I1 to I5):** after every step of every scenario here: no message row has a `seq` ≤ `cleared_seq`; no state-4 row has content; and deleting all outbox rows, then replaying the remaining queue, gives the same stored content. Scenarios: the same own edit, reaction and message copy delivered twice, the second with a new `seq` and queue number, before and after the answer, and after the outbox row is gone (one effect, one history row); a copy of a message deleted with its conversation, delivered late with a higher `seq` (nothing); a `sealed` send whose conversation is deleted, then its answer, then its copy (nothing); an answer with a `seq` ≤ `cleared_seq` (row deleted); a `sync` deletion on device B while B's own send at a lower `seq` is unanswered; an expired send retried under a new client id, then the old id's copy (one bubble); a handoff record imported after its message was deleted, after its copy was discarded by the gate, and after a crash between commit and directory removal (nothing returns); a `resend` for a placeholder deleted with its conversation; two devices that process the same rows, one of them the sender of each edit, end with equal content; an edit held on one device and released after a later edit (same text and count, L5), and a `text` edit held while a later `card_data` edit applies (the text edit still applies); a rebind with a pending edit and reaction (their targets keep their state); an unsent message through a refusal, an expiry and a rebind (still state 4, no Retry); a consumed message's ciphertext redelivered after its prekey is deleted (no placeholder); an undecryptable copy of this device's own handoff send, then the import (the message is imported).
+- **Invariants (I1 to I5):** after every step of every scenario here: no message row has a `seq` ≤ `cleared_seq`; no state-4 row has content; and deleting all outbox rows, then replaying the remaining queue, gives the same stored content. Scenarios: the same own edit, reaction and message copy delivered twice, the second with a new `seq` and queue number, before and after the answer, and after the outbox row is gone (one effect, one history row); a copy of a message deleted with its conversation, delivered late with a higher `seq` (nothing); a `sealed` send whose conversation is deleted, then its answer, then its copy (nothing); an answer with a `seq` ≤ `cleared_seq` (row deleted); a `sync` deletion on device B while B's own send at a lower `seq` is unanswered; an expired send retried under a new client id, then the old id's copy (one bubble); a handoff record imported after its message was deleted, after its copy was discarded by the gate, and after a crash between commit and directory removal (nothing returns); a `resend` for a placeholder deleted with its conversation; two devices that process the same rows, one of them the sender of each edit, end with equal content; an edit held on one device and released after a later edit (same text and count, L5), and a `text` edit held while a later `card_data` edit applies (the text edit still applies); a rebind with a pending edit and reaction (their targets keep their state); an unsent message through a refusal, an expiry and a rebind (still state 4, no Retry); a consumed message's ciphertext redelivered after its prekey is deleted (no placeholder); an undecryptable copy of this device's own handoff send, then the import (the message is imported); a send, a rebind, the conversation deleted, then the old device's copy redelivered undecryptable (no placeholder); a deleted message's ciphertext redelivered after 61 days and maintenance (no placeholder).
 - **Restore:** a `sealed` media send accepted after a restore with `Outgoing/` empty (S12.4).
 - **Effects:** an own edit's self copy before and after its POST answer (applied once, one history row); a refused edit and a refused reaction change no stored row; two devices editing at once end with the same text, history and count; unsend of a `sealed` own send; an original self copy after a local edit and after an unsend (S6.18); unsend at 24 hours and one millisecond past; a late answer for an edit or attachment of an unsent message restores nothing (S6.15, S12.4).
 - **Trust generation:** a write to each trust table bumps `trust_state` in the same transaction (S6.19).

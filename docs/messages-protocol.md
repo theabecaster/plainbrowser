@@ -752,9 +752,10 @@ say this).
 Kept per device: `(sender_account, sender_device, client_id)` for 61 days, in the same transaction
 as the message, even if the message is later deleted or unsent. It is the one idempotency key: an
 envelope whose record exists is `duplicate` and changes nothing, whoever sent it. A device writes
-no record when it sends; it writes one only when it commits an envelope from its queue (step 11),
-and when it deletes a message of its own account, for that message's client id (storage R4), so
-a late copy cannot bring the message back. 61 days = 30 days the server
+no record when it sends. It writes one when it commits an envelope from its queue (step 11), and
+when a client id of its own account stops naming a message on it (the message is deleted, or a
+Retry gives it a new id; storage R4 is the complete rule), so a late copy cannot bring the
+message back. 61 days = 30 days the server
 accepts an old client id (`messages-api.md` §5) + 30 days a row may wait in the queue + 1 day of
 margin. The plan's 37 days did not cover a send at day 29 that waits 30 more; this spec changes it
 to 61 (plan §8 "Encryption" updated).
@@ -777,7 +778,7 @@ Acknowledgement (`messages-api.md` §6) is cumulative, so no failure may block t
 
 | Result | Stored | Acked | Shown |
 |---|---|---|---|
-| `undecryptable` | Failure record (sender, client id, time) | yes | "Waiting for this message." A `resend_request` goes to the sender's devices (below). Neither happens when the row's claimed sender account and client id already have a message or a replay record (under any sender device), the client id's time is outside step 7's window, or the claimed sender is this device (storage S6.5): then only the failure record is kept |
+| `undecryptable` | Failure record (sender, client id, time) | yes | "Waiting for this message." A `resend_request` goes to the sender's devices (below). Neither happens when a failure record for that sender and client id already exists, the row's claimed sender account and client id already have a message or a replay record (under any sender device), the client id's time is outside step 7's window, or the claimed sender is this device (storage S6.5): then only the failure record is kept |
 | `malformed`, `forged`, `stale`, `not_member`, `membership_fork` | Failure record only (no content) | yes | nothing, logged locally |
 | `duplicate` | nothing | yes | nothing |
 | `unverified` | The decrypted envelope, marked pending, up to 7 days | yes | nothing until verified; after 7 days dropped and "This message couldn't be opened." |
@@ -810,7 +811,8 @@ No rule looks at what the device still holds as pending.
 3. The answer is a `resend` envelope (class `control`, `notify` `none`, new client id, the
    **current** membership version) to the requesting device only, carrying the original's client
    id, time, version, class, `notify`, reply target and body. The recipient accepts it only for a
-   client id it holds an `undecryptable` record for, from the same sender device, runs §9's checks
+   client id it holds an `undecryptable` record for that still has its placeholder message, with
+   no replay record for the original, from the same sender device (storage S6.5), runs §9's checks
    on the inner body, stores the message under the **original** client id and time without any
    notification, then writes the original's replay record.
 

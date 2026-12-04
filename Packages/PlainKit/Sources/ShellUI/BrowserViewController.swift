@@ -2127,6 +2127,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         let hidden = hiddenItemsMenuItems(for: tab, rules: rules)
         keep += hidden
         if rules.showHiddenItems { model.onChips.insert("menu.hiddenItems") }
+        // The pick bar rises as the sheet goes down: one hand-over, the chrome never back between.
+        model.handsOver.insert("menu.hideItems")
         var siteItems = siteMenuItems(
             for: tab, url: url, desktop: rules.desktopSite, blocking: rules.blockingToggle, darkPages: rules.pageAppearanceMenu
         )

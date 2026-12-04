@@ -46,7 +46,7 @@ extension DatabaseError {
 }
 
 /// One connection. Not thread-safe: `SerialConnection` owns it and touches it only on its queue.
-final class SQLiteConnection {
+final class NativeConnection {
     let handle: OpaquePointer
     let role: ConnectionRole
     let path: String
@@ -87,7 +87,7 @@ final class SQLiteConnection {
     }
 
     /// Opens and sets up a connection, in the order of design section 2's table.
-    static func open(path: String, role: ConnectionRole, prepare: (Database) throws -> Void) throws -> SQLiteConnection {
+    static func open(path: String, role: ConnectionRole, prepare: (Database) throws -> Void) throws -> NativeConnection {
         var flags = SQLITE_OPEN_NOMUTEX | sqliteOpenExtendedResultCodes
         flags |= role == .reader ? SQLITE_OPEN_READONLY : (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
         var handle: OpaquePointer?
@@ -98,7 +98,7 @@ final class SQLiteConnection {
             throw DatabaseError(resultCode: code, message: message)
         }
         // From here on, a failure closes the handle in deinit.
-        let connection = SQLiteConnection(handle: handle, role: role, path: path)
+        let connection = NativeConnection(handle: handle, role: role, path: path)
         try connection.setUp(prepare: prepare)
         return connection
     }
@@ -712,7 +712,7 @@ final class SQLiteConnection {
         }
         sqlite3_trace_v2(handle, UInt32(SQLITE_TRACE_STMT), { _, context, statement, unexpanded in
             guard let context, let statement, let unexpanded else { return 0 }
-            let connection = Unmanaged<SQLiteConnection>.fromOpaque(context).takeUnretainedValue()
+            let connection = Unmanaged<NativeConnection>.fromOpaque(context).takeUnretainedValue()
             guard let body = connection.traceBody else { return 0 }
             let text = String(cString: unexpanded.assumingMemoryBound(to: CChar.self))
             if text.hasPrefix("--") {
@@ -733,7 +733,7 @@ final class SQLiteConnection {
 
     private func installAuthorizer() {
         sqlite3_set_authorizer(handle, { context, action, first, second, _, _ in
-            Unmanaged<SQLiteConnection>.fromOpaque(context!).takeUnretainedValue().authorize(action, first, second)
+            Unmanaged<NativeConnection>.fromOpaque(context!).takeUnretainedValue().authorize(action, first, second)
         }, Unmanaged.passUnretained(self).toOpaque())
     }
 

@@ -23,11 +23,11 @@ final class NativeDatabasePool: DatabaseWriter {
         prepare: @escaping @Sendable (Database) throws -> Void
     ) throws {
         writer = try SerialConnection.openSync(label: "\(label).writer", hops: hops) {
-            try SQLiteConnection.open(path: path, role: .writer, prepare: prepare)
+            try NativeConnection.open(path: path, role: .writer, prepare: prepare)
         }
         readers = ReaderPool(maximumCount: readerCount, label: label, hops: hops, afterPendingIssued: afterPendingIssued) {
             try openReader?()
-            return try SQLiteConnection.open(path: path, role: .reader, prepare: prepare)
+            return try NativeConnection.open(path: path, role: .reader, prepare: prepare)
         }
     }
 
@@ -88,7 +88,7 @@ final class NativeInMemoryDatabase: DatabaseWriter {
 
     init(label: String, prepare: @escaping @Sendable (Database) throws -> Void) throws {
         writer = try SerialConnection.openSync(label: "\(label).writer", hops: hops) {
-            try SQLiteConnection.open(path: ":memory:", role: .memory, prepare: prepare)
+            try NativeConnection.open(path: ":memory:", role: .memory, prepare: prepare)
         }
     }
 

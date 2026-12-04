@@ -318,7 +318,7 @@ Sections 2 to 5 describe the step 2 backend. The step 1 backend gets the same be
 ```swift
 final class SerialConnection: @unchecked Sendable {      // invariant: `connection` only on `queue`
     let queue: DispatchQueue
-    private let connection: SQLiteConnection
+    private let connection: NativeConnection
 
     func run<T: Sendable>(_ kind: OperationKind, _ body: @escaping @Sendable (Database) throws -> T) async throws -> T {
         let cancellation = OperationCancellation()

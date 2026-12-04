@@ -20,7 +20,7 @@ package final class Database {
     /// The GRDB connection this wrapper forwards to. Internal to the step 1 backend.
     unowned let grdbDatabase: GRDB.Database?
     /// The step 2 connection that owns this object.
-    unowned(unsafe) let native: SQLiteConnection?
+    unowned(unsafe) let native: NativeConnection?
     /// Step 2: true only while an operation (or connection setup) runs.
     var isLive = false
 
@@ -30,7 +30,7 @@ package final class Database {
         isLive = true
     }
 
-    init(native: SQLiteConnection) {
+    init(native: NativeConnection) {
         grdbDatabase = nil
         self.native = native
     }

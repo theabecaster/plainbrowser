@@ -41,8 +41,8 @@ package final class Statement {
     // Step 2
     /// Unmanaged, not `unowned(unsafe)`: loading an unowned reference retains it, and `step()`
     /// paid a retain and a release on every row. The connection owns its statements.
-    let nativeConnection: Unmanaged<SQLiteConnection>?
-    var connection: SQLiteConnection? { nativeConnection?.takeUnretainedValue() }
+    let nativeConnection: Unmanaged<NativeConnection>?
+    var connection: NativeConnection? { nativeConnection?.takeUnretainedValue() }
     let metadata: StatementMetadata
     /// Stepped since its last reset (tracked by the connection).
     @exclusivity(unchecked) var isActive = false
@@ -67,7 +67,7 @@ package final class Statement {
         self.parameterNames = parameterNames
     }
 
-    init(native connection: SQLiteConnection, handle: OpaquePointer, metadata: StatementMetadata) {
+    init(native connection: NativeConnection, handle: OpaquePointer, metadata: StatementMetadata) {
         grdbStatement = nil
         self.handle = handle
         nativeConnection = .passUnretained(connection)
@@ -170,7 +170,7 @@ package final class Statement {
     /// One `sqlite3_step`, with the first-step checks and the completion epilogue. Done or failed,
     /// the statement is reset before the epilogue runs.
     @inline(__always)
-    func nativeStep(_ connection: SQLiteConnection) throws -> Bool {
+    func nativeStep(_ connection: NativeConnection) throws -> Bool {
         if !isActive { try connection.statementWillStart(self) }
         let code = sqlite3_step(handle)
         if code == SQLITE_ROW { return true }

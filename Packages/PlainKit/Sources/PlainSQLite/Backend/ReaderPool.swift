@@ -44,7 +44,7 @@ final class ReaderPool: @unchecked Sendable {
     private let state = Mutex(State())
     let maximumCount: Int
     private let label: String
-    private let openConnection: @Sendable () throws -> SQLiteConnection
+    private let openConnection: @Sendable () throws -> NativeConnection
     private let hops: HopCounter
     /// Test hook: runs between issuing a waiter id and registering its continuation.
     private let afterPendingIssued: (@Sendable (UInt64) async -> Void)?
@@ -54,7 +54,7 @@ final class ReaderPool: @unchecked Sendable {
         label: String,
         hops: HopCounter,
         afterPendingIssued: (@Sendable (UInt64) async -> Void)? = nil,
-        open: @escaping @Sendable () throws -> SQLiteConnection
+        open: @escaping @Sendable () throws -> NativeConnection
     ) {
         precondition(maximumCount > 0)
         self.maximumCount = maximumCount

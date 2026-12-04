@@ -22,7 +22,7 @@ final class HopCounter: Sendable {
 /// Invariant: `connection` is touched only on `queue`. Everything else is immutable.
 final class SerialConnection: @unchecked Sendable {
     let queue: DispatchQueue
-    private var connection: SQLiteConnection!
+    private var connection: NativeConnection!
     let hops: HopCounter
 
     private init(label: String, hops: HopCounter) {
@@ -32,7 +32,7 @@ final class SerialConnection: @unchecked Sendable {
 
     /// Opens the connection on its own queue, blocking the caller (bootstrap and reader opens from
     /// synchronous paths).
-    static func openSync(label: String, hops: HopCounter, open: () throws -> SQLiteConnection) throws -> SerialConnection {
+    static func openSync(label: String, hops: HopCounter, open: () throws -> NativeConnection) throws -> SerialConnection {
         let serial = SerialConnection(label: label, hops: hops)
         hops.hop()
         try serial.queue.sync { serial.connection = try open() }
@@ -43,7 +43,7 @@ final class SerialConnection: @unchecked Sendable {
     static func open(
         label: String,
         hops: HopCounter,
-        open: @escaping @Sendable () throws -> SQLiteConnection,
+        open: @escaping @Sendable () throws -> NativeConnection,
         completion: @escaping @Sendable (Result<SerialConnection, any Error>) -> Void
     ) {
         let serial = SerialConnection(label: label, hops: hops)
@@ -91,14 +91,14 @@ final class SerialConnection: @unchecked Sendable {
     }
 
     /// Work outside any operation (memory release, close), serialized with operations.
-    func onQueue<T: Sendable>(_ body: @escaping @Sendable (SQLiteConnection) -> T) async -> T {
+    func onQueue<T: Sendable>(_ body: @escaping @Sendable (NativeConnection) -> T) async -> T {
         await withUnsafeContinuation { continuation in
             queue.async { continuation.resume(returning: body(self.connection)) }
         }
     }
 
     /// Like `onQueue`, from the queue itself (the pool's release path).
-    func onQueueNow<T>(_ body: (SQLiteConnection) throws -> T) rethrows -> T {
+    func onQueueNow<T>(_ body: (NativeConnection) throws -> T) rethrows -> T {
         dispatchPrecondition(condition: .onQueue(queue))
         return try body(connection)
     }

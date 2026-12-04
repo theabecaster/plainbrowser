@@ -35,7 +35,7 @@ final class ObservationRegistry {
     /// A transaction that ended, detached from the registry for delivery.
     struct TransactionEnd {
         var completion: Completion
-        var outcome: SQLiteConnection.StatementOutcome
+        var outcome: NativeConnection.StatementOutcome
         var dirty: UInt64
         /// Callbacks registered before this number hear of this transaction.
         var registrationLimit: UInt64

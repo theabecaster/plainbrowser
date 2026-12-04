@@ -19,7 +19,8 @@ import Testing
     static let root = URL(filePath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
-    static let allowed = ["Sources/PlainSQLite/Backend/", "Tests/StorageTests/Oracle/"]
+    /// Plus the step 2 bench, which times raw GRDB against step 2 until step 3 deletes both.
+    static let allowed = ["Sources/PlainSQLite/Backend/", "Tests/StorageTests/Oracle/", "Tests/PlainSQLiteTests/Bench/"]
     /// This file names what it looks for.
     static let this = "Tests/StorageTests/Contract/GRDBGateTests.swift"
 
@@ -378,7 +379,9 @@ import Testing
     @Test func noBridgeIsLeft() throws {
         var found: [String] = []
         for file in try Self.files() where file.path != Self.this {
-            let inBackend = file.path.hasPrefix("Sources/PlainSQLite/Backend/")
+            // PlainSQLiteTests pick a backend by `BackendKind` (`.grdb` is the step 1 oracle that
+            // step 2 is compared with), which is no bridge.
+            let inBackend = file.path.hasPrefix("Sources/PlainSQLite/Backend/") || file.path.hasPrefix("Tests/PlainSQLiteTests/")
             // Comment lines are dropped, so a `// BRIDGE` marker shows up only at a line's end.
             let text = try String(contentsOf: Self.root.appending(path: file.path), encoding: .utf8)
             for (index, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {

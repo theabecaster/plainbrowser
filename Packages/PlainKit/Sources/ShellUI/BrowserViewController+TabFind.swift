@@ -148,22 +148,27 @@ extension BrowserViewController {
                     tabsUI.tabSearch?.tabsChanged()
                     return Haptic.nothingThere.play()
                 }
-                // The card zooms into its page while the sheet slides away: the motion answers
-                // the tap at once instead of after the sheet has gone.
-                closeSheet()
-                guard isShowingGallery else { return }
-                galleryOpenTab(id)
+                // The sheet slides away at once (the tap's answer), then the card zooms into its
+                // page the moment the sheet is gone: the two never overlap, as the switcher's
+                // and the page's bars hand over apart (docs/decisions.md, "Motion that answers
+                // at once").
+                afterSheetLeaves { [weak self] in
+                    guard let self, isShowingGallery, session.tabs.entry(id) != nil else { return }
+                    galleryOpenTab(id)
+                }
             },
             onRestore: { [weak self] archived in
                 guard let self else { return }
                 let tab = session.tabs.restoreArchived(archived)
-                // Back in the list, then the same zoom as an open tab's, while the sheet leaves.
-                closeSheet()
-                if isShowingGallery {
-                    tabsUI.gallery?.reloadTabs(animated: false)
-                    galleryOpenTab(tab.id)
-                } else {
-                    show(tab)
+                // Back in the list at once, then the same zoom as an open tab's once the sheet is gone.
+                if isShowingGallery { tabsUI.gallery?.reloadTabs(animated: false) }
+                afterSheetLeaves { [weak self] in
+                    guard let self else { return }
+                    if isShowingGallery {
+                        galleryOpenTab(tab.id)
+                    } else {
+                        show(tab)
+                    }
                 }
             },
             onDone: { [weak self] in self?.closeSheet() }
@@ -171,6 +176,18 @@ extension BrowserViewController {
         guard let (controller, model) = built else { return }
         tabsUI.tabSearch = model
         present(controller, signpost: Signposts.tabSearchOpen)
+    }
+
+    /// Dismisses the sheet and runs `then` the moment its slide ends (the dismissal's own
+    /// transition), not after the sheet's close work that follows it.
+    private func afterSheetLeaves(_ then: @escaping () -> Void) {
+        guard let sheet = presentedViewController else { return then() }
+        closeSheet()
+        if let coordinator = sheet.transitionCoordinator {
+            coordinator.animate(alongsideTransition: nil) { _ in then() }
+        } else {
+            then()
+        }
     }
 }
 #endif

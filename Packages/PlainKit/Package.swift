@@ -96,6 +96,10 @@ let package = Package(
         // iCloud sync (docs/decisions.md, "iCloud sync"): CKSyncEngine over the GRDB databases.
         // Engine layer: it reads and writes Storage, never the UI; the app wires it to the shell.
         .target(name: "CloudSync", dependencies: ["Storage", "BrowserCore", "PerfSignposts"]),
+        // Messages' engine (docs/research/messages.md §8, "The app"). Phase 0 holds only the Debug
+        // card builder of the proofs (docs/research/messages-proofs.md): it compiles to nothing in
+        // Release. Engine layer: Foundation and ImageIO, no UIKit, no WebKit.
+        .target(name: "Messages", dependencies: ["BrowserCore", "PerfSignposts"]),
 
         // Layer 3: UI.
         .target(
@@ -114,6 +118,8 @@ let package = Package(
                 "PlainShared",
                 // Import from another browser: the system's import sheet and its stream.
                 "BrowserImport",
+                // Messages (phase 0: the Debug proofs' card builder only).
+                "Messages",
             ],
             swiftSettings: mainActorByDefault
         ),
@@ -136,6 +142,7 @@ let package = Package(
         .target(name: "WidgetUI", dependencies: ["PlainShared", "DesignSystem"]),
 
         .testTarget(name: "BrowserCoreTests", dependencies: ["BrowserCore"]),
+        .testTarget(name: "MessagesTests", dependencies: ["Messages", "BrowserCore"]),
         // Record mapping and every sync rule against a fake transport (no iCloud), on macOS.
         .testTarget(
             name: "CloudSyncTests",

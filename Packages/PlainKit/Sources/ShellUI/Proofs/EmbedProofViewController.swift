@@ -1,0 +1,353 @@
+#if canImport(UIKit) && DEBUG
+import BrowserCore
+import DesignSystem
+import PerfSignposts
+import UIKit
+import WebEngine
+import os
+import WebKit
+
+/// One link's result in the embed proof (docs/research/messages-proofs.md). Every time is in ms
+/// from the moment the host page was handed to WebKit. `iframeLoadMs` and `measureMs` are
+/// stand-ins for the first paint (WebKit tells no paint inside a cross-origin frame); the lead's
+/// verdict is the visual check.
+nonisolated struct EmbedProofResult: Codable, Sendable {
+    var url: String
+    var platform: String
+    var expectedKind: String
+    /// played (inline after one tap), shown (a photo or carousel rendered), wall, fallback.
+    var verdict: String?
+    var autoVerdict: String
+    var hostLoadedMs: Double?
+    var iframeLoadMs: Double?
+    var measureMs: Double?
+    var measuredHeight: Double?
+    var firstTapMs: Double?
+    /// The first tap, until WebKit reported media playing in the page.
+    var tapToPlayMs: Double?
+    var playing = false
+    var enteredFullscreen = false
+    var playerEvents: [String] = []
+    var leftEmbed: [String] = []
+    var refused: [String] = []
+    var frameNavigations: [String] = []
+    var processTerminated = false
+    var failure: String?
+    var fullSiteOpened = false
+    var context: ProofContext
+}
+
+/// The embed proof: one corpus link at a time in Plain's host page, in the pool's embed web view.
+/// The lead taps play (Plain never does), watches, and taps the verdict; the screen records the
+/// times and everything the embed tried. Nothing loads before its link is shown.
+final class EmbedProofViewController: UIViewController, EmbedObserver {
+    private weak var browser: BrowserViewController?
+    private let proofs: ProofsController
+    private let links = ProofCorpus.embeds
+    private let slot = EmbedSlot()
+    private var webView: WKWebView?
+    private var result: EmbedProofResult?
+    private var shownAt = ContinuousClock.now
+    private var loadInterval: OSSignpostIntervalState?
+    private var playInterval: OSSignpostIntervalState?
+    private var playWatch: Task<Void, Never>?
+    private var fullscreenObservation: NSKeyValueObservation?
+
+    private let header = UILabel()
+    private let address = UILabel()
+    private let stage = UIView()
+    private let standIn = UILabel()
+    private let metrics = UILabel()
+    private let verdicts = UIStackView()
+    private let moves = UIStackView()
+
+    init(browser: BrowserViewController, proofs: ProofsController) {
+        self.browser = browser
+        self.proofs = proofs
+        super.init(nibName: nil, bundle: nil)
+        title = "Embeds"
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        Paper.apply(to: view)
+        header.font = .preferredFont(forTextStyle: .headline)
+        header.adjustsFontForContentSizeCategory = true
+        address.font = .preferredFont(forTextStyle: .footnote)
+        address.textColor = Palette.inkSecondary
+        address.lineBreakMode = .byTruncatingMiddle
+        metrics.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        metrics.textColor = Palette.inkSecondary
+        metrics.numberOfLines = 4
+        metrics.accessibilityIdentifier = "embedMetrics"
+        stage.backgroundColor = .black
+        stage.clipsToBounds = true
+        stage.layer.cornerRadius = Radius.large
+        stage.layer.cornerCurve = .continuous
+        standIn.textColor = .white
+        standIn.textAlignment = .center
+        standIn.numberOfLines = 0
+        standIn.font = .preferredFont(forTextStyle: .subheadline)
+        standIn.translatesAutoresizingMaskIntoConstraints = false
+        stage.addSubview(standIn)
+
+        for (title, verdict) in [("Played", "played"), ("Shown", "shown"), ("Wall", "wall"), ("Fallback", "fallback")] {
+            verdicts.addArrangedSubview(button(title, id: "verdict.\(verdict)") { [weak self] in self?.record(verdict) })
+        }
+        verdicts.distribution = .fillEqually
+        verdicts.spacing = Spacing.s
+        moves.addArrangedSubview(button("Previous", id: "embedPrevious") { [weak self] in self?.move(by: -1) })
+        moves.addArrangedSubview(button("Full site", id: "embedFullSite") { [weak self] in self?.openFullSite() })
+        moves.addArrangedSubview(button("Next", id: "embedNext") { [weak self] in self?.move(by: 1) })
+        moves.distribution = .fillEqually
+        moves.spacing = Spacing.s
+
+        let stack = UIStackView(arrangedSubviews: [header, address, stage, metrics, verdicts, moves])
+        stack.axis = .vertical
+        stack.spacing = Spacing.s
+        stack.setCustomSpacing(Spacing.m, after: metrics)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: Spacing.l),
+            stack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -Spacing.l),
+            stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: Spacing.s),
+            stack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -Spacing.s),
+            standIn.leadingAnchor.constraint(equalTo: stage.leadingAnchor, constant: Spacing.l),
+            standIn.trailingAnchor.constraint(equalTo: stage.trailingAnchor, constant: -Spacing.l),
+            standIn.centerYAnchor.constraint(equalTo: stage.centerYAnchor),
+        ])
+        show(proofs.embedIndex)
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // Off screen, the embed goes (no web view left behind).
+        guard isMovingFromParent || navigationController?.isBeingDismissed == true else { return }
+        tearDown()
+    }
+
+    private func button(_ title: String, id: String, action: @escaping () -> Void) -> UIButton {
+        var configuration = UIButton.Configuration.gray()
+        configuration.title = title
+        configuration.cornerStyle = .capsule
+        let button = UIButton(configuration: configuration, primaryAction: UIAction { _ in action() })
+        button.accessibilityIdentifier = id
+        return button
+    }
+
+    // MARK: Walking the corpus
+
+    private func show(_ index: Int) {
+        tearDown()
+        guard let browser, links.indices.contains(index) else { return }
+        proofs.embedIndex = index
+        let link = links[index]
+        header.text = "\(index + 1)/\(links.count) · \(link.platform.displayName) · \(link.kind.rawValue)"
+        address.text = link.url.absoluteString
+        standIn.text = "\(link.platform.displayName) \(link.kind.rawValue)\nLoading…"
+        standIn.isHidden = false
+        result = proofs.embedResults[index] ?? EmbedProofResult(
+            url: link.url.absoluteString, platform: link.platform.rawValue, expectedKind: link.kind.rawValue,
+            autoVerdict: "none", context: proofs.context()
+        )
+        // A second look at a link starts its measures over; its verdict stays until changed.
+        result?.context = proofs.context()
+        guard let social = SocialLink(link.url), let page = EmbedHostPage(social) else {
+            result?.failure = "not an embeddable link"
+            updateMetrics()
+            return
+        }
+        stage.backgroundColor = link.expectsVideo ? .black : Palette.paperCard
+        shownAt = ContinuousClock.now
+        loadInterval = Signposts.signposter.beginInterval(Signposts.proofEmbedLoad, id: Signposts.signposter.makeSignpostID(), "\(link.platform.rawValue)")
+        let webView = browser.session.pool.embedWebView(for: page, dark: link.expectsVideo, in: slot, observer: self)
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        stage.insertSubview(webView, belowSubview: standIn)
+        NSLayoutConstraint.activate([
+            webView.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: stage.trailingAnchor),
+            webView.topAnchor.constraint(equalTo: stage.topAnchor),
+            webView.bottomAnchor.constraint(equalTo: stage.bottomAnchor),
+        ])
+        // The lead's own taps, seen without taking them from the embed.
+        let tap = PassiveTap(target: self, action: #selector(tapped))
+        webView.addGestureRecognizer(tap)
+        fullscreenObservation = webView.observe(\.fullscreenState, options: [.new]) { [weak self] webView, _ in
+            MainActor.assumeIsolated {
+                if webView.fullscreenState == .inFullscreen || webView.fullscreenState == .enteringFullscreen {
+                    self?.result?.enteredFullscreen = true
+                    self?.updateMetrics()
+                }
+            }
+        }
+        self.webView = webView
+        updateMetrics()
+    }
+
+    private func tearDown() {
+        playWatch?.cancel()
+        playWatch = nil
+        fullscreenObservation = nil
+        if let loadInterval { Signposts.signposter.endInterval(Signposts.proofEmbedLoad, loadInterval, "abandoned") }
+        loadInterval = nil
+        if let playInterval { Signposts.signposter.endInterval(Signposts.proofEmbedPlay, playInterval, "abandoned") }
+        playInterval = nil
+        browser?.session.pool.releaseEmbedWebView(in: slot)
+        webView = nil
+    }
+
+    private func move(by step: Int) {
+        let next = min(max(proofs.embedIndex + step, 0), links.count - 1)
+        guard next != proofs.embedIndex || webView == nil else { return }
+        show(next)
+    }
+
+    private func record(_ verdict: String) {
+        guard var result else { return }
+        result.verdict = verdict
+        self.result = result
+        Signposts.signposter.emitEvent(Signposts.proofVerdict, "\(verdict)")
+        Haptic.selection.play(in: view)
+        save()
+        if proofs.embedIndex < links.count - 1 { move(by: 1) } else { updateMetrics() }
+    }
+
+    /// The full site, as the post frame's "Open on <platform>" does: a normal tab with the user's
+    /// own protections. The hub comes back with three fingers.
+    private func openFullSite() {
+        guard let browser, let link = links[safe: proofs.embedIndex] else { return }
+        result?.fullSiteOpened = true
+        save()
+        tearDown()
+        navigationController?.dismiss(animated: true) {
+            browser.openInThisWindow(link.url, isPrivate: false)
+        }
+    }
+
+    private func save() {
+        guard let result else { return }
+        proofs.embedResults[proofs.embedIndex] = result
+        let all = proofs.embedResults.sorted { $0.key < $1.key }.map(\.value)
+        let name = "embeds-\(proofs.runStamp)"
+        Task { [log = proofs.log] in await log.write(all, as: name) }
+    }
+
+    private func ms() -> Double {
+        let duration = ContinuousClock.now - shownAt
+        return Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15
+    }
+
+    // MARK: What happens in the embed
+
+    @objc private func tapped() {
+        guard result?.firstTapMs == nil, let webView else { return }
+        result?.firstTapMs = ms()
+        Signposts.signposter.emitEvent(Signposts.proofEmbedTap)
+        playInterval = Signposts.signposter.beginInterval(Signposts.proofEmbedPlay)
+        let tapAt = ContinuousClock.now
+        // Watches WebKit's own playback state (every frame's media), up to 15 s.
+        playWatch = Task { [weak self, weak webView] in
+            for _ in 0..<150 {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard let self, let webView, !Task.isCancelled else { return }
+                if await webView.requestMediaPlaybackState() == .playing {
+                    let duration = ContinuousClock.now - tapAt
+                    result?.tapToPlayMs = Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15
+                    result?.playing = true
+                    if let playInterval { Signposts.signposter.endInterval(Signposts.proofEmbedPlay, playInterval) }
+                    playInterval = nil
+                    updateMetrics()
+                    return
+                }
+            }
+        }
+        updateMetrics()
+    }
+
+    func embed(_ slot: EmbedSlot, did event: EmbedEvent) {
+        guard slot == self.slot, result != nil else { return }
+        switch event {
+        case .hostLoaded:
+            result?.hostLoadedMs = ms()
+        case .message(let message):
+            switch message {
+            case .frameLoad:
+                if result?.iframeLoadMs == nil { result?.iframeLoadMs = ms() }
+                standIn.isHidden = true
+                if let loadInterval { Signposts.signposter.endInterval(Signposts.proofEmbedLoad, loadInterval) }
+                loadInterval = nil
+            case .measure(let height, _):
+                if result?.measureMs == nil { result?.measureMs = ms() }
+                result?.measuredHeight = height
+            case .player(_, let event, let value, _):
+                result?.playerEvents.append("\(Int(ms())) \(event.rawValue) \(value.map(String.init) ?? "-")")
+            }
+        case .leftEmbed(let url, let tapped):
+            result?.leftEmbed.append("\(tapped ? "tap" : "auto") \(url?.absoluteString ?? "-")")
+        case .refusedScheme(let url):
+            result?.refused.append("scheme \(url?.absoluteString ?? "-")")
+        case .refusedWindow(let url):
+            result?.refused.append("window \(url?.absoluteString ?? "-")")
+        case .frameNavigation(let url):
+            if (result?.frameNavigations.count ?? 0) < 30 { result?.frameNavigations.append(url.absoluteString) }
+        case .processTerminated:
+            result?.processTerminated = true
+            standIn.text = "The embed stopped.\nPrevious / Next reloads it."
+            standIn.isHidden = false
+        case .evicted:
+            webView = nil
+        case .failed(let message):
+            result?.failure = message
+        }
+        updateMetrics()
+    }
+
+    /// What the screen saw, as a suggestion; the lead's tap decides.
+    private func autoVerdict() -> String {
+        guard let result else { return "none" }
+        let walls = ["/accounts/login", "/challenge", "/login", "consent."]
+        if result.frameNavigations.dropFirst().contains(where: { url in walls.contains { url.contains($0) } }) { return "wall" }
+        if result.playing, !result.enteredFullscreen { return "played" }
+        if result.measuredHeight != nil, !(links[safe: proofs.embedIndex]?.expectsVideo ?? false) { return "shown" }
+        if result.failure != nil || result.playerEvents.contains(where: { $0.contains("error") }) { return "fallback" }
+        return "none"
+    }
+
+    private func updateMetrics() {
+        guard var result else { return }
+        result.autoVerdict = autoVerdict()
+        self.result = result
+        func value(_ number: Double?) -> String { number.map { String(Int($0)) } ?? "-" }
+        metrics.text = """
+        host \(value(result.hostLoadedMs)) · iframe \(value(result.iframeLoadMs)) · measure \(value(result.measureMs)) (\(value(result.measuredHeight)) pt)
+        tap \(value(result.firstTapMs)) · tap→play \(value(result.tapToPlayMs)) · fullscreen \(result.enteredFullscreen ? "yes" : "no")
+        out \(result.leftEmbed.count) · refused \(result.refused.count) · frames \(result.frameNavigations.count)\(result.processTerminated ? " · ENDED" : "")
+        suggested \(result.autoVerdict) · verdict \(result.verdict ?? "-")\(result.failure.map { " · \($0)" } ?? "")
+        """
+    }
+}
+
+/// Sees a tap without taking it: the embed gets every touch as if nothing watched.
+final class PassiveTap: UITapGestureRecognizer, UIGestureRecognizerDelegate {
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+        delegate = self
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        true
+    }
+}
+private extension Array {
+    subscript(safe index: Int) -> Element? {
+        indices.contains(index) ? self[index] : nil
+    }
+}
+#endif

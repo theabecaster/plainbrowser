@@ -691,4 +691,43 @@ public enum Signposts {
     public static let importDone: StaticString = "import.done"
     /// Event: the import screen asked for files or the system's import sheet (message: which).
     public static let importChoose: StaticString = "import.choose"
+
+    #if DEBUG
+    // MARK: Messages phase 0 proofs (Debug only; docs/research/messages-proofs.md)
+
+    /// Interval: a card tapped in a conversation, until its tab has grown out of the card and rests
+    /// (the switcher's card-to-tab zoom).
+    public static let messagesOpenPost: StaticString = "messages.openPost"
+    /// Interval: the tap on a card, until the moving page first moves (dead time).
+    public static let messagesOpenPostFirstFrame: StaticString = "messages.openPost.firstFrame"
+    /// Interval: Back or the edge swipe on a post tab's first page, until the page rests in its
+    /// card (or has faded, when the card is gone).
+    public static let messagesBackToConversation: StaticString = "messages.backToConversation"
+    /// Interval: Back on a post tab, until the page first moves.
+    public static let messagesBackFirstFrame: StaticString = "messages.backToConversation.firstFrame"
+    /// Event: a proof screen opened (message: which).
+    public static let proofOpen: StaticString = "proof.open"
+    /// Interval: one card build, fetches and image included (message: host).
+    public static let proofCardBuild: StaticString = "proof.cardBuild"
+    /// Interval: a card build's fetch (the page's head or the oEmbed JSON).
+    public static let proofCardFetch: StaticString = "proof.cardFetch"
+    /// Interval: a card build's parse.
+    public static let proofCardParse: StaticString = "proof.cardParse"
+    /// Interval: a card build's image fetch and decode.
+    public static let proofCardImage: StaticString = "proof.cardImage"
+    /// Interval: an embed's host page shown, until the embed's iframe fired `load` (message: platform).
+    public static let proofEmbedLoad: StaticString = "proof.embedLoad"
+    /// Event: the first real tap on an embed.
+    public static let proofEmbedTap: StaticString = "proof.embedTap"
+    /// Interval: the first tap on an embed, until WebKit reports media playing.
+    public static let proofEmbedPlay: StaticString = "proof.embedPlay"
+    /// Event: the lead's verdict on a link (message: the verdict).
+    public static let proofVerdict: StaticString = "proof.verdict"
+    /// Event: an embed's web content process was killed on purpose (memory proof).
+    public static let proofEmbedKill: StaticString = "proof.embedKill"
+    /// Interval: "Tap to reload" tapped on a crashed embed, until its iframe loaded again.
+    public static let proofEmbedRecover: StaticString = "proof.embedRecover"
+    /// Event: a message deleted in the mock conversation.
+    public static let proofDeleteMessage: StaticString = "proof.deleteMessage"
+    #endif
 }

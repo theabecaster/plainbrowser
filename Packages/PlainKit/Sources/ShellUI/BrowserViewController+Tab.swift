@@ -119,6 +119,10 @@ extension BrowserViewController {
     /// returns to the page that opened it.
     var canGoBack: Bool {
         guard let tab = currentTab else { return false }
+        #if DEBUG
+        // A post tab of the Messages proofs goes back to its conversation.
+        if !isShowingReader, !tab.canGoBack, proofReturnsToConversation(tab) { return true }
+        #endif
         return isShowingReader || tab.canGoBack || returnsToOpener(tab) || summaryUI.returnTab === tab
     }
 
@@ -141,9 +145,23 @@ extension BrowserViewController {
             // A source opened from a summary: Back closes it and the summary comes back.
             closeTab(tab, offer: .undoOnly)
             reopenSummary()
+        } else if proofBacksToConversation(tab) {
+            // Debug: the Messages proofs' post tab zoomed back into its card.
         } else if returnsToOpener(tab) {
             closeReturningToOpener(tab)
         }
+    }
+
+    /// Debug (Messages proofs): Back on a post tab's first page zooms it back into its card.
+    /// Always false in Release.
+    private func proofBacksToConversation(_ tab: Tab) -> Bool {
+        #if DEBUG
+        guard proofReturnsToConversation(tab) else { return false }
+        proofBackToConversation(tab)
+        return true
+        #else
+        return false
+        #endif
     }
 
     /// Back on a link-opened tab's first page closes it and shows its opener with a pop: the
@@ -321,6 +339,9 @@ extension BrowserViewController {
             self.refreshDefaultBrowserStatus()
             // Idle tabs move to the archive once both the saved tabs and the settings are in.
             self.archiveIdleTabs()
+            #if DEBUG
+            self.startProofsIfRequested()
+            #endif
         }
     }
 

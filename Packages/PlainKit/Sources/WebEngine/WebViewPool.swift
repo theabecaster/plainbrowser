@@ -205,6 +205,11 @@ public final class WebViewPool {
     private(set) var isAppActive = true
     /// Presses a page dispatched itself count (tests only, `UserScripts.trustCheck`).
     let allowsSyntheticPresses: Bool
+    #if DEBUG
+    /// The official embeds' web views (Messages phase 0 proofs, `WebViewPool+Embeds`): at most
+    /// `EmbedChoices.maxLive`, oldest first.
+    var embeds: [EmbedEntry] = []
+    #endif
 
     /// - Parameters:
     ///   - dataStore: one store for every tab, so cookies and logins are shared. A private-tabs

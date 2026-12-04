@@ -272,6 +272,51 @@ import Testing
         #expect(checks.allSatisfy { $0 })
     }
 
+    /// `tableExists` runs GRDB 7.12's statements in GRDB's order on main, temp and attached
+    /// schemas: the schema list, temp first, each schema read lazily, stopping at a match.
+    @Test(arguments: WriterKind.allCases)
+    func tableExistsTracesLikeGRDB(_ kind: WriterKind) async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "attach-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func run(_ backend: BackendKind) async throws -> ([String], [Bool]) {
+            let other = directory.appending(path: "\(backend.rawValue).sqlite").path
+            let database = try TestDatabase(kind, backend: backend)
+            try database.writer.bootstrapWrite { db in try db.execute(sql: "CREATE TABLE t (x)") }
+            let events = Mutex<[String]>([])
+            let found = try await database.writer.writeWithoutTransaction { db in
+                db.trace { event in events.withLock { $0.append(event.expandedSQL) } }
+                defer { db.trace(nil) }
+                var found: [Bool] = []
+                found.append(try db.tableExists("t"))
+                found.append(try db.tableExists("missing"))
+                found.append(try db.tableExists("T"))
+                try db.execute(sql: "CREATE TEMP TABLE scratch (x)")
+                found.append(try db.tableExists("t"))
+                found.append(try db.tableExists("scratch"))
+                try db.execute(sql: "ATTACH DATABASE ? AS other", arguments: [other])
+                try db.execute(sql: "CREATE TABLE other.elsewhere (x)")
+                found.append(try db.tableExists("elsewhere"))
+                found.append(try db.tableExists("nowhere"))
+                try db.execute(sql: "DETACH DATABASE other")
+                found.append(try db.tableExists("elsewhere"))
+                return found
+            }
+            let other_ = other
+            return (events.withLock { $0 }.map { $0.replacingOccurrences(of: other_, with: "<other>") }, found)
+        }
+        let (grdb, grdbFound) = try await run(.grdb)
+        let (native, nativeFound) = try await run(.native)
+        #expect(grdbFound == [true, false, true, true, true, true, false, false])
+        #expect(nativeFound == grdbFound)
+        #expect(native == grdb)
+        // Not vacuous: GRDB read the schema list and several schemas, attached one included.
+        #expect(grdb.filter { $0 == "PRAGMA database_list" }.count >= 2)
+        #expect(grdb.contains("SELECT type, name, tbl_name, sql FROM sqlite_temp_master"))
+        #expect(grdb.contains("SELECT type, name, tbl_name, sql FROM other.sqlite_master"))
+        #expect(grdb.filter { $0 == "SELECT type, name, tbl_name, sql FROM sqlite_master" }.count >= 2)
+    }
+
     @inline(never) static func firstRow(_ db: Database) throws -> Row {
         try Row.fetchCursor(db, sql: "SELECT id, name FROM t ORDER BY id").next()!
     }

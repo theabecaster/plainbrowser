@@ -62,7 +62,13 @@ final class SQLiteConnection {
     private var internalCache: [String: Statement] = [:]
     private var schemaVersion: Int32?
     /// Lowercased names of the tables in main and temp; nil until `tableExists` needs them.
-    private var tableNames: Set<String>?
+    /// GRDB's schema cache, for `tableExists`: the schema list and each schema's tables, filled
+    /// lazily.
+    private struct SchemaCache {
+        var schemaTableNames: [String]?
+        var tables: [String: Set<String>] = [:]
+    }
+    private var schemaCache = SchemaCache()
     /// Non-nil only inside Plain's own `sqlite3_prepare_v3`.
     fileprivate var preparing: StatementMetadata?
     /// The statement being compiled is a DROP: its DELETE on the dropped table is authorized.
@@ -442,7 +448,7 @@ final class SQLiteConnection {
     /// The epilogue of every statement that completes (`DONE` or an error).
     @inline(__always)
     func statementDidFinish(_ statement: Statement, succeeded: Bool) {
-        if succeeded && statement.metadata.invalidatesSchemaCache { tableNames = nil }
+        if succeeded && statement.metadata.invalidatesSchemaCache { schemaCache = SchemaCache() }
         if registry != nil { deliverIfNeeded(wasInTransaction: statement.wasInTransaction) }
     }
 
@@ -457,7 +463,7 @@ final class SQLiteConnection {
         registry.dirty = 0
         registry.commitHookFired = false
         registry.rollbackHookFired = false
-        if !committed { tableNames = nil }
+        if !committed { schemaCache = SchemaCache() }
         // Read-only transactions are not notified (GRDB enters query_only before its read
         // transaction for that reason); their callbacks wait for the next transaction.
         if queryOnlyDepth > 0 { return }
@@ -513,37 +519,53 @@ final class SQLiteConnection {
 
     // MARK: - Schema cache
 
+    /// GRDB 7.12's `tableExists` exactly (`Database+Schema.swift`): the schema list from
+    /// `PRAGMA database_list` with temp moved first (it shadows the others), then each schema's
+    /// objects read lazily with `SELECT type, name, tbl_name, sql FROM <schema table>`, stopping at
+    /// the first schema that has the table. Both levels are cached until the schema cache clears.
     func tableExists(_ name: String) throws -> Bool {
-        if tableNames == nil {
-            var names = Set<String>()
-            // Every schema (C2): main, temp and attached ones, from `PRAGMA database_list`, which
-            // lists temp only once it holds an object (GRDB reads the same list).
-            var masters: [String] = []
-            let list = try makeStatement("PRAGMA database_list", persistent: false)
-            defer { list.reset() }
-            while try list.nativeStep(self) {
-                guard let schema = sqlite3_column_text(list.handle, 1).map({ String(cString: $0) }) else { continue }
-                switch schema.lowercased() {
-                case "main": masters.append("sqlite_master")
-                case "temp": masters.append("sqlite_temp_master")
-                default: masters.append("\"\(schema.replacingOccurrences(of: "\"", with: "\"\""))\".sqlite_master")
-                }
-            }
-            for master in masters {
-                // Not cached: the schema cache refills only after DDL or a rollback.
-                let statement = try makeStatement("SELECT type, name FROM \(master) WHERE type IN ('table', 'view')", persistent: false)
-                defer { statement.reset() }
-                while try statement.nativeStep(self) {
-                    guard let type = sqlite3_column_text(statement.handle, 0),
-                          let tableName = sqlite3_column_text(statement.handle, 1),
-                          String(cString: type) == "table"
-                    else { continue }
-                    names.insert(String(cString: tableName).lowercased())
-                }
-            }
-            tableNames = names
+        let lowercased = name.lowercased()
+        for schemaTable in try schemaTableNames() where try tables(in: schemaTable).contains(lowercased) {
+            return true
         }
-        return tableNames!.contains(name.lowercased())
+        return false
+    }
+
+    /// GRDB's `fetchSchemaIdentifiers` and `schemaTableName`: an attached schema's name is used
+    /// unquoted, as GRDB does.
+    private func schemaTableNames() throws -> [String] {
+        if let names = schemaCache.schemaTableNames { return names }
+        var names: [String] = []
+        let list = try makeStatement("PRAGMA database_list", persistent: false)
+        defer { list.reset() }
+        while try list.nativeStep(self) {
+            let schema = sqlite3_column_text(list.handle, 1).map { String(cString: $0) } ?? ""
+            switch schema {
+            case "main": names.append("sqlite_master")
+            case "temp": names.append("sqlite_temp_master")
+            default: names.append("\(schema).sqlite_master")
+            }
+        }
+        if let temp = names.firstIndex(of: "sqlite_temp_master") { names.swapAt(temp, 0) }
+        schemaCache.schemaTableNames = names
+        return names
+    }
+
+    /// The lowercased names of the tables in one schema (GRDB's `SchemaInfo`, tables only).
+    private func tables(in schemaTable: String) throws -> Set<String> {
+        if let tables = schemaCache.tables[schemaTable] { return tables }
+        var tables = Set<String>()
+        let statement = try makeStatement("SELECT type, name, tbl_name, sql FROM \(schemaTable)", persistent: false)
+        defer { statement.reset() }
+        while try statement.nativeStep(self) {
+            guard let type = sqlite3_column_text(statement.handle, 0),
+                  let tableName = sqlite3_column_text(statement.handle, 1),
+                  String(cString: type) == "table"
+            else { continue }
+            tables.insert(String(cString: tableName).lowercased())
+        }
+        schemaCache.tables[schemaTable] = tables
+        return tables
     }
 
     /// Readers: a schema change on the writer (`HistorySearchIndex`'s `DROP TABLE`) clears the
@@ -555,7 +577,7 @@ final class SQLiteConnection {
         let version: Int32? = try statement.nativeStep(self) ? sqlite3_column_int(statement.handle, 0) : nil
         if version != schemaVersion {
             schemaVersion = version
-            tableNames = nil
+            schemaCache = SchemaCache()
         }
     }
 
@@ -567,7 +589,7 @@ final class SQLiteConnection {
     func releaseMemory() {
         guard !isClosed else { return }
         clearStatementCaches()
-        tableNames = nil
+        schemaCache = SchemaCache()
         schemaVersion = nil
         sqlite3_db_release_memory(handle)
     }

@@ -43,9 +43,25 @@ package final class Database {
         try mapGRDBErrors { Statement(grdb: try grdbDatabase.makeStatement(sql: sql)) }
     }
 
-    /// A statement from the connection's public cache, keyed by exact SQL text.
+    /// A statement from the connection's cache, keyed by exact SQL text. Its metadata (trimmed
+    /// SQL, parameter names) is computed once per prepared statement.
+    ///
+    /// Step 1: GRDB owns the prepared statement cache. The connection keeps the metadata of each
+    /// GRDB statement (`GRDBConnectionCache`) with a weak link to it, and reuses the metadata only
+    /// while GRDB returns that same statement, so GRDB's cache clears (`releaseMemory`, schema
+    /// changes, close) invalidate it. The cache never retains a GRDB statement: one left
+    /// unfinalized would make `sqlite3_close` fail with `SQLITE_BUSY`.
     package func cachedStatement(sql: String) throws -> Statement {
-        try mapGRDBErrors { Statement(grdb: try grdbDatabase.cachedStatement(sql: sql)) }
+        try mapGRDBErrors {
+            let grdbStatement = try grdbDatabase.cachedStatement(sql: sql)
+            let cache = GRDBConnectionCache.of(grdbDatabase)
+            if let entry = cache.statements[sql], entry.statement === grdbStatement {
+                return Statement(grdb: grdbStatement, sql: entry.sql, parameterNames: entry.parameterNames)
+            }
+            let statement = Statement(grdb: grdbStatement)
+            cache.statements[sql] = .init(statement: grdbStatement, sql: statement.sql, parameterNames: statement.parameterNames)
+            return statement
+        }
     }
 
     /// The cache for PlainSQLite's own SQL: records, migrator, schema queries. Step 1 shares GRDB's

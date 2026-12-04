@@ -39,7 +39,7 @@ package final class InMemoryDatabase: DatabaseWriter {
 
     package func observe<Value: Sendable & Equatable>(
         tracking tables: Set<String>, removeDuplicates: Bool, fetch: @escaping @Sendable (Database) throws -> Value
-    ) -> AsyncThrowingStream<Value, any Error> {
+    ) -> DatabaseObservation<Value> {
         adapter.observe(tracking: tables, removeDuplicates: removeDuplicates, fetch: fetch)
     }
 

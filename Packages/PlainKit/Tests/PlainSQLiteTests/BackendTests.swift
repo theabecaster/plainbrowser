@@ -142,6 +142,30 @@ import Testing
         #expect(try await database.writer.read { db in try Int.fetchOne(db.cachedStatement(sql: "SELECT count(*) FROM t")) } == 1)
     }
 
+    /// Cached statements keep working across a schema change (GRDB re-prepares them) and a memory
+    /// release, still validate their arguments, and never keep a connection from closing.
+    @Test(arguments: WriterKind.allCases)
+    func cachedStatementsReuseAndInvalidateMetadata(_ kind: WriterKind) async throws {
+        let database = try TestDatabase(kind)
+        let insert = "INSERT INTO t (x) VALUES (:x)"
+        try await database.writer.write { db in
+            try db.execute(sql: "CREATE TABLE t (x)")
+            for value in 0..<3 { try db.cachedStatement(sql: insert).execute(arguments: ["x": value]) }
+            try db.execute(sql: "DROP TABLE t; CREATE TABLE t (x, y)")
+            try db.cachedStatement(sql: insert).execute(arguments: ["x": 9])
+            try #require(throws: DatabaseError.self) {
+                try db.cachedStatement(sql: insert).execute(arguments: ["y": 9])
+            }
+        }
+        await database.writer.releaseMemory()
+        let rows = try await database.writer.write { db in
+            try db.cachedStatement(sql: insert).execute(arguments: ["x": 10])
+            return try Int.fetchAll(db.cachedStatement(sql: "SELECT x FROM t ORDER BY x"))
+        }
+        #expect(rows == [9, 10])
+        try database.writer.close()
+    }
+
     @Test(arguments: WriterKind.allCases)
     func closedDatabasesThrow(_ kind: WriterKind) async throws {
         let database = try TestDatabase(kind)

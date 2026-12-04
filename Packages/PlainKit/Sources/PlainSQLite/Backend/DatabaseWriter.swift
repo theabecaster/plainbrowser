@@ -29,17 +29,17 @@ package protocol DatabaseWriter: AnyObject, Sendable {
     /// Synchronous read, in a read transaction, for construction only.
     func bootstrapRead<T>(_ body: (Database) throws -> T) throws -> T
 
-    /// Table-level observation (design section 4). The stream yields `fetch`'s value once at
+    /// Table-level observation (design section 4). Each iteration yields `fetch`'s value once at
     /// start, then again after every committed transaction that changed one of `tables`
     /// (compared case-insensitively; trigger writes, `DELETE` without `WHERE` and
     /// `INSERT OR REPLACE` count). Changes may coalesce. With `removeDuplicates`, a value equal to
-    /// the previous one is skipped. Buffering keeps the newest value. Ending the iteration or
-    /// cancelling its task stops the observation; an error from `fetch` ends the stream with it.
+    /// the previous one is skipped. Buffering keeps the newest value. An error from `fetch` ends
+    /// the iteration with it. See `DatabaseObservation` for when observing starts and stops.
     func observe<Value: Sendable & Equatable>(
         tracking tables: Set<String>,
         removeDuplicates: Bool,
         fetch: @escaping @Sendable (Database) throws -> Value
-    ) -> AsyncThrowingStream<Value, any Error>
+    ) -> DatabaseObservation<Value>
 
     /// Frees what SQLite can (`sqlite3_db_release_memory`), clears the statement and schema caches,
     /// and closes idle readers. A connection in use is never touched mid-operation.
@@ -66,3 +66,53 @@ package struct TraceEvent: Sendable {
         self.expandedSQL = expandedSQL
     }
 }
+
+/// The values of one `observe` call, as an `AsyncSequence`.
+///
+/// **Lifetime** (iterator-owned, as GRDB's `AsyncValueObservation`): observing starts when an
+/// iterator is made, and each iterator observes on its own. It stops when the iterator and its
+/// copies are gone (a `for try await` loop that breaks, returns or throws drops it), when the
+/// iterating task is cancelled, or when `fetch` throws. After that no `fetch` runs and nothing
+/// retains the writer.
+///
+/// A backend supplies `start`, which begins observing and returns the values plus a `stop`
+/// that ends the observation and finishes the stream. `stop` may run more than once, from any
+/// thread.
+package struct DatabaseObservation<Value: Sendable>: AsyncSequence, Sendable {
+    package typealias Element = Value
+    package typealias Failure = any Error
+
+    private let start: @Sendable () -> (values: AsyncThrowingStream<Value, any Error>, stop: @Sendable () -> Void)
+
+    package init(start: @escaping @Sendable () -> (values: AsyncThrowingStream<Value, any Error>, stop: @Sendable () -> Void)) {
+        self.start = start
+    }
+
+    package func makeAsyncIterator() -> Iterator {
+        let (values, stop) = start()
+        return Iterator(base: values.makeAsyncIterator(), token: StopToken(stop))
+    }
+
+    package struct Iterator: AsyncIteratorProtocol {
+        var base: AsyncThrowingStream<Value, any Error>.Iterator
+        let token: StopToken
+
+        package mutating func next() async throws -> Value? {
+            try await base.next()
+        }
+
+        package mutating func next(isolation actor: isolated (any Actor)?) async throws(any Error) -> Value? {
+            try await base.next(isolation: actor)
+        }
+    }
+
+    /// Stops the observation when the last copy of its iterator goes away.
+    package final class StopToken: Sendable {
+        private let stop: @Sendable () -> Void
+        init(_ stop: @escaping @Sendable () -> Void) { self.stop = stop }
+        deinit { stop() }
+    }
+}
+
+@available(*, unavailable)
+extension DatabaseObservation.Iterator: Sendable {}

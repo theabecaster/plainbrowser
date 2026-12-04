@@ -62,7 +62,7 @@ final class Collector<Value: Sendable>: Sendable {
     private let state = State()
     private let task: Task<Void, Never>
 
-    init(_ stream: AsyncThrowingStream<Value, any Error>) {
+    init(_ stream: DatabaseObservation<Value>) {
         let state = state
         task = Task {
             do {

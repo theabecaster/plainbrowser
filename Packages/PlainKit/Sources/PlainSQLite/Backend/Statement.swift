@@ -26,11 +26,18 @@ package final class Statement {
     let grdbStatement: GRDB.Statement
     private var cursor: GRDB.RowCursor?
     package private(set) var rowGeneration: UInt32 = 0
-    private lazy var parameterNames: [String?] = StatementArguments.parameterNames(of: grdbStatement.sqliteStatement)
+    private(set) lazy var parameterNames: [String?] = StatementArguments.parameterNames(of: grdbStatement.sqliteStatement)
 
     init(grdb: GRDB.Statement) {
         grdbStatement = grdb
         sql = grdb.sql
+    }
+
+    /// A wrapper with metadata computed earlier for the same GRDB statement.
+    init(grdb: GRDB.Statement, sql: String, parameterNames: [String?]) {
+        grdbStatement = grdb
+        self.sql = sql
+        self.parameterNames = parameterNames
     }
 
     package var columnCount: Int32 { sqlite3_column_count(grdbStatement.sqliteStatement) }

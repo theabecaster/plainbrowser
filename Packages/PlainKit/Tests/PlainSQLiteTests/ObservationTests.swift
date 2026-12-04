@@ -1,5 +1,6 @@
 import Foundation
 import PlainSQLite
+import Synchronization
 import Testing
 
 /// Table-level observation (design section 4), on both writers.
@@ -89,17 +90,53 @@ import Testing
         #expect(values.snapshot.isEmpty)
     }
 
+    /// An iterator dropped early, or a loop that breaks, stops the observation: later writes to
+    /// the tracked table run no fetch.
     @Test(arguments: WriterKind.allCases)
-    func endingTheIterationStopsTheObservation(_ kind: WriterKind) async throws {
+    func earlyExitStopsFetching(_ kind: WriterKind) async throws {
         let database = try make(kind)
-        let stream = database.writer.observe(tracking: ["syncOutbox"], removeDuplicates: false) { db in
+        let fetches = Mutex(0)
+        let observation = database.writer.observe(tracking: ["syncOutbox"], removeDuplicates: false) { db in
+            fetches.withLock { $0 += 1 }
+            return try Int.fetchOne(db, sql: "SELECT count(*) FROM syncOutbox")!
+        }
+
+        // A dropped iterator.
+        do {
+            var iterator = observation.makeAsyncIterator()
+            #expect(try await iterator.next() == 0)
+        }
+        // A loop that breaks after one change.
+        for try await count in observation where count == 0 {
+            try await database.writer.write { db in try db.execute(sql: "INSERT INTO syncOutbox VALUES ('a', 'x')") }
+            break
+        }
+        // A cancelled consumer.
+        let consumer = Task { for try await _ in observation {} }
+        try await Task.sleep(for: .milliseconds(100))
+        consumer.cancel()
+        _ = try? await consumer.value
+
+        try await Task.sleep(for: .milliseconds(200)) // let the producers wind down
+        let before = fetches.withLock { $0 }
+        for index in 0..<5 {
+            try await database.writer.write { db in try db.execute(sql: "INSERT INTO syncOutbox VALUES ('b\(index)', 'x')") }
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(fetches.withLock { $0 } == before)
+    }
+
+    @Test func eachIteratorObservesOnItsOwn() async throws {
+        let database = try make(.memory)
+        let observation = database.writer.observe(tracking: ["syncOutbox"], removeDuplicates: false) { db in
             try Int.fetchOne(db, sql: "SELECT count(*) FROM syncOutbox")!
         }
-        var iterator = stream.makeAsyncIterator()
-        #expect(try await iterator.next() == 0)
-        // Dropping the stream and its iterator terminates it; later writes must still work.
-        _ = consume iterator
+        let first = Collector(observation)
+        let second = Collector(observation)
+        try await first.wait { $0 == [0] }
+        try await second.wait { $0 == [0] }
         try await database.writer.write { db in try db.execute(sql: "INSERT INTO syncOutbox VALUES ('a', 'x')") }
-        #expect(try await database.writer.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM syncOutbox") } == 1)
+        #expect(try await first.wait { $0.last == 1 } == [0, 1])
+        #expect(try await second.wait { $0.last == 1 } == [0, 1])
     }
 }

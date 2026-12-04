@@ -50,18 +50,20 @@ final class GRDBWriterAdapter: DatabaseWriter {
     }
 
     /// GRDB's `ValueObservation` over explicit table regions, so GRDB tracks exactly the declared
-    /// tables, as the step 2 registry does (see the design's Deviations).
+    /// tables, as the step 2 registry does (see the design's Deviations, C4). Each iterator runs
+    /// one producer task; dropping the iterator cancels it, which ends GRDB's observation.
     func observe<Value: Sendable & Equatable>(
         tracking tables: Set<String>,
         removeDuplicates: Bool,
         fetch: @escaping @Sendable (Database) throws -> Value
-    ) -> AsyncThrowingStream<Value, any Error> {
+    ) -> DatabaseObservation<Value> {
         let regions: [any DatabaseRegionConvertible] = tables.sorted().map { GRDB.Table<GRDB.Row>($0) }
         let observation = ValueObservation.tracking(regions: regions) { db in
             try mapGRDBErrors { try fetch(Database(grdb: db)) }
         }
         let writer = base
-        return AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+        return DatabaseObservation {
+            let (values, continuation) = AsyncThrowingStream<Value, any Error>.makeStream(bufferingPolicy: .bufferingNewest(1))
             let task = Task {
                 do {
                     if removeDuplicates {
@@ -81,11 +83,13 @@ final class GRDBWriterAdapter: DatabaseWriter {
                 }
             }
             continuation.onTermination = { _ in task.cancel() }
+            return (values, { task.cancel(); continuation.finish() })
         }
     }
 
     /// GRDB's `releaseMemory()` blocks until the connections are free, so it runs off the
-    /// cooperative pool.
+    /// cooperative pool. It closes a pool's idle readers, whose statement metadata goes with them;
+    /// the writer's is cleared here.
     func releaseMemory() async {
         let body = releaseMemoryBody
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -94,6 +98,7 @@ final class GRDBWriterAdapter: DatabaseWriter {
                 continuation.resume()
             }
         }
+        _ = try? await base.writeWithoutTransaction { db in GRDBConnectionCache.of(db).statements.removeAll() }
     }
 
     func close() throws {
@@ -144,5 +149,28 @@ extension DatabaseValue {
         case .string(let value): self = .text(value)
         case .blob(let value): self = .blob(value)
         }
+    }
+}
+
+/// Per-connection state of the step 1 backend: the metadata of cached statements, keyed by SQL.
+/// Attached to the `GRDB.Database` as an associated object, so it lives and dies with the
+/// connection; touched only on the connection's queue, inside GRDB's closures.
+final class GRDBConnectionCache {
+    struct Entry {
+        /// Weak: GRDB's cache owns the statement; a cleared cache ends the entry's validity.
+        weak var statement: GRDB.Statement?
+        let sql: String
+        let parameterNames: [String?]
+    }
+
+    var statements: [String: Entry] = [:]
+
+    nonisolated(unsafe) private static let key = UnsafeRawPointer(UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1))
+
+    static func of(_ db: GRDB.Database) -> GRDBConnectionCache {
+        if let cache = objc_getAssociatedObject(db, key) as? GRDBConnectionCache { return cache }
+        let cache = GRDBConnectionCache()
+        objc_setAssociatedObject(db, key, cache, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return cache
     }
 }

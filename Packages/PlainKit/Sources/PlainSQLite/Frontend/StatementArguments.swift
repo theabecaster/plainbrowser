@@ -91,6 +91,12 @@ package struct StatementArguments: Hashable, Sendable {
     package mutating func extractBindings(
         forParameterNames names: [String?], sql: String, allowingRemainingValues: Bool
     ) throws -> [DatabaseValue] {
+        // Fast path, same result as the algorithm below: with no named values, every parameter
+        // takes the next positional value, so exactly `names.count` values bind in order.
+        if namedValues.isEmpty && values.count == names.count {
+            defer { values.removeAll() }
+            return values
+        }
         var iterator = values.makeIterator()
         var consumed = 0
         let bindings = try names.map { name -> DatabaseValue in

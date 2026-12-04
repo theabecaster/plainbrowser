@@ -1,6 +1,6 @@
 # Plain's own SQLite layer: design
 
-Status: revision 4 (lane C's deviations C1-C9 recorded under "Deviations from the plan"), written for `docs/research/grdb-removal.md` (plan revision 4). Revisions 2
+Status: revision 4 (lane C's deviations C1-C11 recorded under "Deviations from the plan"), written for `docs/research/grdb-removal.md` (plan revision 4). Revisions 2
 and 3 fix the findings of review rounds 1 and 2; the review notes at the end say what changed and
 why.
 
@@ -202,7 +202,7 @@ package protocol DatabaseWriter: AnyObject, Sendable {
     func observe<Value: Sendable & Equatable>(
         tracking tables: Set<String>, removeDuplicates: Bool,
         fetch: @escaping @Sendable (Database) throws -> Value
-    ) -> AsyncThrowingStream<Value, any Error>
+    ) -> DatabaseObservation<Value>                                           // C10
     func releaseMemory() async
     func close() throws
 }
@@ -736,8 +736,9 @@ so a bump cannot fall between them.
 
 ```swift
 func observe<Value>(tracking tables: Set<String>, removeDuplicates: Bool,
-                    fetch: @escaping @Sendable (Database) throws -> Value) -> AsyncThrowingStream<Value, any Error> {
-    AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+                    fetch: @escaping @Sendable (Database) throws -> Value) -> DatabaseObservation<Value> {
+    DatabaseObservation {                                       // runs once per iterator (C10)
+        let (values, continuation) = AsyncThrowingStream<Value, any Error>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let task = Task {
             let box = ObserverBox()
             do {
@@ -755,6 +756,7 @@ func observe<Value>(tracking tables: Set<String>, removeDuplicates: Bool,
             catch { continuation.finish(throwing: error) }
         }
         continuation.onTermination = { _ in task.cancel() }
+        return (values, { task.cancel(); continuation.finish() })
     }
 }
 ```
@@ -1032,7 +1034,7 @@ close-out. No code outside Storage uses them (verified by grep).
 | `Statement` | wraps `GRDB.Statement`. `execute` forwards. `start(arguments:)` resolves the bindings with Plain's `extractBindings`, then creates `GRDB.Row.fetchCursor(grdbStatement, arguments: StatementArguments(resolvedPositional))`. Positional values in parameter-index order bind the same in GRDB. `step()` is `try cursor.next() != nil`, then `rowGeneration += 1`. `reset()` drops the cursor; GRDB's `RowCursor.deinit` resets the statement (source: `G/Core/Row.swift:1695-1699`). `sqliteStatement` is `grdbStatement.sqliteStatement`, which is public. So decoding is Plain's code from step 1 on, and GRDB still runs its cancellation checks and observation bookkeeping on every step. |
 | `DatabasePool` | the contract initializer builds a `GRDB.DatabasePool` with today's configuration (`Configuration.label`, `prepareDatabase` running `prepare(Database(grdb:))`, default QoS) and forwards everything to an internal `GRDBWriterAdapter`. |
 | `InMemoryDatabase` | the same, over `GRDB.DatabaseQueue(configuration:)`. |
-| `observe` | `ValueObservation.tracking { try fetch(Database(grdb: $0)) }`, plus `.removeDuplicates()` when asked, consumed with `.values(in:)` into the `AsyncThrowingStream`. Debug builds assert, through `handleEvents(willTrackRegion:)`, that the region's tables equal `tracking`. |
+| `observe` | `ValueObservation.tracking { try fetch(Database(grdb: $0)) }`, plus `.removeDuplicates()` when asked, consumed with `.values(in:)` into the stream that `DatabaseObservation` starts per iterator (C10). Debug builds assert, through `handleEvents(willTrackRegion:)`, that the region's tables equal `tracking`. |
 | `DatabaseFunction` | a `GRDB.DatabaseFunction` with `pure: false`, converting arguments both ways. |
 | `GRDBBridge.swift` (`package`, step 1 only, deleted at X) | `package static func bridging(_ db: GRDB.Database) -> Database`, `package var grdb: GRDB.Database`, `package func makeWriter(wrapping pool: GRDB.DatabasePool) -> any DatabaseWriter` and `package func makeWriter(wrapping queue: GRDB.DatabaseQueue) -> any DatabaseWriter`, which call the matching adapter initializer. These are thin `package` doors onto the internal adapter, used only by `Storage/SQLiteBridge/` and `AppDatabase.swift`. |
 
@@ -1479,7 +1481,9 @@ Each was checked against GRDB 7.12, which is what Storage observes today; the ba
   - The date parser takes `±HH:MM` zones only; `±HHMM` throws. The strict path also parses date
     text held in a BLOB.
   - Date text containing a NUL: GRDB hits a debug assert in its parser (`SQLiteDateParser.swift:18`);
-    PlainSQLite drops the assert and **throws** on every path. This is the one recorded difference
+    PlainSQLite drops the assert and **throws** on every path: TEXT or BLOB, owned or borrowed
+    row, typed fetch or record. The parser reads the value's full UTF-8 byte count, never
+    `strlen`, so a valid date followed by a NUL (`'2024-01-02' || char(0) || 'x'`) fails too. This is the one recorded difference
     from the oracle; `ValueGoldenTests` checks it explicitly.
   - `URL` has no fast path, as in GRDB, so `URL.fetchOne` does not exist; rows decode it.
   - NaN binds NULL; ±infinity bind as REAL and SQLite expands them as `Inf`/`-Inf`. The binding tap
@@ -1522,6 +1526,30 @@ Each was checked against GRDB 7.12, which is what Storage observes today; the ba
     is not public.
   - The migrator's foreign-key failure message uses `ForeignKeyViolation.description`, with no
     extra lookup query.
+- **C10. `observe` returns `DatabaseObservation<Value>`**, not `AsyncThrowingStream`
+  (the frozen signature changed; review r1).
+  - Why: a stream whose producer task holds the continuation, with `onTermination` holding the
+    task, depends on the stream iterator's deinit to stop. GRDB's `AsyncValueObservation` makes the
+    iterator own a cancellation token instead; PlainSQLite does the same.
+  - `DatabaseObservation` is an `AsyncSequence` (`Element == Value`, `Failure == any Error`),
+    `Sendable`. Its `init(start:)` takes a backend closure that begins observing and returns
+    `(values: AsyncThrowingStream<Value, any Error>, stop: @Sendable () -> Void)`.
+  - Observing starts in `makeAsyncIterator()`, once per iterator. It stops when the iterator is
+    dropped (a loop that breaks, returns or throws), when its task is cancelled, or when `fetch`
+    throws. After that no `fetch` runs. `ObservationTests.earlyExitStopsFetching` counts fetches
+    after each kind of early exit.
+  - Call sites that iterate with `for try await` need no change. Code that stored the result as
+    `AsyncThrowingStream` stores `DatabaseObservation` instead.
+- **C11. Step 1 caches statement metadata per connection.** `cachedStatement` keeps each GRDB
+  statement's trimmed SQL and parameter names, keyed by SQL, with a weak link to GRDB's statement.
+  A hit reuses them while GRDB returns the same statement, so GRDB's cache clears (schema change,
+  `releaseMemory`, close) invalidate the entry. The cache never retains a statement, because an
+  unfinalized one makes `sqlite3_close` fail with `SQLITE_BUSY`. `extractBindings` returns the
+  positional values directly when there are no named values and the counts match (same result).
+  Measured (debug, 20k cached writes on an in-memory queue, median of 7): insert 144 ms to 119 ms,
+  update 151 ms to 126 ms; raw GRDB `cachedStatement().execute(arguments:)` is 54 ms for both.
+  The rest of the gap is step 1's double binding (PlainSQLite resolves the arguments, then GRDB
+  re-validates and binds them); step 2's backend binds once.
 
 **Clarifications** (the plan is silent on these):
 - Upsert drops `RETURNING "rowid"`, which no caller reads. It is an allowlist entry.

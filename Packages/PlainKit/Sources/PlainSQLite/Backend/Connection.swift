@@ -448,7 +448,11 @@ final class SQLiteConnection {
     /// The epilogue of every statement that completes (`DONE` or an error).
     @inline(__always)
     func statementDidFinish(_ statement: Statement, _ outcome: StatementOutcome) {
-        if outcome == .succeeded && statement.metadata.invalidatesSchemaCache { schemaCache = SchemaCache() }
+        if outcome == .succeeded {
+            if statement.metadata.invalidatesSchemaCache { clearSchemaCache() }
+        } else {
+            evictFromCaches(statement)
+        }
         if registry != nil { deliverIfNeeded(wasInTransaction: statement.wasInTransaction, outcome: outcome) }
     }
 
@@ -591,8 +595,33 @@ final class SQLiteConnection {
         let version: Int32? = try statement.nativeStep(self) ? sqlite3_column_int(statement.handle, 0) : nil
         if version != schemaVersion {
             schemaVersion = version
-            schemaCache = SchemaCache()
+            clearSchemaCache()
         }
+    }
+
+    /// GRDB's `clearSchemaCache`: the schema cache and both statement caches, so no cached
+    /// statement outlives a schema change (GRDB: SQLite re-prepares a limited number of times).
+    private func clearSchemaCache() {
+        schemaCache = SchemaCache()
+        publicCache.removeAll()
+        internalCache.removeAll()
+    }
+
+    /// GRDB's rule: a statement whose step failed is not reused from a cache, as `sqlite3_reset`
+    /// may not restore it (and SQLite may have changed the connection since it was compiled: a
+    /// flag pragma takes effect when it is prepared). Callers that hold it may still run it.
+    private func evictFromCaches(_ statement: Statement) {
+        // Keys are the caller's SQL; `Statement.sql` is trimmed, so a miss falls back to a scan.
+        func evict(_ cache: inout [String: Statement]) -> Bool {
+            if cache[statement.sql] === statement {
+                cache[statement.sql] = nil
+                return true
+            }
+            guard let key = cache.first(where: { $0.value === statement })?.key else { return false }
+            cache[key] = nil
+            return true
+        }
+        if !evict(&publicCache) { _ = evict(&internalCache) }
     }
 
     // MARK: - Memory

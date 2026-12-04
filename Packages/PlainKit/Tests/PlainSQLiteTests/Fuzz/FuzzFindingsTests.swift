@@ -122,8 +122,6 @@ import Testing
             _ = try? db.execute(sql: "PRAGMA foreign_keys = OFF")
         }
         #expect(try await writer.writeWithoutTransaction { db in try Int.fetchOne(db, sql: "PRAGMA foreign_keys") } == 0)
-        try await withKnownIssue("Z6: the foreign key is still enforced after PRAGMA foreign_keys = OFF took effect") {
-            try await writer.write(insert)
-        } when: { backend == .native }
+        try await writer.write(insert)
     }
 }

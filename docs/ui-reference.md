@@ -6,7 +6,7 @@ Plain follows the interface style of Pteron, the owner's iOS remote for Rex: few
 
 - About five top-level rows, at most two levels deep, opened as a sheet with a single "Done" button.
 - Each row shows its current value, for example "Google", "Left" or "After 1 day".
-- Every row is a choice the user understands and would want to make. Plain's rows are: Search Engine, Tab Layout, Archive Tabs, Appearance (System, Light, Dark; Plain's own colors), Page Appearance (Off, Dark, Light; how websites look), App Icon (only where the icon can change: not for an iPhone app on a Mac), Privacy Report (a report, not a choice: what blocking did, valued "12 trackers", right above the button that erases it), Clear History and Data, and About.
+- Every row is a choice the user understands and would want to make. Plain's rows are: Search Engine, Tab Layout, Archive Tabs, Appearance (System, Light, Dark; Plain's own colors), Page Appearance (Off, Dark, Light; how websites look), App Icon (only where the icon can change: not for an iPhone app on a Mac), Import from Another Browser, Privacy Report (a report, not a choice: what blocking did, valued "12 trackers", right above the button that erases it), Clear History and Data, and About.
 - Footers are one plain sentence that teaches, for example "Tabs you haven't opened in a day move to the archive."
 - Labels are Title Case nouns ("Search Engine", "Clear History and Data").
 - A row that doesn't apply on this screen stays, disabled, keeping its value, and its footer says why and what to use instead (Tab Layout on a narrow screen: "This screen is too narrow for a tab list. Swipe up from the address bar to see your tabs.").

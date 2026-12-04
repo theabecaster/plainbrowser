@@ -26,6 +26,7 @@ extension BrowserViewController {
         data.profile = profile
         // The field never shows another profile's pages, not even for a moment.
         focusUI.content = .empty
+        focusUI.contentLoaded = false
         sheet.setFavorites([])
         sheets.useProfile(profile, database: nil)
         updateStartScreenMessage()

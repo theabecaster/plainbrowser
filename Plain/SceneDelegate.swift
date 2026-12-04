@@ -1,4 +1,5 @@
 import BrowserCore
+import BrowserKit
 import FeatureUI
 import Foundation
 import PerfSignposts
@@ -131,6 +132,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// What the system asked for before the browser could do it: web links from other apps,
     /// widget links, App Intents, Spotlight results and Handoff (docs/research/system-integration.md).
     private var pendingCommands: [PlainCommand] = []
+    /// Another browser's data the system brought before the browser was up (`receiveBrowserData`).
+    private var pendingImportToken: UUID?
     /// The address bar has the saved search engine, so a search goes to the right engine.
     private var addressBarReady = false
     /// A new window was asked for ("Open in New Window"): its page, or nil for the start page, and
@@ -175,6 +178,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         Self.debugWindowSize(windowScene, arguments: arguments)
         #endif
         pendingCommands = Self.commands(urls: options.urlContexts.map(\.url), activities: Array(options.userActivities))
+        // A launch for another browser's data: the browser comes up (no intro) and imports it.
+        pendingImportToken = options.userActivities.lazy.compactMap(Self.importToken(in:)).first
         // App Intents run in this process; their commands come to the window that connected or
         // became active last (waiting ones arrive now).
         takeCommandInbox(in: windowScene)
@@ -182,14 +187,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // thread now, while the browser is built. A link from another app (or a widget, a
         // shortcut) and a new window get none.
         launchSplash = LaunchSplash(
-            scene: windowScene, arguments: arguments, launchedForCommand: !pendingCommands.isEmpty,
+            scene: windowScene, arguments: arguments, launchedForCommand: !pendingCommands.isEmpty || pendingImportToken != nil,
             isNewWindow: newWindowRequest != nil
         )
         launchSplash?.onEnd = { [weak self] in self?.launchSplash = nil }
         // After the intro was seen this is one defaults read; no intro code runs. A link from
         // another app (or a widget, a shortcut) opens at once: the intro waits for the next launch.
         // So does a new window.
-        if pendingCommands.isEmpty, newWindowRequest == nil, IntroGate.shouldShow(arguments: arguments) {
+        if pendingCommands.isEmpty, newWindowRequest == nil, pendingImportToken == nil, IntroGate.shouldShow(arguments: arguments) {
             showIntro(in: windowScene)
         } else {
             showBrowser(in: windowScene)
@@ -264,6 +269,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             // field never comes up over their page. A new window's page opens the same way.
             self?.openNewWindowRequest()
             self?.performPendingCommands()
+            self?.performPendingImport()
         }
         // The navigation controller gives the page buttons a place in the system's vertical bar
         // (iPhone Duo). Its navigation bar stays hidden; the browser shows its toolbar only where
@@ -390,9 +396,35 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         receive(Self.commands(urls: URLContexts.map(\.url), activities: []), in: scene)
     }
 
-    /// A Spotlight result, or a page continued from another device.
+    /// A Spotlight result, or a page continued from another device; or another browser's data
+    /// the system brings for an import.
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+        if receiveBrowserData(userActivity, in: scene) { return }
         receive(Self.commands(urls: [], activities: [userActivity]), in: scene)
+    }
+
+    /// The system's import (BrowserKit): the person picked Plain as the destination in an import
+    /// sheet. The import screen opens in this window with the data, and waits for Import. A cold
+    /// launch keeps the token until the browser is up.
+    private static func importToken(in activity: NSUserActivity) -> UUID? {
+        guard activity.activityType == BEBrowserDataImportManager.userActivityType else { return nil }
+        return activity.userInfo?[BEBrowserDataImportManager.importTokenUserInfoKey] as? UUID
+    }
+
+    private func receiveBrowserData(_ activity: NSUserActivity, in scene: UIScene) -> Bool {
+        guard let token = Self.importToken(in: activity) else { return false }
+        launchSplash?.end()
+        if let browser, browser.viewIfLoaded?.window != nil {
+            browser.receiveBrowserData(token: token)
+        } else {
+            pendingImportToken = token
+            if let windowScene = scene as? UIWindowScene, introWindow != nil {
+                introWindow?.isHidden = true
+                introWindow = nil
+                showBrowser(in: windowScene)
+            }
+        }
+        return true
     }
 
     /// Does `commands` in the browser; while the intro is up it gives way, unseen, so the page
@@ -410,6 +442,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         introWindow?.isHidden = true
         introWindow = nil
         showBrowser(in: windowScene)
+    }
+
+    private func performPendingImport() {
+        guard let browser, let token = pendingImportToken else { return }
+        pendingImportToken = nil
+        browser.receiveBrowserData(token: token)
     }
 
     /// In order. A search waits (with what follows it) until the saved engine is in, so it never

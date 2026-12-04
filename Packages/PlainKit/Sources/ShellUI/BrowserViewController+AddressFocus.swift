@@ -11,6 +11,9 @@ final class AddressFocusState {
     /// Favorites and recent pages, read off the main thread ahead of the next focus, so the
     /// field's first frame has them.
     var content = FocusContent.empty
+    /// `content` has been read for the window's profile at least once: until then an empty
+    /// content says nothing about what the profile keeps (the start screen's Import offer waits).
+    var contentLoaded = false
     var loadTask: Task<Void, Never>?
     let copiedLink = CopiedLinkWatcher()
     /// What the field means while it opened on the page's address (docs/decisions.md, "The page's
@@ -112,10 +115,15 @@ extension BrowserViewController {
             guard let self, !Task.isCancelled else { return }
             // A visit noted meanwhile may be missing from this read: read again.
             guard generation == self.focusUI.visitGeneration else { return self.refreshFocusContent() }
-            guard content != self.focusUI.content else { return }
-            self.focusUI.content = content
-            self.sheet.setFavorites(content.favorites)
-            self.refreshFocusRowsIfShown()
+            let firstLoad = !self.focusUI.contentLoaded
+            self.focusUI.contentLoaded = true
+            let offered = !firstLoad && self.focusUI.content.keepsNothing
+            if content != self.focusUI.content {
+                self.focusUI.content = content
+                self.sheet.setFavorites(content.favorites)
+                self.refreshFocusRowsIfShown()
+            }
+            if firstLoad || offered != content.keepsNothing { self.importOfferChanged() }
         }
     }
 
@@ -141,8 +149,10 @@ extension BrowserViewController {
         let name = title.flatMap { $0.isEmpty ? nil : $0 } ?? known?.title
         content.recent.insert(FavoritePage(url: url, title: name), at: 0)
         content.recent = Array(content.recent.prefix(FixedChoices.focusRecentPages + 1))
+        let keptNothing = focusUI.content.keepsNothing
         focusUI.content = content
         focusUI.visitGeneration += 1
+        if keptNothing { importOfferChanged() }
     }
 
     /// The pasteboard may hold a new link: check it (no paste alert) and update an open field.

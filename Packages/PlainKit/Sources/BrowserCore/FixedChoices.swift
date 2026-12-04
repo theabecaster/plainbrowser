@@ -1626,4 +1626,40 @@ public enum FixedChoices {
     /// How many ancestor steps a position path (`:nth-of-type`) may take from a stable id: farther
     /// and it depends on layout that changes between pages of a site, so the tap is refused.
     public static let hiddenItemPathSteps = 4
+
+    // MARK: Import from another browser (docs/research/import.md)
+
+    /// An imported page stands for the visits the other browser counted; its weight in frecency
+    /// is that count (a site visited daily ranks like one), but no more than this, so one page
+    /// visited thousands of times can't bury everything Plain sees later. 30: a month of daily
+    /// visits.
+    public static let importVisitWeightCap = 30
+    /// Rows written per import transaction: short writes, so a page's visits and the address bar
+    /// never wait long behind an import (about 10-30 ms each on the device).
+    public static let importBatchSize = 500
+    /// An import or a read shows its progress only after this long: a quick one shows no bar at
+    /// all (state rules: a local read shows no spinner).
+    public static let importProgressDelay: TimeInterval = 0.5
+    /// Favorites one import adds at most. Plain's favorites are one flat list
+    /// (`bookmarkFolders`); a few thousand still search in under a millisecond per keystroke.
+    public static let importMaxFavorites = 5_000
+    /// Uncompressed bytes Plain reads from one file in a zip, and from everything picked at once:
+    /// far above any real export (a year of Safari history is a few MB), low enough that a
+    /// hostile zip can't fill memory.
+    public static let importMaxEntryBytes = 256 * 1_024 * 1_024
+    public static let importMaxTotalBytes = 512 * 1_024 * 1_024
+    /// Files read from one zip at most; an export has five or so per profile.
+    public static let importMaxZipEntries = 64
+    /// Favorites one keystroke matches at most, best first: the address bar shows a handful, and
+    /// with an import's thousands a one-letter input would otherwise read them all. Far above
+    /// what the bar shows, so variants of one page collapsing in the merge never empty it.
+    public static let favoriteMatchLimit = 64
+    /// A page's visit count from another browser is held to this: past it, the number means
+    /// nothing more (the weight is capped at `importVisitWeightCap` anyway) and sums stay safe.
+    public static let importMaxVisitCount = 1_000_000
+    /// Records parsed from one file at most (history entries, bookmarks): beyond any real export.
+    public static let importMaxRecords = 1_000_000
+    /// Titles longer than this are cut; addresses longer than this are skipped (no real page has one).
+    public static let importMaxTitleLength = 1_000
+    public static let importMaxURLLength = 8_192
 }

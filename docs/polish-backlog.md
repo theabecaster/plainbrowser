@@ -112,6 +112,12 @@ and the pill's halo over dark pages are under "Device pass").
 - **Full Page screenshot (2026-12-03, pageclean lane):** take a screenshot on a long page scrolled
   halfway, tap the preview, Full Page: the editor opens where you were; in the reader it is the
   article; on the start screen, the switcher and the private lock there is no Full Page.
+- **Import through the system's sheet (2026-12-03, import lane):** in the TestFlight app (it has
+  the browser entitlement; the simulator can't show BrowserKit's sheet), Settings > Import from
+  Another Browser > Choose Browser or File…: the system lists Safari; pick it, choose Bookmarks,
+  Reading List and History. Plain comes back with the import screen showing the counts; Import adds
+  them (favorites above the keyboard, History, Reading List). Also from Settings > Apps > Safari >
+  Export Browsing Data > another app, if iOS offers Plain there.
 
 - **Strip combine, armed under the finger (2026-12-02, stripsplit lane):** the lifted tab covers
   most of the armed tab in the simulator (XCUITest rests at its center). On the Duo's inner

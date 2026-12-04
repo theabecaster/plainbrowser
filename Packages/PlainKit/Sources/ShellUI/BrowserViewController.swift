@@ -112,6 +112,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// docs/state-rules.md for the state last applied (`updateButtons`), for hot paths such as
     /// pull to refresh that must not walk the tab list on every scroll callback.
     var rules = ControlRules(ChromeState())
+    /// Import from Another Browser: the file picker's delegate and the system's import stream.
+    let importUI = ImportUI()
 
     // Layout.
     private var pillOnBar: NSLayoutConstraint!
@@ -328,6 +330,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // A site's icon arrived: the lists that show it read their tabs again (once per turn).
         session.pool.favicons.onChange = { [weak self] _ in self?.siteIconsDidChange() }
         wireProfiles()
+        wireImport()
         // Which private sites were told a feature is off ends with the private session.
         session.privateSessionDidEnd = { [weak self] in self?.engineUI.privateAccessNotices = SystemAccessNoticeMemory() }
         session.summaries.onAvailabilityChange = { [weak self] in self?.summaryAvailabilityChanged() }
@@ -2224,6 +2227,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             onOpen: { [weak self] url in
                 opened = true
                 self?.closeSheet { self?.load(url) }
+            },
+            onImport: { [weak self] in
+                // The import sheet takes the favorites sheet's place; the field stays closed.
+                opened = true
+                self?.showImport(source: "favorites")
             },
             onDone: { [weak self] in self?.closeSheet() }
         )

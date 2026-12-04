@@ -32,6 +32,10 @@ public struct FocusContent: Equatable, Sendable {
     }
 
     public static let empty = FocusContent()
+
+    /// Nothing kept yet: no favorites, recent pages or unread reading list (a first run, a new
+    /// profile).
+    public var keepsNothing: Bool { favorites.isEmpty && recent.isEmpty && unread.isEmpty }
 }
 
 /// Whether a page is a favorite and whether it is in the reading list, read together for the

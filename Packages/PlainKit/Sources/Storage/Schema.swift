@@ -372,5 +372,14 @@ enum Schema {
                 t.primaryKey(["day", "site", "tracker"])
             }
         }
+
+        // Imported history (docs/research/import.md): a visit row with a count stands for that
+        // many visits in another browser; at most one such row per address. Rows written before
+        // read NULL: one visit each, as always.
+        migrator.registerMigration("v16.historyImport") { db in
+            try db.alter(table: historyVisit) { t in
+                t.add(column: "count", .integer)
+            }
+        }
     }
 }

@@ -6986,3 +6986,58 @@ days, as Safari does. Research and sources: the lane's plan (WebKit SPI, DuckDuc
   sides. The title then scales down to 80% (`SheetHeader.titleScaleFloor`) and only then
   truncates; it stays one line, at most the accessibility1 size, as before. Every sheet uses it.
 
+## Import from another browser (2026-12-03)
+
+Lead's audit: no import from Safari or Chrome made switching costly. Research and formats:
+docs/research/import.md.
+
+- **One place, one screen.** Settings > Import from Another Browser (above Clear History and
+  Data: what comes in, then what goes) pushes one screen that holds the whole flow: choose, a
+  summary of what the file holds ("212 Favorites", "3,401 History Pages", "9 Reading List Pages"),
+  Import, the result. The same screen opens as a sheet from the start screen and the empty
+  Favorites sheet. No second sheet, no wizard.
+- **The system's import first where Plain may use it.** With the browser entitlement (the
+  TestFlight app) the screen's one action is "Choose Browser or File…": BrowserKit's sheet, which
+  lists the other browsers and files. Plain Dev has no entitlement, so it offers Export from Safari
+  (`SFSafariSettings`, which opens Safari's export in Settings) and Choose File…. Another browser's
+  data arriving through the system opens the same screen with its summary; nothing is written
+  before Import. Plain registers import only, never export.
+- **Files by content, not name.** Safari's file names are localized. A zip is read by hand with
+  Apple's Compression (raw deflate), with ZIP64 sizes, a CRC check and size caps (256 MB a file,
+  512 MB a pick, 64 files): no new dependency. Encrypted or damaged files say "Plain can't read
+  this file." The picker hands Plain copies (`asCopy`), deleted once read.
+- **Mapping** (`FixedChoices`, import section): bookmarks become favorites, flattened, the
+  toolbar's first (no folders, decision 1 of docs/research/bookmarks.md); Safari's Reading List
+  folder goes to the reading list as links; history keeps its dates, and a Safari page stands for
+  its visit count in frecency, capped at 30 (`importVisitWeightCap`). A schema change
+  (`v16.historyImport`) adds `historyVisit.count`; one shared rebuild keeps a page's count and
+  frecency right through a partial clear. Duplicates merge, never doubled; a later export replaces
+  an earlier one's row rather than adding to it.
+- **Into the window's profile, never private.** The import writes the profile's regular data. From
+  a private window it says so before Import ("They go into your regular favorites, history and
+  reading list, not private browsing."), and with two or more profiles it names the profile.
+- **Off the main thread, short writes.** Reading, unzipping and parsing are `@concurrent`; history
+  goes in batches of 500 through the one history writer, so visits and the address bar never wait
+  long. A delete or clear while it runs stops it (a generation in `HistoryRecorder`), so cleared
+  history never comes back. Progress shows only after 0.5 s (`importProgressDelay`); Cancel stops
+  between batches and what was written stays. The window keeps the import, so Back, Done or a swipe
+  down never stop it.
+- **Favorites in the address bar:** an import can bring thousands, so each keystroke narrows them
+  in SQLite first and takes at most 64 pages (`favoriteMatchLimit`), address starts first, counted
+  one per page as the bar merges them (variants of one page never crowd another out).
+- **Discovery:** no intro step (the intro stays as short as it is; importing is not something to
+  do before the first search). The start screen shows a quiet "Import" shortcut while the
+  window's regular profile keeps nothing yet; it retires for good once anything is kept (an
+  import that added something, or the first visit), so a later clear never brings it back. The empty Favorites sheet has one button under its sentence, "Import from Another
+  Browser", where people look for the bookmarks they had. No tip.
+- **Motion and haptics:** a step's rows (choosing, the summary, the result) fade out over
+  `Motion.stepFadeOut` (0.08 s, the one new value), swap unseen, and the next step's fade in over
+  `Motion.suggestionFade` (0.12 s): in sequence, so two steps' words never show at once; the progress bar
+  and a failure line arrive with `Motion.reflow`; under Reduce Motion, the crossfade. The start
+  screen's Import leaves in the mode crossfade (`Motion.crossfadeMode`) when its sheet closes,
+  rather than the row jumping to its new centre. `success` when an import ends, `failed` when a
+  file can't be read or the import fails.
+- **Owner picks:** all bookmarks become favorites (alternative: only the toolbar's, the rest
+  dropped); the start screen's Import shortcut for new profiles (alternative: Settings and the empty
+  Favorites sheet only).
+

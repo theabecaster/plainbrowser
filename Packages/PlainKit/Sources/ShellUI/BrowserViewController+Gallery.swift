@@ -786,8 +786,16 @@ extension BrowserViewController: GalleryHost {
     func applyStartShortcuts() {
         let shortcuts = rules.startShortcuts
         guard shortcuts != tabsUI.startShortcuts else { return }
+        // Import leaving (or arriving) while the start screen shows, as an import's sheet closes:
+        // the row crossfades rather than jumping to its new centre.
+        let importChanged = shortcuts.contains(.importData) != (tabsUI.startShortcuts?.contains(.importData) ?? false)
         tabsUI.startShortcuts = shortcuts
-        tabsUI.start.setShortcuts(shortcuts.map(startShortcutItem))
+        let items = shortcuts.map(startShortcutItem)
+        if importChanged, tabsUI.start.window != nil, !tabsUI.start.isHidden {
+            Motion.crossfadeMode(tabsUI.start) { [tabsUI] in tabsUI.start.setShortcuts(items) }
+        } else {
+            tabsUI.start.setShortcuts(items)
+        }
     }
 
     /// One shortcut under the mark, as the start screen shows it (and its resting copy draws it).
@@ -821,6 +829,13 @@ extension BrowserViewController: GalleryHost {
                 accessibilityLabel: String(localized: "Archived Tabs"), symbol: "archivebox"
             ) {
                 [weak self] in self?.showArchive()
+            }
+        case .importData:
+            EmptyTabView.Shortcut(
+                id: "start.import", title: String(localized: "Import"),
+                accessibilityLabel: String(localized: "Import from Another Browser"), symbol: "square.and.arrow.down"
+            ) {
+                [weak self] in self?.showImport(source: "start")
             }
         }
     }

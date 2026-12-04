@@ -24,6 +24,7 @@ extension BrowserViewController {
         state.isSidePaneOpen = isSidePaneShown
         state.hasClosed = tabs.canReopenClosedTab
         state.hasArchived = tabs.hasArchivedTabs
+        state.offersImport = offersImport
         state.usesAssistiveTech = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
         state.isAIAvailable = session.summaries.isAvailable
         state.queryIsSearch = isEditingAddress && Self.isSearch(pill.textField.text ?? "")

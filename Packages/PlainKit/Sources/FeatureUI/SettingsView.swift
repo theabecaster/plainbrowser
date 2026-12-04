@@ -17,15 +17,19 @@ public struct SettingsView: View {
     private let showsAppIcon: Bool
     /// The window's profile's Privacy Report; nil leaves its row out.
     @State private var privacyReport: PrivacyReportModel?
+    /// The window's import (docs/research/import.md); nil until its profile's data is open.
+    private let importModel: ImportModel?
 
     /// - Parameter showsAppIcon: whether the icon can change here; the system's answer unless a
     ///   caller (a preview, a test) says otherwise.
     ///   - privacyReport: the window's profile's last 30 days, for the Privacy Report row.
     public init(
-        model: SettingsModel, showsAppIcon: Bool = AppIcons.isSupported, privacyReport: (any PrivacyReportStoring)? = nil,
+        model: SettingsModel, importModel: ImportModel? = nil, showsAppIcon: Bool = AppIcons.isSupported,
+        privacyReport: (any PrivacyReportStoring)? = nil,
         onDone: (() -> Void)? = nil
     ) {
         self.model = model
+        self.importModel = importModel
         self.showsAppIcon = showsAppIcon
         self.onDone = onDone
         _privacyReport = State(initialValue: privacyReport.map(PrivacyReportModel.init(store:)))
@@ -107,6 +111,17 @@ public struct SettingsView: View {
                             }
                             .accessibilityIdentifier("settingsAppIcon")
                         }
+                    }
+
+                    // Above Clear History and Data: what comes in, then what goes.
+                    Section {
+                        NavigationLink {
+                            if let importModel { ImportView(model: importModel) }
+                        } label: {
+                            Text("Import from Another Browser")
+                        }
+                        .disabled(importModel == nil)
+                        .accessibilityIdentifier("settings.import")
                     }
 
                     // What blocking did, above the button that erases it.

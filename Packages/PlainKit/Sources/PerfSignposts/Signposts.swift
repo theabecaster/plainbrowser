@@ -670,4 +670,13 @@ public enum Signposts {
     public static func name(_ name: StaticString) -> String {
         name.description
     }
+    /// Interval: reading the files picked for an import (unzip, parse) off the main thread, until
+    /// the summary's contents are ready.
+    public static let importRead: StaticString = "import.read"
+    /// Interval: an import writing into the profile's database, from Import to its result.
+    public static let importWrite: StaticString = "import.write"
+    /// Event: an import ended (message: how much it added).
+    public static let importDone: StaticString = "import.done"
+    /// Event: the import screen asked for files or the system's import sheet (message: which).
+    public static let importChoose: StaticString = "import.choose"
 }

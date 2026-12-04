@@ -465,6 +465,8 @@ Columns: interaction | haptic | exact moment | strength | where (file, function)
 | Settings: Use Custom Engine, valid | **add** `.selection`: a choice was made | `useCustomTemplate()` returns true | tick | same | — |
 | Settings: Use Custom Engine, invalid template | **add** `.nothingThere`: the footer says why | returns false | soft | same | — |
 | Settings: Clear History and Data (after its dialog) | **add** `.success` | when `clearHistoryAndData()` finishes without error (`isClearing` goes false) | success | `FeatureUI/SettingsModel.swift` `clearHistoryAndData` | — |
+| Import from Another Browser: an import ends | `.success` when it added or found everything; `.failed` when history was cleared under it | when `ImportModel` gets the result | success / failed | `FeatureUI/ImportModel.swift` `finish` | — |
+| Import from Another Browser: a file can't be read, or the import fails | `.failed` (a task the user started and waited for) | when the read or write throws | failed | `FeatureUI/ImportModel.swift` `fail` | — |
 | Settings: clear failed (error alert) | none: the alert is the feedback, and alerts play none | — | — | — | — |
 | Settings: App Icon picked | **add** `.selection` on the tile. iOS then shows its own alert | the tap, when the choice changes | tick | `FeatureUI/…AppIconView` pick, sharing `IntroModel.pick` | — |
 | App Icon refused by the system (reverts) | **add** `.nothingThere` | when `AppIcons.set` returns false | soft | `FeatureUI/Intro/IntroModel.swift` `pick(_:)` and the Settings equivalent | — |

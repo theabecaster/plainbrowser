@@ -4,13 +4,10 @@ import Synchronization
 import Testing
 
 /// The differences from GRDB 7.12 that the differential fuzzer found in the step 2 backend, each
-/// as its smallest reproducer (lane Z). Every test states GRDB's behavior and passes on the GRDB
-/// backend; on the native backend it is a known issue until the backend is fixed. When a fix
-/// lands, the known issue stops occurring, the test fails, and the `withKnownIssue` wrapper and
-/// the matching `KNOWN (Zn)` steering in the fuzzer are to be removed.
+/// as its smallest reproducer (lane Z). Every test states GRDB's behavior and passes on both
+/// backends since lane K fixed them (design deviation K13). Z2 is a kept difference (K14); the
+/// fuzzer steers around it unless strict.
 @Suite struct FuzzFindingsTests {
-    static let isNative = testBackend == .native
-
     /// Z1. A statement that fails outside a transaction rolls its implicit transaction back.
     /// GRDB does not report that to `afterNextTransaction` callbacks: they wait for the next real
     /// transaction. The step 2 backend calls `onRollback` and drops the callback, so the commit
@@ -104,10 +101,10 @@ import Testing
 
     /// Z6. A statement run after its `write` was rolled back from inside (`INSERT OR ROLLBACK`)
     /// throws "Transaction was aborted" on both backends, and SQLite runs it all the same: here
-    /// `PRAGMA foreign_keys = OFF` takes effect (both backends then report 0). On GRDB a later
-    /// insert that breaks the foreign key goes through; on the step 2 backend it still fails
-    /// with "FOREIGN KEY constraint failed", but only when a `writeWithoutTransaction` ran in
-    /// between (with a `read` there instead, it goes through). The cause is not established.
+    /// `PRAGMA foreign_keys = OFF` takes effect (both backends then report 0): SQLite applies a
+    /// flag pragma when it prepares it. A later insert that breaks the foreign key goes through
+    /// on GRDB, which dropped the insert's cached statement when it failed; the step 2 backend
+    /// kept it, compiled with the foreign key check, until it followed GRDB's rule.
     @Test(arguments: BackendKind.allCases)
     func cachedStatementsFollowAForeignKeysPragma(_ backend: BackendKind) async throws {
         // On the fuzzer's schema (seed 7893); a two-table schema did not show it.
@@ -124,4 +121,46 @@ import Testing
         #expect(try await writer.writeWithoutTransaction { db in try Int.fetchOne(db, sql: "PRAGMA foreign_keys") } == 0)
         try await writer.write(insert)
     }
+
+    /// Found after lane K's first fixes (seed 150): a callback registered from another callback,
+    /// after that callback's write committed, waits for the next transaction, as on GRDB.
+    @Test(arguments: WriterKind.allCases)
+    func aCallbackRegisteredFromACallbackWaitsForTheNextTransaction(_ kind: WriterKind) async throws {
+        let database = try TestDatabase(kind)
+        try database.writer.bootstrapWrite { db in try db.execute(sql: "CREATE TABLE t (x)") }
+        let log = Mutex<[String]>([])
+        try await database.writer.write { db in
+            db.afterNextTransaction(onCommit: { db in
+                log.withLock { $0.append("first") }
+                try? db.execute(sql: "INSERT INTO t VALUES (1)")
+            }, onRollback: { _ in })
+            db.afterNextTransaction(onCommit: { db in
+                log.withLock { $0.append("second") }
+                db.afterNextTransaction(onCommit: { _ in log.withLock { $0.append("nested") } }, onRollback: { _ in })
+            }, onRollback: { _ in })
+            try db.execute(sql: "INSERT INTO t VALUES (0)")
+        }
+        #expect(log.withLock { $0 }.sorted() == ["first", "second"])
+        try await database.writer.write { db in try db.execute(sql: "INSERT INTO t VALUES (2)") }
+        #expect(log.withLock { $0 }.sorted() == ["first", "nested", "second"])
+    }
+
+    /// Found after lane K's first fixes (seed 293): the commit of a callback's own write is
+    /// reported although a later statement of the same operation fails.
+    @Test(arguments: WriterKind.allCases)
+    func aCallbackWriteIsReportedBeforeALaterFailure(_ kind: WriterKind) async throws {
+        let database = try TestDatabase(kind)
+        try database.writer.bootstrapWrite { db in try db.execute(sql: "CREATE TABLE t (x PRIMARY KEY)") }
+        let log = Mutex<[String]>([])
+        try await database.writer.writeWithoutTransaction { db in
+            db.afterNextTransaction(onCommit: { db in
+                db.afterNextTransaction(onCommit: { _ in log.withLock { $0.append("nested commit") } }, onRollback: { _ in })
+                try? db.execute(sql: "INSERT INTO t VALUES (2)")
+            }, onRollback: { _ in })
+            try db.execute(sql: "INSERT INTO t VALUES (1)")
+            _ = try? db.execute(sql: "INSERT INTO t VALUES (1)") // UNIQUE constraint failed
+        }
+        #expect(log.withLock { $0 } == ["nested commit"])
+    }
+
 }

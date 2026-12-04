@@ -1636,6 +1636,49 @@ whole suite: `PLAIN_SQLITE_BACKEND=grdb|native`, default native).
 
   Footprint growth is a tie within noise: it tracks malloc keeping freed regions after the
   workload's concurrency peak, not live memory.
+- **K13. Fuzz findings fixed (lane Z's differential fuzzer).** Each reproducer in
+  `Fuzz/FuzzFindingsTests.swift` is now a plain test that passes on both backends.
+  - Z3: the commit and rollback hooks set one completion and the last hook wins (GRDB's
+    `transactionCompletion`). A cached statement that SQLite prepares again outside a transaction
+    rolls its first attempt back and commits the second: a commit.
+  - Z1: a statement that fails and takes its transaction with it (a constraint error outside a
+    transaction, `INSERT OR ROLLBACK`, `RAISE(ROLLBACK)`) is not reported, as on GRDB;
+    `afterNextTransaction` callbacks wait for the next transaction. One exception, on purpose: a
+    statement that a cancel interrupts reports its rollback, so a cancelled write never has its
+    callbacks run by a later write's commit (GRDB does that about once in ten thousand cancelled
+    writes; lane Z's stress test asserts the strict rule on step 2).
+  - Z4: `Row.fetchAll` reads the column layout after the first step, where SQLite re-prepares a
+    cached `SELECT *` after a schema change.
+  - Z6, Z5: GRDB's statement-cache rules. A statement whose step fails leaves the cache (a flag
+    pragma such as `foreign_keys` takes effect when it is prepared, so a cached statement compiled
+    before it kept enforcing foreign keys). A schema change clears both statement caches with the
+    schema cache (GRDB's `clearSchemaCache`), also on a reader whose `schema_version` moved.
+  - Callbacks registered from another callback: a delivery hands out only the callbacks that
+    were pending when the transaction's hook fired; one registered later waits for the next
+    transaction, as on GRDB. A transaction that a callback's own statement ends is queued with its
+    outcome and reported, by the same rules, once the callbacks being delivered have run (it was
+    reported at the end of the operation, where a later failing statement could overwrite it).
+  - Error SQL: with failed statements leaving the cache, an error's SQL matches GRDB's text again
+    (seeds 5995, 293494); the fuzzer compares it untrimmed.
+  - Z8: `DatabasePool.close()` returns once every reader is closed: idle ones at once, one in use
+    after its read (its serial queue runs the close next), one still opening once it opened. GRDB's
+    pool barrier does the same. Closing from inside a read waits for itself; Storage never closes.
+  - Found on the way: the binding tap kept its closure in a `Mutex`, and every `withLock` read
+    re-wrapped it in two reabstraction thunks; while a test held the tap, statements of suites
+    running alongside built a chain thousands deep that overflowed the stack on release (SIGBUS in
+    the native suite). The tap now keeps a class box (lane C's file).
+- **K14. Not fixed: callbacks that write (Z2).** Step 2 runs the pending `afterNextTransaction`
+  callbacks one after another once the transaction ended. GRDB delivers the ones still pending
+  from inside the first callback's own write, as that write's commit: after a rollback (a
+  `ROLLBACK`, or a COMMIT that fails on a deferred foreign key) the later callbacks hear "commit"
+  of the first callback's write, and the log order differs. Step 2 keeps one rule: each callback
+  hears of the transaction it was registered in. Storage registers no writing callback. Unless
+  strict, the fuzzer compares callbacks as a set and keeps callbacks out of transactions ended by
+  hand or by a deferred foreign key.
+- **K15. The schema cache also clears on rollback.** GRDB keeps it, so after a rolled-back
+  `CREATE TABLE` it answers `tableExists` true from the cache. Step 2 asks SQLite again, so its
+  trace can hold one more schema query after a rollback than GRDB's, and a checkpoint inside the
+  next transaction can find the schema table locked where GRDB's does not (seeds 114468, 116800).
 
 ### Deviations recorded by lane F (the freeze as built)
 

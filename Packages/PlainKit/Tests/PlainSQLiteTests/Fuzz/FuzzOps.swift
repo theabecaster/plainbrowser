@@ -414,11 +414,10 @@ struct FuzzGenerator {
 
     private enum BodyKind { case write, loose, read }
 
-    /// The body being generated is a `write` or a read: its statements run inside a transaction.
-    private var inTransactionBody = true
+    /// A callback was registered in this sequence: it may still be pending in any later body.
+    private var callbacksRegistered = false
 
     private mutating func body(_ kind: BodyKind) -> [FuzzStatement] {
-        inTransactionBody = kind != .loose
         var statements = (0..<rng.range(1...6)).map { _ in
             switch kind {
             case .read: readStatement()
@@ -426,24 +425,19 @@ struct FuzzGenerator {
             case .loose: writeStatement(inTransaction: false)
             }
         }
-        // KNOWN (Z1): a statement whose failure rolls the transaction back (RAISE(ROLLBACK),
-        // OR ROLLBACK, or any failure in autocommit mode) delivers pending
-        // `afterNextTransaction` callbacks as a rollback on the step 2 backend; GRDB keeps them
-        // for the next transaction. The default run keeps callbacks inside transactions that end
-        // by COMMIT or by ROLLBACK statements only.
-        if !FuzzConfig.strict && statements.contains(where: { if case .after = $0 { true } else { false } }) {
+        // KNOWN (Z2, deviation K14): a callback that writes while others are pending. GRDB reports
+        // that write's commit to the callbacks still pending; the step 2 backend reports to each
+        // the transaction it was registered in. It shows when a transaction ends by hand
+        // (`BEGIN` or `SAVEPOINT` … `ROLLBACK`, or one the runner rolls back) or by a COMMIT that
+        // fails (a deferred foreign key, seed 121156). Once a callback is registered (it may stay
+        // pending across operations), the default run keeps to transactions `write` and `read` end.
+        if statements.contains(where: { if case .after = $0 { true } else { false } }) { callbacksRegistered = true }
+        if !FuzzConfig.strict && callbacksRegistered {
             statements.removeAll { statement in
-                guard case .sql(let sql, let arguments, _, _) = statement else { return false }
-                if FuzzTemplates.transactions.contains(sql) && !FuzzTemplates.savepoints.contains(sql) { return true }
-                if sql.contains("OR ROLLBACK") { return true }
-                // KNOWN (Z2): a COMMIT that fails (a deferred foreign key) with two writing
-                // callbacks pending: GRDB reports the first callback's own write to the second
-                // as its commit; the step 2 backend reports the rollback to both (seed 121156).
-                if sql.contains("defer_foreign_keys") { return true }
-                return sql.contains("INTO keyValue") && arguments.positional.contains { value in
-                    if case .text(let key) = value { return ["rollback", "abort", "fail"].contains(key) }
-                    return false
-                }
+                guard case .sql(let sql, _, _, _) = statement else { return false }
+                // Outside `write`, a savepoint opens the transaction itself.
+                if FuzzTemplates.transactions.contains(sql) && (kind == .loose || !FuzzTemplates.savepoints.contains(sql)) { return true }
+                return sql.contains("defer_foreign_keys")
             }
         }
         return statements
@@ -462,21 +456,17 @@ struct FuzzGenerator {
     private mutating func writeStatement(inTransaction: Bool) -> FuzzStatement {
         let catching = rng.chance(75)
         let weights = [
-            46, 8, 12, inTransaction || FuzzConfig.strict ? 6 : 0, 4, 3,
+            46, 8, 12, 6, 4, 3,
             inTransaction ? 5 : 12, 1, 1, inTransaction ? 3 : 1,
             inTransaction ? 3 : 10, 12, inTransaction ? 0 : 2, 2, 3,
         ]
         switch rng.weighted(weights) {
         case 0: return sqlStatement(rng.pick(FuzzTemplates.writes), catching: catching)
         case 1: return multiStatement(catching: catching)
-        case 2:
-            // KNOWN (Z3): records run on cached statements.
-            if !FuzzConfig.strict && !inTransaction { return sqlStatement(rng.pick(FuzzTemplates.writes), catching: catching) }
-            return .record(recordOp(), catching: catching)
+        case 2: return .record(recordOp(), catching: catching)
         case 3:
             nextCallback += 1
-            // KNOWN (Z1): a callback registered from a callback outlives its transaction.
-            return .after(id: nextCallback, kind: rng.weighted(FuzzConfig.strict ? [40, 25, 15, 10, 10] : [50, 35, 0, 0, 15]))
+            return .after(id: nextCallback, kind: rng.weighted([40, 25, 15, 10, 10]))
         case 4: return .probe
         case 5: return .tableExists(rng.pick(FuzzTemplates.tableNames))
         case 6: return sqlStatement(rng.pick(FuzzTemplates.schema), catching: catching)
@@ -487,15 +477,13 @@ struct FuzzGenerator {
             // Inside `write`, savepoints only: after a COMMIT or ROLLBACK by hand there, GRDB 7.12
             // (the oracle) keeps failing later accesses with "Transaction was aborted".
             let sql = inTransaction ? rng.pick(FuzzTemplates.savepoints) : rng.pick(FuzzTemplates.transactions)
-            return .sql(sql, FuzzArguments(), rng.chance(80) || !FuzzConfig.strict ? .execute : .cachedExecute, catching: catching)
+            return .sql(sql, FuzzArguments(), rng.chance(80) ? .execute : .cachedExecute, catching: catching)
         case 11: return sqlStatement(rng.pick(FuzzTemplates.reads), catching: catching)
         case 12: return .checkpoint(rng.below(4))
         case 13:
             // `defer_foreign_keys` only inside `write`: SQLite resets it at the next COMMIT or
             // ROLLBACK, and outside a transaction "the next" depends on each backend's own SQL.
-            // KNOWN (Z6): after `PRAGMA foreign_keys = OFF` took effect inside an aborted `write`,
-            // the step 2 backend can go on enforcing foreign keys. Not generated unless strict.
-            let all = FuzzConfig.strict ? FuzzTemplates.pragmas : FuzzTemplates.pragmas.filter { !$0.contains(" foreign_keys") }
+            let all = FuzzTemplates.pragmas
             let sql = rng.pick(inTransaction ? all : Array(all.dropFirst()))
             return .sql(sql, FuzzArguments(), .execute, catching: catching)
         default:
@@ -584,24 +572,6 @@ struct FuzzGenerator {
             case .oneRow: mode = .allRows(cached: false)
             case .cursor(let cached, _): mode = .cursor(cached: cached, breakAfter: nil)
             case .typed: mode = .allRows(cached: false) // a decoding error stops the statement midway too
-            default: break
-            }
-        }
-        // KNOWN (Z4): `Row.fetchAll` on a cached `SELECT *` reads its column names before the first
-        // step, so after a schema change it returns the old columns once.
-        if !FuzzConfig.strict, case .allRows(cached: true) = mode, sql.contains("SELECT *") { mode = .allRows(cached: false) }
-        // KNOWN (Z5): a cached statement that no longer compiles fails when it is stepped, after
-        // its arguments are checked; GRDB dropped it from its cache and fails when it is prepared.
-        let changesSchema = ["CREATE ", "DROP ", "ALTER "].contains { sql.contains($0) }
-        // KNOWN (Z3): a cached statement that SQLite prepares again (after a schema change), run
-        // outside a transaction, has its commit taken for a rollback by the step 2 backend. The
-        // default run uses no cached statement outside `write`.
-        if !FuzzConfig.strict && (!inTransactionBody || changesSchema) {
-            switch mode {
-            case .cachedExecute: mode = .execute
-            case .allRows: mode = .allRows(cached: false)
-            case .cursor(_, let breakAfter): mode = .cursor(cached: false, breakAfter: breakAfter)
-            case .typed(let type, let how, _): mode = .typed(type, how: how, cached: false)
             default: break
             }
         }

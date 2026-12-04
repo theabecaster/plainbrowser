@@ -461,37 +461,60 @@ final class SQLiteConnection {
     enum StatementOutcome { case succeeded, failed, cancelled }
 
     private func deliverIfNeeded(wasInTransaction: Bool, outcome: StatementOutcome) {
-        guard let registry, !registry.delivering, sqlite3_get_autocommit(handle) != 0 else { return }
+        guard let registry, sqlite3_get_autocommit(handle) != 0 else { return }
         let completion = registry.completion
         guard wasInTransaction || completion != .none else { return }
         // Detach first: the finished transaction's state leaves the registry before any callback.
-        let dirty = registry.dirty
+        let end = ObservationRegistry.TransactionEnd(
+            completion: completion, outcome: outcome, dirty: registry.dirty,
+            registrationLimit: completion == .none ? registry.nextRegistration : registry.registrationsAtCompletion
+        )
         registry.dirty = 0
         registry.completion = .none
         if completion == .rollback { schemaCache = SchemaCache() }
+        // A callback's own statement ended a transaction: it is reported once the callbacks
+        // being delivered have run, in order (deviation K14: never from inside a callback).
+        if registry.delivering {
+            registry.deferredEnds.append(end)
+            return
+        }
+        deliver(end, registry)
+        deliverDeferred()
+    }
+
+    private func deliver(_ end: ObservationRegistry.TransactionEnd, _ registry: ObservationRegistry) {
         // As GRDB: a statement that fails and takes its transaction with it (a constraint error
         // outside a transaction, `INSERT OR ROLLBACK`) is not reported; callbacks wait for the
         // next transaction. GRDB ignores a failure after a commit hook too; its changes stay
         // pending for the next delivery. One exception (deviation K13): a cancelled operation
         // whose statement SQLite interrupted reports its rollback, so a cancelled write never
         // has its callbacks run by a later write's commit.
-        if outcome == .failed || (outcome == .cancelled && completion != .rollback) {
-            if completion == .commit { registry.dirty = dirty }
+        if end.outcome == .failed || (end.outcome == .cancelled && end.completion != .rollback) {
+            if end.completion == .commit { registry.dirty |= end.dirty }
             return
         }
         // A successful statement that ended a transaction without a hook is an empty deferred
         // transaction's COMMIT, which GRDB reports as a commit.
-        let committed = completion != .rollback
+        let committed = end.completion != .rollback
         // Read-only transactions are not notified (GRDB enters query_only before its read
         // transaction for that reason); their callbacks wait for the next transaction.
         if queryOnlyDepth > 0 { return }
-        let callbacks = registry.pending
-        registry.pending = []
+        // Only the callbacks registered before the transaction ended: one registered later, from
+        // another callback, waits for the next transaction, as on GRDB.
+        let count = registry.pending.firstIndex { $0.registration >= end.registrationLimit } ?? registry.pending.count
+        let callbacks: [ObservationRegistry.Callback]
+        if count == registry.pending.count {
+            callbacks = registry.pending
+            registry.pending = []
+        } else {
+            callbacks = Array(registry.pending.prefix(count))
+            registry.pending.removeFirst(count)
+        }
         registry.delivering = true
         defer { registry.delivering = false }
         let deliver = {
             if committed {
-                registry.bump(dirty)
+                registry.bump(end.dirty)
                 for callback in callbacks { callback.onCommit(self.database) }
             } else {
                 for callback in callbacks { callback.onRollback(self.database) }
@@ -500,14 +523,12 @@ final class SQLiteConnection {
         if let cancellation { cancellation.suppressingInterrupts(deliver) } else { deliver() }
     }
 
-    /// Callback writes that no later statement delivered are delivered before the queue takes the
-    /// next operation.
+    /// The transactions that callbacks' own statements ended, reported in order once no callback
+    /// runs. Also called before the queue takes the next operation.
     private func deliverDeferred() {
-        guard let registry else { return }
-        var rounds = 0
-        while registry.completion != .none, rounds < 16 {
-            deliverIfNeeded(wasInTransaction: false, outcome: .succeeded)
-            rounds += 1
+        guard let registry, !registry.delivering else { return }
+        while !registry.deferredEnds.isEmpty {
+            deliver(registry.deferredEnds.removeFirst(), registry)
         }
     }
 
@@ -515,7 +536,9 @@ final class SQLiteConnection {
         onCommit: @escaping @Sendable (Database) -> Void, onRollback: @escaping @Sendable (Database) -> Void
     ) {
         precondition(!isReadOnly, "Read-only transactions are not notified")
-        registry!.pending.append((onCommit, onRollback))
+        let registry = registry!
+        registry.pending.append((registry.nextRegistration, onCommit, onRollback))
+        registry.nextRegistration += 1
     }
 
     // MARK: - Observation registry (writer queue, between statements)

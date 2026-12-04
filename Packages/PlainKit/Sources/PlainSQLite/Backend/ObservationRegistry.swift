@@ -21,8 +21,28 @@ final class ObservationRegistry {
     /// commits the second (GRDB's `transactionCompletion`).
     enum Completion { case none, commit, rollback }
     var completion = Completion.none
-    var pending: [(onCommit: @Sendable (Database) -> Void, onRollback: @Sendable (Database) -> Void)] = []
+    /// The registration number of the next `afterNextTransaction` callback.
+    var nextRegistration: UInt64 = 0
+    /// `nextRegistration` when the last hook fired: a callback registered after a transaction
+    /// ended (from another callback) waits for the next one, as on GRDB.
+    var registrationsAtCompletion: UInt64 = 0
+    typealias Callback = (
+        registration: UInt64, onCommit: @Sendable (Database) -> Void, onRollback: @Sendable (Database) -> Void
+    )
+    var pending: [Callback] = []
     var delivering = false
+
+    /// A transaction that ended, detached from the registry for delivery.
+    struct TransactionEnd {
+        var completion: Completion
+        var outcome: SQLiteConnection.StatementOutcome
+        var dirty: UInt64
+        /// Callbacks registered before this number hear of this transaction.
+        var registrationLimit: UInt64
+    }
+
+    /// Transactions that callbacks' own statements ended while callbacks ran.
+    var deferredEnds: [TransactionEnd] = []
 
     static let maximumTableCount = 64
 
@@ -86,11 +106,15 @@ final class ObservationRegistry {
             registry.dirty |= 1 << UInt64(index)
         }, context)
         sqlite3_commit_hook(connection, { context in
-            Unmanaged<ObservationRegistry>.fromOpaque(context!).takeUnretainedValue().completion = .commit
+            let registry = Unmanaged<ObservationRegistry>.fromOpaque(context!).takeUnretainedValue()
+            registry.completion = .commit
+            registry.registrationsAtCompletion = registry.nextRegistration
             return 0
         }, context)
         sqlite3_rollback_hook(connection, { context in
-            Unmanaged<ObservationRegistry>.fromOpaque(context!).takeUnretainedValue().completion = .rollback
+            let registry = Unmanaged<ObservationRegistry>.fromOpaque(context!).takeUnretainedValue()
+            registry.completion = .rollback
+            registry.registrationsAtCompletion = registry.nextRegistration
         }, context)
     }
 }

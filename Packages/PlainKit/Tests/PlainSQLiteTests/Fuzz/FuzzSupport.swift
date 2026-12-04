@@ -225,7 +225,7 @@ func fuzzHash(_ bytes: some Sequence<UInt8>) -> String {
 func fuzzRender(_ error: any Error) -> String {
     switch error {
     case let error as DatabaseError:
-        return "DatabaseError(\(error.extendedResultCode), \(error.message.map { String(reflecting: $0) } ?? "nil"), sql: \(error.sql.map { String(reflecting: String($0.prefix(120))) } ?? "nil"))"
+        return "DatabaseError(\(error.extendedResultCode), \(error.message.map { String(reflecting: $0) } ?? "nil"), sql: \(error.sql.map { String(reflecting: String(fuzzTrimmed($0).prefix(120))) } ?? "nil"))"
     case let error as RecordNotFound:
         return "RecordNotFound(\(error.table), \(error.key.map(fuzzRender)))"
     case is CancellationError:
@@ -476,4 +476,11 @@ func fuzzDeadline<T>(_ seconds: Double, _ what: String, _ body: () async throws 
     DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + seconds, execute: watchdog)
     defer { watchdog.cancel() }
     return try await body()
+}
+
+/// An error's SQL without the white space and semicolons around it: for a statement that fails
+/// to compile, one backend reports the text as given and the other the trimmed statement, and
+/// which does which depends on the access (seeds 5995, 293494). Cosmetic, so not compared.
+func fuzzTrimmed(_ sql: String) -> String {
+    sql.trimmingCharacters(in: CharacterSet(charactersIn: " \t\n;"))
 }

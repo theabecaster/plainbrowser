@@ -28,6 +28,24 @@ nonisolated struct ProofZoomState: Codable, Sendable {
     var deleted: Set<UUID> = []
 }
 
+/// How one card-to-tab or tab-to-card zoom ended, for the unattended verdict on the zoom cases
+/// (`zoom-<case>-<stamp>.json`).
+nonisolated struct ProofZoomEvent: Codable, Sendable {
+    /// `open` (card to tab) or `back` (tab to card).
+    var kind: String
+    /// Where it came to rest: `page` or `card`.
+    var end: String
+    /// Back only: the page faded instead of zooming (its card was gone).
+    var fades: Bool
+    /// Back only: the opener's message still exists in the conversation.
+    var cardKnown: Bool
+    /// Where it ended, the card is on screen (in the conversation's visible part).
+    var cardOnScreen: Bool
+    var ms: Double
+    var caseName: String
+    var date: Date
+}
+
 /// The mock conversation of the card-to-tab zoom proof (docs/research/messages-proofs.md):
 /// text bubbles and post cards on paper. Tapping a card opens its post in a new tab that grows
 /// out of the card with the switcher's own zoom (`TabGalleryTransition`, through

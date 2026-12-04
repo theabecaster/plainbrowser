@@ -8,17 +8,67 @@ import os
 /// the isolated run's folder (`TestIsolation`, `-PlainTestStore` on the device), never the
 /// owner's. Every read and write runs here, off the main thread.
 actor ProofLog {
+    /// `-PlainProofsRun <id>` (the unattended run, `scripts/proofs-duo.sh run-all`): results go to
+    /// a folder of that run's own, beside the test store, so a driver's `-PlainResetStore` between
+    /// proofs empties the proofs' state but never the results already written.
+    static let runArgument = "-PlainProofsRun"
+
+    enum Place: Sendable {
+        /// Results: JSON and CSV the lead pulls.
+        case results
+        /// State that a reset must empty: the zoom's openers, the memory run's marker.
+        case state
+    }
+
     /// `<container>/tmp/PlainUITestStore/PlainProofs` on the device under `-PlainTestStore`.
     nonisolated let folder: URL?
+    /// `<container>/tmp/PlainProofResults/<run>` with `-PlainProofsRun`, else `folder`.
+    nonisolated let results: URL?
 
     init() {
         folder = TestIsolation.folder("PlainProofs")
+        if let run = Self.runID, folder != nil {
+            let all = FileManager.default.temporaryDirectory.appending(path: "PlainProofResults", directoryHint: .isDirectory)
+            results = all.appending(path: run, directoryHint: .isDirectory)
+        } else {
+            results = folder
+        }
+    }
+
+    /// The unattended run's id: letters, digits and dashes only (it names a folder).
+    nonisolated static var runID: String? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: runArgument), index + 1 < arguments.count else { return nil }
+        let run = arguments[index + 1]
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-"))
+        guard !run.isEmpty, run.count <= 64, run.unicodeScalars.allSatisfy(allowed.contains) else { return nil }
+        return run
+    }
+
+    /// Unattended runs kept besides this one: a run whose pull failed can still be pulled
+    /// (`scripts/proofs-duo.sh pull-run <id>`) after the next run started.
+    static let keptRuns = 3
+
+    /// Older unattended runs' folders go, all but the newest `keptRuns` (ids sort by time).
+    func removeOtherRuns() {
+        guard let results, results != folder else { return }
+        let all = results.deletingLastPathComponent()
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: all.path)) ?? [])
+            .filter { $0 != results.lastPathComponent }
+            .sorted()
+        for name in names.dropLast(Self.keptRuns) {
+            try? FileManager.default.removeItem(at: all.appending(path: name))
+        }
+    }
+
+    private func place(_ place: Place) -> URL? {
+        place == .results ? results : folder
     }
 
     /// Writes `value` as pretty JSON to `<name>.json`; returns the file's name.
     @discardableResult
-    func write(_ value: some Encodable & Sendable, as name: String) -> String? {
-        guard let folder else { return nil }
+    func write(_ value: some Encodable & Sendable, as name: String, in where: Place = .results) -> String? {
+        guard let folder = place(`where`) else { return nil }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
@@ -34,8 +84,8 @@ actor ProofLog {
     }
 
     /// Reads `<name>.json`, or nil.
-    func read<T: Decodable & Sendable>(_ type: T.Type, from name: String) -> T? {
-        guard let folder, let data = try? Data(contentsOf: folder.appending(path: "\(name).json")) else { return nil }
+    func read<T: Decodable & Sendable>(_ type: T.Type, from name: String, in where: Place = .results) -> T? {
+        guard let folder = place(`where`), let data = try? Data(contentsOf: folder.appending(path: "\(name).json")) else { return nil }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return try? decoder.decode(type, from: data)
@@ -43,7 +93,7 @@ actor ProofLog {
 
     /// Appends a line to `<name>.csv`, creating it with `header` first.
     func append(line: String, to name: String, header: String) {
-        guard let folder else { return }
+        guard let folder = results else { return }
         let file = folder.appending(path: "\(name).csv")
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -59,13 +109,13 @@ actor ProofLog {
         }
     }
 
-    func remove(_ name: String) {
-        guard let folder else { return }
+    func remove(_ name: String, in where: Place = .results) {
+        guard let folder = place(`where`) else { return }
         try? FileManager.default.removeItem(at: folder.appending(path: name))
     }
 
-    func exists(_ name: String) -> Bool {
-        guard let folder else { return false }
+    func exists(_ name: String, in where: Place = .results) -> Bool {
+        guard let folder = place(`where`) else { return false }
         return FileManager.default.fileExists(atPath: folder.appending(path: name).path)
     }
 

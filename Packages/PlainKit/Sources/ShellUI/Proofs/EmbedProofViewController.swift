@@ -15,14 +15,22 @@ nonisolated struct EmbedProofResult: Codable, Sendable {
     var url: String
     var platform: String
     var expectedKind: String
-    /// played (inline after one tap), shown (a photo or carousel rendered), wall, fallback.
+    /// played (inline after one tap), shown (a photo or carousel rendered), wall, fallback; from
+    /// the unattended run also played-fullscreen and unclassified (the screenshot decides).
     var verdict: String?
+    /// `lead` (a tap on a verdict) or `auto` (the unattended driver took the screen's own).
+    var verdictSource: String?
     var autoVerdict: String
+    /// The first frame's stand-in: Instagram's `MEASURE`, else the iframe's load (WebKit tells no
+    /// paint inside a cross-origin frame).
+    var firstFrameMs: Double?
     var hostLoadedMs: Double?
     var iframeLoadMs: Double?
     var measureMs: Double?
     var measuredHeight: Double?
     var firstTapMs: Double?
+    /// Taps on the embed: §14 asks for playing after one.
+    var taps = 0
     /// The first tap, until WebKit reported media playing in the page.
     var tapToPlayMs: Double?
     var playing = false
@@ -97,6 +105,8 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         for (title, verdict) in [("Played", "played"), ("Shown", "shown"), ("Wall", "wall"), ("Fallback", "fallback")] {
             verdicts.addArrangedSubview(button(title, id: "verdict.\(verdict)") { [weak self] in self?.record(verdict) })
         }
+        // The unattended driver's verdict: the screen's own, at the moment it is taken.
+        verdicts.addArrangedSubview(button("Auto", id: "verdict.auto") { [weak self] in self?.recordAuto() })
         verdicts.distribution = .fillEqually
         verdicts.spacing = Spacing.s
         moves.addArrangedSubview(button("Previous", id: "embedPrevious") { [weak self] in self?.move(by: -1) })
@@ -154,7 +164,8 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         // Every look at a link measures afresh; only an earlier verdict stays until changed.
         result = EmbedProofResult(
             url: link.url.absoluteString, platform: link.platform.rawValue, expectedKind: link.kind.rawValue,
-            verdict: proofs.embedResults[index]?.verdict, autoVerdict: "none", context: proofs.context()
+            verdict: proofs.embedResults[index]?.verdict, verdictSource: proofs.embedResults[index]?.verdictSource,
+            autoVerdict: "none", context: proofs.context()
         )
         guard let social = SocialLink(link.url), let page = EmbedHostPage(social) else {
             result?.failure = "not an embeddable link"
@@ -182,6 +193,11 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
                     self?.result?.enteredFullscreen = true
                     self?.updateMetrics()
                 }
+                // Unattended, a full-screen player would cover the verdicts: it is recorded above,
+                // then closed so the run goes on.
+                if ProofLog.runID != nil, webView.fullscreenState == .inFullscreen {
+                    webView.closeAllMediaPresentations()
+                }
             }
         }
         self.webView = webView
@@ -208,9 +224,16 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         show(next)
     }
 
-    private func record(_ verdict: String) {
+    private func recordAuto() {
+        guard result != nil else { return }
+        updateMetrics()
+        record(result?.autoVerdict ?? "none", source: "auto")
+    }
+
+    private func record(_ verdict: String, source: String = "lead") {
         guard var result else { return }
         result.verdict = verdict
+        result.verdictSource = source
         self.result = result
         Signposts.signposter.emitEvent(Signposts.proofVerdict, "\(verdict)")
         Haptic.selection.play(in: view)
@@ -246,7 +269,8 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
     // MARK: What happens in the embed
 
     @objc private func tapped() {
-        guard result?.firstTapMs == nil, let webView else { return }
+        result?.taps += 1
+        guard result?.firstTapMs == nil, let webView else { return updateMetrics() }
         result?.firstTapMs = ms()
         Signposts.signposter.emitEvent(Signposts.proofEmbedTap)
         playInterval = Signposts.signposter.beginInterval(Signposts.proofEmbedPlay)
@@ -282,11 +306,19 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
             switch message {
             case .frameLoad:
                 if result?.iframeLoadMs == nil { result?.iframeLoadMs = ms() }
+                if result?.firstFrameMs == nil, result?.platform != SocialLink.Platform.instagram.rawValue {
+                    let loaded = result?.iframeLoadMs
+                    result?.firstFrameMs = loaded
+                }
                 standIn.isHidden = true
                 if let loadInterval { Signposts.signposter.endInterval(Signposts.proofEmbedLoad, loadInterval) }
                 loadInterval = nil
             case .measure(let height, _):
-                if result?.measureMs == nil { result?.measureMs = ms() }
+                if result?.measureMs == nil {
+                    let measured = ms()
+                    result?.measureMs = measured
+                    result?.firstFrameMs = measured
+                }
                 result?.measuredHeight = height
             case .player(_, let event, let value, _):
                 result?.playerEvents.append("\(Int(ms())) \(event.rawValue) \(value.map(String.init) ?? "-")")
@@ -311,18 +343,28 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         updateMetrics()
     }
 
-    /// What the screen saw, as a suggestion; the lead's tap decides.
+    /// What the screen saw, with no script in the embed: WebKit's playback state for the whole
+    /// page, the host page's own messages (`MEASURE`, player errors) and the frame's navigations.
+    /// A suggestion for the lead; the unattended run records it (`recordAuto`). What it cannot
+    /// tell apart without looking (a video that loaded but did not play: a wall drawn inside the
+    /// frame, the platform's own label, or a slow start) is `unclassified`, and the run's
+    /// screenshot of the link decides.
     private func autoVerdict() -> String {
         guard let result else { return "none" }
+        let expectsVideo = links[safe: proofs.embedIndex]?.expectsVideo ?? false
         let walls = ["/accounts/login", "/challenge", "/login", "consent."]
         if result.frameNavigations.dropFirst().contains(where: { url in walls.contains { url.contains($0) } }) { return "wall" }
-        if result.playing, !result.enteredFullscreen { return "played" }
-        if result.measuredHeight != nil, !(links[safe: proofs.embedIndex]?.expectsVideo ?? false) { return "shown" }
-        if result.failure != nil || result.playerEvents.contains(where: { $0.contains("error") }) { return "fallback" }
+        if result.playing { return result.enteredFullscreen ? "played-fullscreen" : "played" }
+        if result.measuredHeight != nil, !expectsVideo { return "shown" }
+        if result.failure != nil || result.processTerminated
+            || result.playerEvents.contains(where: { $0.contains(EmbedMessage.PlayerEvent.error.rawValue) }) { return "fallback" }
         // Instagram's embed of a post it will not show (deleted, private, age-gated, embedding
         // off) loads but never sends its height.
         if result.platform == SocialLink.Platform.instagram.rawValue, result.iframeLoadMs != nil, result.measuredHeight == nil,
            ms() - (result.iframeLoadMs ?? 0) > 3000 { return "fallback" }
+        // Nothing came in 15 s: the card stays (Plain's fallback for an embed that never loads).
+        if result.iframeLoadMs == nil, ms() > 15000 { return "fallback" }
+        if expectsVideo, result.firstTapMs != nil, result.iframeLoadMs != nil { return "unclassified" }
         return "none"
     }
 
@@ -337,6 +379,10 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         out \(result.leftEmbed.count) · refused \(result.refused.count) · frames \(result.frameNavigations.count)\(result.processTerminated ? " · ENDED" : "")
         suggested \(result.autoVerdict) · verdict \(result.verdict ?? "-")\(result.failure.map { " · \($0)" } ?? "")
         """
+        // For the unattended driver: the same, in one line it can parse.
+        metrics.accessibilityValue = "index=\(proofs.embedIndex);count=\(links.count);video=\(links[safe: proofs.embedIndex]?.expectsVideo ?? false ? 1 : 0)"
+            + ";loaded=\(result.iframeLoadMs != nil || result.failure != nil ? 1 : 0);measured=\(result.measuredHeight != nil ? 1 : 0)"
+            + ";tapped=\(result.firstTapMs != nil ? 1 : 0);playing=\(result.playing ? 1 : 0);auto=\(result.autoVerdict)"
     }
 }
 

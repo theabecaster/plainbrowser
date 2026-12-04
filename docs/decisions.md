@@ -7137,3 +7137,27 @@ entry's bullets).
 - **Embeds:** the pool owns the embed web views (`WebViewPool+Embeds`), at most two, each with its
   own non-persistent store; the host page's one script runs in its own content world and only
   listens.
+
+## Messages proofs run unattended on the Duo (2026-12-04, msg-proofs lane)
+
+- **Why:** the owner does no device check lists, so the Duo proofs needed a person to tap play
+  and judge each embed. Now `scripts/proofs-duo.sh run-all` runs every proof's XCUITest driver
+  (`PlainProofUITests`, its own `Proofs` test plan; the Smoke plan skips the class) and writes
+  `build/proofs-duo/<time>/summary.md` with §14's conditions as pass or fail, then puts the
+  Release Plain Dev back (a trap, so also on failure).
+- **Real taps, no scripts in the embed:** XCUITest's taps are touch events for WebKit, so the play
+  tap is a person's. The verdict is the screen's own: WebKit's `requestMediaPlaybackState` for
+  played, Instagram's `MEASURE` for shown, player errors (YouTube 153), a frame navigation to a
+  login page for wall, no `MEASURE` 3 s after the frame's load (Instagram) or no load in 15 s for
+  fallback. A video that loaded but did not play cannot be told from a wall drawn inside the
+  frame without looking: it is `unclassified` and the link's screenshot in the run decides.
+- **Results survive resets:** with `-PlainProofsRun <id>` results go to `tmp/PlainProofResults/<id>`
+  beside the test store, so each driver can start from `-PlainResetStore` without losing the
+  earlier ones. Earlier runs' folders go at the next run.
+- **The phone stays awake:** Plain disables its own idle timer while the proofs run (Debug,
+  isolated). No device setting is read or changed; the network type comes from `NWPathMonitor`.
+- **Not unattended:** LTE (the network is never switched) and a second region; the summary marks
+  them not run. A tap mid-zoom is skipped when XCUITest waits for the zoom to land first.
+- **The card's picture holds until the page has loaded** (it started loading and stopped, at most
+  `FixedChoices.launchPictureMaxHold`, the launch picture's rule) instead of the switcher's
+  1.5 s hold, which faded into a blank page while a post was still loading.

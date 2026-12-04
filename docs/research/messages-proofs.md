@@ -15,7 +15,34 @@ conversation can use the same zoom (gallery A/B below).
 | Card-to-tab zoom | Card to tab | Lands right with a recycled cell, a deleted message, a tab switch in between, after relaunch |
 | Embeds and memory | Embeds and memory | Two playing embeds and ten tabs: no jetsam; a killed embed recovers |
 
-## Run them on the Duo (lead)
+## Run them on the Duo, unattended (lead)
+
+One command, with the Duo unlocked, on Wi-Fi, and nobody using it:
+
+```
+scripts/proofs-duo.sh run-all ["note"]
+```
+
+- It stops at once (exit 2, with the reason) when the Duo is locked, unreachable or busy
+  (another `run-all`, or any xcodebuild or devicectl on it).
+- It builds and installs the Debug Plain Dev, runs the Proofs test plan (`PlainProofUITests`:
+  embeds, card build, embeds and memory, six zoom cases), pulls the results and screenshots to
+  `build/proofs-duo/<time>/`, writes `summary.md` there, and reinstalls the Release Plain Dev with
+  `scripts/install-duo.sh --no-launch`, also on failure or Ctrl-C. XCUITest's runner app is
+  removed again. Plain keeps the screen awake while the proofs run; no device setting changes.
+- `summary.md`: §14's conditions with PASS, FAIL, LOOK or not run, then one row per embed link
+  (verdict, first frame, tap to playing, network, screenshot), each card build, each zoom case and
+  the memory run. LOOK is a video that loaded but did not play: only its screenshot tells a wall
+  drawn inside the frame from a player that did not start. LTE and a second region are always
+  "not run": an unattended run never changes the network and cannot move the phone.
+- About 30 minutes (embeds about 15, memory about 5).
+
+The drivers tap like a person (XCUITest's taps are touch events for WebKit) and take the screen's
+own verdict (`verdict.auto`, `autoVerdict()` in `EmbedProofViewController`). Nothing runs in an
+embed. Results go to `tmp/PlainProofResults/<run>` in the app's container, apart from the test
+store, so each driver can reset the store without losing the earlier results.
+
+## Run them on the Duo by hand (fallback)
 
 The proofs need a Debug build. It installs as Plain Dev, so it replaces the Release Plain Dev
 until `scripts/install-duo.sh` puts that back. Every launch is isolated (`-PlainTestStore`):
@@ -133,8 +160,29 @@ work, not that §14 passed.
   `messages` vs this branch): open 299.7 / 300.1 / 300.0 ms vs 300.0 / 300.1 / 300.1 ms; card to
   tab 303.0 / 304.1 / 303.7 ms vs 303.7 / 301.7 / 303.3 ms.
 
+### Unattended run on the simulator (round 2)
+
+The Proofs plan end to end on an iPhone 17 simulator (the `run-all` steps without the device):
+all drivers passed, the mid-zoom tap skipped (XCUITest waited for the zoom to land).
+
+- Embeds: 37 of 38 pass with no person: 10 posts and 6 carousels shown, 7 of 8 reels played
+  (about 110 ms tap to playing), 6 dead links fell back, 4 TikTok and 4 YouTube played (108 to
+  129 ms, no error 153). TikTok plays when the tap lands on its own play button (which the driver
+  finds in the page's accessibility tree); a tap in the middle of the video only showed it. The
+  one LOOK is the Ronaldo reel: Instagram draws its own notice over the video, so it never plays.
+- Cards 31 of 31 under 1.5 s (median 340 ms, max 747 ms); Facebook oEmbed 200 with HTML.
+- Zoom: Back, edge swipe (a short swipe stays), recycled cell, tab switch, relaunch and deleted
+  card (fade) all land on their card, 316 to 606 ms per zoom.
+- Memory: ten tabs, both embeds played together 78 s, each killed embed showed Tap to reload and
+  played again 2 s after the reload, no jetsam, peak app footprint 73 MB (the simulator reports
+  no memory limit, so "memory left" reads 0 there).
+
 ## Reviews (2026-12-04)
 
+- Unattended run (round 2): three Codex code rounds, round 3 for the last fixes (fixed: the
+  restore that passed when the install failed, results kept until pulled, TikTok and YouTube
+  pass only by playing, a partial walk or a second tap never passes, skipped zoom cases fail the
+  zoom, the embed test's time limit, a full-screen player closed so the run goes on).
 - Plan: one Codex round (blocking findings taken in: `Messages` engine target for fetching, the
   isolated store on the device, region and network in every result, a real full-site path,
   WebKit processes measured from the Mac, the edge swipe keeping the pop's checks).
@@ -144,9 +192,9 @@ work, not that §14 passed.
 - Design and motion (zoom): three Codex rounds, round 3 with no blocking finding (fixed: the
   card's picture shows through as the page shrinks, the header's paper stays during the zoom, one
   card leaves on Delete, Back keeps the conversation where it was).
-- Open polish: the card's picture fades to the loading page after the zoom (the post frame will
-  hold it until the embed paints); the page's dissolve into the card could be shorter on a slow
-  swipe; Delete's collapse uses the list's default animation.
+- Open polish: the page's dissolve into the card could be shorter on a slow swipe; Delete's
+  collapse uses the list's default animation. (Fixed: the card's picture now holds until the post
+  page has loaded instead of fading into a blank page.)
 
 ## Not covered here
 

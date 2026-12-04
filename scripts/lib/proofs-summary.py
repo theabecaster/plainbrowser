@@ -1,0 +1,301 @@
+"""The unattended proofs' summary (scripts/lib/proofs-report.zsh): reads <out>/results (the
+app's JSON), <out>/tests.json (each driver's outcome) and <out>/shots/manifest.json (the
+screenshots), and prints a markdown summary with §14's conditions computed as pass or fail.
+Usage: python3 -I proofs-summary.py <out>
+"""
+import glob
+import json
+import os
+import re
+import statistics
+import sys
+
+out = sys.argv[1]
+results = os.path.join(out, "results")
+
+
+def load(path, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def files(pattern):
+    # devicectl may put the folder's files directly in the destination or under its name.
+    found = glob.glob(os.path.join(results, pattern)) + glob.glob(os.path.join(results, "*", pattern))
+    return sorted(set(found))
+
+
+# Each driver's outcome, by test name ("testEmbeds" -> "Passed").
+outcomes = {}
+
+
+def walk(node):
+    if isinstance(node, dict):
+        if node.get("nodeType") == "Test Case":
+            name = re.sub(r"\(\)$", "", node.get("name", "")).split("/")[-1]
+            outcomes[name] = node.get("result", "unknown")
+        for child in node.get("children", []) or []:
+            walk(child)
+    elif isinstance(node, list):
+        for child in node:
+            walk(child)
+
+
+walk(load(os.path.join(out, "tests.json"), {}).get("testNodes", []))
+
+# Screenshots by attachment name.
+shots = {}
+for test in load(os.path.join(out, "shots", "manifest.json"), []):
+    for attachment in test.get("attachments", []):
+        name = attachment.get("suggestedHumanReadableName", "")
+        match = re.match(r"([a-z0-9-]+?)(?:_\d+_[0-9A-F-]+)?\.(png|jpe?g|heic)$", name)
+        key = match.group(1) if match else name
+        shots[key] = os.path.join("shots", attachment.get("exportedFileName", ""))
+
+
+def shot(name):
+    """The screenshot named `name`, or every one named `name-<n>`."""
+    if name in shots:
+        return f"[{name}]({shots[name]})"
+    found = sorted(k for k in shots if re.fullmatch(re.escape(name) + r"-\d+", k))
+    return " ".join(f"[{k}]({shots[k]})" for k in found) or "-"
+
+
+def ms(value):
+    return "-" if value is None else str(int(round(value)))
+
+
+def outcome(test):
+    return outcomes.get(test, "not run")
+
+
+def mark(ok):
+    return "PASS" if ok else "FAIL"
+
+
+lines = []
+say = lines.append
+networks = set()
+regions = set()
+notes = set()
+systems = set()
+
+# Embeds
+embeds = []
+for path in files("embeds-*.json"):
+    embeds.extend(load(path, []))
+for result in embeds:
+    context = result.get("context", {})
+    networks.add(context.get("network", "unknown"))
+    regions.add(context.get("region", "unknown"))
+    notes.add(context.get("note", ""))
+    systems.add(context.get("system", ""))
+
+
+def embed_status(result):
+    """PASS, FAIL or LOOK (the screenshot decides) for one link, with why."""
+    verdict = result.get("verdict") or result.get("autoVerdict") or "none"
+    errors = [e for e in result.get("playerEvents", []) if " error " in f" {e} "]
+    if result.get("platform") == "youtube" and any(e.endswith(" 153") for e in errors):
+        return "FAIL", "YouTube error 153"
+    # §14: one tap. Playing only after the driver's second tap is for a look, not a pass.
+    if verdict == "played" and result.get("taps", 1) > 1:
+        return "LOOK", f"played after {result.get('taps')} taps"
+    # §14: TikTok and YouTube play inline after a real tap; only Instagram may fall back.
+    if result.get("platform") != "instagram":
+        if verdict == "played":
+            return "PASS", verdict
+        return ("LOOK" if verdict in ("unclassified", "none") else "FAIL"), verdict
+    if verdict in ("played", "shown", "fallback"):
+        return "PASS", verdict
+    if verdict in ("wall", "played-fullscreen"):
+        return "FAIL", verdict
+    return "LOOK", verdict
+
+
+rows = []
+counts = {}
+for index, result in enumerate(embeds):
+    status, why = embed_status(result)
+    platform = result.get("platform", "?")
+    group = "instagram" if platform == "instagram" else "tiktok-youtube"
+    counts.setdefault(group, {"PASS": 0, "FAIL": 0, "LOOK": 0})[status] += 1
+    tap_play = result.get("tapToPlayMs")
+    rows.append(
+        f"| {index + 1} | {platform} | {result.get('expectedKind', '?')} | {why} | {status} "
+        f"| {ms(result.get('firstFrameMs'))} | {ms(tap_play)} | {result.get('context', {}).get('network', '?')} "
+        f"| {shot(f'embed-{index}')} |"
+    )
+
+# Cards
+cards = None
+for path in files("cards-*.json"):
+    cards = load(path, None)
+card_rows = []
+card_ok = None
+facebook = "not run"
+if cards:
+    builds = cards.get("results", [])
+    for build in builds:
+        context = build.get("context", {})
+        networks.add(context.get("network", "unknown"))
+        b = build.get("build", {})
+        card_rows.append(
+            f"| {build.get('platform')} | {build.get('url')} | {ms(b.get('totalMs'))} | {ms(b.get('fetchMs'))} "
+            f"| {ms(b.get('parseMs'))} | {ms(b.get('imageMs'))} | {b.get('failure') or '-'} | {mark(build.get('passed'))} |"
+        )
+    totals = sorted(b.get("build", {}).get("totalMs", 0) for b in builds)
+    passed = sum(1 for b in builds if b.get("passed"))
+    card_ok = bool(builds) and passed == len(builds)
+    card_line = (
+        f"{mark(card_ok)}: {passed}/{len(builds)} under 1.5 s, median {ms(statistics.median(totals)) if totals else '-'} ms, "
+        f"max {ms(totals[-1]) if totals else '-'} ms"
+    )
+    fb = cards.get("facebook") or {}
+    if fb:
+        facebook = f"PASS: HTTP {fb.get('status')}{', embed HTML' if fb.get('hasHTML') else ''}" if fb.get("status") == 200 \
+            else f"PASS (tier C): HTTP {fb.get('status')}, the row stays a plain link"
+else:
+    card_line = f"not run ({outcome('testCardBuild')})"
+
+# Zoom cases: the driver's outcome and how each zoom ended.
+zoom_events = {}
+for path in files("zoom-*.json"):
+    for event in load(path, []):
+        zoom_events.setdefault(event.get("caseName", "?"), []).append(event)
+cases = [
+    ("back", "testZoomBack", "Back button and edge swipe (a short swipe stays)"),
+    ("recycled", "testZoomRecycled", "Recycled cell"),
+    ("tabswitch", "testZoomTabSwitch", "A tab switch in between"),
+    ("relaunch", "testZoomRelaunch", "After relaunch"),
+    ("deleted", "testZoomDeleted", "Deleted message: the page fades"),
+    ("interrupt", "testZoomInterrupt", "A tap mid-zoom turns it back"),
+]
+zoom_rows = []
+zoom_ok = True if any(outcome(test) != "not run" for _, test, _ in cases) else None
+for case, test, title in cases:
+    events = zoom_events.get(case, [])
+    backs = [e for e in events if e.get("kind") == "back"]
+    test_outcome = outcome(test)
+    if case == "deleted":
+        landed = bool(backs) and all(e.get("fades") and e.get("end") == "card" for e in backs)
+    elif case == "interrupt":
+        opens = [e for e in events if e.get("kind") == "open"]
+        landed = any(e.get("end") == "card" for e in opens)
+    else:
+        landed = bool(backs) and all(
+            e.get("end") == "card" and not e.get("fades") and e.get("cardOnScreen") for e in backs if e.get("end") == "card"
+        ) and any(e.get("end") == "card" for e in backs)
+    if test_outcome == "Skipped" and case == "interrupt":
+        status = "not run (XCUITest waited for the zoom to land)"
+    elif test_outcome in ("Skipped", "not run"):
+        status = f"FAIL ({test_outcome})"
+        if zoom_ok is not None:
+            zoom_ok = False
+    elif test_outcome == "Passed" and landed:
+        status = "PASS"
+    else:
+        status = f"FAIL ({test_outcome}{'' if landed else ', zoom did not land on its card'})"
+        if zoom_ok is not None:
+            zoom_ok = False
+    timings = ", ".join(f"{e.get('kind')}→{e.get('end')}{' fade' if e.get('fades') else ''} {ms(e.get('ms'))} ms" for e in events)
+    zoom_rows.append(f"| {title} | {status} | {timings or '-'} | {shot('zoom-' + case) if case != 'back' else shot('zoom-button') + ' ' + shot('zoom-swipe')} |")
+
+# Memory
+memory = None
+for path in files("memory-*.json"):
+    if "abnormal" in os.path.basename(path) or "running" in os.path.basename(path):
+        continue
+    memory = load(path, None)
+abnormal = files("memory-abnormal-*.json")
+if memory:
+    killed = sorted(memory.get("killedEmbeds", []))
+    replayed = sorted(memory.get("replayedEmbeds", []))
+    both = memory.get("bothPlayingSeconds", 0)
+    checks = {
+        "no jetsam": not abnormal,
+        "both played 60 s together": both >= 60,
+        "each killed embed recovered": killed == [0, 1] and replayed == [0, 1],
+    }
+    memory_ok = all(checks.values())
+    memory_line = f"{mark(memory_ok)}: " + ", ".join(f"{k} {'yes' if v else 'NO'}" for k, v in checks.items())
+    memory_detail = (
+        f"Both playing {both} s of {memory.get('seconds', 0)} s; peak app footprint {memory.get('peakFootprintMB', 0):.0f} MB; "
+        f"least memory left {memory.get('minAvailableMB', 0):.0f} MB; tabs {memory.get('tabsOpened', 0)}; "
+        f"kills: {'; '.join(memory.get('kills', [])) or '-'}; recoveries: {'; '.join(memory.get('recoveries', [])) or '-'}"
+    )
+elif abnormal:
+    memory_ok = False
+    memory_line = "FAIL: Plain ended under the run (jetsam or a crash)"
+    memory_detail = ", ".join(os.path.basename(p) for p in abnormal)
+else:
+    memory_ok = None
+    memory_line = f"not run ({outcome('testMemory')})"
+    memory_detail = "-"
+
+
+def embed_line(group):
+    c = counts.get(group)
+    if not c:
+        return "not run"
+    status = "FAIL" if c["FAIL"] else ("LOOK" if c["LOOK"] else "PASS")
+    # The driver walks the whole corpus or fails: a partial walk is never a pass.
+    if outcome("testEmbeds") != "Passed" and status != "FAIL":
+        status = f"INCOMPLETE (driver {outcome('testEmbeds')})"
+    total = sum(c.values())
+    look = f", {c['LOOK']} need a look at the screenshot" if c["LOOK"] else ""
+    return f"{status}: {c['PASS']}/{total} pass, {c['FAIL']} fail{look}"
+
+
+network = ", ".join(sorted(n for n in networks if n)) or "unknown"
+say(f"# Messages proofs: {os.path.basename(os.path.normpath(out))}")
+say("")
+say(f"Network {network} · region {', '.join(sorted(regions)) or 'unknown'} · {', '.join(sorted(s for s in systems if s)) or 'iOS ?'}"
+    f" · note: {', '.join(sorted(n for n in notes if n)) or '-'}")
+say("")
+say("## §14")
+say("")
+say("| Proof | Condition | Result |")
+say("|---|---|---|")
+say(f"| Instagram embeds | Each link plays inline after one tap with no wall, shows, or the fallback applies | {embed_line('instagram')} |")
+say(f"| TikTok and YouTube embeds | Inline after a real tap; no YouTube error 153 | {embed_line('tiktok-youtube')} |")
+say(f"| Card build | Each card ready under 1.5 s ({network}) | {card_line} |")
+say("| Card build over LTE | The same over LTE | not run (an unattended run never changes the network) |")
+say(f"| Facebook oEmbed | Tokenless call answers, or the row stays tier C | {facebook} |")
+say(f"| Card-to-tab zoom | Lands on its card: recycled cell, deleted message, tab switch, relaunch | {'not run' if zoom_ok is None else mark(zoom_ok) + ' (cases below)'} |")
+say(f"| Embeds and memory | No jetsam; two embeds play 60 s; a killed embed recovers | {memory_line} |")
+say("| Second region | The embeds and cards from another region | not run (needs the phone somewhere else) |")
+say("")
+say("LOOK: the screen could not tell a wall drawn inside the frame from a video that did not start; the screenshot decides.")
+say("")
+say("## Embeds")
+say("")
+say("| # | Platform | Kind | Verdict | Pass | First frame ms | Tap to playing ms | Network | Screenshot |")
+say("|---|---|---|---|---|---|---|---|---|")
+lines.extend(rows or ["| - | not run | | | | | | | |"])
+say("")
+say("First frame: Instagram's `MEASURE`, else the frame's load (WebKit reports no paint inside a cross-origin frame).")
+say("")
+say("## Card build")
+say("")
+say("| Platform | Link | Total ms | Fetch | Parse | Image | Failure | Pass |")
+say("|---|---|---|---|---|---|---|---|")
+lines.extend(card_rows or ["| - | not run | | | | | | |"])
+say("")
+say("## Card to tab")
+say("")
+say("| Case | Result | Zooms | Screenshot |")
+say("|---|---|---|---|")
+lines.extend(zoom_rows)
+say("")
+say("## Embeds and memory")
+say("")
+say(memory_detail)
+say("")
+say("## Drivers")
+say("")
+say(", ".join(f"{name} {result}" for name, result in sorted(outcomes.items())) or "no test results")
+print("\n".join(lines))

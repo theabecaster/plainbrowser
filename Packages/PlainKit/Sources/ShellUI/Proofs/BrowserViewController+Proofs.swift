@@ -27,8 +27,13 @@ final class ProofsController {
 
     let log = ProofLog()
     let network = ProofNetwork()
-    /// The lead's note for this run's results (where, which network), typed in the hub.
-    var note = ""
+    /// The lead's note for this run's results (where, which network), typed in the hub or given
+    /// at launch (`-PlainProofsNote <text>`, the unattended run).
+    var note = ProofsController.value(after: "-PlainProofsNote") ?? ""
+    /// The unattended driver's case (`-PlainProofCase <name>`), written with each zoom event.
+    let caseName = ProofsController.value(after: "-PlainProofCase") ?? "manual"
+    /// The zoom events of this launch, written to `zoom-<case>-<stamp>.json`.
+    var zoomEvents: [ProofZoomEvent] = []
     var zoomState = ProofZoomState()
     var conversation: ProofConversationViewController?
     /// The card-to-tab zoom running now.
@@ -42,6 +47,21 @@ final class ProofsController {
     let runStamp = ProofLog.stamp()
     weak var hub: UINavigationController?
 
+    static func value(after argument: String) -> String? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: argument), index + 1 < arguments.count,
+              !arguments[index + 1].hasPrefix("-") else { return nil }
+        return arguments[index + 1]
+    }
+
+    /// Records how a zoom ended, for the unattended verdict on the zoom cases.
+    func recordZoom(_ event: ProofZoomEvent) {
+        zoomEvents.append(event)
+        let events = zoomEvents
+        let name = "zoom-\(caseName)-\(runStamp)"
+        Task { [log] in await log.write(events, as: name) }
+    }
+
     func context() -> ProofContext {
         ProofContext(
             network: network.name, region: Locale.current.region?.identifier ?? "unknown", note: note,
@@ -51,7 +71,7 @@ final class ProofsController {
 
     func saveZoomState() {
         let state = zoomState
-        Task { [log] in await log.write(state, as: "zoom-state") }
+        Task { [log] in await log.write(state, as: "zoom-state", in: .state) }
     }
 }
 
@@ -61,6 +81,10 @@ extension BrowserViewController {
         guard ProofsController.isRequested, proofs == nil else { return }
         let proofs = ProofsController()
         self.proofs = proofs
+        // An unattended run on the owner's phone must not lock under it: Plain keeps the screen on
+        // while the proofs run (Plain's own idle timer, not a device setting).
+        UIApplication.shared.isIdleTimerDisabled = true
+        Task { [log = proofs.log] in await log.removeOtherRuns() }
         // A three-finger long press brings the hub back from anywhere.
         let press = UILongPressGestureRecognizer(target: self, action: #selector(proofHubPressed(_:)))
         press.numberOfTouchesRequired = 3
@@ -68,7 +92,7 @@ extension BrowserViewController {
         press.cancelsTouchesInView = false
         view.addGestureRecognizer(press)
         Task { [weak self, log = proofs.log] in
-            let state = await log.read(ProofZoomState.self, from: "zoom-state")
+            let state = await log.read(ProofZoomState.self, from: "zoom-state", in: .state)
             guard let self, let proofs = self.proofs else { return }
             if let state { proofs.zoomState = state }
             // Openers of tabs that are gone (closed while the proof was off) are dropped.
@@ -168,6 +192,7 @@ extension BrowserViewController {
         setChromeGalleryProgress(1)
         proofs.zoomGeneration += 1
         let generation = proofs.zoomGeneration
+        let started = ContinuousClock.now
         let transition = TabGalleryTransition(
             itemID: message.id, source: conversation, container: view, snapshot: snapshot,
             pageFrame: pageClip.convert(pageClip.bounds, to: view), contentTop: top, from: .gallery, fades: false,
@@ -175,6 +200,7 @@ extension BrowserViewController {
             interval: interval, firstFrameInterval: firstFrame
         ) { [weak self, weak tab] end in
             self?.proofOpenEnded(at: end, tab: tab, image: conversation.image(for: message.id), generation: generation)
+            self?.recordProofZoom("open", end: end, messageID: message.id, fades: false, known: true, since: started, generation: generation)
         }
         transition.onReverse = { [weak self] end, staggered in
             self?.setChromeHiddenForGallery(end == .gallery, animated: true, staggered: staggered)
@@ -191,9 +217,9 @@ extension BrowserViewController {
         switch end {
         case .page:
             conversation.view.isHidden = true
-            // The card's picture stays over the page until it has loaded, then fades.
+            // The card's picture stays over the page until it has painted, then fades.
             if let tab, tab === currentTab {
-                holdCover(proofPostPicture(image, size: webContainer.bounds.size, top: session.pool.obscuredTop(for: tab)), over: tab)
+                holdPostPicture(proofPostPicture(image, size: webContainer.bounds.size, top: session.pool.obscuredTop(for: tab)), over: tab)
             }
         case .gallery:
             // Turned back to the card mid-way (a tap on the moving page): the tab goes.
@@ -211,6 +237,36 @@ extension BrowserViewController {
         }
     }
 
+    /// Keeps the card's picture over the new post tab until its page has loaded (it started
+    /// loading and stopped), as the launch picture does, so the zoom never lands on a blank page:
+    /// a new tab reads as not loading for a moment before its first navigation starts, and a post
+    /// page often takes longer than the switcher's short hold. At most
+    /// `FixedChoices.launchPictureMaxHold`, so a slow network never leaves a frozen picture.
+    private func holdPostPicture(_ cover: UIView, over tab: Tab) {
+        cover.frame = webContainer.bounds
+        webContainer.addSubview(cover)
+        let deadline = ContinuousClock.now + FixedChoices.launchPictureMaxHold
+        Task { [weak self, weak tab, weak cover] in
+            var sawLoading = false
+            while ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard let self, let tab, self.currentTab === tab, cover?.superview != nil else { break }
+                if tab.isLoading {
+                    sawLoading = true
+                    continue
+                }
+                if tab.loadError != nil { break }
+                if sawLoading, tab.tier == .live {
+                    // Loaded: one more beat for WebKit to put the first frame on screen.
+                    try? await Task.sleep(for: .milliseconds(100))
+                    break
+                }
+            }
+            guard let cover else { return }
+            Motion.animate(Motion.quick, changes: { cover.alpha = 0 }) { cover.removeFromSuperview() }
+        }
+    }
+
     /// The post as its card shows it, sized like the page: the card's picture pinned under the
     /// strip a floating bar covers, on paper. The moving page's stand-in until the page paints.
     func proofPostPicture(_ image: UIImage?, size: CGSize, top: CGFloat) -> UIView {
@@ -224,6 +280,19 @@ extension BrowserViewController {
             picture.addSubview(imageView)
         }
         return picture
+    }
+
+    /// Writes how a zoom ended (after its end handler ran, so a newer zoom's generation wins).
+    private func recordProofZoom(_ kind: String, end: TabGalleryTransition.End, messageID: UUID, fades: Bool, known: Bool,
+                                 since started: ContinuousClock.Instant, generation: Int) {
+        guard let proofs, generation == proofs.zoomGeneration else { return }
+        let duration = ContinuousClock.now - started
+        let ms = Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15
+        let onScreen = proofs.conversation.map { !$0.view.isHidden && $0.thumbnailFrame(for: messageID, in: view) != nil } ?? false
+        proofs.recordZoom(ProofZoomEvent(
+            kind: kind, end: end == .page ? "page" : "card", fades: fades, cardKnown: known, cardOnScreen: onScreen,
+            ms: ms, caseName: proofs.caseName, date: Date()
+        ))
     }
 
     // MARK: Tab back to card
@@ -269,6 +338,7 @@ extension BrowserViewController {
         let fades = !known || conversation.thumbnailFrame(for: opener.messageID, in: view) == nil
         proofs.zoomGeneration += 1
         let generation = proofs.zoomGeneration
+        let started = ContinuousClock.now
         let transition = TabGalleryTransition(
             itemID: opener.messageID, source: conversation, container: view, snapshot: snapshot,
             pageFrame: pageClip.convert(pageClip.bounds, to: view), contentTop: session.pool.obscuredTop(for: tab),
@@ -276,6 +346,7 @@ extension BrowserViewController {
             fadesIntoCard: true, interval: interval, firstFrameInterval: firstFrame
         ) { [weak self, weak tab] end in
             self?.proofBackEnded(at: end, tab: tab, generation: generation)
+            self?.recordProofZoom("back", end: end, messageID: opener.messageID, fades: fades, known: known, since: started, generation: generation)
         }
         transition.onReverse = { [weak self] end, staggered in
             self?.setChromeHiddenForGallery(end == .gallery, animated: true, staggered: staggered)

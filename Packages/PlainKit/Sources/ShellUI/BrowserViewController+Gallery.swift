@@ -786,7 +786,7 @@ extension BrowserViewController: GalleryHost {
         guard shortcuts != tabsUI.startShortcuts else { return }
         // Import leaving (or arriving) while the start screen shows, as an import's sheet closes:
         // the row crossfades rather than jumping to its new centre.
-        let importChanged = shortcuts.contains(.importData) != tabsUI.startShortcuts.contains(.importData)
+        let importChanged = shortcuts.contains(.importData) != (tabsUI.startShortcuts?.contains(.importData) ?? false)
         tabsUI.startShortcuts = shortcuts
         let items = shortcuts.map(startShortcutItem)
         if importChanged, tabsUI.start.window != nil, !tabsUI.start.isHidden {

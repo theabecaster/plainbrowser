@@ -6819,12 +6819,15 @@ docs/research/import.md.
   down never stop it.
 - **Discovery:** no intro step (the intro stays as short as it is; importing is not something to
   do before the first search). The start screen shows a quiet "Import" shortcut while the
-  window's regular profile keeps nothing yet; it retires for good once anything is kept or an
-  import ran. The empty Favorites sheet has one button under its sentence, "Import from Another
+  window's regular profile keeps nothing yet; it retires for good once anything is kept (an
+  import that added something, or the first visit), so a later clear never brings it back. The empty Favorites sheet has one button under its sentence, "Import from Another
   Browser", where people look for the bookmarks they had. No tip.
-- **Motion and haptics:** nothing new. The screen changes in place with `Motion.reflow` (a
-  crossfade under Reduce Motion); `success` when an import ends, `failed` when a file can't be read
-  or the import fails.
+- **Motion and haptics:** no new values. A step's rows give way to the next's in a quick fade
+  (`Motion.suggestionFade`, 0.12 s, so the two never read as one doubled page); the progress bar
+  and a failure line arrive with `Motion.reflow`; under Reduce Motion, the crossfade. The start
+  screen's Import leaves in the mode crossfade (`Motion.crossfadeMode`) when its sheet closes,
+  rather than the row jumping to its new centre. `success` when an import ends, `failed` when a
+  file can't be read or the import fails.
 - **Owner picks:** all bookmarks become favorites (alternative: only the toolbar's, the rest
   dropped); the start screen's Import shortcut for new profiles (alternative: Settings and the empty
   Favorites sheet only).

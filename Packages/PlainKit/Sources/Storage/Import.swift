@@ -225,12 +225,13 @@ extension AppDatabase {
         return changed
     }
 
-    /// The imported row for `url` (`findImported`: id, visitedAt), read by position. The statement
-    /// is reset before this returns, so the caller can write the row.
+    /// The imported row for `url` (`findImported`: id, visitedAt), read by position and strictly
+    /// (`Row.strictValue`). The statement is reset before this returns, so the caller can write
+    /// the row.
     private static func importedVisit(_ findImported: Statement, url: String) throws -> (id: Int64, visitedAt: Date)? {
         let cursor = try Row.fetchCursor(findImported, arguments: [url])
         guard let row = try cursor.next() else { return nil }
-        return (row[0], row[1])
+        return (row.strictValue(at: 0), row.strictValue(at: 1))
     }
 
     /// How many favorites, history pages and reading list pages the database holds; for the

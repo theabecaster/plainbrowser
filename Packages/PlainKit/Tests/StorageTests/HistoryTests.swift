@@ -306,3 +306,76 @@ extension ComplexityCurveTests {
         #expect(try await database.searchHistory("gone").isEmpty)
     }
 }
+
+/// A stored value of the wrong type (text in `frecency`) at the address bar's reads. The reads
+/// that took copied rows before Plain's own SQLite layer convert strictly and trap, as they did;
+/// the lead walk's scan read its cursor's rows and still takes SQLite's conversion.
+@Suite struct MalformedHistoryValueTests {
+    /// One root page, `https://github.com/`, picked once for "gith", then broken by `sql`.
+    static func database(breaking sql: String) async throws -> AppDatabase {
+        let database = try AppDatabase.inMemory()
+        let page = URL(string: "https://github.com/")!
+        try await database.apply([
+            .visit(HistoryVisit(url: page, title: "GitHub", visitedAt: t0)),
+            .pick(input: "gith", url: page, at: t0),
+        ])
+        try await database.writer.write { db in try db.execute(sql: sql) }
+        return database
+    }
+
+    static let textFrecency = "UPDATE historyPlace SET frecency = 'abc'"
+
+    @Test func aWellFormedPageIsFoundByEveryRead() async throws {
+        let database = try await Self.database(breaking: "SELECT 1")
+        let query = HistoryQuery("gith")
+        let found = try await database.writer.read { db in
+            (
+                try AppDatabase.historyMatches(query, limit: 4, in: db).count,
+                try AppDatabase.siteMatch(query, in: db) != nil,
+                try InputHistory.matches(for: query.inputKey, in: db).count
+            )
+        }
+        #expect(found == (1, true, 1))
+    }
+
+    @Test func theRankedWalkTrapsOnTextInFrecency() async {
+        await #expect(processExitsWith: .failure) {
+            let database = try await Self.database(breaking: Self.textFrecency)
+            _ = try await database.writer.read { db in
+                try AppDatabase.walkRows(
+                    "\"gith\"*", in: Schema.historyRanked, startsWithText: false, like: nil, from: .min, to: .max, limit: 4, in: db
+                ).count
+            }
+        }
+    }
+
+    @Test func theSiteMatchTrapsOnTextInFrecency() async {
+        await #expect(processExitsWith: .failure) {
+            let database = try await Self.database(breaking: Self.textFrecency)
+            _ = try await database.writer.read { db in try AppDatabase.siteMatch(HistoryQuery("gith"), in: db) != nil }
+        }
+    }
+
+    @Test func thePickedPagesTrapOnTextInTheirUse() async {
+        await #expect(processExitsWith: .failure) {
+            let database = try await Self.database(breaking: "UPDATE inputHistory SET useCount = 'abc'")
+            _ = try await database.writer.read { db in try InputHistory.matches(for: "gith", in: db).count }
+        }
+    }
+
+    @Test func thePickedPagesTrapOnTextInThePagesFrecency() async {
+        await #expect(processExitsWith: .failure) {
+            let database = try await Self.database(breaking: Self.textFrecency)
+            _ = try await database.writer.read { db in try InputHistory.matches(for: "gith", in: db).count }
+        }
+    }
+
+    /// The scan read rows on its cursor before too: text reads as SQLite converts it, 0.
+    @Test func theLeadWalksScanStillReadsTextInFrecencyAsZero() async throws {
+        let database = try await Self.database(breaking: Self.textFrecency)
+        let rows = try await database.writer.read { db in
+            try AppDatabase.addressRows("gith", pattern: "^ \"gith\"*", like: "gith%", limit: 4, in: db).map(\.frecency)
+        }
+        #expect(rows == [0])
+    }
+}

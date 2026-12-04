@@ -47,12 +47,13 @@ enum InputHistory {
         let cursor = try Row.fetchCursor(
             statement, arguments: [inputKey, inputKey + "\u{10FFFF}", FixedChoices.inputHistoryMatches])
         var pages: [PageCandidate] = []
-        // Read by position while the cursor is on the row: url, use, title, frecency.
+        // Read by position while the cursor is on the row: url, use, title, frecency. Strictly
+        // (`Row.strictValue`): a stored value of the wrong type traps, it is never read as another.
         while let row = try cursor.next() {
-            guard let url = URL(string: row[0]) else { continue }
-            let use: Double? = row[1]
-            let title: String? = row[2]
-            let frecency: Double? = row[3]
+            guard let url = URL(string: row.strictValue(at: 0)) else { continue }
+            let use: Double? = row.strictValueIfPresent(at: 1)
+            let title: String? = row.strictValueIfPresent(at: 2)
+            let frecency: Double? = row.strictValueIfPresent(at: 3)
             pages.append(PageCandidate(url: url, title: title, frecency: frecency, isFavorite: false, adaptiveUse: use))
         }
         return pages

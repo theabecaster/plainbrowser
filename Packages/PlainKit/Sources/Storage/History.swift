@@ -433,11 +433,22 @@ extension AppDatabase {
 
         /// Reads the row by position, never by name: `url`, `title`, `frecency`, then
         /// `searchOrder` when `ordered`. Every query that feeds it selects them in that order.
+        /// The values convert strictly (`Row.strictValue`): a stored value of the wrong type
+        /// traps, it is never read as another.
         init(_ row: Row, ordered: Bool) {
+            url = row.strictValue(at: 0)
+            title = row.strictValueIfPresent(at: 1)
+            frecency = row.strictValue(at: 2)
+            order = ordered ? row.strictValueIfPresent(at: 3) ?? 0 : 0
+        }
+
+        /// The same columns for the lead walk's scan (`addressRows`), which reads each row as
+        /// SQLite converts it.
+        init(scanned row: Row) {
             url = row[0]
             title = row[1]
             frecency = row[2]
-            order = ordered ? (row[3] as Int64?) ?? 0 : 0
+            order = (row[3] as Int64?) ?? 0
         }
     }
 
@@ -503,7 +514,7 @@ extension AppDatabase {
             scanned += 1
             // `starts` is the fifth column; NULL (no match) reads as false.
             guard row[4] as Bool? == true else { continue }
-            rows.append(MatchRow(row, ordered: true))
+            rows.append(MatchRow(scanned: row))
             if rows.count == limit { break }
         }
         if rows.count == limit {
@@ -618,6 +629,30 @@ extension AppDatabase {
             LIMIT ?
             """)
         return try matchRows(statement, arguments: [pattern, like, fetch], ordered: false)
+    }
+}
+
+extension Row {
+    /// The value at `index`, converted strictly, as a copied row's subscript converts it: text
+    /// reads only as text, a number only as a number. Traps on NULL and on a value of another
+    /// type. For a row still on its cursor, where the plain subscripts take SQLite's own
+    /// conversion (text 'abc' as the number 0); no copy of the row is made.
+    func strictValue<T: DatabaseValueConvertible>(at index: Int) -> T {
+        let value = databaseValue(at: index)
+        guard let converted = T.fromDatabaseValue(value) else {
+            fatalError("could not read \(T.self) from \(value) at column \(index)")
+        }
+        return converted
+    }
+
+    /// `strictValue`, with nil for NULL.
+    func strictValueIfPresent<T: DatabaseValueConvertible>(at index: Int) -> T? {
+        let value = databaseValue(at: index)
+        if value.isNull { return nil }
+        guard let converted = T.fromDatabaseValue(value) else {
+            fatalError("could not read \(T.self) from \(value) at column \(index)")
+        }
+        return converted
     }
 }
 

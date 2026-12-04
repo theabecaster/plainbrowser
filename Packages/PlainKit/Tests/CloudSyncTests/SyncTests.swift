@@ -153,6 +153,45 @@ import Testing
         #expect(favorites == [url("work-new").absoluteString])
     }
 
+    @Test func whatALateDatabaseKeptForTheLastAccountNeverReachesTheNewOne() async throws {
+        let a = try FakeDevice("A", server: server)
+        let work = UUID()
+        a.host.addProfile(work)
+        let workDatabase = try #require(await a.host.database(for: work))
+        try await workDatabase.apply([.visit(HistoryVisit(url: url("secret"), title: "Secret", visitedAt: Date().addingTimeInterval(-60)))])
+        await a.start(account: "first")
+        // Work can't open while the account signs out: its tracking and outbox stay as they were.
+        a.host.setUnavailable(work, true)
+        await a.coordinator.stop()
+        a.host.setUnavailable(work, false)
+        try await workDatabase.clearHistory(since: nil) // a delete queued for the first account
+        await a.start(account: "second")
+        await a.send(to: server)
+        #expect(server.records(ofType: SyncRecordType.historyClear).isEmpty)
+        #expect(server.records(ofType: SyncRecordType.historyPage).isEmpty)
+    }
+
+    @Test func aChangeForADatabaseNotStartedForThisAccountIsFetchedAgainNotApplied() async throws {
+        let a = try FakeDevice("A", server: server)
+        let b = try FakeDevice("B", server: server)
+        let work = UUID()
+        a.host.addProfile(work)
+        b.host.addProfile(work)
+        let workDatabase = try #require(await a.host.database(for: work))
+        try await workDatabase.apply([.visit(HistoryVisit(url: url("kept"), title: "Kept", visitedAt: Date().addingTimeInterval(-60)))])
+        await a.start(account: "first")
+        await a.coordinator.stop()
+        a.host.setUnavailable(work, true)
+        await a.start(account: "second")
+        await b.start(account: "second")
+        let bWork = try #require(await b.host.database(for: work))
+        try await bWork.clearHistory(since: nil)
+        await b.sync(server)
+        await a.fetch(from: server)
+        #expect(await a.coordinator.mustRefetch)
+        #expect(try await workDatabase.recentVisits(limit: 10).count == 1)
+    }
+
     @Test func theNewAccountsClearNeverTouchesHistoryKeptFromTheLastAccount() async throws {
         let a = try FakeDevice("A", server: server)
         let b = try FakeDevice("B", server: server)

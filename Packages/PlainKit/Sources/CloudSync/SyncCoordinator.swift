@@ -108,10 +108,18 @@ public actor SyncCoordinator {
         var marked = 0
         defer { signposter.endInterval(Signposts.syncInitialUpload, interval, "\(marked)") }
         // A read that fails is never taken for "no account before": sync waits for the next start.
-        let seen: Set<String>
+        // Every account this device synced with, written (with this one) before any database
+        // starts: a database that opens later decides by it. Seeded with the account the main
+        // database last started with.
+        var seen: Set<String>
         do {
             let data = try await main.syncState(AppDatabase.syncAccountsSeenKey)
             seen = Set(data.flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? [])
+            if let last = try await main.syncState(AppDatabase.syncAccountKey).flatMap({ String(data: $0, encoding: .utf8) }) {
+                seen.insert(last)
+            }
+            try await main.setSyncState(
+                AppDatabase.syncAccountsSeenKey, try JSONEncoder().encode(Array(seen.union([account])).sorted()))
             deviceID = try await main.syncDeviceID()
         } catch {
             return
@@ -121,10 +129,15 @@ public actor SyncCoordinator {
         initialized = []
         isRunning = true
         transport?.addPending(zoneSaves: [SyncZone.plain, SyncZone.profile(Profile.defaultID)], zoneDeletes: [])
-        for (profile, database) in await databases() {
+        // The main database first: without it (the profile list, other devices' tabs) nothing syncs.
+        guard let mainMarked = await initialize(main, profile: Profile.defaultID) else {
+            isRunning = false
+            return
+        }
+        marked += mainMarked
+        for (profile, database) in await databases() where profile != Profile.defaultID {
             marked += await initialize(database, profile: profile) ?? 0
         }
-        try? await main.setSyncState(AppDatabase.syncAccountsSeenKey, try? JSONEncoder().encode(Array(seen.union([account])).sorted()))
         // History deletes and page records past their time.
         for (profile, database) in await databases() where initialized.contains(profile) {
             guard let names = try? await database.expireSyncHistory(now: now()) else { continue }
@@ -154,7 +167,8 @@ public actor SyncCoordinator {
         if started != account || !database.isSyncTracking {
             let marking = started == account || (started == nil && previouslySeen.isSubset(of: [account]))
             do {
-                marked = try await database.startSyncTracking(account: account, markingExisting: marking, now: now())
+                marked = try await database.startSyncTracking(
+                    account: account, markingExisting: marking, resetting: started != nil && started != account, now: now())
             } catch {
                 return nil
             }
@@ -198,6 +212,15 @@ public actor SyncCoordinator {
             if let database = await host.database(for: id) { result.append((id, database)) }
         }
         return result
+    }
+
+    /// The database a fetched change goes to, only once it is started for the current account (a
+    /// change from this account must never reach data kept from another).
+    private func startedDatabase(for zone: CKRecordZone.ID) async -> (ProfileID, AppDatabase)? {
+        guard let (profile, database) = await database(for: zone),
+              await initialize(database, profile: profile) != nil
+        else { return nil }
+        return (profile, database)
     }
 
     private func database(for zone: CKRecordZone.ID) async -> (ProfileID, AppDatabase)? {
@@ -450,7 +473,7 @@ public actor SyncCoordinator {
                 try? await main.saveOtherDevice(other)
                 devicesChanged = true
             case .payload(let payload, let modifiedAt):
-                guard let (_, database) = await database(for: record.recordID.zoneID) else {
+                guard let (_, database) = await startedDatabase(for: record.recordID.zoneID) else {
                     await unavailable(record.recordID.zoneID)
                     continue
                 }
@@ -479,7 +502,7 @@ public actor SyncCoordinator {
                     mustRefetch = true
                 }
             default:
-                guard let (_, database) = await database(for: id.zoneID) else {
+                guard let (_, database) = await startedDatabase(for: id.zoneID) else {
                     await unavailable(id.zoneID)
                     continue
                 }
@@ -506,7 +529,10 @@ public actor SyncCoordinator {
     /// A change for `zone` whose database didn't open: lost unless fetched again, so the engine's
     /// state stops being saved, unless the profile is gone here (deleted: nothing to write).
     private func unavailable(_ zone: CKRecordZone.ID) async {
-        guard let profile = SyncZone.profileID(of: zone) else { return }
+        guard let profile = SyncZone.profileID(of: zone) else {
+            mustRefetch = true
+            return
+        }
         if await host?.profileIDs().contains(profile) == true { mustRefetch = true }
     }
 

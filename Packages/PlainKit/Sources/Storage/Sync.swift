@@ -358,9 +358,15 @@ extension AppDatabase {
     @discardableResult
     /// `account` is recorded in the same transaction, so the database counts as started for that
     /// account only once its exclusions (or marks) are in.
-    public func startSyncTracking(account: String? = nil, markingExisting: Bool = true, now: Date = Date()) async throws -> Int {
+    /// With `resetting` (the database last started for another account), everything it kept for
+    /// that account goes first, in the same transaction: its outbox, record names, history deletes
+    /// and other devices' tabs never reach the new one.
+    public func startSyncTracking(
+        account: String? = nil, markingExisting: Bool = true, resetting: Bool = false, now: Date = Date()
+    ) async throws -> Int {
         let flags = syncFlags
         return try await writer.write { db in
+            if resetting { try Self.forgetAccountState(in: db) }
             try db.execute(
                 sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
                 arguments: [SyncSchema.trackingKey, Data([1])]
@@ -445,14 +451,21 @@ extension AppDatabase {
         let flags = syncFlags
         try await writer.write { db in
             flags.setTracking(false)
-            for table in [Schema.syncOutbox, Schema.syncRecord, Schema.syncLoser, Schema.syncHistoryClear, Schema.syncDevice] {
-                try db.execute(sql: "DELETE FROM \(table)")
-            }
-            let kept = SyncSchema.keptKeys
-            try db.execute(
-                sql: "DELETE FROM \(Schema.syncState) WHERE key NOT IN (\(kept.map { _ in "?" }.joined(separator: ",")))",
-                arguments: StatementArguments(kept))
+            try Self.forgetAccountState(in: db)
         }
+    }
+
+    /// What sync kept for one account: the outbox, record names, merges, history deletes, other
+    /// devices' tabs and the engine's state. Never the data, this device's id or which accounts it
+    /// synced with.
+    private static func forgetAccountState(in db: Database) throws {
+        for table in [Schema.syncOutbox, Schema.syncRecord, Schema.syncLoser, Schema.syncHistoryClear, Schema.syncDevice] {
+            try db.execute(sql: "DELETE FROM \(table)")
+        }
+        let kept = SyncSchema.keptKeys
+        try db.execute(
+            sql: "DELETE FROM \(Schema.syncState) WHERE key NOT IN (\(kept.map { _ in "?" }.joined(separator: ",")))",
+            arguments: StatementArguments(kept))
     }
 
     // MARK: State

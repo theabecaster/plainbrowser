@@ -99,7 +99,8 @@ final class PrivacyReportTests: XCTestCase {
 
     /// Screenshots kept in the result bundle, for the design review.
     private func shot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        // The app's own window: the screen reads black on the Duo's inner screen.
+        let attachment = XCTAttachment(screenshot: XCUIApplication().screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)

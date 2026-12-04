@@ -65,7 +65,6 @@ extension BrowserViewController {
     /// system's import. Over another sheet, that one closes first.
     func showImport(source: String) {
         Signposts.signposter.emitEvent(Signposts.importChoose, "\(source)")
-        retireImportOffer()
         let open = { [weak self] in
             guard let self else { return }
             if isEditingAddress { endEditing() }

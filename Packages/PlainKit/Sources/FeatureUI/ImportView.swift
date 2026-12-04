@@ -31,10 +31,17 @@ public struct ImportView: View {
 
     static let title = String(localized: "Import")
 
-    /// The in-place changes: the summary arriving, Import becoming its progress, then the result.
-    /// The snappy reflow most changes use; a crossfade under Reduce Motion.
+    /// The in-place changes: the progress bar arriving in Import's row, a failure line. The snappy
+    /// reflow most changes use; a crossfade under Reduce Motion.
     private var change: Animation {
         Motion.prefersCrossfade ? .easeInOut(duration: Motion.crossfadeDuration) : Motion.reflow
+    }
+
+    /// A step's rows giving way to the next's (choosing to the summary, Import to the result): a
+    /// quick fade, the suggestion rows' (`Motion.suggestionFade`), so the two never read as one
+    /// doubled page.
+    private var stepChange: Animation {
+        Motion.prefersCrossfade ? .easeInOut(duration: Motion.crossfadeDuration) : .easeInOut(duration: Motion.suggestionFade)
     }
 
     private var list: some View {
@@ -59,7 +66,7 @@ public struct ImportView: View {
             .paperRows()
         }
         .paperSheet()
-        .animation(change, value: model.phase)
+        .animation(stepChange, value: model.phase)
         .animation(change, value: model.showsProgress)
         .animation(change, value: model.failure)
         .accessibilityIdentifier("importScreen")

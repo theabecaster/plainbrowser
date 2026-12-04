@@ -251,6 +251,19 @@ import Testing
         #expect(found.count == FixedChoices.favoriteMatchLimit)
     }
 
+    /// A top hit with a user name in its address (`https://reader@tides.example/`) still survives
+    /// the cut: the address bar's key drops the user name.
+    @Test func theTopHitWithAUserNameSurvivesTheCut() async throws {
+        let database = try AppDatabase.inMemory()
+        var favorites = (0..<(FixedChoices.favoriteMatchLimit + 1)).map {
+            ImportedFavorite(url: url("https://page\($0).example/"), title: "Tide table \($0)")
+        }
+        favorites.append(ImportedFavorite(url: url("https://reader@tides.example/"), title: "Tide reader"))
+        _ = try await database.importFavorites(favorites)
+        let found = try await database.writer.read { db in try AppDatabase.favoriteMatches("tide", in: db) }
+        #expect(found.contains { $0.url == url("https://reader@tides.example/") })
+    }
+
     /// While the text is still a host, the host's own page past the cut comes with the top hit.
     @Test func theTopHitsSitePageSurvivesTheCut() async throws {
         let database = try AppDatabase.inMemory()
@@ -298,9 +311,11 @@ import Testing
             }.max() ?? .zero
         }
         print("favoriteMatches with \(FixedChoices.importMaxFavorites) favorites, worst keystroke: \(worst)")
-        // A debug build on a shared Mac (about 3 ms here, under 1 ms optimized); the address bar's
-        // whole keystroke with them and 100k history pages is held to 16 ms at p95 by
+        // A guard against the full scan coming back (27 ms here before SQLite narrowed them), on
+        // the worst data there is: every favorite on one name, every keystroke matching them all.
+        // Debug build on a shared Mac (3 to 5 ms); the address bar's whole keystroke with 5,000
+        // imported favorites and 100k history pages is held to its 16 ms p95 budget by
         // OmniboxPerformanceTests.
-        #expect(worst < .milliseconds(4), "\(worst)")
+        #expect(worst < .milliseconds(10), "\(worst)")
     }
 }

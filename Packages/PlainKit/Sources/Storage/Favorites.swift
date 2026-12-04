@@ -135,11 +135,17 @@ extension AppDatabase {
             word.replacingOccurrences(of: "\\", with: "\\\\")
                 .replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_")
         }
+        // An address that starts with `text`: right after the scheme or a user name, or after
+        // `www.` there (`HistoryPlace.searchableAddress` and `addressKey` drop both).
+        let leadCondition = "(" + Array(repeating: "url LIKE ? ESCAPE '\\'", count: 4).joined(separator: " OR ") + ")"
+        func leadPatterns(_ text: String) -> [String] {
+            ["%://", "%://www.", "%@", "%@www."].map { $0 + escaped(text) + "%" }
+        }
         if addressOnly {
             // The first word starts the address: right after the scheme, or after its `www.`.
             if let word = words.first, word.allSatisfy(\.isASCII) {
-                filters.append("(url LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\')")
-                arguments += ["%://" + escaped(word) + "%", "%://www." + escaped(word) + "%"]
+                filters.append(leadCondition)
+                arguments += leadPatterns(word)
             }
         } else {
             for word in words where word.allSatisfy(\.isASCII) {
@@ -198,6 +204,10 @@ extension AppDatabase {
             pages[found.key] = matches.count
             matches.append((found.candidate, found.position))
         }
+        // The address bar's top hit (`AddressBarSuggestions.topHit`): the best ranked page whose
+        // address starts with the text, and, while the text is still a host, that host's own page.
+        let prefix = AddressBarSuggestions.normalizedPrefix(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        var lead: String?
         let rows = try cursor(narrowing, arguments)
         var cut = false
         while let row = try rows.next() {
@@ -206,34 +216,44 @@ extension AppDatabase {
                 cut = true
                 break
             }
+            if lead == nil, let prefix, found.key.hasPrefix(prefix) { lead = found.key }
             keep(found)
         }
-        // Past the cut, the one favorite the address bar would make its top hit (`topHit`): the
-        // best ranked one whose address starts with the text, and, while the text is still a host,
-        // that host's own page. Never lost to the cut, whatever ranks above it.
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if cut, let prefix = AddressBarSuggestions.normalizedPrefix(trimmed) {
-            var condition = narrowing
-            var values = arguments
-            if prefix.allSatisfy(\.isASCII) {
-                let lead = "(url LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\')"
-                condition = condition.isEmpty ? lead : "(\(condition)) AND \(lead)"
-                values += ["%://" + escaped(prefix) + "%", "%://www." + escaped(prefix) + "%"]
-            }
-            let leads = try cursor(condition, values)
-            var site: String?
-            while let row = try leads.next() {
-                guard let found = match(row), found.key.hasPrefix(prefix) else { continue }
-                if let site {
-                    guard found.key == site else { continue }
+        // Past the cut, that top hit is kept whatever ranks above it: read only when the pages
+        // kept have none (the first one in this order is the address bar's).
+        if cut, let prefix {
+            if lead == nil {
+                var condition = narrowing
+                var values = arguments
+                if prefix.allSatisfy(\.isASCII) {
+                    condition = condition.isEmpty ? leadCondition : "(\(condition)) AND \(leadCondition)"
+                    values += leadPatterns(prefix)
+                }
+                let leads = try cursor(condition, values)
+                while let row = try leads.next() {
+                    guard let found = match(row), found.key.hasPrefix(prefix) else { continue }
                     keep(found)
+                    lead = found.key
                     break
                 }
-                keep(found)
-                let host = AddressBarSuggestions.siteKey(found.key)
-                // Past the host, or already the host's page: nothing more to find.
-                guard !prefix.contains("/"), !prefix.contains("?"), host.hasPrefix(prefix), found.key != host else { break }
-                site = host
+            }
+            // Still a host, and the top hit is a deeper page: the host's own page, looked up by
+            // its few spellings (scheme, `www.`, the slash, a fragment or a user name, which the
+            // key drops) rather than read through every favorite.
+            if let lead, !prefix.contains("/"), !prefix.contains("?") {
+                let host = AddressBarSuggestions.siteKey(lead)
+                if host.hasPrefix(prefix), lead != host, pages[host] == nil {
+                    let spellings = ["http://", "https://"].flatMap { scheme in
+                        ["", "www."].flatMap { www in ["", "/"].map { scheme + www + host + $0 } }
+                    }
+                    let patterns = spellings.map { escaped($0) + "#%" } + ["%@", "%@www."].map { $0 + escaped(host) + "%" }
+                    let marks = Array(repeating: "?", count: spellings.count).joined(separator: ",")
+                    let likes = Array(repeating: "url LIKE ? ESCAPE '\\'", count: patterns.count).joined(separator: " OR ")
+                    let site = try cursor("url IN (\(marks)) OR \(likes)", spellings + patterns)
+                    while let row = try site.next() {
+                        if let root = match(row), root.key == host { keep(root); break }
+                    }
+                }
             }
         }
         // Back in the favorites' own ranking (by frecency, then their order), as the merge expects.

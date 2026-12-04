@@ -7,5 +7,36 @@
     ],
     "reason" : "HistoryPlace.recordVisit (lane M): the record reads its own columns (HistoryPlace.table) instead of *, so migration v2 and every later era read the same seven columns.",
     "s0" : "SELECT * FROM \"historyPlace\" WHERE \"url\" = ?"
+  },
+  {
+    "candidate" : "SELECT \"id\", \"url\", \"title\", \"visitedAt\", \"kind\" FROM \"historyVisit\" ORDER BY \"visitedAt\" DESC LIMIT 10",
+    "kind" : "projectionExpansion",
+    "mapping" : [],
+    "reason" : "HistoryVisit read through Plain's own record (recentVisits, recentPages): `*` becomes the record's column list, which leaves out `count`, a column the record never decoded.",
+    "s0" : "SELECT * FROM \"historyVisit\" ORDER BY \"visitedAt\" DESC LIMIT 10"
+  },
+  {
+    "candidate" : "SELECT \"id\", \"url\", \"title\", \"visitedAt\", \"kind\" FROM \"historyVisit\" ORDER BY \"visitedAt\" DESC LIMIT 3",
+    "kind" : "projectionExpansion",
+    "mapping" : [],
+    "reason" : "HistoryVisit read through Plain's own record (recentVisits, recentPages): `*` becomes the record's column list, which leaves out `count`, a column the record never decoded.",
+    "s0" : "SELECT * FROM \"historyVisit\" ORDER BY \"visitedAt\" DESC LIMIT 3"
+  },
+  {
+    "candidate" : "SELECT \"id\", \"url\", \"title\", \"visitedAt\", \"kind\" FROM \"historyVisit\" ORDER BY \"visitedAt\" DESC LIMIT 64",
+    "kind" : "projectionExpansion",
+    "mapping" : [],
+    "reason" : "HistoryVisit read through Plain's own record (recentVisits, recentPages): `*` becomes the record's column list, which leaves out `count`, a column the record never decoded.",
+    "s0" : "SELECT * FROM \"historyVisit\" ORDER BY \"visitedAt\" DESC LIMIT 64"
+  },
+  {
+    "candidate" : "SELECT \"v\".\"id\", \"v\".\"url\", \"v\".\"title\", \"v\".\"visitedAt\", \"v\".\"kind\" FROM historyVisit v\nWHERE v.url IN (\n    SELECT p.url FROM historyRanked s\n    JOIN historyPlace p ON p.searchOrder = s.rowid\n    WHERE historyRanked MATCH ?\n)\nORDER BY v.visitedAt DESC\nLIMIT ?",
+    "kind" : "projectionExpansion",
+    "mapping" : [
+      0,
+      1
+    ],
+    "reason" : "HistoryVisit read through Plain's own record (visits(matching:)): `v.*` becomes the record's column list under the alias, which leaves out `count`, a column the record never decoded.",
+    "s0" : "SELECT v.* FROM historyVisit v\nWHERE v.url IN (\n    SELECT p.url FROM historyRanked s\n    JOIN historyPlace p ON p.searchOrder = s.rowid\n    WHERE historyRanked MATCH ?\n)\nORDER BY v.visitedAt DESC\nLIMIT ?"
   }
 ]

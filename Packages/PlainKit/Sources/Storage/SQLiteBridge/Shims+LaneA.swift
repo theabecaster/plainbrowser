@@ -1,3 +1,4 @@
+import BrowserCore
 import GRDB
 import PlainSQLite
 
@@ -22,5 +23,34 @@ import PlainSQLite
 //   holds both through `StorageWriters`) until lane B has ported Sync's caller.
 // - `HistoryPlace.searchableAddress(_:)` (History): HistoryRecords (M), Favorites, ReadingList and
 //   Sync (B). No database parameter, so porting never changes it.
+// - `AppDatabase.historyMatches(_:limit:firstIndex:in:)` (History): SearchIndexTests (M's tests).
 // Not cross-lane today, though the design listed them: `InputHistory.*` and `PrivacyReportRows.*`
 // from Tabs, TabSessionWriter or Sync (only `InputHistory.delete` from Sync, above).
+
+extension InputHistory {
+    static func delete(url: String, in db: GRDB.Database) throws {
+        try delete(url: url, in: db.plain)
+    }
+}
+
+extension AppDatabase {
+    static func rebuildPlaces(_ urls: [String], in db: GRDB.Database) throws {
+        try rebuildPlaces(urls, in: db.plain)
+    }
+
+    /// For SearchIndexTests (lane M), which reads the address bar's query inside GRDB closures.
+    static func historyMatches(
+        _ query: HistoryQuery, limit: Int, firstIndex: Bool = false, in db: GRDB.Database
+    ) throws -> [PageCandidate] {
+        try historyMatches(query, limit: limit, firstIndex: firstIndex, in: db.plain)
+    }
+}
+
+extension HistoryRecorder {
+    /// The GRDB-writer form of `afterBufferedWrites`, for Sync until lane B ports it: the same
+    /// place in the write chain, with the same database's GRDB handle.
+    func afterBufferedWrites(_ operation: @escaping @Sendable (any GRDB.DatabaseWriter) async throws -> Void) async throws {
+        let grdb = writers.grdb
+        try await afterBufferedWrites { (_: any PlainSQLite.DatabaseWriter) in try await operation(grdb) }
+    }
+}

@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 
 // Importing from another browser (docs/research/import.md): the writes. BrowserImport reads the
 // files into these plain values; the writes merge them into a profile's database, never doubling
@@ -84,7 +84,7 @@ extension AppDatabase {
         _ favorites: [ImportedFavorite], limit: Int = FixedChoices.importMaxFavorites
     ) async throws -> (added: Int, overLimit: Int) {
         guard !favorites.isEmpty else { return (0, 0) }
-        return try await grdbWriter.write { db in
+        return try await writer.write { db in
             var known = Set(try String.fetchAll(db, sql: "SELECT url FROM \(Schema.favorite)").map(Self.favoriteKey))
             var next = try Int.fetchOne(db, sql: "SELECT COALESCE(MAX(position) + 1, 0) FROM \(Schema.favorite)") ?? 0
             var added = 0
@@ -120,7 +120,7 @@ extension AppDatabase {
             let batch = items[start..<min(items.count, start + FixedChoices.importBatchSize)]
             let added: Int
             do {
-                added = try await Self.writeReadingList(batch, to: grdbWriter)
+                added = try await Self.writeReadingList(batch, to: writer)
             } catch is CancellationError {
                 result.stop = .cancelled
                 return result
@@ -134,7 +134,9 @@ extension AppDatabase {
         try await writer.write { db in
             var added = 0
             for item in batch {
-                guard try ReadingListItem.filter(Column("url") == item.url).fetchCount(db) == 0 else { continue }
+                let saved = try Int.fetchOne(
+                    db, sql: "SELECT COUNT(*) FROM \"\(Schema.readingListItem)\" WHERE \"url\" = ?", arguments: [item.url]) ?? 0
+                guard saved == 0 else { continue }
                 var row = ReadingListItem(
                     id: nil, url: item.url, address: HistoryPlace.searchableAddress(item.url), title: item.title,
                     siteName: nil, excerpt: nil, addedAt: item.addedAt, readAt: item.readAt, copyLength: nil
@@ -201,17 +203,15 @@ extension AppDatabase {
             let url = page.url.absoluteString
             if let count = page.count {
                 let count = min(max(1, count), FixedChoices.importMaxVisitCount)
-                if let row = try Row.fetchOne(findImported, arguments: [url]) {
-                    let stored: Date = row["visitedAt"]
+                if let imported = try Self.importedVisit(findImported, url: url) {
                     // The same export again, or an older one: nothing to change.
-                    guard page.date.timeIntervalSince(stored) > tolerance else { continue }
-                    let id: Int64 = row["id"]
-                    try update.execute(arguments: [page.title, page.date, count, id])
+                    guard page.date.timeIntervalSince(imported.visitedAt) > tolerance else { continue }
+                    try update.execute(arguments: [page.title, page.date, count, imported.id])
                 } else {
                     try insert.execute(arguments: [url, page.title, page.date, VisitKind.link.rawValue, count])
                 }
             } else {
-                let seen = try Row.fetchOne(
+                let seen = try Int.fetchOne(
                     findVisit, arguments: [url, page.date.addingTimeInterval(-tolerance), page.date.addingTimeInterval(tolerance)]
                 ) != nil
                 guard !seen else { continue }
@@ -225,14 +225,23 @@ extension AppDatabase {
         return changed
     }
 
+    /// The imported row for `url` (`findImported`: id, visitedAt), read by position and strictly
+    /// (`Row.strictValue`). The statement is reset before this returns, so the caller can write
+    /// the row.
+    private static func importedVisit(_ findImported: Statement, url: String) throws -> (id: Int64, visitedAt: Date)? {
+        let cursor = try Row.fetchCursor(findImported, arguments: [url])
+        guard let row = try cursor.next() else { return nil }
+        return (row.strictValue(at: 0), row.strictValue(at: 1))
+    }
+
     /// How many favorites, history pages and reading list pages the database holds; for the
     /// start screen's import offer and tests.
     public func keptCounts() async throws -> (favorites: Int, historyPages: Int, readingList: Int) {
-        try await grdbWriter.read { db in
+        try await writer.read { db in
             (
-                try Favorite.fetchCount(db),
+                try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \"\(Schema.favorite)\"") ?? 0,
                 try Int.fetchOne(db, sql: "SELECT count(*) FROM \(Schema.historyPlace)") ?? 0,
-                try ReadingListItem.fetchCount(db)
+                try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \"\(Schema.readingListItem)\"") ?? 0
             )
         }
     }

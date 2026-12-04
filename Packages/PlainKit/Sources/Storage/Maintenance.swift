@@ -1,7 +1,7 @@
 import BrowserCore
 import Foundation
-import GRDB
 import PerfSignposts
+import PlainSQLite
 import os
 
 /// What one maintenance pass removed, for logs and tests.
@@ -32,7 +32,7 @@ actor DatabaseMaintenance {
     private var compactionQueued = false
 
     init(writers: StorageWriters, compactionDelay: Duration) {
-        writer = writers.grdb
+        writer = writers.plain
         self.compactionDelay = compactionDelay
     }
 
@@ -78,11 +78,11 @@ actor DatabaseMaintenance {
 extension AppDatabase {
     static let lastMaintenanceKey = "maintenance.lastRun"
 
-    /// Rewrites the database file without free pages and empties the WAL. Runs on GRDB's writer
-    /// queue, never on the main thread. Clear History (all time) and clearing icons schedule it
+    /// Rewrites the database file without free pages and empties the WAL. Runs on the database's
+    /// writer queue, never on the main thread. Clear History (all time) and clearing icons schedule it
     /// on their own; call it directly only for tests.
     public func compact() async throws {
-        let writer = grdbWriter
+        let writer = writer
         try await maintenance.run { try await Self.compact(writer) }
     }
 
@@ -94,7 +94,7 @@ extension AppDatabase {
             // database and truncates the WAL to zero bytes. A reader still open can keep the
             // checkpoint from truncating; the next one will.
             try db.execute(sql: "VACUUM")
-            _ = try? db.checkpoint(.truncate)
+            try? db.checkpoint(.truncate)
         }
     }
 
@@ -137,7 +137,7 @@ extension AppDatabase {
     }
 
     func lastMaintenance() async throws -> Date? {
-        try await grdbWriter.read { db in
+        try await writer.read { db in
             try String.fetchOne(
                 db, sql: "SELECT value FROM \(Schema.setting) WHERE key = ?", arguments: [Self.lastMaintenanceKey]
             )
@@ -166,13 +166,13 @@ extension AppDatabase {
         defer { Signposts.signposter.endInterval("storage.maintenance", signpost) }
         let report = ReportBox()
         // History pruning goes through the one history writer, after the visits it has buffered.
-        try await historyRecorder.afterBufferedWrites { writer in
+        try await historyRecorder.afterBufferedWrites { (writer: any DatabaseWriter) in
             let pruned = try await writer.write { db in
                 try Self.prune(now: now, lastRun: lastRun, maxPlaces: maxPlaces, maxAge: maxAge, in: db)
             }
             report.set(pruned)
         }
-        try await grdbWriter.write { db in
+        try await writer.write { db in
             // Merges the full-text index's segments, so searches read fewer b-trees.
             try db.execute(sql: "INSERT INTO \(Schema.historyRanked)(\(Schema.historyRanked)) VALUES('optimize')")
             try db.execute(sql: "INSERT INTO \(Schema.historyLead)(\(Schema.historyLead)) VALUES('optimize')")
@@ -189,7 +189,7 @@ extension AppDatabase {
             )
         }
         // Refreshes the query planner's statistics where they went stale; cheap when nothing did.
-        try await grdbWriter.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA optimize") }
+        try await writer.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA optimize") }
         return report.value
     }
 

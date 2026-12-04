@@ -1559,6 +1559,57 @@ Each was checked against GRDB 7.12, which is what Storage observes today; the ba
 - Copied GRDB code (the date parser, parts of the conversions and the binding algorithm) carries
   GRDB's MIT notice. MIT is compatible with AGPL-3.0, and it gets a `decisions.md` entry.
 
+### Deviations recorded by lane F (the freeze as built)
+
+F changes no behavior: Storage still runs on GRDB through the same calls, and every suite passes
+unchanged apart from the renames.
+
+- **F1. Moves keep each function with its owning lane.**
+  - `SyncSchema.recordHistoryClear` stays in `Sync.swift` (lane B) as an `extension SyncSchema`;
+    the rest of `SyncSchema` and `SyncFlags` move to `SyncSchema.swift` (M).
+    `AppDatabase.readSyncTracking` moves with them (M), as the cross-lane list says.
+  - Only `HistoryPlace`'s stored properties and `recordVisit` move to `HistoryRecords.swift` (M).
+    `rebuild` and `searchableAddress` stay in `History.swift` (A) as an `extension HistoryPlace`.
+  - The migration bodies become `Schema.registerGRDB(in:)` in `SQLiteBridge/GRDBMigrator.swift`,
+    verbatim, behind `AppDatabase.grdbMigrator`. `Schema.swift` keeps the table names for lane M's
+    new migrator.
+- **F2. The cross-lane list, re-grepped** (each `Shims` file's header has it):
+  - M: `HistoryPlace.recordVisit` (from History, Sync, GRDBMigrator), `HistoryIndexState.readsFirstIndex`
+    (History), and from `AppDatabase`: `HistorySearchIndex.isMoving`, `SyncFlags.register`,
+    `readSyncTracking`.
+  - A: `InputHistory.delete` and `AppDatabase.rebuildPlaces` (from Sync);
+    `HistoryRecorder.afterBufferedWrites` (from Sync), whose closure takes a writer, so lane A
+    keeps a GRDB-writer form until B ports Sync's call; `HistoryPlace.searchableAddress` (no
+    database, never shimmed).
+  - B: `favoriteMatches`, `readingListMatches`, `SyncSchema.recordHistoryClear` and
+    `historyClears` (from History).
+  - Not cross-lane today: `HistorySearchIndex.create` from Sync, `InputHistory.*` and
+    `PrivacyReportRows.*` from Tabs or TabSessionWriter.
+- **F3. Helpers keep their `writer` field.** `HistoryRecorder`, `TabSessionWriter` and
+  `DatabaseMaintenance` take `StorageWriters` and set their existing `writer` to `writers.grdb`;
+  a lane that ports one changes only that helper. `AppDatabase.writers` hands both handles out,
+  so tests and `HistoryRecorder(database:)` never name `grdbWriter`.
+- **F4. Record decoding assigns each stored property** in `init(row:)`, as the synthesized
+  `Decodable` init does. Calling the type's initializer would run its logic on stored rows
+  (`Favicon.init` lowercases the host).
+- **F5. The encoding oracle compares records through JSON.** One sample serves both sides because
+  the frozen copies and the app's records share their `Codable` keys; JSON also carries records
+  into the `@Sendable` closures. It needs the app's records to stay `Codable` until step 3.
+  Cells are compared exactly (storage class, `Int64`, `Double` bits, or TEXT/BLOB bytes), and
+  rows GRDB never wrote (dates as numbers, lowercase or blob UUIDs, out-of-range enums, text in
+  numeric columns) must decode the same, or fail on both sides.
+- **F6. Memory release is wired once per app, not per scene.** `AppStores` (one per app) observes
+  `didReceiveMemoryWarningNotification` and `didEnterBackgroundNotification` through
+  `DatabaseMemoryRelease`; events during a release fold into one more. `ProfileDatabases.releaseMemory`
+  covers the main database and every profile database already open, never opens one, and runs
+  inside a `storage.releaseMemory` signpost interval. In step 1, GRDB's own automatic memory
+  management still runs as well.
+- **F7. `MemberImportVisibility`** made `Maintenance`, `Tabs` and `TabSessionWriter` import `os`
+  (signposter methods), `SiteSettings` import `Synchronization`, and `StoreTests` and `SyncTests`
+  import GRDB.
+- **F8. The harness switch waits for S0.** S0 was not merged into `own-sqlite` when F ran, so item
+  6 of "F in detail" lands as its own commit after S0 merges.
+
 ## Review notes (round 1, Codex)
 
 Every finding was checked against Plain's code and the GRDB 7.12 source. All 11 hold.

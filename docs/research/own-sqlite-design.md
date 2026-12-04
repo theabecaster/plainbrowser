@@ -1608,8 +1608,19 @@ unchanged apart from the renames.
 - **F7. `MemberImportVisibility`** made `Maintenance`, `Tabs` and `TabSessionWriter` import `os`
   (signposter methods), `SiteSettings` import `Synchronization`, and `StoreTests` and `SyncTests`
   import GRDB.
-- **F8. The harness switch waits for S0.** S0 was not merged into `own-sqlite` when F ran, so item
-  6 of "F in detail" lands as its own commit after S0 merges.
+- **F8. The harness switch landed after S0 merged**, as its own commit.
+  - Contract addition (own commit): `package var sqliteConnection: OpaquePointer` on `Database`,
+    valid only inside the closure, for the harness's raw `sqlite3_trace_v2` and exact cell reads.
+    Lane K implements it on the native backend.
+  - The harness attaches and detaches its trace with `bootstrapWrite`, and dumps with
+    `bootstrapRead`, so a step stays synchronous.
+  - Files that probe GRDB itself (`ValueProbeTests`, `ArgumentProbeTests`, `SQLGateTests`) and the
+    GRDB migrator's tests (`MigrationCheckpointTests`, `FixtureOpenTests`, lane M's) keep their
+    GRDB queues. They reach the harness through `SQLRecorder(grdb:)` and `db.plain`
+    (`Harness/HarnessGRDB.swift`, step 1 only; lane M removes it with the GRDB migrator).
+  - Found while porting: `Row`'s two subscripts (`T` and `T?`) are ambiguous for an
+    `Optional<DatabaseValue>` result, because `Optional` is `DatabaseValueConvertible` in PlainSQLite
+    (C7) and not in GRDB. `SyncScenarios` spells the type; ported call sites may need the same.
 
 ## Review notes (round 1, Codex)
 

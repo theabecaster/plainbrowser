@@ -1,0 +1,667 @@
+# Messages: wire contract v1
+
+Status: spec, phase 0, 2026-12-04. Plan: `docs/research/messages.md` §8, §13 item 3. Every
+cryptographic object named here (device lists, prekeys, commits, envelopes, report manifests) is
+defined byte for byte in `docs/messages-protocol.md`; this file says how they travel. JSON
+fixtures: `docs/messages-fixtures/` (section 16), shared by the Swift and Go tests and later
+Android.
+
+## 1. Purpose
+
+Every endpoint, event and push payload between the Plain app (and its extensions) and the Go
+server, version 1: requests, responses, errors, who may call what, ordering, locks, limits and
+what each side does on every failure. A server and a client written only from this file and the
+protocol spec interoperate.
+
+## 2. Depends on
+
+| Spec | Assumption made here |
+|---|---|
+| `docs/messages-protocol.md` | All byte layouts, signature and sealing rules, classes and `notify` values, membership states, limits |
+| `docs/messages-auth.md` (msg-auth lane) | Owns sign-up, sign-in (Apple, passkey), linking, handle check and claim (`/v1/account/handle…`), sessions, sign-out (`POST /v1/auth/sign-out`), account deletion (`POST /v1/account/delete`) and their rate limits. A session token is `Authorization: Bearer <43 characters>`. Sessions start **unbound** and are bound to a device by this file's enrollment endpoints (§4); an unbound session gets 403 `device_required` elsewhere. Re-authentication "within 5 minutes" is a check auth offers. Auth's `SignedIn` uses ISO 8601 times; this file uses integer milliseconds everywhere else (to reconcile) |
+| `docs/messages-moderation.md` (msg-ops lane) | Invite codes (12 Crockford base32 characters, 7-day life, mint limits), report manifest fields and limits, the `account_guard` lock row, `GET /v1/account/status`, sanctions and their codes (`send_banned`, `account_banned`). This file carries invites and reports (§11, §12) in those terms |
+| `docs/messages-operations.md` (msg-ops lane) | Retention jobs (queue rows, staging and final attachments, dedup keys, idempotency keys), deletion lists, monitoring |
+| `docs/research/messages-notifications.md` | Push rows, sound gates, precedence, badge. Its contract table (§10) now lives in §13 here |
+
+## 3. Conventions
+
+- **Base URL:** `https://api.plainbrowser.com` (prod), and the `dev` environment's own host for
+  Plain Dev. Every path starts with `/v1`. A breaking change gets `/v2`.
+- **Transport:** HTTPS only, HTTP/2. Bodies are UTF-8 JSON, `Content-Type: application/json`,
+  except the event stream (`text/event-stream`).
+- **JSON:** I-JSON (RFC 7493): duplicate member names are refused (400 `malformed`), integers are
+  0 to 2^53 − 1 unless stated, no fractions except `relevance-score`. Request members are required
+  unless marked optional. The server ignores unknown request members; clients ignore unknown
+  response members, unknown row kinds (after acknowledging them) and unknown event types.
+- **Encodings:** 16-byte ids (accounts, devices, conversations, client ids, attachments, reports)
+  are lowercase UUID strings. Prekey ids and every other binary value are base64url without
+  padding, except `sha256` in attachment requests (standard base64, as S3 expects). Times are
+  integer Unix milliseconds. Handles are lowercase without `@`.
+- **Headers on every request:**
+
+| Header | Value |
+|---|---|
+| `Authorization` | `Bearer <token>` (auth spec). Absent only on endpoints marked "no session" |
+| `Plain-Client` | `ios/<CFBundleVersion>/<protocol version>`, e.g. `ios/412/1`. An unsupported protocol gets 426 `upgrade_required` |
+| `Idempotency-Key` | A UUIDv7, required on the endpoints marked "idem" below. Rules under the table |
+
+- **Idempotency keys.** The request hash is SHA-256 over the method, the path and the body bytes.
+  The server inserts (account, key, request hash, state `running`) in the same transaction as the
+  operation's effect and stores the response there before commit, so a key's effect and its
+  answer commit together. A repeat with the same key and hash returns the stored response; while
+  another request with the key is `running`, 409 `idempotency_in_progress` (retry after 1 s); the
+  same key with another hash, 409 `idempotency_conflict`. Only 2xx answers and final refusals
+  (400, 404, 410, 422) are stored, for 24 h. Answers that depend on time or state that can change
+  (401, 403, 409, 429, 5xx) store nothing, so a retry with the same key runs again after
+  re-authentication, a wait or a rebuild. A client keeps one key per intended operation while its
+  outcome is unknown, and uses a fresh key only after a stored final refusal or after rebuilding the
+  request body (for example a list re-signed after `version_conflict`).
+- **Errors:** a non-2xx body is `{"error": "<code>", "message": "<English for logs>", ...details}`
+  (the shape the auth and moderation specs use). Clients act on `error` only. Codes and client
+  actions: §14. 429 carries `Retry-After` (seconds) and `retry_after_s`.
+- **Request size limits:** 413 `too_large` above them:
+
+| Endpoint | Limit |
+|---|---|
+| `POST /v1/bundles`, `POST …/commits` | 4 MiB |
+| `POST /v1/reports` | 2 MiB |
+| `POST …/typing` | 256 KiB |
+| everything else | 64 KiB |
+
+- **Retries:** every write is safe to repeat: bundles by client id and hash, commits by commit hash,
+  creating endpoints by `Idempotency-Key`, prekey uploads because identical prekeys are a no-op,
+  and the rest because they set a state.
+
+### Who may call what
+
+The server checks, on every request, after the session (auth spec):
+
+| Endpoint group | Allowed caller |
+|---|---|
+| Enrollment (§4: identity, device enroll, replace) | An unbound session of the account (replace: also a bound one). A session bound by an enrollment may repeat that same request (same `Idempotency-Key`) and gets the stored answer |
+| `PUT /v1/account/devices`, prekeys, push | A bound session; prekeys and push for its own device only |
+| Device lists, list history, handle lookup | Any bound session |
+| Queue, ack, single row, events | A bound session, for **its own device's** queue only |
+| `GET …/commits` | A current member, or a former member for commits up to its removal or leave |
+| `POST …/commits` | A bound session whose account is the commit's `actor_account` and whose device is its `actor_device` |
+| Bundles, typing | A bound session whose account and device match every envelope's sender (the server fills `sender_*` from the session; protocol bindings check them) |
+| Read, visible, mute, accept, request delete, conversation get | A current member |
+| Attachment reserve | A current member, not in a request (§8) |
+| Attachment finalize | The reserving account and device |
+| Attachment download | An account that was a member at any time from the attachment's finalize until now (a removed member keeps what was shared before its removal) |
+| Blocks, invites, reports | A bound session, for its own account |
+
+Anything else is 403 `forbidden` (404 `not_found` where existence itself is private: conversations
+and attachments to non-members).
+
+## 4. Accounts, devices and prekeys
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `POST /v1/account/identity` (idem) | `device_id`, `account_key`, `list` {`dl`, `sig`} (version 1, this device only), `prekeys` [{`pk`, `sig`}] (5 windows) | 200 `{"version": 1}`. First device of a new account; binds the session to `device_id`. 409 `identity_exists` if the account already has a key |
+| `POST /v1/devices` (idem) | `device_id`, `list` (current + 1, adding `device_id`), `prekeys` | 200 `{"version": n}`. A new device of an existing account; binds the session. 409 `version_conflict` with the current list |
+| `POST /v1/account/identity/replace` (idem) | `device_id` (new), `account_key`, `list`, `prekeys` | 200 `{"version": n}`. Protocol §6; binds the session to the new `device_id`. 403 `reauth_required` |
+| `PUT /v1/account/devices` | `list` {`dl`, `sig`} | 200 `{"version": n}`. Removals and other changes by a bound device. 409 `version_conflict` with the current list |
+| `GET /v1/accounts/{account_id}/devices` | — | 200, below. 404 `not_found` |
+| `GET /v1/accounts/{account_id}/devices/history?after=v&limit=n` | — | 200 `{"lists": [{"dl", "sig"}]}`: lists with version > `v`, ascending, `limit` ≤ 100 (default 100). Includes lists signed by retired keys (protocol §5, §10) |
+| `POST /v1/devices/me/prekeys` | `prekeys` [{`pk`, `sig`}], 1 to 10 | 200 `{"windows_ahead": n}`. A prekey identical to a stored one is a no-op; a different one overlapping a stored window is 400 `bad_window` |
+| `PUT /v1/devices/me/push` | `token` (hex), `environment` (`sandbox`, `production`), `push_secret`, `filtering` (bool) | 204 |
+| `DELETE /v1/devices/me/push` | — | 204 |
+| `GET /v1/handles/{handle}` | — | 200 `{"account_id", "handle"}`; 404 `not_found`. Exact match only. 60 lookups an hour per account |
+
+`GET /v1/accounts/{account_id}/devices` answers:
+
+```json
+{"account_id": "…", "handle": "ben", "deleted": false,
+ "list": {"dl": "<base64url DL>", "sig": "<base64url>"},
+ "devices": [{"device_id": "…", "dormant": false,
+              "prekeys": [{"pk": "<base64url PK>", "sig": "…"}]}]}
+```
+
+`prekeys` holds the active prekey whose window contains server time and the next one (protocol §7).
+A deleted account answers `deleted: true` with no `list` or `devices`.
+
+**Server checks** (protocol §5 to §7): signatures, version and `prev_hash` compare-and-set, the
+5-device cap, `issued_at` skew, device ids never reused, the publishing device in the list (except
+when it removes itself), prekey windows and overlaps. Any failure is 400 (`bad_signature`,
+`bad_version`, `bad_window`, `device_id_reused`, `too_many_devices`, `clock_ahead`) and changes
+nothing.
+
+**Enrollment side effects**, in the enrolling transaction: the session is bound; for every
+conversation the account is in, the server enqueues the conversation's head commit as a `commit`
+row to the new device (protocol §10, bootstrap). Locks: the conversations it read (2), then the
+account's `account_identity` (3, `FOR UPDATE`); then it reads the account's conversations again,
+and if the set changed (an add committed in between), it rolls back and starts over. Adds take the
+added account's `account_identity` `FOR SHARE`, so none can commit after that re-read.
+
+**Sign-out** is auth's `POST /v1/auth/sign-out`. When the account key is present, the app first
+publishes a list without the device (`PUT /v1/account/devices`). Either way the server marks the
+device signed out: its prekeys are retired, it is dormant for good, its push token and queue are
+deleted, and no prekey is accepted for it again.
+
+## 5. Conversations, commits and bundles
+
+### Endpoints
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `GET /v1/conversations` | — | `{"conversations": [{"id", "kind", "membership_version", "state", "muted_until"}]}`: every conversation the account is in |
+| `GET /v1/conversations/{id}` | — | `{"id", "kind", "membership_version", "last_seq", "members": [{"account_id", "role", "state"}], "muted_until"}` |
+| `GET /v1/conversations/{id}/commits?after=v&through=w&limit=n` | — | `{"membership_version", "commits": [{"seq", "commit", "sig"}]}`, versions in (`v`, `w`], ascending, `limit` ≤ 100 (default 100); `through` optional (default: head). Kept for the conversation's life |
+| `POST /v1/conversations/{id}/commits` | `commit`, `sig`, optional `bundle` (class `control`, at the commit's `new_version`, normally a `group_meta`) | 200 `{"seq", "membership_version", "bundle_seq", "duplicate"}`; `bundle_seq` is null without a bundle |
+| `POST /v1/bundles` | a bundle object | 200 `{"seq", "accepted_at", "duplicate"}` |
+| `POST /v1/conversations/{id}/typing` | `membership_version`, `envelopes` (class `ephemeral`, `ct` 528 bytes) | 202. Not stored; delivered to open streams only. 1 per 3 s per device per conversation |
+| `POST /v1/conversations/{id}/accept` | — | 204. Ends this account's `request` state (§8) |
+| `DELETE /v1/conversations/{id}/request` | — | 204. DM requests only (§8) |
+
+**Commits.** A commit with `pred_version` 0 creates the conversation: 409 `exists` (with the
+existing version 1 commit) if the id is taken, and a DM's id must be the DM id of its two members
+(protocol §4). Idempotency: the server keeps every applied commit's hash with the hash of its companion
+bundle (or none); a repeat of an applied commit (same `commit_hash`) with the same companion
+answers its first result with `duplicate: true`, **before** the freshness check; with another
+companion or none where there was one, 409 `idempotency_conflict`. Otherwise the commit must extend
+the head (409 `membership_stale` with `membership_version` and the missing `commits`). A group
+create or add that names an account that blocked the actor, or that the actor blocked, or one
+over its group-request limit (§8), is 403 `not_allowed` ("Couldn't add @ana."). Create and add run
+the same checks.
+
+### The bundle object
+
+```json
+{"client_id": "…", "conversation_id": "…", "membership_version": 3,
+ "membership_hash": "<base64url>", "excluded": [], "retract_seq": null,
+ "hash": "<base64url SHA-256>",
+ "envelopes": [{"device_id": "…", "prekey_id": "…", "class": "message", "notify": "normal",
+                "enc": "…", "ct": "…"}]}
+```
+
+- `class` per envelope: `message`, `control` or `self`. The non-`self` envelopes of one bundle all
+  have one class, the bundle's class; a bundle of only `self` envelopes is a `self` bundle (a
+  `sync`, protocol §9).
+- `retract_seq`: the `seq` of the message an `unsend` retracts, else null. Required when any
+  envelope has `notify` `retract`.
+- **Bundle hash** = SHA-256 of:
+
+```
+label("plain.bundle.v1")
+id    client_id
+id    conversation_id
+u64   membership_version
+hash  membership_hash
+u64   retract_seq            0 when null
+u8    e ; e x id excluded            sorted, unique
+u16   n                              1..160
+n x { id device_id ; id prekey_id ; u8 class ; u8 notify ; key enc ; u32 len ; ct }   sorted by device_id
+```
+
+The server recomputes it; a mismatch is 400 `hash_mismatch`.
+
+### What the server checks, in order
+
+1. Shape: 1 to 160 envelopes, one per device; class and `notify` pairs allowed (protocol §8);
+   `ct` one of the legal lengths (32784 only for a single-envelope `control` bundle); `enc` 32
+   bytes. Else 400 (`malformed`, `bad_class_notify`, `bad_length`).
+2. `hash` matches. Else 400 `hash_mismatch`.
+3. `client_id` is a UUIDv7 at most 10 minutes ahead (400 `clock_ahead`) and at most 30 days behind
+   (410 `expired`).
+4. Dedup key `(account, device, client_id)`: same hash, 200 with the first answer and `duplicate:
+   true`; other hash, 409 `id_reused` with the first `seq`.
+5. Sanctions (moderation): 403 `send_banned` with `until`, or `account_banned`.
+6. Sender is a current member (403 `not_member`); `membership_version` and `membership_hash` are
+   the head (409 `membership_stale` with `membership_version` and the missing `commits`).
+7. Audience (protocol §8): a `message` bundle covers exactly the required devices, the sender's
+   own included; `excluded` names only member accounts, never the sender; `control` and `self`
+   envelopes address only allowed devices. Else 409 `devices_changed` with, per differing
+   account, its current `list`, `devices` and prekeys (as in §4).
+8. Each `prekey_id` is an active (not retired) prekey of that device whose `not_before − 10 min`
+   has passed. Else 409 `prekey_stale` with those devices' current prekeys.
+9. `retract_seq` names a message of this conversation sent by this account within 24 h (400
+   `bad_retract`).
+10. Requests and rates (§8; moderation limits): 403 `request_pending`, 429 `rate_limited`.
+
+Every refusal writes nothing, so the client may change the bundle and resend with the same
+`client_id`. Steps 4 to 10 run inside the transaction below, under its locks.
+
+### Locks and the accepting transaction
+
+One global lock order for every transaction in this spec (auth's and moderation's account-level
+order comes first where they apply). Rows are always locked in this order, each group sorted by
+id:
+
+1. `account_guard` rows, `FOR UPDATE`: the acting account's (moderation: serializes its quota
+   checks), plus every account whose own limits the operation consumes (a group create or add
+   locks each added account's, for its 5-request limit; a block locks both accounts').
+2. `conversations` row(s), `FOR UPDATE`.
+3. `account_identity` rows (one per account: key, list version, list hash), `FOR SHARE` to read
+   lists and dormancy, `FOR UPDATE` to publish a list, upload prekeys, revoke or replace.
+4. `prekeys` rows, `FOR SHARE` to seal against, `FOR UPDATE` to retire.
+5. `device_queues` rows (each device's `last_q`), `FOR UPDATE`.
+
+A transaction that aborts on a deadlock or serialization error is retried up to 3 times, then
+answers 503 `unavailable`.
+
+Accepting a bundle:
+
+1. Lock 1; lock 2 (the conversation); lock 3 for every member account; lock 4 for the prekeys
+   used. Run checks 4 to 10.
+2. `UPDATE conversations SET last_seq = last_seq + 1 RETURNING last_seq` gives `seq`.
+3. Insert the dedup key (kept 37 days) and the message's counting rows (§7).
+4. Lock 5 for every recipient device; `UPDATE device_queues SET last_q = last_q + 1 RETURNING
+   last_q` gives each queue number; insert the rows. Envelope rows between two accounts where one
+   blocked the other are not inserted (§8).
+5. Insert one notification job per recipient row whose precedence allows a push (notifications
+   spec §5). For a `retract`, recount (§7).
+6. `NOTIFY queue, '<device id>'` per recipient device. Commit.
+
+A commit and its optional bundle are one transaction that takes its whole lock set once, in
+order: 1 (the actor's and every added account's `account_guard`), 2, 3 (old and new members), 4
+(the bundle's prekeys), 5 (every device receiving the `commit` row or an envelope). It writes a
+`commit` row for every device of every account in the old or new member list, then the bundle at
+the new version. List publications, revocations and prekey uploads take 3 (`FOR UPDATE`), then 4, then
+5 for the `device_list` rows. Prekey retirement takes 4, then reads the device's `last_q` as the
+watermark. Enrollment takes 2 for each conversation of the account (sorted), then 3, then 5.
+
+Because each device's counter row stays locked until commit, its queue numbers become visible in
+increasing order with no gaps, and every bundle sees a stable audience and stable prekeys.
+
+## 6. Queue, acknowledgement and the event stream
+
+### Rows
+
+Every device has one queue across all its conversations, numbered from 1 by `q`, contiguous. Row
+kinds:
+
+| `kind` | Members |
+|---|---|
+| `envelope` | `q`, `seq`, `at`, `conversation_id`, `sender_account`, `sender_device`, `client_id`, `class`, `notify`, `retract_seq` (or null), `prekey_id`, `enc`, `ct` |
+| `commit` | `q`, `seq`, `at`, `conversation_id`, `commit`, `sig` |
+| `device_list` | `q`, `at`, `account_id`, `list` {`dl`, `sig`} |
+| `account_deleted` | `q`, `at`, `account_id` |
+| `conversation_state` | `q`, `at`, `conversation_id`, `state` (`accepted`, `request`, `deleted`), `generation` (DM requests, else null), `muted_until` (or null). This account's state changed on another device or by the server |
+| `request_accepted` | `q`, `at`, `conversation_id`, `account_id`: the recipient of the sender's request accepted it; the sender's outbox may release held items |
+| `block` | `q`, `at`, `account_id`, `blocked` (bool): this account blocked or unblocked someone on another device |
+| `void` | `q`, `at`: a row withdrawn after it was queued (a deleted request, a block) |
+
+`notify` on an `envelope` row may be `normal` where the sealed header says `ping` (the ping cap);
+never any other difference (protocol §8, opening step 4). Rows are never removed below `head`
+except by acknowledgement, expiry, or revocation of the device; anything withdrawn becomes `void`.
+
+### Endpoints
+
+| Method and path | Answer |
+|---|---|
+| `GET /v1/queue?after=q&limit=n` | `{"rows": [...], "head": h, "expired_through": x, "retired_prekeys": [{"prekey_id", "watermark"}]}`: rows with number > `after`, ascending, `limit` 1 to 500 (default 200). All four members come from one `REPEATABLE READ` snapshot. `expired_through`: the expiry job deletes only a contiguous prefix: the largest `x` such that every
+unacknowledged row ≤ `x` is older than 30 days; all rows ≤ `expired_through` are gone, none above
+it were expired. `retired_prekeys` lists this device's retired prekeys not yet 31 days past `not_after` |
+| `GET /v1/queue/rows/{q}` | The one row, for the NSE's fetch hint (protocol §8). 404 `not_found` if acknowledged or expired. Does not acknowledge |
+| `POST /v1/queue/ack` `{"through": q}` | 200 `{"acked_through": q}`. Deletes rows ≤ `q`. Lower than the stored value: no change. Above `head`: 400 `ack_ahead` |
+
+Rules:
+
+1. **[app]** A row is processed when it is committed to `messages.sqlite` as a message, a pending
+   or held record, a failure record (protocol §11), a state change, or an ignored `void` or unknown
+   kind. Acknowledge through `q` only when every row ≤ `q` is processed. Extensions never
+   acknowledge.
+2. **[app]** Photos and card images up to 2 MB are fetched before their row is processed. A fetch
+   that fails for good (410 `gone`, 403) records the attachment as unavailable; a transient
+   failure (network, 5xx) after 3 tries records it as pending, retried later until its 30 days end.
+   Neither blocks the queue.
+3. **[app]** The device may treat `q` as processed without a row only when `q` ≤
+   `expired_through`. If `expired_through` exceeds its last processed `q`, the list shows "Some
+   messages could not be delivered." once, and membership chains recover from their gap on the next
+   `commit` row (protocol §10 rule 4).
+4. **[server]** Unacknowledged rows are deleted 30 days after insert; all of a revoked or
+   signed-out device's rows at once.
+5. Pushes are wake-ups. The queue is the only source of messages.
+
+### Event stream
+
+`GET /v1/events` with `Accept: text/event-stream` and the cursor as `Last-Event-ID: <q>` (or
+`?after=q` on the first connect).
+
+| Event | `id` | `data` | Meaning |
+|---|---|---|---|
+| `meta` | — | `{"head", "expired_through", "retired_prekeys", "generation"}` | First event, written at once; again after paging catches up |
+| `row` | `q` | a row | Rows after the cursor, ascending, then live ones |
+| `typing` | — | `{"conversation_id", "sender_account", "sender_device", "prekey_id", "enc", "ct"}` | An `ephemeral` envelope. Never replayed |
+| `read` | — | `{"conversation_id", "seq"}` | This account's read position moved |
+| comment `: hb` | — | — | Heartbeat, 25 s after the last bytes written |
+| `rollover` | — | `{}` | Written at 14 minutes; the server then closes |
+| `resync` | — | `{"head"}` | The stream fell 256 rows behind; the server closes |
+| `replaced` | — | `{"generation"}` | A newer stream for this device opened; the server closes |
+| `revoked` | — | `{}` | The session or device ended; the server closes |
+
+**Stream generations.** Each connect runs `UPDATE devices SET stream_gen = stream_gen + 1
+RETURNING stream_gen` and `NOTIFY stream, '<device id>:<gen>'`. Every process closes, with
+`replaced`, any stream it holds for that device with a lower generation, on that notification
+and on its 30-second recheck. Generations only grow, so an older connection can never close a
+newer one, across processes and deploy overlaps alike.
+
+Server rules:
+
+1. On connect: `meta`, then rows after the cursor from Postgres. More than 256 pending: `resync`,
+   close.
+2. Each stream has one goroutine and a buffered channel of 256 events. A full channel is a slow
+   consumer: `resync` if it can be written, then close.
+3. Wake-ups come from `LISTEN queue`; every stream also re-reads its queue, its generation and its
+   session every 30 s, so a lost notification only delays.
+4. Railway ends requests at 15 minutes and after 5 minutes without data
+   ([limits](https://docs.railway.com/networking/public-networking/specs-and-limits#technical-specifications)):
+   heartbeats every 25 s and the 14-minute `rollover` stay inside both.
+
+Client rules **[app]**:
+
+1. Holds a stream only while Plain is active and signed in; never in the extensions.
+2. After `rollover`: reconnect at once from the last processed `q`, no backoff.
+3. After `resync`: page with `GET /v1/queue` to `head`, then reconnect.
+4. After `replaced`: do not reconnect until the app next becomes active. Only the app process
+   ever opens streams, one at a time, so `replaced` means a newer connection of this same app
+   (a network change) already took over, or a bug.
+5. After `revoked` or 401: do not reconnect; show "Sign in again to get messages."
+6. Any other close, error or 60 s without a byte: reconnect with backoff 0.5, 1, 2, 5, 15, 30 s
+   (then 30 s), each ±20 % random jitter; reset after a stream has stayed up 60 s.
+7. A `row` event is processed like a `GET /v1/queue` row; a repeated `q` is skipped.
+
+## 7. Read positions, unread, mute and the visible signal
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `POST /v1/conversations/{id}/read` | `{"seq": s}` | 200 `{"seq": account_read}`. 400 `bad_seq` if `s` > the conversation's `last_seq` |
+| `GET /v1/unread` | — | `{"badge", "conversations": [{"id", "unread", "pings", "read_seq"}]}` |
+| `PUT /v1/conversations/{id}/mute` | `{"until": ms}` or `{"until": null}` (always) | 204 |
+| `DELETE /v1/conversations/{id}/mute` | — | 204 |
+| `POST /v1/conversations/{id}/visible` | — | 204. A 15 s signal; the app repeats it every 10 s while the conversation is on screen |
+
+- **Read positions.** Per (device, conversation) the server keeps the maximum `seq` read, and per
+  (account, conversation) a separate monotonic `account_read` = the maximum ever reported by any
+  of its devices. Removing a device never lowers `account_read`. A read moves the `read` event to
+  the account's other streams and the push rows (notifications spec §5).
+- **Counting rows.** When a bundle is accepted, the server inserts one `unread_items` row
+  (account, conversation, seq, ping) per recipient **account** (not device) whose row in the
+  notifications spec's precedence table (§5) says "Counts: yes", judged at that moment (blocks,
+  requests, mutes and `notify` included). `ping` is true when any envelope to that account carried
+  `ping` (after the ping cap). `badge` = the number of the account's rows with `seq` > its
+  `account_read`, across conversations; `pings` counts those with `ping`. Rows are deleted when
+  `account_read` passes them, after 30 days, by a retract, and, for the blocker, when it blocks the
+  sender. A later mute or unmute does not change rows already written.
+- **Retract.** A bundle with `retract_seq` deletes that seq's `unread_items` for every account,
+  in the accepting transaction, then pushes per the notifications spec. A retract of a seq with no
+  rows changes nothing (idempotent).
+- Mute, accept and request state changes are also written as `conversation_state` rows to the
+  account's other devices (§6).
+
+## 8. Requests and blocks
+
+- The server keeps `accepted(a, b)`: account `a` accepted `b`. It is set when `a` creates a DM with
+  `b`, sends a `message` bundle in their DM, or accepts a request from `b`.
+- **DM requests.** A DM message from `b` to `a` without `accepted(a, b)` makes the DM a request for
+  `a`. While it is one, `b` may have one `message` bundle in it (a unique row per conversation and
+  sender, inserted in the accepting transaction; a second is 403 `request_pending`) and may not
+  reserve attachments (403 `request_pending`). `POST …/accept` sets `accepted(a, b)`, ends the
+  request and enqueues `request_accepted` to `b`'s devices. `DELETE …/request` sets the state
+  `deleted`: `a`'s **envelope** rows for it become `void` (structural rows stay), and a later message
+  from `b` is a new request. Each DM request has a `generation`, raised when a new request starts;
+  the pending-message row is keyed (conversation, sender, generation), so a new generation starts
+  with a fresh allowance. `DELETE …/request` takes `{"generation": g}` and, under the conversation
+  lock, changes nothing unless the state is still `request` **and** `g` is current, so a delayed
+  retry can delete neither a newer request nor an accepted conversation. `conversation_state` rows
+  carry the `generation`. `a` replying in the DM accepts it
+  (the same transition as `POST …/accept`, with the `request_accepted` row). `GET
+  /v1/conversations/{id}` shows the current `generation`.
+- **Group requests.** Adding `a` to a group by `b` without `accepted(a, b)` makes `a`'s membership
+  a request: `a` is a member (so the chain holds) and its rows are queued without pushes. Accept
+  ends it. Deleting a group request is a signed `leave` commit by `a` (others see "Ana left").
+  An account may hold at most 5 group requests from accounts it has not accepted; a further add is
+  403 `not_allowed`.
+- Requests never push (notifications spec §5). Moderation's limits on new requests apply in the
+  accepting transaction (lock 1).
+
+| Method and path | Answer |
+|---|---|
+| `PUT /v1/blocks/{account_id}` | 204 |
+| `DELETE /v1/blocks/{account_id}` | 204 |
+| `GET /v1/blocks` | `{"accounts": [...]}` |
+
+A block takes both accounts' `account_guard` and `account_identity` rows `FOR UPDATE` (orders 1
+and 3); every bundle holds the members' `account_identity` `FOR SHARE` and reads blocks under it,
+so a send either commits before the block (and its rows are voided by it) or sees it. Push workers
+re-check block, mute and request state when they claim a job and drop it if they changed. Typing
+is dropped between blocked accounts at fan-out. A block stops **content** both ways at the server: no `envelope` rows between the two accounts'
+devices in any conversation, already queued ones become `void`, and no pushes. Structural rows
+(`commit`, `device_list`, `account_deleted`) still flow, so membership and keys stay consistent.
+The blocked side is not told; its sends succeed. A block is mirrored to the account's other
+devices as a `block` row.
+
+## 9. Attachments
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `POST /v1/attachments` (idem) | `{"conversation_id", "size", "sha256", "kind"}`; `kind` `image`, `video`, `card_image` | 200 `{"attachment_id", "upload": {"url", "method": "PUT", "headers": {...}, "expires_at"}}` |
+| `POST /v1/attachments/{id}/finalize` | — | 200 `{"attachment_id", "size", "expires_at"}` |
+| `GET /v1/attachments/{id}` | — | 200 `{"url", "expires_at"}` |
+
+**Reserve.** Checks: member, not a request (403 `request_pending`), `size` ≤ 25 MiB for `image`
+and `card_image` and ≤ 100 MiB for `video` (encrypted sizes, protocol §9), and the account's day
+quota, 1 GiB and 200 reservations counted at reserve (429 `quota`). `upload.headers` are exactly the
+signed ones: `Content-Length` and `x-amz-checksum-sha256`; storage refuses any other body (proof in
+plan §14). The URL names a random, single-use staging key and expires in 5 minutes.
+
+**States.** `reserved` → `finalizing` → `final`, or `failed`. The final key is
+`final/<attachment_id>`, fixed at reserve and written only by the server.
+
+**Finalize**, safe to repeat and to run twice at once. Each attempt is fenced by an attempt id:
+
+1. In a transaction with the attachment row `FOR UPDATE`: `final` → answer the stored result;
+   `failed` → 410 `gone`; `reserved`, or `finalizing` whose attempt started more than 2 minutes ago
+   → set `finalizing` with a new attempt id and start time; `finalizing` with a younger attempt →
+   409 `idempotency_in_progress` (retry after 1 s). Commit.
+2. `HEAD` the final object; if it exists with the reserved size and checksum, go to 4.
+3. `HEAD` the staging object. Missing: answer 409 `not_uploaded` and leave the row `finalizing`
+   (the client uploads again while its URL lives, or reserves again). Wrong size or checksum:
+   conditionally set `failed` (only if the attempt id is still this one), delete staging, 422
+   `checksum_mismatch`. Else `CopyObject` staging → final (one fixed key, so a repeat copy is
+   harmless) and check the copy.
+4. In a transaction: `UPDATE … SET state = 'final', finalized_at = now(), expires_at = now() + 30
+   days WHERE id = $1 AND state = 'finalizing' AND attempt = $a`. One row: record it against the
+   conversation, commit, delete staging (best effort), answer. Zero rows (another attempt or the
+   cleanup won): re-read and answer from the row's state; if it is `failed`, delete the final
+   object.
+
+The cleanup job (operations spec) deletes staging objects of `final` and `failed` rows; marks
+`reserved` rows, and `finalizing` rows whose attempt is older than 10 minutes, `failed` when the
+reservation is older than 1 hour (conditionally on the attempt id it read), releases their quota
+and deletes their staging and final objects; and deletes final objects 30 days after
+`finalized_at`, which is set once.
+
+**Download.** A presigned GET valid 5 minutes (authorization in §3). Past 30 days or never final:
+410 `gone` ("No longer available").
+
+## 10. Typing
+
+`POST /v1/conversations/{id}/typing` carries `ephemeral` envelopes (protocol §8) to the open
+streams of the addressed devices, after the member and version checks of §5. Any subset of
+devices may be addressed (no coverage rule), but every target MUST be a current, non-revoked
+device of a current member; a request naming any other device is 403 `forbidden`. Targets
+between blocked accounts are dropped.
+Nothing is stored or retried. A device without an open stream gets nothing.
+
+## 11. Invites
+
+Policy (code format, life, mint limits, redemption, attempt limits) is the moderation spec's §8;
+redemption happens in sign-up (auth spec). The wire:
+
+| Method and path | Session | Answer |
+|---|---|---|
+| `POST /v1/invites` (idem) | bound | 200 `{"code", "url", "expires_at"}`. `code`: 12 Crockford base32 characters. `url`: `https://plainbrowser.com/join/<code>`. Over the mint limits: 409 `invite_limit` |
+| `GET /v1/invites` | bound | `{"invites": [{"code", "expires_at", "state"}]}`: this account's codes |
+| `DELETE /v1/invites/{code}` | bound, the minter | 204 |
+| `GET /v1/invites/{code}/preview` | no session | 200 `{"state": "valid" \| "used" \| "expired", "inviter_handle"}` (`inviter_handle` only when valid); 404 `not_found`. Counts against the same per-address redeem attempt limits as a failed redemption (moderation §8), so it is no cheaper oracle than redeeming |
+
+Friend links (`https://plainbrowser.com/@handle#k=…`) are not invites; they resolve through `GET
+/v1/handles/{handle}` and pin through the fragment (protocol §13).
+
+## 12. Reports
+
+`POST /v1/reports` (2 MiB). Fields and limits are the moderation spec's §5.1; the signed manifest
+and item hashes are protocol §12:
+
+```json
+{"report_id": "…", "conversation_id": "…", "category": 2, "note": "…",
+ "reported_account_ids": ["…"],
+ "items": [{"role": "chosen", "h": "<base64url H>", "body": "<base64url>", "sig": "…"}],
+ "created_at": 1796342400000, "manifest_sig": "…"}
+```
+
+Items carry no opening secret: the sender's signature covers the plaintext (protocol §8, §12).
+`report_id` is the idempotency key (moderation: same hash returns the first answer, other hash 409
+`report_conflict`). 202 `{"report_id", "status": "received"}`.
+
+## 13. Push payloads
+
+Contract v1, moved here from the notifications spec §10:
+
+| Class | Allowed `notify` | Pushes | Counts |
+|---|---|---|---|
+| `message` (text, card, media) | `normal`, `ping` | per precedence | yes |
+| `message` (reaction) | `quiet` (to the recipient's message), `none` | per precedence | no |
+| `control` (unsend) | `retract` (to recipients alerted for it), `none` | filtered, entitlement only | recount (§7) |
+| `control` (receipts, edits, `group_meta`, `profile`, resends) | `none` | no | no |
+| commits and other structural rows | (not envelopes) | no | no |
+| `self` | `none` | no | no |
+| `ephemeral` (typing) | not queued; open streams only | no | no |
+
+The server refuses any other pair with 400 `bad_class_notify`. Requests and blocks override every
+row. Clear and unsend pushes go only to devices that registered `filtering: true`.
+
+**Payload.** `aps`: `alert.loc-key` `NEW_MESSAGE`, `mutable-content` 1, `category` `msg`,
+`thread-id` `<ref>`, `sound` (`default` or absent), `interruption-level` (`active` or `passive`),
+`relevance-score` (0 to 1; omitted on `c` and `x`), `target-content-id` `<ref>`, `badge`. `p`, by
+kind `k`:
+
+| `k` | Meaning | Members of `p` |
+|---|---|---|
+| `m` | Messages row | `r`, `s`, `rs`, `n` (row count), `w` (other senders), and `e` or `f` |
+| `p` | Mentions row | `r`, `s`, `rs`, `n`, `w`, and `e` or `f` |
+| `c` | Clear (filtered) | `r`, `s`, `rs` |
+| `x` | Unsend (filtered) | `r`, `s` (the retracted seq), `rs`, and `e` or `f` (the unsend envelope) |
+
+- `e`: base64url of `prekey_id || enc || ct`, only when `ct` is at most 2,064 bytes and the whole
+  payload stays within 4,096 bytes.
+- `f`: the device's queue number of that envelope; the NSE fetches it with `GET
+  /v1/queue/rows/{q}`.
+- `<ref>` = base64url(`HMAC-SHA256(push_secret, label("plain.pushref.v1") || conversation_id)`[0:16])
+  (protocol vector `push_ref`).
+
+Headers: `apns-push-type: alert`, `apns-collapse-id` (`m.<ref>` or `p.<ref>`), `apns-priority` (10
+for alerts, mentions and filtered pushes; 5 for passive updates), `apns-expiration` (7 days for
+alerts; 0 otherwise), `apns-topic` (the environment's bundle id).
+
+## 14. Errors
+
+| HTTP | `error` | Where | Client does |
+|---|---|---|---|
+| 400 | `malformed`, `bad_length`, `bad_class_notify`, `hash_mismatch`, `bad_signature`, `bad_version`, `bad_window`, `bad_retract`, `bad_seq`, `device_id_reused`, `too_many_devices`, `ack_ahead` | any | A bug: log, mark the item "Not Delivered", never retry unchanged |
+| 400 | `clock_ahead` | §4, §5 | The outbox waits until the device clock is within 10 minutes, then retries |
+| 401 | `session_invalid` | any | Stop; "Sign in again to get messages." |
+| 403 | `device_required` | any | Enroll the device (§4) |
+| 403 | `forbidden`, `not_allowed` | any | Show the action failed ("Couldn't add @ana.") |
+| 403 | `not_member` | §5, §9 | Process the queue; if removed, "You were removed." |
+| 403 | `request_pending` | §5, §8, §9 | Hold the item until a `request_accepted` row; show "Waiting for Ana to accept." |
+| 403 | `reauth_required` | §4 | Re-authenticate (auth spec), then retry |
+| 403 | `send_banned`, `account_banned` | any | Moderation's notice (moderation §7.4) |
+| 404 | `not_found` | any | Item gone or never visible |
+| 409 | `membership_stale` | §5 | Validate the returned commits into the send state (protocol §10), reseal, resend with the same `client_id` |
+| 409 | `devices_changed` | §5 | Verify each returned list (protocol §5, §6); reseal; accounts whose list fails or whose key changed are excluded and shown "Not delivered to Ana" |
+| 409 | `prekey_stale` | §5 | Verify the returned prekeys; reseal; resend |
+| 409 | `id_reused` | §5 | Cannot happen in an honest flow (protocol §14): "Not Delivered", log |
+| 409 | `version_conflict`, `exists`, `identity_exists` | §4, §5 | Rebuild on the returned state, sign anew, retry once |
+| 409 | `not_uploaded` | §9 | Upload again, or reserve again |
+| 409 | `idempotency_in_progress` | §3, §9 | Retry the same request after 1 s |
+| 409 | `invite_limit`, `idempotency_conflict`, `report_conflict` | §3, §11, §12 | A bug or a limit: show or log |
+| 410 | `expired` | §5 | "Not Delivered" (older than 30 days) |
+| 410 | `gone` | §9 | "No longer available" |
+| 413 | `too_large` | any | A bug: log |
+| 422 | `checksum_mismatch` | §9 | Encrypt and upload again once, then "Not Delivered" |
+| 426 | `upgrade_required` | any | "Update Plain to use Messages." |
+| 429 | `rate_limited`, `quota` | any | Wait `retry_after_s`, then retry; the outbox shows "Waiting to send" |
+| 5xx | `internal`, `unavailable` | any | Retry with the backoff of §6 |
+
+**Reseal rule.** A client reseals a bundle only after a 4xx above that proves nothing was accepted
+(every 4xx except `id_reused`). After no answer, a timeout or a 5xx it resends the identical stored
+bundle (protocol §14), so the dedup key answers.
+
+## 15. Limits
+
+| Limit | Value |
+|---|---|
+| Envelopes per bundle | 160 |
+| Request bodies | §3 table |
+| Messages | 30 `message` bundles a minute per account (moderation may tighten) |
+| DM requests | 1 pending `message` bundle per sender per DM request |
+| Group requests | 5 pending per account from accounts it has not accepted |
+| Pings | 3 a minute per sender per conversation; the rest become `normal` |
+| Typing | 1 request per 3 s per device per conversation |
+| Handle lookups | 60 an hour per account |
+| Queue page | 500 rows |
+| Stream | 1 per device (by generation); 256 events buffered; heartbeat 25 s; rollover 14 min |
+| Attachments | image 25 MiB, video 100 MiB (encrypted); 1 GiB and 200 a day per account; upload URL 5 min; download URL 5 min; staging 1 h; final 30 days |
+| Queue rows | 30 days |
+| Dedup keys | 37 days; idempotency keys 24 h |
+| Invites, reports | moderation spec |
+
+## 16. Fixtures
+
+`docs/messages-fixtures/`, generated with the protocol vectors' keys so every hash and signature
+in them is real (the generator is throwaway, not committed). Each file is one JSON value; `.sse`
+files are raw stream bytes. Members starting with `_` are notes for tests (paths, headers, keys) and
+are never sent.
+
+| File | Shows |
+|---|---|
+| `protocol-vectors.json` | Protocol test vectors (protocol §15) |
+| `devices-get.json` | §4 answer for Ben (list, one device, two prekeys) |
+| `bundle-request.json` | A DM text from Ana's phone: an envelope to Ben's phone (`message`, `normal`) and a `self` copy to Ana's phone, with the real bundle hash; `_keys` opens both |
+| `bundle-response.json`, `bundle-duplicate.json` | 200 answers |
+| `error-membership-stale.json`, `error-devices-changed.json`, `error-id-reused.json`, `error-expired.json`, `error-rate-limited.json` | Error bodies (real commit and list bytes) |
+| `commit-create-request.json` | A group create commit (no name, so no `group_meta` bundle) |
+| `queue-page.json` | A page with an `envelope`, a `commit` and a `device_list` row, and a retired prekey |
+| `queue-row.json` | `GET /v1/queue/rows/{q}` |
+| `ack-request.json`, `ack-response.json` | Acknowledgement |
+| `events.sse` | Stream bytes: `meta`, two rows, a heartbeat, `read`, `rollover` |
+| `unread.json` | Unread summary |
+| `attachment-reserve-request.json`, `attachment-reserve-response.json`, `attachment-finalize-response.json`, `attachment-download-response.json` | Attachments |
+| `push-message.json`, `push-fetch-hint.json`, `push-mention.json`, `push-clear.json`, `push-unsend.json` | APNs bodies with their headers under `_headers`. `push-fetch-hint.json` points at `queue-row.json`; the `f` values in the mention and unsend fixtures show shape only (`_note`) |
+| `invite-create-response.json`, `invite-preview.json` | Invites |
+| `report-request.json` | A report with one chosen item and a real manifest signature |
+
+A Swift or Go test passes a fixture when it decodes it under §3's JSON rules, re-encodes it with
+the same members, and, for bundles, rows, commits and reports, recomputes every hash, verifies
+every signature and opens every `ct` with the vector keys.
+
+## 17. Failure handling
+
+- Every refusal writes nothing and names a code with one client action (§14).
+- A server crash after commit and before the answer: the client resends the stored bundle or
+  commit; the dedup key or commit hash returns the first answer.
+- A lost notify: streams re-read every 30 s. A lost push: the queue and `GET /v1/unread` repair
+  state on the next open.
+- A deploy overlap: both processes hold streams; generations close the older one; `LISTEN/NOTIFY`
+  wakes whichever holds the device's current stream.
+- Clock skew on the device: `clock_ahead` and the recipient's 10-minute window bound it; ordering
+  never uses client clocks (`seq` and `q` are the server's).
+- Push delivery is not guaranteed by APNs. What the server guarantees, and the proofs test
+  separately: exactly one queue row per recipient device per accepted bundle; exactly one
+  notification job per eligible row, durable across crashes; at most one sound per reservation
+  (notifications spec §5). An alert's arrival is asserted only when APNs delivers it.
+
+## 18. Open questions for the owner
+
+None.
+
+## 19. Review history
+
+| Round | Date | Blocking | Polish | What changed |
+|---|---|---|---|---|
+| 1 | 2026-12-04 | 21 | 2 | Authorization matrix; one global lock order with account-row share locks for audience checks and retries on deadlock; moderation's `account_guard` serializes request and rate limits; commits deduplicated by hash before freshness; `Idempotency-Key` on creating endpoints; bootstrap from the first `commit` row (protocol §10); structural rows exempt from blocks; DM and group request lifecycles with limits; `conversation_state`, `request_accepted`, `block` and `void` rows; server-visible `retract_seq` and `unread_items` for recounting; a monotonic `account_read`; one-snapshot queue pages, `meta` events and the processed-row rule; stream generations; attachment failures never block acknowledgement; a finalize state machine; `group_meta` optional with a creation photo sequence; a `sync` kind for deletion, mark unread and preferences (protocol §9); per-endpoint size limits; the NSE's single-row fetch for unsend and fetch hints; fixtures fixed; push members per kind; delivery guarantees stated separately. Also aligned with the auth and moderation lanes: flat error body, `retry_after_s`, unbound sessions and enrollment, sign-out and deletion in auth, invites and reports in moderation's terms |
+| 2 | 2026-12-04 | 14 | 2 | Enrollment retries replay the stored answer to the newly bound session; idempotency keys hash method, path and body and commit with their effect; commit dedup binds its companion bundle; a commit and its bundle take one lock set; enrollment re-reads conversations under the identity lock; recipients' `account_guard` rows lock for group-request limits, and create runs add's checks; DM request generations; blocks serialize with sends through `account_identity` locks, push workers re-check on claim, typing dropped; one counting predicate (the notifications precedence table) per account; expiry deletes only a contiguous prefix; chain recovery after gaps (protocol §10 rule 4); `replaced` never reconnects on a timer; fenced finalize attempts; the NSE's clear-push branch (protocol §8); push fixtures and optional `relevance-score` fixed. Plan §14's delivery proof and the UX plan's "2 new" sentence corrected |
+| 3 | 2026-12-04 | 4 | 0 | Idempotency stores only 2xx and final refusals, with rules for when to use a fresh key; request deletion requires state `request` and the current generation, which state rows carry; gap recovery also runs from an envelope (protocol §10 rule 4); typing targets must be current members' current devices. The brief's three-round limit was reached; these fixes had no fourth review |

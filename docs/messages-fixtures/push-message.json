@@ -1,0 +1,32 @@
+{
+  "_headers": {
+    "apns-collapse-id": "m.CQ-WkdKb1nN3-IxWdD_zZg",
+    "apns-expiration": "1796947200",
+    "apns-priority": "10",
+    "apns-push-type": "alert",
+    "apns-topic": "<bundle id>"
+  },
+  "_push_secret_hex": "bb3ca9472c993d1a725bc511d210a1b5241bc88061d7a65d7158cc0083bb7025",
+  "aps": {
+    "alert": {
+      "loc-key": "NEW_MESSAGE"
+    },
+    "badge": 3,
+    "category": "msg",
+    "interruption-level": "active",
+    "mutable-content": 1,
+    "relevance-score": 0.8,
+    "sound": "default",
+    "target-content-id": "CQ-WkdKb1nN3-IxWdD_zZg",
+    "thread-id": "CQ-WkdKb1nN3-IxWdD_zZg"
+  },
+  "p": {
+    "e": "IEV9Sx9HQ37PteT63RXL6hG_2CDcueSO78sEva5INXds_EMB1RllKhvz_pNPViMlSzmDR4Ca-Z9VBCCicXabmGg6MCqjMXlaUO39wFgk4rhpIAQHOCdUt0--GYuEYnsrfCwwz9EP9UH3ZzJ0tZ4UOwbLR1RCti296BVKnrEuhlcXwZsxAF39Pw4E6cTezIaMCsQL1HsGNYh5SRqEIlbUxVOFzzF2-i1z9yBqdIlk1ZX6M2aiIm02dEmzYJDzRnc-Zrx5_RlGBG3qCsIVa2tOXnwTEg1FT5wmVqr3tdTD5th43lhOQ6bYdRNpphwfWYfWdYDIh2QhfN1BQqMsXVF54c941L0k1aeliwP3Y3OvAi3hh_-1qWJFYlZr_07ShkU1Jc2A1giyNZ_Q3sA3Tol5fzBQUk1xESZMl2w5rfyOixq-oH8Fjv2miyUl5Ux9jU9SQYKHjo4_f4AwLn1wokGyDxr5D8a-98-S7Xu16CTQ44rbtVzDs49IVIWRYR0ZzD-3JyYFrVXFWnm_4vLwT7NccW0wBIBVicw3LRWQgoS4HFxlMHn3pW9Qcsshy6r18aJEM1RwJWyC6SKmBSMkytLAi9oKIuhhP1lTIvdAVbR1IckT_Fx2LNwFAo1boRZLcbmlvEcN8lFrzNW9fOwj7740Z3o84nB8qSiLpIS9ZTBm0Zt2Q3U_raTdFpsnd7OuXqLWtrcdgKxYet_8lmNKb_t04Qj2_BbEZGZPsRHJeTFlTg4nhuOPzM7d7XD5l2JNB9MH",
+    "k": "m",
+    "n": 1,
+    "r": "CQ-WkdKb1nN3-IxWdD_zZg",
+    "rs": 41,
+    "s": 42,
+    "w": 0
+  }
+}

@@ -1698,6 +1698,15 @@ whole suite: `PLAIN_SQLITE_BACKEND=grdb|native`, default native).
   migrate 2.355/2.150 ms 0.91; trivial read p50 20.04/8.709 µs 0.43, p95 36.67/14.29 µs 0.39;
   observation p50 23.46/15.08 µs 0.64, p95 41.50/29.67 µs 0.71; footprint growth 4.625/4.453 MB
   0.96.
+- **K17. Close joins every retiring handle (Z8).** A reader that leaves `idle` and `inUse`
+  without being closed yet (detached by `close()` or `releaseMemory()`, released after close, or
+  still opening) stays counted in one `DispatchGroup` until `sqlite3_close_v2` returned (or its
+  open failed). Every `close()` waits on that group after closing what it detached, so concurrent
+  closes, a close racing a memory release, and a close racing a late opener all return only once
+  no handle is open. Tests pause between detach and close and check that no file descriptor into
+  the database folder is left when `close()` returns. Reentrant close (from inside a read or a
+  write) is unsupported, as in GRDB, and has no precondition: Storage never closes. The exit test
+  `aStatementWithNoListenerRecordsNothing` is disabled under TSan and ASan (see K16).
 
 ### Deviations recorded by lane F (the freeze as built)
 

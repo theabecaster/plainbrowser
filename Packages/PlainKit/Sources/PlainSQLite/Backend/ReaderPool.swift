@@ -30,18 +30,16 @@ final class ReaderPool: @unchecked Sendable {
         var nextIndex = 0
         var needsMemoryRelease: Set<ObjectIdentifier> = []
         var closed = false
-        /// Left when the last reader that was opening at `close()` has finished opening.
-        var openingDone: DispatchGroup?
-
-        /// The group to leave, once: when the last opening reader finished after `close()`.
-        mutating func takeOpeningDone() -> DispatchGroup? {
-            guard opening == 0 else { return nil }
-            defer { openingDone = nil }
-            return openingDone
-        }
     }
 
     private let state = Mutex(State())
+    /// Every handle the pool may still hold outside `idle` and `inUse`: a reader opening, or one
+    /// detached to be closed (by `close`, memory release or a release after close). Entered under
+    /// the lock when the handle leaves the sets (or the open is reserved), left once its open or
+    /// close finished. Every `close()` waits for it, so none returns while a handle is open.
+    private let retiring = DispatchGroup()
+    /// Test hook: runs right before a detached reader is closed.
+    private let beforeRetiredClose: (@Sendable () -> Void)?
     let maximumCount: Int
     private let label: String
     private let openConnection: @Sendable () throws -> NativeConnection
@@ -54,12 +52,14 @@ final class ReaderPool: @unchecked Sendable {
         label: String,
         hops: HopCounter,
         afterPendingIssued: (@Sendable (UInt64) async -> Void)? = nil,
+        beforeRetiredClose: (@Sendable () -> Void)? = nil,
         open: @escaping @Sendable () throws -> NativeConnection
     ) {
         precondition(maximumCount > 0)
         self.maximumCount = maximumCount
         self.label = label
         self.afterPendingIssued = afterPendingIssued
+        self.beforeRetiredClose = beforeRetiredClose
         self.hops = hops
         openConnection = open
     }
@@ -76,6 +76,7 @@ final class ReaderPool: @unchecked Sendable {
             }
             if state.opened + state.opening < maximumCount {
                 state.opening += 1
+                retiring.enter()
                 return .open
             }
             let id = state.nextID
@@ -116,6 +117,7 @@ final class ReaderPool: @unchecked Sendable {
                             if state.opened + state.opening < maximumCount {
                                 state.waiters[id] = nil
                                 state.opening += 1
+                                retiring.enter()
                                 return .open
                             }
                             state.waiters[id] = .waiting(resumer)
@@ -171,6 +173,7 @@ final class ReaderPool: @unchecked Sendable {
             }
             if state.opened + state.opening < maximumCount {
                 state.opening += 1
+                retiring.enter()
                 return .open
             }
             let id = state.nextID
@@ -197,32 +200,35 @@ final class ReaderPool: @unchecked Sendable {
         SerialConnection.open(label: "\(label).reader.\(index)", hops: hops, open: openConnection) { [self] result in
             switch result {
             case .success(let reader):
-                let (closed, openingDone) = state.withLock { state in
+                let closed = state.withLock { state in
                     state.opening -= 1
-                    if state.closed { return (true, state.takeOpeningDone()) }
+                    if state.closed { return true }
                     state.opened += 1
                     state.inUse[ObjectIdentifier(reader)] = reader
-                    return (false, nil)
+                    return false
                 }
                 if closed {
-                    reader.onQueueNow { try? $0.close() }
-                    openingDone?.leave()
+                    // Still counted in `retiring`: no `close()` returns before this handle closed.
+                    retire(reader)
                     resumer(.failure(CancellationError()))
                 } else {
+                    // `close()` now finds it in `inUse`.
+                    retiring.leave()
                     resumer(.success(reader))
                 }
             case .failure(let error):
                 // The slot is free again: let the first waiter try its own open.
-                let (next, openingDone): (Resumer?, DispatchGroup?) = state.withLock { state in
+                let next: Resumer? = state.withLock { state in
                     state.opening -= 1
-                    if state.closed { return (nil, state.takeOpeningDone()) }
-                    guard !state.order.isEmpty else { return (nil, nil) }
+                    if state.closed { return nil }
+                    guard !state.order.isEmpty else { return nil }
                     let id = state.order.removeFirst()
-                    guard case .waiting(let resumer) = state.waiters.removeValue(forKey: id) else { return (nil, nil) }
+                    guard case .waiting(let resumer) = state.waiters.removeValue(forKey: id) else { return nil }
                     state.opening += 1
-                    return (resumer, nil)
+                    retiring.enter()
+                    return resumer
                 }
-                openingDone?.leave()
+                retiring.leave()
                 if let next { startOpen(for: next) }
                 resumer(.failure(error))
             }
@@ -241,6 +247,7 @@ final class ReaderPool: @unchecked Sendable {
             if state.closed {
                 state.inUse[id] = nil
                 state.opened -= 1
+                retiring.enter()
                 return .close
             }
             while !state.order.isEmpty {
@@ -254,7 +261,7 @@ final class ReaderPool: @unchecked Sendable {
             return .idle
         }
         switch outcome {
-        case .close: reader.onQueueNow { try? $0.close() }
+        case .close: retire(reader)
         case .handoff(let resumer): resumer(.success(reader))
         case .idle: break
         }
@@ -269,19 +276,33 @@ final class ReaderPool: @unchecked Sendable {
             state.idle = []
             state.opened -= detached.count
             state.needsMemoryRelease.formUnion(state.inUse.keys)
+            for _ in detached { retiring.enter() }
             return detached
         }
         for reader in detached {
+            beforeRetiredClose?()
             await reader.onQueue { try? $0.close() }
+            retiring.leave()
         }
+    }
+
+    /// Closes a reader that left `idle` and `inUse` with `retiring` entered, then leaves it.
+    /// Runs on the reader's queue.
+    private func retire(_ reader: SerialConnection) {
+        beforeRetiredClose?()
+        reader.onQueueNow { try? $0.close() }
+        retiring.leave()
     }
 
     /// Closes every reader and returns once all are closed, as GRDB's pool barrier does: idle
     /// readers at once, a reader in use once its read ended (its serial queue runs the close after
     /// it), a reader still opening once it opened. Every parked waiter gets `CancellationError`;
-    /// `acquire()` throws from now on. Never call it from inside a read: it would wait for itself.
+    /// `acquire()` throws from now on. Concurrent calls all return only once every handle the
+    /// pool held is closed, including readers another `close()` or `releaseMemory()` detached.
+    /// Reentrant close is unsupported, as in GRDB: never call it from inside a read or a write,
+    /// it would wait for itself. Storage never closes.
     func close() throws {
-        let (detached, busy, resumers, openingDone) = state.withLock { state in
+        let (detached, busy, resumers) = state.withLock { state in
             state.closed = true
             let detached = state.idle
             state.idle = []
@@ -291,21 +312,23 @@ final class ReaderPool: @unchecked Sendable {
                 if case .waiting(let resumer) = state.waiters.removeValue(forKey: id) { resumers.append(resumer) }
             }
             state.order = []
-            if state.opening > 0 && state.openingDone == nil {
-                let group = DispatchGroup()
-                group.enter()
-                state.openingDone = group
-            }
-            return (detached, Array(state.inUse.values), resumers, state.opening > 0 ? state.openingDone : nil)
+            for _ in detached { retiring.enter() }
+            return (detached, Array(state.inUse.values), resumers)
         }
         for resumer in resumers { resumer(.failure(CancellationError())) }
         var firstError: (any Error)?
         // A reader in use is closed here or by its own release, whichever runs first on its queue;
         // the second close does nothing.
-        for reader in detached + busy {
+        for reader in detached {
+            beforeRetiredClose?()
+            do { try reader.closeSync() } catch { firstError = firstError ?? error }
+            retiring.leave()
+        }
+        for reader in busy {
             do { try reader.closeSync() } catch { firstError = firstError ?? error }
         }
-        openingDone?.wait()
+        // Readers opening, and readers another caller detached, until their handles closed.
+        retiring.wait()
         if let firstError { throw firstError }
     }
 

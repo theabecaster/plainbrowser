@@ -15,12 +15,13 @@ import Testing
         init(
             readerCount: Int,
             afterPendingIssued: (@Sendable (UInt64) async -> Void)? = nil,
-            openReader: (@Sendable () throws -> Void)? = nil
+            openReader: (@Sendable () throws -> Void)? = nil,
+            beforeRetiredClose: (@Sendable () -> Void)? = nil
         ) throws {
             directory = try TestFolders.make("PlainSQLiteTests")
             pool = try NativeDatabasePool(
                 path: directory.appending(path: "db.sqlite").path, label: "ReaderPoolTests", readerCount: readerCount,
-                afterPendingIssued: afterPendingIssued, openReader: openReader, prepare: { _ in }
+                afterPendingIssued: afterPendingIssued, openReader: openReader, beforeRetiredClose: beforeRetiredClose, prepare: { _ in }
             )
             try pool.bootstrapWrite { db in try db.execute(sql: "CREATE TABLE t (x); INSERT INTO t VALUES (1)") }
         }
@@ -262,6 +263,121 @@ import Testing
         #expect(database.pool.readers.snapshot.opened == 0)
         await #expect(throws: DatabaseError.self) { try await database.count() }
         await #expect(throws: DatabaseError.self) { try await database.pool.write { _ in } }
+    }
+
+    // MARK: Close joins every retiring handle (Z8)
+
+    /// Pauses the first detached reader between its detach and its actual close.
+    final class Gate: Sendable {
+        let paused = Signal()
+        let resume = DispatchSemaphore(value: 0)
+        private let calls = Atomic<Int>(0)
+
+        var hook: @Sendable () -> Void {
+            { [self] in
+                guard calls.add(1, ordering: .sequentiallyConsistent).oldValue == 0 else { return }
+                paused.fire()
+                resume.wait()
+            }
+        }
+    }
+
+    /// Runs `pool.close()` on its own thread. `done` fires on return; `closedAll` records
+    /// whether every handle was closed by then: no file descriptor of this process still points
+    /// into the database's folder.
+    final class Closer: Sendable {
+        let done = Signal()
+        let returned = Atomic<Bool>(false)
+        let closedAll = Atomic<Bool>(false)
+
+        init(_ database: Pool) {
+            let folder = Closer.realPath(database.directory)
+            Thread.detachNewThread { [self] in
+                do { try database.pool.close() } catch { Issue.record("close threw \(error)") }
+                closedAll.store(Self.openFiles(in: folder) == 0, ordering: .sequentiallyConsistent)
+                returned.store(true, ordering: .sequentiallyConsistent)
+                done.fire()
+            }
+        }
+
+        /// The folder's path as `F_GETPATH` reports it (`/private/var/...`, not `/var/...`).
+        static func realPath(_ url: URL) -> String {
+            guard let resolved = realpath(url.path, nil) else { return url.path }
+            defer { free(resolved) }
+            return String(cString: resolved)
+        }
+
+        /// Open file descriptors of this process inside `folder` (database, WAL and shm files).
+        static func openFiles(in folder: String) -> Int {
+            var count = 0
+            var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+            for fd in 0..<getdtablesize() where fcntl(fd, F_GETPATH, &path) == 0 {
+                if String(cString: path).hasPrefix(folder + "/") { count += 1 }
+            }
+            return count
+        }
+
+        var hasReturned: Bool { returned.load(ordering: .sequentiallyConsistent) }
+        var hadClosedAll: Bool { closedAll.load(ordering: .sequentiallyConsistent) }
+    }
+
+    /// Close A detaches the idle reader and pauses before closing it; close B must not return
+    /// until A closed it.
+    @Test func concurrentClosesWaitForEachOthersReaders() async throws {
+        let gate = Gate()
+        let database = try Pool(readerCount: 2, beforeRetiredClose: gate.hook)
+        _ = try await database.count()
+        let folder = Closer.realPath(database.directory)
+        #expect(Closer.openFiles(in: folder) > 0)
+        let first = Closer(database)
+        await gate.paused.wait()
+        let second = Closer(database)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!second.hasReturned, "a close returned while another close still held a reader open")
+        #expect(!first.hasReturned)
+        gate.resume.signal()
+        await first.done.wait()
+        await second.done.wait()
+        #expect(first.hadClosedAll && second.hadClosedAll)
+    }
+
+    /// Memory release detaches the idle reader and pauses before closing it; a close must wait.
+    @Test func closeWaitsForAMemoryReleaseInProgress() async throws {
+        let gate = Gate()
+        let database = try Pool(readerCount: 2, beforeRetiredClose: gate.hook)
+        _ = try await database.count()
+        let releasing = Task { await database.pool.releaseMemory() }
+        await gate.paused.wait()
+        let closer = Closer(database)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!closer.hasReturned, "close returned while memory release held a reader open")
+        gate.resume.signal()
+        await releasing.value
+        await closer.done.wait()
+        #expect(closer.hadClosedAll)
+    }
+
+    /// A reader finishes opening after close: close waits until that late handle is closed too.
+    @Test func closeWaitsForALateOpenerToCloseItsHandle() async throws {
+        let gate = Gate()
+        let openGo = DispatchSemaphore(value: 0)
+        let opening = Signal()
+        let database = try Pool(readerCount: 1, openReader: {
+            opening.fire()
+            openGo.wait()
+        }, beforeRetiredClose: gate.hook)
+        let read = Task { try await database.count() }
+        await opening.wait()
+        let closer = Closer(database)
+        try await database.until { _ in database.pool.readers.isClosed }
+        openGo.signal()
+        await gate.paused.wait()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!closer.hasReturned, "close returned while a late opener held its handle open")
+        gate.resume.signal()
+        await closer.done.wait()
+        #expect(closer.hadClosedAll)
+        _ = await read.result
     }
 
     /// Memory release closes idle readers at once and marks the ones in use; both kinds keep

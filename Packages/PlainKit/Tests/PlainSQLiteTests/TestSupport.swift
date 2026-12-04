@@ -137,3 +137,13 @@ final class Collector<Value: Sendable>: Sendable {
 let endlessCountSQL = """
     WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c LIMIT 300000000) SELECT count(*) FROM c
     """
+
+/// Whether this test process runs under ThreadSanitizer or AddressSanitizer: their runtimes
+/// export these entry points only when loaded.
+enum Sanitizers {
+    static let active: Bool = {
+        let process = dlopen(nil, RTLD_NOW)
+        defer { dlclose(process) }
+        return dlsym(process, "__tsan_init") != nil || dlsym(process, "__asan_init") != nil
+    }()
+}

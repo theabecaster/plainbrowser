@@ -1,5 +1,5 @@
 import Foundation
-import GRDB
+import PlainSQLite
 import SQLite3
 @testable import Storage
 import Synchronization
@@ -43,7 +43,7 @@ enum HarnessBackend {
         to writer: any DatabaseWriter, _ handler: @escaping @Sendable (RawStatement) -> Void
     ) throws -> Unmanaged<TraceBox> {
         let box = Unmanaged.passRetained(TraceBox(handler))
-        try writer.writeWithoutTransaction { db in
+        try writer.bootstrapWrite { db in
             sqlite3_trace_v2(db.sqliteConnection, UInt32(SQLITE_TRACE_STMT), { _, context, p, x in
                 guard let context, let p else { return 0 }
                 let box = Unmanaged<TraceBox>.fromOpaque(context).takeUnretainedValue()
@@ -72,7 +72,7 @@ enum HarnessBackend {
     }
 
     static func detachTrace(from writer: any DatabaseWriter, _ token: Unmanaged<TraceBox>) throws {
-        try writer.writeWithoutTransaction { db in _ = sqlite3_trace_v2(db.sqliteConnection, 0, nil, nil) }
+        try writer.bootstrapWrite { db in _ = sqlite3_trace_v2(db.sqliteConnection, 0, nil, nil) }
         token.release()
     }
 
@@ -109,15 +109,5 @@ enum HarnessBackend {
             })
         }
         return (columns, rows)
-    }
-
-    /// A configuration whose connections answer `plain_sync_tracking()` as `AppDatabase`'s do,
-    /// for databases the harness makes without `AppDatabase` (migrations, fixtures).
-    static func configuration(tracking: Bool = false) -> Configuration {
-        let flags = SyncFlags()
-        flags.setTracking(tracking)
-        var configuration = Configuration()
-        configuration.prepareDatabase { db in flags.register(in: db) }
-        return configuration
     }
 }

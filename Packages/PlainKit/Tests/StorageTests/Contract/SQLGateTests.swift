@@ -200,7 +200,7 @@ import Testing
                 INSERT INTO noteSearch(rowid, text) VALUES (new.id, new.text); END
                 """)
         }
-        let recorder = try SQLRecorder(writer: queue)
+        let recorder = try SQLRecorder(grdb: queue)
         try queue.writeWithoutTransaction { db in
             try db.execute(sql: "-- explanation\nSELECT count(*) FROM note")
             try db.execute(sql: "INSERT INTO note (text) VALUES ('SELECT k, v FROM ''main''.''noteSearch_config''')")

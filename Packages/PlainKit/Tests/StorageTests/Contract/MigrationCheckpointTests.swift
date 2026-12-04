@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import GRDB
+import PlainSQLite
 @testable import Storage
 import Testing
 
@@ -35,18 +36,18 @@ struct MigrationCheckpoint: Codable, Equatable {
     ]
 
     @Test func everyMigrationMatchesItsCheckpoint() throws {
-        let migrator = AppDatabase.migrator
+        let migrator = AppDatabase.grdbMigrator
         let queue = try DatabaseQueue(configuration: HarnessBackend.configuration())
-        let recorder = try SQLRecorder(writer: queue)
+        let recorder = try SQLRecorder(grdb: queue)
         defer { try? recorder.detach() }
-        var last = try queue.read { try TableDumper.dump($0) }
+        var last = try queue.read { try TableDumper.dump($0.plain) }
         var seen: [String] = []
         for (order, identifier) in migrator.migrations.enumerated() {
             _ = recorder.take()
             try migrator.migrate(queue, upTo: identifier)
             let statements = recorder.take()
             let (schema, dumps) = try recorder.whileMuted {
-                try queue.read { db in (try SchemaSnapshot.read(db), try TableDumper.dump(db)) }
+                try queue.read { db in (try SchemaSnapshot.read(db.plain), try TableDumper.dump(db.plain)) }
             }
             var changed: [String: TableDump] = [:]
             for (table, dump) in dumps where last[table] != dump && table != "grdb_migrations" { changed[table] = dump }
@@ -59,7 +60,7 @@ struct MigrationCheckpoint: Codable, Equatable {
             try recorder.whileMuted {
                 try queue.write { db in for sql in Self.seeds[identifier] ?? [] { try db.execute(sql: sql) } }
             }
-            last = try recorder.whileMuted { try queue.read { try TableDumper.dump($0) } }
+            last = try recorder.whileMuted { try queue.read { try TableDumper.dump($0.plain) } }
             seen.append(identifier)
         }
         #expect(seen == migrator.migrations && seen.count == 25)
@@ -68,7 +69,7 @@ struct MigrationCheckpoint: Codable, Equatable {
         let (places, appearance, checked) = try queue.write { db in
             (try Int.fetchOne(db, sql: "SELECT count(*) FROM historyPlace"),
              try String.fetchOne(db, sql: "SELECT appearance FROM sitePageAppearance WHERE site = 'dark.example'"),
-             try FTSIntegrity.check(db))
+             try FTSIntegrity.check(db.plain))
         }
         // Three: the v2 loop keeps "not a url", which Foundation's `URL(string:)` accepts (percent-encoded).
         #expect(places == 3)
@@ -79,11 +80,11 @@ struct MigrationCheckpoint: Codable, Equatable {
     /// v12 with more than `searchIndexInlineLimit` pages takes the background branch: the first
     /// index stays and the ordered one starts empty. Its SQL is captured on its own.
     @Test func v12TakesTheBackgroundBranchOnALargeHistory() throws {
-        let migrator = AppDatabase.migrator
+        let migrator = AppDatabase.grdbMigrator
         let queue = try DatabaseQueue(configuration: HarnessBackend.configuration())
         try migrator.migrate(queue, upTo: "v11.sitePageAppearance")
-        try queue.write { db in try FixtureContent.seedPlaces(FixedChoices.searchIndexInlineLimit + 1, in: db) }
-        let recorder = try SQLRecorder(writer: queue)
+        try queue.write { db in try FixtureContent.seedPlaces(FixedChoices.searchIndexInlineLimit + 1, in: db.plain) }
+        let recorder = try SQLRecorder(grdb: queue)
         defer { try? recorder.detach() }
         try migrator.migrate(queue, upTo: "v12.historyRanked")
         let statements = SQLRecorder.captured(recorder.take(), normalizer: Normalizer(window: Date.distantPast ... Date.distantPast), ordered: true)

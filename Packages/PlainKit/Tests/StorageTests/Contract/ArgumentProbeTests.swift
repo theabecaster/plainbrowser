@@ -10,7 +10,7 @@ import Testing
     func capture(_ sql: String, _ arguments: StatementArguments) throws -> (RawStatement, [CapturedValue]) {
         let queue = try DatabaseQueue()
         try queue.write { db in try db.execute(sql: "CREATE TABLE p (a, b, c, d)") }
-        let recorder = try SQLRecorder(writer: queue)
+        let recorder = try SQLRecorder(grdb: queue)
         defer { try? recorder.detach() }
         try queue.write { db in try db.execute(sql: sql, arguments: arguments) }
         let statement = try #require(recorder.take().first { !$0.sql.hasPrefix("BEGIN") && !$0.sql.hasPrefix("COMMIT") })

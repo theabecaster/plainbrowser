@@ -1,5 +1,5 @@
 import Foundation
-import GRDB
+import PlainSQLite
 @testable import Storage
 import Synchronization
 import Testing
@@ -162,7 +162,7 @@ final class ScenarioRun {
     }
 
     private func dumpNow() throws -> [String: TableDump] {
-        try recorder.whileMuted { try database.writer.read { db in try TableDumper.dump(db) } }
+        try recorder.whileMuted { try database.writer.bootstrapRead { db in try TableDumper.dump(db) } }
     }
 
     /// Runs `body` as one labeled step: its result (or error type), its statements, and the

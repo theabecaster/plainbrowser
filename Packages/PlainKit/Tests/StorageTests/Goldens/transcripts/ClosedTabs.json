@@ -1833,122 +1833,7 @@
       ]
     },
     {
-      "call" : "drop b2 (top)",
-      "dumps" : {
-        "closedTab" : {
-          "columns" : [
-            "rowID",
-            "batchID",
-            "tabPosition",
-            "closedAt",
-            "id",
-            "windowID",
-            "windowIndex",
-            "previousTabID",
-            "pane",
-            "wasFocused",
-            "url",
-            "title",
-            "openerID",
-            "isPinned",
-            "createdAt",
-            "lastActiveAt",
-            "thumbnailFile",
-            "thumbnailRevision",
-            "profileID",
-            "splitID",
-            "splitSide",
-            "splitFocused"
-          ],
-          "rows" : [
-            [
-              "integer:7",
-              "text:30303030303030302d303030302d343030302d383030302d303030303030303030343033",
-              "integer:0",
-              "text:323032342d30332d30312030303a30353a30302e303030",
-              "text:30303030303030302d303030302d343030302d383030302d303030303030303030303035",
-              "text:30303030303030302d303030302d343030302d383030302d303030303030303030313030",
-              "integer:0",
-              "null",
-              "null",
-              "integer:0",
-              "text:68747470733a2f2f74352e6578616d706c652f706167653f6e3d35",
-              "text:5468697264",
-              "null",
-              "integer:0",
-              "text:323032342d30332d30312030303a30303a30352e303030",
-              "text:323032342d30332d30312030303a30303a30352e303030",
-              "null",
-              "null",
-              "text:30303030303030302d303030302d303030302d303030302d303030303030303030303031",
-              "null",
-              "null",
-              "integer:0"
-            ]
-          ]
-        }
-      },
-      "ordered" : true,
-      "result" : {
-
-      },
-      "statements" : [
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
-          "index" : 0,
-          "kind" : "transaction",
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "BEGIN IMMEDIATE TRANSACTION"
-        },
-        {
-          "decodedArguments" : [
-            "text:00000000-0000-4000-8000-000000000402"
-          ],
-          "expanded" : "DELETE FROM \"closedTab\" WHERE \"batchID\" = '00000000-0000-4000-8000-000000000402'",
-          "index" : 1,
-          "kind" : "application",
-          "parameterNames" : [
-            null
-          ],
-          "readonly" : false,
-          "sql" : "DELETE FROM \"closedTab\" WHERE \"batchID\" = ?"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "SELECT id FROM tab UNION SELECT id FROM closedTab",
-          "index" : 2,
-          "kind" : "application",
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "SELECT id FROM tab UNION SELECT id FROM closedTab"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "COMMIT TRANSACTION",
-          "index" : 3,
-          "kind" : "transaction",
-          "parameterNames" : [
-
-          ],
-          "readonly" : true,
-          "sql" : "COMMIT TRANSACTION"
-        }
-      ]
-    },
-    {
-      "call" : "clear stack",
+      "call" : "clear stack (b3 and b2)",
       "dumps" : {
         "closedTab" : {
           "columns" : [
@@ -1980,7 +1865,7 @@
           ]
         }
       },
-      "ordered" : true,
+      "ordered" : false,
       "result" : {
 
       },
@@ -2000,16 +1885,18 @@
         },
         {
           "decodedArguments" : [
+            "text:00000000-0000-4000-8000-000000000402",
             "text:00000000-0000-4000-8000-000000000403"
           ],
-          "expanded" : "DELETE FROM \"closedTab\" WHERE \"batchID\" = '00000000-0000-4000-8000-000000000403'",
+          "expanded" : "DELETE FROM \"closedTab\" WHERE \"batchID\" IN ('00000000-0000-4000-8000-000000000402', '00000000-0000-4000-8000-000000000403')",
           "index" : 1,
           "kind" : "application",
           "parameterNames" : [
+            null,
             null
           ],
           "readonly" : false,
-          "sql" : "DELETE FROM \"closedTab\" WHERE \"batchID\" = ?"
+          "sql" : "DELETE FROM \"closedTab\" WHERE \"batchID\" IN (?, ?)"
         },
         {
           "decodedArguments" : [

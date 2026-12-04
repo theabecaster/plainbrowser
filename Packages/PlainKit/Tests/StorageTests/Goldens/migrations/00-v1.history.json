@@ -58,6 +58,7 @@
       ],
       "expanded" : "CREATE TABLE IF NOT EXISTS grdb_migrations (identifier TEXT NOT NULL PRIMARY KEY)",
       "index" : 0,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -70,6 +71,7 @@
       ],
       "expanded" : "SELECT identifier FROM grdb_migrations",
       "index" : 1,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -82,6 +84,7 @@
       ],
       "expanded" : "SELECT identifier FROM grdb_migrations",
       "index" : 2,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -94,6 +97,7 @@
       ],
       "expanded" : "PRAGMA foreign_keys",
       "index" : 3,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -106,6 +110,7 @@
       ],
       "expanded" : "PRAGMA foreign_keys = OFF",
       "index" : 4,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -118,6 +123,7 @@
       ],
       "expanded" : "BEGIN IMMEDIATE TRANSACTION",
       "index" : 5,
+      "kind" : "transaction",
       "parameterNames" : [
 
       ],
@@ -130,6 +136,7 @@
       ],
       "expanded" : "CREATE TABLE \"historyVisit\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"url\" TEXT NOT NULL, \"title\" TEXT, \"visitedAt\" DATETIME NOT NULL);",
       "index" : 6,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -142,6 +149,7 @@
       ],
       "expanded" : " CREATE INDEX \"historyVisit_on_visitedAt\" ON \"historyVisit\"(\"visitedAt\")",
       "index" : 7,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -154,6 +162,7 @@
       ],
       "expanded" : "INSERT INTO grdb_migrations (identifier) VALUES ('v1.history')",
       "index" : 8,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -166,6 +175,7 @@
       ],
       "expanded" : "PRAGMA foreign_key_check",
       "index" : 9,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -178,6 +188,7 @@
       ],
       "expanded" : "COMMIT TRANSACTION",
       "index" : 10,
+      "kind" : "transaction",
       "parameterNames" : [
 
       ],
@@ -190,6 +201,7 @@
       ],
       "expanded" : "PRAGMA foreign_keys = ON",
       "index" : 11,
+      "kind" : "application",
       "parameterNames" : [
 
       ],

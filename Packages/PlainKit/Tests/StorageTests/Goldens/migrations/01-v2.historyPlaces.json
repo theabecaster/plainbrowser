@@ -160,6 +160,7 @@
       ],
       "expanded" : "CREATE TABLE IF NOT EXISTS grdb_migrations (identifier TEXT NOT NULL PRIMARY KEY)",
       "index" : 0,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -172,6 +173,7 @@
       ],
       "expanded" : "SELECT identifier FROM grdb_migrations",
       "index" : 1,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -184,6 +186,7 @@
       ],
       "expanded" : "SELECT identifier FROM grdb_migrations",
       "index" : 2,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -196,6 +199,7 @@
       ],
       "expanded" : "PRAGMA foreign_keys",
       "index" : 3,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -208,6 +212,7 @@
       ],
       "expanded" : "PRAGMA foreign_keys = OFF",
       "index" : 4,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -220,6 +225,7 @@
       ],
       "expanded" : "BEGIN IMMEDIATE TRANSACTION",
       "index" : 5,
+      "kind" : "transaction",
       "parameterNames" : [
 
       ],
@@ -232,6 +238,7 @@
       ],
       "expanded" : "CREATE INDEX \"historyVisit_on_url\" ON \"historyVisit\"(\"url\")",
       "index" : 6,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -244,6 +251,7 @@
       ],
       "expanded" : "CREATE TABLE \"historyPlace\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"url\" TEXT NOT NULL UNIQUE, \"address\" TEXT NOT NULL, \"title\" TEXT, \"visitCount\" INTEGER NOT NULL, \"lastVisitedAt\" DATETIME NOT NULL, \"frecency\" DOUBLE NOT NULL);",
       "index" : 7,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -256,6 +264,7 @@
       ],
       "expanded" : " CREATE INDEX \"historyPlace_on_frecency\" ON \"historyPlace\"(\"frecency\")",
       "index" : 8,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -268,6 +277,7 @@
       ],
       "expanded" : "SELECT QUOTE('unicode61')",
       "index" : 9,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -280,6 +290,7 @@
       ],
       "expanded" : "SELECT QUOTE('remove_diacritics')",
       "index" : 10,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -292,6 +303,7 @@
       ],
       "expanded" : "SELECT QUOTE('2')",
       "index" : 11,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -304,6 +316,7 @@
       ],
       "expanded" : "SELECT QUOTE('''unicode61'' ''remove_diacritics'' ''2''')",
       "index" : 12,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -316,6 +329,7 @@
       ],
       "expanded" : "SELECT QUOTE('historyPlace')",
       "index" : 13,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -328,6 +342,7 @@
       ],
       "expanded" : "SELECT QUOTE('id')",
       "index" : 14,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -340,6 +355,7 @@
       ],
       "expanded" : "SELECT QUOTE('1 2')",
       "index" : 15,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -352,6 +368,7 @@
       ],
       "expanded" : "SAVEPOINT grdb",
       "index" : 16,
+      "kind" : "transaction",
       "parameterNames" : [
 
       ],
@@ -364,6 +381,7 @@
       ],
       "expanded" : "CREATE VIRTUAL TABLE \"historySearch\" USING fts5(title, address, tokenize='''unicode61'' ''remove_diacritics'' ''2''', content='historyPlace', content_rowid='id', prefix='1 2')",
       "index" : 17,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -374,104 +392,9 @@
       "decodedArguments" : [
 
       ],
-      "expanded" : "",
-      "index" : 18,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- CREATE TABLE 'main'.'historySearch_data'(id INTEGER PRIMARY KEY, block BLOB)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 19,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- CREATE TABLE 'main'.'historySearch_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 20,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'historySearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 21,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'historySearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 22,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- CREATE TABLE 'main'.'historySearch_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 23,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- CREATE TABLE 'main'.'historySearch_config'(k PRIMARY KEY, v) WITHOUT ROWID"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 24,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'historySearch_config' VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 25,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- SELECT k, v FROM 'main'.'historySearch_config'"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
       "expanded" : "CREATE TRIGGER \"__historySearch_ai\" AFTER INSERT ON \"historyPlace\" BEGIN\n    INSERT INTO \"historySearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\");\nEND;",
-      "index" : 26,
+      "index" : 18,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -483,7 +406,8 @@
 
       ],
       "expanded" : "\nCREATE TRIGGER \"__historySearch_ad\" AFTER DELETE ON \"historyPlace\" BEGIN\n    INSERT INTO \"historySearch\"(\"historySearch\", \"rowid\", \"title\", \"address\") VALUES('delete', old.\"id\", old.\"title\", old.\"address\");\nEND;",
-      "index" : 27,
+      "index" : 19,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -495,7 +419,8 @@
 
       ],
       "expanded" : "\nCREATE TRIGGER \"__historySearch_au\" AFTER UPDATE ON \"historyPlace\" BEGIN\n    INSERT INTO \"historySearch\"(\"historySearch\", \"rowid\", \"title\", \"address\") VALUES('delete', old.\"id\", old.\"title\", old.\"address\");\n    INSERT INTO \"historySearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\");\nEND;",
-      "index" : 28,
+      "index" : 20,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -507,7 +432,8 @@
 
       ],
       "expanded" : "INSERT INTO \"historySearch\"(\"historySearch\") VALUES('rebuild')",
-      "index" : 29,
+      "index" : 21,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -518,128 +444,9 @@
       "decodedArguments" : [
 
       ],
-      "expanded" : "",
-      "index" : 30,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- DELETE FROM 'main'.'historySearch_data';"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 31,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- DELETE FROM 'main'.'historySearch_idx';"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 32,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- DELETE FROM 'main'.'historySearch_docsize';"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 33,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'historySearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 34,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'historySearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 35,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'historySearch_config' VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 36,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- SELECT T.'id', T.'title', T.'address' FROM 'main'.'historyPlace' AS T"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 37,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'historySearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 38,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- PRAGMA 'main'.data_version"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 39,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- SELECT k, v FROM 'main'.'historySearch_config'"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
       "expanded" : "RELEASE SAVEPOINT grdb",
-      "index" : 40,
+      "index" : 22,
+      "kind" : "transaction",
       "parameterNames" : [
 
       ],
@@ -651,7 +458,8 @@
 
       ],
       "expanded" : "SELECT url, title, visitedAt FROM historyVisit ORDER BY visitedAt",
-      "index" : 41,
+      "index" : 23,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -663,7 +471,8 @@
         "text:https://www.a.example/"
       ],
       "expanded" : "SELECT * FROM \"historyPlace\" WHERE \"url\" = 'https://www.a.example/'",
-      "index" : 42,
+      "index" : 24,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -681,7 +490,8 @@
         "real:195.467504917905"
       ],
       "expanded" : "INSERT INTO \"historyPlace\" (\"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\") VALUES (NULL,'https://www.a.example/','a.example','Alpha',1,'2024-03-01 00:00:00.000',195.467504917905)",
-      "index" : 43,
+      "index" : 25,
+      "kind" : "application",
       "parameterNames" : [
         null,
         null,
@@ -699,19 +509,8 @@
 
       ],
       "expanded" : "",
-      "index" : 44,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'historySearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 45,
+      "index" : 26,
+      "kind" : "trigger",
       "parameterNames" : [
 
       ],
@@ -720,34 +519,11 @@
     },
     {
       "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 46,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- INSERT INTO \"historySearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\")"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 47,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'historySearch_docsize' VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
         "text:https://www.a.example/"
       ],
       "expanded" : "SELECT * FROM \"historyPlace\" WHERE \"url\" = 'https://www.a.example/'",
-      "index" : 48,
+      "index" : 27,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -765,7 +541,8 @@
         "int:1"
       ],
       "expanded" : "UPDATE \"historyPlace\" SET \"url\"='https://www.a.example/', \"address\"='a.example', \"title\"='Alpha', \"visitCount\"=2, \"lastVisitedAt\"='2024-03-01 00:01:00.123', \"frecency\"=196.16066013748 WHERE \"id\"=1",
-      "index" : 49,
+      "index" : 28,
+      "kind" : "application",
       "parameterNames" : [
         null,
         null,
@@ -783,55 +560,8 @@
 
       ],
       "expanded" : "",
-      "index" : 50,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'historySearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 51,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'historySearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 52,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- INSERT INTO 'main'.'historySearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 53,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'historySearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 54,
+      "index" : 29,
+      "kind" : "trigger",
       "parameterNames" : [
 
       ],
@@ -840,58 +570,11 @@
     },
     {
       "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 55,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- INSERT INTO \"historySearch\"(\"historySearch\", \"rowid\", \"title\", \"address\") VALUES('delete', old.\"id\", old.\"title\", old.\"address\")"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 56,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- DELETE FROM 'main'.'historySearch_docsize' WHERE id=?"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 57,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- INSERT INTO \"historySearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\")"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 58,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'historySearch_docsize' VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
         "text:https://b.example/caf%C3%A9"
       ],
       "expanded" : "SELECT * FROM \"historyPlace\" WHERE \"url\" = 'https://b.example/caf%C3%A9'",
-      "index" : 59,
+      "index" : 30,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -909,7 +592,8 @@
         "real:195.490609823923"
       ],
       "expanded" : "INSERT INTO \"historyPlace\" (\"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\") VALUES (NULL,'https://b.example/caf%C3%A9','b.example/café','Café',1,'2024-03-02 00:00:00.000',195.490609823923)",
-      "index" : 60,
+      "index" : 31,
+      "kind" : "application",
       "parameterNames" : [
         null,
         null,
@@ -927,67 +611,8 @@
 
       ],
       "expanded" : "",
-      "index" : 61,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'historySearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 62,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- PRAGMA 'main'.data_version"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 63,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'historySearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 64,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- INSERT INTO 'main'.'historySearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 65,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'historySearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 66,
+      "index" : 32,
+      "kind" : "trigger",
       "parameterNames" : [
 
       ],
@@ -996,34 +621,11 @@
     },
     {
       "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 67,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- INSERT INTO \"historySearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\")"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 68,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'historySearch_docsize' VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
         "text:not%20a%20url"
       ],
       "expanded" : "SELECT * FROM \"historyPlace\" WHERE \"url\" = 'not%20a%20url'",
-      "index" : 69,
+      "index" : 33,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -1041,7 +643,8 @@
         "real:195.513714729942"
       ],
       "expanded" : "INSERT INTO \"historyPlace\" (\"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\") VALUES (NULL,'not%20a%20url','not a url','Bad',1,'2024-03-03 00:00:00.000',195.513714729942)",
-      "index" : 70,
+      "index" : 34,
+      "kind" : "application",
       "parameterNames" : [
         null,
         null,
@@ -1059,67 +662,8 @@
 
       ],
       "expanded" : "",
-      "index" : 71,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'historySearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 72,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- PRAGMA 'main'.data_version"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 73,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'historySearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 74,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- INSERT INTO 'main'.'historySearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 75,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'historySearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 76,
+      "index" : 35,
+      "kind" : "trigger",
       "parameterNames" : [
 
       ],
@@ -1128,34 +672,11 @@
     },
     {
       "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 77,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- INSERT INTO \"historySearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\")"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 78,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'historySearch_docsize' VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
         "text:v2.historyPlaces"
       ],
       "expanded" : "INSERT INTO grdb_migrations (identifier) VALUES ('v2.historyPlaces')",
-      "index" : 79,
+      "index" : 36,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -1167,7 +688,8 @@
 
       ],
       "expanded" : "PRAGMA foreign_key_check",
-      "index" : 80,
+      "index" : 37,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -1179,7 +701,8 @@
 
       ],
       "expanded" : "COMMIT TRANSACTION",
-      "index" : 81,
+      "index" : 38,
+      "kind" : "transaction",
       "parameterNames" : [
 
       ],
@@ -1190,68 +713,9 @@
       "decodedArguments" : [
 
       ],
-      "expanded" : "",
-      "index" : 82,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'historySearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 83,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- PRAGMA 'main'.data_version"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 84,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'historySearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 85,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- INSERT INTO 'main'.'historySearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 86,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'historySearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
       "expanded" : "PRAGMA foreign_keys = ON",
-      "index" : 87,
+      "index" : 39,
+      "kind" : "application",
       "parameterNames" : [
 
       ],

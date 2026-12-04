@@ -469,6 +469,7 @@
       ],
       "expanded" : "CREATE TABLE IF NOT EXISTS grdb_migrations (identifier TEXT NOT NULL PRIMARY KEY)",
       "index" : 0,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -481,6 +482,7 @@
       ],
       "expanded" : "SELECT identifier FROM grdb_migrations",
       "index" : 1,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -493,6 +495,7 @@
       ],
       "expanded" : "SELECT identifier FROM grdb_migrations",
       "index" : 2,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -505,6 +508,7 @@
       ],
       "expanded" : "PRAGMA foreign_keys",
       "index" : 3,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -517,6 +521,7 @@
       ],
       "expanded" : "PRAGMA foreign_keys = OFF",
       "index" : 4,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -529,6 +534,7 @@
       ],
       "expanded" : "BEGIN IMMEDIATE TRANSACTION",
       "index" : 5,
+      "kind" : "transaction",
       "parameterNames" : [
 
       ],
@@ -541,6 +547,7 @@
       ],
       "expanded" : "CREATE TABLE \"profile\" (\"id\" TEXT PRIMARY KEY NOT NULL, \"name\" TEXT NOT NULL, \"position\" INTEGER NOT NULL)",
       "index" : 6,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -553,6 +560,7 @@
       ],
       "expanded" : "SELECT QUOTE('00000000-0000-0000-0000-000000000001')",
       "index" : 7,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -565,6 +573,7 @@
       ],
       "expanded" : "ALTER TABLE \"tab\" ADD COLUMN \"profileID\" TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001'",
       "index" : 8,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -577,6 +586,7 @@
       ],
       "expanded" : "SELECT QUOTE('00000000-0000-0000-0000-000000000001')",
       "index" : 9,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -589,6 +599,7 @@
       ],
       "expanded" : "ALTER TABLE \"closedTab\" ADD COLUMN \"profileID\" TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001'",
       "index" : 10,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -601,6 +612,7 @@
       ],
       "expanded" : "SELECT QUOTE('00000000-0000-0000-0000-000000000001')",
       "index" : 11,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -613,6 +625,7 @@
       ],
       "expanded" : "ALTER TABLE \"tabWindow\" ADD COLUMN \"profileID\" TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001'",
       "index" : 12,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -625,6 +638,7 @@
       ],
       "expanded" : "INSERT INTO grdb_migrations (identifier) VALUES ('v9.profiles')",
       "index" : 13,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -637,6 +651,7 @@
       ],
       "expanded" : "PRAGMA foreign_key_check",
       "index" : 14,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -649,6 +664,7 @@
       ],
       "expanded" : "COMMIT TRANSACTION",
       "index" : 15,
+      "kind" : "transaction",
       "parameterNames" : [
 
       ],
@@ -661,6 +677,7 @@
       ],
       "expanded" : "PRAGMA foreign_keys = ON",
       "index" : 16,
+      "kind" : "application",
       "parameterNames" : [
 
       ],

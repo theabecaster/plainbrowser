@@ -172,6 +172,7 @@
       ],
       "expanded" : "CREATE TABLE IF NOT EXISTS grdb_migrations (identifier TEXT NOT NULL PRIMARY KEY)",
       "index" : 0,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -184,6 +185,7 @@
       ],
       "expanded" : "SELECT identifier FROM grdb_migrations",
       "index" : 1,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -196,6 +198,7 @@
       ],
       "expanded" : "SELECT identifier FROM grdb_migrations",
       "index" : 2,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -208,6 +211,7 @@
       ],
       "expanded" : "PRAGMA foreign_keys",
       "index" : 3,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -220,6 +224,7 @@
       ],
       "expanded" : "PRAGMA foreign_keys = OFF",
       "index" : 4,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -232,6 +237,7 @@
       ],
       "expanded" : "BEGIN IMMEDIATE TRANSACTION",
       "index" : 5,
+      "kind" : "transaction",
       "parameterNames" : [
 
       ],
@@ -244,6 +250,7 @@
       ],
       "expanded" : "SELECT QUOTE(0)",
       "index" : 6,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -256,6 +263,7 @@
       ],
       "expanded" : "CREATE TABLE \"tab\" (\"id\" TEXT PRIMARY KEY NOT NULL, \"url\" TEXT, \"title\" TEXT, \"position\" INTEGER NOT NULL, \"lastActiveAt\" DATETIME NOT NULL, \"isArchived\" BOOLEAN NOT NULL DEFAULT 0, \"archivedAt\" DATETIME)",
       "index" : 7,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -268,6 +276,7 @@
       ],
       "expanded" : "CREATE INDEX \"tab_on_isArchived_position\" ON \"tab\"(\"isArchived\", \"position\")",
       "index" : 8,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -280,6 +289,7 @@
       ],
       "expanded" : "INSERT INTO grdb_migrations (identifier) VALUES ('v2.tabs')",
       "index" : 9,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -292,6 +302,7 @@
       ],
       "expanded" : "PRAGMA foreign_key_check",
       "index" : 10,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -304,6 +315,7 @@
       ],
       "expanded" : "COMMIT TRANSACTION",
       "index" : 11,
+      "kind" : "transaction",
       "parameterNames" : [
 
       ],
@@ -316,6 +328,7 @@
       ],
       "expanded" : "PRAGMA foreign_keys = ON",
       "index" : 12,
+      "kind" : "application",
       "parameterNames" : [
 
       ],

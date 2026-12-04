@@ -99,12 +99,16 @@ struct TabFixtures {
             try await db.removeOrphanedTabStates(writtenBefore: Date().addingTimeInterval(60))
             return (try await db.tabStates.read(for: t1.id), try await db.tabStates.read(for: Fixed.id(0x999)))
         }
-        // One tab leaves at a time: a delete of several ids binds them in Set order.
+        // Two tabs leave at once: the delete binds its ids in Set order, so the unordered step
+        // sorts the IN list's literals (SQLGate.sortingINLists); count and values still compare.
         var last = third
-        last.tabs.removeAll { $0.id == t3.id }
-        last.windows[0].tabIDs.removeAll { $0 == t3.id }
+        last.tabs.removeAll { $0.id == t3.id || $0.id == t2.id }
+        last.windows[0].tabIDs.removeAll { $0 == t3.id || $0 == t2.id }
+        last.windows[0].panes = [t1.id]
+        last.windows[0].focusedPane = 0
+        last.windows[0].splits = []
         last.profiles = [profiles[0]]
-        try await run.step("save without t3 and the work profile", ordered: false) { await save(last) }
+        try await run.step("save without t2, t3 and the work profile", ordered: false) { await save(last) }
         try await run.step("loadTabSession() last") { TabFixtures.stable(try await db.loadTabSession()) }
         try run.finish()
     }
@@ -136,9 +140,8 @@ struct TabFixtures {
         try await run.step("drop b3 (reopen top)") { await save(TabSession(windows: [window], tabs: [open], recentlyClosed: [b2])) }
         try await run.step("rewrite: b3 under b2") { await save(TabSession(windows: [window], tabs: [open], recentlyClosed: [b3, b2])) }
         try await run.step("loadTabSession() after rewrite") { TabFixtures.stable(try await db.loadTabSession()) }
-        // One batch at a time: several dropped batches are deleted in Set order.
-        try await run.step("drop b2 (top)") { await save(TabSession(windows: [window], tabs: [open], recentlyClosed: [b3])) }
-        try await run.step("clear stack") { await save(TabSession(windows: [window], tabs: [open], recentlyClosed: [])) }
+        // Both batches leave at once: deleted in Set order, so the step sorts the IN list.
+        try await run.step("clear stack (b3 and b2)", ordered: false) { await save(TabSession(windows: [window], tabs: [open], recentlyClosed: [])) }
         try run.finish()
     }
 }

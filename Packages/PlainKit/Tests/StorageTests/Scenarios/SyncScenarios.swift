@@ -1,5 +1,6 @@
 import BrowserCore
 import Foundation
+import GRDB
 @testable import Storage
 import Testing
 
@@ -191,5 +192,64 @@ import Testing
         let changes = try await db.syncOutbox()
         #expect(changes.allSatisfy { $0.changedAt >= start && $0.changedAt <= end })
         #expect(changes.map(\.changedAt) == changes.sorted { $0.revision < $1.revision }.map(\.changedAt).sorted())
+    }
+
+    /// What `<now>` folds away in the transcripts, asserted first: each history delete's record
+    /// carries the bounds it was given and a `toDate` from the delete's moment; its outbox change
+    /// is stamped with that `toDate`; later deletes never end earlier; the visits removed are
+    /// exactly those inside the bounds; and the payload sends the stored bounds.
+    @Test func historyClearBoundsAndRecordsRelate() async throws {
+        let db = try AppDatabase.inMemory()
+        try await db.startSyncTracking()
+        let page = URL(string: "https://clear.example/page")!, other = URL(string: "https://clear.example/other")!
+        _ = try await db.importHistory([
+            ImportedPage(url: page, title: "Page", date: Fixed.date(100)),
+            ImportedPage(url: page, title: "Page", date: Fixed.date(200)),
+            ImportedPage(url: other, title: "Other", date: Fixed.date(300)),
+            ImportedPage(url: other, title: "Other", date: Fixed.date(50)),
+        ])
+        let start = Date().addingTimeInterval(-0.002)
+        try await db.clearHistory(since: Fixed.date(150))
+        let middle = Date().addingTimeInterval(0.002)
+        try await db.deleteHistory(for: other)
+        let end = Date().addingTimeInterval(0.002)
+
+        struct Clear: Sendable {
+            var id: String, url: String?, from: Date?, to: Date
+            /// The stored toDate and the outbox stamp, as stored.
+            var toValue: DatabaseValue, stamp: DatabaseValue?
+        }
+        let (clears, visits) = try await db.writer.read { database in
+            let stamps = try Row.fetchAll(
+                database, sql: "SELECT key, changedAt FROM syncOutbox WHERE kind = ?", arguments: [SyncKind.historyClear.rawValue])
+            let clears = try Row.fetchAll(database, sql: "SELECT id, url, fromDate, toDate FROM syncHistoryClear").map { row in
+                let id: String = row["id"]
+                return Clear(
+                    id: id, url: row["url"], from: row["fromDate"], to: row["toDate"], toValue: row["toDate"],
+                    stamp: stamps.first { ($0["key"] as String) == id }?["changedAt"])
+            }
+            let visits = try Row.fetchAll(database, sql: "SELECT url, visitedAt FROM historyVisit ORDER BY visitedAt").map {
+                ($0["url"] as String, $0["visitedAt"] as Date)
+            }
+            return (clears, visits)
+        }
+        #expect(clears.count == 2)
+        guard let range = clears.first(where: { $0.url == nil }), let single = clears.first(where: { $0.url == other.absoluteString }) else {
+            Issue.record("missing clear records: \(clears)")
+            return
+        }
+        #expect(range.from == Fixed.date(150))
+        #expect(single.from == nil)
+        #expect(range.to >= start && range.to <= middle)
+        #expect(single.to >= range.to && single.to <= end)
+        // The outbox change of each clear is stamped with the clear's own toDate, as stored.
+        #expect(range.stamp == range.toValue)
+        #expect(single.stamp == single.toValue)
+        // Only the visit before the range's start, of the page the single delete left alone, stays.
+        #expect(visits.map(\.0) == [page.absoluteString])
+        #expect(visits.map(\.1) == [Fixed.date(100)])
+        // The payload sends the stored bounds.
+        let payload = try await db.syncPayload(for: SyncEntity(.historyClear, range.id), now: end)
+        #expect(payload == .historyClear(SyncedHistoryClear(id: range.id, url: nil, from: Fixed.date(150), to: range.to)))
     }
 }

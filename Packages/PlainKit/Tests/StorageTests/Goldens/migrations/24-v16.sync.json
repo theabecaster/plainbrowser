@@ -835,6 +835,7 @@
       ],
       "expanded" : "CREATE TABLE IF NOT EXISTS grdb_migrations (identifier TEXT NOT NULL PRIMARY KEY)",
       "index" : 0,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -847,6 +848,7 @@
       ],
       "expanded" : "SELECT identifier FROM grdb_migrations",
       "index" : 1,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -859,6 +861,7 @@
       ],
       "expanded" : "SELECT identifier FROM grdb_migrations",
       "index" : 2,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -871,6 +874,7 @@
       ],
       "expanded" : "PRAGMA foreign_keys",
       "index" : 3,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -883,6 +887,7 @@
       ],
       "expanded" : "PRAGMA foreign_keys = OFF",
       "index" : 4,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -895,6 +900,7 @@
       ],
       "expanded" : "BEGIN IMMEDIATE TRANSACTION",
       "index" : 5,
+      "kind" : "transaction",
       "parameterNames" : [
 
       ],
@@ -907,6 +913,7 @@
       ],
       "expanded" : "CREATE TABLE \"syncOutbox\" (\"revision\" INTEGER PRIMARY KEY AUTOINCREMENT, \"kind\" TEXT NOT NULL, \"key\" TEXT NOT NULL, \"changedAt\" DATETIME NOT NULL, UNIQUE (\"kind\", \"key\") ON CONFLICT REPLACE)",
       "index" : 6,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -919,6 +926,7 @@
       ],
       "expanded" : "CREATE TABLE \"syncRecord\" (\"kind\" TEXT NOT NULL, \"key\" TEXT NOT NULL, \"recordName\" TEXT NOT NULL UNIQUE, \"systemFields\" BLOB, \"lastHash\" TEXT, \"modifiedAt\" DATETIME, PRIMARY KEY (\"kind\", \"key\"))",
       "index" : 7,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -931,6 +939,7 @@
       ],
       "expanded" : "CREATE TABLE \"syncLoser\" (\"recordName\" TEXT PRIMARY KEY NOT NULL, \"winnerName\" TEXT NOT NULL);",
       "index" : 8,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -943,6 +952,7 @@
       ],
       "expanded" : " CREATE INDEX \"syncLoser_on_winnerName\" ON \"syncLoser\"(\"winnerName\")",
       "index" : 9,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -955,6 +965,7 @@
       ],
       "expanded" : "CREATE TABLE \"syncHistoryClear\" (\"id\" TEXT PRIMARY KEY NOT NULL, \"url\" TEXT, \"fromDate\" DATETIME, \"toDate\" DATETIME NOT NULL)",
       "index" : 10,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -967,6 +978,7 @@
       ],
       "expanded" : "CREATE TABLE \"syncExcluded\" (\"kind\" TEXT NOT NULL, \"key\" TEXT NOT NULL, PRIMARY KEY (\"kind\", \"key\"))",
       "index" : 11,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -979,6 +991,7 @@
       ],
       "expanded" : "CREATE TABLE \"syncDevice\" (\"id\" TEXT PRIMARY KEY NOT NULL, \"name\" TEXT NOT NULL, \"kind\" TEXT NOT NULL, \"updatedAt\" DATETIME NOT NULL, \"tabs\" BLOB NOT NULL)",
       "index" : 12,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -991,6 +1004,7 @@
       ],
       "expanded" : "CREATE TABLE \"syncState\" (\"key\" TEXT PRIMARY KEY NOT NULL, \"value\" BLOB NOT NULL)",
       "index" : 13,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -1003,6 +1017,7 @@
       ],
       "expanded" : "CREATE TRIGGER sync_favorite_ai AFTER INSERT ON favorite WHEN plain_sync_tracking() BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('favorite', new.url, strftime('%Y-%m-%d %H:%M:%f', 'now'));INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('favoritesOrder', '', strftime('%Y-%m-%d %H:%M:%f', 'now')); END",
       "index" : 14,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -1015,6 +1030,7 @@
       ],
       "expanded" : "CREATE TRIGGER sync_favorite_ad AFTER DELETE ON favorite WHEN plain_sync_tracking() BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('favorite', old.url, strftime('%Y-%m-%d %H:%M:%f', 'now'));INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('favoritesOrder', '', strftime('%Y-%m-%d %H:%M:%f', 'now')); END",
       "index" : 15,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -1027,6 +1043,7 @@
       ],
       "expanded" : "CREATE TRIGGER sync_favorite_title AFTER UPDATE OF title ON favorite WHEN plain_sync_tracking() BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('favorite', new.url, strftime('%Y-%m-%d %H:%M:%f', 'now')); END",
       "index" : 16,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -1039,6 +1056,7 @@
       ],
       "expanded" : "CREATE TRIGGER sync_favorite_position AFTER UPDATE OF position ON favorite WHEN plain_sync_tracking() AND (old.position IS NOT new.position) BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('favoritesOrder', '', strftime('%Y-%m-%d %H:%M:%f', 'now')); END",
       "index" : 17,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -1051,6 +1069,7 @@
       ],
       "expanded" : "CREATE TRIGGER sync_reading_ai AFTER INSERT ON readingListItem WHEN plain_sync_tracking() BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('readingItem', new.url, strftime('%Y-%m-%d %H:%M:%f', 'now')); END",
       "index" : 18,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -1063,6 +1082,7 @@
       ],
       "expanded" : "CREATE TRIGGER sync_reading_ad AFTER DELETE ON readingListItem WHEN plain_sync_tracking() BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('readingItem', old.url, strftime('%Y-%m-%d %H:%M:%f', 'now')); END",
       "index" : 19,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -1075,6 +1095,7 @@
       ],
       "expanded" : "CREATE TRIGGER sync_reading_au AFTER UPDATE OF title, siteName, excerpt, addedAt, readAt ON readingListItem WHEN plain_sync_tracking() BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('readingItem', new.url, strftime('%Y-%m-%d %H:%M:%f', 'now')); END",
       "index" : 20,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -1087,6 +1108,7 @@
       ],
       "expanded" : "CREATE TRIGGER sync_visit_ai AFTER INSERT ON historyVisit WHEN plain_sync_tracking() BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('historyPage', new.url, strftime('%Y-%m-%d %H:%M:%f', 'now')); END",
       "index" : 21,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -1099,6 +1121,7 @@
       ],
       "expanded" : "CREATE TRIGGER sync_visit_ad AFTER DELETE ON historyVisit WHEN plain_sync_tracking() BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('historyPage', old.url, strftime('%Y-%m-%d %H:%M:%f', 'now')); END",
       "index" : 22,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -1111,6 +1134,7 @@
       ],
       "expanded" : "CREATE TRIGGER sync_visit_title AFTER UPDATE OF title ON historyVisit WHEN plain_sync_tracking() BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('historyPage', new.url, strftime('%Y-%m-%d %H:%M:%f', 'now')); END",
       "index" : 23,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -1123,6 +1147,7 @@
       ],
       "expanded" : "CREATE TRIGGER sync_profile_ai AFTER INSERT ON profile WHEN plain_sync_tracking() BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('profile', new.id, strftime('%Y-%m-%d %H:%M:%f', 'now')); END",
       "index" : 24,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -1135,6 +1160,7 @@
       ],
       "expanded" : "CREATE TRIGGER sync_profile_ad AFTER DELETE ON profile WHEN plain_sync_tracking() BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('profile', old.id, strftime('%Y-%m-%d %H:%M:%f', 'now')); END",
       "index" : 25,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -1147,6 +1173,7 @@
       ],
       "expanded" : "CREATE TRIGGER sync_profile_au AFTER UPDATE OF name, position ON profile WHEN plain_sync_tracking() BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('profile', new.id, strftime('%Y-%m-%d %H:%M:%f', 'now')); END",
       "index" : 26,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -1159,6 +1186,7 @@
       ],
       "expanded" : "CREATE TRIGGER sync_tab_ai AFTER INSERT ON tab WHEN plain_sync_tracking() AND (NOT new.isArchived) BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('device', '', strftime('%Y-%m-%d %H:%M:%f', 'now')); END",
       "index" : 27,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -1171,6 +1199,7 @@
       ],
       "expanded" : "CREATE TRIGGER sync_tab_ad AFTER DELETE ON tab WHEN plain_sync_tracking() AND (NOT old.isArchived) BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('device', '', strftime('%Y-%m-%d %H:%M:%f', 'now')); END",
       "index" : 28,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -1183,6 +1212,7 @@
       ],
       "expanded" : "CREATE TRIGGER sync_tab_au AFTER UPDATE OF url, title, isArchived, lastActiveAt, profileID ON tab WHEN plain_sync_tracking() AND (NOT new.isArchived OR NOT old.isArchived) BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('device', '', strftime('%Y-%m-%d %H:%M:%f', 'now')); END",
       "index" : 29,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -1195,6 +1225,7 @@
       ],
       "expanded" : "INSERT INTO grdb_migrations (identifier) VALUES ('v16.sync')",
       "index" : 30,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -1207,6 +1238,7 @@
       ],
       "expanded" : "PRAGMA foreign_key_check",
       "index" : 31,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -1219,6 +1251,7 @@
       ],
       "expanded" : "COMMIT TRANSACTION",
       "index" : 32,
+      "kind" : "transaction",
       "parameterNames" : [
 
       ],
@@ -1231,6 +1264,7 @@
       ],
       "expanded" : "PRAGMA foreign_keys = ON",
       "index" : 33,
+      "kind" : "application",
       "parameterNames" : [
 
       ],

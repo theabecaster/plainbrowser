@@ -366,6 +366,7 @@
       ],
       "expanded" : "CREATE TABLE IF NOT EXISTS grdb_migrations (identifier TEXT NOT NULL PRIMARY KEY)",
       "index" : 0,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -378,6 +379,7 @@
       ],
       "expanded" : "SELECT identifier FROM grdb_migrations",
       "index" : 1,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -390,6 +392,7 @@
       ],
       "expanded" : "SELECT identifier FROM grdb_migrations",
       "index" : 2,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -402,6 +405,7 @@
       ],
       "expanded" : "PRAGMA foreign_keys",
       "index" : 3,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -414,6 +418,7 @@
       ],
       "expanded" : "PRAGMA foreign_keys = OFF",
       "index" : 4,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -426,6 +431,7 @@
       ],
       "expanded" : "BEGIN IMMEDIATE TRANSACTION",
       "index" : 5,
+      "kind" : "transaction",
       "parameterNames" : [
 
       ],
@@ -438,6 +444,7 @@
       ],
       "expanded" : "SELECT QUOTE(0)",
       "index" : 6,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -450,6 +457,7 @@
       ],
       "expanded" : "ALTER TABLE \"tab\" ADD COLUMN \"windowID\" TEXT;",
       "index" : 7,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -462,6 +470,7 @@
       ],
       "expanded" : " ALTER TABLE \"tab\" ADD COLUMN \"openerID\" TEXT;",
       "index" : 8,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -474,6 +483,7 @@
       ],
       "expanded" : " ALTER TABLE \"tab\" ADD COLUMN \"isPinned\" BOOLEAN NOT NULL DEFAULT 0;",
       "index" : 9,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -486,6 +496,7 @@
       ],
       "expanded" : " ALTER TABLE \"tab\" ADD COLUMN \"createdAt\" DATETIME;",
       "index" : 10,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -498,6 +509,7 @@
       ],
       "expanded" : " ALTER TABLE \"tab\" ADD COLUMN \"thumbnailFile\" TEXT;",
       "index" : 11,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -510,6 +522,7 @@
       ],
       "expanded" : " ALTER TABLE \"tab\" ADD COLUMN \"thumbnailRevision\" INTEGER",
       "index" : 12,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -522,6 +535,7 @@
       ],
       "expanded" : "CREATE INDEX \"tab_on_isArchived_archivedAt\" ON \"tab\"(\"isArchived\", \"archivedAt\")",
       "index" : 13,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -534,6 +548,7 @@
       ],
       "expanded" : "CREATE TABLE \"tabWindow\" (\"id\" TEXT PRIMARY KEY NOT NULL, \"position\" INTEGER NOT NULL, \"panes\" TEXT NOT NULL, \"focusedPane\" INTEGER NOT NULL)",
       "index" : 14,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -546,6 +561,7 @@
       ],
       "expanded" : "CREATE TABLE \"closedTab\" (\"rowID\" INTEGER PRIMARY KEY AUTOINCREMENT, \"batchID\" TEXT NOT NULL, \"tabPosition\" INTEGER NOT NULL, \"closedAt\" DATETIME NOT NULL, \"id\" TEXT NOT NULL, \"windowID\" TEXT NOT NULL, \"windowIndex\" INTEGER NOT NULL, \"previousTabID\" TEXT, \"pane\" INTEGER, \"wasFocused\" BOOLEAN NOT NULL, \"url\" TEXT, \"title\" TEXT, \"openerID\" TEXT, \"isPinned\" BOOLEAN NOT NULL, \"createdAt\" DATETIME NOT NULL, \"lastActiveAt\" DATETIME NOT NULL, \"thumbnailFile\" TEXT, \"thumbnailRevision\" INTEGER);",
       "index" : 15,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -558,6 +574,7 @@
       ],
       "expanded" : " CREATE INDEX \"closedTab_on_batchID\" ON \"closedTab\"(\"batchID\")",
       "index" : 16,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -570,6 +587,7 @@
       ],
       "expanded" : "SELECT QUOTE('unicode61')",
       "index" : 17,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -582,6 +600,7 @@
       ],
       "expanded" : "SELECT QUOTE('remove_diacritics')",
       "index" : 18,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -594,6 +613,7 @@
       ],
       "expanded" : "SELECT QUOTE('2')",
       "index" : 19,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -606,6 +626,7 @@
       ],
       "expanded" : "SELECT QUOTE('''unicode61'' ''remove_diacritics'' ''2''')",
       "index" : 20,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -618,6 +639,7 @@
       ],
       "expanded" : "SELECT QUOTE('tab')",
       "index" : 21,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -626,22 +648,11 @@
     },
     {
       "decodedArguments" : [
-
-      ],
-      "expanded" : "SELECT k, v FROM 'main'.'historySearch_config'",
-      "index" : 22,
-      "parameterNames" : [
-
-      ],
-      "readonly" : true,
-      "sql" : "SELECT k, v FROM 'main'.'historySearch_config'"
-    },
-    {
-      "decodedArguments" : [
         "text:2"
       ],
       "expanded" : "SELECT QUOTE('2')",
-      "index" : 23,
+      "index" : 22,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -653,7 +664,8 @@
 
       ],
       "expanded" : "SAVEPOINT grdb",
-      "index" : 24,
+      "index" : 23,
+      "kind" : "transaction",
       "parameterNames" : [
 
       ],
@@ -665,7 +677,8 @@
 
       ],
       "expanded" : "CREATE VIRTUAL TABLE \"tabSearch\" USING fts5(title, url, tokenize='''unicode61'' ''remove_diacritics'' ''2''', content='tab', prefix='2')",
-      "index" : 25,
+      "index" : 24,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -676,104 +689,9 @@
       "decodedArguments" : [
 
       ],
-      "expanded" : "",
-      "index" : 26,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- CREATE TABLE 'main'.'tabSearch_data'(id INTEGER PRIMARY KEY, block BLOB)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 27,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- CREATE TABLE 'main'.'tabSearch_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 28,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 29,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 30,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- CREATE TABLE 'main'.'tabSearch_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 31,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- CREATE TABLE 'main'.'tabSearch_config'(k PRIMARY KEY, v) WITHOUT ROWID"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 32,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'tabSearch_config' VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 33,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- SELECT k, v FROM 'main'.'tabSearch_config'"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
       "expanded" : "CREATE TRIGGER \"__tabSearch_ai\" AFTER INSERT ON \"tab\" BEGIN\n    INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\");\nEND;",
-      "index" : 34,
+      "index" : 25,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -785,7 +703,8 @@
 
       ],
       "expanded" : "\nCREATE TRIGGER \"__tabSearch_ad\" AFTER DELETE ON \"tab\" BEGIN\n    INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\");\nEND;",
-      "index" : 35,
+      "index" : 26,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -797,7 +716,8 @@
 
       ],
       "expanded" : "\nCREATE TRIGGER \"__tabSearch_au\" AFTER UPDATE ON \"tab\" BEGIN\n    INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\");\n    INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\");\nEND;",
-      "index" : 36,
+      "index" : 27,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -809,7 +729,8 @@
 
       ],
       "expanded" : "INSERT INTO \"tabSearch\"(\"tabSearch\") VALUES('rebuild')",
-      "index" : 37,
+      "index" : 28,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -820,140 +741,9 @@
       "decodedArguments" : [
 
       ],
-      "expanded" : "",
-      "index" : 38,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- DELETE FROM 'main'.'tabSearch_data';"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 39,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- DELETE FROM 'main'.'tabSearch_idx';"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 40,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- DELETE FROM 'main'.'tabSearch_docsize';"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 41,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 42,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 43,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'tabSearch_config' VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 44,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- SELECT T.'rowid', T.'title', T.'url' FROM 'main'.'tab' AS T"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 45,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'tabSearch_docsize' VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 46,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 47,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- PRAGMA 'main'.data_version"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 48,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- SELECT k, v FROM 'main'.'tabSearch_config'"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
       "expanded" : "RELEASE SAVEPOINT grdb",
-      "index" : 49,
+      "index" : 29,
+      "kind" : "transaction",
       "parameterNames" : [
 
       ],
@@ -965,7 +755,8 @@
         "text:v4.tabSession"
       ],
       "expanded" : "INSERT INTO grdb_migrations (identifier) VALUES ('v4.tabSession')",
-      "index" : 50,
+      "index" : 30,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -977,7 +768,8 @@
 
       ],
       "expanded" : "PRAGMA foreign_key_check",
-      "index" : 51,
+      "index" : 31,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -989,7 +781,8 @@
 
       ],
       "expanded" : "COMMIT TRANSACTION",
-      "index" : 52,
+      "index" : 32,
+      "kind" : "transaction",
       "parameterNames" : [
 
       ],
@@ -1000,56 +793,9 @@
       "decodedArguments" : [
 
       ],
-      "expanded" : "",
-      "index" : 53,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 54,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 55,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- INSERT INTO 'main'.'tabSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 56,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
       "expanded" : "PRAGMA foreign_keys = ON",
-      "index" : 57,
+      "index" : 33,
+      "kind" : "application",
       "parameterNames" : [
 
       ],

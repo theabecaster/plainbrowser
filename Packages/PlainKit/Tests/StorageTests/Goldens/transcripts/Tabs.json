@@ -3937,7 +3937,7 @@
       ]
     },
     {
-      "call" : "save without t3 and the work profile",
+      "call" : "save without t2, t3 and the work profile",
       "dumps" : {
         "profile" : {
           "columns" : [
@@ -3975,7 +3975,7 @@
               "text:30303030303030302d303030302d343030302d383030302d303030303030303030303031",
               "text:68747470733a2f2f74312e6578616d706c652f706167653f6e3d31",
               "text:4f6e652072656e616d6564",
-              "integer:1",
+              "integer:0",
               "text:323032342d30332d30312030303a30383a32302e303030",
               "integer:0",
               "null",
@@ -3983,22 +3983,6 @@
               "null",
               "integer:0",
               "text:323032342d30332d30312030303a30303a30312e303030",
-              "null",
-              "null",
-              "text:30303030303030302d303030302d303030302d303030302d303030303030303030303031"
-            ],
-            [
-              "text:30303030303030302d303030302d343030302d383030302d303030303030303030303032",
-              "text:68747470733a2f2f74322e6578616d706c652f706167653f6e3d32",
-              "null",
-              "integer:0",
-              "text:323032342d30332d30312030303a30303a30322e303030",
-              "integer:0",
-              "null",
-              "text:30303030303030302d303030302d343030302d383030302d303030303030303030313030",
-              "text:30303030303030302d303030302d343030302d383030302d303030303030303030303031",
-              "integer:0",
-              "text:323032342d30332d30312030303a30303a30322e303030",
               "null",
               "null",
               "text:30303030303030302d303030302d303030302d303030302d303030303030303030303031"
@@ -4018,6 +4002,34 @@
               "null",
               "null",
               "text:30303030303030302d303030302d343030302d383030302d303030303030303030323030"
+            ]
+          ]
+        },
+        "tabWindow" : {
+          "columns" : [
+            "id",
+            "position",
+            "panes",
+            "focusedPane",
+            "profileID",
+            "splits"
+          ],
+          "rows" : [
+            [
+              "text:30303030303030302d303030302d343030302d383030302d303030303030303030313030",
+              "integer:0",
+              "text:30303030303030302d303030302d343030302d383030302d303030303030303030303031",
+              "integer:0",
+              "text:30303030303030302d303030302d303030302d303030302d303030303030303030303031",
+              "text:"
+            ],
+            [
+              "text:30303030303030302d303030302d343030302d383030302d303030303030303030313031",
+              "integer:1",
+              "text:",
+              "integer:0",
+              "text:30303030303030302d303030302d343030302d383030302d303030303030303030323030",
+              "text:"
             ]
           ]
         }
@@ -4045,7 +4057,7 @@
             "text:00000000-0000-4000-8000-000000000001",
             "text:https://t1.example/page?n=1",
             "text:One renamed",
-            "int:1",
+            "int:0",
             "text:2024-03-01 00:08:20.000",
             "int:0",
             "null",
@@ -4057,7 +4069,7 @@
             "null",
             "text:00000000-0000-0000-0000-000000000001"
           ],
-          "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000001','https://t1.example/page?n=1','One renamed',1,'2024-03-01 00:08:20.000',0,NULL,'00000000-0000-4000-8000-000000000100',NULL,0,'2024-03-01 00:00:01.000',NULL,NULL,'00000000-0000-0000-0000-000000000001') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
+          "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000001','https://t1.example/page?n=1','One renamed',0,'2024-03-01 00:08:20.000',0,NULL,'00000000-0000-4000-8000-000000000100',NULL,0,'2024-03-01 00:00:01.000',NULL,NULL,'00000000-0000-0000-0000-000000000001') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
           "index" : 1,
           "kind" : "application",
           "parameterNames" : [
@@ -4107,42 +4119,20 @@
         },
         {
           "decodedArguments" : [
+            "int:0",
             "text:00000000-0000-4000-8000-000000000002",
-            "text:https://t2.example/page?n=2",
-            "null",
-            "int:0",
-            "text:2024-03-01 00:00:02.000",
-            "int:0",
-            "null",
-            "text:00000000-0000-4000-8000-000000000100",
-            "text:00000000-0000-4000-8000-000000000001",
-            "int:0",
-            "text:2024-03-01 00:00:02.000",
-            "null",
-            "null",
-            "text:00000000-0000-0000-0000-000000000001"
+            "text:00000000-0000-4000-8000-000000000003"
           ],
-          "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000002','https://t2.example/page?n=2',NULL,0,'2024-03-01 00:00:02.000',0,NULL,'00000000-0000-4000-8000-000000000100','00000000-0000-4000-8000-000000000001',0,'2024-03-01 00:00:02.000',NULL,NULL,'00000000-0000-0000-0000-000000000001') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
+          "expanded" : "DELETE FROM tab WHERE isArchived = 0 AND id IN ('00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000003')",
           "index" : 4,
           "kind" : "application",
           "parameterNames" : [
             null,
             null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
             null
           ],
           "readonly" : false,
-          "sql" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\""
+          "sql" : "DELETE FROM tab WHERE isArchived = ? AND id IN (?,?)"
         },
         {
           "decodedArguments" : [
@@ -4155,7 +4145,7 @@
 
           ],
           "readonly" : false,
-          "sql" : "-- TRIGGER sync_tab_au"
+          "sql" : "-- TRIGGER sync_tab_ad"
         },
         {
           "decodedArguments" : [
@@ -4168,29 +4158,14 @@
 
           ],
           "readonly" : false,
-          "sql" : "-- TRIGGER __tabSearch_au"
-        },
-        {
-          "decodedArguments" : [
-            "int:0",
-            "text:00000000-0000-4000-8000-000000000003"
-          ],
-          "expanded" : "DELETE FROM tab WHERE isArchived = 0 AND id IN ('00000000-0000-4000-8000-000000000003')",
-          "index" : 7,
-          "kind" : "application",
-          "parameterNames" : [
-            null,
-            null
-          ],
-          "readonly" : false,
-          "sql" : "DELETE FROM tab WHERE isArchived = ? AND id IN (?)"
+          "sql" : "-- TRIGGER __tabSearch_ad"
         },
         {
           "decodedArguments" : [
 
           ],
           "expanded" : "",
-          "index" : 8,
+          "index" : 7,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -4203,7 +4178,7 @@
 
           ],
           "expanded" : "",
-          "index" : 9,
+          "index" : 8,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -4216,7 +4191,7 @@
             "text:00000000-0000-0000-0000-000000000001"
           ],
           "expanded" : "DELETE FROM \"profile\" WHERE \"id\" <> '00000000-0000-0000-0000-000000000001'",
-          "index" : 10,
+          "index" : 9,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -4229,7 +4204,7 @@
 
           ],
           "expanded" : "",
-          "index" : 11,
+          "index" : 10,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -4244,7 +4219,7 @@
             "int:0"
           ],
           "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-0000-0000-000000000001', 'Personal', 0)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
-          "index" : 12,
+          "index" : 11,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -4259,7 +4234,7 @@
 
           ],
           "expanded" : "DELETE FROM \"tabWindow\"",
-          "index" : 13,
+          "index" : 12,
           "kind" : "application",
           "parameterNames" : [
 
@@ -4271,13 +4246,13 @@
           "decodedArguments" : [
             "text:00000000-0000-4000-8000-000000000100",
             "int:0",
-            "text:00000000-0000-4000-8000-000000000001,00000000-0000-4000-8000-000000000002",
-            "int:1",
+            "text:00000000-0000-4000-8000-000000000001",
+            "int:0",
             "text:00000000-0000-0000-0000-000000000001",
-            "text:[{\"focused\":1,\"id\":\"00000000-0000-4000-8000-000000000300\",\"tabs\":[\"00000000-0000-4000-8000-000000000001\",\"00000000-0000-4000-8000-000000000002\"]}]"
+            "text:"
           ],
-          "expanded" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES ('00000000-0000-4000-8000-000000000100',0,'00000000-0000-4000-8000-000000000001,00000000-0000-4000-8000-000000000002',1,'00000000-0000-0000-0000-000000000001','[{\"focused\":1,\"id\":\"00000000-0000-4000-8000-000000000300\",\"tabs\":[\"00000000-0000-4000-8000-000000000001\",\"00000000-0000-4000-8000-000000000002\"]}]')",
-          "index" : 14,
+          "expanded" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES ('00000000-0000-4000-8000-000000000100',0,'00000000-0000-4000-8000-000000000001',0,'00000000-0000-0000-0000-000000000001','')",
+          "index" : 13,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -4300,7 +4275,7 @@
             "text:"
           ],
           "expanded" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES ('00000000-0000-4000-8000-000000000101',1,'',0,'00000000-0000-4000-8000-000000000200','')",
-          "index" : 15,
+          "index" : 14,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -4318,7 +4293,7 @@
 
           ],
           "expanded" : "SELECT id FROM tab UNION SELECT id FROM closedTab",
-          "index" : 16,
+          "index" : 15,
           "kind" : "application",
           "parameterNames" : [
 
@@ -4331,7 +4306,7 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 17,
+          "index" : 16,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -4371,18 +4346,6 @@
             "url" : "url:68747470733a2f2f74312e6578616d706c652f706167653f6e3d31"
           },
           {
-            "createdAt" : "date:41d97846a0800000",
-            "id" : "uuid:00000000-0000-4000-8000-000000000002",
-            "isPinned" : false,
-            "isPrivate" : false,
-            "lastActiveAt" : "date:41d97846a0800000",
-            "openerID" : "uuid:00000000-0000-4000-8000-000000000001",
-            "profileID" : "uuid:00000000-0000-0000-0000-000000000001",
-            "thumbnail" : null,
-            "title" : null,
-            "url" : "url:68747470733a2f2f74322e6578616d706c652f706167653f6e3d32"
-          },
-          {
             "createdAt" : "date:41d97846a1400000",
             "id" : "uuid:00000000-0000-4000-8000-000000000005",
             "isPinned" : false,
@@ -4397,25 +4360,16 @@
         ],
         "windows" : [
           {
-            "focusedPane" : 1,
+            "focusedPane" : 0,
             "id" : "uuid:00000000-0000-4000-8000-000000000100",
             "panes" : [
-              "uuid:00000000-0000-4000-8000-000000000001",
-              "uuid:00000000-0000-4000-8000-000000000002"
+              "uuid:00000000-0000-4000-8000-000000000001"
             ],
             "profileID" : "uuid:00000000-0000-0000-0000-000000000001",
             "splits" : [
-              {
-                "focused" : 1,
-                "id" : "uuid:00000000-0000-4000-8000-000000000300",
-                "tabs" : [
-                  "uuid:00000000-0000-4000-8000-000000000001",
-                  "uuid:00000000-0000-4000-8000-000000000002"
-                ]
-              }
+
             ],
             "tabIDs" : [
-              "uuid:00000000-0000-4000-8000-000000000002",
               "uuid:00000000-0000-4000-8000-000000000001"
             ]
           },

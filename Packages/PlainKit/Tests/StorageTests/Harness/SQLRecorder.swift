@@ -67,7 +67,9 @@ final class SQLRecorder: Sendable {
     static func captured(
         _ raw: [RawStatement], normalizer: Normalizer, ordered: Bool, sourceLocation: SourceLocation = #_sourceLocation
     ) -> [CapturedStatement] {
-        var list = raw.map { statement in
+        var list = raw.map { raw in
+            var statement = raw
+            if !ordered { statement.expanded = SQLGate.sortingINLists(statement.expanded) }
             var arguments: [CapturedValue] = []
             if !statement.expanded.isEmpty {
                 do {

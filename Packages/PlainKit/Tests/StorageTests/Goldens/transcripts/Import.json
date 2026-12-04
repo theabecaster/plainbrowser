@@ -1331,9 +1331,9 @@
         },
         {
           "decodedArguments" : [
-            "text:https://hist.example/page"
+            "text:https://hist.example/other"
           ],
-          "expanded" : "SELECT visitedAt, kind, count FROM historyVisit WHERE url = 'https://hist.example/page' ORDER BY visitedAt",
+          "expanded" : "SELECT visitedAt, kind, count FROM historyVisit WHERE url = 'https://hist.example/other' ORDER BY visitedAt",
           "index" : 8,
           "kind" : "application",
           "parameterNames" : [
@@ -1344,9 +1344,9 @@
         },
         {
           "decodedArguments" : [
-            "text:https://hist.example/page"
+            "text:https://hist.example/other"
           ],
-          "expanded" : "SELECT title FROM historyVisit\nWHERE url = 'https://hist.example/page' AND title IS NOT NULL AND title != ''\nORDER BY visitedAt DESC LIMIT 1",
+          "expanded" : "SELECT title FROM historyVisit\nWHERE url = 'https://hist.example/other' AND title IS NOT NULL AND title != ''\nORDER BY visitedAt DESC LIMIT 1",
           "index" : 9,
           "kind" : "application",
           "parameterNames" : [
@@ -1357,13 +1357,13 @@
         },
         {
           "decodedArguments" : [
-            "int:1000001",
-            "text:2024-03-01 00:06:40.000",
-            "real:198.90154733129",
-            "text:Visit",
-            "text:https://hist.example/page"
+            "int:2",
+            "text:2024-03-01 00:08:20.000",
+            "real:196.160759066113",
+            "text:Other later",
+            "text:https://hist.example/other"
           ],
-          "expanded" : "UPDATE historyPlace SET visitCount = 1000001, lastVisitedAt = '2024-03-01 00:06:40.000', frecency = 198.90154733129, title = 'Visit' WHERE url = 'https://hist.example/page'",
+          "expanded" : "UPDATE historyPlace SET visitCount = 2, lastVisitedAt = '2024-03-01 00:08:20.000', frecency = 196.160759066113, title = 'Other later' WHERE url = 'https://hist.example/other'",
           "index" : 10,
           "kind" : "application",
           "parameterNames" : [
@@ -1404,9 +1404,9 @@
         },
         {
           "decodedArguments" : [
-            "text:https://hist.example/other"
+            "text:https://hist.example/page"
           ],
-          "expanded" : "SELECT visitedAt, kind, count FROM historyVisit WHERE url = 'https://hist.example/other' ORDER BY visitedAt",
+          "expanded" : "SELECT visitedAt, kind, count FROM historyVisit WHERE url = 'https://hist.example/page' ORDER BY visitedAt",
           "index" : 13,
           "kind" : "application",
           "parameterNames" : [
@@ -1417,9 +1417,9 @@
         },
         {
           "decodedArguments" : [
-            "text:https://hist.example/other"
+            "text:https://hist.example/page"
           ],
-          "expanded" : "SELECT title FROM historyVisit\nWHERE url = 'https://hist.example/other' AND title IS NOT NULL AND title != ''\nORDER BY visitedAt DESC LIMIT 1",
+          "expanded" : "SELECT title FROM historyVisit\nWHERE url = 'https://hist.example/page' AND title IS NOT NULL AND title != ''\nORDER BY visitedAt DESC LIMIT 1",
           "index" : 14,
           "kind" : "application",
           "parameterNames" : [
@@ -1430,13 +1430,13 @@
         },
         {
           "decodedArguments" : [
-            "int:2",
-            "text:2024-03-01 00:08:20.000",
-            "real:196.160759066113",
-            "text:Other later",
-            "text:https://hist.example/other"
+            "int:1000001",
+            "text:2024-03-01 00:06:40.000",
+            "real:198.90154733129",
+            "text:Visit",
+            "text:https://hist.example/page"
           ],
-          "expanded" : "UPDATE historyPlace SET visitCount = 2, lastVisitedAt = '2024-03-01 00:08:20.000', frecency = 196.160759066113, title = 'Other later' WHERE url = 'https://hist.example/other'",
+          "expanded" : "UPDATE historyPlace SET visitCount = 1000001, lastVisitedAt = '2024-03-01 00:06:40.000', frecency = 198.90154733129, title = 'Visit' WHERE url = 'https://hist.example/page'",
           "index" : 15,
           "kind" : "application",
           "parameterNames" : [

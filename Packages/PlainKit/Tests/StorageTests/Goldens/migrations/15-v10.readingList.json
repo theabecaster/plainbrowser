@@ -483,6 +483,7 @@
       ],
       "expanded" : "CREATE TABLE IF NOT EXISTS grdb_migrations (identifier TEXT NOT NULL PRIMARY KEY)",
       "index" : 0,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -495,6 +496,7 @@
       ],
       "expanded" : "SELECT identifier FROM grdb_migrations",
       "index" : 1,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -507,6 +509,7 @@
       ],
       "expanded" : "SELECT identifier FROM grdb_migrations",
       "index" : 2,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -519,6 +522,7 @@
       ],
       "expanded" : "PRAGMA foreign_keys",
       "index" : 3,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -531,6 +535,7 @@
       ],
       "expanded" : "PRAGMA foreign_keys = OFF",
       "index" : 4,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -543,6 +548,7 @@
       ],
       "expanded" : "BEGIN IMMEDIATE TRANSACTION",
       "index" : 5,
+      "kind" : "transaction",
       "parameterNames" : [
 
       ],
@@ -555,6 +561,7 @@
       ],
       "expanded" : "CREATE TABLE \"readingListItem\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"url\" TEXT NOT NULL UNIQUE, \"address\" TEXT NOT NULL, \"title\" TEXT, \"siteName\" TEXT, \"excerpt\" TEXT, \"addedAt\" DATETIME NOT NULL, \"readAt\" DATETIME, \"copyLength\" INTEGER)",
       "index" : 6,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -567,6 +574,7 @@
       ],
       "expanded" : "CREATE INDEX \"readingListItem_on_readAt_addedAt\" ON \"readingListItem\"(\"readAt\", \"addedAt\")",
       "index" : 7,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -577,32 +585,9 @@
       "decodedArguments" : [
 
       ],
-      "expanded" : "SELECT k, v FROM 'main'.'historySearch_config'",
-      "index" : 8,
-      "parameterNames" : [
-
-      ],
-      "readonly" : true,
-      "sql" : "SELECT k, v FROM 'main'.'historySearch_config'"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "SELECT k, v FROM 'main'.'tabSearch_config'",
-      "index" : 9,
-      "parameterNames" : [
-
-      ],
-      "readonly" : true,
-      "sql" : "SELECT k, v FROM 'main'.'tabSearch_config'"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
       "expanded" : "CREATE TABLE \"readingListCopy\" (\"itemID\" INTEGER PRIMARY KEY REFERENCES \"readingListItem\"(\"id\") ON DELETE CASCADE, \"data\" BLOB NOT NULL)",
-      "index" : 10,
+      "index" : 8,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -614,7 +599,8 @@
         "text:unicode61"
       ],
       "expanded" : "SELECT QUOTE('unicode61')",
-      "index" : 11,
+      "index" : 9,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -626,7 +612,8 @@
         "text:remove_diacritics"
       ],
       "expanded" : "SELECT QUOTE('remove_diacritics')",
-      "index" : 12,
+      "index" : 10,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -638,7 +625,8 @@
         "text:2"
       ],
       "expanded" : "SELECT QUOTE('2')",
-      "index" : 13,
+      "index" : 11,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -650,7 +638,8 @@
         "text:'unicode61' 'remove_diacritics' '2'"
       ],
       "expanded" : "SELECT QUOTE('''unicode61'' ''remove_diacritics'' ''2''')",
-      "index" : 14,
+      "index" : 12,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -662,7 +651,8 @@
         "text:readingListItem"
       ],
       "expanded" : "SELECT QUOTE('readingListItem')",
-      "index" : 15,
+      "index" : 13,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -674,7 +664,8 @@
         "text:id"
       ],
       "expanded" : "SELECT QUOTE('id')",
-      "index" : 16,
+      "index" : 14,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -686,7 +677,8 @@
         "text:1 2"
       ],
       "expanded" : "SELECT QUOTE('1 2')",
-      "index" : 17,
+      "index" : 15,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -698,7 +690,8 @@
 
       ],
       "expanded" : "SAVEPOINT grdb",
-      "index" : 18,
+      "index" : 16,
+      "kind" : "transaction",
       "parameterNames" : [
 
       ],
@@ -710,7 +703,8 @@
 
       ],
       "expanded" : "CREATE VIRTUAL TABLE \"readingListSearch\" USING fts5(title, address, tokenize='''unicode61'' ''remove_diacritics'' ''2''', content='readingListItem', content_rowid='id', prefix='1 2')",
-      "index" : 19,
+      "index" : 17,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -721,104 +715,9 @@
       "decodedArguments" : [
 
       ],
-      "expanded" : "",
-      "index" : 20,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- CREATE TABLE 'main'.'readingListSearch_data'(id INTEGER PRIMARY KEY, block BLOB)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 21,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- CREATE TABLE 'main'.'readingListSearch_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 22,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 23,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 24,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- CREATE TABLE 'main'.'readingListSearch_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 25,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- CREATE TABLE 'main'.'readingListSearch_config'(k PRIMARY KEY, v) WITHOUT ROWID"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 26,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'readingListSearch_config' VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 27,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- SELECT k, v FROM 'main'.'readingListSearch_config'"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
       "expanded" : "CREATE TRIGGER \"__readingListSearch_ai\" AFTER INSERT ON \"readingListItem\" BEGIN\n    INSERT INTO \"readingListSearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\");\nEND;",
-      "index" : 28,
+      "index" : 18,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -830,7 +729,8 @@
 
       ],
       "expanded" : "\nCREATE TRIGGER \"__readingListSearch_ad\" AFTER DELETE ON \"readingListItem\" BEGIN\n    INSERT INTO \"readingListSearch\"(\"readingListSearch\", \"rowid\", \"title\", \"address\") VALUES('delete', old.\"id\", old.\"title\", old.\"address\");\nEND;",
-      "index" : 29,
+      "index" : 19,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -842,7 +742,8 @@
 
       ],
       "expanded" : "\nCREATE TRIGGER \"__readingListSearch_au\" AFTER UPDATE ON \"readingListItem\" BEGIN\n    INSERT INTO \"readingListSearch\"(\"readingListSearch\", \"rowid\", \"title\", \"address\") VALUES('delete', old.\"id\", old.\"title\", old.\"address\");\n    INSERT INTO \"readingListSearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\");\nEND;",
-      "index" : 30,
+      "index" : 20,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -854,7 +755,8 @@
 
       ],
       "expanded" : "INSERT INTO \"readingListSearch\"(\"readingListSearch\") VALUES('rebuild')",
-      "index" : 31,
+      "index" : 21,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -865,128 +767,9 @@
       "decodedArguments" : [
 
       ],
-      "expanded" : "",
-      "index" : 32,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- DELETE FROM 'main'.'readingListSearch_data';"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 33,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- DELETE FROM 'main'.'readingListSearch_idx';"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 34,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- DELETE FROM 'main'.'readingListSearch_docsize';"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 35,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 36,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 37,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'readingListSearch_config' VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 38,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- SELECT T.'id', T.'title', T.'address' FROM 'main'.'readingListItem' AS T"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 39,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 40,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- PRAGMA 'main'.data_version"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 41,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- SELECT k, v FROM 'main'.'readingListSearch_config'"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
       "expanded" : "RELEASE SAVEPOINT grdb",
-      "index" : 42,
+      "index" : 22,
+      "kind" : "transaction",
       "parameterNames" : [
 
       ],
@@ -998,7 +781,8 @@
         "text:v10.readingList"
       ],
       "expanded" : "INSERT INTO grdb_migrations (identifier) VALUES ('v10.readingList')",
-      "index" : 43,
+      "index" : 23,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -1010,7 +794,8 @@
 
       ],
       "expanded" : "PRAGMA foreign_key_check",
-      "index" : 44,
+      "index" : 24,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -1022,7 +807,8 @@
 
       ],
       "expanded" : "COMMIT TRANSACTION",
-      "index" : 45,
+      "index" : 25,
+      "kind" : "transaction",
       "parameterNames" : [
 
       ],
@@ -1033,20 +819,9 @@
       "decodedArguments" : [
 
       ],
-      "expanded" : "",
-      "index" : 46,
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- REPLACE INTO 'main'.'readingListSearch_data'(id, block) VALUES(?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
       "expanded" : "PRAGMA foreign_keys = ON",
-      "index" : 47,
+      "index" : 26,
+      "kind" : "application",
       "parameterNames" : [
 
       ],

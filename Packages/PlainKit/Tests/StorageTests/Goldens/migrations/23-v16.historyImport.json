@@ -612,6 +612,7 @@
       ],
       "expanded" : "CREATE TABLE IF NOT EXISTS grdb_migrations (identifier TEXT NOT NULL PRIMARY KEY)",
       "index" : 0,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -624,6 +625,7 @@
       ],
       "expanded" : "SELECT identifier FROM grdb_migrations",
       "index" : 1,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -636,6 +638,7 @@
       ],
       "expanded" : "SELECT identifier FROM grdb_migrations",
       "index" : 2,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -648,6 +651,7 @@
       ],
       "expanded" : "PRAGMA foreign_keys",
       "index" : 3,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -660,6 +664,7 @@
       ],
       "expanded" : "PRAGMA foreign_keys = OFF",
       "index" : 4,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -672,6 +677,7 @@
       ],
       "expanded" : "BEGIN IMMEDIATE TRANSACTION",
       "index" : 5,
+      "kind" : "transaction",
       "parameterNames" : [
 
       ],
@@ -684,6 +690,7 @@
       ],
       "expanded" : "ALTER TABLE \"historyVisit\" ADD COLUMN \"count\" INTEGER",
       "index" : 6,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -696,6 +703,7 @@
       ],
       "expanded" : "INSERT INTO grdb_migrations (identifier) VALUES ('v16.historyImport')",
       "index" : 7,
+      "kind" : "application",
       "parameterNames" : [
         null
       ],
@@ -708,6 +716,7 @@
       ],
       "expanded" : "PRAGMA foreign_key_check",
       "index" : 8,
+      "kind" : "application",
       "parameterNames" : [
 
       ],
@@ -720,6 +729,7 @@
       ],
       "expanded" : "COMMIT TRANSACTION",
       "index" : 9,
+      "kind" : "transaction",
       "parameterNames" : [
 
       ],
@@ -732,6 +742,7 @@
       ],
       "expanded" : "PRAGMA foreign_keys = ON",
       "index" : 10,
+      "kind" : "application",
       "parameterNames" : [
 
       ],

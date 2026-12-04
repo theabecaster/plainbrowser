@@ -60,31 +60,92 @@ enum SQLGate {
         return groups
     }
 
-    /// For steps whose code iterates a Dictionary or a Set: only runs of consecutive operations
-    /// with the same application SQL (one statement repeated per key, each with its triggers)
-    /// are sorted. Transaction statements, wrappers and every other statement keep their
-    /// position, and order inside an operation is kept, so a write moved across a transaction
-    /// boundary or past a different statement still fails.
-    static func sortingIndependentRuns(_ list: [CapturedStatement]) -> [CapturedStatement] {
+    /// For steps whose code iterates a Dictionary or a Set: only runs of consecutive per-key
+    /// operations are sorted. An operation is a unit of application statements (each with the
+    /// trigger markers it fired) whose SQL shape repeats back to back, one unit per key; the units
+    /// of a run are sorted as wholes, never split. Transaction statements, wrappers and every
+    /// statement outside such a run keep their position, so a write moved across a transaction
+    /// boundary, or into another key's operation, still fails.
+    static func sortingIndependentRuns(_ list: [CapturedStatement], longestUnit: Int = 8) -> [CapturedStatement] {
+        let groups = groups(list)
+        func shape(_ group: [CapturedStatement]) -> String? {
+            group[0].kind == .application ? group.map(\.sql).joined(separator: "\u{1}") : nil
+        }
+        func key(_ unit: ArraySlice<[CapturedStatement]>) -> String {
+            unit.flatMap { $0 }.map { $0.sql + "\u{1}" + $0.expanded }.joined(separator: "\u{2}")
+        }
+        let shapes = groups.map(shape)
         var out: [[CapturedStatement]] = []
-        var run: [[CapturedStatement]] = []
-        func flush() {
-            out += run.sorted { lhs, rhs in
-                lhs.map { $0.sql + "\u{1}" + $0.expanded }.joined(separator: "\u{2}")
-                    < rhs.map { $0.sql + "\u{1}" + $0.expanded }.joined(separator: "\u{2}")
+        var i = 0
+        while i < groups.count {
+            var best: (period: Int, repeats: Int)?
+            if shapes[i] != nil {
+                for period in 1 ... longestUnit where i + 2 * period <= groups.count {
+                    let unit = shapes[i ..< i + period]
+                    guard unit.allSatisfy({ $0 != nil }) else { break }
+                    var repeats = 1
+                    while i + (repeats + 1) * period <= groups.count,
+                          shapes[(i + repeats * period) ..< (i + (repeats + 1) * period)].elementsEqual(unit) {
+                        repeats += 1
+                    }
+                    if repeats >= 2, best.map({ repeats * period > $0.repeats * $0.period }) ?? true {
+                        best = (period, repeats)
+                    }
+                }
             }
-            run = []
-        }
-        for group in groups(list) {
-            if group[0].kind == .application, let head = run.first?[0], head.sql == group[0].sql {
-                run.append(group)
-            } else {
-                flush()
-                if group[0].kind == .application { run = [group] } else { out.append(group) }
+            guard let best else {
+                out.append(groups[i])
+                i += 1
+                continue
             }
+            let units = (0 ..< best.repeats).map { r in groups[(i + r * best.period) ..< (i + (r + 1) * best.period)] }
+            out += units.sorted { key($0) < key($1) }.flatMap { $0 }
+            i += best.repeats * best.period
         }
-        flush()
         return out.flatMap { $0 }
+    }
+
+    /// For the same steps: the literals of each `IN (…)` list of plain literals, sorted in place
+    /// (a delete of several ids binds them in Set order). The count, the values and every other
+    /// byte are kept, so a wrong placeholder count or a wrong value still fails.
+    static func sortingINLists(_ expanded: String) -> String {
+        var tokens = SQLLexer.tokens(expanded)
+        var i = 0
+        func skipSpace(_ j: Int) -> Int {
+            var j = j
+            while j < tokens.count, tokens[j].kind == .space || tokens[j].kind == .comment { j += 1 }
+            return j
+        }
+        while i < tokens.count {
+            defer { i += 1 }
+            guard tokens[i].kind == .identifier, tokens[i].text.uppercased() == "IN" else { continue }
+            var j = skipSpace(i + 1)
+            guard j < tokens.count, tokens[j].text == "(" else { continue }
+            var slots: [[Int]] = []
+            var ok = true
+            j = skipSpace(j + 1)
+            while ok {
+                var slot: [Int] = []
+                if j < tokens.count, tokens[j].kind == .symbol, tokens[j].text == "-" { slot.append(j); j += 1 }
+                guard j < tokens.count, [.string, .blob, .number].contains(tokens[j].kind)
+                    || (tokens[j].kind == .identifier && tokens[j].text.uppercased() == "NULL") else { ok = false; break }
+                slot.append(j)
+                slots.append(slot)
+                j = skipSpace(j + 1)
+                guard j < tokens.count else { ok = false; break }
+                if tokens[j].text == ")" { break }
+                guard tokens[j].text == "," else { ok = false; break }
+                j = skipSpace(j + 1)
+            }
+            guard ok, slots.count > 1 else { continue }
+            let texts = slots.map { $0.map { tokens[$0].text }.joined() }.sorted()
+            for (slot, text) in zip(slots, texts) {
+                tokens[slot[0]].text = text
+                for extra in slot.dropFirst() { tokens[extra].text = "" }
+            }
+            i = j
+        }
+        return tokens.map(\.text).joined()
     }
 
     // MARK: Comparing

@@ -168,7 +168,10 @@ package final class Database {
     /// `Database`. For the step 0 harness only (a raw `sqlite3_trace_v2` and exact cell reads):
     /// production code never touches it. The handle must not be closed, and a trace installed on it
     /// must be removed before the operation ends.
-    package var sqliteConnection: OpaquePointer { grdbDatabase.sqliteConnection! }
+    package var sqliteConnection: OpaquePointer {
+        if let native { return native.handle }
+        return grdbDatabase!.sqliteConnection!
+    }
 
     /// Reports every statement this connection runs, until called with nil. Tests only.
     package func trace(_ body: (@Sendable (TraceEvent) -> Void)?) {

@@ -516,7 +516,8 @@ final class SQLiteConnection {
     func tableExists(_ name: String) throws -> Bool {
         if tableNames == nil {
             var names = Set<String>()
-            // Every schema (C2): main, temp and attached ones, from `PRAGMA database_list`.
+            // Every schema (C2): main, temp and attached ones, from `PRAGMA database_list`, which
+            // lists temp only once it holds an object (GRDB reads the same list).
             var masters: [String] = []
             let list = try makeStatement("PRAGMA database_list", persistent: false)
             defer { list.reset() }
@@ -528,7 +529,6 @@ final class SQLiteConnection {
                 default: masters.append("\"\(schema.replacingOccurrences(of: "\"", with: "\"\""))\".sqlite_master")
                 }
             }
-            if !masters.contains("sqlite_temp_master") { masters.append("sqlite_temp_master") }
             for master in masters {
                 // Not cached: the schema cache refills only after DDL or a rollback.
                 let statement = try makeStatement("SELECT type, name FROM \(master) WHERE type IN ('table', 'view')", persistent: false)

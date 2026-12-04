@@ -1954,7 +1954,9 @@ interrupted from where it is on screen, and nothing animates without a reason.
   top hit already sits nearest the field; revisit with `UITextInput` marked-text APIs.
 - **Not built: a blocked-trackers card.** WebKit has no public count of what a content rule list
   blocked (`_WKContentRuleListAction` is private); a page-script matcher would run on every page
-  and count loads it saw, not loads blocked (docs/research/address-focus.md).
+  and count loads it saw, not loads blocked (docs/research/address-focus.md). Later answered by
+  the Privacy Report (2026-12-03), which counts only loads a rule blocked for certain and seen
+  failing; it lives in Site Settings and Settings, not the address focus.
 - **Results pages show the query.** `SearchEngine.query(inResults:)` reads the query back from the
   engine's own results URL (same host and path as its template), so the pill reads what was
   searched; a tap brings it back selected and refines in the same tab.
@@ -6913,3 +6915,74 @@ pull-down tab search; Chrome iOS's switch-to-tab button and tab-grid search mode
   `ControlRulesTests.gallerySearchTabsNeedsSomethingToFind`; UI `TabSearchTests` (switch from the
   address bar without a new tab, private and regular apart, Search Tabs opens an open tab, finds and
   restores an archived one, private side).
+
+## Privacy Report (2026-12-03, privreport lane)
+
+Plain blocks trackers on every page; the Privacy Report shows it, per page and for the last 30
+days, as Safari does. Research and sources: the lane's plan (WebKit SPI, DuckDuckGo's
+`TrackerProtectionEventMapper`, a WebKit probe).
+
+- **Counting, honest by construction.** WebKit reports nothing a content rule list blocked (the
+  notify action and `_WKContentRuleListAction` are private), so Plain doesn't use it. A load a rule
+  blocks fires a trusted `error` on its element (measured on WebKit, macOS 27 and the iOS 27.2
+  simulator); one main-frame, document-start listener in Plain's content world reports those
+  (`UserScripts.blockedLoads`), with the address chosen (`currentSrc`) and the load's kind. The app
+  then counts one only when its own lists blocked it for certain (`TrackerIndex`): a rule anchored
+  at the host (`||host…`) whose only conditions are third-party (counted only when the two hosts
+  can't share a registrable domain: their last two labels differ) and resource types (counted
+  only when the page told the kind); no exception that could apply (its regex matches and its
+  `if-domain`/`unless-domain` allow the page; other conditions taken as met); no port, user info,
+  or `http:` load on an `https:` page; nothing the page's own Content Security Policy refused
+  (`securitypolicyviolation` for its origin). And only while exactly this version's blocking lists
+  are attached to that web view, unchanged since the page committed
+  (`ContentBlocker.countingToken(for:)`), so the error was the block. It undercounts (`fetch`,
+  beacons, images never added to the page, iframes, domain-limited and generic rules aren't
+  seen). A page back from the back-forward cache loads nothing again: the tab keeps each recent
+  entry's count with the counting token it was made under (`FixedChoices.trackerPagesKept`), and
+  a trusted `pageshow` (persisted) brings it back only under the same token and only for the
+  document it was made on (a commit takes the entry's count out; a fresh load counts anew);
+  nothing is recorded again, and loads that fail after the return count as the page's (code
+  review, rounds 3 and 4). One
+  known way to count a load that didn't happen: a page's own script that rewrites a started
+  `<script>`'s `src` to a tracker address our rules block outright before the first load fails.
+  Only that page can do it, to its own count; catching it would need a MutationObserver on
+  every page, so it is accepted (code review, round 2).
+- **The index comes from the compiled lists**, not a third list: `tools/blocklists`'
+  `plain-tracker-index` reads the blocking lists back (no download) and writes `trackers.txt`
+  (100k hosts, 2.2 MB, sorted for a binary search) and `tracker-exceptions.json`, with each source
+  list's hash; `TrackerIndexTests` fails when they drift from `manifest.json`. DuckDuckGo's
+  approach is the same shape (page observations judged natively against the blocking data), but
+  its data is CC BY-NC-SA and its code isn't needed: reimplemented.
+- **Cost.** One capture listener per main document: no work while loads succeed, no wrapped
+  `fetch`/XHR a page could notice. Reports go together 0.5 s after the first
+  (`FixedChoices.blockedLoadBatchDelay`), each address once, at most 100 per page. The index loads
+  on the first report, off the main thread (`TrackerJudge`, an actor); never at launch.
+- **A tracker is a rule domain** ("doubleclick.net": the shortest matching rule host), not a
+  load and not a company: requests would inflate, and company data (DuckDuckGo's entity map) is
+  CC BY-NC-SA. EasyList's ad servers blocked outright count as trackers, as Safari counts
+  doubleclick.
+- **Where.** Per page: "Privacy Report — 3 trackers blocked" in Site Settings under Content
+  Blocking, only when a tracker was blocked there (state rules §4), opening a sheet: the trackers
+  by domain, and in a regular tab "Last 30 Days". 30 days: Settings > Privacy Report, above Clear
+  History and Data. Feature-sheet presentation and pushes only: no new motion, no new haptics.
+  No tip: it is where blocking is.
+- **Stored:** one row per day, site and tracker (`trackerBlock`, migration `v16.trackerBlock`) in
+  the tab's profile's history database, written through `HistoryRecorder`, so Clear History (any
+  range: rows touched since its start), deleting a page (its site), and Clear History and Data
+  remove it in order with history, and a judgement landing after a clear never writes a time it
+  covered. 30 days (`FixedChoices.privacyReportDays`), pruned by daily maintenance and left out of
+  reads. Never for a private tab: its page count is memory only, and its sheet has no Last 30 Days.
+- **Host names wrap anywhere, never hyphenated** (`HostWrapping`): at the large sizes Text
+  hyphenated "googletagman-ager.com", which reads as another host. A zero-width space between
+  the characters gives every place a break and no word to hyphenate; VoiceOver reads the host.
+
+## Sheet headers keep the title clear of Done and Back (2026-12-03, privreport lane)
+
+- **Cause:** the header gave each side an equal share of what the title left, and the title had
+  layout priority. With one side empty (Done alone), a long title at the accessibility sizes
+  took the empty share and ran into Done (Privacy Report on the SE at AX3: 8 pt apart).
+- **Chosen:** `SheetHeaderLayout` puts the sides in the corners and centers the title on the
+  header, giving it only the width that keeps 12 pt (`Spacing.m`) from the wider side on both
+  sides. The title then scales down to 80% (`SheetHeader.titleScaleFloor`) and only then
+  truncates; it stays one line, at most the accessibility1 size, as before. Every sheet uses it.
+

@@ -44,6 +44,33 @@ import WebKit
         log("warm lookup", warmReport)
     }
 
+    /// The Privacy Report counts only while every bundled blocking list is attached: never on a
+    /// site with blocking off, and a new token once what is attached changes.
+    @Test func countingTokenFollowsTheAttachedLists() async throws {
+        let (store, url) = try makeTemporaryStore()
+        defer { removeStore(at: url) }
+        let blocker = ContentBlocker(allowListStore: MemoryAllowListStore(), store: store)
+        let controller = WKUserContentController()
+        blocker.apply(to: controller, forMainFrameURL: PageProbe.url(host: "news.example"))
+        #expect(blocker.countingToken(for: controller) == nil, "nothing compiled yet")
+        await blocker.prepare()
+        let token = try #require(blocker.countingToken(for: controller))
+        #expect(blocker.countingToken(for: WKUserContentController()) == nil, "a controller it doesn't manage")
+
+        blocker.setBlockingEnabled(false, forHost: "news.example")
+        #expect(blocker.countingToken(for: controller) == nil, "blocking off for the site")
+        blocker.setBlockingEnabled(true, forHost: "news.example")
+        let again = try #require(blocker.countingToken(for: controller))
+        #expect(again != token, "the lists were detached and attached again")
+
+        // The judge knows a bundled tracker.
+        let found = await blocker.trackerJudge?.trackers(
+            in: [BlockedLoad(url: "https://www.googletagmanager.com/gtm.js?id=GTM-X", resourceType: "script")],
+            pageHost: "news.example", pageIsSecure: true
+        )
+        #expect(found?.map(\.tracker) == ["googletagmanager.com"])
+    }
+
     @Test func blocksAdsAndHonorsTheAllowList() async throws {
         let (store, url) = try makeTemporaryStore()
         defer { removeStore(at: url) }

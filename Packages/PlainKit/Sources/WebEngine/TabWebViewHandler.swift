@@ -156,6 +156,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             // dark pages state.
             slot.clearMediaReports()
             slot.forgetSubframes()
+            slot.beginTrackerDocument(rules: pool.contentRules)
             slot.receiveDarkPagesState(.inactive)
             pool.translationPageDidCommit(slot)
             pool.applyRememberedZoom(to: webView, in: tab)

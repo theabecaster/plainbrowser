@@ -128,6 +128,9 @@ public final class Tab: Identifiable {
     public internal(set) var translationTarget: Locale.Language?
     /// Whether the page shows its own text, a translation on its way, or a translation.
     public internal(set) var translation = TranslationState.original
+    /// The trackers Plain blocked on the page on screen (the Privacy Report's page section).
+    /// Memory only; empty again when the next page commits.
+    public internal(set) var blockedTrackers = PageTrackers()
 
     /// Playing, in picture in picture, fullscreen, capturing or downloading. The pool never
     /// discards such a tab, and the shell must not archive or close it automatically.
@@ -151,6 +154,10 @@ public final class Tab: Identifiable {
     @ObservationIgnored public var onVisit: ((URL, String?) -> Void)?
     /// Called when the title of the page `onVisit` reported last arrives or changes.
     @ObservationIgnored public var onVisitTitleChange: ((URL, String) -> Void)?
+    /// Called on the main thread when trackers the page had not had are blocked on it, with the
+    /// page's host and when the page reported them: what the Privacy Report's last 30 days record
+    /// (never for a private tab: the shell decides).
+    @ObservationIgnored public var onTrackersBlocked: ((_ pageHost: String, _ trackers: [String], _ blockedAt: Date) -> Void)?
 
     @ObservationIgnored weak var pool: WebViewPool?
     /// What a discarded tab restores from.

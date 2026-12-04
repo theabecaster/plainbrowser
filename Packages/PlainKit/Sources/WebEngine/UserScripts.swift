@@ -193,6 +193,88 @@ enum UserScripts {
         source: mediaSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world
     )
 
+    /// The name of the message handler `blockedLoadsSource` posts to.
+    static let blockedLoadsHandlerName = "plainBlockedLoads"
+
+    /// The Privacy Report's eyes (docs/decisions.md, "Privacy Report"): the subresource loads of
+    /// the main document that failed, with the address WebKit was asked for and the load's kind
+    /// in WebKit's rule names. A load a content rule blocks fires a trusted `error` on its
+    /// element (measured); the app then judges which of them a rule blocked for certain
+    /// (`TrackerJudging`). One capture listener and nothing else: no work while loads succeed,
+    /// no wrapped `fetch` or `XMLHttpRequest` a page could notice or break on. Each address once
+    /// per document, at most `blockedLoadsPerPage`, sent together `blockedLoadBatchDelay` after
+    /// the first. A load the page's own Content Security Policy refused (its origin got a
+    /// `securitypolicyviolation`) is left out: Plain didn't block it. A page back from the
+    /// back-forward cache says so (a trusted `pageshow`), and the app shows the count it kept for
+    /// that page (`Slot.restoreTrackers`): nothing is reported or recorded again.
+    static let blockedLoadsSource = """
+        (() => {
+          const kinds = { IMG: 'image', INPUT: 'image', SCRIPT: 'script', VIDEO: 'media', AUDIO: 'media', SOURCE: 'media', TRACK: 'media' };
+          const refused = new Set();
+          const seen = new Set();
+          let queued = [];
+          let timer = 0;
+          // When this document was last shown: its load, or its trusted return from the cache.
+          let shownAt = performance.timeOrigin;
+          const post = (report) => {
+            try { webkit.messageHandlers.\(blockedLoadsHandlerName).postMessage(report); } catch (e) {}
+          };
+          const origin = (url) => { try { return new URL(url).origin; } catch (e) { return null; } };
+          addEventListener('securitypolicyviolation', (event) => {
+            if (!event.isTrusted || !/^https?:/i.test(event.blockedURI || '')) return;
+            const refusedOrigin = origin(event.blockedURI);
+            if (refusedOrigin) refused.add(refusedOrigin);
+          }, true);
+          const flush = () => {
+            timer = 0;
+            const loads = queued.filter((load) => !refused.has(origin(load[0])));
+            queued = [];
+            if (!loads.length) return;
+            // The document's start, so the app can tell this page's reports from a page before it.
+            post({ origin: shownAt, loads });
+          };
+          addEventListener('error', (event) => {
+            if (!event.isTrusted) return;
+            const element = event.target;
+            if (!(element instanceof Element)) return;
+            const tag = element.tagName;
+            let type = kinds[tag];
+            let url;
+            if (tag === 'LINK') {
+              if (!/(^|\\s)stylesheet(\\s|$)/i.test(element.rel || '')) return;
+              type = 'style-sheet';
+              url = element.href;
+            } else if (tag === 'IMG' || tag === 'VIDEO' || tag === 'AUDIO') {
+              // The address chosen from srcset or the sources, not the src attribute.
+              url = element.currentSrc;
+            } else if (tag === 'INPUT') {
+              if (element.type !== 'image') return;
+              url = element.src;
+            } else if (type) {
+              url = element.src;
+            } else {
+              return;
+            }
+            if (typeof url !== 'string' || !/^https?:/i.test(url) || url.length > \(FixedChoices.blockedLoadAddressLimit)) return;
+            if (seen.has(url) || seen.size >= \(FixedChoices.blockedLoadsPerPage)) return;
+            seen.add(url);
+            queued.push([url, type]);
+            if (!timer) timer = setTimeout(flush, \(Int(FixedChoices.blockedLoadBatchDelay / .milliseconds(1))));
+          }, true);
+          addEventListener('pagehide', () => { if (timer) { clearTimeout(timer); flush(); } });
+          // Back from the back-forward cache: the app shows the count it kept for this page.
+          addEventListener('pageshow', (event) => {
+            if (!event.isTrusted || !event.persisted) return;
+            shownAt = performance.timeOrigin + performance.now();
+            post({ origin: shownAt, restored: true });
+          });
+        })();
+        """
+
+    static let blockedLoads = WKUserScript(
+        source: blockedLoadsSource, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world
+    )
+
     /// Reads a `blob:` URL from inside the page that made it and returns it as base64. The fallback
     /// for blob downloads WebKit could not turn into a `WKDownload`.
     static let readBlobSource = """

@@ -208,6 +208,10 @@ public enum Signposts {
     public static let settingsOpen: StaticString = "settings.open"
     /// Event: History opened from the page menu.
     public static let historyShow: StaticString = "history.show"
+    /// Event: the Privacy Report opened (the page's, from Site Settings; the last 30 days, from Settings).
+    public static let privacyReportOpen: StaticString = "privacyReport.open"
+    /// A page's blocked loads were matched against the tracker index, off the main thread.
+    public static let trackerMatch: StaticString = "privacyReport.match"
     /// Event: the favorites strip's long-press menu opened.
     public static let favoritesMenu: StaticString = "favorites.menu"
     /// Event: the favorites editor opened from the favorites strip.

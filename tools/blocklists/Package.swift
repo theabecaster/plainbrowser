@@ -22,5 +22,7 @@ let package = Package(
             name: "plain-blocklists",
             dependencies: [.product(name: "ContentBlockerConverter", package: "SafariConverterLib")]
         ),
+        // Reads the generated lists back and writes the Privacy Report's tracker index.
+        .executableTarget(name: "plain-tracker-index"),
     ]
 )

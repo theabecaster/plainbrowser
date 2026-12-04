@@ -391,6 +391,8 @@ public final class WebViewPool {
         controller.addUserScript(hiddenItemsScript(isPrivate: isPrivate))
         if translator != nil { controller.addUserScript(PageTranslation.languageScript) }
         if !accessWatch.isEmpty { controller.addUserScript(AccessRequestWatch.script) }
+        // Its message handler is added by the tab's `Slot`, which judges the reports.
+        if contentRules?.trackerJudge != nil { controller.addUserScript(UserScripts.blockedLoads) }
     }
 
     /// Dark pages for the tabs of one kind, built from its choices once per change of them.
@@ -1726,6 +1728,8 @@ public final class WebViewPool {
 
     func applyContentRules(_ slot: Slot, mainFrameURL: URL, isPrivate: Bool) {
         contentRules?.apply(to: slot.controller, forMainFrameURL: mainFrameURL, isPrivate: isPrivate)
+        // Before the page's own navigation starts: its documents begin after this.
+        slot.mainFrameDecidedAt = Date()
     }
 
     /// A WebContent process ended. iOS kills suspended ones under memory pressure all the time;
@@ -1894,6 +1898,7 @@ extension WebViewPool {
             controller.add(messages, contentWorld: UserScripts.world, name: UserScripts.subframePressHandlerName)
             controller.add(messages, contentWorld: UserScripts.world, name: SignInScripts.passkeyHandlerName)
             controller.add(messages, contentWorld: UserScripts.world, name: DarkPages.handlerName)
+            controller.add(messages, contentWorld: UserScripts.world, name: UserScripts.blockedLoadsHandlerName)
             controller.addScriptMessageHandler(
                 TranslationMessageHandler(slot: self), contentWorld: PageTranslation.world, name: PageTranslation.handlerName
             )
@@ -1932,6 +1937,101 @@ extension WebViewPool {
 
         func forgetSubframes() {
             subframes.removeAll()
+        }
+
+        static let trackerLog = Logger(subsystem: Signposts.subsystem, category: "privacyReport")
+
+        /// Bumped when a main-frame document commits, so a judgement of the old page's loads
+        /// that lands later is dropped.
+        private var trackerDocument = 0
+        /// The content rules' counting token when this document committed; nil: not counted.
+        private var trackerToken: Int?
+        /// When the last main-frame navigation was allowed (`applyContentRules`), and, from the
+        /// commit, the current document's: a report from a document that began before it is an
+        /// earlier page's, even on the same host.
+        var mainFrameDecidedAt = Date.distantPast
+        private var documentDecidedAt = Date.distantPast
+
+        /// A new main-frame document: its tracker count starts empty, counted only while the
+        /// blocking lists stay as they are now.
+        func beginTrackerDocument(rules: (any UserContentRules)?) {
+            trackerDocument &+= 1
+            trackerToken = rules?.countingToken(for: controller)
+            documentDecidedAt = mainFrameDecidedAt
+            // This entry's kept count belongs to the document it was made on: only a return of
+            // that document from the cache may show it again (`restoreTrackers`). A fresh load of
+            // the entry counts anew.
+            let item = webView.backForwardList.currentItem
+            restorable = item.flatMap { item in keptTrackers.last { $0.item.item === item } }
+            keptTrackers.removeAll { $0.item.item == nil || $0.item.item === item }
+            tab?.set(\.blockedTrackers, PageTrackers())
+        }
+
+        /// The page's script reported failed loads (`UserScripts.blockedLoadsSource`). They are
+        /// judged off the main thread; the trackers among them join the page's count if the page
+        /// and its lists are still the same.
+        func receiveBlockedLoads(_ loads: [BlockedLoad], documentStart: Date, pageHost: String, pageIsSecure: Bool) {
+            // A document starts after its navigation was allowed; a little slack for the clock.
+            let rules = tab?.pool?.contentRules
+            let current = rules?.countingToken(for: controller)
+            // Why a page's loads count or not, for debugging (not persisted).
+            Self.trackerLog.debug("""
+                \(loads.count) failed loads; document start \(documentStart.timeIntervalSince(self.documentDecidedAt)) s \
+                after its navigation; token \(String(describing: self.trackerToken)), now \(String(describing: current))
+                """)
+            guard !loads.isEmpty, documentStart >= documentDecidedAt.addingTimeInterval(-0.02),
+                  let rules, let judge = rules.trackerJudge,
+                  let token = trackerToken, current == token
+            else { return }
+            let document = trackerDocument
+            // When they were blocked: a clear made while they are judged covers them.
+            let blockedAt = Date()
+            Task { [weak self] in
+                let found = await judge.trackers(in: loads, pageHost: pageHost, pageIsSecure: pageIsSecure)
+                guard !found.isEmpty, let self, self.trackerDocument == document,
+                      rules.countingToken(for: self.controller) == token, let tab = self.tab
+                else { return }
+                var trackers = tab.blockedTrackers
+                let new = trackers.add(found)
+                tab.set(\.blockedTrackers, trackers)
+                self.keepTrackers(trackers, token: token)
+                if !new.isEmpty { tab.onTrackersBlocked?(pageHost, new, blockedAt) }
+            }
+        }
+
+        /// Each recent back-forward entry's count and the counting token it was made under, so a
+        /// page back from the back-forward cache (which loads nothing again) shows its count again
+        /// (`restoreTrackers`). Memory only, the most recent `FixedChoices.trackerPagesKept`.
+        private var keptTrackers: [(item: WeakItem, trackers: PageTrackers, token: Int)] = []
+        /// The committed entry's kept count, taken out at the commit, for a return from the cache.
+        private var restorable: (item: WeakItem, trackers: PageTrackers, token: Int)?
+
+        final class WeakItem {
+            weak var item: WKBackForwardListItem?
+            init(_ item: WKBackForwardListItem) { self.item = item }
+        }
+
+        private func keepTrackers(_ trackers: PageTrackers, token: Int) {
+            guard let item = webView.backForwardList.currentItem else { return }
+            keptTrackers.removeAll { $0.item.item == nil || $0.item.item === item }
+            keptTrackers.append((WeakItem(item), trackers, token))
+            if keptTrackers.count > FixedChoices.trackerPagesKept {
+                keptTrackers.removeFirst(keptTrackers.count - FixedChoices.trackerPagesKept)
+            }
+        }
+
+        /// The page came back from the back-forward cache (its script said so, `pageshow`
+        /// persisted, trusted): its count is the one it had, if it was counted under the lists
+        /// attached now. Nothing is recorded again: those trackers are in the 30 days already.
+        func restoreTrackers(documentStart: Date) {
+            guard documentStart >= documentDecidedAt.addingTimeInterval(-0.02),
+                  let tab, let item = webView.backForwardList.currentItem,
+                  let token = trackerToken, tab.pool?.contentRules?.countingToken(for: controller) == token,
+                  let kept = restorable, kept.item.item === item, kept.token == token
+            else { return }
+            restorable = nil
+            tab.set(\.blockedTrackers, kept.trackers)
+            keepTrackers(kept.trackers, token: token)
         }
 
         /// When a finger last went down inside an iframe, in milliseconds since 1970 (the page's
@@ -2239,6 +2339,28 @@ extension WebViewPool {
                     slot?.receiveSubframePress(at: time, imageSource: press["src"] as? String, link: press["href"] as? String)
                 }
                 if message.body as? String == "typed" { slot?.contentMode.subframeTyped = true }
+                return
+            }
+            if message.name == UserScripts.blockedLoadsHandlerName {
+                // The main document's script only; a report from a page that already left (a
+                // cross-site navigation's other process can speak after the new commit) is dropped.
+                guard message.frameInfo.isMainFrame, let report = message.body as? [String: Any],
+                      let origin = report["origin"] as? Double else { return }
+                if report["restored"] as? Bool == true {
+                    slot?.restoreTrackers(documentStart: Date(timeIntervalSince1970: origin / 1000))
+                    return
+                }
+                guard let body = report["loads"] as? [[Any]],
+                      let pageURL = message.webView?.url, let host = pageURL.host(),
+                      host == message.frameInfo.securityOrigin.host
+                else { return }
+                let loads = body.prefix(FixedChoices.blockedLoadsPerPage).compactMap { load -> BlockedLoad? in
+                    guard let url = load.first as? String, url.utf16.count <= FixedChoices.blockedLoadAddressLimit else { return nil }
+                    return BlockedLoad(url: url, resourceType: load.dropFirst().first as? String)
+                }
+                slot?.receiveBlockedLoads(
+                    Array(loads), documentStart: Date(timeIntervalSince1970: origin / 1000), pageHost: host, pageIsSecure: message.frameInfo.securityOrigin.protocol == "https"
+                )
                 return
             }
             if message.name == SignInScripts.passkeyHandlerName {

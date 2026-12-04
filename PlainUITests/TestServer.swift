@@ -20,6 +20,8 @@ import UIKit
 /// - `/ua`: "Desktop UA" or "Mobile UA", from the request's user agent (Desktop Site).
 /// - `/blocking`: "Ad blocked" or "Ad loaded", whether `/jquery.overlayad.js` (an EasyList rule
 ///   that matches any site) was blocked.
+/// - `/trackers`: "Tracker blocked" or "Tracker loaded", whether Google Tag Manager's script (a
+///   tracker the Privacy Report counts) was blocked.
 /// - `/article`: a readerable article (Reader), with a link to `/b`.
 /// - `/location`: asks for the location (a permission prompt).
 /// - `/framed-location`: an iframe (`/location-frame`) whose Find Me button asks for the location.
@@ -669,6 +671,14 @@ final class TestServer: @unchecked Sendable {
                 <h1 id="state">Checking</h1>
                 <script>function done(text) { document.getElementById('state').textContent = text; }</script>
                 <script src="/jquery.overlayad.js" onload="done('Ad loaded')" onerror="done('Ad blocked')"></script>
+                """))
+        // Google Tag Manager, which the bundled lists block outright (the Privacy Report): blocked
+        // before it reaches the network, so nothing leaves the simulator.
+        case "/trackers":
+            return ("200 OK", html("Plain Trackers", """
+                <h1 id="state">Checking</h1>
+                <script>function done(text) { document.getElementById('state').textContent = text; }</script>
+                <script src="https://www.googletagmanager.com/gtm.js?id=GTM-PLAINTEST" onload="done('Tracker loaded')" onerror="done('Tracker blocked')"></script>
                 """))
         case "/jquery.overlayad.js":
             return ("200 OK", "window.plainAd = true;")

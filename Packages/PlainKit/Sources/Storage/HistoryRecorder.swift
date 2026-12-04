@@ -56,6 +56,25 @@ public actor HistoryRecorder {
         enqueue(.title(title, url: url, visitedAt: visitedAt))
     }
 
+    /// Queues trackers blocked on `site` (the Privacy Report). Dropped when a clear made since
+    /// covers `date`: a page's trackers judged after Clear History never bring that time back.
+    public func recordTrackers(_ trackers: [String], site: String, at date: Date = Date()) {
+        guard !trackers.isEmpty, !clears.contains(where: { $0.covers(date) }),
+              deletedSites[site].map({ date > $0 }) ?? true
+        else { return }
+        enqueue(.trackers(trackers, site: site, at: date))
+    }
+
+    /// The clears made, so a change that was on its way during one is not written after it.
+    private struct Clear {
+        let from: Date?
+        let at: Date
+        func covers(_ date: Date) -> Bool { date <= at && from.map { date >= $0 } ?? true }
+    }
+    private var clears: [Clear] = []
+    /// When each site's history was last deleted (a page of it), for the same reason.
+    private var deletedSites: [String: Date] = [:]
+
     /// Queues an address-bar pick: the user typed `input` and picked the suggestion for `url`
     /// (adaptive history, see `InputHistory`).
     public func recordPick(input: String, url: URL, at date: Date = Date()) {
@@ -70,18 +89,27 @@ public actor HistoryRecorder {
 
     /// Removes every visit to `url`, including ones not written yet.
     public func deleteHistory(for url: URL) async throws {
-        pending.removeAll { $0.url == url }
+        let site = url.host().map(PrivacyReportSite.name(forHost:))
+        if let site { deletedSites[site] = Date() }
+        pending.removeAll {
+            if case .trackers(_, let tracked, _) = $0 { return tracked == site }
+            return $0.url == url
+        }
         try await afterPendingWrites { try await AppDatabase.deleteHistory(for: url, in: $0) }
     }
 
     /// Removes visits made at or after `start`, or all history when `start` is nil, including
     /// visits not written yet.
     public func clearHistory(since start: Date? = nil) async throws {
+        clears.append(Clear(from: start, at: Date()))
+        // A judgement takes well under a second; the last few clears are plenty.
+        if clears.count > 8 { clears.removeFirst(clears.count - 8) }
         if let start {
             pending.removeAll {
                 switch $0 {
                 case .visit(let visit): visit.visitedAt >= start
                 case .pick(_, _, let date): date >= start
+                case .trackers(_, _, let date): date >= start
                 case .title: false
                 }
             }

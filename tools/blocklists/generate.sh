@@ -8,4 +8,6 @@ cd "$(dirname "$0")/../.."
 # The converter iterates hashed collections. A fixed seed makes every run byte-identical, so
 # unchanged lists keep their hashes.
 export SWIFT_DETERMINISTIC_HASHING=1
-exec swift run -c release --package-path tools/blocklists plain-blocklists "$@"
+swift run -c release --package-path tools/blocklists plain-blocklists "$@"
+# The Privacy Report's tracker index, read back from the lists just written (default output only).
+exec swift run -c release --package-path tools/blocklists plain-tracker-index

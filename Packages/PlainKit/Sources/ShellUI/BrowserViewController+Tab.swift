@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
 import DesignSystem
+import FeatureUI
 import Observation
 import os
 import PerfSignposts
@@ -434,6 +435,11 @@ extension BrowserViewController {
             guard self.recordsHistory(for: tab) else { return }
             self.data.pageVisited(url: url, title: title, kind: kind, profile: tab.profileID)
             self.noteVisit(url: url, title: title)
+        }
+        // The Privacy Report's last 30 days: regular tabs only, never a private one.
+        tab.onTrackersBlocked = { [weak self, weak tab] host, trackers, blockedAt in
+            guard let self, let tab, self.recordsHistory(for: tab) else { return }
+            self.data.trackersBlocked(trackers, onHost: host, at: blockedAt, profile: tab.profileID)
         }
         tab.onVisitTitleChange = { [weak self, weak tab] url, title in
             guard let self, let tab, self.recordsHistory(for: tab) else { return }
@@ -1002,7 +1008,35 @@ extension BrowserViewController {
             tab?.reload()
         }
         toggle.accessibilityIdentifier = "menu.blocking"
-        return [desktop, toggle] + cookies + darkPagesMenuItems(for: tab, shown: darkPages)
+        return [desktop, toggle] + privacyReportMenuItems(for: tab, blocking: blocking) + cookies
+            + darkPagesMenuItems(for: tab, shown: darkPages)
+    }
+
+    /// "Privacy Report", under Content Blocking, once Plain blocked a tracker on this page (state
+    /// rules §4): a page with none, or with blocking off, has nothing to report. It opens the
+    /// page's report; the last 30 days are one step further in a regular tab.
+    private func privacyReportMenuItems(for tab: Tab, blocking: Bool) -> [UIMenuElement] {
+        let count = tab.blockedTrackers.count
+        guard blocking, count > 0 else { return [] }
+        let item = UIAction(
+            title: "Privacy Report", subtitle: count == 1 ? "1 tracker blocked" : "\(count) trackers blocked",
+            image: UIImage(systemName: "checkmark.shield")
+        ) { [weak self, weak tab] _ in
+            guard let self, let tab else { return }
+            self.showPagePrivacyReport(for: tab)
+        }
+        item.accessibilityIdentifier = "menu.privacyReport"
+        return [item]
+    }
+
+    /// The page's Privacy Report as a sheet (`PagePrivacyReportView`).
+    func showPagePrivacyReport(for tab: Tab) {
+        let site = tab.url?.host().map(Self.siteName) ?? ""
+        let page = PageTrackersReport(site: site, trackers: tab.blockedTrackers.sorted, isPrivate: tab.isPrivate)
+        present(
+            sheets.pagePrivacyReport(page, showsLast30Days: !tab.isPrivate) { [weak self] in self?.closeSheet() },
+            signpost: Signposts.privacyReportOpen
+        )
     }
 
     /// Cookie Banner Blocking for the site, checked while on (state rules §4, `cookieBanners`).

@@ -1,5 +1,5 @@
 import Foundation
-import PlainSQLite
+@testable import PlainSQLite
 import Synchronization
 import Testing
 
@@ -9,21 +9,36 @@ enum WriterKind: String, CaseIterable, Sendable, CustomTestStringConvertible {
     var testDescription: String { rawValue }
 }
 
+/// The backend every test in this run uses: `PLAIN_SQLITE_BACKEND=grdb` (step 1) or `native`
+/// (step 2, the default). The whole suite runs once per backend, so parity is proven test by test:
+///
+///     PLAIN_SQLITE_BACKEND=grdb swift test --filter PlainSQLiteTests
+///     PLAIN_SQLITE_BACKEND=native swift test --filter PlainSQLiteTests
+let testBackend: BackendKind = {
+    guard let name = ProcessInfo.processInfo.environment["PLAIN_SQLITE_BACKEND"] else { return .native }
+    guard let backend = BackendKind(rawValue: name) else { fatalError("PLAIN_SQLITE_BACKEND must be grdb or native, not \(name)") }
+    return backend
+}()
+
 /// A writer plus the temporary folder of a pool, removed on deinit.
 final class TestDatabase: Sendable {
     let writer: any DatabaseWriter
     let directory: URL?
 
-    init(_ kind: WriterKind, prepare: @escaping @Sendable (Database) throws -> Void = { _ in }) throws {
+    init(
+        _ kind: WriterKind, backend: BackendKind = testBackend, prepare: @escaping @Sendable (Database) throws -> Void = { _ in }
+    ) throws {
         switch kind {
         case .memory:
-            writer = try InMemoryDatabase(label: "PlainSQLiteTests", prepare: prepare)
+            writer = try InMemoryDatabase(label: "PlainSQLiteTests", backend: backend, prepare: prepare)
             directory = nil
         case .pool:
             let directory = FileManager.default.temporaryDirectory
                 .appending(path: "PlainSQLiteTests-\(UUID().uuidString)", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            writer = try DatabasePool(path: directory.appending(path: "db.sqlite").path, label: "PlainSQLiteTests", prepare: prepare)
+            writer = try DatabasePool(
+                path: directory.appending(path: "db.sqlite").path, label: "PlainSQLiteTests", backend: backend, prepare: prepare
+            )
             self.directory = directory
         }
     }

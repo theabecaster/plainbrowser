@@ -45,8 +45,15 @@ let package = Package(
         // API in step 2. Everything in it is `package` access, so nothing leaks into Storage's API.
         .target(
             name: "PlainSQLite",
-            dependencies: [.product(name: "GRDB", package: "GRDB.swift")],
+            dependencies: ["PlainSQLiteShim", .product(name: "GRDB", package: "GRDB.swift")],
+            exclude: ["Backend/Shim"],
             swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
+        ),
+        // Backend-private C shim: sqlite3_db_config is variadic, so Swift cannot call it.
+        .target(
+            name: "PlainSQLiteShim",
+            path: "Sources/PlainSQLite/Backend/Shim",
+            linkerSettings: [.linkedLibrary("sqlite3")]
         ),
         .target(
             name: "Storage",

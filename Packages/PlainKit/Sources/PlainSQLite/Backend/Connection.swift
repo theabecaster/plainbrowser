@@ -1,0 +1,719 @@
+// Step 2 backend (lane K), private to Backend/. One SQLite connection over the C API: setup
+// (design section 2), statements and caches (section 5), transactions and cancellation checks
+// (section 3), change tracking and post-commit delivery (section 4).
+
+import Foundation
+import PlainSQLiteShim
+import SQLite3
+
+/// `SQLITE_TRANSIENT` does not import into Swift: it is the destructor pointer `-1`.
+let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+/// `SQLITE_OPEN_EXRESCODE`: extended result codes from the start.
+private let sqliteOpenExtendedResultCodes: Int32 = 0x0200_0000
+
+enum ConnectionRole {
+    case writer, reader, memory
+}
+
+/// What the authorizer learns while Plain's own `sqlite3_prepare_v3` compiles a statement. All of
+/// it depends on the statement text only, so a schema change cannot alter it.
+struct StatementMetadata {
+    enum TransactionEffect { case begin, commit, rollback }
+    var invalidatesSchemaCache = false
+    var transactionEffect: TransactionEffect?
+    var isQueryOnlyPragma = false
+}
+
+/// The kinds of operation a connection runs (design section 3, `perform`).
+enum OperationKind {
+    /// `BEGIN IMMEDIATE TRANSACTION`, body, `COMMIT TRANSACTION`; rollback and rethrow on error.
+    case write
+    /// The body alone.
+    case writeWithoutTransaction
+    /// GRDB's async pool read: `BEGIN DEFERRED`, schema check, body, then commit (or rollback),
+    /// whose error is swallowed.
+    case read
+    /// GRDB's synchronous pool read: a deferred transaction around schema check and body.
+    case readSync
+    /// GRDB's `DatabaseQueue` read: `query_only` around a deferred transaction.
+    case readInMemory
+}
+
+extension DatabaseError {
+    static func connectionIsClosed() -> DatabaseError {
+        DatabaseError(resultCode: SQLITE_MISUSE, message: "Connection is closed")
+    }
+}
+
+/// One connection. Not thread-safe: `SerialConnection` owns it and touches it only on its queue.
+final class SQLiteConnection {
+    let handle: OpaquePointer
+    let role: ConnectionRole
+    let path: String
+    /// The contract object closures receive; one per connection, live only inside an operation.
+    private(set) var database: Database!
+    /// Change tracking: writer and in-memory connections only.
+    let registry: ObservationRegistry?
+
+    var cancellation: OperationCancellation?
+    /// Statements stepped since their last reset, so `endOperation` resets only those.
+    private var active: [Statement] = []
+    private var publicCache: [String: Statement] = [:]
+    private var internalCache: [String: Statement] = [:]
+    private var schemaVersion: Int32?
+    /// Lowercased names of the tables in main and temp; nil until `tableExists` needs them.
+    private var tableNames: Set<String>?
+    /// Non-nil only inside Plain's own `sqlite3_prepare_v3`.
+    fileprivate var preparing: StatementMetadata?
+    /// The statement being compiled is a DROP: its DELETE on the dropped table is authorized.
+    fileprivate var authorizingDrop = false
+    private var queryOnlyDepth = 0
+    private var isInsideTransactionBlock = false
+    fileprivate var traceBody: (@Sendable (TraceEvent) -> Void)?
+    private(set) var isClosed = false
+
+    private init(handle: OpaquePointer, role: ConnectionRole, path: String) {
+        self.handle = handle
+        self.role = role
+        self.path = path
+        registry = role == .reader ? nil : ObservationRegistry()
+        database = Database(native: self)
+    }
+
+    /// Opens and sets up a connection, in the order of design section 2's table.
+    static func open(path: String, role: ConnectionRole, prepare: (Database) throws -> Void) throws -> SQLiteConnection {
+        var flags = SQLITE_OPEN_NOMUTEX | sqliteOpenExtendedResultCodes
+        flags |= role == .reader ? SQLITE_OPEN_READONLY : (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
+        var handle: OpaquePointer?
+        let code = sqlite3_open_v2(path, &handle, flags, nil)
+        guard code == SQLITE_OK, let handle else {
+            let message = handle.map { String(cString: sqlite3_errmsg($0)) }
+            sqlite3_close(handle)
+            throw DatabaseError(resultCode: code, message: message)
+        }
+        // From here on, a failure closes the handle in deinit.
+        let connection = SQLiteConnection(handle: handle, role: role, path: path)
+        try connection.setUp(prepare: prepare)
+        return connection
+    }
+
+    private func setUp(prepare: (Database) throws -> Void) throws {
+        database.isLive = true
+        defer { database.isLive = false }
+        if role == .reader { sqlite3_busy_timeout(handle, 10_000) }
+        plain_sqlite_disable_double_quoted_strings(handle)
+        try executeInternal("PRAGMA foreign_keys = ON")
+        installAuthorizer()
+        registry?.installHooks(on: handle)
+        try prepare(database)
+        // Fail early on a file that is not a database.
+        let validation = try makeStatement("SELECT * FROM sqlite_master LIMIT 1", persistent: false)
+        _ = try validation.nativeStep(self)
+        validation.reset()
+        if role == .writer { try setUpWAL() }
+    }
+
+    /// GRDB's `setUpWALMode`, including the `grdb_issue_102` dance when `-wal` is missing or
+    /// empty, so READONLY readers can open.
+    private func setUpWAL() throws {
+        let journal = try makeStatement("PRAGMA journal_mode = WAL", persistent: false)
+        let mode: String? = try journal.nativeStep(self) ? sqlite3_column_text(journal.handle, 0).map { String(cString: $0) } : nil
+        journal.reset()
+        guard mode == "wal" else { throw DatabaseError(message: "could not activate WAL Mode at path: \(path)") }
+        try executeInternal("PRAGMA synchronous = NORMAL")
+        let walPath = path + "-wal"
+        let size = (try? FileManager.default.attributesOfItem(atPath: walPath)[.size] as? Int) ?? 0
+        if size == 0 {
+            try inTransaction(immediate: true) {
+                try execute(sql: "CREATE TABLE grdb_issue_102 (id INTEGER PRIMARY KEY);\nDROP TABLE grdb_issue_102;",
+                            arguments: [], tapping: false)
+            }
+        }
+    }
+
+    deinit {
+        if !isClosed {
+            publicCache.removeAll()
+            internalCache.removeAll()
+            active.removeAll()
+            sqlite3_close_v2(handle)
+        }
+    }
+
+    /// `sqlite3_close`, not `_v2`, so a leaked statement shows up as `SQLITE_BUSY`.
+    func close() throws {
+        guard !isClosed else { return }
+        active.removeAll()
+        publicCache.removeAll()
+        internalCache.removeAll()
+        let code = sqlite3_close(handle)
+        guard code == SQLITE_OK else {
+            throw DatabaseError(resultCode: code, message: String(cString: sqlite3_errmsg(handle)))
+        }
+        isClosed = true
+    }
+
+    // MARK: - Operations
+
+    var isReadOnly: Bool { role == .reader || queryOnlyDepth > 0 }
+    var isInsideTransaction: Bool { sqlite3_get_autocommit(handle) == 0 }
+
+    func perform<T>(_ kind: OperationKind, _ cancellation: OperationCancellation, _ body: (Database) throws -> T) throws -> T {
+        self.cancellation = cancellation
+        database.isLive = true
+        defer { endOperation() }
+        switch kind {
+        case .write:
+            return try inTransaction(immediate: true) { try body(database) }
+        case .writeWithoutTransaction:
+            defer {
+                precondition(!isInsideTransaction, "A transaction has been left opened at the end of a database access")
+            }
+            return try body(database)
+        case .read:
+            try executeInternal("BEGIN DEFERRED TRANSACTION")
+            defer {
+                // Commit or rollback, but always leave the transaction (GRDB: the commit may fail
+                // with a CancellationError).
+                do { try executeInternal("COMMIT TRANSACTION") } catch { try? rollback() }
+            }
+            try clearSchemaCacheIfNeeded()
+            return try body(database)
+        case .readSync:
+            return try inTransaction(immediate: false) {
+                try clearSchemaCacheIfNeeded()
+                return try body(database)
+            }
+        case .readInMemory:
+            return try readOnly { try inTransaction(immediate: false) { try body(database) } }
+        }
+    }
+
+    /// Resets the statements this operation stepped, delivers what is still pending, and ends the
+    /// `Database`'s life for this operation.
+    private func endOperation() {
+        resetActiveStatements()
+        deliverDeferred()
+        resetActiveStatements()
+        database.isLive = false
+        cancellation = nil
+        #if DEBUG
+        var statement = sqlite3_next_stmt(handle, nil)
+        while let current = statement {
+            assert(sqlite3_stmt_busy(current) == 0, "statement still busy after its operation: \(String(cString: sqlite3_sql(current)))")
+            statement = sqlite3_next_stmt(handle, current)
+        }
+        #endif
+    }
+
+    private func resetActiveStatements() {
+        for statement in active {
+            sqlite3_reset(statement.handle)
+            statement.isActive = false
+            statement.invalidateRows()
+        }
+        active.removeAll(keepingCapacity: true)
+    }
+
+    /// GRDB's `inTransaction`, with its exact SQL.
+    func inTransaction<T>(immediate: Bool, _ body: () throws -> T) throws -> T {
+        try executeInternal(immediate ? "BEGIN IMMEDIATE TRANSACTION" : "BEGIN DEFERRED TRANSACTION")
+        let wasInsideBlock = isInsideTransactionBlock
+        isInsideTransactionBlock = true
+        defer { isInsideTransactionBlock = wasInsideBlock }
+        let firstError: any Error
+        do {
+            let value = try body()
+            // A transaction SQLite rolled back by itself throws SQLITE_ABORT, not "no transaction
+            // is active".
+            try checkForAbortedTransaction(sql: nil)
+            isInsideTransactionBlock = wasInsideBlock
+            try executeInternal("COMMIT TRANSACTION")
+            return value
+        } catch {
+            firstError = error
+        }
+        try? rollback()
+        throw firstError
+    }
+
+    func rollback() throws {
+        if isInsideTransaction {
+            try ignoringInterruption { try executeInternal("ROLLBACK TRANSACTION") }
+        }
+    }
+
+    /// GRDB's `readOnly` for a read-write connection: `PRAGMA query_only` around `body`.
+    private func readOnly<T>(_ body: () throws -> T) throws -> T {
+        if queryOnlyDepth == 0 { try executeInternal("PRAGMA query_only = 1") }
+        queryOnlyDepth += 1
+        var result = Result { try body() }
+        queryOnlyDepth -= 1
+        if queryOnlyDepth == 0 {
+            do {
+                try ignoringInterruption { try executeInternal("PRAGMA query_only = 0") }
+            } catch {
+                if case .success = result { result = .failure(error) }
+            }
+        }
+        return try result.get()
+    }
+
+    /// GRDB's rule: on `CancellationError`, `SQLITE_INTERRUPT` or `SQLITE_ABORT`, reset the
+    /// prepared statements, then retry once, with interrupts suppressed.
+    func ignoringInterruption<T>(_ body: () throws -> T) throws -> T {
+        do {
+            return try body()
+        } catch let error where Self.isInterruption(error) {
+            resetActiveStatements()
+            var statement = sqlite3_next_stmt(handle, nil)
+            while let current = statement {
+                sqlite3_reset(current)
+                statement = sqlite3_next_stmt(handle, current)
+            }
+            if let cancellation { return try cancellation.suppressingInterrupts(body) }
+            return try body()
+        }
+    }
+
+    private static func isInterruption(_ error: any Error) -> Bool {
+        if error is CancellationError { return true }
+        guard let error = error as? DatabaseError else { return false }
+        return error.resultCode == SQLITE_INTERRUPT || error.resultCode == SQLITE_ABORT
+    }
+
+    private func checkForAbortedTransaction(sql: String?) throws {
+        if isInsideTransactionBlock && sqlite3_get_autocommit(handle) != 0 {
+            throw DatabaseError(resultCode: SQLITE_ABORT, message: "Transaction was aborted", sql: sql)
+        }
+    }
+
+    // MARK: - Statements
+
+    /// Compiles the first statement at `start`, recording its metadata through the authorizer.
+    private func compile(
+        _ start: UnsafePointer<CChar>, persistent: Bool, tail: inout UnsafePointer<CChar>?
+    ) throws -> (OpaquePointer?, StatementMetadata) {
+        var statement: OpaquePointer?
+        preparing = StatementMetadata()
+        authorizingDrop = false
+        let code = sqlite3_prepare_v3(
+            handle, start, -1, persistent ? UInt32(SQLITE_PREPARE_PERSISTENT) : 0, &statement, &tail
+        )
+        let metadata = preparing!
+        preparing = nil
+        guard code == SQLITE_OK else {
+            let message = String(cString: sqlite3_errmsg(handle))
+            if (code & 0xFF == SQLITE_INTERRUPT || code & 0xFF == SQLITE_ABORT), cancellation?.interruptsNow == true {
+                throw CancellationError()
+            }
+            throw DatabaseError(resultCode: code, message: message, sql: String(cString: start))
+        }
+        return (statement, metadata)
+    }
+
+    /// Exactly one statement; throws `SQLITE_MISUSE` "Multiple statements found…" when the tail
+    /// holds more than whitespace and comments.
+    func makeStatement(_ sql: String, persistent: Bool) throws -> Statement {
+        try sql.withCString { start in
+            var tail: UnsafePointer<CChar>?
+            let (compiled, metadata) = try compile(start, persistent: persistent, tail: &tail)
+            guard let compiled else {
+                throw DatabaseError(resultCode: SQLITE_ERROR, message: "empty statement", sql: sql)
+            }
+            let statement = Statement(native: self, handle: compiled, metadata: metadata)
+            var rest = tail
+            while let current = rest, current.pointee != 0 {
+                var extra: OpaquePointer?
+                var next: UnsafePointer<CChar>?
+                let code = sqlite3_prepare_v3(handle, current, -1, 0, &extra, &next)
+                if extra != nil || code != SQLITE_OK {
+                    sqlite3_finalize(extra)
+                    throw DatabaseError(
+                        resultCode: SQLITE_MISUSE,
+                        message: "Multiple statements found. To execute multiple statements, use Database.execute(sql:) or Database.allStatements(sql:) instead.",
+                        sql: sql
+                    )
+                }
+                if next == current { break }
+                rest = next
+            }
+            return statement
+        }
+    }
+
+    func cachedStatement(_ sql: String) throws -> Statement {
+        if let statement = publicCache[sql] { return statement }
+        let statement = try makeStatement(sql, persistent: true)
+        publicCache[sql] = statement
+        return statement
+    }
+
+    func internalCachedStatement(_ sql: String) throws -> Statement {
+        if let statement = internalCache[sql] { return statement }
+        let statement = try makeStatement(sql, persistent: true)
+        internalCache[sql] = statement
+        return statement
+    }
+
+    /// Every statement in `sql`, in order, walked with the tail pointer (design section 5).
+    func execute(sql: String, arguments: StatementArguments, tapping: Bool) throws {
+        var arguments = arguments
+        let initialCount = arguments.values.count
+        try sql.withCString { start in
+            var cursor: UnsafePointer<CChar>? = start
+            while let current = cursor, current.pointee != 0 {
+                var tail: UnsafePointer<CChar>?
+                let (compiled, metadata) = try compile(current, persistent: false, tail: &tail)
+                if let compiled {
+                    let statement = Statement(native: self, handle: compiled, metadata: metadata)
+                    try statement.execute(resolving: &arguments, allowingRemainingValues: true, tapping: tapping)
+                }
+                if tail == current { break }
+                cursor = tail
+            }
+        }
+        if !arguments.values.isEmpty {
+            throw DatabaseError(resultCode: SQLITE_MISUSE, message: "wrong number of statement arguments: \(initialCount)")
+        }
+    }
+
+    /// Backend SQL (transactions, pragmas, schema queries): cached, never reported to the binding
+    /// tap, as GRDB's own statements were not in step 1.
+    func executeInternal(_ sql: String) throws {
+        let statement = try internalCachedStatement(sql)
+        statement.reset()
+        while try statement.nativeStep(self) {}
+    }
+
+    // MARK: Statement life cycle (called by `Statement.nativeStep`)
+
+    /// The first step after a reset: aborted-transaction and cancellation checks, then tracking.
+    @inline(__always)
+    func statementWillStart(_ statement: Statement) throws {
+        #if DEBUG
+        precondition(database.isLive, "A Database was used outside of its operation")
+        #endif
+        try checkForAbortedTransaction(sql: statement.sql)
+        if let cancellation, cancellation.interruptsNow, !isCancellationExempt(statement.metadata) {
+            throw CancellationError()
+        }
+        authorizingDrop = false
+        statement.isActive = true
+        statement.wasInTransaction = sqlite3_get_autocommit(handle) == 0
+        active.append(statement)
+    }
+
+    private func isCancellationExempt(_ metadata: StatementMetadata) -> Bool {
+        switch metadata.transactionEffect {
+        case .rollback: return true
+        case .commit where isReadOnly: return true
+        default: return metadata.isQueryOnlyPragma
+        }
+    }
+
+    @inline(__always)
+    func deactivate(_ statement: Statement) {
+        statement.isActive = false
+        if let index = active.lastIndex(where: { $0 === statement }) {
+            active.swapAt(index, active.count - 1)
+            active.removeLast()
+        }
+    }
+
+    /// The error for a failed step, read before the statement is reset.
+    func stepError(_ code: Int32, _ statement: Statement) -> any Error {
+        let message = String(cString: sqlite3_errmsg(handle))
+        if code & 0xFF == SQLITE_INTERRUPT || code & 0xFF == SQLITE_ABORT, cancellation?.interruptsNow == true {
+            return CancellationError()
+        }
+        return DatabaseError(resultCode: code, message: message, sql: statement.sql)
+    }
+
+    /// The epilogue of every statement that completes (`DONE` or an error).
+    @inline(__always)
+    func statementDidFinish(_ statement: Statement, succeeded: Bool) {
+        if succeeded && statement.metadata.invalidatesSchemaCache { tableNames = nil }
+        if registry != nil { deliverIfNeeded(wasInTransaction: statement.wasInTransaction) }
+    }
+
+    // MARK: - Delivery (design section 4)
+
+    private func deliverIfNeeded(wasInTransaction: Bool) {
+        guard let registry, !registry.delivering, sqlite3_get_autocommit(handle) != 0 else { return }
+        guard wasInTransaction || registry.commitHookFired || registry.rollbackHookFired else { return }
+        // Detach first: the finished transaction's state leaves the registry before any callback.
+        let committed = !registry.rollbackHookFired
+        let dirty = registry.dirty
+        registry.dirty = 0
+        registry.commitHookFired = false
+        registry.rollbackHookFired = false
+        if !committed { tableNames = nil }
+        // Read-only transactions are not notified (GRDB enters query_only before its read
+        // transaction for that reason); their callbacks wait for the next transaction.
+        if queryOnlyDepth > 0 { return }
+        let callbacks = registry.pending
+        registry.pending = []
+        registry.delivering = true
+        defer { registry.delivering = false }
+        let deliver = {
+            if committed {
+                registry.bump(dirty)
+                for callback in callbacks { callback.onCommit(self.database) }
+            } else {
+                for callback in callbacks { callback.onRollback(self.database) }
+            }
+        }
+        if let cancellation { cancellation.suppressingInterrupts(deliver) } else { deliver() }
+    }
+
+    /// Callback writes that no later statement delivered are delivered before the queue takes the
+    /// next operation.
+    private func deliverDeferred() {
+        guard let registry else { return }
+        var rounds = 0
+        while registry.commitHookFired || registry.rollbackHookFired, rounds < 16 {
+            deliverIfNeeded(wasInTransaction: false)
+            rounds += 1
+        }
+    }
+
+    func afterNextTransaction(
+        onCommit: @escaping @Sendable (Database) -> Void, onRollback: @escaping @Sendable (Database) -> Void
+    ) {
+        precondition(!isReadOnly, "Read-only transactions are not notified")
+        registry!.pending.append((onCommit, onRollback))
+    }
+
+    // MARK: - Observation registry (writer queue, between statements)
+
+    func addObserver(_ box: ObserverBox, tracking tables: Set<String>) {
+        if registry!.add(box, tracking: tables) { clearStatementCaches() }
+    }
+
+    func removeObserver(_ box: ObserverBox) {
+        if registry!.remove(box) { clearStatementCaches() }
+    }
+
+    /// A statement compiled before a table became observed may use the truncate optimization,
+    /// which the update hook never sees (risk R3); cached statements are recompiled instead.
+    private func clearStatementCaches() {
+        publicCache.removeAll()
+        internalCache.removeAll()
+    }
+
+    // MARK: - Schema cache
+
+    func tableExists(_ name: String) throws -> Bool {
+        if tableNames == nil {
+            var names = Set<String>()
+            for master in ["sqlite_master", "sqlite_temp_master"] {
+                let statement = try internalCachedStatement("SELECT type, name FROM \(master) WHERE type IN ('table', 'view')")
+                statement.reset()
+                defer { statement.reset() }
+                while try statement.nativeStep(self) {
+                    guard let type = sqlite3_column_text(statement.handle, 0),
+                          let tableName = sqlite3_column_text(statement.handle, 1),
+                          String(cString: type) == "table"
+                    else { continue }
+                    names.insert(String(cString: tableName).lowercased())
+                }
+            }
+            tableNames = names
+        }
+        return tableNames!.contains(name.lowercased())
+    }
+
+    /// Readers: a schema change on the writer (`HistorySearchIndex`'s `DROP TABLE`) clears the
+    /// warm reader's cache at its next read.
+    private func clearSchemaCacheIfNeeded() throws {
+        let statement = try internalCachedStatement("PRAGMA schema_version")
+        statement.reset()
+        defer { statement.reset() }
+        let version: Int32? = try statement.nativeStep(self) ? sqlite3_column_int(statement.handle, 0) : nil
+        if version != schemaVersion {
+            schemaVersion = version
+            tableNames = nil
+        }
+    }
+
+    // MARK: - Memory
+
+    /// `sqlite3_db_release_memory`, both statement caches and the schema cache.
+    func releaseMemory() {
+        clearStatementCaches()
+        tableNames = nil
+        schemaVersion = nil
+        sqlite3_db_release_memory(handle)
+    }
+
+    // MARK: - Functions, checkpoint, trace
+
+    func add(function: DatabaseFunction) {
+        let box = Unmanaged.passRetained(function).toOpaque()
+        let flags = SQLITE_UTF8 | (function.isPure ? SQLITE_DETERMINISTIC : 0)
+        let code = sqlite3_create_function_v2(
+            handle, function.name, function.argumentCount, flags, box,
+            { context, count, values in
+                let function = Unmanaged<DatabaseFunction>.fromOpaque(sqlite3_user_data(context)!).takeUnretainedValue()
+                var arguments: [DatabaseValue] = []
+                arguments.reserveCapacity(Int(count))
+                for index in 0..<Int(count) { arguments.append(DatabaseValue(sqliteValue: values![index])) }
+                do {
+                    DatabaseFunction.report(try function.function(arguments)?.databaseValue ?? .null, in: context)
+                } catch let error as DatabaseError {
+                    if let message = error.message { sqlite3_result_error(context, message, -1) }
+                    sqlite3_result_error_code(context, error.extendedResultCode)
+                } catch {
+                    sqlite3_result_error(context, "\(error)", -1)
+                }
+            },
+            nil, nil,
+            { box in Unmanaged<DatabaseFunction>.fromOpaque(box!).release() }
+        )
+        precondition(code == SQLITE_OK, "sqlite3_create_function_v2 failed: \(code)")
+    }
+
+    func checkpoint(_ mode: CheckpointMode) throws {
+        let kind: Int32 = switch mode {
+        case .passive: SQLITE_CHECKPOINT_PASSIVE
+        case .full: SQLITE_CHECKPOINT_FULL
+        case .restart: SQLITE_CHECKPOINT_RESTART
+        case .truncate: SQLITE_CHECKPOINT_TRUNCATE
+        }
+        var walFrames: Int32 = -1
+        var checkpointed: Int32 = -1
+        let code = sqlite3_wal_checkpoint_v2(handle, "main", kind, &walFrames, &checkpointed)
+        switch code {
+        case SQLITE_OK: return
+        case SQLITE_MISUSE: throw DatabaseError(resultCode: code)
+        default: throw DatabaseError(resultCode: code, message: String(cString: sqlite3_errmsg(handle)))
+        }
+    }
+
+    func trace(_ body: (@Sendable (TraceEvent) -> Void)?) {
+        traceBody = body
+        guard body != nil else {
+            sqlite3_trace_v2(handle, 0, nil, nil)
+            return
+        }
+        sqlite3_trace_v2(handle, UInt32(SQLITE_TRACE_STMT), { _, context, statement, unexpanded in
+            guard let context, let statement, let unexpanded else { return 0 }
+            let connection = Unmanaged<SQLiteConnection>.fromOpaque(context).takeUnretainedValue()
+            guard let body = connection.traceBody else { return 0 }
+            let text = String(cString: unexpanded.assumingMemoryBound(to: CChar.self))
+            if text.hasPrefix("--") {
+                body(TraceEvent(sql: text, expandedSQL: text))
+            } else {
+                var expanded = ""
+                if let cString = sqlite3_expanded_sql(OpaquePointer(statement)) {
+                    expanded = String(cString: cString).trimmedSQLStatement
+                    sqlite3_free(cString)
+                }
+                body(TraceEvent(sql: text.trimmedSQLStatement, expandedSQL: expanded))
+            }
+            return 0
+        }, Unmanaged.passUnretained(self).toOpaque())
+    }
+
+    // MARK: - Authorizer
+
+    private func installAuthorizer() {
+        sqlite3_set_authorizer(handle, { context, action, first, second, _, _ in
+            Unmanaged<SQLiteConnection>.fromOpaque(context!).takeUnretainedValue().authorize(action, first, second)
+        }, Unmanaged.passUnretained(self).toOpaque())
+    }
+
+    private func authorize(_ action: Int32, _ first: UnsafePointer<CChar>?, _ second: UnsafePointer<CChar>?) -> Int32 {
+        switch action {
+        case SQLITE_DROP_TABLE, SQLITE_DROP_VTABLE, SQLITE_DROP_TEMP_TABLE, SQLITE_DROP_INDEX, SQLITE_DROP_TEMP_INDEX,
+             SQLITE_DROP_VIEW, SQLITE_DROP_TEMP_VIEW, SQLITE_DROP_TRIGGER, SQLITE_DROP_TEMP_TRIGGER:
+            authorizingDrop = true
+            preparing?.invalidatesSchemaCache = true
+        case SQLITE_ATTACH, SQLITE_DETACH, SQLITE_ALTER_TABLE, SQLITE_CREATE_INDEX, SQLITE_CREATE_TABLE,
+             SQLITE_CREATE_TEMP_INDEX, SQLITE_CREATE_TEMP_TABLE, SQLITE_CREATE_TEMP_TRIGGER, SQLITE_CREATE_TEMP_VIEW,
+             SQLITE_CREATE_TRIGGER, SQLITE_CREATE_VIEW, SQLITE_CREATE_VTABLE:
+            preparing?.invalidatesSchemaCache = true
+        case SQLITE_DELETE:
+            // Disable the truncate optimization for observed tables only, so the update hook sees
+            // each deleted row. Deletions from sqlite_* tables and a DROP's own delete stay allowed.
+            guard !authorizingDrop, let first, let registry, !registry.tables.isEmpty,
+                  strncmp(first, "sqlite_", 7) != 0, registry.index(of: first) != nil
+            else { return SQLITE_OK }
+            return SQLITE_IGNORE
+        case SQLITE_TRANSACTION:
+            guard preparing != nil, let first else { return SQLITE_OK }
+            if strcmp(first, "BEGIN") == 0 {
+                preparing!.transactionEffect = .begin
+            } else if strcmp(first, "COMMIT") == 0 {
+                preparing!.transactionEffect = .commit
+            } else if strcmp(first, "ROLLBACK") == 0 {
+                preparing!.transactionEffect = .rollback
+            }
+        case SQLITE_PRAGMA:
+            if preparing != nil, let first { preparing!.isQueryOnlyPragma = sqlite3_stricmp(first, "query_only") == 0 }
+        default:
+            break
+        }
+        return SQLITE_OK
+    }
+}
+
+extension String {
+    /// GRDB's `trimmedSQLStatement`: without leading or trailing whitespace, newlines and `;`.
+    /// The common case (nothing to trim) skips Foundation.
+    var trimmedSQLStatement: String {
+        func isPlain(_ byte: UInt8?) -> Bool {
+            guard let byte else { return true }
+            return byte > 0x20 && byte < 0x80 && byte != UInt8(ascii: ";")
+        }
+        if isPlain(utf8.first) && isPlain(utf8.last) { return self }
+        return trimmingCharacters(in: CharacterSet(charactersIn: ";").union(.whitespacesAndNewlines))
+    }
+}
+
+extension DatabaseValue {
+    /// A function argument, copied out of SQLite.
+    init(sqliteValue value: OpaquePointer?) {
+        switch sqlite3_value_type(value) {
+        case SQLITE_INTEGER: self = .integer(sqlite3_value_int64(value))
+        case SQLITE_FLOAT: self = .real(sqlite3_value_double(value))
+        case SQLITE_TEXT:
+            let count = Int(sqlite3_value_bytes(value))
+            guard let bytes = sqlite3_value_text(value), count > 0 else { self = .text(""); return }
+            self = .text(String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self))
+        case SQLITE_BLOB:
+            let count = Int(sqlite3_value_bytes(value))
+            guard let bytes = sqlite3_value_blob(value), count > 0 else { self = .blob(Data()); return }
+            self = .blob(Data(bytes: bytes, count: count))
+        default: self = .null
+        }
+    }
+}
+
+extension DatabaseFunction {
+    static func report(_ value: DatabaseValue, in context: OpaquePointer?) {
+        switch value {
+        case .null: sqlite3_result_null(context)
+        case .integer(let value): sqlite3_result_int64(context, value)
+        case .real(let value): sqlite3_result_double(context, value)
+        case .text(let value):
+            var value = value
+            value.withUTF8 { bytes in
+                if let base = bytes.baseAddress, bytes.count > 0 {
+                    base.withMemoryRebound(to: CChar.self, capacity: bytes.count) {
+                        sqlite3_result_text(context, $0, Int32(bytes.count), sqliteTransient)
+                    }
+                } else {
+                    sqlite3_result_text(context, "", 0, sqliteTransient)
+                }
+            }
+        case .blob(let data):
+            if data.isEmpty {
+                withUnsafeBytes(of: 0) { sqlite3_result_blob(context, $0.baseAddress, 0, sqliteTransient) }
+            } else {
+                data.withUnsafeBytes { sqlite3_result_blob(context, $0.baseAddress, Int32($0.count), sqliteTransient) }
+            }
+        }
+    }
+}

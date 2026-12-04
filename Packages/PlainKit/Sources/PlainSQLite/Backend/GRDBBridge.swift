@@ -11,7 +11,7 @@ extension Database {
     }
 
     /// The GRDB connection, for calling unported code from ported code (`// BRIDGE`).
-    package var grdb: GRDB.Database { grdbDatabase }
+    package var grdb: GRDB.Database { grdbDatabase! }
 }
 
 /// A PlainSQLite writer over an existing GRDB pool: both see one connection set.

@@ -221,7 +221,7 @@ Per the soundtrack's `Audibility`:
 | `.silent(.silentSwitch)` | Plays | Never reported (nil input), listed for completeness |
 | `.silent(.voiceOver)` | **Plays**, on a graphless transport (§4.4, item 2) | The sound steps aside for speech; a felt rhythm does not compete with speech, and for a blind user it is the music |
 | `.silent(.otherAudio)`, `.silent(.pageAudio)` | Off for the run | A rhythm in the hand against the user's song or the page's sound is two songs at once |
-| `.silent(.inactive)` / `ducked(true)` | Level 0, keeping its place; back with `ducked(false)` | A system sheet, Control Center |
+| `.silent(.inactive)` / `ducked(true)` | Muted, keeping its place; back with `ducked(false)` | A system sheet, Control Center |
 | `.silent(.interrupted)` | Off; back with the next `started` | A call; the soundtrack restarts from bar 1 |
 | `.silent(.routeLost)` | Plays | Headphones pulled: the sound is gone for the run, the engine still runs, the feel carries it (as on Silent) |
 | `.silent(.muted)` | Plays | Only if the owner later links them (above) |
@@ -242,12 +242,12 @@ Per the soundtrack's `Audibility`:
 | VoiceOver | Plays (§2.7). The glyph is a toggle button | — |
 | Reduce Motion | Plays: haptics are not motion (haptics.md rule 9) | — |
 | Background | Players and engine stopped on the `stopped` event (or `stoppedHandler(.applicationSuspended)`, whichever comes first). On return: rebuilt on the next `started` | — |
-| Plain inactive (a system sheet, Face ID for a passkey, Control Center, a fold that resigns) | Level 0 over 40 ms, the player keeps its place; back on `ducked(false)` | Matches the soundtrack |
+| Plain inactive (a system sheet, Face ID for a passkey, Control Center, a fold that resigns) | Muted (the players' `isMuted`), keeping their place; unmuted on `ducked(false)` | Matches the soundtrack |
 | Duo fold or unfold, rotation | Nothing: the companion belongs to the run, not to views; the glyph is rebuilt from the stored choice | intro.md: the rebuild keeps state |
 | The haptic engine stops by itself (`stoppedHandler`: `.audioSessionInterrupt`, `.systemError`, `.engineDestroyed`, `.idleTimeout`) or resets (`resetHandler`) | If the run is still live: re-read every gate, restart the engine once, re-make the player, take a new clock offset, schedule from the next bar of the current timeline. A second failure in the run: off for the run, glyph hidden | Apple: the reset handler runs "after recovering from a haptic server error". `init(audioSession: nil)` gives "default UIKit audio behavior", not the soundtrack's session, so the haptic engine's stops are handled on their own, not inferred from the soundtrack's |
 | Engine start or player error | Off for the run; glyph hidden; logged | The intro matters more |
 | Late engine start (no splash: the update intro, Passport; a tapped-through or Reduce Motion splash) | Nothing waits. The scene's pattern starts as a suffix from the first eighth at least the scheduling lead after the engine is ready | — |
-| A sheet of Plain's over the step | Level 0 while it is up | — |
+| A sheet of Plain's over the step | Muted while it is up | — |
 | Camera or microphone (none on these screens today) | A future step that captures stops the companion first | HIG: haptics can disturb "the camera, gyroscope, or microphone" |
 | Passport when signed in, or a second Passport visit in a launch | No music (intro-sound §7), so no companion, no glyph | — |
 | Music Haptics (system setting) | Unaffected: it follows Now Playing catalog songs; the soundtrack is not Now Playing | — |
@@ -531,7 +531,6 @@ soundtrack. The companion's own decisions:
 | `introHapticsMinimumGap` | = `hapticMinimumGap` (0.06 s) | Two touches this close read as one, as in the UI |
 | `introHapticsFullTime` / `introHapticsThinTime` | 20 s / 20 s | A held scene is felt for 40 s at most (HIG: overuse becomes tiresome) |
 | `introHapticsDuckHold` / `introHapticsDuckReturn` | 0.18 s / 0.12 s | The UI haptic is felt alone; the music is back on the next note |
-| `introHapticsInactiveFade` | 0.04 s | Out of the way before a system sheet settles |
 | `introHapticsToggleFade` | 0.08 s | Off reads as off, without a cut-off thump |
 | `introHapticsEndingWait` | 0.5 s | How long resolving waits for the ending's `oneShot` before it ends |
 | `introHapticsSyncTarget` | 0.02 s | The design target for felt vs heard (judged by the demo) |

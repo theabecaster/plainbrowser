@@ -1,6 +1,6 @@
 # Intro haptics: the music, felt
 
-Status: plan, revision 2 (after Codex plan review 1), 2026-12-04, branch `msg-intro-haptics`
+Status: plan, revision 3 (after Codex plan reviews 1 and 2), 2026-12-04, branch `msg-intro-haptics`
 (based on `messages`). Research and plan only; no app code. Companion to
 `docs/research/intro-sound.md` (branch `msg-intro-sound`, **revision 5**, commit `62972526`),
 whose clock, events and score this plan consumes.
@@ -32,9 +32,10 @@ a glyph is good enough."
   the Passport header. On by default. One remembered choice for all three screens. VoiceOver:
   "Haptic Music", On or Off. Hidden where the companion cannot play.
 - **Cost:** nothing before the first frame. One `CHHapticEngine` started when the music begins,
-  released when it ends. One player at a time, scheduled once per 20 s pass. No dependency, no
+  released when it ends. One pattern per scene (its whole felt life, at most 40 s), scheduled
+  once on the scene's beat. No dependency, no
   asset: the notes come from the soundtrack's `score.json`.
-- **Needs from the sound lane:** five items, §4.4. Most are already in its revision 5.
+- **Needs from the sound lane:** six items, §4.4. Most are already in its revision 5.
 
 ---
 
@@ -120,9 +121,11 @@ count (the `update-1` to `update-5` rungs) need nothing new.
 
 ### 2.3 Holding a slide (fatigue)
 
-The music holds forever; the companion does not. Counted in music time from the beat the
-current scene began (a `scene` event or a `started` timeline), excluding nothing: if Plain goes
-inactive the count runs on (the music does too); a new `started` (a restart from bar 1) resets it.
+The music holds forever; the companion does not. A scene's **age** is music time since the beat
+the scene began (a `scene` event, a `started` timeline, or the glyph turned on). It runs on while
+Plain is inactive (the music does too); a new `started` (a restart from bar 1) or `scene` resets
+it. Each event is chosen by the age **at its own onset**, not by loop passes, so a scene entered
+mid-loop changes at exactly 20 s and stops at exactly 40 s.
 
 | Music time on the scene | Felt |
 |---|---|
@@ -130,7 +133,7 @@ inactive the count runs on (the music does too); a new `started` (a restart from
 | 20 to 40 s | Thin: the bass note nearest each bar's beat 1 only (8 plucks) |
 | After 40 s | Nothing, until the next `scene`, a new `started`, or the glyph turned off and on |
 
-A scene entered mid-loop counts from its entry beat, not from the loop's start. The HIG:
+The HIG:
 "Sometimes a haptic can feel just right when it happens occasionally, but become tiresome when it
 plays frequently."
 
@@ -139,17 +142,24 @@ plays frequently."
 The companion has three phases: **live**, **resolving** (after `end(.resolve)`, only the ending
 pluck may still play), **ended** (nothing plays, the engine is released).
 
+**Input.** The soundtrack publishes no event when an ending *begins* (`stopped` comes after its
+teardown). So the presenter that calls `run.end(mode)` calls `companion.end(mode)` on the same
+line, for every exit (finish, skip, Not Now, the sheet closing, `.cut` on a link or disconnection,
+and `.cut` escalating a ringing end). `companion.end` acts at once: the active and pending players
+are muted and cancelled (§4.3). In resolving, the pluck's beat comes from the `oneShot` for the
+`ending` clip that follows; if none arrives within 0.5 s, the companion goes to ended.
+
 | Ending | Sound | Felt |
 |---|---|---|
-| Let's Go, Done (`end(.resolve)`) | Stems fade 0.7 s; the `ending` clip starts on the next eighth: one beat of pickup, then the chord | `success` plays on the tap (haptics.md §4.11). The companion stops its pass at once. One pluck on the chord's onset, which is one beat (625 ms) after the clip starts, so always ≥ 625 ms after `success`. Then ended |
+| Let's Go, Done (`end(.resolve)`) | Stems fade 0.7 s; the `ending` clip starts on the next eighth: one beat of pickup, then the chord | `success` plays on the tap (haptics.md §4.11). The companion's scene pattern stops at once. One pluck on the chord's onset, which is one beat (625 ms) after the clip starts, so always ≥ 625 ms after `success`. Then ended |
 | Skip, Not Now, Set as Default (`end(.fade)`) | 0.7 s fade, no chord | Stops at once. Ended |
 | A link, scene disconnection (`end(.cut)`), or `cancelled` with the ending's id | Silent within 60 ms | Any pending pluck is stopped (`stop(atTime: now)`). Ended |
 
 ### 2.5 Never
 
 - A continuous event longer than 0.20 s, or anything sustained across beats (the buzz).
-- Two companion onsets within 60 ms of each other, across every source (loop, pass boundary,
-  stinger, ending). One player plays at a time, so this is checked on its merged events (§4.3).
+- Two companion onsets within 60 ms of each other, across every source (loop wrap, scene swap,
+  stinger, ending). One pattern sounds at a time, so this is checked on its merged events (§4.3).
 - Intensity above 0.42 in a loop or 0.45 anywhere.
 - Anything during the splash, while `passportHandle` is the scene, while Plain is inactive, during
   the soundtrack's `ducked(true)`, or after the ending's pluck.
@@ -196,7 +206,7 @@ So the companion plays whenever the music's clock runs and the glyph is on:
   ("When visual, auditory, and tactile feedback are in harmony ... the user experience is more
   coherent").
 
-`Soundtrack.silentSwitchOn` stays nil (§4.4, item 5).
+`Soundtrack.silentSwitchOn` stays nil (§4.4, item 6).
 
 The glyph drives the companion only, not `Soundtrack.muted`. The owner asked to turn the haptic
 music off; the sound's own controls are the Silent switch and the volume buttons (intro-sound,
@@ -236,7 +246,7 @@ Per the soundtrack's `Audibility`:
 | Duo fold or unfold, rotation | Nothing: the companion belongs to the run, not to views; the glyph is rebuilt from the stored choice | intro.md: the rebuild keeps state |
 | The haptic engine stops by itself (`stoppedHandler`: `.audioSessionInterrupt`, `.systemError`, `.engineDestroyed`, `.idleTimeout`) or resets (`resetHandler`) | If the run is still live: re-read every gate, restart the engine once, re-make the player, take a new clock offset, schedule from the next bar of the current timeline. A second failure in the run: off for the run, glyph hidden | Apple: the reset handler runs "after recovering from a haptic server error". `init(audioSession: nil)` gives "default UIKit audio behavior", not the soundtrack's session, so the haptic engine's stops are handled on their own, not inferred from the soundtrack's |
 | Engine start or player error | Off for the run; glyph hidden; logged | The intro matters more |
-| Late engine start (no splash: the update intro, Passport; a tapped-through or Reduce Motion splash) | Nothing waits. The first pass is a suffix starting at the first bar line at least `passLead` after the engine is ready | — |
+| Late engine start (no splash: the update intro, Passport; a tapped-through or Reduce Motion splash) | Nothing waits. The scene's pattern starts as a suffix from the first eighth at least the scheduling lead after the engine is ready | — |
 | A sheet of Plain's over the step | Level 0 while it is up | — |
 | Camera or microphone (none on these screens today) | A future step that captures stops the companion first | HIG: haptics can disturb "the camera, gyroscope, or microphone" |
 | Passport when signed in, or a second Passport visit in a launch | No music (intro-sound §7), so no companion, no glyph | — |
@@ -255,7 +265,7 @@ or WebKit. FeatureUI wires it to the screens, the glyph and `Haptic.observe`.
 
 | Piece | What | Tested where |
 |---|---|---|
-| `HapticScore` | Pure: notes → AHAP values (Codable, Sendable): a full and a thin pass per scene, stingers, the ending; suffixes and merges (§5) | `swift test` |
+| `HapticScore` | Pure: notes → AHAP values (Codable, Sendable): a scene's life pattern from any start beat and age, stingers merged in, the ending (§5) | `swift test` |
 | `HapticCompanionRules` | Pure state machine. Inputs: toggle, hardware, Low Power, thermal, audibility, soundtrack events (with generation), app active, Plain sheet, engine stops, terminal ends. Outputs: commands (schedule segment, set level, duck until, stop at, teardown) and `isAvailable` | `swift test` |
 | `HapticCompanionPlayer` | An actor whose executor is its own `DispatchSerialQueue`. Owns the `CHHapticEngine` and the one current player; runs commands | Duo proofs (no engine in the simulator) |
 | `HapticCompanion` | `@MainActor` facade: `isAvailable` and `isOn` (observable, for the glyph), `setOn(_:)`. Subscribes to `Soundtrack.events()` and `audibility`; installs the Haptic observer | `swift test` with the recording player |
@@ -267,7 +277,7 @@ or WebKit. FeatureUI wires it to the screens, the glyph and `Haptic.observe`.
 | Initializer | `CHHapticEngine(audioSession: nil)` | Apple: "pass nil when you need the engine only for playing haptics". Its interruptions are handled on their own (§3) |
 | `playsHapticsOnly` | `true`, set before `start` | "Ignores all audio events ... also reduces latency of starting haptic playback". This says nothing about session behavior, which is why §3 handles its stops separately |
 | `isAutoShutdownEnabled` | `false` | The companion stops the engine itself |
-| Players | `makeAdvancedPlayer(with:)`, **one at a time**, looping off, no `seek` | Each segment is a pattern built to start exactly where it should (§4.3). One player makes the 60 ms rule checkable |
+| Players | `makeAdvancedPlayer(with:)`, looping off, no `seek`. At most one **active** and one **pending** player (§4.3) | Each pattern is built to start exactly where it should. One sounding pattern makes the 60 ms rule checkable |
 | Start | `start(completionHandler:)` on the actor's queue, on the run's first `started` | Nothing before the first frame; the soundtrack's `prepare` already waits for it |
 | Stop | `stop(completionHandler:)` and release, when the run is ended (§2.4) | Apple: "save power by stopping the engine when it's not in use" |
 
@@ -292,45 +302,56 @@ generation: `started(Timeline)`, `scene(cue, atBeat)`, `oneShot(id, clip, atBeat
   ([currentTime](https://developer.apple.com/documentation/corehaptics/chhapticengine/currenttime)).
   The actor reads `engine.currentTime` and the host clock back to back (three samples, the one with
   the smallest gap kept) and keeps `offset`. It takes a new offset on every engine (re)start, every
-  `started`, and before every pass is scheduled.
+  `started`, and before every pattern is scheduled.
 - **Heard time.** target(engine) = `timeline.hostSeconds(ofBeat: b)` + `outputLatency` + `offset`.
   With AirPods the latency is 100+ ms; the pluck lands with the note heard, not the note rendered.
   The soundtrack's sentence "adds the timeline's output latency so taps land with the sound heard"
   is the same rule.
-- **One segment at a time.** The player always holds one *segment*: the merged companion events
-  from a start beat to the next loop boundary. A segment is started with
-  `player.start(atTime: target(startBeat))` and the previous one is stopped with
-  `stop(atTime:)` at the same time. Kinds:
-  - **Pass:** a whole loop of the scene (full or thin), scheduled `passLead` (1 s) before its
-    boundary. Re-anchoring every 20 s means the haptic clock never drifts from the timeline.
-  - **Suffix:** on a `scene` mid-loop, or a late start, the scene's pass with only the events at
-    or after the start beat, re-based to start at 0. No `seek`: Apple documents seeking only on a
-    playing player.
-  - **Merge:** on a `oneShot` stinger, the current segment is rebuilt from the stinger's beat
-    with the stinger's notes merged in, and swapped at that beat. A stinger that runs past the
-    loop boundary has its rest merged into the next pass when that is built.
-  - **Ending:** after `end(.resolve)`, the next segment is the ending pluck alone at the chord's
-    beat; any pass is stopped at once.
+- **One pattern per scene.** A scene's whole felt life is at most 40 s (§2.3), so it is one
+  pattern: from the scene's start beat to age 40 s, each event taken from the full or thin variant
+  by its age at its onset, the loop unrolled across its boundary, the stinger merged in. 40 s of
+  events is under 100 events, and every continuous event is 0.20 s at most (far under Apple's 30 s
+  limit for one event). Started with `player.start(atTime: target(startBeat))`. Clock drift over
+  40 s is far under a millisecond, so nothing re-anchors mid-scene.
+- **Suffix.** A late start, the glyph turned on, or a rebuild (below) uses the same function from
+  a later beat: only events at or after it, re-based to 0, ages kept. No `seek`: Apple documents
+  seeking only on a playing player.
+- **Active and pending.** The player that is sounding is *active*. A pattern scheduled for a beat
+  still ahead (a scene's beat is at most an eighth plus the lead, about 0.34 s, ahead) is
+  *pending*. Each carries a **revision** (incremented on every scheduling decision within an
+  engine generation). Any new decision while a pending player exists (another `scene`, a
+  `cancelled`, the toggle, a hold, `end`) retires it first: `isMuted = true` (the advanced player's
+  own silence, immediate), then `cancel()` ("stops the pattern player immediately"), then released.
+  The active player is stopped with `stop(atTime:)` at the pending one's start beat; if the
+  pending one is retired, that stop is re-issued for the new decision. Work tagged with an old
+  revision does nothing.
 - **Merging rules.** All sources go through one merge: sort by onset, then drop any onset within
   60 ms of the one kept before it. Priority at a clash: stinger, then bass, then rhythm. The last
-  kept onset of the outgoing segment is carried into the check, so swaps and pass boundaries obey
+  onset the outgoing pattern plays before the swap beat is carried into the check, so swaps obey
   the rule too.
-- **Cancelled.** `cancelled(ids)` rebuilds the current segment from the next eighth without
-  those clips' notes.
-- **Level.** One owner, the actor: `level = 0` if any hold reason is set (inactive, ducked, a
-  Plain sheet, toggle turning off), else 0 until `duckUntil`, else 1. Every segment is started
-  with the current level (`sendParameters` at its start time) and every change is one
-  `scheduleParameterCurve` (or `sendParameters` for an instant 0) on the current player. Turning
-  off: level to 0 over 80 ms, then the player is stopped and nothing more is scheduled; turning on:
-  the next segment is a suffix from the next eighth.
+- **Stinger.** A `oneShot` for a stinger arrives with the `scene` it belongs to (or alone, when
+  the stinger figure plays without a scene change): the pattern for that beat is (re)built with the
+  stinger's notes merged.
+- **Cancelled.** `cancelled(ids)` rebuilds the pattern from the next eighth without those clips'
+  notes (a suffix, ages kept).
+- **Ending.** `companion.end(.resolve)` retires both players at once; the ending pluck is a
+  pattern of its own, scheduled from the ending clip's `oneShot`.
+- **Level and holds.** One owner, the actor. Holds (inactive or `ducked(true)`, a Plain sheet,
+  `passportHandle`): `isMuted = true` on the active and pending players, the place kept; cleared,
+  `isMuted = false`. Toggle off: level to 0 over 80 ms (`scheduleParameterCurve` on
+  `HapticIntensityControl`), then both retired. Duck (§2.6): an intensity curve to 0 now, held
+  until `duckUntil`, back over 120 ms, on the active player. When a pending player's start time
+  passes, a timer on the actor's queue re-applies the current mute and level to it (a curve sent
+  to a player that has not started is not relied on).
 - **Late.** If a target is already in the past when scheduled, that event is dropped from the
-  segment, not played late. Drops are logged (P3).
+  pattern, not played late. Drops are logged (P3).
 - **Target.** Felt onset within 20 ms of heard onset: a design target, judged by the owner's demo.
   The logs prove the scheduling, not the physical sync (§9).
 
 ### 4.4 What this lane needs from the sound lane
 
-Checked against intro-sound revision 5. Items marked **in** are already in its plan.
+Checked against intro-sound revision 5. Items marked **in** are already in its plan. Item 2 is the
+one real addition; the companion ships without it (then it is off under VoiceOver and `.failed`).
 
 1. **in** `score.json` note data: per stem and one-shot, each note's onset and length in beats,
    instrument, MIDI pitch, the kit's drum name, velocity, `wraps`; and each scene's gains. Ask:
@@ -349,7 +370,10 @@ Checked against intro-sound revision 5. Items marked **in** are already in its p
    `cancelled(ids)`. Ask: `oneShot` and `scene` are published at least the soundtrack's lead
    (20 to 30 ms) before their beat, as soon as the beat is chosen; and `scene` for
    `passportHandle` and back to the slide's cue (already how `move` is called).
-5. **Decision for the sound lane:** this research found no supported way to read the Silent switch
+5. **Optional:** an `ending(mode)` event when `Run.end` is accepted. The companion does not wait
+   for it (the presenter calls `companion.end` directly, §2.4); it would only let the companion
+   check that both agree.
+6. **Decision for the sound lane:** this research found no supported way to read the Silent switch
    (§2.7). Keep `silentSwitchOn` nil permanently, or remove it. `muted` stays false (the glyph
    does not drive it, §2.7).
 
@@ -379,18 +403,21 @@ Each output is an AHAP value (Codable), turned into `CHHapticPattern(dictionary:
    `Sustained` 0, `AttackTime` 0, `DecayTime` 0.5. Rhythm: `HapticTransient`, intensity
    0.22 + 0.10 × (velocity / 127), sharpness 0.60. Stinger note k (0 to 3): transient, 0.38,
    sharpness 0.35 + 0.10 × k. Ending: continuous 0.20 s, 0.38, sharpness 0.10, decay 0.8.
-4. **Thin.** The thin pass keeps only the bass note nearest each bar's beat 1.
+4. **Age.** For a scene life from start beat b0: unroll the loop from b0 to age 40 s; an event at
+   age < 20 s comes from the full variant, 20 to 40 s from the thin variant (only the bass note
+   nearest each bar's beat 1), none after.
 5. **Merge and space.** §4.3's merge (60 ms, stinger > bass > rhythm), including the wrap from the
    loop's end to its start.
 6. **Check.** Every intensity ≤ cap; every continuous ≤ 0.20 s; the union of event intervals
-   (transients counted as 30 ms) ≤ 20 % of the pass; a generator that breaks one fails its test.
+   (transients counted as 30 ms) ≤ 20 % of any 20 s window; a generator that breaks one fails its
+   test.
 7. **Emit.** `{"Version": 1, "Pattern": [...]}`. The level is not in the file; it is sent by the
    player (§4.3).
 
-Suffixes and merges (§4.3) are the same functions on the same values: filter by onset, re-base,
+Suffixes and merges (§4.3) are the same function from a later beat: filter by onset, re-base,
 merge.
 
-**Golden files.** A unit test writes each scene's full and thin pass, each stinger and the ending
+**Golden files.** A unit test writes each scene's life from its loop's beat 0, each stinger and the ending
 as AHAP JSON and compares them with `Tests/SoundtrackTests/Fixtures/haptics/*.ahap`. They are
 real AHAP files: anyone can open them in an AHAP previewer, and a score change shows as a diff.
 Rewriting them is an explicit test argument.
@@ -404,7 +431,7 @@ Rewriting them is an explicit test argument.
 | What | One glyph button | The owner: "a glyph is good enough" |
 | Symbol | `apple.haptics.and.music.note` (on), `apple.haptics.and.music.note.slash` (off), SF Symbols 2024 (iOS 18+), monochrome | The system's own glyph for music felt as haptics, so it means exactly this. **Check first** in the SF Symbols app's inspector that it carries no usage restriction; if it does, `iphone.radiowaves.left.and.right` / `iphone.slash` (the system's vibrate glyphs) |
 | Where: intro | The top row on the sky, immediately leading Skip (rings … glyph, Skip). White, 17 pt symbol, 44 × 44 pt target | The step's controls live there; it stays put across steps |
-| Where: update intro | The same row, trailing ("New in Plain" leads; no Skip) | Same place in both flavors |
+| Where: update intro | The same row, trailing ("New in Plain" leads; no Skip): white on the sky on phones; in the wide layout, where "New in Plain" sits on paper (messages-update-intro §5.1), ink beside it. At accessibility text sizes it keeps its 44 pt target at the row's trailing end | Same place in both flavors |
 | Where: Passport (signed out, first visit in the launch) | The pinned header, trailing, leading the header's close control; ink | On the screen it acts on |
 | Shown | From the first step after the splash to the end, while the companion is available: hardware, not Low Power, not hot, not off for the run (other audio, a page's audio, a failed engine). Hidden, not dimmed, when unavailable | state-rules: every control earns its place |
 | Kept, in its state | During `passportHandle`, fatigue rest, a Plain sheet, inactive: the choice still holds and comes back by itself | Hiding it there would make it jump on and off within a slide |
@@ -431,8 +458,8 @@ decorative music haptics; every UI haptic still follows System Haptics with no s
 | Before the first frame | Nothing: no engine, no score read, no glyph defaults read until the first step's view is built | `launchMs`, `searchFieldMs` in the sound lane's A/B, run with the companion on |
 | Main thread | The facade only: a bool, an observer call, a message. Engine, patterns, scheduling: the actor's queue | No `intro.step` regression in the A/B; Time Profiler on the Duo shows no CoreHaptics frames on the main thread (P2) |
 | Engine start | Async, on the first `started` | Logged; nothing waits (§3, late start) |
-| Patterns | About 50 events per pass; a few passes, stingers and suffixes per run, built when needed | Logged; target < 2 ms each |
-| CPU while playing | One segment scheduled per 20 s pass or slide change; idle between | P4 |
+| Patterns | Under 100 events per scene life; one per scene change, stinger or rebuild, built when needed | Logged; target < 2 ms each |
+| CPU while playing | One pattern scheduled per slide change; idle between. The engine stays started (idle) through a rest until the run ends | P4 |
 | Energy | Duty under 20 % (estimate, §2.1); 40 s per scene at most; off in Low Power and when hot; engine released at the end | P4 measures it and sets the budget |
 | End | Engine stopped and released ≤ 1.5 s after the run ended (the ending pluck is ≤ 0.97 s after the tap plus its decay) | P2 |
 | Perf gate | `scripts/perf-gate.sh` on the Duo before the merge to `dev` | AGENTS.md |
@@ -449,7 +476,9 @@ the UI haptic's kind, actor latency in ms), `introHaptics.drop` (event), `introH
 | What | How |
 |---|---|
 | Generator | For every scene: only bass/rhythm, as the scene's stems say; intensities ≤ caps; continuous ≤ 0.20 s; onsets ≥ 60 ms apart including the loop wrap; duty ≤ 20 %; thin ≤ 8 events; onset s = beats × 60 / tempo; golden AHAP files match; `CHHapticPattern(dictionary:)` accepts each (no engine needed) |
-| Segments | Suffix at every eighth of the loop; stinger merge at every eighth, including across the boundary; the 60 ms rule across swaps; cancelled rebuild; ending replaces the pass |
+| Patterns | Scene entry at every eighth of the loop: full until age 20 s, thin to 40 s, nothing after, exactly; suffix at every eighth with ages kept; stinger merge at every eighth, including across the loop boundary; the 60 ms rule across swaps; cancelled rebuild |
+| Active and pending | Every decision (scene, cancelled, toggle, hold, `end`) at every moment inside a pending window retires the pending player (muted, cancelled) and re-issues the active one's stop; repeated replacements; a duck across a swap; mute and level re-applied when a pending player starts; old revisions do nothing |
+| Endings | `end(.fade)` with no one-shot pending stops at once; `end(.resolve)` then the ending's `oneShot` plays one pluck; no `oneShot` in 0.5 s ends; `.cut` during resolving retires the pluck |
 | Rules | Every row of §2.7 and §3, alone and combined, in every phase (before engine, live, resolving, ended); stale generations (old run, old engine) do nothing; engine stop → one restart → second failure off; fatigue counting and its resets |
 | Scheduling math | Beat → host → heard → engine time with a fake offset and latency; offset sampling picks the tightest pair; late events dropped |
 | Level | The recording player: duck to 0, hold 180 ms after the latest UI haptic, return 120 ms; holds stack (inactive + duck); a new segment starts at the current level |
@@ -472,9 +501,9 @@ unattended (Low Power, thermal) are injected by Debug arguments through the same
 |---|---|---|
 | P1 | The full intro, the update intro and Passport sign-up, each to its end | Engine starts; every pattern accepted; every segment started; 0 errors; 0 handler stops except ours |
 | P2 | Threads and lifetime | No CoreHaptics call on the main thread (the log records the thread); engine released ≤ 1.5 s after every kind of end: Let's Go, Skip, Not Now, a link (`.cut`) |
-| P3 | Scheduling | Every segment scheduled with ≥ 0 lead (the engine's `currentTime` at the call is before the target); 0 drops on a normal run; the offset moves < 1 ms over 3 passes on one slide; duck latency (UI haptic to the level command on the actor) logged, p95 < 5 ms |
+| P3 | Scheduling | Every segment scheduled with ≥ 0 lead (the engine's `currentTime` at the call is before the target); 0 drops on a normal run; the offset, sampled every 20 s on one held slide (through its rest), moves < 1 ms over 60 s; duck latency (UI haptic to the level command on the actor) logged, p95 < 5 ms |
 | P4 | Energy | Power Profiler (`xctrace`), 60 s on one held slide, companion on vs off, Low Power off: recorded; no thermal state change. The first run sets `introHapticsEnergy` in `perf/budgets.json`; later changes are gated against it |
-| P5 | Stress | Background and return mid-step; Control Center over a step; 10 glyph taps in 2 s; injected Low Power on and off; a link mid-pass; a fold mid-step | Logged behavior equals §3's row for each; no errors |
+| P5 | Stress | Background and return mid-step; Control Center over a step; 10 glyph taps in 2 s; Next tapped twice inside one eighth; injected Low Power on and off; a link mid-scene; a fold mid-step | Logged behavior equals §3's row for each; no errors |
 | P6 | System settings (the lead flips each once before an unattended run) | With System Haptics off, and with Vibration off: logs engine start, errors, `isMutedForHaptics`. Records the facts; the plan does not depend on them |
 
 What the logs cannot prove: the felt onset against the heard onset (speaker and Bluetooth). That
@@ -504,7 +533,7 @@ soundtrack. The companion's own decisions:
 | `introHapticsDuckHold` / `introHapticsDuckReturn` | 0.18 s / 0.12 s | The UI haptic is felt alone; the music is back on the next note |
 | `introHapticsInactiveFade` | 0.04 s | Out of the way before a system sheet settles |
 | `introHapticsToggleFade` | 0.08 s | Off reads as off, without a cut-off thump |
-| `introHapticsPassLead` | 1 s | The next pass is scheduled well before its boundary |
+| `introHapticsEndingWait` | 0.5 s | How long resolving waits for the ending's `oneShot` before it ends |
 | `introHapticsSyncTarget` | 0.02 s | The design target for felt vs heard (judged by the demo) |
 | `introHapticsEngineRestarts` | 1 | One recovery per run; then the intro matters more |
 | `introHapticsOffInLowPower` | true | The user asked the phone to save power |

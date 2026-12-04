@@ -484,7 +484,8 @@ enum HiddenItems {
         const onDown = (e) => {
           if (!P.on) return;
           e.stopImmediatePropagation();
-          P.down = e.isPrimary ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null;
+          // The first finger down is the press; a second while it is down is not a tap.
+          P.down = P.down ? null : { id: e.pointerId, x: e.clientX, y: e.clientY };
           P.target = P.candidate(P.at(e.clientX, e.clientY));
           outline(P.target);
         };

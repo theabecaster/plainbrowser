@@ -10,7 +10,7 @@ import WebKit
 /// Hide Distracting Items on real pages: the selectors it keeps, what it refuses, the start
 /// script that hides before the first paint, the guard, picking, private tabs. And Full Page's
 /// PDF and where the visible part sits in it.
-@Suite(.serialized) @MainActor
+@Suite(.serialized, .timeLimit(.minutes(1))) @MainActor
 struct HiddenItemsTests {
     @Sendable nonisolated static func route(_ request: TestServer.Request) -> TestServer.Response {
         switch request.path {
@@ -137,12 +137,16 @@ struct HiddenItemsTests {
         let harness = try await Harness(hiddenItems: store, route: Self.route)
         defer { harness.cleanUp() }
         let (_, webView, session) = try await picking(harness, store: store)
+        // In a function: two runs in one page can't both declare the same top-level constants.
         let press = { (query: String, dx: Int) in """
-            const r = document.querySelector('\(query)').getBoundingClientRect();
-            const x = r.left + r.width / 2, y = r.top + r.height / 2;
-            const at = (type, dx) => dispatchEvent(new PointerEvent(type, { clientX: x + dx, clientY: y, pointerId: 7,
-              isPrimary: true, pointerType: 'touch', bubbles: true }));
-            at('pointerdown', 0); at('pointerup', \(dx));
+            (() => {
+              const r = document.querySelector('\(query)').getBoundingClientRect();
+              const x = r.left + r.width / 2, y = r.top + r.height / 2;
+              const at = (type, dx) => dispatchEvent(new PointerEvent(type, { clientX: x + dx, clientY: y, pointerId: 7,
+                isPrimary: true, pointerType: 'touch', bubbles: true }));
+              at('pointerdown', 0); at('pointerup', \(dx));
+              return 0;
+            })()
             """ }
         _ = try await webView.evaluateJavaScript(press("#promo-box", 40))
         async let pick = harness.pool.nextHiddenItem(in: session)

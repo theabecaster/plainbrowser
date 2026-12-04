@@ -15,6 +15,8 @@ public final class ProfileDatabases {
     /// Profiles deleted in this launch: never opened again (a late sync callback would otherwise
     /// make a deleted profile's folder anew).
     private var removed: Set<ProfileID> = []
+    /// The memory release under way for a profile's database; removing the profile waits for it.
+    private var releasing: [ProfileID: Task<Void, Never>] = [:]
 
     /// - Parameters:
     ///   - main: the main database, once open (Personal's history and favorites).
@@ -53,23 +55,25 @@ public final class ProfileDatabases {
         return databases
     }
 
-    /// The main database and every profile database already open, without opening one.
-    func loadedDatabases() async -> [AppDatabase] {
-        var databases: [AppDatabase] = []
-        if let main = await main() { databases.append(main) }
-        for (id, task) in opened where !removed.contains(id) {
-            if let database = await task.value { databases.append(database) }
-        }
-        return databases
-    }
-
-    /// Frees what SQLite holds in memory in every open database (`AppDatabase.releaseMemory`),
-    /// one after another, off the main thread. `release` is for tests.
-    func releaseMemory(_ release: @Sendable (AppDatabase) async -> Void = { await $0.releaseMemory() }) async {
+    /// Frees what SQLite holds in memory in the main database and every profile database already
+    /// open (`AppDatabase.releaseMemory`), one after another, off the main thread; never opens one.
+    /// A profile is checked again just before its release starts, so a profile removed meanwhile is
+    /// skipped, and `remove` waits for a release already under way for it. `release` is for tests.
+    func releaseMemory(_ release: @escaping @Sendable (AppDatabase) async -> Void = { await $0.releaseMemory() }) async {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.databaseMemoryRelease, id: signposter.makeSignpostID())
         defer { signposter.endInterval(Signposts.databaseMemoryRelease, interval) }
-        for database in await loadedDatabases() { await release(database) }
+        if let main = await main() { await release(main) }
+        for id in Array(opened.keys) {
+            guard let task = opened[id], !removed.contains(id), let database = await task.value,
+                  // Checked again after the wait: removed, or reopened as another database, it is skipped.
+                  !removed.contains(id), opened[id] == task
+            else { continue }
+            let running = Task { await release(database) }
+            releasing[id] = running
+            await running.value
+            if releasing[id] == running { releasing[id] = nil }
+        }
     }
 
     /// Deletes a deleted profile's history database. The caller has written what was queued for
@@ -77,6 +81,8 @@ public final class ProfileDatabases {
     func remove(_ id: ProfileID) async {
         guard id != Profile.defaultID else { return }
         removed.insert(id)
+        // No release starts for it from now on; one already under way ends before its files go.
+        await releasing[id]?.value
         if let database = await opened.removeValue(forKey: id)?.value {
             await database.historyRecorder.flush()
         }

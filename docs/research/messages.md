@@ -752,7 +752,7 @@ Each has a pass condition. A failure changes the plan before anything is built.
 |---|---|
 | APNs, end to end | From the deployed `prod` service to a TestFlight build: delivered, token replacement and invalid-token cleanup handled |
 | Event stream | On LTE and Wi-Fi through Railway's edge: first event under 300 ms after a send; an idle stream survives past 5 minutes on heartbeats; the 14-minute rollover, a network change, a deploy overlap and 5,000 streams reconnecting at once all end with nothing lost or doubled |
-| Delivery under failure | The server killed after a commit and before its push, and APNs closing the connection: every alert still arrives, once |
+| Delivery under failure | The server killed after a commit and before its push, and APNs closing the connection: exactly one queue row and one notification job per eligible recipient device, at most one sound per reservation, and every alert APNs delivers arrives once (`docs/messages-api.md` §17) |
 | Bucket uploads | Railway's bucket refuses a presigned PUT whose length or SHA-256 differs from the signed ones, and a reused staging URL cannot overwrite a final object |
 | Instagram on the Duo | A corpus of 30 real shared links (posts, reels, carousels, deleted, private, age-restricted, from two regions over VPN-free networks): the embed plays inline after one tap with no wall, or the fallback card and full site apply. Passed on macOS WebKit for one reel and one photo |
 | TikTok and YouTube on the Duo | Play inline after a real tap in the host page; YouTube shows no error 153. Passed on macOS WebKit |

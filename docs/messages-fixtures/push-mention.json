@@ -6,6 +6,7 @@
     "apns-push-type": "alert",
     "apns-topic": "<bundle id>"
   },
+  "_note": "shape only: no fixture row 22",
   "aps": {
     "alert": {
       "loc-key": "NEW_MESSAGE"

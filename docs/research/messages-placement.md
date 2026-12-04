@@ -145,7 +145,7 @@ Composer (after a tap on Ana)             Signed out: chip → Passport screen
 
 | Control | Shows when | Notes |
 |---|---|---|
-| Messages chip | Always, in every mode (a place, not a page) | Caption "Messages" never changes. A second line, "2 new", counts conversations with unread messages; VoiceOver reads "Messages, 2 new". The Downloads row's subtitle is the precedent (`state-rules.md` §4) |
+| Messages chip | Always, in every mode (a place, not a page) | Caption "Messages" never changes. A second line, "2 new", counts unread messages (owner decision 4, as the badge); VoiceOver reads "Messages, 2 new". The Downloads row's subtitle is the precedent (`state-rules.md` §4) |
 | Send row | Signed in, with at least 1 conversation, on a regular page that can be shared, and only when the sheet still fits without scrolling | Left out in private tabs and on the Duo's outer screen when space is short. Never at Zoom's expense. Cells are captioned avatars with the grid's cap; a long press shows the large content viewer, as every grid cell does (`ui-reference.md:280`) |
 | Composer | A tap on a person | Paper sheet with a pinned header: Cancel, the name, Send (`ui-reference.md:282`). The preview, then a field that grows to 5 lines. Send is enabled as soon as there is a recipient and content. The card preview never gates or starts a send; a card that is not ready when Send is tapped follows as an edit of the sent message (`messages.md` §6) |
 | Side pane section | Wide screens | Fourth segment, `bubble.left.and.bubble.right` |

@@ -427,9 +427,14 @@ In this order; the first failure decides (§11 says what each failure does):
 
 ### Opening in the NSE [ext]
 
-The NSE has no history, never fetches and never writes, so it runs a reduced procedure against
-the trust snapshot (§14) and shows content only if every step passes; any failure shows the
-passive generic "New message" with no sound:
+**Clear pushes** (`k` = `c`, filtered, entitlement only) carry no envelope. The NSE looks up the
+conversation whose push ref (recomputed from the snapshot's conversation ids and this device's
+push secret) equals `r`; if none matches, it changes nothing. Otherwise it removes the delivered
+rows with that `thread-id` whose `s` ≤ `rs`, applies `aps.badge`, and returns empty content.
+
+For every other push the NSE has no history, never fetches lists and never writes, so it runs a
+reduced procedure against the trust snapshot (§14) and shows content only if every step passes;
+any failure shows the passive generic "New message" with no sound:
 
 1. Steps 1 to 3 above, with the prekey from the shared Keychain. The envelope comes from the
    push's `e`, or, when it carries `f`, from one fetch of that row of its own queue; if the fetch

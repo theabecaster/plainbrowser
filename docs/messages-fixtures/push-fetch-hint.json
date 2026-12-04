@@ -6,6 +6,7 @@
     "apns-push-type": "alert",
     "apns-topic": "<bundle id>"
   },
+  "_note": "f points at queue-row.json",
   "aps": {
     "alert": {
       "loc-key": "NEW_MESSAGE"
@@ -19,12 +20,12 @@
     "thread-id": "CQ-WkdKb1nN3-IxWdD_zZg"
   },
   "p": {
-    "f": 21,
+    "f": 18,
     "k": "m",
-    "n": 2,
+    "n": 1,
     "r": "CQ-WkdKb1nN3-IxWdD_zZg",
     "rs": 41,
-    "s": 43,
+    "s": 42,
     "w": 0
   }
 }

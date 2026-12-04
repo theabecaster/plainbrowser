@@ -55,14 +55,15 @@ Recommended answers first. Owner answers of 2026-12-04 are marked **Decided**.
    Plain's chrome); inside Plain, unread shows only where Messages lives: the Messages chip's
    caption reads "2 new" in text, and unread rows are bold. No badge on the pill, the bar or any
    page control. **Decided (2026-12-04): yes, as described.**
-5. **Name.** "Messages" in the interface. Notifications show the app as Plain (iOS sets that)
-   and the conversation's name as their title. Owner's call.
+5. **Name.** **Decided (2026-12-04): "Messages"** in the interface. Notifications show the app as
+   Plain (iOS sets that) and the conversation's name as their title.
 6. **Server language.** Decided (owner, 2026-12-04): no TypeScript; Go or Rust. **Go**, for the
    standard library (section 8). Rust would give compile-time race freedom at the cost of a
    large crate tree; Go gets most of the safety from one owner per piece of state and the race
    detector in every test run.
-7. **The domain** for the server, passkeys, links and the Passport code. Decided (2026-12-04): a
-   new domain, bought by the owner. Name pending.
+7. **The domain** for the server, passkeys, links and the Passport code. **Decided (2026-12-04):
+   `plainbrowser.com`**, a new domain the owner buys (whois showed it free that day). Server at
+   `api.plainbrowser.com`; links and passkeys on `plainbrowser.com` (`/@handle`).
 8. **A lawyer's read** of sections 6 (card data) and 10 before the first public build. **Yes.**
 
 ## 4. Product shape
@@ -242,7 +243,7 @@ to the full site or the platform's app.
 
 Rules for the post frame, from the test:
 
-- **A host page, always.** Plain loads a small local HTML page with base URL `https://<domain>/`
+- **A host page, always.** Plain loads a small local HTML page with base URL `https://plainbrowser.com/`
   that iframes the embed, from a fixed template per platform with every value escaped. YouTube
   needs the Referer, Twitch `parent=`, and TikTok refuses direct loads. The host page itself
   makes no request.
@@ -291,7 +292,7 @@ Plain keeps the card and drops the force.
 4. **Front:** the Plain mark, `@handle`, "Member since December 2026", a member number
    ("No. 004213"), a sheen that follows the phone's tilt. **Back:** a QR code that adds you.
    Tap flips it.
-5. **The code and link** are `https://<domain>/@handle`. Universal links cannot carry it: Apple
+5. **The code and link** are `https://plainbrowser.com/@handle`. Universal links cannot carry it: Apple
    ignores them for apps with the default-browser entitlement
    ([Apple](https://developer.apple.com/documentation/xcode/preparing-your-app-to-be-the-default-browser)),
    and Plain Dev lacks that entitlement, so only TestFlight shows the real behaviour. So: Plain

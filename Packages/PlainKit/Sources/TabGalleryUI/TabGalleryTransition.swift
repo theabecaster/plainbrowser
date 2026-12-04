@@ -38,7 +38,8 @@ public final class TabGalleryTransition {
     public private(set) var destination: End
     public private(set) var isFinished = false
 
-    private let gallery: TabGalleryViewController
+    /// The screen the card lives on: the tab gallery, or (Debug) a conversation (`CardZoomSource`).
+    private let gallery: any CardZoomSource
     private let container: UIView
     private let snapshot: UIView
     private let pageFrame: CGRect
@@ -49,6 +50,9 @@ public final class TabGalleryTransition {
     private let wrapper = UIView()
     /// Read once: a run never switches between moving and crossfading half way.
     private let crossfades: Bool
+    /// The moving page fades into the card over the last stretch (Debug, Messages proofs: a
+    /// card's picture is not the page, so the page dissolves into it rather than cutting to it).
+    private var fadesIntoCard = false
     /// The card preview's edge (the grid's selection ring, the dark hairline): the page draws it
     /// as it lands.
     private let edgeWidth: CGFloat
@@ -120,12 +124,45 @@ public final class TabGalleryTransition {
         )
     }
 
+    #if DEBUG
+    /// The same zoom from another screen's card (Messages phase 0: a conversation's card into a
+    /// post's tab, docs/research/messages-proofs.md). `fades`: the page fades instead of moving,
+    /// as under Reduce Motion (the card is gone: deleted, or the conversation with it).
+    /// `signposts`: the run's interval and its first-frame interval.
+    public convenience init(
+        itemID: UUID, source: any CardZoomSource, container: UIView, snapshot: UIView,
+        pageFrame: CGRect, contentTop: CGFloat = 0, from start: End, fades: Bool,
+        signposts: (run: StaticString, firstFrame: StaticString), fadesIntoCard: Bool = false,
+        interval: OSSignpostIntervalState? = nil, firstFrameInterval: OSSignpostIntervalState? = nil,
+        completion: @escaping (End) -> Void
+    ) {
+        self.init(
+            tabID: itemID, gallery: source, container: container, snapshot: snapshot, pageFrame: pageFrame,
+            contentTop: contentTop, from: start, interval: interval, firstFrameInterval: firstFrameInterval,
+            crossfades: fades || Motion.prefersCrossfade, signposts: signposts, completion: completion
+        )
+        self.fadesIntoCard = fadesIntoCard
+        if fadesIntoCard, !crossfades { wrapper.alpha = Self.cardFade(progress(of: start)) }
+    }
+
+    /// The moving page's opacity at `progress` when it fades into the card: whole for the first
+    /// quarter, then the card's picture comes through as the page shrinks (so a finger dragging
+    /// it back sees where it lands), gone just before landing, eased.
+    private static func cardFade(_ progress: CGFloat) -> CGFloat {
+        let t = min(max((progress - 0.25) / 0.7, 0), 1)
+        return 1 - t * t * (3 - 2 * t)
+    }
+    #endif
+
     /// - Parameter crossfades: Reduce Motion's form of the run (tests pass it; the app reads the
     ///   setting).
+    /// - Parameter signposts: the run's interval names; nil is the switcher's (`gallery.show` or
+    ///   `gallery.openTab`, and their first frames).
     init(
-        tabID: UUID, gallery: TabGalleryViewController, container: UIView, snapshot: UIView,
+        tabID: UUID, gallery: any CardZoomSource, container: UIView, snapshot: UIView,
         pageFrame: CGRect, contentTop: CGFloat = 0, from start: End, interval: OSSignpostIntervalState? = nil,
         firstFrameInterval: OSSignpostIntervalState? = nil, crossfades: Bool,
+        signposts: (run: StaticString, firstFrame: StaticString)? = nil,
         completion: @escaping (End) -> Void
     ) {
         self.contentTop = max(0, contentTop)
@@ -136,11 +173,12 @@ public final class TabGalleryTransition {
         self.pageFrame = pageFrame
         self.completion = completion
         destination = start == .page ? .gallery : .page
-        signpostName = start == .page ? Signposts.galleryShow : Signposts.galleryOpenTab
+        signpostName = signposts?.run ?? (start == .page ? Signposts.galleryShow : Signposts.galleryOpenTab)
         // The shell may have begun the interval already, at the tap, so the gallery's set-up
         // before the first frame is inside it.
         signpostState = interval ?? Signposts.signposter.beginInterval(signpostName)
-        firstFrameName = start == .page ? Signposts.galleryShowFirstFrame : Signposts.galleryOpenTabFirstFrame
+        firstFrameName = signposts?.firstFrame
+            ?? (start == .page ? Signposts.galleryShowFirstFrame : Signposts.galleryOpenTabFirstFrame)
         firstFrameState = firstFrameInterval ?? Signposts.signposter.beginInterval(firstFrameName)
 
         gallery.prepareForTransition(to: tabID, revealFully: start == .page)
@@ -352,8 +390,8 @@ public final class TabGalleryTransition {
         // so nothing about it re-renders on the tap's turn or changes while it is held. In the
         // page's appearance every held card re-resolved its colors (`applyColors`) and, in light
         // mode, lost the dark hairline until it went back (motion audit).
-        clip.overrideUserInterfaceStyle = gallery.view.overrideUserInterfaceStyle
-        clip.maximumContentSizeCategory = gallery.view.maximumContentSizeCategory
+        clip.overrideUserInterfaceStyle = gallery.transitionView.overrideUserInterfaceStyle
+        clip.maximumContentSizeCategory = gallery.transitionView.maximumContentSizeCategory
         container.addSubview(clip)
         heldClip = clip
         // The stack's zoom at the page end, applied to content points: where each card shows on
@@ -363,7 +401,7 @@ public final class TabGalleryTransition {
         let contentMid = CGPoint(x: stack.bounds.midX, y: stack.bounds.midY)
         let pageRight = container.convert(CGPoint(x: pageFrame.maxX, y: 0), to: clip).x
         let scale = pageFrame.width / max(1, cardFrame.width)
-        let clearance = gallery.metrics.cardWidth * FixedChoices.switcherStandAsideClearance * scale
+        let clearance = gallery.transitionCardWidth * FixedChoices.switcherStandAsideClearance * scale
         var aside: CGFloat = 0
         var cards: [(UIView, CGPoint, CGAffineTransform, CGPoint)] = []
         for card in gallery.holdLaterCards(above: tabID, in: clip) {
@@ -499,7 +537,11 @@ public final class TabGalleryTransition {
             wrapper.layer.removeAnimation(forKey: Self.ringKey)
             wrapper.layer.borderWidth = edgeWidth * max(0, (t - 0.7) / 0.3)
         }
+        #if DEBUG
+        wrapper.alpha = fadesIntoCard ? Self.cardFade(progress) : 1
+        #else
         wrapper.alpha = 1
+        #endif
         if let cards = content.first {
             // The other cards move with the finger too: the stack is one surface.
             cards.transform = zoomTransform(for: cards, progress: progress)

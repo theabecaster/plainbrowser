@@ -85,6 +85,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     #if DEBUG
     /// UI tests' stand-in for the screenshot editor (`FullPageProbe`).
     var fullPageProbe: FullPageProbe?
+    /// The Messages phase 0 proofs (`-PlainProofs`, isolated runs only; `Proofs/`).
+    var proofs: ProofsController?
     #endif
     let summaryUI = SummaryUIState()
     /// The gallery, the bar swipe, neighbour previews and the toast.

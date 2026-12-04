@@ -7120,3 +7120,20 @@ entry's bullets).
   (container, capabilities, schema deploy) are the lead's.
 - **Signposts:** `sync.fetch`, `sync.send`, `sync.apply`, `sync.initialUpload`, `sync.account`,
   `sync.openRemoteTab`.
+
+## Messages phase 0 proofs: Debug-only harnesses, one zoom (2026-12-04, msg-proofs lane)
+
+- **What:** the §14 proofs that need no account (embeds, card build, card-to-tab zoom, embeds and
+  memory) as Debug-only screens behind `-PlainProofs` in isolated runs
+  (`docs/research/messages-proofs.md`, `scripts/proofs-duo.sh`). Release compiles none of it.
+- **One zoom, not two:** `TabGalleryTransition` reads its screen through `CardZoomSource`, whose
+  requirements are the gallery's own methods (no defaults, so nothing of the switcher can be
+  skipped). The gallery conforms unchanged; a conversation conforms too. Behavior-neutral for
+  the switcher (gallery A/B in the proofs doc). The card-gone case reuses the zoom's Reduce Motion
+  crossfade.
+- **`Messages` target:** the engine target the plan names (§8) exists now, holding only the Debug
+  card builder (fetching and ImageIO). Pure parsers, recognizer and host page template sit in
+  `BrowserCore/Proofs`. No dependency added.
+- **Embeds:** the pool owns the embed web views (`WebViewPool+Embeds`), at most two, each with its
+  own non-persistent store; the host page's one script runs in its own content world and only
+  listens.

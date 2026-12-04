@@ -1,0 +1,157 @@
+# Messages phase 0: the proofs that need no account (2026-12-04)
+
+Harnesses for the proofs of `messages.md` §14 that need no account, server or domain. They are
+Debug-only: every line is under `#if DEBUG`, so Release (TestFlight, the perf gate,
+`install-duo.sh`) has none of it. The only Release change is behavior-neutral: the switcher's zoom
+(`TabGalleryTransition`) now reads the gallery through the `CardZoomSource` protocol so a
+conversation can use the same zoom (gallery A/B below).
+
+| §14 proof | Harness | Pass |
+|---|---|---|
+| Instagram on the Duo | Embeds | Each of 30 links: plays inline after one tap with no wall, or the fallback applies |
+| TikTok and YouTube on the Duo | Embeds | Inline after a real tap; YouTube shows no error 153 |
+| Facebook oEmbed | Card build (last row) | Tokenless call succeeds, or the row stays tier C |
+| Card build | Card build | Instagram, YouTube, X cards ready under 1.5 s on the Duo over LTE |
+| Card-to-tab zoom | Card to tab | Lands right with a recycled cell, a deleted message, a tab switch in between, after relaunch |
+| Embeds and memory | Embeds and memory | Two playing embeds and ten tabs: no jetsam; a killed embed recovers |
+
+## Run them on the Duo (lead)
+
+The proofs need a Debug build. It installs as Plain Dev, so it replaces the Release Plain Dev
+until `scripts/install-duo.sh` puts that back. Every launch is isolated (`-PlainTestStore`):
+the proofs' tabs, history and website data never touch Plain Dev's own.
+
+1. `scripts/proofs-duo.sh install` (Debug build, install; log `build/proofs-duo.log`).
+2. Unlock the Duo, Auto-Lock off.
+3. `scripts/proofs-duo.sh launch hub --reset` opens the list. Type a run note first (place and
+   network, for example "Austin LTE"); it goes into every result. Three fingers held anywhere
+   bring the list back. `launch <proof>` opens one directly: `embeds`, `cards`, `zoom`, `memory`.
+4. Run each proof (below), once on Wi-Fi and once on LTE (Wi-Fi off). §14 also asks for a
+   second region: the run note records where each run was.
+5. `scripts/proofs-duo.sh pull` copies the results to `build/proofs-duo/` (JSON and CSV, one
+   file per run, named by proof and time). `--reset` empties the store with the results: pull
+   before a reset launch.
+6. When done: `scripts/install-duo.sh` (Release Plain Dev back).
+
+### Embeds
+
+One corpus link at a time (41: 30 Instagram, 4 TikTok, 4 YouTube; X has no embed here) in
+Plain's host page (`EmbedHostPage`, base URL `https://plainbrowser.com/`) inside the pool's embed
+web view: its own non-persistent store, no content rules or page scripts, inline media, play only
+after the user's own tap, at most two live. Nothing loads before its link shows.
+
+- Tap play once, as a person would (Plain never presses play). Watch it.
+- Tap the verdict: **Played** (inline after one tap, no wall), **Shown** (a photo or carousel
+  rendered), **Wall** (a login or app wall), **Fallback** (the post did not show: deleted,
+  private, age-gated, or embedding off). The screen moves to the next link.
+- **Full site** opens the post in a normal tab (the post frame's "Open on <platform>"); three
+  fingers bring the list back, and Embeds resumes at the same link.
+- The screen records per link (`embeds-<run>.json`): host page and iframe load times, Instagram's
+  `MEASURE` time and height, the first tap, tap to WebKit reporting media playing, whether it went
+  full screen, player events (TikTok state, YouTube state and errors: 153 is the Referer error),
+  every refused exit (top navigation, custom scheme, new window), the embed frame's own
+  navigations (login walls show here), a process end, its suggested verdict and yours. Load and
+  `MEASURE` times stand in for first paint (WebKit reports no paint inside a cross-origin frame);
+  your verdict is the visual check.
+
+### Card build
+
+**Run** builds the corpus' 31 Instagram, YouTube and X cards one after another with
+`CardBuilder` (`Messages` engine target): one ephemeral fetch each, HTTPS only, at most 5
+redirects re-checked, local and IP hosts refused, 8 s cap, 2 MiB head read, the image decoded
+through ImageIO only (2400 px) and re-encoded. YouTube and X read keyless oEmbed; Instagram
+reads Open Graph. Each card shows as a conversation draws it, with its time split into fetch,
+parse and image. **Run 3×** repeats it. The last line asks Facebook's Graph `oembed_post` with no
+token. Results: `cards-<run>-<time>.json`. Signposts `proof.cardBuild` and its three phases.
+
+### Card to tab
+
+A mock conversation (40 messages, 14 cards: posts, reels, a Short, a TikTok, an X post and an
+unreadable one) over the browser. Tapping a card opens its post in a new tab that grows out of the
+card with the switcher's own zoom (`TabGalleryTransition` through `CardZoomSource`, not a copy:
+`Motion.galleryZoomSpring` from a tap, `Motion.galleryZoom` after a finger, interruptible, a
+crossfade under Reduce Motion). The tab's typed opener (conversation id and message id) is kept in
+`zoom-state.json`, so it survives relaunch. On the tab's first page, Back and the edge swipe zoom
+the page back into its card: the conversation reopens at the message (scrolled to it when needed);
+the swipe drives the zoom with the finger and commits by the opener swipe's own rule. When the card
+is gone (deleted, or another conversation), the page fades instead. Signposts
+`messages.openPost`, `messages.backToConversation` (and their first frames).
+
+Check each case and that it lands right (the page settles exactly on the card, no jump, no flash):
+
+1. Tap a card, Back. Again with the edge swipe, slowly, then let go short (the page returns).
+2. Recycled cell: open a card, Back; scroll far up and down; open another, Back.
+3. Tab switch in between: open a card, open the switcher, pick another tab, come back to the post
+   tab, Back: it zooms into its card.
+4. After relaunch: open a card, `scripts/proofs-duo.sh launch hub` (no reset), close the list,
+   Back on the restored post tab.
+5. Deleted: open a card, three fingers, Card to tab, long-press that card, Delete, Close, Back:
+   the page fades.
+6. Tap the moving page mid-zoom: it turns back.
+
+### Embeds and memory
+
+1. **Open 10 tabs** (ten big sites through the normal tab path, each shown so it loads).
+2. **Start**: a YouTube video and an Instagram reel load. Tap play on both, then leave them
+   playing at least 60 s (the status line counts seconds with both playing).
+3. **Kill A** ends embed A's web content process on purpose (WebKit's Debug-only
+   `_killWebContentProcess`): it shows "Tap to reload". Tap it, then play again. Same for B.
+4. **Stop** writes `memory-<run>-<time>.json` (both-playing seconds, peak app footprint, least
+   memory left, kills, reload times); the samples are in `memory-<run>-<time>.csv` (every second:
+   app footprint, memory left, each embed playing, live tab web views, live embeds).
+5. WebKit's own processes do not count in the app's footprint. From the Mac while it runs:
+   `scripts/proofs-duo.sh processes` before Start, while both play, and after Stop (WebContent
+   processes should be gone after Stop), or Instruments' Activity Monitor template on the device
+   for their memory.
+6. Jetsam: a run that never reached Stop leaves a marker; the list says "Last memory run ended
+   abnormally" at the next launch and writes `memory-abnormal-<time>.json`.
+
+Pass: no jetsam of the app, both played together for 60 s, each killed embed showed "Tap to
+reload" and played again, and WebContent processes went after Stop.
+
+## Simulator results (msg-proofs lane, 2026-12-04)
+
+iPhone 17 simulator, iOS 27.2, the Mac's Wi-Fi. Not the Duo and not LTE: these say the harnesses
+work, not that §14 passed.
+
+- **Card build:** 31 of 31 under 1.5 s (median 356 ms, max 624 ms; YouTube and X 104 to 415 ms
+  through oEmbed, Instagram 249 to 624 ms through Open Graph, all 24 with their picture). X oEmbed has no
+  picture: an X card is text only unless the page is read. **Facebook:** Graph `oembed_post`
+  without a token answered 200 with the embed's HTML (also checked by curl from the Mac), and no
+  author or picture: Facebook's embed is reachable without a token, and its card needs Open Graph.
+- **Embeds** (one automated tap each, no verdicts): Instagram's `MEASURE` reached the bridge in
+  its own content world for all 24 live posts (heights 504 to 1245 pt, about 2.9 s after the host
+  page on the simulator); 7 of 8 reels reported media playing about 110 ms after the tap (the
+  eighth shows Instagram's own label over the video); the 6 deleted, private and age-restricted
+  links loaded Instagram's "may have been removed" page and sent no `MEASURE` (fallback). All 4
+  YouTube links played about 135 ms after the tap, no error 153. TikTok's player rendered with its
+  play button in the host page, but the automated tap did not start it and no player message
+  came: **open on the Duo** (a real finger may differ from a synthesized touch).
+- **Card to tab:** all four cases pass in the UI test (`MessagesProofTests.testCardToTabAndBack`:
+  Back, edge swipe, after relaunch, deleted card fades); 30 fps strips read by the lane.
+- **Switcher unchanged:** gallery A/B (Release, iPhone Duo simulator, 3 interleaved rounds,
+  `messages` vs this branch): open 299.7 / 300.1 / 300.0 ms vs 300.0 / 300.1 / 300.1 ms; card to
+  tab 303.0 / 304.1 / 303.7 ms vs 303.7 / 301.7 / 303.3 ms.
+
+## Reviews (2026-12-04)
+
+- Plan: one Codex round (blocking findings taken in: `Messages` engine target for fetching, the
+  isolated store on the device, region and network in every result, a real full-site path,
+  WebKit processes measured from the Mac, the edge swipe keeping the pop's checks).
+- Code: three Codex rounds, round 3 with no blocking finding (fixed: Back during a zoom, zoom
+  ends revalidated against tab and switcher changes, transfers cancelled on every exit, taps
+  inside the embed frame caught as exits, fresh measures per look, stale async results dropped).
+- Design and motion (zoom): three Codex rounds, round 3 with no blocking finding (fixed: the
+  card's picture shows through as the page shrinks, the header's paper stays during the zoom, one
+  card leaves on Delete, Back keeps the conversation where it was).
+- Open polish: the card's picture fades to the loading page after the zoom (the post frame will
+  hold it until the embed paints); the page's dissolve into the card could be shorter on a slow
+  swipe; Delete's collapse uses the list's default animation.
+
+## Not covered here
+
+The other §14 proofs need the server, an account, the domain or TestFlight: APNs, event stream,
+delivery under failure, bucket uploads, passkeys, Passport link, notifications and the
+Notification Service Extension, sign-in and memory in the Share extension, the places row,
+backup restore, load. The UX plan's device proofs (`messages-placement.md` §12) and the
+notification proofs P1 to P13 also stay open.

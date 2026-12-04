@@ -256,7 +256,10 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
             for _ in 0..<150 {
                 try? await Task.sleep(for: .milliseconds(100))
                 guard let self, let webView, !Task.isCancelled else { return }
-                if await webView.requestMediaPlaybackState() == .playing {
+                let state = await webView.requestMediaPlaybackState()
+                // Another link may be on screen by now: its result is not this one's.
+                guard !Task.isCancelled, webView === self.webView else { return }
+                if state == .playing {
                     let duration = ContinuousClock.now - tapAt
                     result?.tapToPlayMs = Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15
                     result?.playing = true

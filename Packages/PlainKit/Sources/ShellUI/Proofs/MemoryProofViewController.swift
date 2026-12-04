@@ -189,11 +189,14 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
                 for webView in webViews {
                     if let webView { playing.append(await webView.requestMediaPlaybackState() == .playing) } else { playing.append(false) }
                 }
+                // Stopped (and maybe started again) during the reads: this run is over.
+                guard !Task.isCancelled else { return }
                 let footprint = Self.footprintMB()
                 let available = Double(os_proc_available_memory()) / 1_048_576
                 let pool = self.browser?.session.pool
                 let line = "\(second),\(String(format: "%.1f", footprint)),\(String(format: "%.1f", available)),\(playing[0] ? 1 : 0),\(playing[1] ? 1 : 0),\(pool?.liveTabWebViewCount ?? 0),\(pool?.liveEmbedCount ?? 0)"
                 await log.append(line: line, to: name, header: header)
+                guard !Task.isCancelled else { return }
                 if var summary {
                     summary.seconds = second
                     if playing.allSatisfy({ $0 }) { summary.bothPlayingSeconds += 1 }

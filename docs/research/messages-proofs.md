@@ -111,7 +111,27 @@ reload" and played again, and WebContent processes went after Stop.
 
 ## Simulator results (msg-proofs lane, 2026-12-04)
 
-(filled in below)
+iPhone 17 simulator, iOS 27.2, the Mac's Wi-Fi. Not the Duo and not LTE: these say the harnesses
+work, not that §14 passed.
+
+- **Card build:** 31 of 31 under 1.5 s (median 356 ms, max 624 ms; YouTube and X 104 to 415 ms
+  through oEmbed, Instagram 249 to 624 ms through Open Graph, all 24 with their picture). X oEmbed has no
+  picture: an X card is text only unless the page is read. **Facebook:** Graph `oembed_post`
+  without a token answered 200 with the embed's HTML (also checked by curl from the Mac), and no
+  author or picture: Facebook's embed is reachable without a token, and its card needs Open Graph.
+- **Embeds** (one automated tap each, no verdicts): Instagram's `MEASURE` reached the bridge in
+  its own content world for all 24 live posts (heights 504 to 1245 pt, about 2.9 s after the host
+  page on the simulator); 7 of 8 reels reported media playing about 110 ms after the tap (the
+  eighth shows Instagram's own label over the video); the 6 deleted, private and age-restricted
+  links loaded Instagram's "may have been removed" page and sent no `MEASURE` (fallback). All 4
+  YouTube links played about 135 ms after the tap, no error 153. TikTok's player rendered with its
+  play button in the host page, but the automated tap did not start it and no player message
+  came: **open on the Duo** (a real finger may differ from a synthesized touch).
+- **Card to tab:** all four cases pass in the UI test (`MessagesProofTests.testCardToTabAndBack`:
+  Back, edge swipe, after relaunch, deleted card fades); 30 fps strips read by the lane.
+- **Switcher unchanged:** gallery A/B (Release, iPhone Duo simulator, 3 interleaved rounds,
+  `messages` vs this branch): open 299.7 / 300.1 / 300.0 ms vs 300.0 / 300.1 / 300.1 ms; card to
+  tab 303.0 / 304.1 / 303.7 ms vs 303.7 / 301.7 / 303.3 ms.
 
 ## Not covered here
 

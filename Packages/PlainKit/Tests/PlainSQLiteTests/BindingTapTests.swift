@@ -96,8 +96,8 @@ enum TapListeners {
         let count = Mutex(0)
         try await TapListeners.with({ record in if record.sql == "tapped-flat" { count.withLock { $0 += 1 } } }) {
             // On a thread with a small stack, so a growing chain of thunks would fail here.
-            let statement = OpaquePointer(bitPattern: 1)!
             let thread = Thread {
+                let statement = OpaquePointer(bitPattern: 1)!
                 for _ in 0 ..< 200_000 { BindingTap.record(sql: "tapped-flat", values: [], statement: statement) }
             }
             thread.stackSize = 64 * 1024

@@ -314,8 +314,11 @@ func oversampled(_ channel: [Float], wrap: Bool) -> [Float] {
 /// less than the largest sample.
 func truePeakDB(_ audio: Audio, wrap: Bool = false) -> Double {
     var peak = Float(audio.samplePeak)
+    // Not a loop: silence on both sides, so the filter's ring before the first sample and after
+    // the last is measured too.
+    let silence = [Float](repeating: 0, count: wrap ? 0 : peakTaps)
     for channel in [audio.left, audio.right] {
-        for value in oversampled(channel, wrap: wrap) { peak = max(peak, abs(value)) }
+        for value in oversampled(silence + channel + silence, wrap: wrap) { peak = max(peak, abs(value)) }
     }
     return db(Double(peak))
 }
@@ -351,8 +354,10 @@ func seamRatio(_ loop: Audio) -> Double {
         var seam = 0.0
         var start = n - window
         while start < n { seam = max(seam, energy(start)); start += hop / 4 }
-        // A silent channel has nothing to click against.
-        if normal > 1e-14 { worst = max(worst, (seam / normal).squareRoot()) }
+        // A channel with almost no high frequencies of its own (silence, a slow slope) is held to
+        // a fixed floor instead: the energy of a -80 dBFS step. A step at its seam still shows.
+        let floor = 2e-8
+        worst = max(worst, (seam / max(normal, floor)).squareRoot())
     }
     return worst
 }
@@ -397,6 +402,15 @@ func selfTest() -> Bool {
         stepped.left[length - 4800 + i] += offset; stepped.right[length - 4800 + i] += offset
     }
     expect(seamRatio(stepped) > 3, "a -46 dBFS step at the seam reads \(fmt(seamRatio(stepped), 2))")
+    // A slow slope with no high frequencies of its own, ending in a step at the seam.
+    var slope = Audio(silence: length)
+    for i in 0 ..< length { slope.left[i] = Float(0.1 * Double(i) / Double(length)); slope.right[i] = slope.left[i] }
+    expect(seamRatio(slope) > 3, "a slope's step at the seam reads \(fmt(seamRatio(slope), 2))")
+    expect(seamRatio(Audio(silence: length)) < 0.01, "silence has a seam")
+    // A burst at the very start rings before the first sample: that ring is measured.
+    var burst = Audio(silence: 4800)
+    for (i, value) in [1, -0.95702, 0.67516, 0.11291, 0.28459, -0.62819].enumerated() { burst.left[i] = Float(value) }
+    expect(truePeakDB(burst) > 0.5, "the ring before the first sample reads \(fmt(truePeakDB(burst), 2)) dBTP")
     return ok
 }
 
@@ -977,13 +991,15 @@ func check(_ directory: URL) -> Bool {
                     }
                 }
                 // The ending from this eighth.
+                // The fade began 60 to 400 ms before the clip, so the scene's gain at each sample is
+                // somewhere from 0 to 1 until the fade's length has passed. The sum is linear in
+                // that gain, so its largest value is at one end: the scene whole, or gone.
                 let fade = Int(0.7 * sampleRate) * x
                 var endingPeak: Float = 0
                 for i in 0 ..< endingOver.l.count {
-                    // The fade is taken from the clip's start, later than it really starts: louder.
-                    let g = i < fade ? Float(1 - smoothstep(Double(i) / Double(fade))) : 0
-                    let l = mixL[(at + i) % loopOver] * g + endingOver.l[i], r = mixR[(at + i) % loopOver] * g + endingOver.r[i]
-                    endingPeak = max(endingPeak, abs(l), abs(r))
+                    let el = endingOver.l[i], er = endingOver.r[i]
+                    endingPeak = max(endingPeak, abs(el), abs(er))
+                    if i < fade { endingPeak = max(endingPeak, abs(mixL[(at + i) % loopOver] + el), abs(mixR[(at + i) % loopOver] + er)) }
                 }
                 let total = Double(endingPeak) + stampPeak
                 if total > worstEnding.0 { worstEnding = (total, "\(name), from eighth \(slot)") }

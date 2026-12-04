@@ -818,6 +818,8 @@ enum TestIsolationMarker {
         HapticSetup.installLog(in: window)
         // `-PlainBarLog`: how the phone bar placed Forward, for StateRulesTests.
         BarLog.install(in: window)
+        // `-PlainSoundtrack silent`: what the intro's music did, for IntroTests.
+        SoundtrackLog.install(in: window)
         #if DEBUG
         BrowserWindow.keyEventReached = {
             keyEvents += 1

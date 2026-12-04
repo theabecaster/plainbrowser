@@ -21,7 +21,11 @@ public final class Soundtrack {
 
     /// Whether sound is coming out, and if not, why. (The Silent switch is not in it: iOS mutes
     /// ambient audio itself and tells the app nothing.)
-    public private(set) var audibility = SoundtrackAudibility.off
+    public private(set) var audibility = SoundtrackAudibility.off {
+        didSet { if audibility != oldValue { onAudibilityChange?(audibility) } }
+    }
+    /// Runs on every change of `audibility` (the UI tests' log).
+    @ObservationIgnored public var onAudibilityChange: ((SoundtrackAudibility) -> Void)?
 
     @ObservationIgnored private let mode: Mode
     @ObservationIgnored private let hub = SoundtrackEventHub()

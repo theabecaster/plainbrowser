@@ -1,4 +1,5 @@
 import Foundation
+import Soundtrack
 
 /// What Settings > About shows: the version, where the source lives, and the license texts.
 public nonisolated struct AboutInfo: Sendable {
@@ -38,8 +39,14 @@ public nonisolated struct AboutInfo: Sendable {
             name: info["CFBundleDisplayName"] as? String ?? "Plain",
             version: info["CFBundleShortVersionString"] as? String ?? "?",
             build: info["CFBundleVersion"] as? String ?? "?",
-            documents: []
+            documents: credits
         )
+    }
+
+    /// Notices that must ship with what Plain bundles: the intro music's soundfont (MIT) asks
+    /// for its acknowledgements with every derivative, and the rendered clips are one.
+    static var credits: [Document] {
+        SoundtrackCredits.noticeURL.map { [Document(title: "Intro Music", fileURL: $0)] } ?? []
     }
 
     /// "Version 0.1.0 (1)".

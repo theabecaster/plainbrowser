@@ -1,5 +1,14 @@
 [
   {
+    "candidate" : "SELECT \"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\" FROM \"historyPlace\" WHERE \"url\" = ?",
+    "kind" : "projectionExpansion",
+    "mapping" : [
+      0
+    ],
+    "reason" : "HistoryPlace.recordVisit (lane M): the record reads its own columns (HistoryPlace.table) instead of *, so migration v2 and every later era read the same seven columns.",
+    "s0" : "SELECT * FROM \"historyPlace\" WHERE \"url\" = ?"
+  },
+  {
     "candidate" : "SELECT \"id\", \"url\", \"title\", \"visitedAt\", \"kind\" FROM \"historyVisit\" ORDER BY \"visitedAt\" DESC LIMIT 10",
     "kind" : "projectionExpansion",
     "mapping" : [],

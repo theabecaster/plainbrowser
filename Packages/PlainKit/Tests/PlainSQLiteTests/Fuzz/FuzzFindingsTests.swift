@@ -114,22 +114,26 @@ import Testing
 
     /// Z6. A statement run after its `write` was rolled back from inside (`INSERT OR ROLLBACK`)
     /// throws "Transaction was aborted" on both backends, and SQLite runs it all the same: here
-    /// `PRAGMA foreign_keys = OFF` takes effect. GRDB's cached statements follow the new setting;
-    /// the step 2 backend's keep enforcing the foreign key they were compiled with.
-    @Test func cachedStatementsFollowAForeignKeysPragma() async throws {
-        let database = try TestDatabase(.memory)
-        try database.writer.bootstrapWrite { db in
-            try db.execute(sql: "PRAGMA foreign_keys = ON; CREATE TABLE p (id INTEGER PRIMARY KEY); CREATE TABLE c (pid REFERENCES p(id)); CREATE TABLE u (id INTEGER PRIMARY KEY); INSERT INTO u VALUES (1)")
+    /// `PRAGMA foreign_keys = OFF` takes effect (both backends then report 0). On GRDB a later
+    /// insert that breaks the foreign key goes through; on the step 2 backend it still fails
+    /// with "FOREIGN KEY constraint failed", but only when a `writeWithoutTransaction` ran in
+    /// between (with a `read` there instead, it goes through). The cause is not established.
+    @Test(arguments: BackendKind.allCases)
+    func cachedStatementsFollowAForeignKeysPragma(_ backend: BackendKind) async throws {
+        // On the fuzzer's schema (seed 7893); a two-table schema did not show it.
+        let writer = try InMemoryDatabase(label: "PlainSQLiteFuzz", backend: backend, prepare: FuzzEnv().prepare)
+        try writer.bootstrapWrite { db in try db.execute(sql: FuzzSchema.all) }
+        let insert: @Sendable (Database) throws -> Void = { db in
+            try db.cachedStatement(sql: "INSERT INTO historyVisit (placeID, date, kind) VALUES (?, ?, ?)").execute(arguments: [999, 1, 2])
         }
-        let insert: @Sendable (Database) throws -> Void = { db in try db.cachedStatement(sql: "INSERT INTO c VALUES (?)").execute(arguments: [5]) }
-        await #expect(throws: DatabaseError.self) { try await database.writer.write(insert) }
-        _ = try? await database.writer.write { db in
-            _ = try? db.execute(sql: "INSERT OR ROLLBACK INTO u VALUES (1)")
+        await #expect(throws: DatabaseError.self) { try await writer.write(insert) }
+        _ = try? await writer.write { db in
+            _ = try? db.makeStatement(sql: "INSERT OR ROLLBACK INTO tab (id, position) VALUES (?, ?)").execute(arguments: ["t2", 5])
             _ = try? db.execute(sql: "PRAGMA foreign_keys = OFF")
         }
-        #expect(try await database.writer.read { db in try Int.fetchOne(db, sql: "PRAGMA foreign_keys") } == 0)
-        try await withKnownIssue("Z6: a cached statement keeps the foreign key check it was compiled with") {
-            try await database.writer.write(insert)
-        } when: { Self.isNative }
+        #expect(try await writer.writeWithoutTransaction { db in try Int.fetchOne(db, sql: "PRAGMA foreign_keys") } == 0)
+        try await withKnownIssue("Z6: the foreign key is still enforced after PRAGMA foreign_keys = OFF took effect") {
+            try await writer.write(insert)
+        } when: { backend == .native }
     }
 }

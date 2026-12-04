@@ -161,6 +161,12 @@ public enum Signposts {
     /// Events: page menu actions.
     public static let reload: StaticString = "page.reload"
     public static let findOnPage: StaticString = "page.find"
+    /// Events: Hide Distracting Items ("begin", "hide", "refuse", "done", "cancel") and Show
+    /// Hidden Items.
+    public static let hideItems: StaticString = "page.hideItems"
+    public static let showHiddenItems: StaticString = "page.showHiddenItems"
+    /// Interval: the screenshot editor asked for the full page, to the PDF handed back (or none).
+    public static let fullPage: StaticString = "page.fullPage"
     public static let copyLink: StaticString = "page.copyLink"
     public static let desktopSite: StaticString = "page.desktopSite"
     /// Event: a site's Dark Pages choice changed ("on", "off", "automatic"), from the indicator in

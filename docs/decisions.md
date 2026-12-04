@@ -6780,3 +6780,62 @@ iPads the button hung at the bottom under 250 pt of empty paper.
   keeps its toggle's state (it used to show the cluttered page under an "on" toggle when rebuilt);
   VoiceOver gets a layout change. VoiceOver reads Skip and the step count, the headline, the demo,
   then the buttons.
+
+## Hide Distracting Items and Full Page screenshots (2026-12-03)
+
+Safari 18 (support.apple.com/120682) hides page items the user taps, per site, and offers the
+screenshot editor's Full Page. Plain had neither. Research and plan: the pageclean lane's plan
+(Safari's flow, Firefox's and Chrome's `UIScreenshotService`, docs/research/print-pdf.md §2).
+
+- **Full Page is `createPDF` through `UIScreenshotService`,** as Firefox and Chrome do: one PDF of
+  the page on screen (the focused pane in a split, the reader's article when it is open), and the
+  part that was on screen located in it (the page slice holding its top, in PDF coordinates), so
+  the editor opens where the user was. The visible part is measured against the PDF itself (the
+  scroll view's content size onto the pages' total), so the pinch zoom and the page zoom drop out
+  whatever units WebKit paints in; tested at 85%, 100% and 150%. The paint runs in the web content process; the app reads
+  the PDF's page boxes off the main thread. None on Start, while loading, on an error, a PDF tab,
+  the switcher, under a sheet or the private lock (`ControlRules.fullPage`). PDF data is never
+  written to disk; a private capture whose lock came up meanwhile gives nothing.
+- **Hide Distracting Items is a chip in the page sheet's keep row** (Favorite, Read Later, Hide
+  Items, Site Settings), not a new row: the sheet keeps its height on the Duo's outer screen.
+  Once the site has hidden items the chip shows in the accent and holds Hide More Items and Show
+  Hidden Items (count). Rejected: a full-width row (the sheet grows), only inside Site Settings
+  (hard to find for a page action).
+- **Picking is Safari's flow in Plain's chrome, one tap per item:** the bar stands aside as for
+  Find and a glass bar (Cancel, "Tap Items to Hide", Done) sits at the bottom, arriving as the
+  toast does. A finger down outlines the item it means (Plain's accent, at once); a tap hides it:
+  it fades, shrinks to 96% and blurs over `Motion.hideItemDissolve` (0.3 s, `reflow`'s pace),
+  then the room it took closes from a third of the way in (the page moves up, never jumps;
+  Reduce Motion: a fade, the room goes at once), with the `close` haptic (something went away).
+  The tap is taken on the finger's lift: WebKit holds back the click of a tap that changed what
+  shows (the outline), as it does for hover menus. A refused tap plays `nothingThere` and the bar
+  says "This item can't be hidden" for `FixedChoices.hiddenItemRefusalNote`. The pick bar rises
+  as the page sheet goes down (`PageSheetModel.handsOver`), on `galleryChromeArrive` (the arriving
+  bar of a hand-over), so the chrome never comes back between and the two never cross. Safari's two taps (select, then hide) were rejected: Cancel undoes the whole
+  session, so one tap is safe and twice as fast. No first-use alert and no pill indicator: the
+  item's own place in the sheet says it; Show Hidden Items is where it was hidden.
+- **What a tap means:** the nearest fixed or sticky box, else the nearest thing that reads as one
+  item (a frame, picture, aside, section, list item, an ad-like id or class), grown through
+  wrappers of the same size. Refused: the body, `main`, an open modal and their ancestors, an item
+  over `FixedChoices.hiddenItemMaxViewportShare` (80%) of the screen or holding most of the
+  page's text. Frames take no touches while picking, so an ad iframe is taken whole. Links,
+  buttons and long presses never act while picking.
+- **Kept as CSS selectors per site, app-wide** like every per-site choice (decisions "Profiles":
+  per-site choices belong to the app; Safari shares hidden items across profiles too). The brief
+  asked per profile; listed as an owner pick. A stable id, else a tag with a stable attribute
+  and classes (hashed framework classes skipped), else under a named ancestor, else a position
+  path from a stable id or the body within `FixedChoices.hiddenItemPathSteps` (4); kept only if
+  it finds that item alone on the page. Caps: 24 per site, 300 characters each, 16 KB in all (the
+  site changed longest ago goes).
+- **Applied before the first paint:** one start script per kind of tab (as Dark Pages) carries
+  the sites' selectors as one JSON string; the page's site gets one `<style>` of `display:none
+  !important` rules. Once parsed, a rule that finds the page itself is dropped for that page, so a
+  selector that matched an ad never takes an article. Single-page apps: the CSS matches new nodes;
+  a page that removes the style gets it back. Hiding a fixed item while the page's scroll was
+  locked also lifts the lock for the site. An item whose own inline style says `display: …
+  !important` (which beats any sheet) gets the rule on itself, and its own value back when shown.
+- **Storage:** table `siteHiddenItems` (migration `v16.siteHiddenItems`), a launch copy in the
+  isolated defaults so a restored tab never shows a hidden item for a frame, Clear History and Data
+  clears it (`SiteSetting.hiddenItems`). Private tabs keep theirs in memory over the regular lists
+  and drop them with the private session.
+

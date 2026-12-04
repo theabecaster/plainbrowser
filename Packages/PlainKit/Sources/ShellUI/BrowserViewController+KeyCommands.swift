@@ -219,6 +219,7 @@ extension BrowserViewController {
         case .dismiss:
             // The open search sheet's Escape is its own (`searchKeyCommands`); here the overview.
             if isShowingGallery { tabsButtonTapped() }
+            if isHidingItems { endHidingItems(keep: false) }
         }
     }
 

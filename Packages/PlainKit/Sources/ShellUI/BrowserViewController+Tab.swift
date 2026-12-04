@@ -949,7 +949,7 @@ extension BrowserViewController {
         }
     }
 
-    private func setChromeHiddenForFind(_ hidden: Bool) {
+    func setChromeHiddenForFind(_ hidden: Bool) {
         let content = chromeGlass.contentView
         content.isUserInteractionEnabled = !hidden
         let alpha: CGFloat = hidden ? 0 : 1

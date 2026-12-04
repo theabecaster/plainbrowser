@@ -165,6 +165,10 @@ public struct ChromeState: Sendable, Equatable {
     public var isTranslated = false
     /// The user turned cookie banner handling off for this site.
     public var isCookieBannersOff = false
+    /// Items the user hid on this site (Hide Distracting Items), for the kind of tab on screen.
+    public var hiddenItemCount = 0
+    /// Hide Distracting Items is picking on the page: the bar stands aside, as for Find.
+    public var isHidingItems = false
     /// The page can be a favorite (history-recordable address).
     public var isRecordable = false
     /// A Duo split can show (width and height both regular).
@@ -209,7 +213,7 @@ public struct ControlRules: Sendable, Equatable {
     /// Editing hides the button bar (the keyboard and the field take the bottom), in the glass bar
     /// and in the Duo's vertical bar alike (§6). So does Find on Page: the find bar replaces the
     /// page's bar (§7).
-    public var barShown: Bool { !state.isEditing && !state.isFindOpen }
+    public var barShown: Bool { !state.isEditing && !state.isFindOpen && !state.isHidingItems }
 
     /// Start mode with the field closed, in the glass bar: the bar holds at most Tabs and More, so
     /// it shrinks to a round glass button beside the pill (a capsule with both) instead of a
@@ -312,7 +316,7 @@ public struct ControlRules: Sendable, Equatable {
     public var swipeUpOpensGallery: Bool { !state.sideTabs && galleryHasCards }
 
     /// The bar's gestures run; Find on Page owns the bottom while it is open (§7).
-    public var acceptsBarGestures: Bool { !state.isFindOpen && barShown }
+    public var acceptsBarGestures: Bool { !state.isFindOpen && !state.isHidingItems && barShown }
 
     /// A sideways bar swipe moves between tabs. With no tab at all it only bumps.
     public var barSwipeSwitchesTabs: Bool { !standsForNoTab }
@@ -462,6 +466,23 @@ public struct ControlRules: Sendable, Equatable {
 
     /// As Print, except on a PDF, which is already one: "Save PDF to Files" keeps the original.
     public var saveAsPDF: Bool { print && (state.isReaderOpen || !state.isPDF) }
+
+    /// The screenshot editor's Full Page (`UIScreenshotService`), as Safari offers it: the whole
+    /// page that finished loading, or the reader's article. Not on Start, while loading, on an
+    /// error or crashed page (Plain's own message), or on a PDF (iOS shows the document itself).
+    public var fullPage: Bool {
+        print && (state.isReaderOpen || (state.isWebPage && !state.isPDF)) && !state.isHidingItems
+    }
+
+    /// Hide Distracting Items: on a web page that finished loading, itself (not under the reader,
+    /// whose article has no distractions, not on an error page, not while editing).
+    public var hideItems: Bool {
+        isPageShowing && state.isWebPage && state.condition == .loaded && !state.isReaderOpen && !state.isEditing
+            && !state.isPDF
+    }
+
+    /// Show Hidden Items: where Hide Distracting Items is, once the site has hidden items.
+    public var showHiddenItems: Bool { hideItems && state.hiddenItemCount > 0 }
 
     /// Cookie banners are answered on every web page (`FixedChoices.cookieBannersHandled`); the
     /// switch for the site sits with the other per-site choices, on the page itself only.

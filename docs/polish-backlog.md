@@ -105,6 +105,14 @@ and the pill's halo over dark pages are under "Device pass").
 
 ## Device pass (owner)
 
+- **Hide Distracting Items with a real finger (2026-12-03, pageclean lane):** on a news site, More ›
+  Hide Items: the outline answers under the finger, a tap dissolves the item with a soft haptic,
+  scrolling still works, a long press opens no link menu, links never open. Done, reload: still
+  hidden. Check the outline's accent on dark and light sites, and that an ad iframe is taken whole.
+- **Full Page screenshot (2026-12-03, pageclean lane):** take a screenshot on a long page scrolled
+  halfway, tap the preview, Full Page: the editor opens where you were; in the reader it is the
+  article; on the start screen, the switcher and the private lock there is no Full Page.
+
 - **Strip combine, armed under the finger (2026-12-02, stripsplit lane):** the lifted tab covers
   most of the armed tab in the simulator (XCUITest rests at its center). On the Duo's inner
   screen, rest a dragged tab on another's middle: check the Lagoon ring, joined icons and dashed

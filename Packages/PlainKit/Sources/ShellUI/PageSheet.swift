@@ -33,6 +33,12 @@ struct PageSheetModel {
     }
 
     var address: Address?
+    /// Chips that open a menu and show in the accent, as a kept favorite does (Hidden Items),
+    /// by their accessibility identifier.
+    var onChips: Set<String> = []
+    /// Actions that start as the sheet starts to go rather than after (their bar takes its
+    /// place: Hide Distracting Items), by accessibility identifier.
+    var handsOver: Set<String> = []
     /// Big captioned tiles for the most used page actions, at most four.
     var tiles: [UIAction] = []
     var rows: [Row] = []
@@ -67,6 +73,21 @@ final class PageSheetController: UIViewController {
     /// nothing again.
     private var checkedSize: CGSize?
     private var copyToken = 0
+    /// The current model's chips shown in the accent (`PageSheetModel.onChips`).
+    private var onChips: Set<String> = []
+    /// The current model's hand-overs (`PageSheetModel.handsOver`).
+    private var handsOver: Set<String> = []
+
+    /// Closes the sheet and runs `action`: after the sheet has gone, or, for a hand-over (a mode
+    /// whose own bar takes the sheet's place), as it starts to go, so the two pass in one motion.
+    private func close(then action: UIAction) {
+        if let id = action.accessibilityIdentifier, handsOver.contains(id) {
+            dismiss(animated: true)
+            action.performWithSender(nil, target: nil)
+        } else {
+            dismiss(animated: true) { action.performWithSender(nil, target: nil) }
+        }
+    }
     private weak var copyButton: UIButton?
 
     init(build: @escaping () -> PageSheetModel) {
@@ -124,7 +145,7 @@ final class PageSheetController: UIViewController {
                 attributes: action.attributes, state: action.state
             ) { [weak self] _ in
                 guard let self else { return action.performWithSender(nil, target: nil) }
-                self.dismiss(animated: true) { action.performWithSender(nil, target: nil) }
+                self.close(then: action)
             }
             wrapped.accessibilityIdentifier = action.accessibilityIdentifier
             wrapped.accessibilityLabel = action.accessibilityLabel
@@ -234,6 +255,8 @@ final class PageSheetController: UIViewController {
         UIView.performWithoutAnimation {
             stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
             if let address = model.address { stack.addArrangedSubview(addressRow(address)) }
+            onChips = model.onChips
+            handsOver = model.handsOver
             if !model.tiles.isEmpty { stack.addArrangedSubview(tilesRow(model.tiles)) }
             for row in model.rows { stack.addArrangedSubview(view(for: row)) }
             view.layoutIfNeeded()
@@ -371,7 +394,7 @@ final class PageSheetController: UIViewController {
             return button
         case .chips(let actions):
             let card = Self.card()
-            let row = UIStackView(arrangedSubviews: actions.map { chip($0) })
+            let row = UIStackView(arrangedSubviews: actions.map { chip($0, on: onChips) })
             row.distribution = .fillEqually
             row.translatesAutoresizingMaskIntoConstraints = false
             card.addSubview(row)
@@ -455,7 +478,7 @@ final class PageSheetController: UIViewController {
     }
 
     /// A small captioned button inside a card (History, Favorites, Settings; the tabs' places).
-    private func chip(_ element: UIMenuElement) -> UIButton {
+    private func chip(_ element: UIMenuElement, on onChips: Set<String> = []) -> UIButton {
         var configuration = UIButton.Configuration.plain()
         configuration.image = element.image
         configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
@@ -463,13 +486,16 @@ final class PageSheetController: UIViewController {
         configuration.imagePadding = Spacing.xs
         // Kept (a favorite, saved for later): in the accent, as the tiles show a mode that is on.
         let isOn = (element as? UIAction)?.state == .on
+            || (element as? UIMenu).map { menu in menu.accessibilityIdentifier.map(onChips.contains) ?? false } == true
         configuration.baseForegroundColor = isOn ? Palette.accentOnPaper : Palette.ink
         configuration.attributedTitle = AttributedString(Self.caption(element.title), attributes: AttributeContainer([
             .font: Self.gridFont(.footnote),
             .foregroundColor: isOn ? Palette.accentOnPaper : Palette.inkSecondary,
         ]))
         configuration.titleLineBreakMode = .byTruncatingTail
-        configuration.contentInsets = NSDirectionalEdgeInsets(top: Spacing.s, leading: Spacing.xxs, bottom: Spacing.s, trailing: Spacing.xxs)
+        // No side insets: four chips share the popover's 320 pt, and "Site Settings" (77 pt in the
+        // caption's font) needs all of its 80 pt beside Hide Items (it was cut to "Site Settin…").
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: Spacing.s, leading: 0, bottom: Spacing.s, trailing: 0)
         let button = UIButton(configuration: configuration)
         Pointer.highlight(button, .rounded(Radius.large))
         if let menu = element as? UIMenu {
@@ -478,6 +504,7 @@ final class PageSheetController: UIViewController {
             button.showsMenuAsPrimaryAction = true
             button.accessibilityIdentifier = menu.accessibilityIdentifier
             button.accessibilityLabel = [menu.title, menu.subtitle].compactMap { $0 }.joined(separator: ", ")
+            if isOn { button.accessibilityTraits.insert(.selected) }
         } else if let action = element as? UIAction {
             button.addAction(perform(action, dismisses: true), for: .primaryActionTriggered)
             Self.identify(button, as: action)
@@ -527,7 +554,7 @@ final class PageSheetController: UIViewController {
                 if reloads { self.reload() }
                 return
             }
-            self.dismiss(animated: true) { action.performWithSender(nil, target: nil) }
+            self.close(then: action)
         }
     }
 
@@ -581,6 +608,7 @@ final class PageSheetController: UIViewController {
             "Archived Tabs": String(localized: "Archive"), "Add to Favorites": String(localized: "Favorite"),
             "Remove from Favorites": String(localized: "Favorite"),
             "Remove from Reading List": String(localized: "Saved"), "Summarize Page": String(localized: "Summarize"),
+            "Hide Distracting Items": String(localized: "Hide Items"), "Hidden Items": String(localized: "Hidden"),
         ]
         return captions[title] ?? title
     }

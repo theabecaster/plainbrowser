@@ -90,6 +90,7 @@ extension BrowserViewController {
     /// Puts up, changes or takes down the shield for what the window shows now. Called whenever
     /// the mode on screen or the switcher's list changes, and as the scene comes and goes.
     func updatePrivateShield(animated: Bool) {
+        defer { endHidingItemsIfLeft() }
         let shows = showsPrivateContent
         // Only an active window says what it shows: one going to the background says so in
         // `privateSceneDidLeave`; the unlock sheet's own inactivity changes nothing.

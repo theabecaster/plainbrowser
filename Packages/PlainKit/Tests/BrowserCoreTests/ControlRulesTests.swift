@@ -501,6 +501,63 @@ import Testing
         #expect(!ControlRules(Self.emptyTab()).print)
     }
 
+    @Test func fullPageOnAFinishedWebPageOrTheReader() {
+        var state = Self.page()
+        state.isWebPage = true
+        #expect(ControlRules(state).fullPage)
+        for condition in [PageCondition.loading, .failed, .crashed, .awaitingResubmit] {
+            state.condition = condition
+            #expect(!ControlRules(state).fullPage, "\(condition)")
+        }
+        state.condition = .loaded
+        state.isPDF = true
+        #expect(!ControlRules(state).fullPage, "an https PDF is already the document")
+        state.isWebPage = false
+        #expect(!ControlRules(state).fullPage, "a PDF is already the document")
+        state = Self.page(condition: .loading)
+        state.isReaderOpen = true
+        #expect(ControlRules(state).fullPage, "the reader's article")
+        state = Self.page()
+        state.isWebPage = true
+        state.isHidingItems = true
+        #expect(!ControlRules(state).fullPage, "not mid-pick")
+        #expect(!ControlRules(Self.emptyTab()).fullPage)
+    }
+
+    @Test func hideItemsOnALoadedWebPageItself() {
+        var state = Self.page()
+        state.isWebPage = true
+        #expect(ControlRules(state).hideItems)
+        #expect(!ControlRules(state).showHiddenItems, "nothing hidden yet")
+        state.hiddenItemCount = 2
+        #expect(ControlRules(state).showHiddenItems)
+        for condition in [PageCondition.loading, .failed, .crashed, .awaitingResubmit] {
+            state.condition = condition
+            #expect(!ControlRules(state).hideItems, "\(condition)")
+            #expect(!ControlRules(state).showHiddenItems, "\(condition)")
+        }
+        state.condition = .loaded
+        state.isReaderOpen = true
+        #expect(!ControlRules(state).hideItems, "not under the reader")
+        state.isReaderOpen = false
+        state.isEditing = true
+        #expect(!ControlRules(state).hideItems, "not while editing")
+        state.isEditing = false
+        state.isWebPage = false
+        state.isPDF = true
+        #expect(!ControlRules(state).hideItems, "not on a PDF")
+        #expect(!ControlRules(Self.emptyTab()).hideItems)
+    }
+
+    @Test func pickingItemsTakesTheBarAsFindDoes() {
+        var state = Self.page()
+        state.isWebPage = true
+        #expect(ControlRules(state).barShown)
+        state.isHidingItems = true
+        #expect(!ControlRules(state).barShown)
+        #expect(!ControlRules(state).acceptsBarGestures)
+    }
+
     @Test func cookieBannerSwitchOnThePageItself() {
         var state = Self.page()
         #expect(ControlRules(state).cookieBanners == .turnOff)

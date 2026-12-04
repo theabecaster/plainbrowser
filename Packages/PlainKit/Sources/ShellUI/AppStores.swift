@@ -17,6 +17,7 @@ public final class AppStores {
     let pageZooms: StorageSitePageZoomStore
     let darkPages: StoragePageAppearanceStore
     let cookieBannerSites: StorageSiteCookieBannersStore
+    let hiddenItems: StorageHiddenItemsStore
     let blocker: ContentBlocker
     /// Every window's downloads: one list, kept across launches in the database.
     let downloads: DownloadCoordinator
@@ -40,6 +41,7 @@ public final class AppStores {
         pageZooms = StorageSitePageZoomStore(database: database)
         darkPages = StoragePageAppearanceStore(database: database)
         cookieBannerSites = StorageSiteCookieBannersStore(database: database)
+        hiddenItems = StorageHiddenItemsStore(database: database)
         blocker = ContentBlocker(allowListStore: StorageSiteAllowListStore(database: database))
         // The pool decides the folders, each through TestIsolation (scripts/lib/check-isolation.zsh).
         let folders = WebViewPool.downloadFolders()
@@ -61,12 +63,13 @@ public final class AppStores {
     /// Pages' policy changed from its launch copy (the pools then update their pages).
     func loadSiteChoices() async -> Bool {
         if let loading { return await loading.value }
-        let task = Task { [contentModes, pageZooms, darkPages, cookieBannerSites] in
+        let task = Task { [contentModes, pageZooms, darkPages, cookieBannerSites, hiddenItems] in
             async let modes: Void = contentModes.load()
             async let zooms: Void = pageZooms.load()
             async let darkSites = darkPages.load()
             async let cookieSites: Void = cookieBannerSites.load()
-            _ = await (modes, zooms, cookieSites)
+            async let hidden: Void = hiddenItems.load()
+            _ = await (modes, zooms, cookieSites, hidden)
             return await darkSites
         }
         loading = task

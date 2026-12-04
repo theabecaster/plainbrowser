@@ -170,6 +170,16 @@ public enum Motion {
     /// The status items fading out with the top bar's collapse and back as it expands (the Duo's
     /// inner screen): short, so they are gone before the band's bottom rises past them.
     public static let statusItemsFade: TimeInterval = 0.2
+    /// An item Hide Distracting Items takes away: it fades, shrinks to 96% and blurs at the
+    /// pace of `reflow` (0.3 s, ease-out), long enough to see where it went, short enough that
+    /// the next tap never waits. An item in the page's flow closes its room from a third of the
+    /// way in, over 80% of that time (the page moves up rather than jumps), at rest by 0.34 s. Under
+    /// Reduce Motion it only fades, over `crossfadeDuration`, and the room goes at once.
+    public static let hideItemDissolve: TimeInterval = 0.3
+    /// The scale an item dissolves toward (Hide Distracting Items).
+    public static let hideItemDissolveScale: CGFloat = 0.96
+    /// The blur (CSS px) an item dissolves into: enough to read as "going", not a smear.
+    public static let hideItemDissolveBlur: CGFloat = 6
     /// The Reduce Motion replacement for any movement.
     public static let crossfadeDuration: TimeInterval = 0.2
 

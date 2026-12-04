@@ -199,7 +199,8 @@ extension ControlRules {
         case .reader: return !state.isEditing && reader != .hidden
         case .zoomIn, .zoomOut, .actualSize: return !state.isEditing && zoom
         case .history: return !state.isEditing
-        case .dismiss: return state.isEditing
+        // Escape closes the field, or cancels Hide Distracting Items.
+        case .dismiss: return state.isEditing || state.isHidingItems
         }
     }
 }

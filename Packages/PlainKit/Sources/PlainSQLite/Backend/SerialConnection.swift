@@ -2,6 +2,20 @@
 
 import Foundation
 import SQLite3
+import Synchronization
+
+/// Counts queue hops for one database (design P4: 1 per read or write, 2 when a reader opens).
+/// Debug builds only; tests read it.
+final class HopCounter: Sendable {
+    let value = Atomic<Int>(0)
+
+    @inline(__always)
+    func hop() {
+        #if DEBUG
+        value.add(1, ordering: .relaxed)
+        #endif
+    }
+}
 
 /// Pairs one connection with one serial queue.
 ///
@@ -9,15 +23,18 @@ import SQLite3
 final class SerialConnection: @unchecked Sendable {
     let queue: DispatchQueue
     private var connection: SQLiteConnection!
+    let hops: HopCounter
 
-    private init(label: String) {
+    private init(label: String, hops: HopCounter) {
         queue = DispatchQueue(label: label, qos: .userInitiated)
+        self.hops = hops
     }
 
     /// Opens the connection on its own queue, blocking the caller (bootstrap and reader opens from
     /// synchronous paths).
-    static func openSync(label: String, open: () throws -> SQLiteConnection) throws -> SerialConnection {
-        let serial = SerialConnection(label: label)
+    static func openSync(label: String, hops: HopCounter, open: () throws -> SQLiteConnection) throws -> SerialConnection {
+        let serial = SerialConnection(label: label, hops: hops)
+        hops.hop()
         try serial.queue.sync { serial.connection = try open() }
         return serial
     }
@@ -25,10 +42,12 @@ final class SerialConnection: @unchecked Sendable {
     /// Opens the connection on its own queue and reports the result there.
     static func open(
         label: String,
+        hops: HopCounter,
         open: @escaping @Sendable () throws -> SQLiteConnection,
         completion: @escaping @Sendable (Result<SerialConnection, any Error>) -> Void
     ) {
-        let serial = SerialConnection(label: label)
+        let serial = SerialConnection(label: label, hops: hops)
+        hops.hop()
         serial.queue.async {
             do {
                 serial.connection = try open()
@@ -49,6 +68,7 @@ final class SerialConnection: @unchecked Sendable {
         let cancellation = OperationCancellation()
         return try await withTaskCancellationHandler {
             try await withUnsafeThrowingContinuation { continuation in
+                hops.hop()
                 queue.async {
                     let result = Result { try self.perform(kind, cancellation, body) }
                     after?()
@@ -63,6 +83,7 @@ final class SerialConnection: @unchecked Sendable {
     /// The synchronous hop of the bootstrap path. Never cancelled.
     func runSync<T>(_ kind: OperationKind, _ body: (Database) throws -> T, after: (() -> Void)? = nil) throws -> T {
         dispatchPrecondition(condition: .notOnQueue(queue))
+        hops.hop()
         return try queue.sync {
             defer { after?() }
             return try perform(kind, OperationCancellation(), body)

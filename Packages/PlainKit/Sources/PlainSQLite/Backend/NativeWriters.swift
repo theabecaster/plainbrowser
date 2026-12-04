@@ -12,6 +12,7 @@ let defaultReaderCount = 5
 final class NativeDatabasePool: DatabaseWriter {
     let writer: SerialConnection
     let readers: ReaderPool
+    let hops = HopCounter()
 
     init(
         path: String,
@@ -21,10 +22,10 @@ final class NativeDatabasePool: DatabaseWriter {
         openReader: (@Sendable () throws -> Void)? = nil,
         prepare: @escaping @Sendable (Database) throws -> Void
     ) throws {
-        writer = try SerialConnection.openSync(label: "\(label).writer") {
+        writer = try SerialConnection.openSync(label: "\(label).writer", hops: hops) {
             try SQLiteConnection.open(path: path, role: .writer, prepare: prepare)
         }
-        readers = ReaderPool(maximumCount: readerCount, label: label, afterPendingIssued: afterPendingIssued) {
+        readers = ReaderPool(maximumCount: readerCount, label: label, hops: hops, afterPendingIssued: afterPendingIssued) {
             try openReader?()
             return try SQLiteConnection.open(path: path, role: .reader, prepare: prepare)
         }
@@ -83,9 +84,10 @@ final class NativeDatabasePool: DatabaseWriter {
 /// transaction.
 final class NativeInMemoryDatabase: DatabaseWriter {
     let writer: SerialConnection
+    let hops = HopCounter()
 
     init(label: String, prepare: @escaping @Sendable (Database) throws -> Void) throws {
-        writer = try SerialConnection.openSync(label: "\(label).writer") {
+        writer = try SerialConnection.openSync(label: "\(label).writer", hops: hops) {
             try SQLiteConnection.open(path: ":memory:", role: .memory, prepare: prepare)
         }
     }

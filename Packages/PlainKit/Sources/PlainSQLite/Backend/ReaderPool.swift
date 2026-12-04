@@ -36,12 +36,14 @@ final class ReaderPool: @unchecked Sendable {
     let maximumCount: Int
     private let label: String
     private let openConnection: @Sendable () throws -> SQLiteConnection
+    private let hops: HopCounter
     /// Test hook: runs between issuing a waiter id and registering its continuation.
     private let afterPendingIssued: (@Sendable (UInt64) async -> Void)?
 
     init(
         maximumCount: Int,
         label: String,
+        hops: HopCounter,
         afterPendingIssued: (@Sendable (UInt64) async -> Void)? = nil,
         open: @escaping @Sendable () throws -> SQLiteConnection
     ) {
@@ -49,6 +51,7 @@ final class ReaderPool: @unchecked Sendable {
         self.maximumCount = maximumCount
         self.label = label
         self.afterPendingIssued = afterPendingIssued
+        self.hops = hops
         openConnection = open
     }
 
@@ -182,7 +185,7 @@ final class ReaderPool: @unchecked Sendable {
             state.nextIndex += 1
             return state.nextIndex
         }
-        SerialConnection.open(label: "\(label).reader.\(index)", open: openConnection) { [self] result in
+        SerialConnection.open(label: "\(label).reader.\(index)", hops: hops, open: openConnection) { [self] result in
             switch result {
             case .success(let reader):
                 let closed = state.withLock { state in

@@ -83,7 +83,7 @@ public enum FullPagePDF {
         guard let data = try? await webView.pdf(configuration: WKPDFConfiguration()) else { return nil }
         // A page that grew or shrank while it was painted (a lazy image, a feed) is measured as it is
         // now, closer to the paint, so the content size and the PDF agree.
-        let now = viewport(of: webView)
+        let now = Self.viewport(of: webView)
         let measured = abs(now.content.height - viewport.content.height) > 1 ? now : viewport
         let boxes = await pageBoxes(of: data)
         guard !boxes.isEmpty else { return nil }

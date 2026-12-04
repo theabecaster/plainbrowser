@@ -1,3 +1,4 @@
+import Foundation
 import GRDB
 import PlainSQLite
 
@@ -27,3 +28,33 @@ import PlainSQLite
 //
 // Lane M calls in other lanes (no database parameter, so no shim): `HistoryPlace.searchableAddress`
 // (History, A).
+
+extension HistoryPlace {
+    static func recordVisit(url: URL, title: String?, at date: Date, weight: Double = 1, in db: GRDB.Database) throws {
+        try recordVisit(url: url, title: title, at: date, weight: weight, in: db.plain)
+    }
+}
+
+extension HistoryIndexState {
+    func readsFirstIndex(_ db: GRDB.Database) throws -> Bool {
+        try readsFirstIndex(db.plain)
+    }
+}
+
+extension HistorySearchIndex {
+    static func isMoving(in db: GRDB.Database) throws -> Bool {
+        try isMoving(in: db.plain)
+    }
+}
+
+extension SyncFlags {
+    func register(in db: GRDB.Database) {
+        register(in: db.plain)
+    }
+}
+
+extension AppDatabase {
+    static func readSyncTracking(_ db: GRDB.Database) throws -> Bool {
+        try readSyncTracking(db.plain)
+    }
+}

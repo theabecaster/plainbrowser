@@ -1,10 +1,10 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 import Synchronization
 
 // The sync tables, their triggers and the two switches the triggers read (lane M of
-// docs/research/own-sqlite-design.md). Moved verbatim from Sync.swift.
+// docs/research/own-sqlite-design.md).
 
 /// The two switches of one database's change tracking, read by its triggers through SQL
 /// functions registered on every connection. `tracking`: this database syncs (persisted in
@@ -51,56 +51,23 @@ enum SyncSchema {
     static let accountKey = "account"
 
     static func create(in db: Database) throws {
-        try db.create(table: Schema.syncOutbox) { t in
-            // AUTOINCREMENT: a replaced row gets a new, never reused revision.
-            t.autoIncrementedPrimaryKey("revision")
-            t.column("kind", .text).notNull()
-            t.column("key", .text).notNull()
-            t.column("changedAt", .datetime).notNull()
-            t.uniqueKey(["kind", "key"], onConflict: .replace)
-        }
-        try db.create(table: Schema.syncRecord) { t in
-            t.column("kind", .text).notNull()
-            t.column("key", .text).notNull()
-            t.column("recordName", .text).notNull().unique()
-            // The server's last copy of the record's system fields (change tag), archived.
-            t.column("systemFields", .blob)
-            // The fingerprint of the value last sent or applied: an equal value is not sent again.
-            t.column("lastHash", .text)
-            // When the value it holds was written (here or on another device): last writer wins.
-            t.column("modifiedAt", .datetime)
-            t.primaryKey(["kind", "key"])
-        }
+        // The tables as GRDB 7.12 generated them when this shipped (`Goldens/migrations`).
+        // `syncOutbox`: AUTOINCREMENT, so a replaced row gets a new, never reused revision.
+        try db.execute(sql: #"CREATE TABLE "syncOutbox" ("revision" INTEGER PRIMARY KEY AUTOINCREMENT, "kind" TEXT NOT NULL, "key" TEXT NOT NULL, "changedAt" DATETIME NOT NULL, UNIQUE ("kind", "key") ON CONFLICT REPLACE)"#)
+        // `syncRecord.systemFields`: the server's last copy of the record's system fields (change
+        // tag), archived. `lastHash`: the fingerprint of the value last sent or applied, so an
+        // equal value is not sent again. `modifiedAt`: when the value it holds was written (here or
+        // on another device): last writer wins.
+        try db.execute(sql: #"CREATE TABLE "syncRecord" ("kind" TEXT NOT NULL, "key" TEXT NOT NULL, "recordName" TEXT NOT NULL UNIQUE, "systemFields" BLOB, "lastHash" TEXT, "modifiedAt" DATETIME, PRIMARY KEY ("kind", "key"))"#)
         // A record merged into another (the same URL under two names): deleted in iCloud once the
         // record it merged into is saved, so its data is never lost on the way.
-        try db.create(table: Schema.syncLoser) { t in
-            t.primaryKey("recordName", .text)
-            t.column("winnerName", .text).notNull().indexed()
-        }
-        try db.create(table: Schema.syncHistoryClear) { t in
-            t.primaryKey("id", .text)
-            t.column("url", .text)
-            t.column("fromDate", .datetime)
-            t.column("toDate", .datetime).notNull()
-        }
+        try db.execute(sql: #"CREATE TABLE "syncLoser" ("recordName" TEXT PRIMARY KEY NOT NULL, "winnerName" TEXT NOT NULL); CREATE INDEX "syncLoser_on_winnerName" ON "syncLoser"("winnerName")"#)
+        try db.execute(sql: #"CREATE TABLE "syncHistoryClear" ("id" TEXT PRIMARY KEY NOT NULL, "url" TEXT, "fromDate" DATETIME, "toDate" DATETIME NOT NULL)"#)
         // Things this device had before it synced with the current iCloud account, when that
         // account is not the one it synced with before: they never go to it.
-        try db.create(table: Schema.syncExcluded) { t in
-            t.column("kind", .text).notNull()
-            t.column("key", .text).notNull()
-            t.primaryKey(["kind", "key"])
-        }
-        try db.create(table: Schema.syncDevice) { t in
-            t.primaryKey("id", .text)
-            t.column("name", .text).notNull()
-            t.column("kind", .text).notNull()
-            t.column("updatedAt", .datetime).notNull()
-            t.column("tabs", .blob).notNull()
-        }
-        try db.create(table: Schema.syncState) { t in
-            t.primaryKey("key", .text)
-            t.column("value", .blob).notNull()
-        }
+        try db.execute(sql: #"CREATE TABLE "syncExcluded" ("kind" TEXT NOT NULL, "key" TEXT NOT NULL, PRIMARY KEY ("kind", "key"))"#)
+        try db.execute(sql: #"CREATE TABLE "syncDevice" ("id" TEXT PRIMARY KEY NOT NULL, "name" TEXT NOT NULL, "kind" TEXT NOT NULL, "updatedAt" DATETIME NOT NULL, "tabs" BLOB NOT NULL)"#)
+        try db.execute(sql: #"CREATE TABLE "syncState" ("key" TEXT PRIMARY KEY NOT NULL, "value" BLOB NOT NULL)"#)
 
         // Each trigger marks one thing dirty. `plain_sync_tracking()` is false while this database
         // does not sync and while sync applies a change it fetched.

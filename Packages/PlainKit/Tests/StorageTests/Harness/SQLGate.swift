@@ -239,11 +239,11 @@ enum SQLGate {
     }
 
     /// Problems, empty when `candidate` passes against `golden`. `allowlist`: exact `(s0 sql,
-    /// candidate sql)` pairs. `expandedMatches` decides the bindings (equality by default).
+    /// candidate sql)` pairs. `expandedMatches` decides the bindings (`expandedMatch` by default).
     static func compare(
         golden: [CapturedStatement], candidate: [CapturedStatement], allowance: Allowance,
         allowlist: [(String, String)] = [],
-        expandedMatches: (CapturedStatement, CapturedStatement) -> Bool = { $0.expanded == $1.expanded }
+        expandedMatches: (CapturedStatement, CapturedStatement) -> Bool = expandedMatch
     ) -> [String] {
         let a = skeleton(golden, allowance), b = skeleton(candidate, allowance)
         var problems = b.problems
@@ -265,6 +265,43 @@ enum SQLGate {
         }
         return problems
     }
+
+    /// The bindings match: the expansions are equal, or, for an allowlisted pair (design section
+    /// 8, "Gate, S0 to step 1"), equal once the allowed difference is mapped back. Neither allowed
+    /// kind moves a parameter (identity mapping), so the expansions differ exactly where the SQL
+    /// texts do:
+    /// - projection expansion: S0's `*` or `t.*` became a column list. The texts share everything
+    ///   before and after it, and the expansions must too.
+    /// - `RETURNING "rowid"` removed from the end.
+    static func expandedMatch(_ s0: CapturedStatement, _ candidate: CapturedStatement) -> Bool {
+        if s0.expanded == candidate.expanded { return true }
+        guard s0.sql != candidate.sql else { return false }
+        let returning = #" RETURNING "rowid""#
+        if s0.sql == candidate.sql + returning { return s0.expanded == candidate.expanded + returning }
+        guard let (prefix, old, new) = projectionChange(s0.sql, candidate.sql) else { return false }
+        let tail = { (expanded: String, projection: String) -> Substring? in
+            expanded.hasPrefix(prefix + projection) ? expanded.dropFirst(prefix.count + projection.count) : nil
+        }
+        guard let a = tail(s0.expanded, old), let b = tail(candidate.expanded, new) else { return false }
+        return a == b
+    }
+
+    /// The text before the projection, and S0's and the candidate's projections, when the two SQL
+    /// texts differ only in a projection that S0 wrote `*` or `t.*`.
+    static func projectionChange(_ s0: String, _ candidate: String) -> (prefix: String, old: String, new: String)? {
+        let a = Array(s0), b = Array(candidate)
+        var start = 0
+        while start < a.count, start < b.count, a[start] == b[start] { start += 1 }
+        var end = 0
+        while end < a.count - start, end < b.count - start, a[a.count - 1 - end] == b[b.count - 1 - end] { end += 1 }
+        // Back up to the start of S0's projection (`*` or `alias.*`), so both sides cut there.
+        while start > 0, a[start - 1] != " " { start -= 1 }
+        let old = String(a[start ..< a.count - end]), new = String(b[start ..< b.count - end])
+        let prefix = String(a[..<start])
+        guard prefix.uppercased().hasSuffix("SELECT "), old == "*" || (old.hasSuffix(".*") && !old.dropLast(2).contains(" ")),
+              !new.contains("?"), !new.contains(":") else { return nil }
+        return (prefix, old, new)
+    }
 }
 
 /// The scenario gate: what `ScenarioRun.finish` runs against `Goldens/transcripts/<name>.json`.
@@ -274,14 +311,33 @@ enum SQLGate {
 enum TranscriptGate {
     /// One reviewed SQL difference: S0's statement and the candidate's, both normalized.
     struct AllowedSQL: Codable, Equatable {
+        enum Kind: String, Codable { case projectionExpansion, returningRemoved }
         var s0: String
         var candidate: String
+        var kind: Kind
+        /// `candidate`'s parameter `i` binds S0's parameter `mapping[i]`. Both allowed kinds keep
+        /// every parameter in place, so it is the identity.
+        var mapping: [Int]
         var reason: String
     }
 
+    /// The reviewed differences, each checked against its kind's shape rule.
     static func allowlist() throws -> [AllowedSQL] {
-        try JSONDecoder().decode([AllowedSQL].self, from: Data(contentsOf: Goldens.bundled("Goldens", "sql-allowlist.json")))
+        let entries = try JSONDecoder().decode([AllowedSQL].self, from: Data(contentsOf: Goldens.bundled("Goldens", "sql-allowlist.json")))
+        for entry in entries {
+            let parameters = SQLLexer.tokens(entry.candidate).filter { $0.kind == .parameter }.count
+            let shaped = switch entry.kind {
+            case .projectionExpansion: SQLGate.projectionChange(entry.s0, entry.candidate) != nil
+            case .returningRemoved: entry.s0 == entry.candidate + #" RETURNING "rowid""#
+            }
+            guard shaped, entry.mapping == Array(0 ..< parameters) else {
+                throw TranscriptGateError.badAllowlistEntry(entry.s0, entry.candidate)
+            }
+        }
+        return entries
     }
+
+    enum TranscriptGateError: Error { case badAllowlistEntry(String, String) }
 
     /// Problems, empty when `candidate` passes against `golden`.
     static func compare(golden: Transcript, candidate: Transcript) throws -> [String] {

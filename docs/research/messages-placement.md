@@ -31,7 +31,8 @@ our messaging platform from anywhere in iOS."
   other control.
 - **Signed out:** the chip opens the Passport screen, with sign in and sign up on one screen.
   Besides that screen and the optional intro step, nothing in Plain mentions an account.
-- **Discovery:** the always-visible chip and the optional intro step. No tip.
+- **Discovery:** the always-visible chip and the optional intro step. Updaters see that step
+  once, alone (`messages-update-intro.md`, owner 2026-12-04). No tip.
 - **Prompts:** notifications are asked for once, after a send while that conversation is on
   screen. The camera is asked for only on Scan a Code. Plain never asks for contacts or the local
   network.
@@ -175,6 +176,7 @@ for.
 | Flow | Steps | Reuses |
 |---|---|---|
 | Discovery, new user | The intro step (§7) | The intro's setup step pattern |
+| Discovery, updaters | The intro's Messages step once, alone, at a calm opening (`messages-update-intro.md`) | The intro's step |
 | Discovery, everyone else | The Messages chip, always visible. No tip | — |
 | Sign in or sign up | Chip → Passport screen → Apple or passkey (system sheet). An existing account goes straight to its conversations; a new one goes to the handle step, then the print | Paper sheet, pinned header |
 | Pending intent | A page to send, an invite or a shared item is kept in memory through sign-in and restored after it | — |
@@ -229,7 +231,7 @@ for.
 ## 6. Signed out
 
 **Rule:** only Messages is gated. Nothing else mentions an account. The only invitations are the
-intro step.
+intro step and, for updaters, the same step once on its own (`messages-update-intro.md`).
 
 | Entry point | Signed out sees | One tap |
 |---|---|---|
@@ -251,7 +253,7 @@ intro step.
 | Buttons | "Continue with Apple" and "Use a Passkey" (sign in or sign up), then **Not Now**: all full width and the same height. Skip stays |
 | After auth | The handle step (new accounts only), then the print. Next is available at once; a tap finishes the print at its end state |
 | Skippers | Nothing changes. The chip stays |
-| Updaters | The chip. No tip and no what's-new sheet (`decisions.md:6577`) |
+| Updaters | Superseded by the owner, 2026-12-04: this step once, alone, at a calm opening, then the chip (`messages-update-intro.md`). Still no tip and no general what's-new sheet (`decisions.md:6577`) |
 
 **Rule change.** Old, `docs/ui-reference.md:268`: "It asks no permissions and sets nothing up by
 itself: the one setup it offers (Apple Intelligence, when off) is a button beside Not Now, shown
@@ -381,7 +383,8 @@ No copy explains the post experience or why Messages exists. These moments carry
 - No standing denial lines.
 - No standing chat column.
 - No Messages switch in Settings.
-- No what's-new sheet and no tip for Messages: the chip is the discovery.
+- No what's-new sheet and no tip for Messages: the chip is the discovery. The one exception is
+  the updaters' slice of the intro (`messages-update-intro.md`, owner 2026-12-04).
 
 ## 11. Changes to `messages.md` §4 this plan implies
 

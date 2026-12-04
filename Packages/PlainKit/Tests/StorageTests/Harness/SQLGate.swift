@@ -1,4 +1,6 @@
 import Foundation
+import PlainSQLite
+@testable import Storage
 import Synchronization
 
 /// How captured statements compare between S0 (GRDB) and a later step (design section 8,
@@ -286,21 +288,56 @@ enum SQLGate {
         return a == b
     }
 
-    /// The text before the projection, and S0's and the candidate's projections, when the two SQL
-    /// texts differ only in a projection that S0 wrote `*` or `t.*`.
+    /// Every record's table (`RecordTable`): the only column lists a projection expansion may write.
+    static let recordTables: [RecordTable] = [
+        ClosedTabRecord.table, DownloadEntry.table, Favicon.table, Favorite.table, HistoryPlace.table,
+        HistoryVisit.table, ProfileRecord.table, ReadingListItem.table, TabRecord.table, TabWindowRecord.table,
+    ]
+
+    /// The text before the projection, and S0's and the candidate's projections, when the candidate
+    /// is S0's statement with one `SELECT *` (or `SELECT alias.*`) replaced by the column list of
+    /// the record whose table follows its `FROM`: `RecordTable.projection` (or
+    /// `projection(alias:)`), quoted and in order. Every other byte, before and after, must be S0's.
     static func projectionChange(_ s0: String, _ candidate: String) -> (prefix: String, old: String, new: String)? {
-        let a = Array(s0), b = Array(candidate)
-        var start = 0
-        while start < a.count, start < b.count, a[start] == b[start] { start += 1 }
-        var end = 0
-        while end < a.count - start, end < b.count - start, a[a.count - 1 - end] == b[b.count - 1 - end] { end += 1 }
-        // Back up to the start of S0's projection (`*` or `alias.*`), so both sides cut there.
-        while start > 0, a[start - 1] != " " { start -= 1 }
-        let old = String(a[start ..< a.count - end]), new = String(b[start ..< b.count - end])
-        let prefix = String(a[..<start])
-        guard prefix.uppercased().hasSuffix("SELECT "), old == "*" || (old.hasSuffix(".*") && !old.dropLast(2).contains(" ")),
-              !new.contains("?"), !new.contains(":") else { return nil }
-        return (prefix, old, new)
+        var searchStart = s0.startIndex
+        while let select = s0.range(of: "SELECT ", range: searchStart ..< s0.endIndex) {
+            searchStart = select.upperBound
+            let afterSelect = s0[select.upperBound...]
+            guard let from = afterSelect.range(of: " FROM ") else { break }
+            let old = String(afterSelect[..<from.lowerBound])
+            let alias: String?
+            if old == "*" {
+                alias = nil
+            } else if old.hasSuffix(".*"), let name = identifier(old.dropLast(2)) {
+                alias = name
+            } else {
+                continue
+            }
+            let rest = afterSelect[from.lowerBound...]
+            guard let tableName = leadingIdentifier(rest.dropFirst(" FROM ".count)),
+                  let table = recordTables.first(where: { $0.name == tableName }) else { continue }
+            let new = alias.map(table.projection(alias:)) ?? table.projection
+            let prefix = String(s0[..<select.upperBound])
+            if candidate == prefix + new + rest { return (prefix, old, new) }
+        }
+        return nil
+    }
+
+    /// The whole text as one identifier, bare or double-quoted (no inner quotes), unquoted.
+    private static func identifier(_ text: Substring) -> String? {
+        var body = text
+        if body.count >= 2, body.first == "\"", body.last == "\"" { body = body.dropFirst().dropLast() }
+        guard !body.isEmpty, body.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }) else { return nil }
+        return String(body)
+    }
+
+    /// The identifier the text starts with, unquoted.
+    private static func leadingIdentifier(_ text: Substring) -> String? {
+        if text.first == "\"" {
+            guard let close = text.dropFirst().firstIndex(of: "\"") else { return nil }
+            return identifier(text[...close])
+        }
+        return identifier(text.prefix { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") })
     }
 }
 
@@ -319,6 +356,15 @@ enum TranscriptGate {
         /// every parameter in place, so it is the identity.
         var mapping: [Int]
         var reason: String
+
+        /// The entry passes its kind's shape rule: only the record's projection, or only the
+        /// trailing ` RETURNING "rowid"`, differs; every other byte is S0's.
+        var isShaped: Bool {
+            switch kind {
+            case .projectionExpansion: SQLGate.projectionChange(s0, candidate) != nil
+            case .returningRemoved: s0 == candidate + #" RETURNING "rowid""#
+            }
+        }
     }
 
     /// The reviewed differences, each checked against its kind's shape rule.
@@ -326,11 +372,7 @@ enum TranscriptGate {
         let entries = try JSONDecoder().decode([AllowedSQL].self, from: Data(contentsOf: Goldens.bundled("Goldens", "sql-allowlist.json")))
         for entry in entries {
             let parameters = SQLLexer.tokens(entry.candidate).filter { $0.kind == .parameter }.count
-            let shaped = switch entry.kind {
-            case .projectionExpansion: SQLGate.projectionChange(entry.s0, entry.candidate) != nil
-            case .returningRemoved: entry.s0 == entry.candidate + #" RETURNING "rowid""#
-            }
-            guard shaped, entry.mapping == Array(0 ..< parameters) else {
+            guard entry.isShaped, entry.mapping == Array(0 ..< parameters) else {
                 throw TranscriptGateError.badAllowlistEntry(entry.s0, entry.candidate)
             }
         }

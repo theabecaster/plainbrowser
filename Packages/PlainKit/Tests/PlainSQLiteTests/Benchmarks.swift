@@ -93,7 +93,7 @@ final class Benchmarks: XCTestCase {
         let writer = pool.writer
         let created = expectation(description: "created")
         Task {
-            try await writer.write { db in try db.execute(sql: "CREATE TABLE t (x)") }
+            do { try await writer.write { db in try db.execute(sql: "CREATE TABLE t (x)") } } catch { XCTFail("\(error)") }
             created.fulfill()
         }
         wait(for: [created], timeout: 10)

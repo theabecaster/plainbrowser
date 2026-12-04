@@ -1559,6 +1559,76 @@ Each was checked against GRDB 7.12, which is what Storage observes today; the ba
 - Copied GRDB code (the date parser, parts of the conversions and the binding algorithm) carries
   GRDB's MIT notice. MIT is compatible with AGPL-3.0, and it gets a `decisions.md` entry.
 
+### Deviations recorded by lane K (the step 2 backend as built)
+
+Checked against GRDB 7.12 with the differential tests in `PlainSQLiteTests` (both backends run the
+whole suite: `PLAIN_SQLITE_BACKEND=grdb|native`, default native).
+
+- **K1. A C shim target, `PlainSQLiteShim`.** `sqlite3_db_config` is variadic, so Swift cannot
+  call it to turn off double-quoted string literals (DQS). The shim lives in
+  `Sources/PlainSQLite/Backend/Shim` and is a separate target in `Package.swift` (excluded from
+  `PlainSQLite`), which also links `sqlite3`.
+- **K2. Both backends compile side by side and are chosen at run time.** An internal
+  `BackendKind` (`.native` by default) picks the backend in `DatabasePool` and
+  `InMemoryDatabase`; the `package` contract is unchanged. Step 3 deletes the GRDB branch.
+- **K3. A rollback clears the writer's schema cache.** Section 5 says any rollback clears it.
+  GRDB 7.12 keeps a cache filled inside the rolled-back transaction, so after `CREATE TABLE`
+  then `ROLLBACK` it still reports the table as existing. The step 2 backend follows the design
+  (test `theWritersSchemaCacheFollowsDDLAndRollbacks`).
+- **K4. `SQLITE_INTERRUPT` and `SQLITE_ABORT` both map to `CancellationError` when the operation
+  was cancelled.** Section 3 names only `INTERRUPT`; GRDB maps both, because an interrupted
+  statement inside a transaction can surface as `ABORT`.
+- **K5. A pool read's `COMMIT` failure is swallowed after a rollback, as in GRDB.** The read's
+  value or error stands.
+- **K6. Closing with a busy statement throws `SQLITE_BUSY` and keeps the connection open.** There
+  is no debug assertion; step 2's own statements are finalized on `deinit`.
+- **K7. After `close()`, every native entry point throws.** GRDB 7.12 does not throw for
+  `writeWithoutTransaction`, or `bootstrapWrite` on an in-memory queue, when the body runs no
+  SQL; with SQL, both backends throw.
+- **K8. Read-only transactions deliver no observation callbacks.** Their callbacks wait for the
+  next write transaction, as with GRDB's `query_only` read transactions.
+- **K9. Transaction control and setup SQL are not kept prepared.** `BEGIN`, `COMMIT`, `ROLLBACK`,
+  `PRAGMA query_only` and the setup `PRAGMA`s are prepared per use, as in GRDB. Keeping them
+  prepared on every connection held 12 more statements than GRDB after a mixed workload, for a
+  gain under a microsecond per read. `PRAGMA schema_version` stays cached (as in GRDB).
+- **K10. Frontend changes for speed from other modules (lane C's files).** Swift 6.3 neither
+  specializes nor inlines `package` `@inlinable` code in another module (checked with a two-module
+  probe; `public` does both). Storage therefore ran `Row`'s generic decoders unspecialized, 3 to
+  4 times slower than raw GRDB. Changes, behavior unchanged:
+  - `RowConcreteDecoding.swift`: non-generic `decode`, `decodeIfPresent` and subscripts for the
+    eight fast-path types.
+  - A borrowed `Row` holds an unmanaged statement, its raw handle and its column count (read
+    once per cursor), plus one strong `owner` (the cursor, else the statement). Matching
+    `.borrowed` no longer retains on every value.
+  - `StoredRecord.fetchAll` fills a raw buffer instead of unspecialized `Array.append`, which
+    instantiated `Array<Self>` metadata on every row.
+  - `Statement` holds its connection `Unmanaged`, and its per-step state is
+    `@exclusivity(unchecked)` (one owner, the connection's queue).
+- **K11. Perf gate: `PlainSQLiteBench`.** An executable target (sources in
+  `Tests/PlainSQLiteTests/Bench`) runs the same workloads on raw GRDB and on step 2 in a release
+  build: `swift run -c release PlainSQLiteBench [rounds]`. Deleted with GRDB at step 3. Release
+  numbers (M-series Mac, 11 rounds, median [min-max]):
+
+  | metric | GRDB 7.12 | step 2 | ratio |
+  |---|---|---|---|
+  | cursor decode, 10k rows (ms) | 0.688 [0.668-0.722] | 0.634 [0.627-0.683] | 0.92 |
+  | record fetchAll, 10k (ms) | 1.353 [1.310-1.370] | 1.132 [1.104-1.197] | 0.84 |
+  | 20k cached inserts, 1 tx (ms) | 11.34 [10.92-11.54] | 8.51 [8.40-8.65] | 0.75 |
+  | 20k cached updates, 1 tx (ms) | 14.17 [13.73-14.86] | 11.70 [11.50-12.06] | 0.83 |
+  | 1k-statement write tx (ms) | 0.632 [0.615-0.666] | 0.538 [0.523-0.560] | 0.85 |
+  | 20k lookups by id, 1 read (ms) | 18.05 [17.50-19.35] | 12.76 [12.20-14.00] | 0.71 |
+  | 8 readers x 250 reads (ms) | 20.13 [18.67-22.85] | 11.35 [10.03-14.80] | 0.56 |
+  | open + migrate, 12 migrations (ms) | 2.021 [1.725-2.696] | 1.883 [1.609-2.411] | 0.93 |
+  | awaited trivial read p50 (µs) | 20.21 [19.67-20.67] | 8.21 [7.00-8.79] | 0.41 |
+  | awaited trivial read p95 (µs) | 23.50 [22.92-26.00] | 9.75 [8.96-10.54] | 0.41 |
+  | observation delivery p50 (µs) | 19.58 [19.25-19.83] | 12.33 [12.17-13.04] | 0.63 |
+  | observation delivery p95 (µs) | 22.54 [21.08-22.96] | 14.67 [13.75-15.67] | 0.65 |
+  | live heap, pool open after mixed workload (KB, 5 runs) | 1,175.1 [1,174.8-1,175.9] | 1,159.6 [1,156.8-1,161.2] | 0.99 |
+  | footprint growth, mixed workload (MB, 30 runs) | 4.578 [4.406-5.250] | 4.563 [4.266-4.969] | 1.00 |
+
+  Footprint growth is a tie within noise: it tracks malloc keeping freed regions after the
+  workload's concurrency peak, not live memory.
+
 ## Review notes (round 1, Codex)
 
 Every finding was checked against Plain's code and the GRDB 7.12 source. All 11 hold.

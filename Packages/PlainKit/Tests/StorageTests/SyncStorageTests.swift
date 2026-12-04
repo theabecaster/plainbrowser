@@ -122,6 +122,25 @@ import Testing
         #expect(favorites == 1)
     }
 
+    /// The sync triggers call `plain_sync_tracking()`: a connection that does not register it (a
+    /// build from before sync, `grdb-removal.md`, "Found along the way") fails every write to a
+    /// trigger table, and the write leaves nothing behind.
+    @Test(arguments: ["favorite", "readingListItem", "historyVisit", "profile", "tab"])
+    func aTriggerWriteWithoutTheFunctionFails(_ table: String) throws {
+        let queue = try InMemoryDatabase()
+        try AppDatabase.migrator.migrate(queue)
+        let insert = [
+            "favorite": "INSERT INTO favorite (url, title, position) VALUES ('https://a.example/', 'A', 0)",
+            "readingListItem": "INSERT INTO readingListItem (url, address, addedAt) VALUES ('https://a.example/', 'a.example', '2024-03-01 00:00:00.000')",
+            "historyVisit": "INSERT INTO historyVisit (url, visitedAt) VALUES ('https://a.example/', '2024-03-01 00:00:00.000')",
+            "profile": "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-4000-8000-000000000002', 'Work', 1)",
+            "tab": "INSERT INTO tab (id, position, lastActiveAt) VALUES ('00000000-0000-4000-8000-000000000003', 0, '2024-03-01 00:00:00.000')",
+        ][table]!
+        let failure = #expect(throws: DatabaseError.self) { try queue.bootstrapWrite { db in try db.execute(sql: insert) } }
+        #expect(failure?.message == "no such function: plain_sync_tracking")
+        #expect(try queue.bootstrapRead { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM \(table)") } == 0)
+    }
+
     @Test func profileRowsAreWrittenOnlyWhenTheyChange() async throws {
         let database = try AppDatabase.inMemory()
         let work = Profile(name: "Work")

@@ -1824,6 +1824,58 @@ unchanged apart from the renames.
     `Mutex.withLock`'s `inout` wrapped the closure in one more thunk. `BindingTap` now keeps it in
     a class box (frontend, own commit, with a regression test).
 
+## Step 2 gate audit
+
+Lane G, 2026-12-04, on `own-sqlite` at 55b42e73 (native backend the default). Every gate in the
+plan's step 2 (`grdb-removal.md`, "Step 2, the backend swap"), the test that covers it on the
+native backend, and whether it was there or added by this audit. Paths are relative to
+`Packages/PlainKit/Tests/`; `PlainSQLiteTests` run on `PLAIN_SQLITE_BACKEND` (native by default;
+the added ones also pass with `grdb`), `StorageTests` always run native. Result: 31 gates covered,
+9 of them by tests this audit added, none missing, no gate failed.
+
+| Gate | Test (file:line) | Status |
+|---|---|---|
+| Cancel before its turn (while queued, writer) | `PlainSQLiteTests/TransactionTests.swift:81` `cancelledBeforeItsTurnNeverTouchesTheDatabase` | covered |
+| Cancel while queued (parked reader waiter) | `PlainSQLiteTests/ReaderPoolTests.swift:167` `cancellingAParkedWaiter`, `:126`, `:149` | covered |
+| Cancel during a statement | `PlainSQLiteTests/TransactionTests.swift:109`, `:126` | covered |
+| Cancel between statements | `PlainSQLiteTests/TransactionTests.swift:144` | covered |
+| Cancel at COMMIT (write rolls back, read returns) | `PlainSQLiteTests/TransactionTests.swift:169`, `:190` | covered |
+| Cancel across connection handoff | `PlainSQLiteTests/NativeBackendTests.swift:16` `lateCancelsNeverReachTheNextOperation`, `:35`; `Fuzz/FuzzStressTests.swift:191` | covered |
+| Rollback on throw | `PlainSQLiteTests/TransactionTests.swift:21` `writeCommitsAndAnErrorRollsBack` | covered |
+| Failed COMMIT (deferred foreign key): throws, rolls back, `onRollback`, connection usable | `PlainSQLiteTests/TransactionTests.swift:212` `aFailedCommitRollsBackAndReportsTheRollback` | **added** |
+| Read snapshot across a concurrent write | `PlainSQLiteTests/TransactionTests.swift:59`; `Fuzz/FuzzStressTests.swift:98` `readsSeeWholeTransactions` | covered |
+| Warm reader across the final index-move batch | `StorageTests/SearchIndexTests.swift:241` (reads before and after `moveHistoryIntoOrderedIndex` drops `historySearch`); `PlainSQLiteTests/NativeBackendTests.swift:108` | covered |
+| `afterNextTransaction` commit/rollback | `PlainSQLiteTests/TransactionTests.swift:244` | covered |
+| `afterNextTransaction` ordering (registration order, before the writer's next operation) | `PlainSQLiteTests/TransactionTests.swift:265` `callbacksRunInOrderBeforeTheNextOperation` | **added** |
+| `afterNextTransaction` on an empty commit | `PlainSQLiteTests/TransactionTests.swift:281` | covered |
+| Permissions case (clear empty permissions between mark and answer: answer discarded) | `StorageTests/SiteSettingsTests.swift:147` `anAnswerGivenBeforeAClearNeverLandsAfterItsDelete` | covered |
+| Observation: initial value, insert | `StorageTests/Contract/ObservationTests.swift:10`; `StorageTests/SyncStorageTests.swift:251`, `:266` | covered |
+| Observation: `DELETE` without `WHERE`, count-preserving `INSERT OR REPLACE` | `PlainSQLiteTests/ObservationTests.swift:55`; `StorageTests/SyncStorageTests.swift:266` (rename keeps count 2, sent again; emptied outbox) | covered |
+| Observation: commit during the initial fetch (both shapes, both writers) | `PlainSQLiteTests/ObservationTests.swift:171` `aCommitDuringTheInitialFetchIsDelivered` | **added** |
+| Observation: commit during an in-flight fetch (both shapes, both writers) | `PlainSQLiteTests/ObservationTests.swift:185` `aCommitDuringAnInFlightFetchIsDelivered` | **added** |
+| Observation: dedup only for favorites | `StorageTests/SyncStorageTests.swift:251` (equal list skipped), `:266` (equal count sent) | covered |
+| Observation: ends on cancel | `StorageTests/SyncStorageTests.swift:251`, `:266`; `PlainSQLiteTests/ObservationTests.swift:98` | covered |
+| Sync triggers mark only when tracking and not applying | `StorageTests/SyncStorageTests.swift:12`, `:21`, `:53`; per trigger: `StorageTests/Contract/CrossOpenTests.swift:13` (through `Contract/TriggerWrites.swift`), `Oracle/RollbackOpenTests.swift:39` (tracking off marks nothing) | covered, per-trigger **added** |
+| A trigger write without `plain_sync_tracking` fails | `StorageTests/SyncStorageTests.swift:129` `aTriggerWriteWithoutTheFunctionFails` (all 5 trigger tables) | **added** |
+| Outbox ids never reused | `StorageTests/Scenarios/SyncScenarios.swift:163`; `StorageTests/SyncStorageTests.swift:37` | covered |
+| Multi-statement `execute` | `PlainSQLiteTests/ArgumentTests.swift:100`, `:112` | covered |
+| Schema invalidation | `PlainSQLiteTests/BackendTests.swift:170`; `NativeBackendTests.swift:108`, `:125`; `Fuzz/FuzzFindingsTests.swift:66`, `:88`, `:109` | covered |
+| Memory release then reuse | `PlainSQLiteTests/ReaderPoolTests.swift:385`; `BackendTests.swift:155`; `Fuzz/FuzzStressTests.swift:408` | covered |
+| FTS integrity per index in its own identity (insert, update, delete; MATCH by its key; `integrity-check` rank 1) | `StorageTests/Contract/FTSIdentityTests.swift:96` `everyIndexInItsOwnIdentity`; also `SearchIndexTests.swift:153` (`historyRanked`), `Contract/SchemaGoldenTests.swift:48` | **added** (only `historyRanked` had update/delete MATCH before) |
+| FTS integrity, mid-move state (`historySearch` by page id, ordered indexes partial, then the move ends) | `StorageTests/Contract/FTSIdentityTests.swift:111` `midMoveEveryIndexInItsOwnIdentity`; `Contract/FixtureOpenTests.swift:134` | **added** (integrity only before) |
+| Cross-open GRDB to native, write to every trigger table, FTS searches, integrity | `StorageTests/Contract/CrossOpenTests.swift:13` `aFileGRDBWroteTakesEveryTriggerWrite` (6 fixtures, every trigger, mid-move writes); `Contract/FixtureOpenTests.swift:134` (insert-only writes, no profile or open tab) | **added** |
+| Cross-open native to GRDB (rollback): `grdb_migrations` recognized, nothing re-run, every trigger, FTS searches, `integrity_check`, FTS5 `integrity-check` per index, then native again | `StorageTests/Oracle/RollbackOpenTests.swift:39` `aFileNativeWroteOpensInGRDBAndTakesEveryTriggerWrite` | **added** |
+| Perf | `PlainSQLiteTests/Benchmarks.swift` and `swift run -c release PlainSQLiteBench` (K11, K16); `StorageTests/OmniboxPerformanceTests.swift:10`; `TabSessionPerformanceTests.swift:11`; `ImportTests.swift:302`; `SyncStorageTests.swift:189`; `ComplexityCurveTests.swift:12` (`PLAIN_CURVES=1`) | covered (device perf gate is the lead's) |
+
+Notes:
+- The rollback test writes through GRDB with raw SQL in the old app's shapes (it cannot run the
+  last GRDB build's Storage code), registers the old migrator's identifiers with bodies that throw
+  if run, and opens a file with no mid-move state (a fresh native file moves inline). The device
+  rollback check (plan item 7) still covers the real old build.
+- `aCommitDuringTheInitialFetchIsDelivered` checks on the native pool that the write commits while
+  the fetch is held. In memory, and on GRDB's pool (which holds its writer while it starts an
+  observation), the write runs right after the held fetch instead.
+
 ## Review notes (round 1, Codex)
 
 Every finding was checked against Plain's code and the GRDB 7.12 source. All 11 hold.

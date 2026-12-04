@@ -206,6 +206,38 @@ import Testing
         #expect(try await reading.value == 7)
     }
 
+    /// A COMMIT that fails (a deferred foreign key still broken) throws SQLite's error, rolls the
+    /// write back, reports the rollback to its callbacks, and leaves the connection usable.
+    @Test(arguments: WriterKind.allCases)
+    func aFailedCommitRollsBackAndReportsTheRollback(_ kind: WriterKind) async throws {
+        let database = try make(kind)
+        try database.writer.bootstrapWrite { db in
+            try db.execute(sql: """
+                CREATE TABLE parent (id INTEGER PRIMARY KEY);
+                CREATE TABLE child (parentID INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED)
+                """)
+        }
+        let events = Mutex<[String]>([])
+        let failure = await #expect(throws: DatabaseError.self) {
+            try await database.writer.write { db in
+                db.afterNextTransaction(onCommit: { _ in events.withLock { $0.append("commit") } },
+                                        onRollback: { _ in events.withLock { $0.append("rollback") } })
+                try db.execute(sql: "INSERT INTO t VALUES (1)")
+                try db.execute(sql: "INSERT INTO child VALUES (42)") // no parent: fails only at COMMIT
+            }
+        }
+        #expect(failure?.resultCode == 19) // SQLITE_CONSTRAINT
+        #expect(failure?.extendedResultCode == 787) // SQLITE_CONSTRAINT_FOREIGNKEY
+        #expect(events.withLock { $0 } == ["rollback"])
+        #expect(try await count(database) == 0)
+        let inside = try await database.writer.write { db in
+            try db.execute(sql: "INSERT INTO t VALUES (2)")
+            return db.isInsideTransaction
+        }
+        #expect(inside)
+        #expect(try await count(database) == 1)
+    }
+
     // MARK: afterNextTransaction
 
     @Test(arguments: WriterKind.allCases)
@@ -224,6 +256,24 @@ import Testing
             throw DatabaseError(message: "abort")
         }
         #expect(events.withLock { $0 } == ["commit", "rollback 2"])
+    }
+
+    /// Callbacks run in the order they were registered, once the transaction ended and before
+    /// the writer's next operation starts (`clearSiteSettings` counts a clear this way, so every
+    /// permission write after it sees the new count).
+    @Test(arguments: WriterKind.allCases)
+    func callbacksRunInOrderBeforeTheNextOperation(_ kind: WriterKind) async throws {
+        let database = try make(kind)
+        let events = Mutex<[String]>([])
+        try await database.writer.write { db in
+            for name in ["first", "second", "third"] {
+                db.afterNextTransaction(onCommit: { _ in events.withLock { $0.append(name) } })
+            }
+            try db.execute(sql: "INSERT INTO t VALUES (1)")
+            events.withLock { $0.append("body") }
+        }
+        let seenByNextWrite = try await database.writer.write { _ in events.withLock { $0 } }
+        #expect(seenByNextWrite == ["body", "first", "second", "third"])
     }
 
     /// An empty explicit COMMIT still delivers onCommit.

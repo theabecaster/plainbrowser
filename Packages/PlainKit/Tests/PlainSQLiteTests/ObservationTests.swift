@@ -1,5 +1,5 @@
 import Foundation
-import PlainSQLite
+@testable import PlainSQLite
 import Synchronization
 import Testing
 
@@ -126,6 +126,116 @@ import Testing
         }
         try await Task.sleep(for: .milliseconds(300))
         #expect(fetches.withLock { $0 } == before)
+    }
+
+    /// One fetch held on purpose, every wait bounded: the fetch waits at most 5 s for `release`
+    /// (and records it if it had to stop waiting), the test at most 5 s for the fetch to arrive.
+    /// `release` is idempotent, so the test calls it on every exit path.
+    final class FetchHold: Sendable {
+        private let reached = Mutex(false)
+        private let released = Mutex(false)
+        private let stoppedWaiting = Mutex(false)
+        private let gate = DispatchSemaphore(value: 0)
+
+        /// Fetch side, on the connection's queue.
+        func hold() {
+            reached.withLock { $0 = true }
+            if gate.wait(timeout: .now() + 5) == .timedOut { stoppedWaiting.withLock { $0 = true } }
+        }
+
+        func release() {
+            let first = released.withLock { released in
+                defer { released = true }
+                return !released
+            }
+            if first { gate.signal() }
+        }
+
+        /// True once the fetch is held, false after `timeout`.
+        func waitUntilHeld(timeout: Duration = .seconds(5)) async -> Bool {
+            let deadline = ContinuousClock.now + timeout
+            while !reached.withLock({ $0 }) {
+                if ContinuousClock.now >= deadline || Task.isCancelled { return false }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            return true
+        }
+
+        /// Whether the held fetch gave up waiting for `release`.
+        var timedOut: Bool { stoppedWaiting.withLock { $0 } }
+    }
+
+    /// An observation of the outbox's count whose fetch number `blocking` reads the count, then
+    /// is held: a commit made meanwhile lands after the read.
+    func blockedCountStream(
+        _ database: TestDatabase, blocking: Int, removeDuplicates: Bool
+    ) -> (values: Collector<Int>, hold: FetchHold) {
+        let fetches = Mutex(0)
+        let hold = FetchHold()
+        let values = Collector(database.writer.observe(tracking: ["syncOutbox"], removeDuplicates: removeDuplicates) { db in
+            let number = fetches.withLock { $0 += 1; return $0 }
+            let count = try Int.fetchOne(db, sql: "SELECT count(*) FROM syncOutbox")!
+            if number == blocking { hold.hold() }
+            return count
+        })
+        return (values, hold)
+    }
+
+    /// Commits `sql` while a fetch is held, then releases it (the caller releases too, on every
+    /// exit path). The native pool fetches on a reader, so the commit lands during the fetch
+    /// (checked). In memory the fetch holds the one connection, and GRDB's pool holds its writer
+    /// while it starts an observation, so there the write runs right after.
+    func commit(_ sql: String, whileHeld hold: FetchHold, _ database: TestDatabase, _ kind: WriterKind) async throws {
+        defer { hold.release() }
+        let writer = database.writer
+        let done = Mutex(false)
+        let writing = Task {
+            try await writer.write { db in try db.execute(sql: sql) }
+            done.withLock { $0 = true }
+        }
+        let deadline = ContinuousClock.now + .seconds(kind == .pool && testBackend == .native ? 5 : 0.05)
+        while !done.withLock({ $0 }), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        if kind == .pool && testBackend == .native { #expect(done.withLock { $0 }, "the commit lands during the fetch") }
+        hold.release()
+        try await writing.value
+    }
+
+    /// Both shapes Storage uses (`favoritesChanges` removes duplicates, `syncOutboxChanges` does
+    /// not): a commit during the first fetch is never lost.
+    @Test(arguments: WriterKind.allCases, [false, true])
+    func aCommitDuringTheInitialFetchIsDelivered(_ kind: WriterKind, removeDuplicates: Bool) async throws {
+        let database = try make(kind)
+        let (values, hold) = blockedCountStream(database, blocking: 1, removeDuplicates: removeDuplicates)
+        defer { hold.release() }
+        try #require(await hold.waitUntilHeld(), "the initial fetch never ran: \(String(describing: values.error))")
+        try await commit("INSERT INTO syncOutbox VALUES ('a', 'x')", whileHeld: hold, database, kind)
+        let seen = try await values.wait { $0.last == 1 }
+        #expect(seen.last == 1)
+        // Bursts may coalesce; an equal value never repeats when duplicates are removed.
+        if removeDuplicates { #expect(zip(seen, seen.dropFirst()).allSatisfy { $0 < $1 }) }
+        #expect(!hold.timedOut)
+        #expect(values.error == nil)
+    }
+
+    /// The same for a fetch that a change started: the commit that lands while it runs gets a
+    /// fetch of its own.
+    @Test(arguments: WriterKind.allCases, [false, true])
+    func aCommitDuringAnInFlightFetchIsDelivered(_ kind: WriterKind, removeDuplicates: Bool) async throws {
+        let database = try make(kind)
+        let (values, hold) = blockedCountStream(database, blocking: 2, removeDuplicates: removeDuplicates)
+        defer { hold.release() }
+        try #require(try await values.wait { $0 == [0] } == [0], "no initial value: \(String(describing: values.error))")
+        // Not awaited before the fetch is held: GRDB may run the fetch inside the write's call.
+        let writer = database.writer
+        let first = Task { try await writer.write { db in try db.execute(sql: "INSERT INTO syncOutbox VALUES ('a', 'x')") } }
+        try #require(await hold.waitUntilHeld(), "the change's fetch never ran: \(String(describing: values.error))")
+        try await commit("INSERT INTO syncOutbox VALUES ('b', 'x')", whileHeld: hold, database, kind)
+        try await first.value
+        let seen = try await values.wait { $0.last == 2 }
+        #expect(seen.last == 2)
+        if removeDuplicates { #expect(zip(seen, seen.dropFirst()).allSatisfy { $0 < $1 }) }
+        #expect(!hold.timedOut)
+        #expect(values.error == nil)
     }
 
     @Test func eachIteratorObservesOnItsOwn() async throws {

@@ -215,6 +215,89 @@ import Testing
         await database.writer.releaseMemory()
     }
 
+    /// `releaseMemory` after `close` must not touch the freed connection (review K-r1).
+    @Test(arguments: WriterKind.allCases)
+    func releaseMemoryAfterCloseIsANoOp(_ kind: WriterKind) async throws {
+        for _ in 0..<20 {
+            let database = try TestDatabase(kind)
+            try database.writer.bootstrapWrite { db in try db.execute(sql: "CREATE TABLE IF NOT EXISTS t (x)") }
+            _ = try await database.writer.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM t") }
+            try database.writer.close()
+            await database.writer.releaseMemory()
+            await database.writer.releaseMemory()
+        }
+    }
+
+    /// The same, racing: close and memory release from separate tasks, in both orders.
+    @Test(arguments: WriterKind.allCases)
+    func releaseMemoryRacingCloseIsSafe(_ kind: WriterKind) async throws {
+        for iteration in 0..<200 {
+            let database = try TestDatabase(kind)
+            let writer = database.writer
+            _ = try await writer.read { db in try Int.fetchOne(db, sql: "SELECT 1") }
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { await writer.releaseMemory() }
+                group.addTask { try? writer.close() }
+                if iteration % 2 == 0 { group.addTask { await writer.releaseMemory() } }
+            }
+            try writer.close()
+            await writer.releaseMemory()
+        }
+    }
+
+    /// A row whose cursor was a temporary: the row keeps the cursor alive through every borrowed
+    /// access (`withExtendedLifetime(owner)`). Meaningful in an optimized build, where the
+    /// cursor's last use is inside `firstRow`.
+    @Test(arguments: WriterKind.allCases)
+    func aRowOutlivesItsTemporaryCursor(_ kind: WriterKind) async throws {
+        let database = try TestDatabase(kind)
+        try database.writer.bootstrapWrite { db in
+            try db.execute(sql: "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)")
+            try db.execute(sql: "INSERT INTO t (name) VALUES ('first'), ('second')")
+        }
+        let checks = try await database.writer.read { db in
+            var checks: [Bool] = []
+            for _ in 0..<500 {
+                let row = try Self.firstRow(db)
+                _ = [UInt8](repeating: 0, count: 256) // churn the allocator between the steps
+                checks.append(row[1] as String == "first")
+                checks.append(row.index(forColumn: "NAME") == 1)
+                checks.append(row.columnNames == ["id", "name"])
+                checks.append(row.databaseValue(at: 0) == .integer(1))
+                let copy = row.copy()
+                checks.append(copy["name"] as String == "first")
+            }
+            return checks
+        }
+        #expect(checks.allSatisfy { $0 })
+    }
+
+    @inline(never) static func firstRow(_ db: Database) throws -> Row {
+        try Row.fetchCursor(db, sql: "SELECT id, name FROM t ORDER BY id").next()!
+    }
+
+    /// `tableExists` sees tables in every schema: main, temp and attached (C2).
+    @Test(arguments: WriterKind.allCases)
+    func tableExistsSeesAttachedSchemas(_ kind: WriterKind) async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "attach-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let other = directory.appending(path: "other.sqlite").path
+        let database = try TestDatabase(kind)
+        let results = try await database.writer.writeWithoutTransaction { db in
+            let before = try db.tableExists("elsewhere")
+            try db.execute(sql: "ATTACH DATABASE ? AS other", arguments: [other])
+            try db.execute(sql: "CREATE TABLE other.elsewhere (x)")
+            try db.execute(sql: "CREATE TEMP TABLE scratch (x)")
+            let attached = try db.tableExists("elsewhere")
+            let temp = try db.tableExists("scratch")
+            try db.execute(sql: "DETACH DATABASE other")
+            let detached = try db.tableExists("elsewhere")
+            return [before, attached, temp, detached]
+        }
+        #expect(results == [false, true, true, false])
+    }
+
     // MARK: Differential: the same work on both backends
 
     /// Runs `work` on a fresh database of `kind` for each backend and returns the traced SQL.

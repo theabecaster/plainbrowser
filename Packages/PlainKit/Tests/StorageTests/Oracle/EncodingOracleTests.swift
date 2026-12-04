@@ -7,13 +7,13 @@ import Testing
 /// Two fresh databases: GRDB's frozen record writes to `oracle`, the app's `StoredRecord` to
 /// `stored`. Every step must leave both with the same cells and return the same records.
 private struct OraclePair<O: MutablePersistableRecord & FetchableRecord & Codable, S: StoredRecord & Codable & SendableMetatype> {
-    let oracle: AppDatabase
-    let stored: AppDatabase
+    let oracle: OracleDatabase
+    let stored: OracleDatabase
     let table: String
 
-    init() throws {
-        oracle = try AppDatabase.inMemory()
-        stored = try AppDatabase.inMemory()
+    init() async throws {
+        oracle = try await OracleDatabase()
+        stored = try await OracleDatabase()
         table = S.table.name
         #expect(table == O.databaseTableName)
     }
@@ -35,7 +35,7 @@ private struct OraclePair<O: MutablePersistableRecord & FetchableRecord & Codabl
     /// Raw SQL on both sides: rows in storage classes no record writes.
     func execute(_ sql: String) async throws {
         for database in [oracle, stored] {
-            try await database.grdbWriter.write { db in try db.execute(sql: sql) }
+            try await database.queue.write { db in try db.execute(sql: sql) }
         }
     }
 
@@ -85,7 +85,7 @@ private enum Samples {
 /// (docs/research/own-sqlite-design.md, section 6, "The 10 records").
 @Suite struct EncodingOracleTests {
     @Test func historyVisit() async throws {
-        let pair = try OraclePair<OracleHistoryVisit, HistoryVisit>()
+        let pair = try await OraclePair<OracleHistoryVisit, HistoryVisit>()
         let samples = (0..<4).map {
             OracleHistoryVisit(
                 id: nil, url: Samples.url($0), title: $0 == 1 ? nil : Samples.text($0), visitedAt: Samples.date($0),
@@ -103,7 +103,7 @@ private enum Samples {
     }
 
     @Test func historyPlace() async throws {
-        let pair = try OraclePair<OracleHistoryPlace, HistoryPlace>()
+        let pair = try await OraclePair<OracleHistoryPlace, HistoryPlace>()
         let frecencies = [0, 1.5, 1e-300, 123_456.789_012_345_6]
         var samples = (0..<4).map {
             OracleHistoryPlace(
@@ -132,7 +132,7 @@ private enum Samples {
     }
 
     @Test func favorite() async throws {
-        let pair = try OraclePair<OracleFavorite, Favorite>()
+        let pair = try await OraclePair<OracleFavorite, Favorite>()
         let samples = (0..<4).map {
             OracleFavorite(id: nil, url: Samples.url($0), title: $0 == 3 ? nil : Samples.text($0), position: $0 - 1)
         }
@@ -141,7 +141,7 @@ private enum Samples {
     }
 
     @Test func readingListItem() async throws {
-        let pair = try OraclePair<OracleReadingListItem, ReadingListItem>()
+        let pair = try await OraclePair<OracleReadingListItem, ReadingListItem>()
         var samples = (0..<4).map {
             OracleReadingListItem(
                 id: nil, url: Samples.url($0), address: Samples.text($0 + 2), title: Samples.text($0),
@@ -170,7 +170,7 @@ private enum Samples {
     }
 
     @Test func closedTabRecord() async throws {
-        let pair = try OraclePair<OracleClosedTabRecord, ClosedTabRecord>()
+        let pair = try await OraclePair<OracleClosedTabRecord, ClosedTabRecord>()
         let samples = (0..<4).map {
             OracleClosedTabRecord(
                 rowID: nil, batchID: Samples.uuid($0), tabPosition: $0, closedAt: Samples.date($0), id: Samples.uuid($0 + 1),
@@ -196,7 +196,7 @@ private enum Samples {
     }
 
     @Test func tabRecord() async throws {
-        let pair = try OraclePair<OracleTabRecord, TabRecord>()
+        let pair = try await OraclePair<OracleTabRecord, TabRecord>()
         var samples = (0..<4).map {
             OracleTabRecord(
                 id: Samples.uuid($0), url: $0 == 3 ? nil : Samples.url($0), title: $0 == 2 ? nil : Samples.text($0),
@@ -230,14 +230,14 @@ private enum Samples {
     }
 
     @Test func profileRecord() async throws {
-        let pair = try OraclePair<OracleProfileRecord, ProfileRecord>()
+        let pair = try await OraclePair<OracleProfileRecord, ProfileRecord>()
         let samples = (0..<4).map { OracleProfileRecord(id: Samples.uuid($0), name: Samples.text($0), position: $0) }
         try await pair.write(samples, oracle: { try $0.insert($1) }, stored: { try $0.insert($1) })
         try await pair.expectSameReads()
     }
 
     @Test func tabWindowRecord() async throws {
-        let pair = try OraclePair<OracleTabWindowRecord, TabWindowRecord>()
+        let pair = try await OraclePair<OracleTabWindowRecord, TabWindowRecord>()
         let samples = (0..<4).map {
             OracleTabWindowRecord(
                 id: Samples.uuid($0), position: $0, panes: $0 == 0 ? "" : "\(Samples.uuid(1).uuidString),", focusedPane: $0 % 2,
@@ -249,7 +249,7 @@ private enum Samples {
     }
 
     @Test func favicon() async throws {
-        let pair = try OraclePair<OracleFavicon, Favicon>()
+        let pair = try await OraclePair<OracleFavicon, Favicon>()
         var samples = (0..<4).map {
             OracleFavicon(
                 // Stored as given: the app's initializer lowercases, decoding never does.
@@ -269,7 +269,7 @@ private enum Samples {
     }
 
     @Test func downloadEntry() async throws {
-        let pair = try OraclePair<OracleDownloadEntry, DownloadEntry>()
+        let pair = try await OraclePair<OracleDownloadEntry, DownloadEntry>()
         var samples = (0..<4).map {
             OracleDownloadEntry(
                 id: Samples.uuid($0), fileName: Samples.text($0 + 1), sourceURL: $0 == 1 ? nil : Samples.url($0),

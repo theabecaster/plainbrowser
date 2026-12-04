@@ -3,6 +3,18 @@ import GRDB
 @testable import Storage
 import Testing
 
+// A GRDB oracle (docs/research/own-sqlite-design.md, sections 6 and 9): these probes run GRDB 7.12
+// itself and pin `values.json` and `date-parser.json` to what it does. PlainSQLite's
+// `ValueGoldenTests` read their copies, so the golden that gates both backends stays tied to
+// GRDB until step 3 removes GRDB and this file.
+
+extension SQLRecorder {
+    /// Records a GRDB queue's connection.
+    convenience init(grdb queue: DatabaseQueue) throws {
+        try self.init { body in try queue.inDatabase { db in body(db.sqliteConnection!) } }
+    }
+}
+
 /// Section 6 of the design as data (`Goldens/values.json`): how GRDB 7.12 reads every storage
 /// class into each Swift type Plain uses, per path, from an untyped column (`CREATE TABLE p (v)`,
 /// so no affinity converts the stored value first), and how each Swift value binds.
@@ -115,7 +127,7 @@ import Testing
             for literal in Self.stored {
                 try db.execute(sql: "DELETE FROM p")
                 try db.execute(sql: "INSERT INTO p (rowid, v) VALUES (1, \(literal))")
-                let cell = Exact.cell(try HarnessBackend.rawRows(db.plain, sql: "SELECT v FROM p").rows[0][0])
+                let cell = Exact.cell(try HarnessBackend.rawRows(connection: db.sqliteConnection!, sql: "SELECT v FROM p").rows[0][0])
                 stored.append(StoredProbe(literal: literal, cell: cell, reads: [
                     "Int": Self.reads(Int.self, db, 1), "Int64": Self.reads(Int64.self, db, 1),
                     "Double": Self.reads(Double.self, db, 1), "Bool": Self.reads(Bool.self, db, 1),
@@ -139,7 +151,7 @@ import Testing
             let expanded = recorder.take().first { $0.sql.hasPrefix("INSERT") }?.expanded ?? ""
             try recorder.whileMuted {
                 try queue.read { db in
-                    let cell = Exact.cell(try HarnessBackend.rawRows(db.plain, sql: "SELECT v FROM p").rows[0][0])
+                    let cell = Exact.cell(try HarnessBackend.rawRows(connection: db.sqliteConnection!, sql: "SELECT v FROM p").rows[0][0])
                     var readBack: String?
                     if value is Date { readBack = Self.outcome { try Date.fetchOne(db, sql: Self.query, arguments: [1]) } }
                     if value is Double { readBack = Self.outcome { try Double.fetchOne(db, sql: Self.query, arguments: [1]) } }

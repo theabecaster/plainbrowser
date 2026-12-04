@@ -1,5 +1,5 @@
 import Foundation
-import GRDB
+import PlainSQLite
 import Testing
 
 /// The gate itself: what it lets through and what it rejects.
@@ -190,9 +190,9 @@ import Testing
         #expect(SQLGate.kind(of: "-- why\nBEGIN IMMEDIATE TRANSACTION", nested: false) == .transaction)
     }
 
-    @Test func applicationSQLWithCommentsAndLiteralsIsCapturedAndFTSInternalsAreNot() throws {
-        let queue = try DatabaseQueue()
-        try queue.write { db in
+    @Test func applicationSQLWithCommentsAndLiteralsIsCapturedAndFTSInternalsAreNot() async throws {
+        let database = try InMemoryDatabase()
+        try await database.write { db in
             try db.execute(sql: "CREATE TABLE note (id INTEGER PRIMARY KEY, text TEXT)")
             try db.execute(sql: "CREATE VIRTUAL TABLE noteSearch USING fts5(text, content='note', content_rowid='id')")
             try db.execute(sql: """
@@ -200,8 +200,8 @@ import Testing
                 INSERT INTO noteSearch(rowid, text) VALUES (new.id, new.text); END
                 """)
         }
-        let recorder = try SQLRecorder(grdb: queue)
-        try queue.writeWithoutTransaction { db in
+        let recorder = try SQLRecorder(writer: database)
+        try await database.writeWithoutTransaction { db in
             try db.execute(sql: "-- explanation\nSELECT count(*) FROM note")
             try db.execute(sql: "INSERT INTO note (text) VALUES ('SELECT k, v FROM ''main''.''noteSearch_config''')")
             try db.execute(sql: "SELECT 'x' AS \"-- PRAGMA 'main'.data_version\"")

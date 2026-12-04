@@ -10,15 +10,25 @@ final class SQLRecorder: Sendable {
     private let statements = Mutex<[RawStatement]>([])
     private let muted = Mutex(false)
     private let token: Mutex<Unmanaged<HarnessBackend.TraceBox>?> = Mutex(nil)
-    let writer: any DatabaseWriter
+    /// Runs its argument on the recorded connection, where nothing else uses it.
+    private let onConnection: @Sendable ((OpaquePointer) -> Void) throws -> Void
 
-    init(writer: any DatabaseWriter) throws {
-        self.writer = writer
-        let box = try HarnessBackend.attachTrace(to: writer) { [weak self] statement in
+    convenience init(writer: any DatabaseWriter) throws {
+        try self.init { body in try writer.bootstrapWrite { db in body(db.sqliteConnection) } }
+    }
+
+    /// Records the connection `onConnection` hands over: a connection the test opened without
+    /// PlainSQLite (the GRDB oracle probes, `ValueProbeTests`).
+    init(onConnection: @escaping @Sendable ((OpaquePointer) -> Void) throws -> Void) throws {
+        self.onConnection = onConnection
+        let handler: @Sendable (RawStatement) -> Void = { [weak self] statement in
             guard let self, !self.muted.withLock({ $0 }), !Self.isHousekeeping(statement) else { return }
             self.statements.withLock { $0.append(statement) }
         }
-        token.withLock { $0 = box }
+        try onConnection { connection in
+            let box = HarnessBackend.attachTrace(connection: connection, handler)
+            token.withLock { $0 = box }
+        }
     }
 
     func detach() throws {
@@ -26,7 +36,8 @@ final class SQLRecorder: Sendable {
             defer { value = nil }
             return value
         }) else { return }
-        try HarnessBackend.detachTrace(from: writer, box)
+        try onConnection { connection in HarnessBackend.detachTrace(connection: connection) }
+        box.release()
     }
 
     func take() -> [RawStatement] {

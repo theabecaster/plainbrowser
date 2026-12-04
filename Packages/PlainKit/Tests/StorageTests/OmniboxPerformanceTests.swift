@@ -80,7 +80,7 @@ import Testing
         for query in queries {
             let start = ContinuousClock.now
             _ = try await database.writer.read { db in
-                try AppDatabase.readingListMatches(HistoryQuery(query), limit: FixedChoices.maxPageSuggestions, in: db.grdb) // BRIDGE
+                try AppDatabase.readingListMatches(HistoryQuery(query), limit: FixedChoices.maxPageSuggestions, in: db)
             }
             saved.append(ContinuousClock.now - start)
         }

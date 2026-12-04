@@ -1,6 +1,6 @@
 # Intro soundtrack
 
-Status: plan, revision 4 (after Codex plan reviews 1 and 2 and the owner's update-intro scope), 2026-12-04, branch `msg-intro-sound` (based on `messages`).
+Status: plan, revision 5 (after Codex plan reviews 1 to 3 and the owner's update-intro scope), 2026-12-04, branch `msg-intro-sound` (based on `messages`).
 
 Owner, 2026-12-04: the onboarding intro, the Messages update intro and the Passport sign-up get
 a premium background soundtrack: real instruments, soft jazz such as bossa nova, matched to the
@@ -168,8 +168,8 @@ The pure function that maps (slide, count) to a rung is unit tested for every co
 | `stamp` | One low soft vibraphone note (A) with a brushed tap, on its own voice | The Passport print's stamp | At once: one note is free of the grid, and the stamp must not wait |
 
 A stinger is skipped when the last one began under two beats (1.25 s) earlier, so tapping Next
-quickly gives a moving mix, not a pile of figures. Stingers alternate between two voices and the
-stamp and ending have a third, so no clip cuts another's ring (§6).
+quickly gives a moving mix, not a pile of figures. Stingers alternate between two voices, and the
+stamp and the ending each have their own, so no clip cuts another's ring (§6).
 
 ## 3. Music and motion
 
@@ -259,8 +259,9 @@ A new leaf target `Soundtrack` (depends on `BrowserCore` for `FixedChoices` and 
 ### Ownership and lifetime
 
 - **A run is one presentation's music** (the intro, the update slice, one Passport sign-up).
-  `begin` returns it; the presenting view controller keeps it and calls `end` from every exit
-  (finish, skip, a link's `dismissForCommand`, the sheet closing, scene disconnection, `deinit`).
+  `begin` returns it; the presenting view controller keeps it and calls `end` once from the
+  exit the user or the system took: finish, skip or the sheet closing (`.resolve` or `.fade`), a
+  link's `dismissForCommand` or scene disconnection (`.cut`).
   `.cut` is for a command or a disconnection: silent within 60 ms, no ending.
 - **The ring-out belongs to `Soundtrack`, not to the screen.** After `end(.resolve)` or
   `end(.fade)` the run is *ending*: the player finishes the fade or the ending's ring and tears
@@ -331,7 +332,8 @@ A new leaf target `Soundtrack` (depends on `BrowserCore` for `FixedChoices` and 
   60 ms (12 steps), where a faint edge is acceptable because the sound is being removed for a
   link. Offline, the test steps the same ramp values between 5 ms render chunks, so the shape is
   tested without wall time. **Criterion:** a 0.4 s ramp on a steady 1 kHz tone, against the same
-  tone multiplied by the ideal smooth ramp: the error stays 40 dB under the tone. If the mixer's
+  tone multiplied by the ideal smooth ramp: the RMS of the difference over the ramp's 0.4 s is at least 40 dB under the RMS of the
+  full-level tone. If the mixer's
   own smoothing does not meet it, the steps go to every render chunk (2.5 ms) before any other
   change.
 - **End.** After the fade or the ending's ring-out: nodes stopped, engine stopped and released,
@@ -441,7 +443,8 @@ controller hears of it. The model's `onFinish` gains the outcome, and the view c
 fade over 0.7 s from the tap, which is the step's lift (0.22 s) plus the dissolve (0.5 s). The
 ending clip opens with one beat of pickup (bass D and three vibraphone notes from the safe set)
 and its chord lands a beat in, when the stems are nearly gone, so the D6/9 never sits on top of
-another chord. The window's teardown and scene disconnection call `end(.cut)`.
+another chord. A link arriving and scene disconnection call `end(.cut)`. The window's ordinary teardown after
+the dissolve calls nothing: the ending rings out under `Soundtrack`'s ownership (§6).
 
 Journeys: a new user (the whole intro); a new user who skips (fade); an updater (the Messages
 scene alone, once); someone with music playing (silence throughout); the Silent switch (silence);

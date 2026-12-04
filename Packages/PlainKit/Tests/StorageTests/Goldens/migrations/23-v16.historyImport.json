@@ -1,0 +1,742 @@
+{
+  "dumps" : {
+    "historyVisit" : {
+      "columns" : [
+        "id",
+        "url",
+        "title",
+        "visitedAt",
+        "kind",
+        "count"
+      ],
+      "rows" : [
+        [
+          "integer:1",
+          "text:68747470733a2f2f7777772e612e6578616d706c652f",
+          "text:416c706861",
+          "text:323032342d30332d30312030303a30303a30302e303030",
+          "integer:0",
+          "null"
+        ],
+        [
+          "integer:2",
+          "text:68747470733a2f2f7777772e612e6578616d706c652f",
+          "null",
+          "text:323032342d30332d30312030303a30313a30302e313233",
+          "integer:0",
+          "null"
+        ],
+        [
+          "integer:3",
+          "text:68747470733a2f2f622e6578616d706c652f636166254333254139",
+          "text:436166c3a9",
+          "text:323032342d30332d30322030303a30303a30302e303030",
+          "integer:0",
+          "null"
+        ],
+        [
+          "integer:4",
+          "text:6e6f7420612075726c",
+          "text:426164",
+          "text:323032342d30332d30332030303a30303a30302e303030",
+          "integer:0",
+          "null"
+        ]
+      ]
+    }
+  },
+  "identifier" : "v16.historyImport",
+  "order" : 23,
+  "schema" : {
+    "migrations" : [
+      "v1.history",
+      "v2.historyPlaces",
+      "v2.favorites",
+      "v2.tabs",
+      "v2.favicons",
+      "v2.settings",
+      "v3.visitKind",
+      "v3.inputHistory",
+      "v3.siteIndex",
+      "v4.tabSession",
+      "v5.siteSettings",
+      "v6.sitePageZoom",
+      "v7.darkPagesOff",
+      "v8.cookieBannersOff",
+      "v9.profiles",
+      "v10.readingList",
+      "v11.sitePageAppearance",
+      "v12.historyRanked",
+      "v13.tabSplits",
+      "v14.downloads",
+      "v15.closedSplitFocus",
+      "v16.siteHiddenItems",
+      "v16.trackerBlock",
+      "v16.historyImport"
+    ],
+    "objects" : [
+      [
+        "index",
+        "closedTab_on_batchID",
+        "closedTab",
+        "CREATE INDEX \"closedTab_on_batchID\" ON \"closedTab\"(\"batchID\")"
+      ],
+      [
+        "index",
+        "downloadEntry_on_finishedAt",
+        "downloadEntry",
+        "CREATE INDEX \"downloadEntry_on_finishedAt\" ON \"downloadEntry\"(\"finishedAt\")"
+      ],
+      [
+        "index",
+        "favicon_on_updatedAt",
+        "favicon",
+        "CREATE INDEX \"favicon_on_updatedAt\" ON \"favicon\"(\"updatedAt\")"
+      ],
+      [
+        "index",
+        "favorite_on_position",
+        "favorite",
+        "CREATE INDEX \"favorite_on_position\" ON \"favorite\"(\"position\")"
+      ],
+      [
+        "index",
+        "historyPlace_on_address",
+        "historyPlace",
+        "CREATE INDEX historyPlace_on_address ON historyPlace(address COLLATE NOCASE)"
+      ],
+      [
+        "index",
+        "historyPlace_on_frecency",
+        "historyPlace",
+        "CREATE INDEX \"historyPlace_on_frecency\" ON \"historyPlace\"(\"frecency\")"
+      ],
+      [
+        "index",
+        "historyPlace_on_searchOrder",
+        "historyPlace",
+        "CREATE UNIQUE INDEX historyPlace_on_searchOrder ON historyPlace(searchOrder)"
+      ],
+      [
+        "index",
+        "historyPlace_sites",
+        "historyPlace",
+        "CREATE INDEX historyPlace_sites ON historyPlace(address)\nWHERE instr(address, '/') = 0 AND instr(address, '?') = 0"
+      ],
+      [
+        "index",
+        "historyVisit_on_url",
+        "historyVisit",
+        "CREATE INDEX \"historyVisit_on_url\" ON \"historyVisit\"(\"url\")"
+      ],
+      [
+        "index",
+        "historyVisit_on_visitedAt",
+        "historyVisit",
+        "CREATE INDEX \"historyVisit_on_visitedAt\" ON \"historyVisit\"(\"visitedAt\")"
+      ],
+      [
+        "index",
+        "inputHistory_on_url",
+        "inputHistory",
+        "CREATE INDEX \"inputHistory_on_url\" ON \"inputHistory\"(\"url\")"
+      ],
+      [
+        "index",
+        "readingListItem_on_readAt_addedAt",
+        "readingListItem",
+        "CREATE INDEX \"readingListItem_on_readAt_addedAt\" ON \"readingListItem\"(\"readAt\", \"addedAt\")"
+      ],
+      [
+        "index",
+        "sqlite_autoindex_blockingAllowList_1",
+        "blockingAllowList",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_cookieBannersOff_1",
+        "cookieBannersOff",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_downloadEntry_1",
+        "downloadEntry",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_favicon_1",
+        "favicon",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_favorite_1",
+        "favorite",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_grdb_migrations_1",
+        "grdb_migrations",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_historyPlace_1",
+        "historyPlace",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_inputHistory_1",
+        "inputHistory",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_profile_1",
+        "profile",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_readingListItem_1",
+        "readingListItem",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_setting_1",
+        "setting",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_siteContentMode_1",
+        "siteContentMode",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_siteHiddenItems_1",
+        "siteHiddenItems",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_sitePageAppearance_1",
+        "sitePageAppearance",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_sitePageZoom_1",
+        "sitePageZoom",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_sitePermission_1",
+        "sitePermission",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_tabWindow_1",
+        "tabWindow",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_tab_1",
+        "tab",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_trackerBlock_1",
+        "trackerBlock",
+        null
+      ],
+      [
+        "index",
+        "tab_on_isArchived_archivedAt",
+        "tab",
+        "CREATE INDEX \"tab_on_isArchived_archivedAt\" ON \"tab\"(\"isArchived\", \"archivedAt\")"
+      ],
+      [
+        "index",
+        "tab_on_isArchived_position",
+        "tab",
+        "CREATE INDEX \"tab_on_isArchived_position\" ON \"tab\"(\"isArchived\", \"position\")"
+      ],
+      [
+        "index",
+        "trackerBlock_on_lastBlockedAt",
+        "trackerBlock",
+        "CREATE INDEX \"trackerBlock_on_lastBlockedAt\" ON \"trackerBlock\"(\"lastBlockedAt\")"
+      ],
+      [
+        "table",
+        "blockingAllowList",
+        "blockingAllowList",
+        "CREATE TABLE \"blockingAllowList\" (\"site\" TEXT PRIMARY KEY NOT NULL)"
+      ],
+      [
+        "table",
+        "closedTab",
+        "closedTab",
+        "CREATE TABLE \"closedTab\" (\"rowID\" INTEGER PRIMARY KEY AUTOINCREMENT, \"batchID\" TEXT NOT NULL, \"tabPosition\" INTEGER NOT NULL, \"closedAt\" DATETIME NOT NULL, \"id\" TEXT NOT NULL, \"windowID\" TEXT NOT NULL, \"windowIndex\" INTEGER NOT NULL, \"previousTabID\" TEXT, \"pane\" INTEGER, \"wasFocused\" BOOLEAN NOT NULL, \"url\" TEXT, \"title\" TEXT, \"openerID\" TEXT, \"isPinned\" BOOLEAN NOT NULL, \"createdAt\" DATETIME NOT NULL, \"lastActiveAt\" DATETIME NOT NULL, \"thumbnailFile\" TEXT, \"thumbnailRevision\" INTEGER, \"profileID\" TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001', \"splitID\" TEXT, \"splitSide\" INTEGER, \"splitFocused\" BOOLEAN NOT NULL DEFAULT 0)"
+      ],
+      [
+        "table",
+        "cookieBannersOff",
+        "cookieBannersOff",
+        "CREATE TABLE \"cookieBannersOff\" (\"site\" TEXT PRIMARY KEY NOT NULL)"
+      ],
+      [
+        "table",
+        "downloadEntry",
+        "downloadEntry",
+        "CREATE TABLE \"downloadEntry\" (\"id\" TEXT PRIMARY KEY NOT NULL, \"fileName\" TEXT NOT NULL, \"sourceURL\" TEXT, \"bytes\" INTEGER NOT NULL, \"finishedAt\" DATETIME NOT NULL)"
+      ],
+      [
+        "table",
+        "favicon",
+        "favicon",
+        "CREATE TABLE \"favicon\" (\"host\" TEXT PRIMARY KEY NOT NULL, \"data\" BLOB NOT NULL, \"updatedAt\" DATETIME NOT NULL)"
+      ],
+      [
+        "table",
+        "favorite",
+        "favorite",
+        "CREATE TABLE \"favorite\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"url\" TEXT NOT NULL UNIQUE, \"title\" TEXT, \"position\" INTEGER NOT NULL)"
+      ],
+      [
+        "table",
+        "grdb_migrations",
+        "grdb_migrations",
+        "CREATE TABLE grdb_migrations (identifier TEXT NOT NULL PRIMARY KEY)"
+      ],
+      [
+        "table",
+        "historyLead",
+        "historyLead",
+        "CREATE VIRTUAL TABLE historyLead USING fts5(\n    lead, content='historyRankedContent', content_rowid='searchOrder',\n    tokenize='unicode61 remove_diacritics 2', prefix='1 2 3 4 5 6 7 8')"
+      ],
+      [
+        "table",
+        "historyLead_config",
+        "historyLead_config",
+        "CREATE TABLE 'historyLead_config'(k PRIMARY KEY, v) WITHOUT ROWID"
+      ],
+      [
+        "table",
+        "historyLead_data",
+        "historyLead_data",
+        "CREATE TABLE 'historyLead_data'(id INTEGER PRIMARY KEY, block BLOB)"
+      ],
+      [
+        "table",
+        "historyLead_docsize",
+        "historyLead_docsize",
+        "CREATE TABLE 'historyLead_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
+      ],
+      [
+        "table",
+        "historyLead_idx",
+        "historyLead_idx",
+        "CREATE TABLE 'historyLead_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
+      ],
+      [
+        "table",
+        "historyPlace",
+        "historyPlace",
+        "CREATE TABLE \"historyPlace\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"url\" TEXT NOT NULL UNIQUE, \"address\" TEXT NOT NULL, \"title\" TEXT, \"visitCount\" INTEGER NOT NULL, \"lastVisitedAt\" DATETIME NOT NULL, \"frecency\" DOUBLE NOT NULL, \"searchOrder\" INTEGER)"
+      ],
+      [
+        "table",
+        "historyRanked",
+        "historyRanked",
+        "CREATE VIRTUAL TABLE historyRanked USING fts5(\n    title, address, content='historyRankedContent', content_rowid='searchOrder',\n    tokenize='unicode61 remove_diacritics 2', prefix='1 2 3 4')"
+      ],
+      [
+        "table",
+        "historyRanked_config",
+        "historyRanked_config",
+        "CREATE TABLE 'historyRanked_config'(k PRIMARY KEY, v) WITHOUT ROWID"
+      ],
+      [
+        "table",
+        "historyRanked_data",
+        "historyRanked_data",
+        "CREATE TABLE 'historyRanked_data'(id INTEGER PRIMARY KEY, block BLOB)"
+      ],
+      [
+        "table",
+        "historyRanked_docsize",
+        "historyRanked_docsize",
+        "CREATE TABLE 'historyRanked_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
+      ],
+      [
+        "table",
+        "historyRanked_idx",
+        "historyRanked_idx",
+        "CREATE TABLE 'historyRanked_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
+      ],
+      [
+        "table",
+        "historyVisit",
+        "historyVisit",
+        "CREATE TABLE \"historyVisit\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"url\" TEXT NOT NULL, \"title\" TEXT, \"visitedAt\" DATETIME NOT NULL, \"kind\" INTEGER NOT NULL DEFAULT 0, \"count\" INTEGER)"
+      ],
+      [
+        "table",
+        "inputHistory",
+        "inputHistory",
+        "CREATE TABLE \"inputHistory\" (\"input\" TEXT NOT NULL, \"url\" TEXT NOT NULL, \"useCount\" DOUBLE NOT NULL, \"lastUsedAt\" DATETIME NOT NULL, PRIMARY KEY (\"input\", \"url\"))"
+      ],
+      [
+        "table",
+        "profile",
+        "profile",
+        "CREATE TABLE \"profile\" (\"id\" TEXT PRIMARY KEY NOT NULL, \"name\" TEXT NOT NULL, \"position\" INTEGER NOT NULL)"
+      ],
+      [
+        "table",
+        "readingListCopy",
+        "readingListCopy",
+        "CREATE TABLE \"readingListCopy\" (\"itemID\" INTEGER PRIMARY KEY REFERENCES \"readingListItem\"(\"id\") ON DELETE CASCADE, \"data\" BLOB NOT NULL)"
+      ],
+      [
+        "table",
+        "readingListItem",
+        "readingListItem",
+        "CREATE TABLE \"readingListItem\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"url\" TEXT NOT NULL UNIQUE, \"address\" TEXT NOT NULL, \"title\" TEXT, \"siteName\" TEXT, \"excerpt\" TEXT, \"addedAt\" DATETIME NOT NULL, \"readAt\" DATETIME, \"copyLength\" INTEGER)"
+      ],
+      [
+        "table",
+        "readingListSearch",
+        "readingListSearch",
+        "CREATE VIRTUAL TABLE \"readingListSearch\" USING fts5(title, address, tokenize='''unicode61'' ''remove_diacritics'' ''2''', content='readingListItem', content_rowid='id', prefix='1 2')"
+      ],
+      [
+        "table",
+        "readingListSearch_config",
+        "readingListSearch_config",
+        "CREATE TABLE 'readingListSearch_config'(k PRIMARY KEY, v) WITHOUT ROWID"
+      ],
+      [
+        "table",
+        "readingListSearch_data",
+        "readingListSearch_data",
+        "CREATE TABLE 'readingListSearch_data'(id INTEGER PRIMARY KEY, block BLOB)"
+      ],
+      [
+        "table",
+        "readingListSearch_docsize",
+        "readingListSearch_docsize",
+        "CREATE TABLE 'readingListSearch_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
+      ],
+      [
+        "table",
+        "readingListSearch_idx",
+        "readingListSearch_idx",
+        "CREATE TABLE 'readingListSearch_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
+      ],
+      [
+        "table",
+        "setting",
+        "setting",
+        "CREATE TABLE \"setting\" (\"key\" TEXT PRIMARY KEY NOT NULL, \"value\" TEXT NOT NULL)"
+      ],
+      [
+        "table",
+        "siteContentMode",
+        "siteContentMode",
+        "CREATE TABLE \"siteContentMode\" (\"site\" TEXT PRIMARY KEY NOT NULL, \"mode\" TEXT NOT NULL)"
+      ],
+      [
+        "table",
+        "siteHiddenItems",
+        "siteHiddenItems",
+        "CREATE TABLE \"siteHiddenItems\" (\"site\" TEXT PRIMARY KEY NOT NULL, \"selectors\" TEXT NOT NULL, \"changed\" DOUBLE NOT NULL)"
+      ],
+      [
+        "table",
+        "sitePageAppearance",
+        "sitePageAppearance",
+        "CREATE TABLE \"sitePageAppearance\" (\"site\" TEXT PRIMARY KEY NOT NULL, \"appearance\" TEXT NOT NULL)"
+      ],
+      [
+        "table",
+        "sitePageZoom",
+        "sitePageZoom",
+        "CREATE TABLE \"sitePageZoom\" (\"site\" TEXT PRIMARY KEY NOT NULL, \"zoom\" DOUBLE NOT NULL)"
+      ],
+      [
+        "table",
+        "sitePermission",
+        "sitePermission",
+        "CREATE TABLE \"sitePermission\" (\"site\" TEXT NOT NULL, \"permission\" TEXT NOT NULL, \"allowed\" BOOLEAN NOT NULL, PRIMARY KEY (\"site\", \"permission\"))"
+      ],
+      [
+        "table",
+        "sqlite_sequence",
+        "sqlite_sequence",
+        "CREATE TABLE sqlite_sequence(name,seq)"
+      ],
+      [
+        "table",
+        "tab",
+        "tab",
+        "CREATE TABLE \"tab\" (\"id\" TEXT PRIMARY KEY NOT NULL, \"url\" TEXT, \"title\" TEXT, \"position\" INTEGER NOT NULL, \"lastActiveAt\" DATETIME NOT NULL, \"isArchived\" BOOLEAN NOT NULL DEFAULT 0, \"archivedAt\" DATETIME, \"windowID\" TEXT, \"openerID\" TEXT, \"isPinned\" BOOLEAN NOT NULL DEFAULT 0, \"createdAt\" DATETIME, \"thumbnailFile\" TEXT, \"thumbnailRevision\" INTEGER, \"profileID\" TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001')"
+      ],
+      [
+        "table",
+        "tabSearch",
+        "tabSearch",
+        "CREATE VIRTUAL TABLE \"tabSearch\" USING fts5(title, url, tokenize='''unicode61'' ''remove_diacritics'' ''2''', content='tab', prefix='2')"
+      ],
+      [
+        "table",
+        "tabSearch_config",
+        "tabSearch_config",
+        "CREATE TABLE 'tabSearch_config'(k PRIMARY KEY, v) WITHOUT ROWID"
+      ],
+      [
+        "table",
+        "tabSearch_data",
+        "tabSearch_data",
+        "CREATE TABLE 'tabSearch_data'(id INTEGER PRIMARY KEY, block BLOB)"
+      ],
+      [
+        "table",
+        "tabSearch_docsize",
+        "tabSearch_docsize",
+        "CREATE TABLE 'tabSearch_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
+      ],
+      [
+        "table",
+        "tabSearch_idx",
+        "tabSearch_idx",
+        "CREATE TABLE 'tabSearch_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
+      ],
+      [
+        "table",
+        "tabWindow",
+        "tabWindow",
+        "CREATE TABLE \"tabWindow\" (\"id\" TEXT PRIMARY KEY NOT NULL, \"position\" INTEGER NOT NULL, \"panes\" TEXT NOT NULL, \"focusedPane\" INTEGER NOT NULL, \"profileID\" TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001', \"splits\" TEXT NOT NULL DEFAULT '')"
+      ],
+      [
+        "table",
+        "trackerBlock",
+        "trackerBlock",
+        "CREATE TABLE \"trackerBlock\" (\"day\" INTEGER NOT NULL, \"site\" TEXT NOT NULL, \"tracker\" TEXT NOT NULL, \"lastBlockedAt\" DATETIME NOT NULL, PRIMARY KEY (\"day\", \"site\", \"tracker\"))"
+      ],
+      [
+        "trigger",
+        "__readingListSearch_ad",
+        "readingListItem",
+        "CREATE TRIGGER \"__readingListSearch_ad\" AFTER DELETE ON \"readingListItem\" BEGIN\n    INSERT INTO \"readingListSearch\"(\"readingListSearch\", \"rowid\", \"title\", \"address\") VALUES('delete', old.\"id\", old.\"title\", old.\"address\");\nEND"
+      ],
+      [
+        "trigger",
+        "__readingListSearch_ai",
+        "readingListItem",
+        "CREATE TRIGGER \"__readingListSearch_ai\" AFTER INSERT ON \"readingListItem\" BEGIN\n    INSERT INTO \"readingListSearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\");\nEND"
+      ],
+      [
+        "trigger",
+        "__readingListSearch_au",
+        "readingListItem",
+        "CREATE TRIGGER \"__readingListSearch_au\" AFTER UPDATE ON \"readingListItem\" BEGIN\n    INSERT INTO \"readingListSearch\"(\"readingListSearch\", \"rowid\", \"title\", \"address\") VALUES('delete', old.\"id\", old.\"title\", old.\"address\");\n    INSERT INTO \"readingListSearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\");\nEND"
+      ],
+      [
+        "trigger",
+        "__tabSearch_ad",
+        "tab",
+        "CREATE TRIGGER \"__tabSearch_ad\" AFTER DELETE ON \"tab\" BEGIN\n    INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\");\nEND"
+      ],
+      [
+        "trigger",
+        "__tabSearch_ai",
+        "tab",
+        "CREATE TRIGGER \"__tabSearch_ai\" AFTER INSERT ON \"tab\" BEGIN\n    INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\");\nEND"
+      ],
+      [
+        "trigger",
+        "__tabSearch_au",
+        "tab",
+        "CREATE TRIGGER \"__tabSearch_au\" AFTER UPDATE ON \"tab\" BEGIN\n    INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\");\n    INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\");\nEND"
+      ],
+      [
+        "trigger",
+        "historyRanked_ad",
+        "historyPlace",
+        "CREATE TRIGGER historyRanked_ad AFTER DELETE ON historyPlace WHEN old.searchOrder IS NOT NULL BEGIN\n    INSERT INTO historyRanked(historyRanked, rowid, title, address)\n    SELECT 'delete', old.searchOrder, old.title, old.address WHERE old.searchOrder IS NOT NULL;\nINSERT INTO historyLead(historyLead, rowid, lead)\n    SELECT 'delete', old.searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (\n    SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (\n        SELECT old.address AS a, ltrim(old.address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) WHERE old.searchOrder IS NOT NULL;\nEND"
+      ],
+      [
+        "trigger",
+        "historyRanked_ai",
+        "historyPlace",
+        "CREATE TRIGGER historyRanked_ai AFTER INSERT ON historyPlace BEGIN\n    UPDATE historyPlace SET searchOrder = (SELECT CASE\n    WHEN max(searchOrder) IS NULL THEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216))\n    WHEN max(searchOrder) < (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215 THEN max(searchOrder) + 1\n    ELSE (SELECT max(searchOrder) + 1 FROM historyPlace)\n END FROM historyPlace\n WHERE searchOrder BETWEEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) AND (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215) WHERE id = new.id;\n    INSERT INTO historyRanked(rowid, title, address) SELECT searchOrder, title, address FROM historyPlace WHERE id = new.id;\nINSERT INTO historyLead(rowid, lead) SELECT searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (\n    SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (\n        SELECT address AS a, ltrim(address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) FROM historyPlace WHERE id = new.id;\nEND"
+      ],
+      [
+        "trigger",
+        "historyRanked_frecency",
+        "historyPlace",
+        "CREATE TRIGGER historyRanked_frecency AFTER UPDATE OF frecency ON historyPlace\nWHEN new.frecency IS NOT old.frecency BEGIN\n    INSERT INTO historyRanked(historyRanked, rowid, title, address)\n    SELECT 'delete', old.searchOrder, old.title, old.address WHERE old.searchOrder IS NOT NULL;\nINSERT INTO historyLead(historyLead, rowid, lead)\n    SELECT 'delete', old.searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (\n    SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (\n        SELECT old.address AS a, ltrim(old.address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) WHERE old.searchOrder IS NOT NULL;\n    UPDATE historyPlace SET searchOrder = (SELECT CASE\n    WHEN max(searchOrder) IS NULL THEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216))\n    WHEN max(searchOrder) < (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215 THEN max(searchOrder) + 1\n    ELSE (SELECT max(searchOrder) + 1 FROM historyPlace)\n END FROM historyPlace\n WHERE searchOrder BETWEEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) AND (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215) WHERE id = new.id;\n    INSERT INTO historyRanked(rowid, title, address) SELECT searchOrder, title, address FROM historyPlace WHERE id = new.id;\nINSERT INTO historyLead(rowid, lead) SELECT searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (\n    SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (\n        SELECT address AS a, ltrim(address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) FROM historyPlace WHERE id = new.id;\nEND"
+      ],
+      [
+        "trigger",
+        "historyRanked_text",
+        "historyPlace",
+        "CREATE TRIGGER historyRanked_text AFTER UPDATE OF title, address ON historyPlace\nWHEN new.frecency IS old.frecency AND old.searchOrder IS NOT NULL BEGIN\n    INSERT INTO historyRanked(historyRanked, rowid, title, address)\n    SELECT 'delete', old.searchOrder, old.title, old.address WHERE old.searchOrder IS NOT NULL;\nINSERT INTO historyLead(historyLead, rowid, lead)\n    SELECT 'delete', old.searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (\n    SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (\n        SELECT old.address AS a, ltrim(old.address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) WHERE old.searchOrder IS NOT NULL;\n    INSERT INTO historyRanked(rowid, title, address) SELECT searchOrder, title, address FROM historyPlace WHERE id = new.id;\nINSERT INTO historyLead(rowid, lead) SELECT searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (\n    SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (\n        SELECT address AS a, ltrim(address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) FROM historyPlace WHERE id = new.id;\nEND"
+      ],
+      [
+        "view",
+        "historyRankedContent",
+        "historyRankedContent",
+        "CREATE VIEW historyRankedContent AS\nSELECT searchOrder, title, address, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (\n    SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (\n        SELECT address AS a, ltrim(address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) AS lead FROM historyPlace"
+      ]
+    ]
+  },
+  "statements" : [
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "CREATE TABLE IF NOT EXISTS grdb_migrations (identifier TEXT NOT NULL PRIMARY KEY)",
+      "index" : 0,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "CREATE TABLE IF NOT EXISTS grdb_migrations (identifier TEXT NOT NULL PRIMARY KEY)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "SELECT identifier FROM grdb_migrations",
+      "index" : 1,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "SELECT identifier FROM grdb_migrations"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "SELECT identifier FROM grdb_migrations",
+      "index" : 2,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "SELECT identifier FROM grdb_migrations"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "PRAGMA foreign_keys",
+      "index" : 3,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "PRAGMA foreign_keys"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "PRAGMA foreign_keys = OFF",
+      "index" : 4,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "PRAGMA foreign_keys = OFF"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+      "index" : 5,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "BEGIN IMMEDIATE TRANSACTION"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "ALTER TABLE \"historyVisit\" ADD COLUMN \"count\" INTEGER",
+      "index" : 6,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "ALTER TABLE \"historyVisit\" ADD COLUMN \"count\" INTEGER"
+    },
+    {
+      "decodedArguments" : [
+        "text:v16.historyImport"
+      ],
+      "expanded" : "INSERT INTO grdb_migrations (identifier) VALUES ('v16.historyImport')",
+      "index" : 7,
+      "parameterNames" : [
+        null
+      ],
+      "readonly" : false,
+      "sql" : "INSERT INTO grdb_migrations (identifier) VALUES (?)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "PRAGMA foreign_key_check",
+      "index" : 8,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "PRAGMA foreign_key_check"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "COMMIT TRANSACTION",
+      "index" : 9,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "COMMIT TRANSACTION"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "PRAGMA foreign_keys = ON",
+      "index" : 10,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "PRAGMA foreign_keys = ON"
+    }
+  ]
+}

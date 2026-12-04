@@ -1,0 +1,348 @@
+{
+  "dumps" : {
+
+  },
+  "identifier" : "v3.siteIndex",
+  "order" : 8,
+  "schema" : {
+    "migrations" : [
+      "v1.history",
+      "v2.historyPlaces",
+      "v2.favorites",
+      "v2.tabs",
+      "v2.favicons",
+      "v2.settings",
+      "v3.visitKind",
+      "v3.inputHistory",
+      "v3.siteIndex"
+    ],
+    "objects" : [
+      [
+        "index",
+        "favicon_on_updatedAt",
+        "favicon",
+        "CREATE INDEX \"favicon_on_updatedAt\" ON \"favicon\"(\"updatedAt\")"
+      ],
+      [
+        "index",
+        "favorite_on_position",
+        "favorite",
+        "CREATE INDEX \"favorite_on_position\" ON \"favorite\"(\"position\")"
+      ],
+      [
+        "index",
+        "historyPlace_on_frecency",
+        "historyPlace",
+        "CREATE INDEX \"historyPlace_on_frecency\" ON \"historyPlace\"(\"frecency\")"
+      ],
+      [
+        "index",
+        "historyPlace_sites",
+        "historyPlace",
+        "CREATE INDEX historyPlace_sites ON historyPlace(address)\nWHERE instr(address, '/') = 0 AND instr(address, '?') = 0"
+      ],
+      [
+        "index",
+        "historyVisit_on_url",
+        "historyVisit",
+        "CREATE INDEX \"historyVisit_on_url\" ON \"historyVisit\"(\"url\")"
+      ],
+      [
+        "index",
+        "historyVisit_on_visitedAt",
+        "historyVisit",
+        "CREATE INDEX \"historyVisit_on_visitedAt\" ON \"historyVisit\"(\"visitedAt\")"
+      ],
+      [
+        "index",
+        "inputHistory_on_url",
+        "inputHistory",
+        "CREATE INDEX \"inputHistory_on_url\" ON \"inputHistory\"(\"url\")"
+      ],
+      [
+        "index",
+        "sqlite_autoindex_favicon_1",
+        "favicon",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_favorite_1",
+        "favorite",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_grdb_migrations_1",
+        "grdb_migrations",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_historyPlace_1",
+        "historyPlace",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_inputHistory_1",
+        "inputHistory",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_setting_1",
+        "setting",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_tab_1",
+        "tab",
+        null
+      ],
+      [
+        "index",
+        "tab_on_isArchived_position",
+        "tab",
+        "CREATE INDEX \"tab_on_isArchived_position\" ON \"tab\"(\"isArchived\", \"position\")"
+      ],
+      [
+        "table",
+        "favicon",
+        "favicon",
+        "CREATE TABLE \"favicon\" (\"host\" TEXT PRIMARY KEY NOT NULL, \"data\" BLOB NOT NULL, \"updatedAt\" DATETIME NOT NULL)"
+      ],
+      [
+        "table",
+        "favorite",
+        "favorite",
+        "CREATE TABLE \"favorite\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"url\" TEXT NOT NULL UNIQUE, \"title\" TEXT, \"position\" INTEGER NOT NULL)"
+      ],
+      [
+        "table",
+        "grdb_migrations",
+        "grdb_migrations",
+        "CREATE TABLE grdb_migrations (identifier TEXT NOT NULL PRIMARY KEY)"
+      ],
+      [
+        "table",
+        "historyPlace",
+        "historyPlace",
+        "CREATE TABLE \"historyPlace\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"url\" TEXT NOT NULL UNIQUE, \"address\" TEXT NOT NULL, \"title\" TEXT, \"visitCount\" INTEGER NOT NULL, \"lastVisitedAt\" DATETIME NOT NULL, \"frecency\" DOUBLE NOT NULL)"
+      ],
+      [
+        "table",
+        "historySearch",
+        "historySearch",
+        "CREATE VIRTUAL TABLE \"historySearch\" USING fts5(title, address, tokenize='''unicode61'' ''remove_diacritics'' ''2''', content='historyPlace', content_rowid='id', prefix='1 2')"
+      ],
+      [
+        "table",
+        "historySearch_config",
+        "historySearch_config",
+        "CREATE TABLE 'historySearch_config'(k PRIMARY KEY, v) WITHOUT ROWID"
+      ],
+      [
+        "table",
+        "historySearch_data",
+        "historySearch_data",
+        "CREATE TABLE 'historySearch_data'(id INTEGER PRIMARY KEY, block BLOB)"
+      ],
+      [
+        "table",
+        "historySearch_docsize",
+        "historySearch_docsize",
+        "CREATE TABLE 'historySearch_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
+      ],
+      [
+        "table",
+        "historySearch_idx",
+        "historySearch_idx",
+        "CREATE TABLE 'historySearch_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
+      ],
+      [
+        "table",
+        "historyVisit",
+        "historyVisit",
+        "CREATE TABLE \"historyVisit\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"url\" TEXT NOT NULL, \"title\" TEXT, \"visitedAt\" DATETIME NOT NULL, \"kind\" INTEGER NOT NULL DEFAULT 0)"
+      ],
+      [
+        "table",
+        "inputHistory",
+        "inputHistory",
+        "CREATE TABLE \"inputHistory\" (\"input\" TEXT NOT NULL, \"url\" TEXT NOT NULL, \"useCount\" DOUBLE NOT NULL, \"lastUsedAt\" DATETIME NOT NULL, PRIMARY KEY (\"input\", \"url\"))"
+      ],
+      [
+        "table",
+        "setting",
+        "setting",
+        "CREATE TABLE \"setting\" (\"key\" TEXT PRIMARY KEY NOT NULL, \"value\" TEXT NOT NULL)"
+      ],
+      [
+        "table",
+        "sqlite_sequence",
+        "sqlite_sequence",
+        "CREATE TABLE sqlite_sequence(name,seq)"
+      ],
+      [
+        "table",
+        "tab",
+        "tab",
+        "CREATE TABLE \"tab\" (\"id\" TEXT PRIMARY KEY NOT NULL, \"url\" TEXT, \"title\" TEXT, \"position\" INTEGER NOT NULL, \"lastActiveAt\" DATETIME NOT NULL, \"isArchived\" BOOLEAN NOT NULL DEFAULT 0, \"archivedAt\" DATETIME)"
+      ],
+      [
+        "trigger",
+        "__historySearch_ad",
+        "historyPlace",
+        "CREATE TRIGGER \"__historySearch_ad\" AFTER DELETE ON \"historyPlace\" BEGIN\n    INSERT INTO \"historySearch\"(\"historySearch\", \"rowid\", \"title\", \"address\") VALUES('delete', old.\"id\", old.\"title\", old.\"address\");\nEND"
+      ],
+      [
+        "trigger",
+        "__historySearch_ai",
+        "historyPlace",
+        "CREATE TRIGGER \"__historySearch_ai\" AFTER INSERT ON \"historyPlace\" BEGIN\n    INSERT INTO \"historySearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\");\nEND"
+      ],
+      [
+        "trigger",
+        "__historySearch_au",
+        "historyPlace",
+        "CREATE TRIGGER \"__historySearch_au\" AFTER UPDATE ON \"historyPlace\" BEGIN\n    INSERT INTO \"historySearch\"(\"historySearch\", \"rowid\", \"title\", \"address\") VALUES('delete', old.\"id\", old.\"title\", old.\"address\");\n    INSERT INTO \"historySearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\");\nEND"
+      ]
+    ]
+  },
+  "statements" : [
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "CREATE TABLE IF NOT EXISTS grdb_migrations (identifier TEXT NOT NULL PRIMARY KEY)",
+      "index" : 0,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "CREATE TABLE IF NOT EXISTS grdb_migrations (identifier TEXT NOT NULL PRIMARY KEY)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "SELECT identifier FROM grdb_migrations",
+      "index" : 1,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "SELECT identifier FROM grdb_migrations"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "SELECT identifier FROM grdb_migrations",
+      "index" : 2,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "SELECT identifier FROM grdb_migrations"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "PRAGMA foreign_keys",
+      "index" : 3,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "PRAGMA foreign_keys"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "PRAGMA foreign_keys = OFF",
+      "index" : 4,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "PRAGMA foreign_keys = OFF"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+      "index" : 5,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "BEGIN IMMEDIATE TRANSACTION"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "CREATE INDEX historyPlace_sites ON historyPlace(address)\nWHERE instr(address, '/') = 0 AND instr(address, '?') = 0",
+      "index" : 6,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "CREATE INDEX historyPlace_sites ON historyPlace(address)\nWHERE instr(address, '/') = 0 AND instr(address, '?') = 0"
+    },
+    {
+      "decodedArguments" : [
+        "text:v3.siteIndex"
+      ],
+      "expanded" : "INSERT INTO grdb_migrations (identifier) VALUES ('v3.siteIndex')",
+      "index" : 7,
+      "parameterNames" : [
+        null
+      ],
+      "readonly" : false,
+      "sql" : "INSERT INTO grdb_migrations (identifier) VALUES (?)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "PRAGMA foreign_key_check",
+      "index" : 8,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "PRAGMA foreign_key_check"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "COMMIT TRANSACTION",
+      "index" : 9,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "COMMIT TRANSACTION"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "PRAGMA foreign_keys = ON",
+      "index" : 10,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "PRAGMA foreign_keys = ON"
+    }
+  ]
+}

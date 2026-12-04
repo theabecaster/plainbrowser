@@ -1,0 +1,1060 @@
+{
+  "dumps" : {
+    "closedTab" : {
+      "columns" : [
+        "rowID",
+        "batchID",
+        "tabPosition",
+        "closedAt",
+        "id",
+        "windowID",
+        "windowIndex",
+        "previousTabID",
+        "pane",
+        "wasFocused",
+        "url",
+        "title",
+        "openerID",
+        "isPinned",
+        "createdAt",
+        "lastActiveAt",
+        "thumbnailFile",
+        "thumbnailRevision"
+      ],
+      "rows" : [
+
+      ]
+    },
+    "tab" : {
+      "columns" : [
+        "id",
+        "url",
+        "title",
+        "position",
+        "lastActiveAt",
+        "isArchived",
+        "archivedAt",
+        "windowID",
+        "openerID",
+        "isPinned",
+        "createdAt",
+        "thumbnailFile",
+        "thumbnailRevision"
+      ],
+      "rows" : [
+        [
+          "text:30303030303030302d303030302d343030302d383030302d303030303030303030303031",
+          "text:68747470733a2f2f742e6578616d706c652f",
+          "text:546162",
+          "integer:0",
+          "text:323032342d30332d30312030303a30303a30302e303030",
+          "integer:0",
+          "null",
+          "null",
+          "null",
+          "integer:0",
+          "null",
+          "null",
+          "null"
+        ]
+      ]
+    },
+    "tabWindow" : {
+      "columns" : [
+        "id",
+        "position",
+        "panes",
+        "focusedPane"
+      ],
+      "rows" : [
+
+      ]
+    }
+  },
+  "identifier" : "v4.tabSession",
+  "order" : 9,
+  "schema" : {
+    "migrations" : [
+      "v1.history",
+      "v2.historyPlaces",
+      "v2.favorites",
+      "v2.tabs",
+      "v2.favicons",
+      "v2.settings",
+      "v3.visitKind",
+      "v3.inputHistory",
+      "v3.siteIndex",
+      "v4.tabSession"
+    ],
+    "objects" : [
+      [
+        "index",
+        "closedTab_on_batchID",
+        "closedTab",
+        "CREATE INDEX \"closedTab_on_batchID\" ON \"closedTab\"(\"batchID\")"
+      ],
+      [
+        "index",
+        "favicon_on_updatedAt",
+        "favicon",
+        "CREATE INDEX \"favicon_on_updatedAt\" ON \"favicon\"(\"updatedAt\")"
+      ],
+      [
+        "index",
+        "favorite_on_position",
+        "favorite",
+        "CREATE INDEX \"favorite_on_position\" ON \"favorite\"(\"position\")"
+      ],
+      [
+        "index",
+        "historyPlace_on_frecency",
+        "historyPlace",
+        "CREATE INDEX \"historyPlace_on_frecency\" ON \"historyPlace\"(\"frecency\")"
+      ],
+      [
+        "index",
+        "historyPlace_sites",
+        "historyPlace",
+        "CREATE INDEX historyPlace_sites ON historyPlace(address)\nWHERE instr(address, '/') = 0 AND instr(address, '?') = 0"
+      ],
+      [
+        "index",
+        "historyVisit_on_url",
+        "historyVisit",
+        "CREATE INDEX \"historyVisit_on_url\" ON \"historyVisit\"(\"url\")"
+      ],
+      [
+        "index",
+        "historyVisit_on_visitedAt",
+        "historyVisit",
+        "CREATE INDEX \"historyVisit_on_visitedAt\" ON \"historyVisit\"(\"visitedAt\")"
+      ],
+      [
+        "index",
+        "inputHistory_on_url",
+        "inputHistory",
+        "CREATE INDEX \"inputHistory_on_url\" ON \"inputHistory\"(\"url\")"
+      ],
+      [
+        "index",
+        "sqlite_autoindex_favicon_1",
+        "favicon",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_favorite_1",
+        "favorite",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_grdb_migrations_1",
+        "grdb_migrations",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_historyPlace_1",
+        "historyPlace",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_inputHistory_1",
+        "inputHistory",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_setting_1",
+        "setting",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_tabWindow_1",
+        "tabWindow",
+        null
+      ],
+      [
+        "index",
+        "sqlite_autoindex_tab_1",
+        "tab",
+        null
+      ],
+      [
+        "index",
+        "tab_on_isArchived_archivedAt",
+        "tab",
+        "CREATE INDEX \"tab_on_isArchived_archivedAt\" ON \"tab\"(\"isArchived\", \"archivedAt\")"
+      ],
+      [
+        "index",
+        "tab_on_isArchived_position",
+        "tab",
+        "CREATE INDEX \"tab_on_isArchived_position\" ON \"tab\"(\"isArchived\", \"position\")"
+      ],
+      [
+        "table",
+        "closedTab",
+        "closedTab",
+        "CREATE TABLE \"closedTab\" (\"rowID\" INTEGER PRIMARY KEY AUTOINCREMENT, \"batchID\" TEXT NOT NULL, \"tabPosition\" INTEGER NOT NULL, \"closedAt\" DATETIME NOT NULL, \"id\" TEXT NOT NULL, \"windowID\" TEXT NOT NULL, \"windowIndex\" INTEGER NOT NULL, \"previousTabID\" TEXT, \"pane\" INTEGER, \"wasFocused\" BOOLEAN NOT NULL, \"url\" TEXT, \"title\" TEXT, \"openerID\" TEXT, \"isPinned\" BOOLEAN NOT NULL, \"createdAt\" DATETIME NOT NULL, \"lastActiveAt\" DATETIME NOT NULL, \"thumbnailFile\" TEXT, \"thumbnailRevision\" INTEGER)"
+      ],
+      [
+        "table",
+        "favicon",
+        "favicon",
+        "CREATE TABLE \"favicon\" (\"host\" TEXT PRIMARY KEY NOT NULL, \"data\" BLOB NOT NULL, \"updatedAt\" DATETIME NOT NULL)"
+      ],
+      [
+        "table",
+        "favorite",
+        "favorite",
+        "CREATE TABLE \"favorite\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"url\" TEXT NOT NULL UNIQUE, \"title\" TEXT, \"position\" INTEGER NOT NULL)"
+      ],
+      [
+        "table",
+        "grdb_migrations",
+        "grdb_migrations",
+        "CREATE TABLE grdb_migrations (identifier TEXT NOT NULL PRIMARY KEY)"
+      ],
+      [
+        "table",
+        "historyPlace",
+        "historyPlace",
+        "CREATE TABLE \"historyPlace\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"url\" TEXT NOT NULL UNIQUE, \"address\" TEXT NOT NULL, \"title\" TEXT, \"visitCount\" INTEGER NOT NULL, \"lastVisitedAt\" DATETIME NOT NULL, \"frecency\" DOUBLE NOT NULL)"
+      ],
+      [
+        "table",
+        "historySearch",
+        "historySearch",
+        "CREATE VIRTUAL TABLE \"historySearch\" USING fts5(title, address, tokenize='''unicode61'' ''remove_diacritics'' ''2''', content='historyPlace', content_rowid='id', prefix='1 2')"
+      ],
+      [
+        "table",
+        "historySearch_config",
+        "historySearch_config",
+        "CREATE TABLE 'historySearch_config'(k PRIMARY KEY, v) WITHOUT ROWID"
+      ],
+      [
+        "table",
+        "historySearch_data",
+        "historySearch_data",
+        "CREATE TABLE 'historySearch_data'(id INTEGER PRIMARY KEY, block BLOB)"
+      ],
+      [
+        "table",
+        "historySearch_docsize",
+        "historySearch_docsize",
+        "CREATE TABLE 'historySearch_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
+      ],
+      [
+        "table",
+        "historySearch_idx",
+        "historySearch_idx",
+        "CREATE TABLE 'historySearch_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
+      ],
+      [
+        "table",
+        "historyVisit",
+        "historyVisit",
+        "CREATE TABLE \"historyVisit\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"url\" TEXT NOT NULL, \"title\" TEXT, \"visitedAt\" DATETIME NOT NULL, \"kind\" INTEGER NOT NULL DEFAULT 0)"
+      ],
+      [
+        "table",
+        "inputHistory",
+        "inputHistory",
+        "CREATE TABLE \"inputHistory\" (\"input\" TEXT NOT NULL, \"url\" TEXT NOT NULL, \"useCount\" DOUBLE NOT NULL, \"lastUsedAt\" DATETIME NOT NULL, PRIMARY KEY (\"input\", \"url\"))"
+      ],
+      [
+        "table",
+        "setting",
+        "setting",
+        "CREATE TABLE \"setting\" (\"key\" TEXT PRIMARY KEY NOT NULL, \"value\" TEXT NOT NULL)"
+      ],
+      [
+        "table",
+        "sqlite_sequence",
+        "sqlite_sequence",
+        "CREATE TABLE sqlite_sequence(name,seq)"
+      ],
+      [
+        "table",
+        "tab",
+        "tab",
+        "CREATE TABLE \"tab\" (\"id\" TEXT PRIMARY KEY NOT NULL, \"url\" TEXT, \"title\" TEXT, \"position\" INTEGER NOT NULL, \"lastActiveAt\" DATETIME NOT NULL, \"isArchived\" BOOLEAN NOT NULL DEFAULT 0, \"archivedAt\" DATETIME, \"windowID\" TEXT, \"openerID\" TEXT, \"isPinned\" BOOLEAN NOT NULL DEFAULT 0, \"createdAt\" DATETIME, \"thumbnailFile\" TEXT, \"thumbnailRevision\" INTEGER)"
+      ],
+      [
+        "table",
+        "tabSearch",
+        "tabSearch",
+        "CREATE VIRTUAL TABLE \"tabSearch\" USING fts5(title, url, tokenize='''unicode61'' ''remove_diacritics'' ''2''', content='tab', prefix='2')"
+      ],
+      [
+        "table",
+        "tabSearch_config",
+        "tabSearch_config",
+        "CREATE TABLE 'tabSearch_config'(k PRIMARY KEY, v) WITHOUT ROWID"
+      ],
+      [
+        "table",
+        "tabSearch_data",
+        "tabSearch_data",
+        "CREATE TABLE 'tabSearch_data'(id INTEGER PRIMARY KEY, block BLOB)"
+      ],
+      [
+        "table",
+        "tabSearch_docsize",
+        "tabSearch_docsize",
+        "CREATE TABLE 'tabSearch_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
+      ],
+      [
+        "table",
+        "tabSearch_idx",
+        "tabSearch_idx",
+        "CREATE TABLE 'tabSearch_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
+      ],
+      [
+        "table",
+        "tabWindow",
+        "tabWindow",
+        "CREATE TABLE \"tabWindow\" (\"id\" TEXT PRIMARY KEY NOT NULL, \"position\" INTEGER NOT NULL, \"panes\" TEXT NOT NULL, \"focusedPane\" INTEGER NOT NULL)"
+      ],
+      [
+        "trigger",
+        "__historySearch_ad",
+        "historyPlace",
+        "CREATE TRIGGER \"__historySearch_ad\" AFTER DELETE ON \"historyPlace\" BEGIN\n    INSERT INTO \"historySearch\"(\"historySearch\", \"rowid\", \"title\", \"address\") VALUES('delete', old.\"id\", old.\"title\", old.\"address\");\nEND"
+      ],
+      [
+        "trigger",
+        "__historySearch_ai",
+        "historyPlace",
+        "CREATE TRIGGER \"__historySearch_ai\" AFTER INSERT ON \"historyPlace\" BEGIN\n    INSERT INTO \"historySearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\");\nEND"
+      ],
+      [
+        "trigger",
+        "__historySearch_au",
+        "historyPlace",
+        "CREATE TRIGGER \"__historySearch_au\" AFTER UPDATE ON \"historyPlace\" BEGIN\n    INSERT INTO \"historySearch\"(\"historySearch\", \"rowid\", \"title\", \"address\") VALUES('delete', old.\"id\", old.\"title\", old.\"address\");\n    INSERT INTO \"historySearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\");\nEND"
+      ],
+      [
+        "trigger",
+        "__tabSearch_ad",
+        "tab",
+        "CREATE TRIGGER \"__tabSearch_ad\" AFTER DELETE ON \"tab\" BEGIN\n    INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\");\nEND"
+      ],
+      [
+        "trigger",
+        "__tabSearch_ai",
+        "tab",
+        "CREATE TRIGGER \"__tabSearch_ai\" AFTER INSERT ON \"tab\" BEGIN\n    INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\");\nEND"
+      ],
+      [
+        "trigger",
+        "__tabSearch_au",
+        "tab",
+        "CREATE TRIGGER \"__tabSearch_au\" AFTER UPDATE ON \"tab\" BEGIN\n    INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\");\n    INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\");\nEND"
+      ]
+    ]
+  },
+  "statements" : [
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "CREATE TABLE IF NOT EXISTS grdb_migrations (identifier TEXT NOT NULL PRIMARY KEY)",
+      "index" : 0,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "CREATE TABLE IF NOT EXISTS grdb_migrations (identifier TEXT NOT NULL PRIMARY KEY)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "SELECT identifier FROM grdb_migrations",
+      "index" : 1,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "SELECT identifier FROM grdb_migrations"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "SELECT identifier FROM grdb_migrations",
+      "index" : 2,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "SELECT identifier FROM grdb_migrations"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "PRAGMA foreign_keys",
+      "index" : 3,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "PRAGMA foreign_keys"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "PRAGMA foreign_keys = OFF",
+      "index" : 4,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "PRAGMA foreign_keys = OFF"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+      "index" : 5,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "BEGIN IMMEDIATE TRANSACTION"
+    },
+    {
+      "decodedArguments" : [
+        "int:0"
+      ],
+      "expanded" : "SELECT QUOTE(0)",
+      "index" : 6,
+      "parameterNames" : [
+        null
+      ],
+      "readonly" : true,
+      "sql" : "SELECT QUOTE(?)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "ALTER TABLE \"tab\" ADD COLUMN \"windowID\" TEXT;",
+      "index" : 7,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "ALTER TABLE \"tab\" ADD COLUMN \"windowID\" TEXT;"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : " ALTER TABLE \"tab\" ADD COLUMN \"openerID\" TEXT;",
+      "index" : 8,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : " ALTER TABLE \"tab\" ADD COLUMN \"openerID\" TEXT;"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : " ALTER TABLE \"tab\" ADD COLUMN \"isPinned\" BOOLEAN NOT NULL DEFAULT 0;",
+      "index" : 9,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : " ALTER TABLE \"tab\" ADD COLUMN \"isPinned\" BOOLEAN NOT NULL DEFAULT 0;"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : " ALTER TABLE \"tab\" ADD COLUMN \"createdAt\" DATETIME;",
+      "index" : 10,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : " ALTER TABLE \"tab\" ADD COLUMN \"createdAt\" DATETIME;"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : " ALTER TABLE \"tab\" ADD COLUMN \"thumbnailFile\" TEXT;",
+      "index" : 11,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : " ALTER TABLE \"tab\" ADD COLUMN \"thumbnailFile\" TEXT;"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : " ALTER TABLE \"tab\" ADD COLUMN \"thumbnailRevision\" INTEGER",
+      "index" : 12,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : " ALTER TABLE \"tab\" ADD COLUMN \"thumbnailRevision\" INTEGER"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "CREATE INDEX \"tab_on_isArchived_archivedAt\" ON \"tab\"(\"isArchived\", \"archivedAt\")",
+      "index" : 13,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "CREATE INDEX \"tab_on_isArchived_archivedAt\" ON \"tab\"(\"isArchived\", \"archivedAt\")"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "CREATE TABLE \"tabWindow\" (\"id\" TEXT PRIMARY KEY NOT NULL, \"position\" INTEGER NOT NULL, \"panes\" TEXT NOT NULL, \"focusedPane\" INTEGER NOT NULL)",
+      "index" : 14,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "CREATE TABLE \"tabWindow\" (\"id\" TEXT PRIMARY KEY NOT NULL, \"position\" INTEGER NOT NULL, \"panes\" TEXT NOT NULL, \"focusedPane\" INTEGER NOT NULL)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "CREATE TABLE \"closedTab\" (\"rowID\" INTEGER PRIMARY KEY AUTOINCREMENT, \"batchID\" TEXT NOT NULL, \"tabPosition\" INTEGER NOT NULL, \"closedAt\" DATETIME NOT NULL, \"id\" TEXT NOT NULL, \"windowID\" TEXT NOT NULL, \"windowIndex\" INTEGER NOT NULL, \"previousTabID\" TEXT, \"pane\" INTEGER, \"wasFocused\" BOOLEAN NOT NULL, \"url\" TEXT, \"title\" TEXT, \"openerID\" TEXT, \"isPinned\" BOOLEAN NOT NULL, \"createdAt\" DATETIME NOT NULL, \"lastActiveAt\" DATETIME NOT NULL, \"thumbnailFile\" TEXT, \"thumbnailRevision\" INTEGER);",
+      "index" : 15,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "CREATE TABLE \"closedTab\" (\"rowID\" INTEGER PRIMARY KEY AUTOINCREMENT, \"batchID\" TEXT NOT NULL, \"tabPosition\" INTEGER NOT NULL, \"closedAt\" DATETIME NOT NULL, \"id\" TEXT NOT NULL, \"windowID\" TEXT NOT NULL, \"windowIndex\" INTEGER NOT NULL, \"previousTabID\" TEXT, \"pane\" INTEGER, \"wasFocused\" BOOLEAN NOT NULL, \"url\" TEXT, \"title\" TEXT, \"openerID\" TEXT, \"isPinned\" BOOLEAN NOT NULL, \"createdAt\" DATETIME NOT NULL, \"lastActiveAt\" DATETIME NOT NULL, \"thumbnailFile\" TEXT, \"thumbnailRevision\" INTEGER);"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : " CREATE INDEX \"closedTab_on_batchID\" ON \"closedTab\"(\"batchID\")",
+      "index" : 16,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : " CREATE INDEX \"closedTab_on_batchID\" ON \"closedTab\"(\"batchID\")"
+    },
+    {
+      "decodedArguments" : [
+        "text:unicode61"
+      ],
+      "expanded" : "SELECT QUOTE('unicode61')",
+      "index" : 17,
+      "parameterNames" : [
+        null
+      ],
+      "readonly" : true,
+      "sql" : "SELECT QUOTE(?)"
+    },
+    {
+      "decodedArguments" : [
+        "text:remove_diacritics"
+      ],
+      "expanded" : "SELECT QUOTE('remove_diacritics')",
+      "index" : 18,
+      "parameterNames" : [
+        null
+      ],
+      "readonly" : true,
+      "sql" : "SELECT QUOTE(?)"
+    },
+    {
+      "decodedArguments" : [
+        "text:2"
+      ],
+      "expanded" : "SELECT QUOTE('2')",
+      "index" : 19,
+      "parameterNames" : [
+        null
+      ],
+      "readonly" : true,
+      "sql" : "SELECT QUOTE(?)"
+    },
+    {
+      "decodedArguments" : [
+        "text:'unicode61' 'remove_diacritics' '2'"
+      ],
+      "expanded" : "SELECT QUOTE('''unicode61'' ''remove_diacritics'' ''2''')",
+      "index" : 20,
+      "parameterNames" : [
+        null
+      ],
+      "readonly" : true,
+      "sql" : "SELECT QUOTE(?)"
+    },
+    {
+      "decodedArguments" : [
+        "text:tab"
+      ],
+      "expanded" : "SELECT QUOTE('tab')",
+      "index" : 21,
+      "parameterNames" : [
+        null
+      ],
+      "readonly" : true,
+      "sql" : "SELECT QUOTE(?)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "SELECT k, v FROM 'main'.'historySearch_config'",
+      "index" : 22,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "SELECT k, v FROM 'main'.'historySearch_config'"
+    },
+    {
+      "decodedArguments" : [
+        "text:2"
+      ],
+      "expanded" : "SELECT QUOTE('2')",
+      "index" : 23,
+      "parameterNames" : [
+        null
+      ],
+      "readonly" : true,
+      "sql" : "SELECT QUOTE(?)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "SAVEPOINT grdb",
+      "index" : 24,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "SAVEPOINT grdb"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "CREATE VIRTUAL TABLE \"tabSearch\" USING fts5(title, url, tokenize='''unicode61'' ''remove_diacritics'' ''2''', content='tab', prefix='2')",
+      "index" : 25,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "CREATE VIRTUAL TABLE \"tabSearch\" USING fts5(title, url, tokenize='''unicode61'' ''remove_diacritics'' ''2''', content='tab', prefix='2')"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 26,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- CREATE TABLE 'main'.'tabSearch_data'(id INTEGER PRIMARY KEY, block BLOB)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 27,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- CREATE TABLE 'main'.'tabSearch_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 28,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 29,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 30,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- CREATE TABLE 'main'.'tabSearch_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 31,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- CREATE TABLE 'main'.'tabSearch_config'(k PRIMARY KEY, v) WITHOUT ROWID"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 32,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- REPLACE INTO 'main'.'tabSearch_config' VALUES(?,?)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 33,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- SELECT k, v FROM 'main'.'tabSearch_config'"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "CREATE TRIGGER \"__tabSearch_ai\" AFTER INSERT ON \"tab\" BEGIN\n    INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\");\nEND;",
+      "index" : 34,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "CREATE TRIGGER \"__tabSearch_ai\" AFTER INSERT ON \"tab\" BEGIN\n    INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\");\nEND;"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "\nCREATE TRIGGER \"__tabSearch_ad\" AFTER DELETE ON \"tab\" BEGIN\n    INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\");\nEND;",
+      "index" : 35,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "\nCREATE TRIGGER \"__tabSearch_ad\" AFTER DELETE ON \"tab\" BEGIN\n    INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\");\nEND;"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "\nCREATE TRIGGER \"__tabSearch_au\" AFTER UPDATE ON \"tab\" BEGIN\n    INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\");\n    INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\");\nEND;",
+      "index" : 36,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "\nCREATE TRIGGER \"__tabSearch_au\" AFTER UPDATE ON \"tab\" BEGIN\n    INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\");\n    INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\");\nEND;"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "INSERT INTO \"tabSearch\"(\"tabSearch\") VALUES('rebuild')",
+      "index" : 37,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "INSERT INTO \"tabSearch\"(\"tabSearch\") VALUES('rebuild')"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 38,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- DELETE FROM 'main'.'tabSearch_data';"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 39,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- DELETE FROM 'main'.'tabSearch_idx';"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 40,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- DELETE FROM 'main'.'tabSearch_docsize';"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 41,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 42,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 43,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- REPLACE INTO 'main'.'tabSearch_config' VALUES(?,?)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 44,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- SELECT T.'rowid', T.'title', T.'url' FROM 'main'.'tab' AS T"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 45,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- REPLACE INTO 'main'.'tabSearch_docsize' VALUES(?,?)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 46,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 47,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- PRAGMA 'main'.data_version"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 48,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- SELECT k, v FROM 'main'.'tabSearch_config'"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "RELEASE SAVEPOINT grdb",
+      "index" : 49,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "RELEASE SAVEPOINT grdb"
+    },
+    {
+      "decodedArguments" : [
+        "text:v4.tabSession"
+      ],
+      "expanded" : "INSERT INTO grdb_migrations (identifier) VALUES ('v4.tabSession')",
+      "index" : 50,
+      "parameterNames" : [
+        null
+      ],
+      "readonly" : false,
+      "sql" : "INSERT INTO grdb_migrations (identifier) VALUES (?)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "PRAGMA foreign_key_check",
+      "index" : 51,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "PRAGMA foreign_key_check"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "COMMIT TRANSACTION",
+      "index" : 52,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "COMMIT TRANSACTION"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 53,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 54,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 55,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- INSERT INTO 'main'.'tabSearch_idx'(segid,term,pgno) VALUES(?,?,?)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 56,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "PRAGMA foreign_keys = ON",
+      "index" : 57,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "PRAGMA foreign_keys = ON"
+    }
+  ]
+}

@@ -1,0 +1,3118 @@
+{
+  "bindings" : [
+    {
+      "cell" : "integer:0",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, 0)",
+      "label" : "Int 0"
+    },
+    {
+      "cell" : "integer:-9223372036854775808",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, -9223372036854775808)",
+      "label" : "Int64.min"
+    },
+    {
+      "cell" : "integer:9223372036854775807",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, 9223372036854775807)",
+      "label" : "Int64.max"
+    },
+    {
+      "cell" : "null",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, NULL)",
+      "label" : "Double.nan",
+      "readBack" : "nil"
+    },
+    {
+      "cell" : "real:7ff0000000000000",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, Inf)",
+      "label" : "Double.infinity",
+      "readBack" : "real:7ff0000000000000"
+    },
+    {
+      "cell" : "real:fff0000000000000",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, -Inf)",
+      "label" : "-Double.infinity",
+      "readBack" : "real:fff0000000000000"
+    },
+    {
+      "cell" : "real:8000000000000000",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, 0.0)",
+      "label" : "Double -0.0",
+      "readBack" : "real:8000000000000000"
+    },
+    {
+      "cell" : "real:3fb999999999999a",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, 0.1)",
+      "label" : "Double 0.1",
+      "readBack" : "real:3fb999999999999a"
+    },
+    {
+      "cell" : "real:3ff0000000000001",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, 1.0)",
+      "label" : "Double 1.0000000000000002",
+      "readBack" : "real:3ff0000000000001"
+    },
+    {
+      "cell" : "real:7fefffffffffffff",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, 1.79769313486232e+308)",
+      "label" : "Double.greatestFiniteMagnitude",
+      "readBack" : "real:7fefffffffffffff"
+    },
+    {
+      "cell" : "real:0000000000000001",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, 4.94065645841247e-324)",
+      "label" : "Double.leastNonzeroMagnitude",
+      "readBack" : "real:0000000000000001"
+    },
+    {
+      "cell" : "integer:1",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, 1)",
+      "label" : "Bool true"
+    },
+    {
+      "cell" : "integer:0",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, 0)",
+      "label" : "Bool false"
+    },
+    {
+      "cell" : "text:",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, '')",
+      "label" : "String empty"
+    },
+    {
+      "cell" : "text:610062",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, 'a')",
+      "label" : "String NUL"
+    },
+    {
+      "cell" : "text:c3a9",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, 'é')",
+      "label" : "String é"
+    },
+    {
+      "cell" : "text:f09f8c9e",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, '🌞')",
+      "label" : "String emoji"
+    },
+    {
+      "cell" : "blob:",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, x'')",
+      "label" : "Data empty"
+    },
+    {
+      "cell" : "blob:00",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, x'00')",
+      "label" : "Data NUL"
+    },
+    {
+      "cell" : "blob:616263",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, x'616263')",
+      "label" : "Data abc"
+    },
+    {
+      "cell" : "text:313937302d30312d30312030303a30303a30312e303032",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, '1970-01-01 00:00:01.002')",
+      "label" : "Date 1.0015",
+      "readBack" : "date:3ff0083120000000"
+    },
+    {
+      "cell" : "text:313937302d30312d30312030303a30303a30322e303030",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, '1970-01-01 00:00:02.000')",
+      "label" : "Date 1.9996",
+      "readBack" : "date:4000000000000000"
+    },
+    {
+      "cell" : "text:313936392d31322d33312032333a35393a35392e303030",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, '1969-12-31 23:59:59.000')",
+      "label" : "Date -1.0005",
+      "readBack" : "date:bff0000000000000"
+    },
+    {
+      "cell" : "text:313937302d30312d30312030303a30303a30302e303030",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, '1970-01-01 00:00:00.000')",
+      "label" : "Date 0.0004",
+      "readBack" : "date:0000000000000000"
+    },
+    {
+      "cell" : "text:323032342d30332d30312030303a30303a30302e313233",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, '2024-03-01 00:00:00.123')",
+      "label" : "Date 1709251200.123",
+      "readBack" : "date:41d97846a007df3c"
+    },
+    {
+      "cell" : "text:303030312d30312d30342030303a30303a30302e303030",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, '0001-01-04 00:00:00.000')",
+      "label" : "Date year 1",
+      "readBack" : "date:c22cef214b000000"
+    },
+    {
+      "cell" : "text:393939392d31322d33312032333a34363a34302e303030",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, '9999-12-31 23:46:40.000')",
+      "label" : "Date year 9999",
+      "readBack" : "date:424d7ffa1f300000"
+    },
+    {
+      "cell" : "blob:e621e1f8c36c495a93fc0c247a3e6e5f",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, x'e621e1f8c36c495a93fc0c247a3e6e5f')",
+      "label" : "UUID"
+    },
+    {
+      "cell" : "text:68747470733a2f2f612e6578616d706c652f2543332541393f783d312379",
+      "expanded" : "INSERT INTO p (rowid, v) VALUES (1, 'https://a.example/%C3%A9?x=1#y')",
+      "label" : "URL"
+    }
+  ],
+  "stored" : [
+    {
+      "cell" : "null",
+      "literal" : "NULL",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "nil",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "nil",
+          "optionalFetchAll" : "nil",
+          "record" : "nil",
+          "recordRequired" : "throws"
+        },
+        "Data" : {
+          "copiedRow" : "nil",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "nil",
+          "optionalFetchAll" : "nil",
+          "record" : "nil",
+          "recordRequired" : "throws"
+        },
+        "Date" : {
+          "copiedRow" : "nil",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "nil",
+          "optionalFetchAll" : "nil",
+          "record" : "nil",
+          "recordRequired" : "throws"
+        },
+        "Double" : {
+          "copiedRow" : "nil",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "nil",
+          "optionalFetchAll" : "nil",
+          "record" : "nil",
+          "recordRequired" : "throws"
+        },
+        "Int" : {
+          "copiedRow" : "nil",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "nil",
+          "optionalFetchAll" : "nil",
+          "record" : "nil",
+          "recordRequired" : "throws"
+        },
+        "Int64" : {
+          "copiedRow" : "nil",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "nil",
+          "optionalFetchAll" : "nil",
+          "record" : "nil",
+          "recordRequired" : "throws"
+        },
+        "String" : {
+          "copiedRow" : "nil",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "nil",
+          "optionalFetchAll" : "nil",
+          "record" : "nil",
+          "recordRequired" : "throws"
+        },
+        "URL" : {
+          "copiedRow" : "nil",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "nil",
+          "optionalFetchAll" : "nil",
+          "record" : "nil",
+          "recordRequired" : "throws"
+        },
+        "UUID" : {
+          "copiedRow" : "nil",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "nil",
+          "optionalFetchAll" : "nil",
+          "record" : "nil",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "integer:0",
+      "literal" : "0",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "false",
+          "cursorRow" : "nil",
+          "fetchAll" : "false",
+          "fetchOne" : "false",
+          "optionalFetchAll" : "false",
+          "record" : "false",
+          "recordRequired" : "false"
+        },
+        "Data" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:30",
+          "fetchOne" : "blob:30",
+          "optionalFetchAll" : "blob:30",
+          "record" : "blob:30",
+          "recordRequired" : "blob:30"
+        },
+        "Date" : {
+          "copiedRow" : "date:0000000000000000",
+          "cursorRow" : "nil",
+          "fetchAll" : "date:0000000000000000",
+          "fetchOne" : "date:0000000000000000",
+          "optionalFetchAll" : "date:0000000000000000",
+          "record" : "date:0000000000000000",
+          "recordRequired" : "date:0000000000000000"
+        },
+        "Double" : {
+          "copiedRow" : "real:0000000000000000",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:0000000000000000",
+          "fetchOne" : "real:0000000000000000",
+          "optionalFetchAll" : "real:0000000000000000",
+          "record" : "real:0000000000000000",
+          "recordRequired" : "real:0000000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "0",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "Int64" : {
+          "copiedRow" : "0",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "String" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:30",
+          "fetchOne" : "text:30",
+          "optionalFetchAll" : "text:30",
+          "record" : "text:30",
+          "recordRequired" : "text:30"
+        },
+        "URL" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "integer:1",
+      "literal" : "1",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "true",
+          "cursorRow" : "nil",
+          "fetchAll" : "true",
+          "fetchOne" : "true",
+          "optionalFetchAll" : "true",
+          "record" : "true",
+          "recordRequired" : "true"
+        },
+        "Data" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:31",
+          "fetchOne" : "blob:31",
+          "optionalFetchAll" : "blob:31",
+          "record" : "blob:31",
+          "recordRequired" : "blob:31"
+        },
+        "Date" : {
+          "copiedRow" : "date:3ff0000000000000",
+          "cursorRow" : "nil",
+          "fetchAll" : "date:3ff0000000000000",
+          "fetchOne" : "date:3ff0000000000000",
+          "optionalFetchAll" : "date:3ff0000000000000",
+          "record" : "date:3ff0000000000000",
+          "recordRequired" : "date:3ff0000000000000"
+        },
+        "Double" : {
+          "copiedRow" : "real:3ff0000000000000",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:3ff0000000000000",
+          "fetchOne" : "real:3ff0000000000000",
+          "optionalFetchAll" : "real:3ff0000000000000",
+          "record" : "real:3ff0000000000000",
+          "recordRequired" : "real:3ff0000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "1",
+          "cursorRow" : "nil",
+          "fetchAll" : "1",
+          "fetchOne" : "1",
+          "optionalFetchAll" : "1",
+          "record" : "1",
+          "recordRequired" : "1"
+        },
+        "Int64" : {
+          "copiedRow" : "1",
+          "cursorRow" : "nil",
+          "fetchAll" : "1",
+          "fetchOne" : "1",
+          "optionalFetchAll" : "1",
+          "record" : "1",
+          "recordRequired" : "1"
+        },
+        "String" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:31",
+          "fetchOne" : "text:31",
+          "optionalFetchAll" : "text:31",
+          "record" : "text:31",
+          "recordRequired" : "text:31"
+        },
+        "URL" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "integer:-1",
+      "literal" : "-1",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "true",
+          "cursorRow" : "nil",
+          "fetchAll" : "true",
+          "fetchOne" : "true",
+          "optionalFetchAll" : "true",
+          "record" : "true",
+          "recordRequired" : "true"
+        },
+        "Data" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:2d31",
+          "fetchOne" : "blob:2d31",
+          "optionalFetchAll" : "blob:2d31",
+          "record" : "blob:2d31",
+          "recordRequired" : "blob:2d31"
+        },
+        "Date" : {
+          "copiedRow" : "date:bff0000000000000",
+          "cursorRow" : "nil",
+          "fetchAll" : "date:bff0000000000000",
+          "fetchOne" : "date:bff0000000000000",
+          "optionalFetchAll" : "date:bff0000000000000",
+          "record" : "date:bff0000000000000",
+          "recordRequired" : "date:bff0000000000000"
+        },
+        "Double" : {
+          "copiedRow" : "real:bff0000000000000",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:bff0000000000000",
+          "fetchOne" : "real:bff0000000000000",
+          "optionalFetchAll" : "real:bff0000000000000",
+          "record" : "real:bff0000000000000",
+          "recordRequired" : "real:bff0000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "-1",
+          "cursorRow" : "nil",
+          "fetchAll" : "-1",
+          "fetchOne" : "-1",
+          "optionalFetchAll" : "-1",
+          "record" : "-1",
+          "recordRequired" : "-1"
+        },
+        "Int64" : {
+          "copiedRow" : "-1",
+          "cursorRow" : "nil",
+          "fetchAll" : "-1",
+          "fetchOne" : "-1",
+          "optionalFetchAll" : "-1",
+          "record" : "-1",
+          "recordRequired" : "-1"
+        },
+        "String" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:2d31",
+          "fetchOne" : "text:2d31",
+          "optionalFetchAll" : "text:2d31",
+          "record" : "text:2d31",
+          "recordRequired" : "text:2d31"
+        },
+        "URL" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "integer:2",
+      "literal" : "2",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "true",
+          "cursorRow" : "nil",
+          "fetchAll" : "true",
+          "fetchOne" : "true",
+          "optionalFetchAll" : "true",
+          "record" : "true",
+          "recordRequired" : "true"
+        },
+        "Data" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:32",
+          "fetchOne" : "blob:32",
+          "optionalFetchAll" : "blob:32",
+          "record" : "blob:32",
+          "recordRequired" : "blob:32"
+        },
+        "Date" : {
+          "copiedRow" : "date:4000000000000000",
+          "cursorRow" : "nil",
+          "fetchAll" : "date:4000000000000000",
+          "fetchOne" : "date:4000000000000000",
+          "optionalFetchAll" : "date:4000000000000000",
+          "record" : "date:4000000000000000",
+          "recordRequired" : "date:4000000000000000"
+        },
+        "Double" : {
+          "copiedRow" : "real:4000000000000000",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:4000000000000000",
+          "fetchOne" : "real:4000000000000000",
+          "optionalFetchAll" : "real:4000000000000000",
+          "record" : "real:4000000000000000",
+          "recordRequired" : "real:4000000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "2",
+          "cursorRow" : "nil",
+          "fetchAll" : "2",
+          "fetchOne" : "2",
+          "optionalFetchAll" : "2",
+          "record" : "2",
+          "recordRequired" : "2"
+        },
+        "Int64" : {
+          "copiedRow" : "2",
+          "cursorRow" : "nil",
+          "fetchAll" : "2",
+          "fetchOne" : "2",
+          "optionalFetchAll" : "2",
+          "record" : "2",
+          "recordRequired" : "2"
+        },
+        "String" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:32",
+          "fetchOne" : "text:32",
+          "optionalFetchAll" : "text:32",
+          "record" : "text:32",
+          "recordRequired" : "text:32"
+        },
+        "URL" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "integer:9007199254740993",
+      "literal" : "9007199254740993",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "true",
+          "cursorRow" : "nil",
+          "fetchAll" : "true",
+          "fetchOne" : "true",
+          "optionalFetchAll" : "true",
+          "record" : "true",
+          "recordRequired" : "true"
+        },
+        "Data" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:39303037313939323534373430393933",
+          "fetchOne" : "blob:39303037313939323534373430393933",
+          "optionalFetchAll" : "blob:39303037313939323534373430393933",
+          "record" : "blob:39303037313939323534373430393933",
+          "recordRequired" : "blob:39303037313939323534373430393933"
+        },
+        "Date" : {
+          "copiedRow" : "date:4340000000000000",
+          "cursorRow" : "nil",
+          "fetchAll" : "date:4340000000000000",
+          "fetchOne" : "date:4340000000000000",
+          "optionalFetchAll" : "date:4340000000000000",
+          "record" : "date:4340000000000000",
+          "recordRequired" : "date:4340000000000000"
+        },
+        "Double" : {
+          "copiedRow" : "real:4340000000000000",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:4340000000000000",
+          "fetchOne" : "real:4340000000000000",
+          "optionalFetchAll" : "real:4340000000000000",
+          "record" : "real:4340000000000000",
+          "recordRequired" : "real:4340000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "9007199254740993",
+          "cursorRow" : "nil",
+          "fetchAll" : "9007199254740993",
+          "fetchOne" : "9007199254740993",
+          "optionalFetchAll" : "9007199254740993",
+          "record" : "9007199254740993",
+          "recordRequired" : "9007199254740993"
+        },
+        "Int64" : {
+          "copiedRow" : "9007199254740993",
+          "cursorRow" : "nil",
+          "fetchAll" : "9007199254740993",
+          "fetchOne" : "9007199254740993",
+          "optionalFetchAll" : "9007199254740993",
+          "record" : "9007199254740993",
+          "recordRequired" : "9007199254740993"
+        },
+        "String" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:39303037313939323534373430393933",
+          "fetchOne" : "text:39303037313939323534373430393933",
+          "optionalFetchAll" : "text:39303037313939323534373430393933",
+          "record" : "text:39303037313939323534373430393933",
+          "recordRequired" : "text:39303037313939323534373430393933"
+        },
+        "URL" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "integer:9223372036854775807",
+      "literal" : "9223372036854775807",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "true",
+          "cursorRow" : "nil",
+          "fetchAll" : "true",
+          "fetchOne" : "true",
+          "optionalFetchAll" : "true",
+          "record" : "true",
+          "recordRequired" : "true"
+        },
+        "Data" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:39323233333732303336383534373735383037",
+          "fetchOne" : "blob:39323233333732303336383534373735383037",
+          "optionalFetchAll" : "blob:39323233333732303336383534373735383037",
+          "record" : "blob:39323233333732303336383534373735383037",
+          "recordRequired" : "blob:39323233333732303336383534373735383037"
+        },
+        "Date" : {
+          "copiedRow" : "date:43e0000000000000",
+          "cursorRow" : "nil",
+          "fetchAll" : "date:43e0000000000000",
+          "fetchOne" : "date:43e0000000000000",
+          "optionalFetchAll" : "date:43e0000000000000",
+          "record" : "date:43e0000000000000",
+          "recordRequired" : "date:43e0000000000000"
+        },
+        "Double" : {
+          "copiedRow" : "real:43e0000000000000",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:43e0000000000000",
+          "fetchOne" : "real:43e0000000000000",
+          "optionalFetchAll" : "real:43e0000000000000",
+          "record" : "real:43e0000000000000",
+          "recordRequired" : "real:43e0000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "9223372036854775807",
+          "cursorRow" : "nil",
+          "fetchAll" : "9223372036854775807",
+          "fetchOne" : "9223372036854775807",
+          "optionalFetchAll" : "9223372036854775807",
+          "record" : "9223372036854775807",
+          "recordRequired" : "9223372036854775807"
+        },
+        "Int64" : {
+          "copiedRow" : "9223372036854775807",
+          "cursorRow" : "nil",
+          "fetchAll" : "9223372036854775807",
+          "fetchOne" : "9223372036854775807",
+          "optionalFetchAll" : "9223372036854775807",
+          "record" : "9223372036854775807",
+          "recordRequired" : "9223372036854775807"
+        },
+        "String" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:39323233333732303336383534373735383037",
+          "fetchOne" : "text:39323233333732303336383534373735383037",
+          "optionalFetchAll" : "text:39323233333732303336383534373735383037",
+          "record" : "text:39323233333732303336383534373735383037",
+          "recordRequired" : "text:39323233333732303336383534373735383037"
+        },
+        "URL" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "integer:-9223372036854775808",
+      "literal" : "-9223372036854775808",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "true",
+          "cursorRow" : "nil",
+          "fetchAll" : "true",
+          "fetchOne" : "true",
+          "optionalFetchAll" : "true",
+          "record" : "true",
+          "recordRequired" : "true"
+        },
+        "Data" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:2d39323233333732303336383534373735383038",
+          "fetchOne" : "blob:2d39323233333732303336383534373735383038",
+          "optionalFetchAll" : "blob:2d39323233333732303336383534373735383038",
+          "record" : "blob:2d39323233333732303336383534373735383038",
+          "recordRequired" : "blob:2d39323233333732303336383534373735383038"
+        },
+        "Date" : {
+          "copiedRow" : "date:c3e0000000000000",
+          "cursorRow" : "nil",
+          "fetchAll" : "date:c3e0000000000000",
+          "fetchOne" : "date:c3e0000000000000",
+          "optionalFetchAll" : "date:c3e0000000000000",
+          "record" : "date:c3e0000000000000",
+          "recordRequired" : "date:c3e0000000000000"
+        },
+        "Double" : {
+          "copiedRow" : "real:c3e0000000000000",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:c3e0000000000000",
+          "fetchOne" : "real:c3e0000000000000",
+          "optionalFetchAll" : "real:c3e0000000000000",
+          "record" : "real:c3e0000000000000",
+          "recordRequired" : "real:c3e0000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "-9223372036854775808",
+          "cursorRow" : "nil",
+          "fetchAll" : "-9223372036854775808",
+          "fetchOne" : "-9223372036854775808",
+          "optionalFetchAll" : "-9223372036854775808",
+          "record" : "-9223372036854775808",
+          "recordRequired" : "-9223372036854775808"
+        },
+        "Int64" : {
+          "copiedRow" : "-9223372036854775808",
+          "cursorRow" : "nil",
+          "fetchAll" : "-9223372036854775808",
+          "fetchOne" : "-9223372036854775808",
+          "optionalFetchAll" : "-9223372036854775808",
+          "record" : "-9223372036854775808",
+          "recordRequired" : "-9223372036854775808"
+        },
+        "String" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:2d39323233333732303336383534373735383038",
+          "fetchOne" : "text:2d39323233333732303336383534373735383038",
+          "optionalFetchAll" : "text:2d39323233333732303336383534373735383038",
+          "record" : "text:2d39323233333732303336383534373735383038",
+          "recordRequired" : "text:2d39323233333732303336383534373735383038"
+        },
+        "URL" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "real:3fe0000000000000",
+      "literal" : "0.5",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "true",
+          "cursorRow" : "nil",
+          "fetchAll" : "false",
+          "fetchOne" : "false",
+          "optionalFetchAll" : "false",
+          "record" : "false",
+          "recordRequired" : "false"
+        },
+        "Data" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:302e35",
+          "fetchOne" : "blob:302e35",
+          "optionalFetchAll" : "blob:302e35",
+          "record" : "blob:302e35",
+          "recordRequired" : "blob:302e35"
+        },
+        "Date" : {
+          "copiedRow" : "date:3fe0000000000000",
+          "cursorRow" : "nil",
+          "fetchAll" : "date:3fe0000000000000",
+          "fetchOne" : "date:3fe0000000000000",
+          "optionalFetchAll" : "date:3fe0000000000000",
+          "record" : "date:3fe0000000000000",
+          "recordRequired" : "date:3fe0000000000000"
+        },
+        "Double" : {
+          "copiedRow" : "real:3fe0000000000000",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:3fe0000000000000",
+          "fetchOne" : "real:3fe0000000000000",
+          "optionalFetchAll" : "real:3fe0000000000000",
+          "record" : "real:3fe0000000000000",
+          "recordRequired" : "real:3fe0000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "0",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "Int64" : {
+          "copiedRow" : "0",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "String" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:302e35",
+          "fetchOne" : "text:302e35",
+          "optionalFetchAll" : "text:302e35",
+          "record" : "text:302e35",
+          "recordRequired" : "text:302e35"
+        },
+        "URL" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "real:3ff0000000000000",
+      "literal" : "1.0",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "true",
+          "cursorRow" : "nil",
+          "fetchAll" : "true",
+          "fetchOne" : "true",
+          "optionalFetchAll" : "true",
+          "record" : "true",
+          "recordRequired" : "true"
+        },
+        "Data" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:312e30",
+          "fetchOne" : "blob:312e30",
+          "optionalFetchAll" : "blob:312e30",
+          "record" : "blob:312e30",
+          "recordRequired" : "blob:312e30"
+        },
+        "Date" : {
+          "copiedRow" : "date:3ff0000000000000",
+          "cursorRow" : "nil",
+          "fetchAll" : "date:3ff0000000000000",
+          "fetchOne" : "date:3ff0000000000000",
+          "optionalFetchAll" : "date:3ff0000000000000",
+          "record" : "date:3ff0000000000000",
+          "recordRequired" : "date:3ff0000000000000"
+        },
+        "Double" : {
+          "copiedRow" : "real:3ff0000000000000",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:3ff0000000000000",
+          "fetchOne" : "real:3ff0000000000000",
+          "optionalFetchAll" : "real:3ff0000000000000",
+          "record" : "real:3ff0000000000000",
+          "recordRequired" : "real:3ff0000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "1",
+          "cursorRow" : "nil",
+          "fetchAll" : "1",
+          "fetchOne" : "1",
+          "optionalFetchAll" : "1",
+          "record" : "1",
+          "recordRequired" : "1"
+        },
+        "Int64" : {
+          "copiedRow" : "1",
+          "cursorRow" : "nil",
+          "fetchAll" : "1",
+          "fetchOne" : "1",
+          "optionalFetchAll" : "1",
+          "record" : "1",
+          "recordRequired" : "1"
+        },
+        "String" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:312e30",
+          "fetchOne" : "text:312e30",
+          "optionalFetchAll" : "text:312e30",
+          "record" : "text:312e30",
+          "recordRequired" : "text:312e30"
+        },
+        "URL" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "real:8000000000000000",
+      "literal" : "-0.0",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "false",
+          "cursorRow" : "nil",
+          "fetchAll" : "false",
+          "fetchOne" : "false",
+          "optionalFetchAll" : "false",
+          "record" : "false",
+          "recordRequired" : "false"
+        },
+        "Data" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:302e30",
+          "fetchOne" : "blob:302e30",
+          "optionalFetchAll" : "blob:302e30",
+          "record" : "blob:302e30",
+          "recordRequired" : "blob:302e30"
+        },
+        "Date" : {
+          "copiedRow" : "date:0000000000000000",
+          "cursorRow" : "nil",
+          "fetchAll" : "date:0000000000000000",
+          "fetchOne" : "date:0000000000000000",
+          "optionalFetchAll" : "date:0000000000000000",
+          "record" : "date:0000000000000000",
+          "recordRequired" : "date:0000000000000000"
+        },
+        "Double" : {
+          "copiedRow" : "real:8000000000000000",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:8000000000000000",
+          "fetchOne" : "real:8000000000000000",
+          "optionalFetchAll" : "real:8000000000000000",
+          "record" : "real:8000000000000000",
+          "recordRequired" : "real:8000000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "0",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "Int64" : {
+          "copiedRow" : "0",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "String" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:302e30",
+          "fetchOne" : "text:302e30",
+          "optionalFetchAll" : "text:302e30",
+          "record" : "text:302e30",
+          "recordRequired" : "text:302e30"
+        },
+        "URL" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "real:7fe1ccf385ebc8a0",
+      "literal" : "1e308",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "true",
+          "cursorRow" : "nil",
+          "fetchAll" : "true",
+          "fetchOne" : "true",
+          "optionalFetchAll" : "true",
+          "record" : "true",
+          "recordRequired" : "true"
+        },
+        "Data" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:312e30652b333038",
+          "fetchOne" : "blob:312e30652b333038",
+          "optionalFetchAll" : "blob:312e30652b333038",
+          "record" : "blob:312e30652b333038",
+          "recordRequired" : "blob:312e30652b333038"
+        },
+        "Date" : {
+          "copiedRow" : "date:7fe1ccf385ebc8a0",
+          "cursorRow" : "nil",
+          "fetchAll" : "date:7fe1ccf385ebc8a0",
+          "fetchOne" : "date:7fe1ccf385ebc8a0",
+          "optionalFetchAll" : "date:7fe1ccf385ebc8a0",
+          "record" : "date:7fe1ccf385ebc8a0",
+          "recordRequired" : "date:7fe1ccf385ebc8a0"
+        },
+        "Double" : {
+          "copiedRow" : "real:7fe1ccf385ebc8a0",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:7fe1ccf385ebc8a0",
+          "fetchOne" : "real:7fe1ccf385ebc8a0",
+          "optionalFetchAll" : "real:7fe1ccf385ebc8a0",
+          "record" : "real:7fe1ccf385ebc8a0",
+          "recordRequired" : "real:7fe1ccf385ebc8a0"
+        },
+        "Int" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "9223372036854775807",
+          "fetchOne" : "9223372036854775807",
+          "optionalFetchAll" : "9223372036854775807",
+          "record" : "9223372036854775807",
+          "recordRequired" : "9223372036854775807"
+        },
+        "Int64" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "9223372036854775807",
+          "fetchOne" : "9223372036854775807",
+          "optionalFetchAll" : "9223372036854775807",
+          "record" : "9223372036854775807",
+          "recordRequired" : "9223372036854775807"
+        },
+        "String" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:312e30652b333038",
+          "fetchOne" : "text:312e30652b333038",
+          "optionalFetchAll" : "text:312e30652b333038",
+          "record" : "text:312e30652b333038",
+          "recordRequired" : "text:312e30652b333038"
+        },
+        "URL" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "real:43e0000000000000",
+      "literal" : "9.2233720368547758e18",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "true",
+          "cursorRow" : "nil",
+          "fetchAll" : "true",
+          "fetchOne" : "true",
+          "optionalFetchAll" : "true",
+          "record" : "true",
+          "recordRequired" : "true"
+        },
+        "Data" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:392e32323333373230333638353437373538652b3138",
+          "fetchOne" : "blob:392e32323333373230333638353437373538652b3138",
+          "optionalFetchAll" : "blob:392e32323333373230333638353437373538652b3138",
+          "record" : "blob:392e32323333373230333638353437373538652b3138",
+          "recordRequired" : "blob:392e32323333373230333638353437373538652b3138"
+        },
+        "Date" : {
+          "copiedRow" : "date:43e0000000000000",
+          "cursorRow" : "nil",
+          "fetchAll" : "date:43e0000000000000",
+          "fetchOne" : "date:43e0000000000000",
+          "optionalFetchAll" : "date:43e0000000000000",
+          "record" : "date:43e0000000000000",
+          "recordRequired" : "date:43e0000000000000"
+        },
+        "Double" : {
+          "copiedRow" : "real:43e0000000000000",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:43e0000000000000",
+          "fetchOne" : "real:43e0000000000000",
+          "optionalFetchAll" : "real:43e0000000000000",
+          "record" : "real:43e0000000000000",
+          "recordRequired" : "real:43e0000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "9223372036854775807",
+          "fetchOne" : "9223372036854775807",
+          "optionalFetchAll" : "9223372036854775807",
+          "record" : "9223372036854775807",
+          "recordRequired" : "9223372036854775807"
+        },
+        "Int64" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "9223372036854775807",
+          "fetchOne" : "9223372036854775807",
+          "optionalFetchAll" : "9223372036854775807",
+          "record" : "9223372036854775807",
+          "recordRequired" : "9223372036854775807"
+        },
+        "String" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:392e32323333373230333638353437373538652b3138",
+          "fetchOne" : "text:392e32323333373230333638353437373538652b3138",
+          "optionalFetchAll" : "text:392e32323333373230333638353437373538652b3138",
+          "record" : "text:392e32323333373230333638353437373538652b3138",
+          "recordRequired" : "text:392e32323333373230333638353437373538652b3138"
+        },
+        "URL" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "real:3ff0000000000001",
+      "literal" : "1.0000000000000002",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "true",
+          "cursorRow" : "nil",
+          "fetchAll" : "true",
+          "fetchOne" : "true",
+          "optionalFetchAll" : "true",
+          "record" : "true",
+          "recordRequired" : "true"
+        },
+        "Data" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:312e30303030303030303030303030303032",
+          "fetchOne" : "blob:312e30303030303030303030303030303032",
+          "optionalFetchAll" : "blob:312e30303030303030303030303030303032",
+          "record" : "blob:312e30303030303030303030303030303032",
+          "recordRequired" : "blob:312e30303030303030303030303030303032"
+        },
+        "Date" : {
+          "copiedRow" : "date:3ff0000000000000",
+          "cursorRow" : "nil",
+          "fetchAll" : "date:3ff0000000000000",
+          "fetchOne" : "date:3ff0000000000000",
+          "optionalFetchAll" : "date:3ff0000000000000",
+          "record" : "date:3ff0000000000000",
+          "recordRequired" : "date:3ff0000000000000"
+        },
+        "Double" : {
+          "copiedRow" : "real:3ff0000000000001",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:3ff0000000000001",
+          "fetchOne" : "real:3ff0000000000001",
+          "optionalFetchAll" : "real:3ff0000000000001",
+          "record" : "real:3ff0000000000001",
+          "recordRequired" : "real:3ff0000000000001"
+        },
+        "Int" : {
+          "copiedRow" : "1",
+          "cursorRow" : "nil",
+          "fetchAll" : "1",
+          "fetchOne" : "1",
+          "optionalFetchAll" : "1",
+          "record" : "1",
+          "recordRequired" : "1"
+        },
+        "Int64" : {
+          "copiedRow" : "1",
+          "cursorRow" : "nil",
+          "fetchAll" : "1",
+          "fetchOne" : "1",
+          "optionalFetchAll" : "1",
+          "record" : "1",
+          "recordRequired" : "1"
+        },
+        "String" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:312e30303030303030303030303030303032",
+          "fetchOne" : "text:312e30303030303030303030303030303032",
+          "optionalFetchAll" : "text:312e30303030303030303030303030303032",
+          "record" : "text:312e30303030303030303030303030303032",
+          "recordRequired" : "text:312e30303030303030303030303030303032"
+        },
+        "URL" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "text:31",
+      "literal" : "'1'",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "true",
+          "fetchOne" : "true",
+          "optionalFetchAll" : "true",
+          "record" : "true",
+          "recordRequired" : "true"
+        },
+        "Data" : {
+          "copiedRow" : "blob:31",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:31",
+          "fetchOne" : "blob:31",
+          "optionalFetchAll" : "blob:31",
+          "record" : "blob:31",
+          "recordRequired" : "blob:31"
+        },
+        "Date" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "Double" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:3ff0000000000000",
+          "fetchOne" : "real:3ff0000000000000",
+          "optionalFetchAll" : "real:3ff0000000000000",
+          "record" : "real:3ff0000000000000",
+          "recordRequired" : "real:3ff0000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "1",
+          "fetchOne" : "1",
+          "optionalFetchAll" : "1",
+          "record" : "1",
+          "recordRequired" : "1"
+        },
+        "Int64" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "1",
+          "fetchOne" : "1",
+          "optionalFetchAll" : "1",
+          "record" : "1",
+          "recordRequired" : "1"
+        },
+        "String" : {
+          "copiedRow" : "text:31",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:31",
+          "fetchOne" : "text:31",
+          "optionalFetchAll" : "text:31",
+          "record" : "text:31",
+          "recordRequired" : "text:31"
+        },
+        "URL" : {
+          "copiedRow" : "url:31",
+          "cursorRow" : "nil",
+          "fetchAll" : "url:31",
+          "fetchOne" : "url:31",
+          "optionalFetchAll" : "url:31",
+          "record" : "url:31",
+          "recordRequired" : "url:31"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "text:30",
+      "literal" : "'0'",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "false",
+          "fetchOne" : "false",
+          "optionalFetchAll" : "false",
+          "record" : "false",
+          "recordRequired" : "false"
+        },
+        "Data" : {
+          "copiedRow" : "blob:30",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:30",
+          "fetchOne" : "blob:30",
+          "optionalFetchAll" : "blob:30",
+          "record" : "blob:30",
+          "recordRequired" : "blob:30"
+        },
+        "Date" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "Double" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:0000000000000000",
+          "fetchOne" : "real:0000000000000000",
+          "optionalFetchAll" : "real:0000000000000000",
+          "record" : "real:0000000000000000",
+          "recordRequired" : "real:0000000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "Int64" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "String" : {
+          "copiedRow" : "text:30",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:30",
+          "fetchOne" : "text:30",
+          "optionalFetchAll" : "text:30",
+          "record" : "text:30",
+          "recordRequired" : "text:30"
+        },
+        "URL" : {
+          "copiedRow" : "url:30",
+          "cursorRow" : "nil",
+          "fetchAll" : "url:30",
+          "fetchOne" : "url:30",
+          "optionalFetchAll" : "url:30",
+          "record" : "url:30",
+          "recordRequired" : "url:30"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "text:616263",
+      "literal" : "'abc'",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "false",
+          "fetchOne" : "false",
+          "optionalFetchAll" : "false",
+          "record" : "false",
+          "recordRequired" : "false"
+        },
+        "Data" : {
+          "copiedRow" : "blob:616263",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:616263",
+          "fetchOne" : "blob:616263",
+          "optionalFetchAll" : "blob:616263",
+          "record" : "blob:616263",
+          "recordRequired" : "blob:616263"
+        },
+        "Date" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "Double" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:0000000000000000",
+          "fetchOne" : "real:0000000000000000",
+          "optionalFetchAll" : "real:0000000000000000",
+          "record" : "real:0000000000000000",
+          "recordRequired" : "real:0000000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "Int64" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "String" : {
+          "copiedRow" : "text:616263",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:616263",
+          "fetchOne" : "text:616263",
+          "optionalFetchAll" : "text:616263",
+          "record" : "text:616263",
+          "recordRequired" : "text:616263"
+        },
+        "URL" : {
+          "copiedRow" : "url:616263",
+          "cursorRow" : "nil",
+          "fetchAll" : "url:616263",
+          "fetchOne" : "url:616263",
+          "optionalFetchAll" : "url:616263",
+          "record" : "url:616263",
+          "recordRequired" : "url:616263"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "text:",
+      "literal" : "''",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "false",
+          "fetchOne" : "false",
+          "optionalFetchAll" : "false",
+          "record" : "false",
+          "recordRequired" : "false"
+        },
+        "Data" : {
+          "copiedRow" : "blob:",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:",
+          "fetchOne" : "blob:",
+          "optionalFetchAll" : "blob:",
+          "record" : "blob:",
+          "recordRequired" : "blob:"
+        },
+        "Date" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "Double" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:0000000000000000",
+          "fetchOne" : "real:0000000000000000",
+          "optionalFetchAll" : "real:0000000000000000",
+          "record" : "real:0000000000000000",
+          "recordRequired" : "real:0000000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "Int64" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "String" : {
+          "copiedRow" : "text:",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:",
+          "fetchOne" : "text:",
+          "optionalFetchAll" : "text:",
+          "record" : "text:",
+          "recordRequired" : "text:"
+        },
+        "URL" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "text:203132",
+      "literal" : "' 12'",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "true",
+          "fetchOne" : "true",
+          "optionalFetchAll" : "true",
+          "record" : "true",
+          "recordRequired" : "true"
+        },
+        "Data" : {
+          "copiedRow" : "blob:203132",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:203132",
+          "fetchOne" : "blob:203132",
+          "optionalFetchAll" : "blob:203132",
+          "record" : "blob:203132",
+          "recordRequired" : "blob:203132"
+        },
+        "Date" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "Double" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:4028000000000000",
+          "fetchOne" : "real:4028000000000000",
+          "optionalFetchAll" : "real:4028000000000000",
+          "record" : "real:4028000000000000",
+          "recordRequired" : "real:4028000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "12",
+          "fetchOne" : "12",
+          "optionalFetchAll" : "12",
+          "record" : "12",
+          "recordRequired" : "12"
+        },
+        "Int64" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "12",
+          "fetchOne" : "12",
+          "optionalFetchAll" : "12",
+          "record" : "12",
+          "recordRequired" : "12"
+        },
+        "String" : {
+          "copiedRow" : "text:203132",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:203132",
+          "fetchOne" : "text:203132",
+          "optionalFetchAll" : "text:203132",
+          "record" : "text:203132",
+          "recordRequired" : "text:203132"
+        },
+        "URL" : {
+          "copiedRow" : "url:2532303132",
+          "cursorRow" : "nil",
+          "fetchAll" : "url:2532303132",
+          "fetchOne" : "url:2532303132",
+          "optionalFetchAll" : "url:2532303132",
+          "record" : "url:2532303132",
+          "recordRequired" : "url:2532303132"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "text:3132616263",
+      "literal" : "'12abc'",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "true",
+          "fetchOne" : "true",
+          "optionalFetchAll" : "true",
+          "record" : "true",
+          "recordRequired" : "true"
+        },
+        "Data" : {
+          "copiedRow" : "blob:3132616263",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:3132616263",
+          "fetchOne" : "blob:3132616263",
+          "optionalFetchAll" : "blob:3132616263",
+          "record" : "blob:3132616263",
+          "recordRequired" : "blob:3132616263"
+        },
+        "Date" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "Double" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:4028000000000000",
+          "fetchOne" : "real:4028000000000000",
+          "optionalFetchAll" : "real:4028000000000000",
+          "record" : "real:4028000000000000",
+          "recordRequired" : "real:4028000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "12",
+          "fetchOne" : "12",
+          "optionalFetchAll" : "12",
+          "record" : "12",
+          "recordRequired" : "12"
+        },
+        "Int64" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "12",
+          "fetchOne" : "12",
+          "optionalFetchAll" : "12",
+          "record" : "12",
+          "recordRequired" : "12"
+        },
+        "String" : {
+          "copiedRow" : "text:3132616263",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:3132616263",
+          "fetchOne" : "text:3132616263",
+          "optionalFetchAll" : "text:3132616263",
+          "record" : "text:3132616263",
+          "recordRequired" : "text:3132616263"
+        },
+        "URL" : {
+          "copiedRow" : "url:3132616263",
+          "cursorRow" : "nil",
+          "fetchAll" : "url:3132616263",
+          "fetchOne" : "url:3132616263",
+          "optionalFetchAll" : "url:3132616263",
+          "record" : "url:3132616263",
+          "recordRequired" : "url:3132616263"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "text:74727565",
+      "literal" : "'true'",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "false",
+          "fetchOne" : "false",
+          "optionalFetchAll" : "false",
+          "record" : "false",
+          "recordRequired" : "false"
+        },
+        "Data" : {
+          "copiedRow" : "blob:74727565",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:74727565",
+          "fetchOne" : "blob:74727565",
+          "optionalFetchAll" : "blob:74727565",
+          "record" : "blob:74727565",
+          "recordRequired" : "blob:74727565"
+        },
+        "Date" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "Double" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:0000000000000000",
+          "fetchOne" : "real:0000000000000000",
+          "optionalFetchAll" : "real:0000000000000000",
+          "record" : "real:0000000000000000",
+          "recordRequired" : "real:0000000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "Int64" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "String" : {
+          "copiedRow" : "text:74727565",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:74727565",
+          "fetchOne" : "text:74727565",
+          "optionalFetchAll" : "text:74727565",
+          "record" : "text:74727565",
+          "recordRequired" : "text:74727565"
+        },
+        "URL" : {
+          "copiedRow" : "url:74727565",
+          "cursorRow" : "nil",
+          "fetchAll" : "url:74727565",
+          "fetchOne" : "url:74727565",
+          "optionalFetchAll" : "url:74727565",
+          "record" : "url:74727565",
+          "recordRequired" : "url:74727565"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "text:322e35",
+      "literal" : "'2.5'",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "true",
+          "fetchOne" : "true",
+          "optionalFetchAll" : "true",
+          "record" : "true",
+          "recordRequired" : "true"
+        },
+        "Data" : {
+          "copiedRow" : "blob:322e35",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:322e35",
+          "fetchOne" : "blob:322e35",
+          "optionalFetchAll" : "blob:322e35",
+          "record" : "blob:322e35",
+          "recordRequired" : "blob:322e35"
+        },
+        "Date" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "Double" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:4004000000000000",
+          "fetchOne" : "real:4004000000000000",
+          "optionalFetchAll" : "real:4004000000000000",
+          "record" : "real:4004000000000000",
+          "recordRequired" : "real:4004000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "2",
+          "fetchOne" : "2",
+          "optionalFetchAll" : "2",
+          "record" : "2",
+          "recordRequired" : "2"
+        },
+        "Int64" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "2",
+          "fetchOne" : "2",
+          "optionalFetchAll" : "2",
+          "record" : "2",
+          "recordRequired" : "2"
+        },
+        "String" : {
+          "copiedRow" : "text:322e35",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:322e35",
+          "fetchOne" : "text:322e35",
+          "optionalFetchAll" : "text:322e35",
+          "record" : "text:322e35",
+          "recordRequired" : "text:322e35"
+        },
+        "URL" : {
+          "copiedRow" : "url:322e35",
+          "cursorRow" : "nil",
+          "fetchAll" : "url:322e35",
+          "fetchOne" : "url:322e35",
+          "optionalFetchAll" : "url:322e35",
+          "record" : "url:322e35",
+          "recordRequired" : "url:322e35"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "text:323032342d30312d30322030333a30343a30352e363738",
+      "literal" : "'2024-01-02 03:04:05.678'",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "true",
+          "fetchOne" : "true",
+          "optionalFetchAll" : "true",
+          "record" : "true",
+          "recordRequired" : "true"
+        },
+        "Data" : {
+          "copiedRow" : "blob:323032342d30312d30322030333a30343a30352e363738",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:323032342d30312d30322030333a30343a30352e363738",
+          "fetchOne" : "blob:323032342d30312d30322030333a30343a30352e363738",
+          "optionalFetchAll" : "blob:323032342d30312d30322030333a30343a30352e363738",
+          "record" : "blob:323032342d30312d30322030333a30343a30352e363738",
+          "recordRequired" : "blob:323032342d30312d30322030333a30343a30352e363738"
+        },
+        "Date" : {
+          "copiedRow" : "date:41d964df496b645a",
+          "cursorRow" : "nil",
+          "fetchAll" : "date:41d964df496b645a",
+          "fetchOne" : "date:41d964df496b645a",
+          "optionalFetchAll" : "date:41d964df496b645a",
+          "record" : "date:41d964df496b645a",
+          "recordRequired" : "date:41d964df496b645a"
+        },
+        "Double" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:409fa00000000000",
+          "fetchOne" : "real:409fa00000000000",
+          "optionalFetchAll" : "real:409fa00000000000",
+          "record" : "real:409fa00000000000",
+          "recordRequired" : "real:409fa00000000000"
+        },
+        "Int" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "2024",
+          "fetchOne" : "2024",
+          "optionalFetchAll" : "2024",
+          "record" : "2024",
+          "recordRequired" : "2024"
+        },
+        "Int64" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "2024",
+          "fetchOne" : "2024",
+          "optionalFetchAll" : "2024",
+          "record" : "2024",
+          "recordRequired" : "2024"
+        },
+        "String" : {
+          "copiedRow" : "text:323032342d30312d30322030333a30343a30352e363738",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:323032342d30312d30322030333a30343a30352e363738",
+          "fetchOne" : "text:323032342d30312d30322030333a30343a30352e363738",
+          "optionalFetchAll" : "text:323032342d30312d30322030333a30343a30352e363738",
+          "record" : "text:323032342d30312d30322030333a30343a30352e363738",
+          "recordRequired" : "text:323032342d30312d30322030333a30343a30352e363738"
+        },
+        "URL" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "text:323032342d30312d30325430333a30343a30352e363738395a",
+      "literal" : "'2024-01-02T03:04:05.6789Z'",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "true",
+          "fetchOne" : "true",
+          "optionalFetchAll" : "true",
+          "record" : "true",
+          "recordRequired" : "true"
+        },
+        "Data" : {
+          "copiedRow" : "blob:323032342d30312d30325430333a30343a30352e363738395a",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:323032342d30312d30325430333a30343a30352e363738395a",
+          "fetchOne" : "blob:323032342d30312d30325430333a30343a30352e363738395a",
+          "optionalFetchAll" : "blob:323032342d30312d30325430333a30343a30352e363738395a",
+          "record" : "blob:323032342d30312d30325430333a30343a30352e363738395a",
+          "recordRequired" : "blob:323032342d30312d30325430333a30343a30352e363738395a"
+        },
+        "Date" : {
+          "copiedRow" : "date:41d964df496b645a",
+          "cursorRow" : "nil",
+          "fetchAll" : "date:41d964df496b645a",
+          "fetchOne" : "date:41d964df496b645a",
+          "optionalFetchAll" : "date:41d964df496b645a",
+          "record" : "date:41d964df496b645a",
+          "recordRequired" : "date:41d964df496b645a"
+        },
+        "Double" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:409fa00000000000",
+          "fetchOne" : "real:409fa00000000000",
+          "optionalFetchAll" : "real:409fa00000000000",
+          "record" : "real:409fa00000000000",
+          "recordRequired" : "real:409fa00000000000"
+        },
+        "Int" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "2024",
+          "fetchOne" : "2024",
+          "optionalFetchAll" : "2024",
+          "record" : "2024",
+          "recordRequired" : "2024"
+        },
+        "Int64" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "2024",
+          "fetchOne" : "2024",
+          "optionalFetchAll" : "2024",
+          "record" : "2024",
+          "recordRequired" : "2024"
+        },
+        "String" : {
+          "copiedRow" : "text:323032342d30312d30325430333a30343a30352e363738395a",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:323032342d30312d30325430333a30343a30352e363738395a",
+          "fetchOne" : "text:323032342d30312d30325430333a30343a30352e363738395a",
+          "optionalFetchAll" : "text:323032342d30312d30325430333a30343a30352e363738395a",
+          "record" : "text:323032342d30312d30325430333a30343a30352e363738395a",
+          "recordRequired" : "text:323032342d30312d30325430333a30343a30352e363738395a"
+        },
+        "URL" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "text:323032342d30312d3032",
+      "literal" : "'2024-01-02'",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "true",
+          "fetchOne" : "true",
+          "optionalFetchAll" : "true",
+          "record" : "true",
+          "recordRequired" : "true"
+        },
+        "Data" : {
+          "copiedRow" : "blob:323032342d30312d3032",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:323032342d30312d3032",
+          "fetchOne" : "blob:323032342d30312d3032",
+          "optionalFetchAll" : "blob:323032342d30312d3032",
+          "record" : "blob:323032342d30312d3032",
+          "recordRequired" : "blob:323032342d30312d3032"
+        },
+        "Date" : {
+          "copiedRow" : "date:41d964d480000000",
+          "cursorRow" : "nil",
+          "fetchAll" : "date:41d964d480000000",
+          "fetchOne" : "date:41d964d480000000",
+          "optionalFetchAll" : "date:41d964d480000000",
+          "record" : "date:41d964d480000000",
+          "recordRequired" : "date:41d964d480000000"
+        },
+        "Double" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:409fa00000000000",
+          "fetchOne" : "real:409fa00000000000",
+          "optionalFetchAll" : "real:409fa00000000000",
+          "record" : "real:409fa00000000000",
+          "recordRequired" : "real:409fa00000000000"
+        },
+        "Int" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "2024",
+          "fetchOne" : "2024",
+          "optionalFetchAll" : "2024",
+          "record" : "2024",
+          "recordRequired" : "2024"
+        },
+        "Int64" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "2024",
+          "fetchOne" : "2024",
+          "optionalFetchAll" : "2024",
+          "record" : "2024",
+          "recordRequired" : "2024"
+        },
+        "String" : {
+          "copiedRow" : "text:323032342d30312d3032",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:323032342d30312d3032",
+          "fetchOne" : "text:323032342d30312d3032",
+          "optionalFetchAll" : "text:323032342d30312d3032",
+          "record" : "text:323032342d30312d3032",
+          "recordRequired" : "text:323032342d30312d3032"
+        },
+        "URL" : {
+          "copiedRow" : "url:323032342d30312d3032",
+          "cursorRow" : "nil",
+          "fetchAll" : "url:323032342d30312d3032",
+          "fetchOne" : "url:323032342d30312d3032",
+          "optionalFetchAll" : "url:323032342d30312d3032",
+          "record" : "url:323032342d30312d3032",
+          "recordRequired" : "url:323032342d30312d3032"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "text:31323a30303a3030",
+      "literal" : "'12:00:00'",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "true",
+          "fetchOne" : "true",
+          "optionalFetchAll" : "true",
+          "record" : "true",
+          "recordRequired" : "true"
+        },
+        "Data" : {
+          "copiedRow" : "blob:31323a30303a3030",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:31323a30303a3030",
+          "fetchOne" : "blob:31323a30303a3030",
+          "optionalFetchAll" : "blob:31323a30303a3030",
+          "record" : "blob:31323a30303a3030",
+          "recordRequired" : "blob:31323a30303a3030"
+        },
+        "Date" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "Double" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:4028000000000000",
+          "fetchOne" : "real:4028000000000000",
+          "optionalFetchAll" : "real:4028000000000000",
+          "record" : "real:4028000000000000",
+          "recordRequired" : "real:4028000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "12",
+          "fetchOne" : "12",
+          "optionalFetchAll" : "12",
+          "record" : "12",
+          "recordRequired" : "12"
+        },
+        "Int64" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "12",
+          "fetchOne" : "12",
+          "optionalFetchAll" : "12",
+          "record" : "12",
+          "recordRequired" : "12"
+        },
+        "String" : {
+          "copiedRow" : "text:31323a30303a3030",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:31323a30303a3030",
+          "fetchOne" : "text:31323a30303a3030",
+          "optionalFetchAll" : "text:31323a30303a3030",
+          "record" : "text:31323a30303a3030",
+          "recordRequired" : "text:31323a30303a3030"
+        },
+        "URL" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "text:45363231453146382d433336432d343935412d393346432d304332343741334536453546",
+      "literal" : "'E621E1F8-C36C-495A-93FC-0C247A3E6E5F'",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "false",
+          "fetchOne" : "false",
+          "optionalFetchAll" : "false",
+          "record" : "false",
+          "recordRequired" : "false"
+        },
+        "Data" : {
+          "copiedRow" : "blob:45363231453146382d433336432d343935412d393346432d304332343741334536453546",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:45363231453146382d433336432d343935412d393346432d304332343741334536453546",
+          "fetchOne" : "blob:45363231453146382d433336432d343935412d393346432d304332343741334536453546",
+          "optionalFetchAll" : "blob:45363231453146382d433336432d343935412d393346432d304332343741334536453546",
+          "record" : "blob:45363231453146382d433336432d343935412d393346432d304332343741334536453546",
+          "recordRequired" : "blob:45363231453146382d433336432d343935412d393346432d304332343741334536453546"
+        },
+        "Date" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "Double" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:0000000000000000",
+          "fetchOne" : "real:0000000000000000",
+          "optionalFetchAll" : "real:0000000000000000",
+          "record" : "real:0000000000000000",
+          "recordRequired" : "real:0000000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "Int64" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "String" : {
+          "copiedRow" : "text:45363231453146382d433336432d343935412d393346432d304332343741334536453546",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:45363231453146382d433336432d343935412d393346432d304332343741334536453546",
+          "fetchOne" : "text:45363231453146382d433336432d343935412d393346432d304332343741334536453546",
+          "optionalFetchAll" : "text:45363231453146382d433336432d343935412d393346432d304332343741334536453546",
+          "record" : "text:45363231453146382d433336432d343935412d393346432d304332343741334536453546",
+          "recordRequired" : "text:45363231453146382d433336432d343935412d393346432d304332343741334536453546"
+        },
+        "URL" : {
+          "copiedRow" : "url:45363231453146382d433336432d343935412d393346432d304332343741334536453546",
+          "cursorRow" : "nil",
+          "fetchAll" : "url:45363231453146382d433336432d343935412d393346432d304332343741334536453546",
+          "fetchOne" : "url:45363231453146382d433336432d343935412d393346432d304332343741334536453546",
+          "optionalFetchAll" : "url:45363231453146382d433336432d343935412d393346432d304332343741334536453546",
+          "record" : "url:45363231453146382d433336432d343935412d393346432d304332343741334536453546",
+          "recordRequired" : "url:45363231453146382d433336432d343935412d393346432d304332343741334536453546"
+        },
+        "UUID" : {
+          "copiedRow" : "uuid:E621E1F8-C36C-495A-93FC-0C247A3E6E5F",
+          "cursorRow" : "nil",
+          "fetchAll" : "uuid:E621E1F8-C36C-495A-93FC-0C247A3E6E5F",
+          "fetchOne" : "uuid:E621E1F8-C36C-495A-93FC-0C247A3E6E5F",
+          "optionalFetchAll" : "uuid:E621E1F8-C36C-495A-93FC-0C247A3E6E5F",
+          "record" : "uuid:E621E1F8-C36C-495A-93FC-0C247A3E6E5F",
+          "recordRequired" : "uuid:E621E1F8-C36C-495A-93FC-0C247A3E6E5F"
+        }
+      }
+    },
+    {
+      "cell" : "text:65363231653166382d633336632d343935612d393366632d306332343761336536653566",
+      "literal" : "'e621e1f8-c36c-495a-93fc-0c247a3e6e5f'",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "false",
+          "fetchOne" : "false",
+          "optionalFetchAll" : "false",
+          "record" : "false",
+          "recordRequired" : "false"
+        },
+        "Data" : {
+          "copiedRow" : "blob:65363231653166382d633336632d343935612d393366632d306332343761336536653566",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:65363231653166382d633336632d343935612d393366632d306332343761336536653566",
+          "fetchOne" : "blob:65363231653166382d633336632d343935612d393366632d306332343761336536653566",
+          "optionalFetchAll" : "blob:65363231653166382d633336632d343935612d393366632d306332343761336536653566",
+          "record" : "blob:65363231653166382d633336632d343935612d393366632d306332343761336536653566",
+          "recordRequired" : "blob:65363231653166382d633336632d343935612d393366632d306332343761336536653566"
+        },
+        "Date" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "Double" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:0000000000000000",
+          "fetchOne" : "real:0000000000000000",
+          "optionalFetchAll" : "real:0000000000000000",
+          "record" : "real:0000000000000000",
+          "recordRequired" : "real:0000000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "Int64" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "String" : {
+          "copiedRow" : "text:65363231653166382d633336632d343935612d393366632d306332343761336536653566",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:65363231653166382d633336632d343935612d393366632d306332343761336536653566",
+          "fetchOne" : "text:65363231653166382d633336632d343935612d393366632d306332343761336536653566",
+          "optionalFetchAll" : "text:65363231653166382d633336632d343935612d393366632d306332343761336536653566",
+          "record" : "text:65363231653166382d633336632d343935612d393366632d306332343761336536653566",
+          "recordRequired" : "text:65363231653166382d633336632d343935612d393366632d306332343761336536653566"
+        },
+        "URL" : {
+          "copiedRow" : "url:65363231653166382d633336632d343935612d393366632d306332343761336536653566",
+          "cursorRow" : "nil",
+          "fetchAll" : "url:65363231653166382d633336632d343935612d393366632d306332343761336536653566",
+          "fetchOne" : "url:65363231653166382d633336632d343935612d393366632d306332343761336536653566",
+          "optionalFetchAll" : "url:65363231653166382d633336632d343935612d393366632d306332343761336536653566",
+          "record" : "url:65363231653166382d633336632d343935612d393366632d306332343761336536653566",
+          "recordRequired" : "url:65363231653166382d633336632d343935612d393366632d306332343761336536653566"
+        },
+        "UUID" : {
+          "copiedRow" : "uuid:E621E1F8-C36C-495A-93FC-0C247A3E6E5F",
+          "cursorRow" : "nil",
+          "fetchAll" : "uuid:E621E1F8-C36C-495A-93FC-0C247A3E6E5F",
+          "fetchOne" : "uuid:E621E1F8-C36C-495A-93FC-0C247A3E6E5F",
+          "optionalFetchAll" : "uuid:E621E1F8-C36C-495A-93FC-0C247A3E6E5F",
+          "record" : "uuid:E621E1F8-C36C-495A-93FC-0C247A3E6E5F",
+          "recordRequired" : "uuid:E621E1F8-C36C-495A-93FC-0C247A3E6E5F"
+        }
+      }
+    },
+    {
+      "cell" : "text:68747470733a2f2f612e6578616d706c652f782079",
+      "literal" : "'https://a.example/x y'",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "false",
+          "fetchOne" : "false",
+          "optionalFetchAll" : "false",
+          "record" : "false",
+          "recordRequired" : "false"
+        },
+        "Data" : {
+          "copiedRow" : "blob:68747470733a2f2f612e6578616d706c652f782079",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:68747470733a2f2f612e6578616d706c652f782079",
+          "fetchOne" : "blob:68747470733a2f2f612e6578616d706c652f782079",
+          "optionalFetchAll" : "blob:68747470733a2f2f612e6578616d706c652f782079",
+          "record" : "blob:68747470733a2f2f612e6578616d706c652f782079",
+          "recordRequired" : "blob:68747470733a2f2f612e6578616d706c652f782079"
+        },
+        "Date" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "Double" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:0000000000000000",
+          "fetchOne" : "real:0000000000000000",
+          "optionalFetchAll" : "real:0000000000000000",
+          "record" : "real:0000000000000000",
+          "recordRequired" : "real:0000000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "Int64" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "String" : {
+          "copiedRow" : "text:68747470733a2f2f612e6578616d706c652f782079",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:68747470733a2f2f612e6578616d706c652f782079",
+          "fetchOne" : "text:68747470733a2f2f612e6578616d706c652f782079",
+          "optionalFetchAll" : "text:68747470733a2f2f612e6578616d706c652f782079",
+          "record" : "text:68747470733a2f2f612e6578616d706c652f782079",
+          "recordRequired" : "text:68747470733a2f2f612e6578616d706c652f782079"
+        },
+        "URL" : {
+          "copiedRow" : "url:68747470733a2f2f612e6578616d706c652f7825323079",
+          "cursorRow" : "nil",
+          "fetchAll" : "url:68747470733a2f2f612e6578616d706c652f7825323079",
+          "fetchOne" : "url:68747470733a2f2f612e6578616d706c652f7825323079",
+          "optionalFetchAll" : "url:68747470733a2f2f612e6578616d706c652f7825323079",
+          "record" : "url:68747470733a2f2f612e6578616d706c652f7825323079",
+          "recordRequired" : "url:68747470733a2f2f612e6578616d706c652f7825323079"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "text:610062",
+      "literal" : "'a' || char(0) || 'b'",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "false",
+          "fetchOne" : "false",
+          "optionalFetchAll" : "false",
+          "record" : "false",
+          "recordRequired" : "false"
+        },
+        "Data" : {
+          "copiedRow" : "blob:610062",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:610062",
+          "fetchOne" : "blob:610062",
+          "optionalFetchAll" : "blob:610062",
+          "record" : "blob:610062",
+          "recordRequired" : "blob:610062"
+        },
+        "Date" : {
+          "all" : "trap: SQLiteDateParser assert (debug)"
+        },
+        "Double" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:0000000000000000",
+          "fetchOne" : "real:0000000000000000",
+          "optionalFetchAll" : "real:0000000000000000",
+          "record" : "real:0000000000000000",
+          "recordRequired" : "real:0000000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "Int64" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "String" : {
+          "copiedRow" : "text:610062",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:610062",
+          "fetchOne" : "text:610062",
+          "optionalFetchAll" : "text:610062",
+          "record" : "text:610062",
+          "recordRequired" : "text:610062"
+        },
+        "URL" : {
+          "copiedRow" : "url:6125303062",
+          "cursorRow" : "nil",
+          "fetchAll" : "url:6125303062",
+          "fetchOne" : "url:6125303062",
+          "optionalFetchAll" : "url:6125303062",
+          "record" : "url:6125303062",
+          "recordRequired" : "url:6125303062"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "blob:",
+      "literal" : "x''",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "false",
+          "fetchOne" : "false",
+          "optionalFetchAll" : "false",
+          "record" : "false",
+          "recordRequired" : "false"
+        },
+        "Data" : {
+          "copiedRow" : "blob:",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:",
+          "fetchOne" : "blob:",
+          "optionalFetchAll" : "blob:",
+          "record" : "blob:",
+          "recordRequired" : "blob:"
+        },
+        "Date" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "Double" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:0000000000000000",
+          "fetchOne" : "real:0000000000000000",
+          "optionalFetchAll" : "real:0000000000000000",
+          "record" : "real:0000000000000000",
+          "recordRequired" : "real:0000000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "Int64" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "String" : {
+          "copiedRow" : "text:",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:",
+          "fetchOne" : "text:",
+          "optionalFetchAll" : "text:",
+          "record" : "text:",
+          "recordRequired" : "text:"
+        },
+        "URL" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "blob:00",
+      "literal" : "x'00'",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "false",
+          "fetchOne" : "false",
+          "optionalFetchAll" : "false",
+          "record" : "false",
+          "recordRequired" : "false"
+        },
+        "Data" : {
+          "copiedRow" : "blob:00",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:00",
+          "fetchOne" : "blob:00",
+          "optionalFetchAll" : "blob:00",
+          "record" : "blob:00",
+          "recordRequired" : "blob:00"
+        },
+        "Date" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "Double" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:0000000000000000",
+          "fetchOne" : "real:0000000000000000",
+          "optionalFetchAll" : "real:0000000000000000",
+          "record" : "real:0000000000000000",
+          "recordRequired" : "real:0000000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "Int64" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "String" : {
+          "copiedRow" : "text:00",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:00",
+          "fetchOne" : "text:00",
+          "optionalFetchAll" : "text:00",
+          "record" : "text:00",
+          "recordRequired" : "text:00"
+        },
+        "URL" : {
+          "copiedRow" : "url:253030",
+          "cursorRow" : "nil",
+          "fetchAll" : "url:253030",
+          "fetchOne" : "url:253030",
+          "optionalFetchAll" : "url:253030",
+          "record" : "url:253030",
+          "recordRequired" : "url:253030"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "blob:616263",
+      "literal" : "x'616263'",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "false",
+          "fetchOne" : "false",
+          "optionalFetchAll" : "false",
+          "record" : "false",
+          "recordRequired" : "false"
+        },
+        "Data" : {
+          "copiedRow" : "blob:616263",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:616263",
+          "fetchOne" : "blob:616263",
+          "optionalFetchAll" : "blob:616263",
+          "record" : "blob:616263",
+          "recordRequired" : "blob:616263"
+        },
+        "Date" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "Double" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:0000000000000000",
+          "fetchOne" : "real:0000000000000000",
+          "optionalFetchAll" : "real:0000000000000000",
+          "record" : "real:0000000000000000",
+          "recordRequired" : "real:0000000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "Int64" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "String" : {
+          "copiedRow" : "text:616263",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:616263",
+          "fetchOne" : "text:616263",
+          "optionalFetchAll" : "text:616263",
+          "record" : "text:616263",
+          "recordRequired" : "text:616263"
+        },
+        "URL" : {
+          "copiedRow" : "url:616263",
+          "cursorRow" : "nil",
+          "fetchAll" : "url:616263",
+          "fetchOne" : "url:616263",
+          "optionalFetchAll" : "url:616263",
+          "record" : "url:616263",
+          "recordRequired" : "url:616263"
+        },
+        "UUID" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        }
+      }
+    },
+    {
+      "cell" : "blob:e621e1f8c36c495a93fc0c247a3e6e5f",
+      "literal" : "x'E621E1F8C36C495A93FC0C247A3E6E5F'",
+      "reads" : {
+        "Bool" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "false",
+          "fetchOne" : "false",
+          "optionalFetchAll" : "false",
+          "record" : "false",
+          "recordRequired" : "false"
+        },
+        "Data" : {
+          "copiedRow" : "blob:e621e1f8c36c495a93fc0c247a3e6e5f",
+          "cursorRow" : "nil",
+          "fetchAll" : "blob:e621e1f8c36c495a93fc0c247a3e6e5f",
+          "fetchOne" : "blob:e621e1f8c36c495a93fc0c247a3e6e5f",
+          "optionalFetchAll" : "blob:e621e1f8c36c495a93fc0c247a3e6e5f",
+          "record" : "blob:e621e1f8c36c495a93fc0c247a3e6e5f",
+          "recordRequired" : "blob:e621e1f8c36c495a93fc0c247a3e6e5f"
+        },
+        "Date" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "Double" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "real:0000000000000000",
+          "fetchOne" : "real:0000000000000000",
+          "optionalFetchAll" : "real:0000000000000000",
+          "record" : "real:0000000000000000",
+          "recordRequired" : "real:0000000000000000"
+        },
+        "Int" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "Int64" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "0",
+          "fetchOne" : "0",
+          "optionalFetchAll" : "0",
+          "record" : "0",
+          "recordRequired" : "0"
+        },
+        "String" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "text:efbfbd21efbfbdefbfbdefbfbd6c495aefbfbdefbfbd0c247a3e6e5f",
+          "fetchOne" : "text:efbfbd21efbfbdefbfbdefbfbd6c495aefbfbdefbfbd0c247a3e6e5f",
+          "optionalFetchAll" : "text:efbfbd21efbfbdefbfbdefbfbd6c495aefbfbdefbfbd0c247a3e6e5f",
+          "record" : "text:efbfbd21efbfbdefbfbdefbfbd6c495aefbfbdefbfbd0c247a3e6e5f",
+          "recordRequired" : "text:efbfbd21efbfbdefbfbdefbfbd6c495aefbfbdefbfbd0c247a3e6e5f"
+        },
+        "URL" : {
+          "copiedRow" : "throws",
+          "cursorRow" : "nil",
+          "fetchAll" : "throws",
+          "fetchOne" : "throws",
+          "optionalFetchAll" : "throws",
+          "record" : "throws",
+          "recordRequired" : "throws"
+        },
+        "UUID" : {
+          "copiedRow" : "uuid:E621E1F8-C36C-495A-93FC-0C247A3E6E5F",
+          "cursorRow" : "nil",
+          "fetchAll" : "uuid:E621E1F8-C36C-495A-93FC-0C247A3E6E5F",
+          "fetchOne" : "uuid:E621E1F8-C36C-495A-93FC-0C247A3E6E5F",
+          "optionalFetchAll" : "uuid:E621E1F8-C36C-495A-93FC-0C247A3E6E5F",
+          "record" : "uuid:E621E1F8-C36C-495A-93FC-0C247A3E6E5F",
+          "recordRequired" : "uuid:E621E1F8-C36C-495A-93FC-0C247A3E6E5F"
+        }
+      }
+    }
+  ]
+}

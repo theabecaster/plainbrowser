@@ -1,0 +1,200 @@
+{
+  "dumps" : {
+    "historyVisit" : {
+      "columns" : [
+        "id",
+        "url",
+        "title",
+        "visitedAt"
+      ],
+      "rows" : [
+
+      ]
+    }
+  },
+  "identifier" : "v1.history",
+  "order" : 0,
+  "schema" : {
+    "migrations" : [
+      "v1.history"
+    ],
+    "objects" : [
+      [
+        "index",
+        "historyVisit_on_visitedAt",
+        "historyVisit",
+        "CREATE INDEX \"historyVisit_on_visitedAt\" ON \"historyVisit\"(\"visitedAt\")"
+      ],
+      [
+        "index",
+        "sqlite_autoindex_grdb_migrations_1",
+        "grdb_migrations",
+        null
+      ],
+      [
+        "table",
+        "grdb_migrations",
+        "grdb_migrations",
+        "CREATE TABLE grdb_migrations (identifier TEXT NOT NULL PRIMARY KEY)"
+      ],
+      [
+        "table",
+        "historyVisit",
+        "historyVisit",
+        "CREATE TABLE \"historyVisit\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"url\" TEXT NOT NULL, \"title\" TEXT, \"visitedAt\" DATETIME NOT NULL)"
+      ],
+      [
+        "table",
+        "sqlite_sequence",
+        "sqlite_sequence",
+        "CREATE TABLE sqlite_sequence(name,seq)"
+      ]
+    ]
+  },
+  "statements" : [
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "CREATE TABLE IF NOT EXISTS grdb_migrations (identifier TEXT NOT NULL PRIMARY KEY)",
+      "index" : 0,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "CREATE TABLE IF NOT EXISTS grdb_migrations (identifier TEXT NOT NULL PRIMARY KEY)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "SELECT identifier FROM grdb_migrations",
+      "index" : 1,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "SELECT identifier FROM grdb_migrations"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "SELECT identifier FROM grdb_migrations",
+      "index" : 2,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "SELECT identifier FROM grdb_migrations"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "PRAGMA foreign_keys",
+      "index" : 3,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "PRAGMA foreign_keys"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "PRAGMA foreign_keys = OFF",
+      "index" : 4,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "PRAGMA foreign_keys = OFF"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+      "index" : 5,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "BEGIN IMMEDIATE TRANSACTION"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "CREATE TABLE \"historyVisit\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"url\" TEXT NOT NULL, \"title\" TEXT, \"visitedAt\" DATETIME NOT NULL);",
+      "index" : 6,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "CREATE TABLE \"historyVisit\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"url\" TEXT NOT NULL, \"title\" TEXT, \"visitedAt\" DATETIME NOT NULL);"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : " CREATE INDEX \"historyVisit_on_visitedAt\" ON \"historyVisit\"(\"visitedAt\")",
+      "index" : 7,
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : " CREATE INDEX \"historyVisit_on_visitedAt\" ON \"historyVisit\"(\"visitedAt\")"
+    },
+    {
+      "decodedArguments" : [
+        "text:v1.history"
+      ],
+      "expanded" : "INSERT INTO grdb_migrations (identifier) VALUES ('v1.history')",
+      "index" : 8,
+      "parameterNames" : [
+        null
+      ],
+      "readonly" : false,
+      "sql" : "INSERT INTO grdb_migrations (identifier) VALUES (?)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "PRAGMA foreign_key_check",
+      "index" : 9,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "PRAGMA foreign_key_check"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "COMMIT TRANSACTION",
+      "index" : 10,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "COMMIT TRANSACTION"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "PRAGMA foreign_keys = ON",
+      "index" : 11,
+      "parameterNames" : [
+
+      ],
+      "readonly" : true,
+      "sql" : "PRAGMA foreign_keys = ON"
+    }
+  ]
+}

@@ -174,8 +174,10 @@ import Testing
         let running = Task { await player.run(stream) }
         continuation.yield(.begin(run: 1, cue: .splash, pageAudio: false))
         continuation.yield(.event(.end(run: 1, .resolve)))
+        // Off by the ending itself, while the player still runs (ending the stream would cut).
+        for _ in 0 ..< 200 where states.withLock({ $0.last }) != .off { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(states.withLock { $0 } == [.silent(.failed), .off])
         continuation.finish()
         await running.value
-        #expect(states.withLock { $0.last } == .off)
     }
 }

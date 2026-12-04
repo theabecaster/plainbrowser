@@ -163,7 +163,7 @@ actor SoundtrackPlayer {
         for command in rules.handle(event) { perform(command) }
         // Nothing plays and nothing fades: the files close. (Not between `prepare` and the run
         // it was for, when nothing has begun yet.)
-        if !(wasIdle && rules.phase == .idle) { releaseAssetsIfIdle() }
+        if !(wasIdle && rules.phase == .idle) || event == .cutAll { releaseAssetsIfIdle() }
         let now = rules.audibility
         if now != audibility {
             audibility = now

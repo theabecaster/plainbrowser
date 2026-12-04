@@ -315,6 +315,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         session.tabs.onChange = { [weak self] in self?.tabsDidChange() }
         // Another window's "Switch to Tab" picked one of this window's tabs.
         session.tabs.onShowRequest = { [weak self] id in self?.showRequestedTab(id) ?? false }
+        // Another window's tab loaded a page or got its title: this window's search follows.
+        session.tabs.onPagesChangedElsewhere = { [weak self] in self?.openTabsChanged() }
         // A site's icon arrived: the lists that show it read their tabs again (once per turn).
         session.pool.favicons.onChange = { [weak self] _ in self?.siteIconsDidChange() }
         wireProfiles()
@@ -1007,6 +1009,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         updateBrowseForMe(query: isCurrentAddress ? "" : query)
         guard !isCurrentAddress, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             // Before typing: never empty (docs/decisions.md, "Address focus").
+            focusUI.shownTabMatches = nil
             let items = focusItems()
             // The sheet covers the start screen's mark whatever it holds: the mark steps back.
             updateStartForTyping(query: query, showsRows: true)

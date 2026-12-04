@@ -58,6 +58,8 @@ public final class TabSearchModel {
     private let onOpen: (TabID) -> Void
     private let onRestore: (ArchivedTab) -> Void
     private var index = OpenTabSearch.Index()
+    private var foldTask: Task<Void, Never>?
+    private var foldsAgain = false
     private var archiveTask: Task<Void, Never>?
     private var generation = 0
 
@@ -79,17 +81,41 @@ public final class TabSearchModel {
         self.onRestore = onRestore
         // The tabs' words fold off the main thread while the sheet rises, before the first
         // keystroke needs them.
-        let tabs = openTabs()
-        Task { [weak self] in
-            let warmed = await OpenTabSearch.Index.warmed(tabs)
-            guard let self else { return }
-            index.adopt(warmed, current: self.openTabs())
-        }
+        foldStale()
     }
 
-    /// The tabs changed while the sheet is up: the open results follow at once.
+    /// The tabs changed while the sheet is up: closed tabs leave the results at once, and changed
+    /// or new tabs are folded off the main thread, the results following when they land.
     public func tabsChanged() {
         searchOpenTabs()
+        foldStale()
+    }
+
+    /// Waits for the fold under way, if any (tests).
+    func foldSettled() async {
+        while let task = foldTask { await task.value; if foldTask == task { break } }
+    }
+
+    /// Folds the words of the tabs that have none or out-of-date ones, off the main thread, then
+    /// searches again. One fold at a time; a change during it is folded right after.
+    private func foldStale() {
+        let stale = index.stale(in: openTabs())
+        guard !stale.isEmpty else { return }
+        guard foldTask == nil else {
+            foldsAgain = true
+            return
+        }
+        foldTask = Task { [weak self] in
+            let warmed = await OpenTabSearch.Index.warmed(stale)
+            guard let self else { return }
+            index.adopt(warmed, current: openTabs())
+            foldTask = nil
+            searchOpenTabs()
+            if foldsAgain {
+                foldsAgain = false
+                foldStale()
+            }
+        }
     }
 
     public func open(_ row: TabSearchRow) {
@@ -121,7 +147,10 @@ public final class TabSearchModel {
             return
         }
         let limit = FixedChoices.tabSearchOpenLimit
-        let matches = index.matches(query, in: openTabs(), limit: limit + 1)
+        let tabs = openTabs()
+        // Only words already folded are compared here (the main thread); the rest fold off it.
+        let matches = index.matches(query, in: tabs, limit: limit + 1, foldsMissing: false)
+        if !index.stale(in: tabs).isEmpty { foldStale() }
         hasMoreOpen = matches.count > limit
         open = matches.prefix(limit).map { TabSearchRow($0.candidate) }
     }

@@ -37,6 +37,12 @@ final class AddressFocusState {
     /// The open tabs' folded words for "Switch to Tab" rows (`OpenTabSearch.Index`): a tab is
     /// folded once and again only when its address or title changes.
     var openTabs = OpenTabSearch.Index()
+    /// A fold of `openTabs` is under way, and another change came during it.
+    var isFoldingOpenTabs = false
+    var foldsOpenTabsAgain = false
+    /// The open tabs the rows showed for the typed text (nil before typing): a fold that lands
+    /// with other matches puts the rows right.
+    var shownTabMatches: [OpenTabSearch.Candidate]?
 }
 
 // MARK: - The focused field's content

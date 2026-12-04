@@ -122,6 +122,11 @@ extension BrowserViewController {
     /// Show Side Pane reads Hide Side Pane while the pane is open, as its key command does.
     override public func validate(_ command: UICommand) {
         super.validate(command)
+        // The menu bar's Find reads Search Tabs over the switcher, as its key does there.
+        if command.action == #selector(performShortcut(_:)), let key = command as? UIKeyCommand,
+           key.propertyList as? String == KeyShortcut.find.identifier {
+            command.title = KeyShortcut.find.title(overSwitcher: isShowingGallery)
+        }
         if command.action == #selector(sidePaneKeyToggle) {
             command.title = sidePaneUI.isRequested ? String(localized: "Hide Side Pane") : String(localized: "Show Side Pane")
         }

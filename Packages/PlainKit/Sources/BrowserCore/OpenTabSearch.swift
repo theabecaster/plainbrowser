@@ -113,12 +113,25 @@ public enum OpenTabSearch {
 
         /// The tabs in `candidates` that match `query`, best first: exact address, then addresses
         /// starting with the text, then words; each group by most recently active. At most `limit`.
-        public mutating func matches(_ query: Query, in candidates: [Candidate], limit: Int) -> [Match] {
+        ///
+        /// `foldsMissing` false (the shell's keystrokes): nothing is folded here. A tab whose
+        /// title or address changed since it was folded matches by its words as they were, and a
+        /// tab never folded is left out; the caller folds `stale(in:)` off its actor and asks
+        /// again (`warmed`, `adopt`), so a keystroke only ever compares words.
+        public mutating func matches(_ query: Query, in candidates: [Candidate], limit: Int, foldsMissing: Bool = true) -> [Match] {
             guard !query.isEmpty, limit > 0 else { return [] }
             var found: [Match] = []
             var seen = Set<TabID>()
             for candidate in candidates where seen.insert(candidate.id).inserted {
-                let tab = fold(candidate)
+                let words: Folded
+                if foldsMissing {
+                    words = fold(candidate)
+                } else if let known = folded[candidate.id] {
+                    words = known
+                } else {
+                    continue
+                }
+                let tab = words
                 guard let strength = OpenTabSearch.strength(of: tab, for: query) else { continue }
                 found.append(Match(candidate: candidate, strength: strength))
             }
@@ -153,6 +166,12 @@ public enum OpenTabSearch {
                 guard let theirs = other.folded[tab.id], theirs.isCurrent(for: tab) else { continue }
                 folded[tab.id] = theirs
             }
+        }
+
+        /// The tabs in `candidates` whose words are missing or out of date (a new tab, a title
+        /// that arrived or changed, a new address): what a warm-up folds.
+        public func stale(in candidates: [Candidate]) -> [Candidate] {
+            candidates.filter { candidate in !(folded[candidate.id]?.isCurrent(for: candidate) ?? false) }
         }
 
         private mutating func fold(_ candidate: Candidate) -> Folded {

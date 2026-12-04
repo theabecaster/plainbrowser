@@ -21,6 +21,8 @@ import Testing
         let archive = FakeArchive([Self.archived("Swift by Sundell", "https://swiftbysundell.com/"), Self.archived("News", "https://news.example/")])
         let model = TabSearchModel(isPrivate: false, openTabs: { tabs }, archive: archive, onOpen: { _ in }, onRestore: { _ in })
         #expect(model.isIdle)
+        // The tabs' words fold off the main thread as the sheet opens.
+        await model.foldSettled()
         model.query = "swift"
         // Open tabs answer on the keystroke, from memory.
         #expect(model.open.map(\.title) == ["Swift Forums"])
@@ -38,6 +40,7 @@ import Testing
         let model = TabSearchModel(
             isPrivate: true, openTabs: { [Self.open("Swift", "https://swift.org/")] }, archive: archive, onOpen: { _ in }, onRestore: { _ in }
         )
+        await model.foldSettled()
         model.query = "swift"
         await model.archiveSettled()
         #expect(model.open.count == 1)
@@ -67,6 +70,7 @@ import Testing
             isPrivate: false, openTabs: { [tab] }, archive: FakeArchive([old]),
             onOpen: { opened.append($0) }, onRestore: { restored.append($0.id) }
         )
+        await model.foldSettled()
         model.query = "swift"
         await model.archiveSettled()
         model.open(model.open[0])
@@ -76,11 +80,32 @@ import Testing
         #expect(model.archived.isEmpty)
     }
 
-    @Test func overTheLimitTheSectionSaysToTypeMore() {
+    @Test func overTheLimitTheSectionSaysToTypeMore() async {
         let tabs = (0...FixedChoices.tabSearchOpenLimit).map { Self.open("Page \($0)", "https://example.com/\($0)") }
         let model = TabSearchModel(isPrivate: true, openTabs: { tabs }, archive: nil, onOpen: { _ in }, onRestore: { _ in })
+        await model.foldSettled()
         model.query = "page"
         #expect(model.open.count == FixedChoices.tabSearchOpenLimit)
         #expect(model.hasMoreOpen)
+    }
+
+    /// A tab renamed while the sheet is up is folded again off the main thread, and the results
+    /// follow without another keystroke.
+    @Test func aRenamedTabIsFoldedAgainAndTheResultsFollow() async {
+        var tab = Self.open("Old name", "https://example.com/")
+        let model = TabSearchModel(isPrivate: true, openTabs: { [tab] }, archive: nil, onOpen: { _ in }, onRestore: { _ in })
+        await model.foldSettled()
+        model.query = "new"
+        #expect(model.open.isEmpty)
+        tab.title = "New name"
+        model.tabsChanged()
+        await model.foldSettled()
+        #expect(model.open.map(\.title) == ["New name"])
+        // A tab that opened under the sheet joins too.
+        let added = Self.open("Newer page", "https://example.org/")
+        let both = TabSearchModel(isPrivate: true, openTabs: { [tab, added] }, archive: nil, onOpen: { _ in }, onRestore: { _ in })
+        await both.foldSettled()
+        both.query = "new"
+        #expect(both.open.count == 2)
     }
 }

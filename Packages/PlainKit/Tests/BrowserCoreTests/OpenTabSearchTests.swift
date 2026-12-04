@@ -98,6 +98,23 @@ import Testing
         #expect(index.matches(.init("αθηνα"), in: [tab], limit: 2).count == 1)
     }
 
+    /// The shell's keystrokes never fold: a renamed tab matches by its old words and shows as
+    /// stale, a new one is left out and stale, until a warm-up folds them off the main thread.
+    @Test func aKeystrokeComparesOnlyFoldedWords() async {
+        var renamed = tab("https://example.com/", "Old name")
+        var index = OpenTabSearch.Index()
+        index.adopt(await OpenTabSearch.Index.warmed([renamed]), current: [renamed])
+        renamed.title = "New name"
+        let added = tab("https://example.org/", "New page")
+        let tabs = [renamed, added]
+        #expect(index.stale(in: tabs).map(\.id) == [renamed.id, added.id])
+        #expect(index.matches(.init("new"), in: tabs, limit: 5, foldsMissing: false).isEmpty)
+        #expect(index.matches(.init("old"), in: tabs, limit: 5, foldsMissing: false).count == 1)
+        index.adopt(await OpenTabSearch.Index.warmed(index.stale(in: tabs)), current: tabs)
+        #expect(index.stale(in: tabs).isEmpty)
+        #expect(index.matches(.init("new"), in: tabs, limit: 5, foldsMissing: false).count == 2)
+    }
+
     @Test func tabsLeadTheRowsAndTakePageRowsPlaces() {
         let tabs = OpenTabSearch.matches("git", in: [tab("https://github.com/", "GitHub"), tab("https://gitlab.com/", "GitLab")], limit: 2)
         let suggestions: [AddressBarSuggestion] = [

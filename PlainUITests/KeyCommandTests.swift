@@ -40,6 +40,35 @@ final class KeyCommandTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 5), "Command-[ did not go back")
     }
 
+    /// Command-F over the switcher is Search Tabs (the ⌘ overlay names it so there): the sheet
+    /// opens with its field; on a page Command-F stays Find on Page.
+    func testCommandFSearchesTabsOverTheSwitcher() throws {
+        continueAfterFailure = false
+        let server = try TestServer()
+        try server.start()
+        defer { server.stop() }
+        let app = XCUIApplication.introSeen()
+        app.launch()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.typeText(server.address("/a") + "\n")
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitForExistence(timeout: 15))
+        app.typeKey("t", modifierFlags: .command)
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        field.typeText(server.address("/b") + "\n")
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitForExistence(timeout: 15))
+
+        app.typeKey("\\", modifierFlags: [.command, .shift])
+        XCTAssertTrue(app.scrollViews["tabGallery"].waitForExistence(timeout: 4), "Shift-Command-\\ did not open the switcher")
+        Thread.sleep(forTimeInterval: 1)
+        app.typeKey("f", modifierFlags: .command)
+        XCTAssertTrue(app.otherElements["tabSearchSheet"].waitForExistence(timeout: 4), "Command-F did not open Search Tabs")
+        let search = app.searchFields["tabSearchField"]
+        XCTAssertTrue(search.waitForExistence(timeout: 3))
+        search.typeText("test a")
+        XCTAssertTrue(app.buttons.matching(identifier: "tabSearch.open").firstMatch.waitForExistence(timeout: 3))
+    }
+
     /// Option-Command-W is Close Other Tabs, as in Safari: it asks with the count, and Command-Z
     /// brings the whole batch back.
     func testOptionCommandWClosesOtherTabsAndCommandZBringsThemBack() throws {

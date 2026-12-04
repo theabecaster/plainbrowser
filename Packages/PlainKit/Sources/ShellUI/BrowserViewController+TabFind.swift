@@ -35,26 +35,61 @@ extension BrowserViewController {
         return result
     }
 
-    /// The field took focus: the open tabs' words are folded off the main thread, so the first
-    /// keystroke only compares them (500 tabs fold in about 10 ms on a Mac in Debug).
+    /// Folds, off the main thread, the words of the open tabs that have none or out-of-date ones:
+    /// as the field takes focus (500 tabs in about 10 ms on a Mac in Debug), and whenever a tab
+    /// opens, closes or changes its title or address in any window while the field is up. When
+    /// the words land and the field's typed text now matches other tabs, its rows follow at
+    /// once: a keystroke never folds (`OpenTabSearch.Index.matches(foldsMissing: false)`).
     func warmOpenTabSearch() {
-        let candidates = openTabCandidates(isPrivate: pill.isPrivateTint)
-        guard !candidates.isEmpty else { return }
+        let stale = focusUI.openTabs.stale(in: openTabCandidates(isPrivate: pill.isPrivateTint))
+        guard !stale.isEmpty else { return }
+        // One fold at a time; a change during it is folded right after.
+        guard !focusUI.isFoldingOpenTabs else {
+            focusUI.foldsOpenTabsAgain = true
+            return
+        }
+        focusUI.isFoldingOpenTabs = true
         Task { [weak self] in
-            let warmed = await OpenTabSearch.Index.warmed(candidates)
+            let warmed = await OpenTabSearch.Index.warmed(stale)
             guard let self else { return }
-            focusUI.openTabs.adopt(warmed, current: openTabCandidates(isPrivate: pill.isPrivateTint))
+            focusUI.isFoldingOpenTabs = false
+            let isPrivate = pill.isPrivateTint
+            focusUI.openTabs.adopt(warmed, current: openTabCandidates(isPrivate: isPrivate))
+            if isEditingAddress, focusUI.shownTabMatches != nil {
+                let text = pill.textField.text ?? ""
+                let now = focusUI.openTabs.matches(
+                    OpenTabSearch.Query(text), in: openTabCandidates(isPrivate: isPrivate),
+                    limit: FixedChoices.maxTabSuggestions, foldsMissing: false
+                ).map(\.candidate)
+                if now != focusUI.shownTabMatches { queryChanged() }
+            }
+            if focusUI.foldsOpenTabsAgain {
+                focusUI.foldsOpenTabsAgain = false
+                warmOpenTabSearch()
+            }
         }
     }
 
-    /// The open tabs matching `query`, best first, at most `FixedChoices.maxTabSuggestions`.
+    /// A tab opened, closed or changed its page in this window or another: the field's words and
+    /// Search Tabs' results follow, folded off the main thread.
+    func openTabsChanged() {
+        if isEditingAddress { warmOpenTabSearch() }
+        tabsUI.tabSearch?.tabsChanged()
+    }
+
+    /// The open tabs matching `query`, best first, at most `FixedChoices.maxTabSuggestions`. Only
+    /// compares words already folded; tabs without current words are folded off the main thread
+    /// now (`warmOpenTabSearch`) and the rows follow when they land.
     func openTabMatches(for query: String, isPrivate: Bool) -> [OpenTabSearch.Match] {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.tabSearchMatch)
+        let candidates = openTabCandidates(isPrivate: isPrivate)
         let matches = focusUI.openTabs.matches(
-            OpenTabSearch.Query(query), in: openTabCandidates(isPrivate: isPrivate), limit: FixedChoices.maxTabSuggestions
+            OpenTabSearch.Query(query), in: candidates, limit: FixedChoices.maxTabSuggestions, foldsMissing: false
         )
+        focusUI.shownTabMatches = matches.map(\.candidate)
         signposter.endInterval(Signposts.tabSearchMatch, interval, "\(matches.count)")
+        if !focusUI.openTabs.stale(in: candidates).isEmpty { warmOpenTabSearch() }
         return matches
     }
 

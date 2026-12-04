@@ -316,6 +316,16 @@ public final class AppTabs {
         return store.selectedTabID(in: window) == id
     }
 
+    /// A tab's address or title changed in `source`'s window: the other windows' searches of
+    /// open tabs follow (`EngineTabs.pagesChangedElsewhere`, coalesced per window).
+    func pageChanged(from source: EngineTabs) {
+        guard engines.count > 1 else { return }
+        for box in engines {
+            guard let engine = box.engine, engine !== source else { continue }
+            engine.pagesChangedElsewhere()
+        }
+    }
+
     /// A window deleted `profile`: every other window drops its tabs and store.
     func profileDeleted(_ profile: ProfileID, from source: EngineTabs) {
         for box in engines {

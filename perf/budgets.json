@@ -7,8 +7,8 @@
   },
   "simAb": {
     "rounds": 3, "maxRounds": 5, "minEffect": 0.03, "confidence": 0.95,
-    "maxLoadPerCore": 0.75, "loadWaitSeconds": 600, "quietWaitSeconds": 2400,
-    "why": "scripts/perf-ab.sh, the simulator A/B (docs/research/sim-accuracy.md): base and candidate Release builds measured in alternating rounds on one simulator of one test Mac, holding both of its job slots. A metric is worse only when the 95% interval of the median difference is above 0 and the difference passes max(slack, minEffect x the base median); it is the same when the whole interval sits inside that margin. Inconclusive metrics get more rounds (their tests only) up to maxRounds. Before each run the host's 1-minute load must be under maxLoadPerCore x its cores, waited for at most loadWaitSeconds; the other slot is waited for at most quietWaitSeconds. Past either wait the A/B refuses rather than measure a busy host."
+    "maxLoadPerCore": 0.75, "loadWaitSeconds": 600, "quietWaitSeconds": 2400, "deadlineSeconds": 7200,
+    "why": "scripts/perf-ab.sh, the simulator A/B (docs/research/sim-accuracy.md): base and candidate Release builds measured in alternating rounds on one simulator of one test Mac, holding both of its job slots. A metric is worse only when the 95% interval of the median difference is above 0 and the difference passes max(slack, minEffect x the base median); it is the same when the whole interval sits inside that margin. Inconclusive metrics get more rounds (their tests only) up to maxRounds. Before each run the host's 1-minute load must be under maxLoadPerCore x its cores, waited for at most loadWaitSeconds; the other slot is waited for at most quietWaitSeconds. Past either wait the A/B refuses rather than measure a busy host. The whole job (builds and rounds, from the moment it gets a slot) stops at deadlineSeconds."
   },
   "metrics": {
     "launchMs": {

@@ -269,21 +269,22 @@ scripts/perf-ab.sh origin/dev --tests testLaunch,testKeystrokeToSuggestions --ro
   measures here or on the device. Commit first: the candidate is a ref, not the working tree.
 - It goes through the shared job queue of the test Mac it picks (`/tmp/plain-sim-{1,2}.lock` and
   the priority marks, like `plain-remote.zsh`), builds both refs in Release there in
-  `~/plain-lanes/<lane>-ab`, then holds both of that Mac's slots while it measures on one
-  `<prefix>-ab-duo` simulator (`PLAIN_SIM_PREFIX`, default `plain-<lane>`). The lane is
-  `PLAIN_LANE` (default the checkout's folder name).
+  `~/plain-lanes/<lane>-ab-<stamp>`, then holds both of that Mac's slots while it measures on one
+  `plain-<lane>-ab-<stamp>` simulator. The lane is `PLAIN_LANE` (default the checkout's folder
+  name). Every step has a time limit, the whole job `simAb.deadlineSeconds` (2 h).
 - Rounds alternate the order (base first, then candidate first). Defaults and limits are in
   `perf/budgets.json` under `simAb`: 3 rounds, up to 5 for inconclusive metrics (their tests
-  only), margin max(slack, 3% of the base), 95% interval, load under 0.75 per core, at most 40 min
+  only), margin max(slack, 3% of the base), a 95% t interval over the rounds' differences, load under 0.75 per core, at most 40 min
   waiting for the other slot and 10 min for the load. `PLAIN_AB_WAIT` (seconds, default 3600)
   bounds the wait for a first slot.
 - Output: a table per metric (base median, candidate median, difference, interval, margin,
   verdict: better, same, worse or inconclusive), `build/perf-ab/<stamp>/` (report, samples, logs),
   and two `sim-ab` rows in `docs/perf-log.md` (`--no-log` skips them). It removes its simulator
   and its folder on the test Mac when it ends.
-- Exit codes: 0 nothing worse, 1 a metric worse or the candidate failed tests the base passed,
-  2 build or setup failure, 3 the host stayed busy (refused, try again or the other Mac), 4 a
-  metric still inconclusive after the last round. 1 and 4 block a merge to `dev`.
+- Exit codes: 0 nothing worse, 1 a metric worse or a test the candidate failed and the base passed,
+  2 build or setup failure, 3 the host stayed busy (refused, try again or the other Mac) or the
+  deadline passed, 4 a metric still inconclusive after the last round or a test the base failed.
+  1 and 4 block a merge to `dev`.
 
 ## Simulators
 

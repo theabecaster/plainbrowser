@@ -39,15 +39,18 @@ springs, set after 2026-11-28):
 | Link paint | 55.5 | 60 | 0.9 | WebKit's load and paint of a local page |
 | Memory | 67.0 | 66.9 | 1.0 | the app process's footprint |
 
-So: animation- and keyboard-bound metrics read about the same on both (a change there shows 1:1);
-CPU-bound launch metrics read 2 to 3 times the device and move with host load, so only a
-same-job comparison can see a regression in them, and a sim difference overstates the device's by
-up to that factor (a margin in sim ms is conservative for the device).
+These are medians of different commits on different days, not matched pairs, so they suggest
+rather than prove: animation- and keyboard-bound metrics read about the same on both, and
+CPU-bound launch metrics read 2 to 3 times the device and move with host load. Two working
+hypotheses follow, both unvalidated until the device pass measures one change both ways: a change
+to a spring or the keyboard path shows about 1:1, and a CPU regression on the simulator is not a
+reliable size for the device's (it can be larger or smaller). The A/B therefore answers only
+"did this change make the same build slower", never "what will the device read".
 
 ## 2. Method (`scripts/perf-ab.sh`)
 
 - **Same job, both builds.** Base and candidate trees (`git archive`) are built in Release
-  (arm64) on the test Mac, each in its own derived data, then measured on one fresh `plain-*-ab-duo`
+  (arm64) on the test Mac, each in its own derived data, then measured on one fresh `plain-<lane>-ab-<stamp>`
   simulator (a template clone) in rounds: base then candidate, the order flipped each round (an
   earlier A/B saw whichever ran second 1 to 4 ms slower). A warm-up launch of each build goes
   first and is not counted.
@@ -59,16 +62,37 @@ up to that factor (a margin in sim ms is conservative for the device).
   (exit 3). One A/B per host at a time (`/tmp/plain-perf-ab.lock`), so two A/Bs never hold one
   slot each and wait on each other. Before every run the 1-minute load must be under
   `simAb.maxLoadPerCore` x cores (0.75), waited for at most 10 min, then it refuses. This Mac and
-  the device are never used.
-- **Decision per metric** (`scripts/lib/perf_ab.py`): difference = median(candidate) -
-  median(base) over every iteration of every round. A 95% interval from a two-level bootstrap
-  that keeps rounds paired (resample rounds, then iterations within each), so a slow minute on the
-  host, which hits both builds of a round, widens the interval instead of faking a difference.
+  the device are never used. Jobs are spread over m6desk, macdesk and this Mac's one slot by the
+  shared queue (`plain-remote.zsh`, lead 2026-12-04); an A/B never splits its builds across
+  hosts, and taking the other slot is how it keeps a busy neighbor from skewing its timings. Work
+  outside the queue is what the load check is for.
+- **Decision per metric** (`scripts/lib/perf_ab.py`): the round is the unit, since both builds
+  ran back to back in it and a slow minute on the host hits both. Each round gives d = median of
+  the candidate's iterations - median of the base's. The estimate is the mean d; its 95% interval
+  a Student t interval over the rounds (k - 1 degrees of freedom: t = 4.30 at 3 rounds, 2.78 at
+  5), with the spread the larger of the rounds' variance and one round's own variance from its
+  iterations (bootstrapped), so three rounds that agree by chance cannot fake a tight interval.
   Margin = max(the metric's `slack`, `simAb.minEffect` 3% x base median).
-  Worse: interval above 0 and difference past the margin. Better: the mirror. Same: the whole
+  Worse: interval above 0 and estimate past the margin. Better: the mirror. Same: the whole
   interval inside +-margin. Otherwise inconclusive: those metrics' tests get more rounds, up to
-  `simAb.maxRounds` (5), then the A/B exits 4. A Mann-Whitney test was the alternative; it tests
-  whether the distributions differ at all, not by how much, and ignores the round pairing.
+  `simAb.maxRounds` (5); still inconclusive then, the A/B exits 4. Fewer complete rounds than
+  asked (a test failed) is inconclusive too, never "same". A first version used a bootstrap that
+  resampled the rounds; with three rounds it gave false "worse" verdicts (Codex review, round 1).
+  A Mann-Whitney test was the other option; it asks whether the distributions differ at all, not
+  by how much, and ignores the round pairing.
+- **Tests that fail**: per test and build. A test the candidate fails and the base passes fails
+  the A/B (exit 1); a test the base fails leaves no baseline, so the A/B refuses to judge it
+  (exit 4). A test that records no value counts as failed.
+- **Time limits**: every build and run has one, and the whole job `simAb.deadlineSeconds` (2 h);
+  the driver then stops the remote job and deletes its simulator and folder. Each A/B has its own
+  folder and simulator (`<lane>-ab-<stamp>`), so two from one lane never collide.
+- **Error rates, simulated** (the decision with 3 rounds and up to 5, 400 trials each, a 300 ms
+  metric, iteration noise and an independent per-build per-round shift of the sizes given):
+  A/A with 2-3 ms noise: 93% same, 7% inconclusive, 0 worse; with 5 ms: 0.5% worse, 91%
+  inconclusive; with 10-20 ms: 1.25% worse, 97.5% inconclusive. A true +10 ms (5 ms noise): 47%
+  worse, 52% inconclusive; +15 ms: 83% worse; +25 ms: 100% worse. So a false block is about 1%
+  per metric (about 10% over 11 metrics at the worst noise), and a noisy metric says
+  inconclusive rather than guessing.
 - **Exit codes**: 0 nothing worse, 1 a metric worse (or the candidate failed tests the base
   passed), 2 build or setup failure, 3 host busy (refused), 4 still inconclusive.
 - **Output**: a markdown table (base median, candidate median, difference, interval, margin,
@@ -83,7 +107,8 @@ Mac's kernel: the same Swift and UIKit allocations, so the A/B sees a leak or a 
 (sim 67.0 MB against device 66.9). It cannot say: the jetsam limit and memory pressure (the
 simulator never kills or warns for memory), GPU and IOSurface memory as the device's unified
 memory counts it, WebKit's content processes' memory (not counted on either), or compressed
-memory under pressure. Those stay with the device pass.
+memory under pressure. Those stay with the device pass. The 1:1 reading of a change in the app's own allocations is a
+hypothesis until the device pass measures one change both ways.
 
 ## 4. Network
 
@@ -101,7 +126,7 @@ server's port on `lo0`, and be removed in an `EXIT` trap. Not built yet: no budg
 
 | Check | Why not | Instead |
 |---|---|---|
-| Hitch ratios (page scroll, heavy dark page) | `XCTHitchMetric` records nothing on a simulator | Device pass. Meanwhile main-thread work per frame shows in the A/B's swipe and gallery times |
+| Hitch ratios (page scroll, heavy dark page) | `XCTHitchMetric` records nothing on a simulator | Device pass. Not covered meanwhile: a dropped frame can leave an animation's duration unchanged |
 | Absolute budgets and the ratchet | Sim CPU and launch differ 1 to 3x from the A-series phone | Device pass (`perf-gate.sh --device`) |
 | Thermal and sustained load | The Mac does not throttle like a phone | Device pass, a long session |
 | Real touch latency, gesture feel | XCUITest synthesizes events; no digitizer | Device pass, by hand |

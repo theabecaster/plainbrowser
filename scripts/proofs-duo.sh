@@ -13,6 +13,15 @@
 #                                                    isolated store first (results go too: pull first)
 #   scripts/proofs-duo.sh pull [dir]                 copy the results (default build/proofs-duo)
 #   scripts/proofs-duo.sh processes                  the device's WebKit processes now (memory proof)
+#   scripts/proofs-duo.sh pull-run <id> [dir]        one unattended run's results again
+#   scripts/proofs-duo.sh run-all ["note"]           unattended: every proof's driver on the device,
+#                                                    results and screenshots in
+#                                                    build/proofs-duo/<time>/ with summary.md, then
+#                                                    the Release Plain Dev back (also on failure)
+# run-all needs the device unlocked and free; it stops with exit 2 when it is locked, unreachable
+# or busy (another job on it). It installs and launches only Plain Dev (and XCUITest's own runner,
+# removed again at the end), and never changes a device setting. Plain keeps the screen awake
+# while the proofs run. The note (default: "unattended") goes into every result.
 set -euo pipefail
 source "${0:A:h}/lib/common.zsh"
 require_device
@@ -50,12 +59,84 @@ case "${1:-}" in
       --domain-identifier $BUNDLE --source $RESULTS --destination "$dest"
     ls -la "$dest"
     ;;
+  run-all)
+    note=${2:-unattended}
+    # One job on the device at a time: this run's lock, and any other xcodebuild or devicectl on it.
+    LOCK=/tmp/plain-duo-proofs.lock
+    if ! mkdir $LOCK 2>/dev/null; then
+      print -u2 "the device is busy: another run-all holds $LOCK. Retry when it ends."
+      exit 2
+    fi
+    others=$(pgrep -fl "(xcodebuild|devicectl).*$PLAIN_DEVICE" 2>/dev/null || true)
+    if [[ -n $others ]]; then
+      rmdir $LOCK
+      print -u2 "the device is busy: another job uses it (an xcodebuild or devicectl on it). Retry when it ends."
+      exit 2
+    fi
+    if ! check_device_unlocked; then
+      rmdir $LOCK
+      exit 2
+    fi
+    stamp=$(date +%Y%m%d-%H%M%S)
+    out=build/proofs-duo/$stamp
+    mkdir -p $out
+    restore() {
+      local code=$?
+      # The Release Plain Dev back, whatever happened, and XCUITest's runner gone.
+      echo "== reinstalling the Release Plain Dev"
+      # install-duo.sh exits 0 when only the install failed (it says so): that is a failure here.
+      if ! scripts/install-duo.sh --no-launch | tee $out/restore.log || ! grep -q '^installed build' $out/restore.log; then
+        print -u2 "ERROR: the Release Plain Dev was NOT reinstalled; the Debug build is still on the device. Run scripts/install-duo.sh"
+        (( code )) || code=3
+      fi
+      xcrun devicectl device uninstall app --device "$PLAIN_DEVICE" --timeout 60 \
+        dev.abrahamgonzalez.plainbrowser.uitests.xctrunner > /dev/null 2>&1 || true
+      rmdir $LOCK 2>/dev/null || true
+      exit $code
+    }
+    trap restore EXIT
+    trap 'exit 130' INT TERM HUP
+    echo "== proofs on the device, Debug; results in $out"
+    xcodegen generate --quiet
+    tests_ok=1
+    # Debug Plain Dev and the drivers, built and installed by the test action. Each test is
+    # time-limited so a stuck screen cannot hold the phone.
+    env TEST_RUNNER_PLAIN_PROOFS=1 TEST_RUNNER_PLAIN_PROOFS_RUN=$stamp TEST_RUNNER_PLAIN_PROOFS_NOTE="$note" \
+      xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan Proofs -configuration Debug \
+      -destination "id=$PLAIN_DEVICE" -derivedDataPath build/device-debug -resultBundlePath $out/proofs.xcresult \
+      -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
+      CURRENT_PROJECT_VERSION=$(date +%y%m%d%H%M) PLAIN_BUNDLE_SUFFIX=.dev "PLAIN_DISPLAY_SUFFIX= Dev" \
+      -test-timeouts-enabled YES -default-test-execution-time-allowance 900 -maximum-test-execution-time-allowance 2700 \
+      -enableCodeCoverage NO test > $out/xcodebuild.log 2>&1 || tests_ok=0
+    if [[ ! -d $out/proofs.xcresult ]]; then
+      grep -E 'error:|locked|Unlock' $out/xcodebuild.log | sort -u | head -20 || true
+      print -u2 "no test results; log: $out/xcodebuild.log"
+      exit 1
+    fi
+    echo "== pulling results"
+    mkdir -p $out/results $out/shots
+    pulled=1
+    xcrun devicectl device copy from --device "$PLAIN_DEVICE" --domain-type appDataContainer \
+      --domain-identifier $BUNDLE --source tmp/PlainProofResults/$stamp --destination $out/results \
+      > $out/pull.log 2>&1 || { print -u2 "results not pulled (log: $out/pull.log); they stay on the device: scripts/proofs-duo.sh pull-run $stamp $out/results"; pulled=0; }
+    scripts/lib/proofs-report.zsh $out
+    (( pulled )) || exit 1
+    (( tests_ok )) || { print -u2 "some drivers failed; see $out/summary.md"; exit 1; }
+    ;;
+  pull-run)
+    # One unattended run's results (the id run-all printed), when its own pull failed.
+    run=${2:?usage: pull-run <id> [dir]}
+    dest=${3:-build/proofs-duo/$run/results}
+    mkdir -p "$dest"
+    xcrun devicectl device copy from --device "$PLAIN_DEVICE" --domain-type appDataContainer \
+      --domain-identifier $BUNDLE --source tmp/PlainProofResults/$run --destination "$dest"
+    ;;
   processes)
     xcrun devicectl device info processes --device "$PLAIN_DEVICE" -q -j - 2>/dev/null \
       | jq -r '.result.runningProcesses[] | select(.executable | test("WebKit|Plain.app")) | "\(.processIdentifier) \(.executable)"'
     ;;
   *)
-    sed -n 2,16p "$0"
+    sed -n 2,27p "$0"
     exit 1
     ;;
 esac

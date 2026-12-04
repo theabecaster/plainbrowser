@@ -2,10 +2,11 @@ import BrowserCore
 import Foundation
 import GRDB
 
-// Step 1 only (docs/research/own-sqlite-design.md, section 9): today's migrations on GRDB, moved
-// verbatim from Schema.swift. Production migrates with `AppDatabase.grdbMigrator` until lane M
-// lands its PlainSQLite migrator; lane M is the only lane that edits this file, and only to call
-// ported migration helpers through `db.plain`. Close-out X deletes it.
+// Step 1 only (docs/research/own-sqlite-design.md, section 9): the migrations on GRDB, as they
+// were before lane M. Production migrates with `AppDatabase.migrator` (Schema.swift); this copy
+// stays only for the other lanes' tests that still migrate a GRDB queue, until they move to
+// `AppDatabase.migrator`. Lane M is the only lane that edits this file, and only to call ported
+// migration helpers through `db.plain`. Close-out X deletes it.
 
 extension AppDatabase {
     static var grdbMigrator: DatabaseMigrator {
@@ -55,7 +56,7 @@ extension Schema {
             let rows = try Row.fetchAll(db, sql: "SELECT url, title, visitedAt FROM \(historyVisit) ORDER BY visitedAt")
             for row in rows {
                 guard let url = URL(string: row["url"]) else { continue }
-                try HistoryPlace.recordVisit(url: url, title: row["title"], at: row["visitedAt"], in: db)
+                try HistoryPlace.recordVisit(url: url, title: row["title"], at: row["visitedAt"], in: db.plain)
             }
         }
 
@@ -286,11 +287,11 @@ extension Schema {
         // here and the first index goes at once; a larger one moves in the background, a batch
         // per write (`moveHistoryIntoOrderedIndex`), while the address bar reads the first index.
         migrator.registerMigration("v12.historyRanked") { db in
-            try HistorySearchIndex.create(in: db)
+            try HistorySearchIndex.create(in: db.plain)
             let pages = try Int.fetchOne(db, sql: "SELECT count(*) FROM \(historyPlace)") ?? 0
             if pages <= FixedChoices.searchIndexInlineLimit {
-                _ = try HistorySearchIndex.assignOrder(limit: pages, in: db)
-                _ = try HistorySearchIndex.finishIfDone(in: db)
+                _ = try HistorySearchIndex.assignOrder(limit: pages, in: db.plain)
+                _ = try HistorySearchIndex.finishIfDone(in: db.plain)
             }
         }
 
@@ -370,7 +371,7 @@ extension Schema {
         // the engine's state. Triggers mark changes from every writer, only while this database
         // syncs and never for a change sync itself applies (`SyncFlags`).
         migrator.registerMigration("v16.sync") { db in
-            try SyncSchema.create(in: db)
+            try SyncSchema.create(in: db.plain)
         }
     }
 }

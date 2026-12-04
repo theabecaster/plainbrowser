@@ -102,8 +102,8 @@ public final class AppDatabase: Sendable {
         historyRecorder = HistoryRecorder(writers: writers)
         tabSession = TabSessionWriter(writers: writers, tabStates: tabStates)
         maintenance = DatabaseMaintenance(writers: writers, compactionDelay: FixedChoices.compactionDelay)
-        // Production migrates on GRDB until lane M lands the PlainSQLite migrator.
-        try Self.grdbMigrator.migrate(grdbWriter)
+        // Plain's own migrator (`Schema.register`), on the same connections as `grdbWriter`.
+        try Self.migrator.migrate(writer)
         historyIndex = HistoryIndexState(moving: try grdbWriter.read { db in try HistorySearchIndex.isMoving(in: db) })
         syncFlags.setTracking(try grdbWriter.read { db in try Self.readSyncTracking(db) })
     }

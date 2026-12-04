@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 
 // The history records and the visit recording that migration v2 runs (lane M of
 // docs/research/own-sqlite-design.md). Moved verbatim from History.swift.
@@ -32,11 +32,15 @@ struct HistoryPlace: Codable {
     var lastVisitedAt: Date
     var frecency: Double
 
+    /// The place for one URL. The explicit columns read the same on every era's table (migration
+    /// v2 runs `recordVisit` before v12 adds `searchOrder`).
+    static let placeByURL = "SELECT \(table.projection) FROM \(table.name.quotedDatabaseIdentifier) WHERE \"url\" = ?"
+
     /// Adds one visit to the place for `url`, creating it on first visit. `weight` is the
     /// visit's `VisitKind.weight`.
     static func recordVisit(url: URL, title: String?, at date: Date, weight: Double = 1, in db: Database) throws {
         let title = title.flatMap { $0.isEmpty ? nil : $0 }
-        if var place = try HistoryPlace.filter(Column("url") == url).fetchOne(db) {
+        if var place = try HistoryPlace.fetchOne(db, sql: placeByURL, arguments: [url]) {
             place.visitCount += 1
             place.lastVisitedAt = max(place.lastVisitedAt, date)
             place.frecency = Frecency.adding(visitAt: date, weight: weight, to: place.frecency)

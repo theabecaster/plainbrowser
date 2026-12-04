@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import GRDB
+import PlainSQLite
 @testable import Storage
 import Testing
 
@@ -11,14 +12,9 @@ import Testing
     /// Builds the first index (`historySearch`, as migration v2 made it) over what `database`
     /// holds, so both indexes can answer the same queries.
     static func addFirstIndex(to database: AppDatabase) async throws {
-        try await database.grdbWriter.write { db in
-            try db.create(virtualTable: Schema.historySearch, using: FTS5()) { t in
-                t.synchronize(withTable: Schema.historyPlace)
-                t.tokenizer = .unicode61(diacritics: .remove)
-                t.prefixes = [1, 2]
-                t.column("title")
-                t.column("address")
-            }
+        try await database.writer.write { db in
+            try Schema.createSynchronizedFTS5(
+                Schema.historySearch, content: Schema.historyPlace, rowID: "id", columns: ["title", "address"], prefix: "1 2", in: db)
         }
     }
 
@@ -218,8 +214,8 @@ import Testing
     /// visited once.
     static func releasedDatabase(at path: URL, pages: Int) async throws {
         try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let pool = try DatabasePool(path: path.path)
-        try AppDatabase.grdbMigrator.migrate(pool, upTo: "v11.sitePageAppearance")
+        let pool = try PlainSQLite.DatabasePool(path: path.path, label: "Plain.Released", prepare: { _ in })
+        try AppDatabase.migrator.migrate(pool, upTo: "v11.sitePageAppearance")
         try await pool.write { db in
             for index in 0..<pages {
                 let url = URL(string: "https://site\(index % 300).example/page/\(index)")!
@@ -256,7 +252,7 @@ import Testing
         #expect(before.filter { !$0.isEmpty }.count >= 7)
 
         // One batch, then the app quits.
-        _ = try await database.grdbWriter.write { db in try HistorySearchIndex.assignOrder(limit: 700, in: db) }
+        _ = try await database.writer.write { db in try HistorySearchIndex.assignOrder(limit: 700, in: db) }
         // A visit to a page not moved yet moves it; a moved page's new title is what it is found by.
         let unmoved = try await database.grdbWriter.read { db in
             try String.fetchOne(db, sql: "SELECT url FROM historyPlace WHERE searchOrder IS NULL ORDER BY id DESC LIMIT 1")
@@ -294,7 +290,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         let path = folder.appending(path: "Plain.sqlite")
         try await Self.releasedDatabase(at: path, pages: 300)
-        let pool = try DatabasePool(path: path.path)
+        let pool = try GRDB.DatabasePool(path: path.path)
         let before = try await pool.read { db in try Self.firstIndexAnswers(db) }
         try pool.close()
 
@@ -311,7 +307,7 @@ import Testing
         }
     }
 
-    static func firstIndexAnswers(_ db: Database) throws -> [[String]] {
+    static func firstIndexAnswers(_ db: GRDB.Database) throws -> [[String]] {
         try movingQueries.map { try AppDatabase.historyMatches(HistoryQuery($0), limit: 8, firstIndex: true, in: db).map(\.url.absoluteString) }
     }
 }

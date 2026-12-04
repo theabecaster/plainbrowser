@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 import Synchronization
 
 /// The address bar's full-text index over history, ordered by frecency (docs/decisions.md,
@@ -96,7 +96,7 @@ enum HistorySearchIndex {
     static func create(in db: Database) throws {
         let place = Schema.historyPlace, ranked = Schema.historyRanked, leads = Schema.historyLead
         let content = Schema.historyRankedContent
-        try db.alter(table: place) { t in t.add(column: "searchOrder", .integer) }
+        try db.execute(sql: #"ALTER TABLE "\#(place)" ADD COLUMN "searchOrder" INTEGER"#)
         try db.execute(sql: "CREATE UNIQUE INDEX historyPlace_on_searchOrder ON \(place)(searchOrder)")
         // Addresses by their text, folded as `LIKE` folds it: the exact list of addresses that
         // start with the typed text, for the rare text whose lead walk reads many leads and
@@ -158,9 +158,10 @@ enum HistorySearchIndex {
                 \(add("new.id"))
             END;
             """)
-        // The first index re-indexed a page on every update (GRDB's synchronization trigger
-        // covers all columns), so every visit rewrote its entry. Until it goes, it follows only
-        // the columns it indexes; its rowid, the page's id, never changes.
+        // The first index re-indexed a page on every update (its synchronization trigger,
+        // `__historySearch_au` from `Schema.createSynchronizedFTS5`, covers all columns), so every
+        // visit rewrote its entry. Until it goes, it follows only the columns it indexes; its
+        // rowid, the page's id, never changes.
         let legacy = Schema.historySearch
         try db.execute(sql: """
             DROP TRIGGER IF EXISTS "__\(legacy)_au";
@@ -219,7 +220,7 @@ enum HistorySearchIndex {
         for trigger in triggers {
             try db.execute(sql: "DROP TRIGGER \(trigger.quotedDatabaseIdentifier)")
         }
-        try db.drop(table: Schema.historySearch)
+        try db.execute(sql: "DROP TABLE \(Schema.historySearch.quotedDatabaseIdentifier)")
         return true
     }
 }
@@ -249,7 +250,7 @@ final class HistoryIndexState: Sendable {
     /// Whether a read in `db` has to use the first index: whether it exists in the read's own
     /// snapshot. A read whose snapshot predates the last batch sees the first index whole; one
     /// after it sees the ordered index whole. Never the in-memory flag, which can run ahead of
-    /// a snapshot taken just before the last batch committed. GRDB caches the schema per
+    /// a snapshot taken just before the last batch committed. The schema is cached per
     /// connection, so the check is a lookup.
     func readsFirstIndex(_ db: Database) throws -> Bool {
         switch forced.load(ordering: .acquiring) {
@@ -268,7 +269,7 @@ extension AppDatabase {
         guard historyIndex.isMoving else { return }
         while true {
             try Task.checkCancellation()
-            let done = try await grdbWriter.write { db in
+            let done = try await writer.write { db in
                 _ = try HistorySearchIndex.assignOrder(limit: batch, in: db)
                 return try HistorySearchIndex.finishIfDone(in: db)
             }

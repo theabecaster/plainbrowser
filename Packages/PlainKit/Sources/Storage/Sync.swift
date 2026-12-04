@@ -210,8 +210,11 @@ enum SyncSchema {
     static let eligibleSinceKey = "eligibleSince"
     /// The favorites' order last fetched or sent, kept to place favorites that arrive after it.
     static let favoritesOrderKey = "favoritesOrder"
+    /// Every iCloud account this device synced with (main database), so a database that starts
+    /// syncing late knows whether its data predates the current account.
+    static let accountsSeenKey = "accountsSeen"
     /// What `stopSyncTracking` keeps: about this device and its data, not the account's state.
-    static let keptKeys = [deviceIDKey, accountKey, eligibleSinceKey]
+    static let keptKeys = [deviceIDKey, accountKey, eligibleSinceKey, accountsSeenKey]
     /// A fingerprint of the iCloud account last synced (kept across sign-outs), so a different
     /// account never receives this device's existing data.
     static let accountKey = "account"
@@ -320,8 +323,19 @@ enum SyncSchema {
 }
 
 extension AppDatabase {
-    /// The `syncState` key of the fingerprint of the iCloud account last synced.
+    /// The `syncState` key of the fingerprint of the iCloud account this database last started
+    /// syncing with (each database has its own: one that opens late starts on its own).
     public static let syncAccountKey = SyncSchema.accountKey
+    /// The `syncState` key of every account this device synced with (main database, JSON list).
+    public static let syncAccountsSeenKey = SyncSchema.accountsSeenKey
+
+    /// History from before the switch to the current account (another account's): kept here, and
+    /// never sent to or cleared by this one. Nil when there was no switch.
+    static func eligibleSince(in db: Database) throws -> Date? {
+        try Data.fetchOne(
+            db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.eligibleSinceKey]
+        ).flatMap { String(data: $0, encoding: .utf8) }.flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
+    }
 
     static func readSyncTracking(_ db: Database) throws -> Bool {
         guard try db.tableExists(Schema.syncState) else { return false }
@@ -342,13 +356,20 @@ extension AppDatabase {
     /// With `markingExisting` false (an iCloud account other than the one this device synced
     /// with before), only changes from now on are sent.
     @discardableResult
-    public func startSyncTracking(markingExisting: Bool = true, now: Date = Date()) async throws -> Int {
+    /// `account` is recorded in the same transaction, so the database counts as started for that
+    /// account only once its exclusions (or marks) are in.
+    public func startSyncTracking(account: String? = nil, markingExisting: Bool = true, now: Date = Date()) async throws -> Int {
         let flags = syncFlags
         return try await writer.write { db in
             try db.execute(
                 sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
                 arguments: [SyncSchema.trackingKey, Data([1])]
             )
+            if let account {
+                try db.execute(
+                    sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
+                    arguments: [SyncSchema.accountKey, Data(account.utf8)])
+            }
             flags.setTracking(true)
             guard markingExisting else {
                 // Another account: what is here now stays here.
@@ -706,9 +727,7 @@ extension AppDatabase {
             db, sql: "SELECT key FROM \(Schema.syncExcluded) WHERE kind = ?",
             arguments: [entity.kind == .favoritesOrder ? SyncKind.favorite.rawValue : entity.kind.rawValue]))
         if entity.kind != .favoritesOrder, excluded.contains(entity.key) { return nil }
-        let since = try Data.fetchOne(
-            db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.eligibleSinceKey]
-        ).flatMap { String(data: $0, encoding: .utf8) }.flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
+        let since = try eligibleSince(in: db)
         switch entity.kind {
         case .favorite:
             guard let favorite = try Favorite.filter(Column("url") == entity.key).fetchOne(db) else { return nil }
@@ -739,7 +758,16 @@ extension AppDatabase {
             )
             guard !rows.isEmpty else { return nil }
             let visits = rows.map { SyncedVisit(date: $0["visitedAt"], kind: VisitKind(rawValue: $0["kind"]) ?? .link) }.reversed()
-            let title = try String.fetchOne(db, sql: "SELECT title FROM \(Schema.historyPlace) WHERE url = ?", arguments: [entity.key])
+            // The title of a visit that syncs, never the page's aggregate (it may hold a title seen
+            // only before a switch to this account): none until such a visit has one.
+            let title = try String.fetchOne(
+                db,
+                sql: """
+                SELECT title FROM \(Schema.historyVisit)
+                WHERE url = ? AND visitedAt >= ? AND title IS NOT NULL AND title != ''
+                ORDER BY visitedAt DESC LIMIT 1
+                """,
+                arguments: [entity.key, max(now.addingTimeInterval(-FixedChoices.historySyncWindow), since ?? .distantPast)])
             return .historyPage(url: url, title: title.map(SyncLimits.text), visits: Array(visits))
         case .historyClear:
             guard let row = try Row.fetchOne(
@@ -1017,8 +1045,15 @@ extension AppDatabase {
 
     /// Removes the visits `clear` covers, rebuilding each touched page as `clearHistory` does.
     private static func removeVisits(_ clear: SyncedHistoryClear, in db: Database) throws {
+        // History from before a switch to this account is the other account's: the current one's
+        // deletes never reach it (nor the address bar picks of that time).
+        let since = try eligibleSince(in: db)
         var conditions = ["visitedAt <= ?"]
         var arguments: StatementArguments = [clear.to]
+        if let since {
+            conditions.append("visitedAt >= ?")
+            _ = arguments.append(contentsOf: [since])
+        }
         if let url = clear.url {
             conditions.append("url = ?")
             _ = arguments.append(contentsOf: [url.absoluteString])
@@ -1031,12 +1066,13 @@ extension AppDatabase {
         let urls = try String.fetchAll(db, sql: "SELECT DISTINCT url FROM \(Schema.historyVisit) WHERE \(filter)", arguments: arguments)
         try db.execute(sql: "DELETE FROM \(Schema.historyVisit) WHERE \(filter)", arguments: arguments)
         // Picks made in the cleared time (of the page, or of any) go with it.
-        if let url = clear.url {
+        let earliest = max(clear.from ?? .distantPast, since ?? .distantPast)
+        if let url = clear.url, since == nil {
             try InputHistory.delete(url: url.absoluteString, in: db)
         } else {
             try db.execute(
-                sql: "DELETE FROM \(Schema.inputHistory) WHERE lastUsedAt <= ? AND lastUsedAt >= ?",
-                arguments: [clear.to, clear.from ?? .distantPast]
+                sql: "DELETE FROM \(Schema.inputHistory) WHERE lastUsedAt <= ? AND lastUsedAt >= ? AND (? IS NULL OR url = ?)",
+                arguments: [clear.to, earliest, clear.url?.absoluteString, clear.url?.absoluteString]
             )
         }
         try rebuildPlaces(urls, in: db)

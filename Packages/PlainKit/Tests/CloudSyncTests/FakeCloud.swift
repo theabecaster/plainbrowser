@@ -131,6 +131,8 @@ final class FakeHost: SyncHost, Sendable {
         var iCloudFull = false
         var running = false
         var databases: [ProfileID: AppDatabase] = [:]
+        /// Profiles whose database won't open (a disk error, a late open).
+        var unavailable: Set<ProfileID> = []
     }
     private let state = Mutex(State())
     let main: AppDatabase
@@ -160,6 +162,7 @@ final class FakeHost: SyncHost, Sendable {
 
     func database(for id: ProfileID) async -> AppDatabase? {
         if id == Profile.defaultID { return main }
+        if state.withLock({ $0.unavailable.contains(id) }) { return nil }
         if let database = state.withLock({ $0.databases[id] }) { return database }
         guard state.withLock({ $0.profiles.contains(id) }), let database = try? AppDatabase.inMemory() else { return nil }
         return state.withLock { state in
@@ -178,6 +181,9 @@ final class FakeHost: SyncHost, Sendable {
     var isFull: Bool { state.withLock { $0.iCloudFull } }
 
     func addProfile(_ id: ProfileID) { state.withLock { $0.profiles.append(id) } }
+    func setUnavailable(_ id: ProfileID, _ unavailable: Bool) {
+        state.withLock { if unavailable { $0.unavailable.insert(id) } else { $0.unavailable.remove(id) } }
+    }
 }
 
 /// One simulated device: its database, coordinator and engine stand-in.

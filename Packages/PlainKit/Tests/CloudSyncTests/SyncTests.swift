@@ -128,6 +128,74 @@ import Testing
         #expect(try await b.database.favorite(for: url("shared"))?.title == "Renamed")
     }
 
+    @Test func aProfileDatabaseThatOpensLateNeverSendsTheLastAccountsDataAcrossARelaunch() async throws {
+        let a = try FakeDevice("A", server: server)
+        let work = UUID()
+        a.host.addProfile(work)
+        let workDatabase = try #require(await a.host.database(for: work))
+        try await workDatabase.addFavorite(url: url("work-old"), title: "Old")
+        await a.start(account: "first")
+        await a.coordinator.stop()
+        // The switch: Work's database doesn't open this launch.
+        a.host.setUnavailable(work, true)
+        await a.start(account: "second")
+        await a.send(to: server)
+        // Relaunch, Work opens now.
+        a.host.setUnavailable(work, false)
+        let relaunched = SyncCoordinator(main: a.database, host: a.host, device: SyncDeviceInfo(name: "A", kind: .phone))
+        let transport = FakeTransport()
+        await relaunched.attach(transport)
+        await relaunched.start(account: "second")
+        try await workDatabase.addFavorite(url: url("work-new"), title: "New")
+        await relaunched.pushOutbox(deviceNow: true)
+        await transport.send(relaunched, to: server, as: "A")
+        let favorites = server.records(ofType: SyncRecordType.favorite).compactMap { $0.encryptedValues["url"] as? String }
+        #expect(favorites == [url("work-new").absoluteString])
+    }
+
+    @Test func theNewAccountsClearNeverTouchesHistoryKeptFromTheLastAccount() async throws {
+        let a = try FakeDevice("A", server: server)
+        let b = try FakeDevice("B", server: server)
+        let old = Date().addingTimeInterval(-3600)
+        try await a.database.apply([
+            .visit(HistoryVisit(url: url("kept"), title: "Kept", visitedAt: old)),
+            .pick(input: "kep", url: url("kept"), at: old),
+        ])
+        await a.start(account: "first")
+        await a.coordinator.stop()
+        await a.start(account: "second")
+        // B, on the second account, clears all history: its record reaches A.
+        await b.start(account: "second")
+        try await b.database.clearHistory(since: nil)
+        await b.sync(server)
+        await a.fetch(from: server)
+        #expect(try await a.database.recentVisits(limit: 10).map(\.url) == [url("kept")])
+        let picks = try await a.database.writer.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM inputHistory") }
+        #expect(picks == 1)
+        // A visit made under the new account is cleared by its next clear.
+        // (After the switch, before the clear: a clear covers what was made until it.)
+        let fresh = Date()
+        try await a.database.apply([.visit(HistoryVisit(url: url("new"), title: "New", visitedAt: fresh))])
+        try await Task.sleep(for: .milliseconds(10))
+        await b.sync(server)
+        try await b.database.clearHistory(since: nil)
+        await b.sync(server)
+        await a.fetch(from: server)
+        #expect(try await a.database.recentVisits(limit: 10).map(\.url) == [url("kept")])
+    }
+
+    @Test func aRevisitAfterASwitchNeverSendsTheLastAccountsTitle() async throws {
+        let a = try FakeDevice("A", server: server)
+        try await a.database.apply([.visit(HistoryVisit(url: url("page"), title: "Secret title", visitedAt: Date().addingTimeInterval(-60)))])
+        await a.start(account: "first")
+        await a.coordinator.stop()
+        await a.start(account: "second")
+        try await a.database.apply([.visit(HistoryVisit(url: url("page"), title: nil, visitedAt: Date().addingTimeInterval(1)))])
+        await a.send(to: server)
+        let page = try #require(server.records(ofType: SyncRecordType.historyPage).first)
+        #expect(page.encryptedValues["title"] == nil)
+    }
+
     @Test func aTitleThatLoadsAfterItsVisitReachesTheOtherDevice() async throws {
         let (a, b) = try await pair()
         let visit = HistoryVisit(url: url("late"), title: nil, visitedAt: Date())

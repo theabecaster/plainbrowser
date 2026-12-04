@@ -79,9 +79,11 @@ public actor SyncCoordinator {
     private var pushScheduled: Task<Void, Never>?
     private var observers: [ProfileID: Task<Void, Never>] = [:]
     public private(set) var isRunning = false
-    /// Whether this account takes what was here before (`start`): a database that starts syncing
-    /// later in the launch (it opened late) follows the same decision.
-    private var markingExisting = true
+    /// The account syncing now, and every account this device synced with before it.
+    private var account: String?
+    private var previouslySeen: Set<String> = []
+    /// Databases started for `account` in this launch; only those send.
+    private var initialized: Set<ProfileID> = []
 
     public init(main: AppDatabase, host: any SyncHost, device: SyncDeviceInfo, now: @escaping @Sendable () -> Date = { Date() }) {
         self.main = main
@@ -105,18 +107,26 @@ public actor SyncCoordinator {
         let interval = signposter.beginInterval(Signposts.syncInitialUpload, id: signposter.makeSignpostID())
         var marked = 0
         defer { signposter.endInterval(Signposts.syncInitialUpload, interval, "\(marked)") }
-        let stored = (try? await main.syncState(AppDatabase.syncAccountKey)).flatMap { String(data: $0, encoding: .utf8) }
-        let marking = stored == nil || stored == account
-        markingExisting = marking
-        try? await main.setSyncState(AppDatabase.syncAccountKey, Data(account.utf8))
-        deviceID = try? await main.syncDeviceID()
+        // A read that fails is never taken for "no account before": sync waits for the next start.
+        let seen: Set<String>
+        do {
+            let data = try await main.syncState(AppDatabase.syncAccountsSeenKey)
+            seen = Set(data.flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? [])
+            deviceID = try await main.syncDeviceID()
+        } catch {
+            return
+        }
+        self.account = account
+        previouslySeen = seen
+        initialized = []
         isRunning = true
         transport?.addPending(zoneSaves: [SyncZone.plain, SyncZone.profile(Profile.defaultID)], zoneDeletes: [])
         for (profile, database) in await databases() {
-            marked += await startTracking(database, profile: profile, markingExisting: marking)
+            marked += await initialize(database, profile: profile) ?? 0
         }
+        try? await main.setSyncState(AppDatabase.syncAccountsSeenKey, try? JSONEncoder().encode(Array(seen.union([account])).sorted()))
         // History deletes and page records past their time.
-        for (profile, database) in await databases() {
+        for (profile, database) in await databases() where initialized.contains(profile) {
             guard let names = try? await database.expireSyncHistory(now: now()) else { continue }
             transport?.addPending(saves: [], deletes: names.map { CKRecord.ID(recordName: $0, zoneID: SyncZone.profile(profile)) })
         }
@@ -124,14 +134,33 @@ public actor SyncCoordinator {
         await pushOutbox()
     }
 
-    /// Tracks `database` and saves its zone the first time it syncs (never again: a profile zone
-    /// that disappears was deleted on another device). Follows its outbox from then on.
-    private func startTracking(_ database: AppDatabase, profile: ProfileID, markingExisting: Bool) async -> Int {
+    /// Starts `database` for the current account, once per launch; nil when it can't be told or
+    /// written (it then sends nothing, and is tried again on the next push). Each database records
+    /// the account it started with, in the transaction that sets its exclusions, so one that opens
+    /// late (a profile's, even launches later) decides on its own: it takes part with its existing
+    /// data only for the account it synced with before, or, never synced, when this device has
+    /// known no other account. Its zone is saved then (never again: a profile zone that
+    /// disappears was deleted on another device). Returns how many things it marked.
+    private func initialize(_ database: AppDatabase, profile: ProfileID) async -> Int? {
+        guard let account else { return nil }
+        if initialized.contains(profile) { return 0 }
+        let started: String?
+        do {
+            started = try await database.syncState(AppDatabase.syncAccountKey).flatMap { String(data: $0, encoding: .utf8) }
+        } catch {
+            return nil
+        }
         var marked = 0
-        if !database.isSyncTracking {
-            marked = (try? await database.startSyncTracking(markingExisting: markingExisting, now: now())) ?? 0
+        if started != account || !database.isSyncTracking {
+            let marking = started == account || (started == nil && previouslySeen.isSubset(of: [account]))
+            do {
+                marked = try await database.startSyncTracking(account: account, markingExisting: marking, now: now())
+            } catch {
+                return nil
+            }
             transport?.addPending(zoneSaves: [SyncZone.profile(profile)], zoneDeletes: [])
         }
+        initialized.insert(profile)
         if observers[profile] == nil {
             observers[profile] = Task { [weak self] in
                 for await _ in database.syncOutboxChanges() {
@@ -146,6 +175,8 @@ public actor SyncCoordinator {
     /// other devices' tabs). Favorites, history and the reading list stay: they are the user's.
     public func stop() async {
         isRunning = false
+        account = nil
+        initialized = []
         for task in observers.values { task.cancel() }
         observers = [:]
         pushScheduled?.cancel()
@@ -199,7 +230,8 @@ public actor SyncCoordinator {
     public func pushOutbox(deviceNow: Bool = false) async {
         guard isRunning, let transport else { return }
         for (profile, database) in await databases() {
-            if !database.isSyncTracking { _ = await startTracking(database, profile: profile, markingExisting: markingExisting) }
+            // Only a database started for this account sends.
+            guard await initialize(database, profile: profile) != nil else { continue }
             guard let changes = try? await database.syncOutbox() else { continue }
             var saves: [CKRecord.ID] = []
             var deletes: [CKRecord.ID] = []
@@ -515,8 +547,12 @@ public actor SyncCoordinator {
         observers = [:]
         inflight = [:]
         transport?.addPending(zoneSaves: [SyncZone.plain, SyncZone.profile(Profile.defaultID)], zoneDeletes: [])
+        // This device's data stays out of the emptied account, as for another account.
+        initialized = []
         for (profile, database) in await databases() {
-            _ = await startTracking(database, profile: profile, markingExisting: false)
+            guard (try? await database.startSyncTracking(account: account, markingExisting: false, now: now())) != nil else { continue }
+            transport?.addPending(zoneSaves: [SyncZone.profile(profile)], zoneDeletes: [])
+            _ = await initialize(database, profile: profile)
         }
         await host?.otherDevicesChanged()
     }

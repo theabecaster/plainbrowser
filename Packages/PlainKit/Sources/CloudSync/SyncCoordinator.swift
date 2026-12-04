@@ -79,6 +79,9 @@ public actor SyncCoordinator {
     private var pushScheduled: Task<Void, Never>?
     private var observers: [ProfileID: Task<Void, Never>] = [:]
     public private(set) var isRunning = false
+    /// Whether this account takes what was here before (`start`): a database that starts syncing
+    /// later in the launch (it opened late) follows the same decision.
+    private var markingExisting = true
 
     public init(main: AppDatabase, host: any SyncHost, device: SyncDeviceInfo, now: @escaping @Sendable () -> Date = { Date() }) {
         self.main = main
@@ -104,6 +107,7 @@ public actor SyncCoordinator {
         defer { signposter.endInterval(Signposts.syncInitialUpload, interval, "\(marked)") }
         let stored = (try? await main.syncState(AppDatabase.syncAccountKey)).flatMap { String(data: $0, encoding: .utf8) }
         let marking = stored == nil || stored == account
+        markingExisting = marking
         try? await main.setSyncState(AppDatabase.syncAccountKey, Data(account.utf8))
         deviceID = try? await main.syncDeviceID()
         isRunning = true
@@ -195,7 +199,7 @@ public actor SyncCoordinator {
     public func pushOutbox(deviceNow: Bool = false) async {
         guard isRunning, let transport else { return }
         for (profile, database) in await databases() {
-            if !database.isSyncTracking { _ = await startTracking(database, profile: profile, markingExisting: true) }
+            if !database.isSyncTracking { _ = await startTracking(database, profile: profile, markingExisting: markingExisting) }
             guard let changes = try? await database.syncOutbox() else { continue }
             var saves: [CKRecord.ID] = []
             var deletes: [CKRecord.ID] = []

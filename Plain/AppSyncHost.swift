@@ -19,21 +19,22 @@ final class AppSyncHost: SyncHost, @unchecked Sendable {
     }
 
     func applyRemoteProfiles(_ profiles: [RemoteProfile]) async -> Bool {
-        let expected = await MainActor.run { () -> Set<ProfileID> in
+        let expected = await MainActor.run { () -> [ProfileID: String] in
             let ordered = profiles.sorted { $0.position < $1.position }
             services?.stores.tabs.applyRemoteProfiles(ordered.map { Profile(id: $0.id, name: $0.name) })
-            return Set(services?.stores.tabs.store.profiles.map(\.id) ?? [])
+            return Dictionary(services?.stores.tabs.store.profiles.map { ($0.id, $0.name) } ?? [], uniquingKeysWith: { a, _ in a })
         }
+        // Names too: a rename that was not written fails the check.
         return await saved { $0 == expected }
     }
 
     /// Whether the tab list on disk, once written, names the profiles `check` expects: the
     /// engine's state, saved after this, must never be ahead of what is on disk.
-    private func saved(_ check: (Set<ProfileID>) -> Bool) async -> Bool {
+    private func saved(_ check: ([ProfileID: String]) -> Bool) async -> Bool {
         guard let main = await database(for: Profile.defaultID) else { return false }
         await main.tabSession.flush()
-        guard let ids = try? await main.savedProfileIDs() else { return false }
-        return check(Set(ids))
+        guard let profiles = try? await main.savedProfiles() else { return false }
+        return check(profiles)
     }
 
     @discardableResult
@@ -44,7 +45,7 @@ final class AppSyncHost: SyncHost, @unchecked Sendable {
             let browser = browsers.first { $0.shows(profile: id) } ?? browsers.first
             browser?.deleteProfileFromOtherDevice(id)
         }
-        return await saved { !$0.contains(id) }
+        return await saved { $0[id] == nil }
     }
 
     func profileIDs() async -> [ProfileID] {

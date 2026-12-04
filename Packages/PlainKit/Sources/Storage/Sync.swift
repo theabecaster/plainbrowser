@@ -984,6 +984,8 @@ extension AppDatabase {
             !local.contains { abs($0.timeIntervalSince(visit.date)) <= tolerance }
                 && !clears.contains { $0.covers(url: key, at: visit.date) }
         }
+        // The record's title is its newest visit's: only that visit, kept here, takes it.
+        let newestIncoming = visits.map(\.date).max()
         guard let newest = fresh.last else {
             // No new visit, but the page's title came later (it loaded after the visit was sent).
             // Only for a visit kept here (never one a history delete took) that is the page's newest.
@@ -996,7 +998,7 @@ extension AppDatabase {
             }
             return
         }
-        let titleWins = newestLocal.map { newest.date > $0 } ?? true
+        let titleWins = newest.date == newestIncoming && (newestLocal.map { newest.date > $0 } ?? true)
         let cleanTitle = title.flatMap { $0.isEmpty ? nil : $0 }
         for visit in fresh {
             let named = visit == newest && titleWins ? cleanTitle : nil
@@ -1069,9 +1071,13 @@ extension AppDatabase {
     }
 
     /// The profiles the tab list on disk names (to check a profile change was written).
-    public func savedProfileIDs() async throws -> [ProfileID] {
+    public func savedProfiles() async throws -> [ProfileID: String] {
         try await writer.read { db in
-            try String.fetchAll(db, sql: "SELECT id FROM \(Schema.profile)").compactMap(UUID.init(uuidString:))
+            var profiles: [ProfileID: String] = [:]
+            for row in try Row.fetchAll(db, sql: "SELECT id, name FROM \(Schema.profile)") {
+                if let id = UUID(uuidString: row["id"]) { profiles[id] = row["name"] }
+            }
+            return profiles
         }
     }
 

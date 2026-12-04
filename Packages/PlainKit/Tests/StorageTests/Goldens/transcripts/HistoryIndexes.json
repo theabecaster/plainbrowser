@@ -1,0 +1,484 @@
+{
+  "scenario" : "HistoryIndexes",
+  "steps" : [
+    {
+      "call" : "searchHistory(page) ordered index",
+      "dumps" : {
+        "historyPlace" : {
+          "columns" : [
+            "id",
+            "url",
+            "address",
+            "title",
+            "visitCount",
+            "lastVisitedAt",
+            "frecency",
+            "searchOrder"
+          ],
+          "rows" : [
+            [
+              "integer:1",
+              "text:68747470733a2f2f70302e6578616d706c652f70616765",
+              "text:70302e6578616d706c652f70616765",
+              "text:506167652030",
+              "integer:1",
+              "text:323032342d30332d30312030303a30303a30302e303030",
+              "real:40686ef5ccdfa3d1",
+              "integer:-220076845561806848"
+            ],
+            [
+              "integer:2",
+              "text:68747470733a2f2f70312e6578616d706c652f70616765",
+              "text:70312e6578616d706c652f70616765",
+              "text:506167652031",
+              "integer:1",
+              "text:323032342d30332d30312030303a30313a30302e303030",
+              "real:40686ef5ee85c5f2",
+              "integer:-220076863630868480"
+            ],
+            [
+              "integer:3",
+              "text:68747470733a2f2f70322e6578616d706c652f70616765",
+              "text:70322e6578616d706c652f70616765",
+              "text:506167652032",
+              "integer:1",
+              "text:323032342d30332d30312030303a30323a30302e303030",
+              "real:40686ef6102be812",
+              "integer:-220076881699930112"
+            ],
+            [
+              "integer:4",
+              "text:68747470733a2f2f70332e6578616d706c652f70616765",
+              "text:70332e6578616d706c652f70616765",
+              "text:506167652033",
+              "integer:1",
+              "text:323032342d30332d30312030303a30333a30302e303030",
+              "real:40686ef631d20a33",
+              "integer:-220076899768991744"
+            ],
+            [
+              "integer:5",
+              "text:68747470733a2f2f70342e6578616d706c652f70616765",
+              "text:70342e6578616d706c652f70616765",
+              "text:506167652034",
+              "integer:1",
+              "text:323032342d30332d30312030303a30343a30302e303030",
+              "real:40686ef653782c53",
+              "integer:-220076917838053376"
+            ]
+          ]
+        },
+        "historyVisit" : {
+          "columns" : [
+            "id",
+            "url",
+            "title",
+            "visitedAt",
+            "kind",
+            "count"
+          ],
+          "rows" : [
+            [
+              "integer:1",
+              "text:68747470733a2f2f70302e6578616d706c652f70616765",
+              "text:506167652030",
+              "text:323032342d30332d30312030303a30303a30302e303030",
+              "integer:0",
+              "null"
+            ],
+            [
+              "integer:2",
+              "text:68747470733a2f2f70312e6578616d706c652f70616765",
+              "text:506167652031",
+              "text:323032342d30332d30312030303a30313a30302e303030",
+              "integer:0",
+              "null"
+            ],
+            [
+              "integer:3",
+              "text:68747470733a2f2f70322e6578616d706c652f70616765",
+              "text:506167652032",
+              "text:323032342d30332d30312030303a30323a30302e303030",
+              "integer:0",
+              "null"
+            ],
+            [
+              "integer:4",
+              "text:68747470733a2f2f70332e6578616d706c652f70616765",
+              "text:506167652033",
+              "text:323032342d30332d30312030303a30333a30302e303030",
+              "integer:0",
+              "null"
+            ],
+            [
+              "integer:5",
+              "text:68747470733a2f2f70342e6578616d706c652f70616765",
+              "text:506167652034",
+              "text:323032342d30332d30312030303a30343a30302e303030",
+              "integer:0",
+              "null"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : [
+        {
+          "adaptiveUse" : null,
+          "frecency" : "real:40686ef653782c53",
+          "isFavorite" : false,
+          "isSaved" : false,
+          "title" : "text:506167652034",
+          "url" : "url:68747470733a2f2f70342e6578616d706c652f70616765"
+        },
+        {
+          "adaptiveUse" : null,
+          "frecency" : "real:40686ef631d20a33",
+          "isFavorite" : false,
+          "isSaved" : false,
+          "title" : "text:506167652033",
+          "url" : "url:68747470733a2f2f70332e6578616d706c652f70616765"
+        },
+        {
+          "adaptiveUse" : null,
+          "frecency" : "real:40686ef6102be812",
+          "isFavorite" : false,
+          "isSaved" : false,
+          "title" : "text:506167652032",
+          "url" : "url:68747470733a2f2f70322e6578616d706c652f70616765"
+        },
+        {
+          "adaptiveUse" : null,
+          "frecency" : "real:40686ef5ee85c5f2",
+          "isFavorite" : false,
+          "isSaved" : false,
+          "title" : "text:506167652031",
+          "url" : "url:68747470733a2f2f70312e6578616d706c652f70616765"
+        }
+      ],
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:page%",
+            "text:^ \"page\"*",
+            "int:64"
+          ],
+          "expanded" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE 'page%' ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH '^ \"page\"*'\nORDER BY s.rowid LIMIT 64",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE ? ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH ?\nORDER BY s.rowid LIMIT ?"
+        },
+        {
+          "decodedArguments" : [
+            "text:\"page\"*",
+            "text:page%",
+            "int:-9223372036854775808",
+            "int:9223372036854775807",
+            "int:8"
+          ],
+          "expanded" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyRanked s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyRanked MATCH '\"page\"*' AND (p.address LIKE 'page%' ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN -9223372036854775808 AND 9223372036854775807\nORDER BY s.rowid LIMIT 8",
+          "index" : 3,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyRanked s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyRanked MATCH ? AND (p.address LIKE ? ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN ? AND ?\nORDER BY s.rowid LIMIT ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 4,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 5,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "searchHistory(page) first index forced",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : [
+        {
+          "adaptiveUse" : null,
+          "frecency" : "real:40686ef653782c53",
+          "isFavorite" : false,
+          "isSaved" : false,
+          "title" : "text:506167652034",
+          "url" : "url:68747470733a2f2f70342e6578616d706c652f70616765"
+        },
+        {
+          "adaptiveUse" : null,
+          "frecency" : "real:40686ef631d20a33",
+          "isFavorite" : false,
+          "isSaved" : false,
+          "title" : "text:506167652033",
+          "url" : "url:68747470733a2f2f70332e6578616d706c652f70616765"
+        },
+        {
+          "adaptiveUse" : null,
+          "frecency" : "real:40686ef6102be812",
+          "isFavorite" : false,
+          "isSaved" : false,
+          "title" : "text:506167652032",
+          "url" : "url:68747470733a2f2f70322e6578616d706c652f70616765"
+        },
+        {
+          "adaptiveUse" : null,
+          "frecency" : "real:40686ef5ee85c5f2",
+          "isFavorite" : false,
+          "isSaved" : false,
+          "title" : "text:506167652031",
+          "url" : "url:68747470733a2f2f70312e6578616d706c652f70616765"
+        }
+      ],
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:page%",
+            "text:^ \"page\"*",
+            "int:64"
+          ],
+          "expanded" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE 'page%' ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH '^ \"page\"*'\nORDER BY s.rowid LIMIT 64",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE ? ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH ?\nORDER BY s.rowid LIMIT ?"
+        },
+        {
+          "decodedArguments" : [
+            "text:\"page\"*",
+            "text:page%",
+            "int:-9223372036854775808",
+            "int:9223372036854775807",
+            "int:8"
+          ],
+          "expanded" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyRanked s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyRanked MATCH '\"page\"*' AND (p.address LIKE 'page%' ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN -9223372036854775808 AND 9223372036854775807\nORDER BY s.rowid LIMIT 8",
+          "index" : 3,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyRanked s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyRanked MATCH ? AND (p.address LIKE ? ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN ? AND ?\nORDER BY s.rowid LIMIT ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 4,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 5,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "visits(matching: p3) first index forced",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : [
+        {
+          "id" : 4,
+          "kind" : "case:link",
+          "title" : "text:506167652033",
+          "url" : "url:68747470733a2f2f70332e6578616d706c652f70616765",
+          "visitedAt" : "date:41d97846cd000000"
+        }
+      ],
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:\"p3\"*",
+            "int:5"
+          ],
+          "expanded" : "SELECT v.* FROM historyVisit v\nWHERE v.url IN (\n    SELECT p.url FROM historyRanked s\n    JOIN historyPlace p ON p.searchOrder = s.rowid\n    WHERE historyRanked MATCH '\"p3\"*'\n)\nORDER BY v.visitedAt DESC\nLIMIT 5",
+          "index" : 2,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT v.* FROM historyVisit v\nWHERE v.url IN (\n    SELECT p.url FROM historyRanked s\n    JOIN historyPlace p ON p.searchOrder = s.rowid\n    WHERE historyRanked MATCH ?\n)\nORDER BY v.visitedAt DESC\nLIMIT ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 4,
+          "kind" : "readWrapper",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "moveHistoryIntoOrderedIndex() when done",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+
+      ]
+    }
+  ]
+}

@@ -23,7 +23,7 @@ Assumptions other lanes must honor. The lead reconciles.
 
 | Lane | Assumption |
 |---|---|
-| Protocol | A report item is the original sealed envelope as the reporter's device received it, its sender signature material, and a per-message opening secret (the HPKE-derived AEAD key and nonce for that one envelope). With them the server can decrypt that one message and verify the sender's device signature against the sender's device list. It reveals nothing else. The reporter's device also signs a report manifest (section 5.1). This is a hard requirement: without it Plain can only warn and hold (section 6.3), never ban. The server keeps every device-list version and membership record for 60 days after it is superseded, so evidence up to 37 days old (the timestamp rule) still verifies. |
+| Protocol | A report item is the original sealed envelope as the reporter's device received it, its sender signature material, and a per-message opening secret (the HPKE-derived AEAD key and nonce for that one envelope). With them the server can decrypt that one message and verify the sender's device signature against the sender's device list. It reveals nothing else. The reporter's device also signs a report manifest (section 5.1). This is a hard requirement: without it Plain can only warn and hold (section 6.3), never ban. Clients keep, for 37 days after receipt, the original envelope and its opening secret of every message (the plan's decrypted local history stays as is), and a local unsend log for 37 days. Reports accept items up to 37 days old; older items are "Not verified: too old". The server keeps every device-list version and membership record for 60 days after it is superseded, and verifies at receipt (5.3). Canonical manifest bytes, with each item's role (`chosen` or `context`) bound in, are defined by the protocol spec. |
 | Wire (`messages-api.md`) | Error codes `rate_limited` (429, with `retry_after_s`), `send_banned` (403, with `until`), `account_banned` (403), `invite_required` (403), `invite_invalid` (403). A report endpoint and a `GET /account/status` endpoint that returns pending notices (section 7.4). A report status per reporter: `received`, `actioned`, `closed`. |
 | Auth | The review page is reached with a passkey sign-in of an account that holds the `moderator` role, on origin `https://api.plainbrowser.com`, with a session cookie that is valid for the review page only (not for the app API). Account creation and sign-in limits belong to the auth spec. The server stores an HMAC of the Apple subject and the passkey credential ids, so a permanent ban survives Delete Account (section 7.5). |
 | Operations (`messages-operations.md`) | Report retention job, the deletion ledger entry kinds `sanction` and `block`, and owner alerts through the owner push channel. |
@@ -61,7 +61,7 @@ review actions cite. Plain does not read your messages. It acts on reports.
 > **What happens:** Plain looks at reported messages and may warn, stop sending for 7 days, or end the account. Plain does not tolerate this content.
 > **Contact and appeals:** the address on `plainbrowser.com/support`.
 
-Rules 1, 2 and 4 (intimate images) are severe (section 7.2).
+Which rules are severe is decided by one table, below.
 
 Report categories in the app map to rules. The reporter picks one:
 
@@ -112,28 +112,35 @@ There is no cap on blocks. Blocking is a safety action and stays available.
 
 ### 4.1 Enforcement is serialized
 
-Each check and the action it guards run in one transaction under these locks, so a concurrent
-sanction, block or group change either commits before the action (the action stands) or after
-it (the action was valid when it ran). Nothing in between.
+Each check and the action it guards run in one transaction under these locks, taken in this
+order, so a concurrent sanction, block or group change either commits before the action (the
+action stands) or after it (the action was valid when it ran). Nothing in between.
 
-| Guarded action | Lock taken by the action | Lock taken by the competing change |
+| Order | Lock | Taken by |
 |---|---|---|
-| Send, request, group create, group add | `FOR SHARE` on the sender's `accounts` row; reads blocks, send ban and holds under it | A sanction takes `FOR UPDATE` on the account row |
-| Send to a recipient | `FOR SHARE` on the `block_pairs` row for the pair (a row exists for every pair that ever interacted) | A block or unblock takes `FOR UPDATE` on that row |
-| Group add, group size | `FOR UPDATE` on the `conversations` row, then counts members | Another add, a leave, or a removal takes the same lock |
+| 1 | `FOR UPDATE` on the sender's `account_guard` row | Every limited action (send, request, group create, group add, report, invite redeem). It serializes that account's quota checks, so two concurrent sends cannot both pass a summed counter. Message rate is 30 a minute, so the cost is small |
+| 2 | `FOR SHARE` on the sender's `accounts` row | The same actions, to read the send ban and holds. A sanction takes `FOR UPDATE` on it |
+| 3 | `FOR SHARE` on the pair's `block_pairs` row | A send to a recipient. The row is created first with `INSERT ... ON CONFLICT DO NOTHING` (race-safe at first contact). A block or unblock takes `FOR UPDATE` on it |
+| 4 | `FOR UPDATE` on the `conversations` row, then a member count | Group add and creation; a leave or removal takes the same lock |
 
-After a sanction or block commits, queued rows from the sanctioned sender to affected
-recipients and their pending notification jobs are deleted in that same transaction, and every
-notification job re-checks before it sends (operations spec 4.6). The server MUST check the
-limits and the locks before it takes a conversation `seq`, so a refused send leaves no trace.
+Weekly invite limits use their own rows (`invite_mints(account, at)`, kept 8 days), not the
+48-hour buckets.
+
+After a sanction or block commits, the queued rows from the sanctioned sender to the affected
+recipients and their pending notification jobs are deleted in that same transaction. Alerts
+already handed to APNs cannot be recalled, a residual race the operations spec states (4.6);
+unread counts exclude deleted rows, and notification rows follow the replace-in-place rule of
+the notification design. The server MUST check limits and locks before it takes a conversation
+`seq`, so a refused send leaves no trace.
 
 Failure handling: a limit never silently drops. The sender's app shows "Not Delivered" or the
 "Try again later" text of the UX plan, and the outbox honors `retry_after_s`. Time comes from
 one injected clock.
 
 Tests: a table-driven Go test per row (just under, at, over, bucket rollover, the 7-day
-boundary exactly), with the fake clock. Two-worker tests: send racing a ban, send racing a
-block, 33 concurrent adds to a 31-member group (exactly one succeeds), invite cap racing.
+boundary exactly) with the fake clock. Two-worker tests: send racing a ban, send racing a
+block (including the first contact of the pair), 33 concurrent adds to a 31-member group (two
+succeed), 10 parallel sends against the 30 a minute limit, invite cap racing.
 
 ## 5. Reports and the flood limits
 
@@ -142,59 +149,69 @@ block, 33 concurrent adds to a 31-member group (exactly one succeeds), invite ca
 Sent by the reporter's device after the reporter sees the preview (UX plan: "These messages are
 sent to Plain.").
 
-The device signs a **manifest** with its device key: `report_id` (UUIDv7, chosen by the
-device), the reporter's account and device ids, `conversation_id`, `category`, a SHA-256 of
-the note, the list of item hashes, the reported account ids, and the time. The server verifies
-it against the reporter's device list.
+The device signs a **manifest** with its device key (canonical bytes: protocol spec): `report_id`
+(UUIDv7, chosen by the device), the reporter's account and device ids, `conversation_id`,
+`category`, the SHA-256 of the note after normalization (control and bidi override characters
+stripped, then trimmed, by the device; the server refuses a note that is not already
+normalized), the list of items each with its role (`chosen` or `context`) and hash, the
+reported account ids, and the time. The server verifies it against the reporter's device list.
 
 | Field | Rule |
 |---|---|
-| `report_id` | UUIDv7, unique per reporter. A repeat with the same payload hash returns the first answer and consumes no quota. A repeat with a different hash: `409 report_conflict` |
-| `conversation_id` | The reporter MUST have been a recipient: the item's signed context names the reporter's own device, so a report cannot include a conversation the reporter did not receive |
-| `category` | One of the categories in section 3 |
-| `note` | 0 to 280 characters, control and bidi override characters stripped |
-| `reported_account_ids` | 1 to 5 accounts, each the sender of at least one item |
-| `chosen` | 1 to 10 messages the reporter selected |
-| `context` | Up to 20 messages around each chosen one, at most 50 items in all (chosen plus context) |
-| items | Each: envelope bytes, sender signature material, opening secret (section 2). At most 64 KB each, 1 MB per report. Each item has an immutable `item_id` (its SHA-256) |
-| attachments | At most 4 attachment ids with their keys and SHA-256, only ones named in a Verified item, at most 100 MB in all by the attachment rows' sizes |
+| `report_id` | Unique per reporter. A repeat with the same payload hash returns the first answer and consumes no quota. A different hash: `409 report_conflict` |
+| `conversation_id` | The items' signed context must name the reporter's own device as recipient, so a report cannot include a conversation the reporter did not receive |
+| `category` | Section 3 |
+| `note` | 0 to 280 characters, normalized |
+| `reported_account_ids` | 1 to 5 accounts, each the sender of at least one chosen item |
+| `chosen` | 1 to 10 messages |
+| `context` | Up to 20 messages around each chosen one, at most 50 items in all |
+| items | Envelope bytes, sender signature material, opening secret. At most 64 KB each, 1 MB per report. Items must be at most 37 days old |
+| attachments | At most 4 attachment ids with keys and SHA-256, only ones named in a Verified item, at most 100 MB by the attachment rows' sizes |
 
-**Profile reports.** A report may name an account, or a group, with no message items. The
-device sends the handle (and, for a group, the signed group-info control envelope as an item).
-It is rule 8 or rule 3 only, at most 3 a day, and the page shows the handle as the server holds
-it. The owner can act on the handle or the group name; with no items, only a warning or a
-dismissal is offered.
+**Profile reports.** A report may name an account with no message items (rule 8 or 3 only, at
+most 3 a day): the page shows the handle as the server holds it. For a group, the item is the
+signed group-info control envelope; it is verified like a message and the sender of that
+envelope is the account reported. The owner can act on a handle with **Force rename**: the
+server sets a placeholder handle, reserves the old one, and sends a notice; repeat offenses
+climb the ladder. A group name cannot be removed by Plain (end-to-end encrypted); only its
+author can be sanctioned. With no verified item, a profile report supports only a warning, a
+force rename, or dismissal.
 
 ### 5.2 Flood limits
 
 | Rule | Value |
 |---|---|
-| Reports a day | 10, from the plan |
+| Reports a day | 10 (plan) |
 | Severe-category reports a day | A separate allowance of 30; they never use up the 10 |
-| Per reporter, per reported account | One open report. A second report on the same account while the first is open appends its items to the first (up to 100 items in all) and counts as one of the day's reports |
-| Size | Section 5.1 |
-| A reporter with 5 or more dismissals marked `malicious` in 30 days | Their reports still arrive, sort below others, and the reporter gets a warning notice (7.4). Reporting is never switched off |
-| Repeated false S1 | Counted as `malicious` |
+| Per reporter, per reported account and conversation | One open report. A second one appends its items to it (up to 100 items, 2 MB and 4 attachments in all) and counts as one of the day's reports. Appended items are immutable submissions of their own; the incident's `revision` increases |
+| Evidence storage | Attachment copies are deduplicated by attachment id (one copy, reference counted). At most 300 MB of copies per reporting account in any 90 days. A `reports_bytes` total over its budget (default 20 GB) raises a WARN |
+| A reporter with 5 or more dismissals marked `malicious` in 30 days | Their reports still arrive and sort below others; the reporter gets a warning notice (7.4). Reporting is never switched off |
+| False S1 | Three false S1 reports in 30 days make that reporter's S1 reports start as S2 until reviewed. Another reporter's S1 report on the same account is S1 regardless |
+| Overload | If more than 50 S2 reports are open, the page groups them by reported account (triage view). S1 has its own queue and is never behind S2 |
 
-Over the daily cap the server answers `429 rate_limited` and the app says "You can send more
-reports tomorrow. You can still block." Severe categories rarely hit the cap by design.
+Over the daily cap: `429 rate_limited`; the app says "You can send more reports tomorrow. You
+can still block."
 
 ### 5.3 What a report does at once
 
-1. The server verifies the manifest, stores the report and its evidence, and answers
-   `received` to the reporter. No notice goes to the reported account.
-2. The server copies the evidence attachments to a `reports/` prefix of the attachments bucket
-   (encrypted, as stored), so expiry or Unsend cannot remove them before review. Each copy has
-   a `report_objects` row, and expires with the report (section 9). A copy that fails because the
-   source is gone shows "Attachment no longer available".
+1. **Verify now.** The server verifies the manifest and every item (6.3) and stores the result
+   with the evidence and the minimal material the verification used (the signed device-list
+   bytes and membership record). Later deletion of the sender's account does not undo it. The
+   server answers `received`. No notice goes to the reported account.
+2. The server copies the evidence attachments to `reports/` (encrypted, as stored), so expiry or
+   Unsend cannot remove them before review. Each copy has a `report_objects` row and expires with
+   the report. A copy that fails because the source is gone shows "Attachment no longer
+   available".
 3. The owner is alerted (6.5).
-4. **Protective hold.** If 3 or more distinct reporters each report the same account within
-   24 hours, each from an account over 7 days old, each with at least one Verified item sent by
-   that account, the server holds that account's requests and stranger group adds (existing
-   conversations are untouched) until the owner reviews, or 72 hours pass. Release: any dismissal
-   of those reports ends the hold. Cooldown: after a hold ends, the same account cannot be held
-   again for 14 days. The hold judges no content and cannot ban. Because it needs verified items
-   and old reporters, colluding fresh accounts cannot silence someone.
+4. **Protective hold.** If 3 or more distinct reporters each report the same account within 24
+   hours, each from an account over 7 days old, each with at least one Verified item sent by that
+   account, the server holds that account's requests and stranger group adds (existing
+   conversations are untouched) until the owner reviews, or 72 hours pass. On any disposition the
+   server recounts the qualifying reports that remain; the hold ends only if fewer than 3 are
+   left. Cooldown: after a hold ends by dismissal, the same account cannot be held again unless
+   at least one reporter outside the earlier set reports it. The owner can also set or release a
+   hold by hand (at most 72 hours, renewable by the owner). The hold judges no content and
+   cannot ban.
 
 ## 6. The review page
 
@@ -207,24 +224,25 @@ reports tomorrow. You can still block." Severe categories rarely hit the cap by 
   through an API. The cookie is `Secure`, `HttpOnly`, `SameSite=Strict`, path `/ops/`, 12-hour
   absolute life.
 - Headers: `Cache-Control: no-store`, `Content-Security-Policy: default-src 'none'; style-src
-  'self'; img-src 'self' blob:; form-action 'self'`, `X-Frame-Options: DENY`,
+  'self'; img-src 'self' blob:; media-src 'self' blob:; form-action 'self'`, `X-Frame-Options: DENY`,
   `Referrer-Policy: no-referrer`. Every state-changing form carries a per-session CSRF token.
 - Every view of a report and every action writes an audit row (moderator, time, report id,
   action), kept 12 months.
 
 ### 6.1.1 Database roles
 
-Three Postgres roles, three connection pools, so a bug in one cannot reach the others.
+Three Postgres roles, three pools, so a bug in one cannot reach the others.
 
 | Role | Used for | Privileges |
 |---|---|---|
-| `ops_auth` | Sign-in of the moderator and the review cookie | `SELECT` on `moderators`, `passkeys`; `INSERT` and `DELETE` on `ops_sessions`. Nothing else |
-| `ops_read` | Every page view | `SELECT` only, on this list: `reports`, `report_items`, `report_objects`, `report_actions`, `incidents`, `accounts` (columns `id, handle, member_no, created_at, inviter_id, send_ban_until, banned_at, held_until`), `v_block_counts`, `v_request_stats`, `sanctions`, `account_notices`, `invites` (without code hashes), `member_history`, `mod_audit`, `job_runs`, `alerts` |
-| `ops_cmd` | The actions of 6.4 | `EXECUTE` on the action functions only; each function checks the moderator and writes the audit row. No table privileges |
+| `ops_auth` | Moderator sign-in and the review cookie | `SELECT` on `moderators`, `passkeys`; `SELECT`, `INSERT`, `DELETE` on `ops_sessions`. Nothing else |
+| `ops_read` | Every page view | `SELECT` on: `reports`, `report_items`, `report_verifications`, `report_objects`, `incidents`, `accounts` (columns `id, handle, member_no, created_at, inviter_id, send_ban_until, banned_at, held_until`), `v_block_counts`, `v_request_stats`, `sanctions`, `account_notices`, `invites` (no code hashes), `member_history`, `job_runs`, `alerts`, `restore_sources`; `INSERT` on `mod_audit` only, so each view is audited |
+| `ops_cmd` | The actions | `EXECUTE` on exactly these functions, each checking the moderator and writing the audit row: `dismiss`, `warn`, `send_ban`, `ban`, `lift`, `force_rename`, `legal_hold`, `legal_release`, `merge`, `split`, `set_hold`, `release_hold`, `invite_mint`, `invite_revoke`, `invite_hold_release`, `set_away`, `set_covered_hours`, `ack_alert`, `snooze_alert`, `send_test_push`, `update_restore_source`. No table privileges |
 
 Test: connect as each role and assert that (a) the listed statements succeed, (b) `SELECT`
 from the delivery queue, envelopes, `sessions`, `push_tokens`, `push_jobs`, `read_positions`
-fails with permission denied, (c) `ops_read` cannot write, (d) `ops_cmd` cannot read tables.
+fails with permission denied, (c) `ops_read` cannot write except `mod_audit`, (d) `ops_cmd`
+cannot read tables or call any other function, (e) each function refuses a non-moderator.
 
 ### 6.2 What it shows
 
@@ -235,7 +253,7 @@ Only what the reporter's device sent, plus facts the server already holds.
 | Queue | Open incidents, severe class first, then oldest first. Each row: class, category, age and time left to the target (section 10), reporter handle, reported handle, conversation type and size | `reports` |
 | Report | The chosen messages (highlighted) and the context (dimmed), in sender-claimed time order, each with sender handle and member number, the sender-claimed time and a mark ("Verified" or "Not verified" with the reason, 6.3). The note and the category. The line "Selected by the reporter" | Report evidence |
 | Cards | The card's text fields only (platform, author, caption, address) as plain text. Never a link or an embed | Report evidence |
-| Images and video | The server decrypts the copy under `reports/` with the key from the verified item, checks the SHA-256, and serves it blurred with a click to reveal. At most 4 per report, 100 MB in all, decoded with the ImageIO-equivalent limits of plan section 6 (a pixel cap of 2400 px edge for the page rendition; video as a poster frame plus a download-free player). If the copy is gone: "Attachment no longer available" | `report_objects` |
+| Images and video | The server decrypts the copy under `reports/` with the key from the verified item and checks the SHA-256. It does no decoding, no re-encoding and uses no media library. It sniffs the first bytes against an allowlist (JPEG, PNG, GIF, WebP, HEIC, MP4, QuickTime) and serves the bytes only as an `<img>` or `<video>` source with the matched content type, `X-Content-Type-Options: nosniff` and `Content-Disposition: attachment` for direct navigation; any other type shows "File type not shown" with its hash. Blurred by default, click to reveal. The reviewer's browser is the decoder (accepted: a decoder flaw in the browser). At most 4 per report, 100 MB in all. If the copy is gone: "Attachment no longer available" | `report_objects` |
 | Text | Plain text only. Control characters and bidi overrides are shown as visible marks. Links are text, not clickable | |
 | Reported account | Handle, member number, age, invited by, earlier upheld incidents and sanctions, distinct reporters in 30 days, distinct blockers in 30 days (a signal only, never an automatic effect), requests sent in 7 days and how many were accepted | `accounts`, views |
 | Reporter | Reports filed in 30 days; how many were upheld, dismissed, dismissed as `malicious` | `reports` |
@@ -251,30 +269,40 @@ the reviewer weighs it.
 
 ### 6.3 Verification
 
-For each item, in order. Any failure gives "Not verified: <step>".
+Run at receipt (5.3) and stored. For each item, in order; any failure gives "Not verified:
+<step>".
 
-1. The manifest signature verifies and the item's hash is in it.
-2. The envelope's signed context names this `conversation_id`, the reporter's own device as the
-   recipient, and a membership version at which both the sender and the reporter were members
+1. The manifest signature verifies; the item's hash and role are in it; the item is at most 37
+   days old by its sender-claimed time.
+2. The envelope's signed context names this `conversation_id`, the reporter's own device as
+   the recipient, and a membership version at which the sender and the reporter were members
    (from `member_history`).
-3. The sender account and device are in a device-list version that the server holds and that
-   was current when the envelope was made; the sender's signature verifies over the canonical
-   bytes.
+3. The sender device is in a device-list version the server holds with `valid_from` before the
+   claimed time and no earlier revocation of that device; the sender's signature verifies over
+   the canonical bytes.
 4. The opening secret decrypts the ciphertext and the AEAD tag authenticates.
-5. The item's sender is one of `reported_account_ids` when it is a chosen item.
+5. For a chosen item, its sender is one of `reported_account_ids`.
 
-**Sanction rule.** A warning, send ban or ban against an account needs at least one chosen
-item sent by that account that passed all five steps, or two reports from different reporters
-each with such an item. Without that the page offers dismissal, a warning on a profile report
-(5.1), or a hold. A deleted sender's items read "Not verified: account deleted" (the account's
-device lists went with it); moot, since the account is gone.
+Accepted limit: someone who holds a revoked device's private key could forge items back-dated
+to before its revocation; that needs the key and a reporter's device sealed to it, and is not
+defended further.
+
+**Sanction rule.** A warning, send ban or ban against an account needs at least one chosen item
+sent by that account that passed all five steps, or two reports from different reporters each
+with such an item. Items already counted in an upheld incident within 180 days do not count
+again: a sanction contribution is identified by `(sender account, sender device, client message
+id)`. Without that, the page offers dismissal, a hold, and for profile reports the actions of
+5.1.
 
 ### 6.4 Actions
 
-A report belongs to an **incident** (reports about the same account and conversation, merged
-by the owner or by 5.2). An action applies to one reported account in an incident, in one
-transaction that updates every report of the incident, writes the action log and the ledger
-entry, and sets reporter statuses.
+A report belongs to an **incident**: reports about the same reported account and conversation,
+merged by 5.2 or by the owner. A report naming several accounts has one disposition per
+account, over the same immutable items. An action names the incident `revision` the moderator
+saw; if a report was appended since, the action is refused with "New evidence arrived" and the
+page reloads. Otherwise it applies to one reported account in one transaction that updates every
+report of the incident, writes the action log and the ledger entry, and sets reporter statuses.
+`split` separates reports of one incident when they are distinct offenses.
 
 | Action | Effect | Reporter status |
 |---|---|---|
@@ -282,8 +310,10 @@ entry, and sets reporter statuses.
 | Warn | 7.1 step 1 | `actioned` |
 | Send ban, 7 days | 7.1 step 2 | `actioned` |
 | Ban | 7.1 step 3 | `actioned` |
-| Legal hold | Section 9. Needs a reason; second confirmation | unchanged |
-| Merge | Joins reports into an incident | unchanged |
+| Force rename | 5.1 | `actioned` |
+| Hold, release hold | 5.3 | unchanged |
+| Legal hold, release | Section 9. Needs a reason; second confirmation | unchanged |
+| Merge, split | Joins or separates reports in incidents | unchanged |
 
 A report with several reported accounts is closed when each account has a disposition. If two
 moderators race, the first transaction wins; the second sees "Already actioned". Each action
@@ -304,9 +334,9 @@ beyond that one "N reports waiting" push goes each hour.
 
 | Step | Trigger | Effect | Lasts |
 |---|---|---|---|
-| 1. Warning | The first upheld incident, or a non-severe violation | A notice on the next Messages open. No restriction | Counts toward the ladder for 180 days |
+| 1. Warning | The first upheld incident | A notice on the next Messages open. No restriction | Counts toward the ladder for 180 days |
 | 2. Send ban | A second upheld incident within 180 days of a step 1 or 2 | Cannot send, create groups, add members or send requests (`send_banned` with `until`). Can receive, read, report, block, leave groups, delete the account | 7 days |
-| 3. Account ban | A third upheld incident within 180 days, or any severe violation (the severe column of the table in section 3) | The account is `banned`: every call except `GET /account/status`, Sign Out and Delete Account answers `account_banned`. Devices are removed from routing, queues dropped, the handle reserved for good, re-sign-up blocked (7.5) | Permanent |
+| 3. Account ban | A third upheld incident within 180 days, or a severe violation (the last column of the table in section 3) | The account is `banned`: every call except `GET /account/status`, Sign Out and Delete Account answers `account_banned`. Devices are removed from routing, queues dropped, the handle reserved for good, re-sign-up blocked (7.5) | Permanent |
 
 Upheld incidents count, not reports: ten reports merged into one incident are one. The owner may
 choose a lower step with a reason. The page never offers a higher step than this table allows,
@@ -331,7 +361,7 @@ three-person group where the reporter is obvious is an accepted limit.
 - Notices (warning, ban, reporter warning) are rows in `account_notices`, returned by
   `GET /account/status`, shown once on the next open, with an Acknowledge. A notice holds a
   rule number, one sentence from a fixed list, and the date. No free text.
-- **Covered hours.** A server setting, the owner's local window (default 08:00 to 22:00). It
+- **Covered hours.** A server setting, the owner's local window (default 07:00 to 23:00, section 10). It
   only shapes S1 reminders (6.5) and the target in section 10.
 - **Away switch.** The owner can set "away until" (at most 7 days ahead). While away: redeeming
   invite codes is refused (`invite_required`), requests from accounts under 14 days old are
@@ -344,14 +374,20 @@ At account ban the server stores a tombstone: an HMAC (server secret) of the App
 hashes of the passkey credential ids, the handle, the rule number, the date. Sign-up refuses a
 sign-in that matches (`account_banned`). The tombstone survives Delete Account.
 
-Accepted limit: a person with a new Apple Account and a new passkey evades the tombstone. The
-brakes that remain are the invite code, the account cap and the limits of section 4. The
-privacy text must say tombstones exist (lawyer's read).
+Accepted limit, stated plainly: the Apple subject is the only identifier tied to a person. A
+passkey credential id identifies a credential, so a passkey-only banned person can register a
+fresh passkey, and a person with a new Apple Account evades the Apple match. The real brakes
+are the invite code (with the inviter chain: a replacement account needs a new invite from a
+member whose own codes are put on hold when someone they invited is banned), the account cap,
+and the limits of section 4. The privacy text must say tombstones exist (lawyer's read).
 
 **Delete before the verdict.** If an account with an open incident deletes itself, the server
-writes a *pending case* (the same hashes and handle, the report ids) kept until the incident's
-reports expire. If the incident is later upheld at step 3, the pending case becomes the
-tombstone. If it is dismissed, or the reports expire, the pending case is deleted.
+writes a *pending case* (the same hashes, the handle, the incident id, an expiry equal to the
+incident's last report expiry). The evidence stays verified, because verification was stored
+at receipt (5.3). If the incident is upheld at step 3, the pending case becomes the tombstone.
+If it is dismissed or expires, the pending case is deleted. A sign-up that matches a pending
+case is allowed, but the new account starts with a hold (requests and stranger adds paused)
+and the owner gets a WARN.
 
 ### 7.6 Lifting and appeals
 
@@ -408,16 +444,22 @@ Appeals after the 90 days have only the action log; the reply says so.
 | Event | Target |
 |---|---|
 | Receipt to the reporter | At once, automatic (`received`) |
-| S1 class | A disposition within 4 hours inside covered hours, and within 4 hours of the covered hours starting otherwise; never longer than 12 hours |
-| S2 class | A disposition within 24 hours (plan) |
+| S1 class | Deadline = report time plus 4 hours when the report arrives inside covered hours; otherwise the start of the next covered window plus 4 hours |
+| S2 class | 24 hours after the report (plan) |
 | Appeals | 14 days |
 
-The queue shows time left. The process is: open the page in the morning and in the evening
-(covered hours), and any push of class S1 is acted on at once. One person cannot meet an S1
-target while asleep; the 12-hour ceiling is honest about it, and the second moderator (Open
-questions) is the fix before any public build. The away switch (7.4) lowers inflow. Overdue
-reports are the first alert in the operations spec. The real cost is the owner's time, which
-plan risk 5 names.
+Covered hours are a setting: an IANA time zone and a window, default 07:00 to 23:00 in the
+owner's zone. Times use Go's time zone database, so a daylight-saving change moves the window
+with the clock; a fixture covers the changeover days. With the default, the longest S1 wait is
+8 hours of night plus 4, which is 12 hours. A different window changes that bound: it is
+24 minus the window's length, plus 4.
+
+The process is one person: open the page in the morning and the evening, and act at once on an
+S1 push. A failed push is covered by that routine and by the overdue alert. The alpha
+commitment is honest and reduced: while the away switch is on, S1 and S2 targets are suspended
+and new inflow is paused (7.4); there is no staffed fallback in the alpha. A second moderator is
+the fix before any public build (Open questions). The real cost is the owner's time, which plan
+risk 5 names.
 
 ## 11. App Store guideline 1.2
 
@@ -465,6 +507,16 @@ Sections 3, 7.5 and 9, and the child-abuse reporting rules, are part of the lawy
   limits; the 500-failure delay; the cap under concurrency; the inviter hold.
 - Delete before the verdict: pending case to tombstone and to deletion.
 
+## Text the plan and the privacy text must gain
+
+The deviations above are accepted decisions of this spec. The lead updates the plan and the
+public wording together, or lists any not accepted as a phase 0 blocker:
+
+- Push to the owner, not email; the review page in phase 1.
+- Holds (5.3, 9), ban tombstones and pending cases (7.5) survive Delete Account; evidence copies
+  of attachments are kept with a report for up to 90 days.
+- The extra allowance for severe reports.
+
 ## Open questions for the owner
 
 1. **A second moderator before the first public build.** One person cannot cover an S1 target
@@ -474,6 +526,13 @@ Sections 3, 7.5 and 9, and the child-abuse reporting rules, are part of the lawy
 
 ## Review history
 
+- 2026-12-04, round 2 (Codex, 13 blocking, 3 polish): verification stored at receipt so
+  deletion cannot defeat a verdict; client keeps envelopes 37 days; sanction contributions
+  deduplicated by sender message; incident revisions; quota guard row and lock order; flood and
+  storage bounds, triage, false S1; hold recount, cooldown scope, manual hold; honest passkey
+  limit and pending-case sign-up; one S1 deadline formula with covered hours; complete role and
+  function lists; no server media decoding; force rename and group author sanction; plan
+  deviations recorded as decisions to propagate. Round 3 follows.
 - 2026-12-04, round 1 (Codex, 14 blocking, 2 polish): evidence binding and a signed manifest;
   historical device lists and membership; idempotent reports and incident-based ladder;
   serialized enforcement with locks; flood policy rewritten (plan allowance kept, severe

@@ -105,7 +105,7 @@ final class NativeInMemoryDatabase: DatabaseWriter {
         try await writer.run(.writeWithoutTransaction, body)
     }
 
-    /// May run on the main thread (previews, the in-memory mode), as it does on GRDB.
+    /// May run on the main thread (previews, the in-memory mode).
     func bootstrapWrite<T>(_ body: (Database) throws -> T) throws -> T {
         try writer.runSync(.writeWithoutTransaction, body)
     }

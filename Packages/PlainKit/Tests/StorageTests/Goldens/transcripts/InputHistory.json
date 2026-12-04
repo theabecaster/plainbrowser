@@ -1,0 +1,1131 @@
+{
+  "scenario" : "InputHistory",
+  "steps" : [
+    {
+      "call" : "recordPickedSuggestion(gi)",
+      "dumps" : {
+        "historyPlace" : {
+          "columns" : [
+            "id",
+            "url",
+            "address",
+            "title",
+            "visitCount",
+            "lastVisitedAt",
+            "frecency",
+            "searchOrder"
+          ],
+          "rows" : [
+            [
+              "integer:1",
+              "text:68747470733a2f2f6769746875622e636f6d2f6170706c652f7377696674",
+              "text:6769746875622e636f6d2f6170706c652f7377696674",
+              "text:5377696674",
+              "integer:1",
+              "text:323032342d30332d30312030303a30303a30302e303030",
+              "real:40686ef5ccdfa3d1",
+              "integer:-220076845561806848"
+            ]
+          ]
+        },
+        "historyVisit" : {
+          "columns" : [
+            "id",
+            "url",
+            "title",
+            "visitedAt",
+            "kind",
+            "count"
+          ],
+          "rows" : [
+            [
+              "integer:1",
+              "text:68747470733a2f2f6769746875622e636f6d2f6170706c652f7377696674",
+              "text:5377696674",
+              "text:323032342d30332d30312030303a30303a30302e303030",
+              "integer:0",
+              "null"
+            ]
+          ]
+        },
+        "inputHistory" : {
+          "columns" : [
+            "input",
+            "url",
+            "useCount",
+            "lastUsedAt"
+          ],
+          "rows" : [
+            [
+              "text:6769",
+              "text:68747470733a2f2f6769746875622e636f6d2f6170706c652f7377696674",
+              "real:3ff0000000000000",
+              "text:323032342d30332d30312030303a30303a31302e303030"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear",
+          "index" : 1,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear"
+        },
+        {
+          "decodedArguments" : [
+            "text:gi",
+            "text:https://github.com/apple/swift",
+            "text:2024-03-01 00:00:10.000"
+          ],
+          "expanded" : "INSERT INTO inputHistory (input, url, useCount, lastUsedAt) VALUES ('gi', 'https://github.com/apple/swift', 1, '2024-03-01 00:00:10.000')\nON CONFLICT(input, url) DO UPDATE SET\n    useCount = useCount * 0.9 + 1,\n    lastUsedAt = max(lastUsedAt, excluded.lastUsedAt)",
+          "index" : 2,
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO inputHistory (input, url, useCount, lastUsedAt) VALUES (?, ?, 1, ?)\nON CONFLICT(input, url) DO UPDATE SET\n    useCount = useCount * 0.9 + 1,\n    lastUsedAt = max(lastUsedAt, excluded.lastUsedAt)"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "recordPickedSuggestion(GI) again",
+      "dumps" : {
+        "inputHistory" : {
+          "columns" : [
+            "input",
+            "url",
+            "useCount",
+            "lastUsedAt"
+          ],
+          "rows" : [
+            [
+              "text:6769",
+              "text:68747470733a2f2f6769746875622e636f6d2f6170706c652f7377696674",
+              "real:3ffe666666666666",
+              "text:323032342d30332d30312030303a30303a32302e303030"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear",
+          "index" : 1,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear"
+        },
+        {
+          "decodedArguments" : [
+            "text:gi",
+            "text:https://github.com/apple/swift",
+            "text:2024-03-01 00:00:20.000"
+          ],
+          "expanded" : "INSERT INTO inputHistory (input, url, useCount, lastUsedAt) VALUES ('gi', 'https://github.com/apple/swift', 1, '2024-03-01 00:00:20.000')\nON CONFLICT(input, url) DO UPDATE SET\n    useCount = useCount * 0.9 + 1,\n    lastUsedAt = max(lastUsedAt, excluded.lastUsedAt)",
+          "index" : 2,
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO inputHistory (input, url, useCount, lastUsedAt) VALUES (?, ?, 1, ?)\nON CONFLICT(input, url) DO UPDATE SET\n    useCount = useCount * 0.9 + 1,\n    lastUsedAt = max(lastUsedAt, excluded.lastUsedAt)"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "recordPickedSuggestion(https://www.git) unvisited page",
+      "dumps" : {
+        "inputHistory" : {
+          "columns" : [
+            "input",
+            "url",
+            "useCount",
+            "lastUsedAt"
+          ],
+          "rows" : [
+            [
+              "text:6769",
+              "text:68747470733a2f2f6769746875622e636f6d2f6170706c652f7377696674",
+              "real:3ffe666666666666",
+              "text:323032342d30332d30312030303a30303a32302e303030"
+            ],
+            [
+              "text:676974",
+              "text:68747470733a2f2f6769746c61622e6578616d706c652f",
+              "real:3ff0000000000000",
+              "text:323032342d30332d30312030303a30303a33302e303030"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear",
+          "index" : 1,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "SELECT id, url, fromDate, toDate FROM syncHistoryClear"
+        },
+        {
+          "decodedArguments" : [
+            "text:git",
+            "text:https://gitlab.example/",
+            "text:2024-03-01 00:00:30.000"
+          ],
+          "expanded" : "INSERT INTO inputHistory (input, url, useCount, lastUsedAt) VALUES ('git', 'https://gitlab.example/', 1, '2024-03-01 00:00:30.000')\nON CONFLICT(input, url) DO UPDATE SET\n    useCount = useCount * 0.9 + 1,\n    lastUsedAt = max(lastUsedAt, excluded.lastUsedAt)",
+          "index" : 2,
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO inputHistory (input, url, useCount, lastUsedAt) VALUES (?, ?, 1, ?)\nON CONFLICT(input, url) DO UPDATE SET\n    useCount = useCount * 0.9 + 1,\n    lastUsedAt = max(lastUsedAt, excluded.lastUsedAt)"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "addressBarCandidates(g).history",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : [
+        {
+          "adaptiveUse" : "real:3ffe666666666666",
+          "frecency" : "real:40686ef5ccdfa3d1",
+          "isFavorite" : false,
+          "isSaved" : false,
+          "title" : "text:5377696674",
+          "url" : "url:68747470733a2f2f6769746875622e636f6d2f6170706c652f7377696674"
+        },
+        {
+          "adaptiveUse" : "real:3ff0000000000000",
+          "frecency" : null,
+          "isFavorite" : false,
+          "isSaved" : false,
+          "title" : null,
+          "url" : "url:68747470733a2f2f6769746c61622e6578616d706c652f"
+        }
+      ],
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:g%",
+            "text:^ \"g\"*",
+            "int:64"
+          ],
+          "expanded" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE 'g%' ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH '^ \"g\"*'\nORDER BY s.rowid LIMIT 64",
+          "index" : 2,
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE ? ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH ?\nORDER BY s.rowid LIMIT ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 3,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- PRAGMA 'main'.data_version"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 4,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- PRAGMA 'main'.data_version"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 5,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- SELECT pgno FROM 'main'.'historyLead_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
+        },
+        {
+          "decodedArguments" : [
+            "text:^ \"g\"*",
+            "text:g%",
+            "int:-9223372036854775808",
+            "int:9223372036854775807",
+            "int:7"
+          ],
+          "expanded" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH '^ \"g\"*' AND (p.address LIKE 'g%' ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN -9223372036854775808 AND 9223372036854775807\nORDER BY s.rowid LIMIT 7",
+          "index" : 6,
+          "parameterNames" : [
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH ? AND (p.address LIKE ? ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN ? AND ?\nORDER BY s.rowid LIMIT ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 7,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- PRAGMA 'main'.data_version"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 8,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- SELECT pgno FROM 'main'.'historyLead_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
+        },
+        {
+          "decodedArguments" : [
+            "text:g",
+            "text:g􏿿"
+          ],
+          "expanded" : "SELECT url, title, frecency FROM historyPlace INDEXED BY historyPlace_sites\nWHERE address >= 'g' AND address < 'g􏿿'\n  AND instr(address, '/') = 0 AND instr(address, '?') = 0\nORDER BY frecency DESC\nLIMIT 1",
+          "index" : 9,
+          "parameterNames" : [
+            null,
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT url, title, frecency FROM historyPlace INDEXED BY historyPlace_sites\nWHERE address >= ? AND address < ?\n  AND instr(address, '/') = 0 AND instr(address, '?') = 0\nORDER BY frecency DESC\nLIMIT 1"
+        },
+        {
+          "decodedArguments" : [
+            "text:g",
+            "text:g􏿿",
+            "int:2"
+          ],
+          "expanded" : "SELECT i.url, max(i.useCount) AS use, p.title, p.frecency\nFROM inputHistory i\nLEFT JOIN historyPlace p ON p.url = i.url\nWHERE i.input >= 'g' AND i.input < 'g􏿿'\nGROUP BY i.url\nORDER BY use DESC\nLIMIT 2",
+          "index" : 10,
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT i.url, max(i.useCount) AS use, p.title, p.frecency\nFROM inputHistory i\nLEFT JOIN historyPlace p ON p.url = i.url\nWHERE i.input >= ? AND i.input < ?\nGROUP BY i.url\nORDER BY use DESC\nLIMIT ?"
+        },
+        {
+          "decodedArguments" : [
+            "text:%://g%",
+            "text:%://www.g%",
+            "text:%@g%",
+            "text:%@www.g%"
+          ],
+          "expanded" : "SELECT url, title, frecency, position FROM (\n    SELECT f.url AS url, COALESCE(f.title, p.title) AS title, p.frecency AS frecency,\n           f.position AS position, f.url || ' ' || COALESCE(f.title, p.title, '') AS haystack\n    FROM favorite f\n    LEFT JOIN historyPlace p ON p.url = f.url\n)\nWHERE ((url LIKE '%://g%' ESCAPE '\\' OR url LIKE '%://www.g%' ESCAPE '\\' OR url LIKE '%@g%' ESCAPE '\\' OR url LIKE '%@www.g%' ESCAPE '\\'))\n   OR haystack GLOB '*[^ -~]*' OR instr(url, '%') > 0\nORDER BY frecency IS NULL, frecency DESC, position",
+          "index" : 11,
+          "parameterNames" : [
+            null,
+            null,
+            null,
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT url, title, frecency, position FROM (\n    SELECT f.url AS url, COALESCE(f.title, p.title) AS title, p.frecency AS frecency,\n           f.position AS position, f.url || ' ' || COALESCE(f.title, p.title, '') AS haystack\n    FROM favorite f\n    LEFT JOIN historyPlace p ON p.url = f.url\n)\nWHERE ((url LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\'))\n   OR haystack GLOB '*[^ -~]*' OR instr(url, '%') > 0\nORDER BY frecency IS NULL, frecency DESC, position"
+        },
+        {
+          "decodedArguments" : [
+            "text:address : ^ \"g\"*",
+            "int:4"
+          ],
+          "expanded" : "SELECT r.url, r.title, r.readAt IS NULL AS unread, p.frecency\nFROM readingListSearch s\nJOIN readingListItem r ON r.id = s.rowid\nLEFT JOIN historyPlace p ON p.url = r.url\nWHERE readingListSearch MATCH 'address : ^ \"g\"*'\nORDER BY unread DESC, r.addedAt DESC\nLIMIT 4",
+          "index" : 12,
+          "parameterNames" : [
+            null,
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT r.url, r.title, r.readAt IS NULL AS unread, p.frecency\nFROM readingListSearch s\nJOIN readingListItem r ON r.id = s.rowid\nLEFT JOIN historyPlace p ON p.url = r.url\nWHERE readingListSearch MATCH ?\nORDER BY unread DESC, r.addedAt DESC\nLIMIT ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 13,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- PRAGMA 'main'.data_version"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 14,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- PRAGMA 'main'.data_version"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 15,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- SELECT k, v FROM 'main'.'readingListSearch_config'"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 16,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 17,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "addressBarCandidates(git).history",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : [
+        {
+          "adaptiveUse" : null,
+          "frecency" : "real:40686ef5ccdfa3d1",
+          "isFavorite" : false,
+          "isSaved" : false,
+          "title" : "text:5377696674",
+          "url" : "url:68747470733a2f2f6769746875622e636f6d2f6170706c652f7377696674"
+        },
+        {
+          "adaptiveUse" : "real:3ff0000000000000",
+          "frecency" : null,
+          "isFavorite" : false,
+          "isSaved" : false,
+          "title" : null,
+          "url" : "url:68747470733a2f2f6769746c61622e6578616d706c652f"
+        }
+      ],
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:git%",
+            "text:^ \"git\"*",
+            "int:64"
+          ],
+          "expanded" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE 'git%' ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH '^ \"git\"*'\nORDER BY s.rowid LIMIT 64",
+          "index" : 2,
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE ? ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH ?\nORDER BY s.rowid LIMIT ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 3,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- PRAGMA 'main'.data_version"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 4,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- SELECT pgno FROM 'main'.'historyLead_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
+        },
+        {
+          "decodedArguments" : [
+            "text:\"git\"*",
+            "text:git%",
+            "int:-9223372036854775808",
+            "int:9223372036854775807",
+            "int:7"
+          ],
+          "expanded" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyRanked s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyRanked MATCH '\"git\"*' AND (p.address LIKE 'git%' ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN -9223372036854775808 AND 9223372036854775807\nORDER BY s.rowid LIMIT 7",
+          "index" : 5,
+          "parameterNames" : [
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyRanked s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyRanked MATCH ? AND (p.address LIKE ? ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN ? AND ?\nORDER BY s.rowid LIMIT ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 6,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- PRAGMA 'main'.data_version"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 7,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- PRAGMA 'main'.data_version"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 8,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- SELECT pgno FROM 'main'.'historyRanked_idx' WHERE segid=? AND term<=? ORDER BY term DESC LIMIT 1"
+        },
+        {
+          "decodedArguments" : [
+            "text:git",
+            "text:git􏿿"
+          ],
+          "expanded" : "SELECT url, title, frecency FROM historyPlace INDEXED BY historyPlace_sites\nWHERE address >= 'git' AND address < 'git􏿿'\n  AND instr(address, '/') = 0 AND instr(address, '?') = 0\nORDER BY frecency DESC\nLIMIT 1",
+          "index" : 9,
+          "parameterNames" : [
+            null,
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT url, title, frecency FROM historyPlace INDEXED BY historyPlace_sites\nWHERE address >= ? AND address < ?\n  AND instr(address, '/') = 0 AND instr(address, '?') = 0\nORDER BY frecency DESC\nLIMIT 1"
+        },
+        {
+          "decodedArguments" : [
+            "text:git",
+            "text:git􏿿",
+            "int:2"
+          ],
+          "expanded" : "SELECT i.url, max(i.useCount) AS use, p.title, p.frecency\nFROM inputHistory i\nLEFT JOIN historyPlace p ON p.url = i.url\nWHERE i.input >= 'git' AND i.input < 'git􏿿'\nGROUP BY i.url\nORDER BY use DESC\nLIMIT 2",
+          "index" : 10,
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT i.url, max(i.useCount) AS use, p.title, p.frecency\nFROM inputHistory i\nLEFT JOIN historyPlace p ON p.url = i.url\nWHERE i.input >= ? AND i.input < ?\nGROUP BY i.url\nORDER BY use DESC\nLIMIT ?"
+        },
+        {
+          "decodedArguments" : [
+            "text:%git%"
+          ],
+          "expanded" : "SELECT url, title, frecency, position FROM (\n    SELECT f.url AS url, COALESCE(f.title, p.title) AS title, p.frecency AS frecency,\n           f.position AS position, f.url || ' ' || COALESCE(f.title, p.title, '') AS haystack\n    FROM favorite f\n    LEFT JOIN historyPlace p ON p.url = f.url\n)\nWHERE (haystack LIKE '%git%' ESCAPE '\\')\n   OR haystack GLOB '*[^ -~]*' OR instr(url, '%') > 0\nORDER BY frecency IS NULL, frecency DESC, position",
+          "index" : 11,
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT url, title, frecency, position FROM (\n    SELECT f.url AS url, COALESCE(f.title, p.title) AS title, p.frecency AS frecency,\n           f.position AS position, f.url || ' ' || COALESCE(f.title, p.title, '') AS haystack\n    FROM favorite f\n    LEFT JOIN historyPlace p ON p.url = f.url\n)\nWHERE (haystack LIKE ? ESCAPE '\\')\n   OR haystack GLOB '*[^ -~]*' OR instr(url, '%') > 0\nORDER BY frecency IS NULL, frecency DESC, position"
+        },
+        {
+          "decodedArguments" : [
+            "text:\"git\"*",
+            "int:4"
+          ],
+          "expanded" : "SELECT r.url, r.title, r.readAt IS NULL AS unread, p.frecency\nFROM readingListSearch s\nJOIN readingListItem r ON r.id = s.rowid\nLEFT JOIN historyPlace p ON p.url = r.url\nWHERE readingListSearch MATCH '\"git\"*'\nORDER BY unread DESC, r.addedAt DESC\nLIMIT 4",
+          "index" : 12,
+          "parameterNames" : [
+            null,
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT r.url, r.title, r.readAt IS NULL AS unread, p.frecency\nFROM readingListSearch s\nJOIN readingListItem r ON r.id = s.rowid\nLEFT JOIN historyPlace p ON p.url = r.url\nWHERE readingListSearch MATCH ?\nORDER BY unread DESC, r.addedAt DESC\nLIMIT ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 13,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- PRAGMA 'main'.data_version"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 14,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 15,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "deleteHistory(for: page) drops its picks",
+      "dumps" : {
+        "historyPlace" : {
+          "columns" : [
+            "id",
+            "url",
+            "address",
+            "title",
+            "visitCount",
+            "lastVisitedAt",
+            "frecency",
+            "searchOrder"
+          ],
+          "rows" : [
+
+          ]
+        },
+        "historyVisit" : {
+          "columns" : [
+            "id",
+            "url",
+            "title",
+            "visitedAt",
+            "kind",
+            "count"
+          ],
+          "rows" : [
+
+          ]
+        },
+        "inputHistory" : {
+          "columns" : [
+            "input",
+            "url",
+            "useCount",
+            "lastUsedAt"
+          ],
+          "rows" : [
+            [
+              "text:676974",
+              "text:68747470733a2f2f6769746c61622e6578616d706c652f",
+              "real:3ff0000000000000",
+              "text:323032342d30332d30312030303a30303a33302e303030"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT plain_sync_tracking()",
+          "index" : 1,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "SELECT plain_sync_tracking()"
+        },
+        {
+          "decodedArguments" : [
+            "text:https://github.com/apple/swift"
+          ],
+          "expanded" : "DELETE FROM \"historyVisit\" WHERE \"url\" = 'https://github.com/apple/swift'",
+          "index" : 2,
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM \"historyVisit\" WHERE \"url\" = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 3,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER sync_visit_ad"
+        },
+        {
+          "decodedArguments" : [
+            "text:https://github.com/apple/swift"
+          ],
+          "expanded" : "DELETE FROM \"historyPlace\" WHERE \"url\" = 'https://github.com/apple/swift'",
+          "index" : 4,
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM \"historyPlace\" WHERE \"url\" = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 5,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- PRAGMA 'main'.data_version"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 6,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- PRAGMA 'main'.data_version"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 7,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER historyRanked_ad"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 8,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyRanked(historyRanked, rowid, title, address)     SELECT 'delete', old.searchOrder, old.title, old.address WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 9,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- DELETE FROM 'main'.'historyRanked_docsize' WHERE id=?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 10,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyLead(historyLead, rowid, lead)     SELECT 'delete', old.searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT old.address AS a, ltrim(old.address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 11,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- DELETE FROM 'main'.'historyLead_docsize' WHERE id=?"
+        },
+        {
+          "decodedArguments" : [
+            "text:https://github.com/apple/swift"
+          ],
+          "expanded" : "DELETE FROM inputHistory WHERE url = 'https://github.com/apple/swift'",
+          "index" : 12,
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM inputHistory WHERE url = ?"
+        },
+        {
+          "decodedArguments" : [
+            "text:github.com"
+          ],
+          "expanded" : "DELETE FROM trackerBlock WHERE site = 'github.com'",
+          "index" : 13,
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM trackerBlock WHERE site = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 14,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 15,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 16,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 17,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO 'main'.'historyRanked_idx'(segid,term,pgno) VALUES(?,?,?)"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 18,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- REPLACE INTO 'main'.'historyRanked_data'(id, block) VALUES(?,?)"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 19,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 20,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 21,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO 'main'.'historyLead_idx'(segid,term,pgno) VALUES(?,?,?)"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 22,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- REPLACE INTO 'main'.'historyLead_data'(id, block) VALUES(?,?)"
+        }
+      ]
+    }
+  ]
+}

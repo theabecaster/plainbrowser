@@ -1,0 +1,2453 @@
+{
+  "scenario" : "SiteSettings",
+  "steps" : [
+    {
+      "call" : "sitePermission() none",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : null,
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:a.example",
+            "text:camera"
+          ],
+          "expanded" : "SELECT allowed FROM sitePermission WHERE site = 'a.example' AND permission = 'camera'",
+          "index" : 2,
+          "parameterNames" : [
+            null,
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT allowed FROM sitePermission WHERE site = ? AND permission = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 4,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "setSitePermission(camera)",
+      "dumps" : {
+        "sitePermission" : {
+          "columns" : [
+            "site",
+            "permission",
+            "allowed"
+          ],
+          "rows" : [
+            [
+              "text:612e6578616d706c65",
+              "text:63616d657261",
+              "integer:1"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:a.example",
+            "text:camera",
+            "int:1"
+          ],
+          "expanded" : "INSERT INTO sitePermission (site, permission, allowed) VALUES ('a.example', 'camera', 1)\nON CONFLICT(site, permission) DO UPDATE SET allowed = excluded.allowed",
+          "index" : 1,
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO sitePermission (site, permission, allowed) VALUES (?, ?, ?)\nON CONFLICT(site, permission) DO UPDATE SET allowed = excluded.allowed"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "setSitePermissions(mic, geo) denied",
+      "dumps" : {
+        "sitePermission" : {
+          "columns" : [
+            "site",
+            "permission",
+            "allowed"
+          ],
+          "rows" : [
+            [
+              "text:612e6578616d706c65",
+              "text:63616d657261",
+              "integer:1"
+            ],
+            [
+              "text:612e6578616d706c65",
+              "text:67656f6c6f636174696f6e",
+              "integer:0"
+            ],
+            [
+              "text:612e6578616d706c65",
+              "text:6d6963726f70686f6e65",
+              "integer:0"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:a.example",
+            "text:microphone",
+            "int:0"
+          ],
+          "expanded" : "INSERT INTO sitePermission (site, permission, allowed) VALUES ('a.example', 'microphone', 0)\nON CONFLICT(site, permission) DO UPDATE SET allowed = excluded.allowed",
+          "index" : 1,
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO sitePermission (site, permission, allowed) VALUES (?, ?, ?)\nON CONFLICT(site, permission) DO UPDATE SET allowed = excluded.allowed"
+        },
+        {
+          "decodedArguments" : [
+            "text:a.example",
+            "text:geolocation",
+            "int:0"
+          ],
+          "expanded" : "INSERT INTO sitePermission (site, permission, allowed) VALUES ('a.example', 'geolocation', 0)\nON CONFLICT(site, permission) DO UPDATE SET allowed = excluded.allowed",
+          "index" : 2,
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO sitePermission (site, permission, allowed) VALUES (?, ?, ?)\nON CONFLICT(site, permission) DO UPDATE SET allowed = excluded.allowed"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "setSitePermission(camera) flip",
+      "dumps" : {
+        "sitePermission" : {
+          "columns" : [
+            "site",
+            "permission",
+            "allowed"
+          ],
+          "rows" : [
+            [
+              "text:612e6578616d706c65",
+              "text:63616d657261",
+              "integer:0"
+            ],
+            [
+              "text:612e6578616d706c65",
+              "text:67656f6c6f636174696f6e",
+              "integer:0"
+            ],
+            [
+              "text:612e6578616d706c65",
+              "text:6d6963726f70686f6e65",
+              "integer:0"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:a.example",
+            "text:camera",
+            "int:0"
+          ],
+          "expanded" : "INSERT INTO sitePermission (site, permission, allowed) VALUES ('a.example', 'camera', 0)\nON CONFLICT(site, permission) DO UPDATE SET allowed = excluded.allowed",
+          "index" : 1,
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO sitePermission (site, permission, allowed) VALUES (?, ?, ?)\nON CONFLICT(site, permission) DO UPDATE SET allowed = excluded.allowed"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "sitePermission(camera)",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : false,
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:a.example",
+            "text:camera"
+          ],
+          "expanded" : "SELECT allowed FROM sitePermission WHERE site = 'a.example' AND permission = 'camera'",
+          "index" : 2,
+          "parameterNames" : [
+            null,
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT allowed FROM sitePermission WHERE site = ? AND permission = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 4,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "sitePermissions(forSite:)",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : {
+        "text:63616d657261" : false,
+        "text:67656f6c6f636174696f6e" : false,
+        "text:6d6963726f70686f6e65" : false
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:a.example"
+          ],
+          "expanded" : "SELECT permission, allowed FROM sitePermission WHERE site = 'a.example'",
+          "index" : 2,
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT permission, allowed FROM sitePermission WHERE site = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 4,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "setSiteContentMode(desktop)",
+      "dumps" : {
+        "siteContentMode" : {
+          "columns" : [
+            "site",
+            "mode"
+          ],
+          "rows" : [
+            [
+              "text:612e6578616d706c65",
+              "text:6465736b746f70"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:a.example",
+            "text:desktop"
+          ],
+          "expanded" : "INSERT INTO siteContentMode (site, mode) VALUES ('a.example', 'desktop')\nON CONFLICT(site) DO UPDATE SET mode = excluded.mode",
+          "index" : 1,
+          "parameterNames" : [
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO siteContentMode (site, mode) VALUES (?, ?)\nON CONFLICT(site) DO UPDATE SET mode = excluded.mode"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "setSiteContentMode(mobile) other",
+      "dumps" : {
+        "siteContentMode" : {
+          "columns" : [
+            "site",
+            "mode"
+          ],
+          "rows" : [
+            [
+              "text:612e6578616d706c65",
+              "text:6465736b746f70"
+            ],
+            [
+              "text:622e6578616d706c65",
+              "text:6d6f62696c65"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:b.example",
+            "text:mobile"
+          ],
+          "expanded" : "INSERT INTO siteContentMode (site, mode) VALUES ('b.example', 'mobile')\nON CONFLICT(site) DO UPDATE SET mode = excluded.mode",
+          "index" : 1,
+          "parameterNames" : [
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO siteContentMode (site, mode) VALUES (?, ?)\nON CONFLICT(site) DO UPDATE SET mode = excluded.mode"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "setSiteContentMode(nil) other",
+      "dumps" : {
+        "siteContentMode" : {
+          "columns" : [
+            "site",
+            "mode"
+          ],
+          "rows" : [
+            [
+              "text:612e6578616d706c65",
+              "text:6465736b746f70"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:b.example"
+          ],
+          "expanded" : "DELETE FROM siteContentMode WHERE site = 'b.example'",
+          "index" : 1,
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM siteContentMode WHERE site = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "siteContentModes()",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : {
+        "text:612e6578616d706c65" : "text:6465736b746f70"
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT site, mode FROM siteContentMode",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "SELECT site, mode FROM siteContentMode"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 4,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "setSitePageZoom(1.25)",
+      "dumps" : {
+        "sitePageZoom" : {
+          "columns" : [
+            "site",
+            "zoom"
+          ],
+          "rows" : [
+            [
+              "text:612e6578616d706c65",
+              "real:3ff4000000000000"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:a.example",
+            "real:1.25"
+          ],
+          "expanded" : "INSERT INTO sitePageZoom (site, zoom) VALUES ('a.example', 1.25)\nON CONFLICT(site) DO UPDATE SET zoom = excluded.zoom",
+          "index" : 1,
+          "parameterNames" : [
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO sitePageZoom (site, zoom) VALUES (?, ?)\nON CONFLICT(site) DO UPDATE SET zoom = excluded.zoom"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "setSitePageZoom(1/3) exact witness",
+      "dumps" : {
+        "sitePageZoom" : {
+          "columns" : [
+            "site",
+            "zoom"
+          ],
+          "rows" : [
+            [
+              "text:612e6578616d706c65",
+              "real:3ff4000000000000"
+            ],
+            [
+              "text:622e6578616d706c65",
+              "real:3fd5555555555555"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:b.example",
+            "real:0.333333333333333"
+          ],
+          "expanded" : "INSERT INTO sitePageZoom (site, zoom) VALUES ('b.example', 0.333333333333333)\nON CONFLICT(site) DO UPDATE SET zoom = excluded.zoom",
+          "index" : 1,
+          "parameterNames" : [
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO sitePageZoom (site, zoom) VALUES (?, ?)\nON CONFLICT(site) DO UPDATE SET zoom = excluded.zoom"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "sitePageZooms()",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : {
+        "text:612e6578616d706c65" : "real:3ff4000000000000",
+        "text:622e6578616d706c65" : "real:3fd5555555555555"
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT site, zoom FROM sitePageZoom",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "SELECT site, zoom FROM sitePageZoom"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 4,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "setSitePageZoom(nil) other",
+      "dumps" : {
+        "sitePageZoom" : {
+          "columns" : [
+            "site",
+            "zoom"
+          ],
+          "rows" : [
+            [
+              "text:612e6578616d706c65",
+              "real:3ff4000000000000"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:b.example"
+          ],
+          "expanded" : "DELETE FROM sitePageZoom WHERE site = 'b.example'",
+          "index" : 1,
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM sitePageZoom WHERE site = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "saveBlockingAllowList([a])",
+      "dumps" : {
+        "blockingAllowList" : {
+          "columns" : [
+            "site"
+          ],
+          "rows" : [
+            [
+              "text:612e6578616d706c65"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "DELETE FROM blockingAllowList",
+          "index" : 1,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM blockingAllowList"
+        },
+        {
+          "decodedArguments" : [
+            "text:a.example"
+          ],
+          "expanded" : "INSERT INTO blockingAllowList (site) VALUES ('a.example')",
+          "index" : 2,
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO blockingAllowList (site) VALUES (?)"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "saveBlockingAllowList([a, b])",
+      "dumps" : {
+        "blockingAllowList" : {
+          "columns" : [
+            "site"
+          ],
+          "rows" : [
+            [
+              "text:612e6578616d706c65"
+            ],
+            [
+              "text:622e6578616d706c65"
+            ]
+          ]
+        }
+      },
+      "ordered" : false,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 1,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "DELETE FROM blockingAllowList",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM blockingAllowList"
+        },
+        {
+          "decodedArguments" : [
+            "text:a.example"
+          ],
+          "expanded" : "INSERT INTO blockingAllowList (site) VALUES ('a.example')",
+          "index" : 3,
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO blockingAllowList (site) VALUES (?)"
+        },
+        {
+          "decodedArguments" : [
+            "text:b.example"
+          ],
+          "expanded" : "INSERT INTO blockingAllowList (site) VALUES ('b.example')",
+          "index" : 4,
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO blockingAllowList (site) VALUES (?)"
+        }
+      ]
+    },
+    {
+      "call" : "blockingAllowList()",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : [
+        "text:612e6578616d706c65",
+        "text:622e6578616d706c65"
+      ],
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT site FROM blockingAllowList",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "SELECT site FROM blockingAllowList"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 4,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "setPageAppearance(dark)",
+      "dumps" : {
+        "sitePageAppearance" : {
+          "columns" : [
+            "site",
+            "appearance"
+          ],
+          "rows" : [
+            [
+              "text:612e6578616d706c65",
+              "text:6461726b"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:a.example",
+            "text:dark"
+          ],
+          "expanded" : "INSERT INTO sitePageAppearance (site, appearance) VALUES ('a.example', 'dark')\nON CONFLICT(site) DO UPDATE SET appearance = excluded.appearance",
+          "index" : 1,
+          "parameterNames" : [
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO sitePageAppearance (site, appearance) VALUES (?, ?)\nON CONFLICT(site) DO UPDATE SET appearance = excluded.appearance"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "setPageAppearance(off) other",
+      "dumps" : {
+        "sitePageAppearance" : {
+          "columns" : [
+            "site",
+            "appearance"
+          ],
+          "rows" : [
+            [
+              "text:612e6578616d706c65",
+              "text:6461726b"
+            ],
+            [
+              "text:622e6578616d706c65",
+              "text:6f6666"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:b.example",
+            "text:off"
+          ],
+          "expanded" : "INSERT INTO sitePageAppearance (site, appearance) VALUES ('b.example', 'off')\nON CONFLICT(site) DO UPDATE SET appearance = excluded.appearance",
+          "index" : 1,
+          "parameterNames" : [
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO sitePageAppearance (site, appearance) VALUES (?, ?)\nON CONFLICT(site) DO UPDATE SET appearance = excluded.appearance"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "setPageAppearance(light) again",
+      "dumps" : {
+        "sitePageAppearance" : {
+          "columns" : [
+            "site",
+            "appearance"
+          ],
+          "rows" : [
+            [
+              "text:612e6578616d706c65",
+              "text:6c69676874"
+            ],
+            [
+              "text:622e6578616d706c65",
+              "text:6f6666"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:a.example",
+            "text:light"
+          ],
+          "expanded" : "INSERT INTO sitePageAppearance (site, appearance) VALUES ('a.example', 'light')\nON CONFLICT(site) DO UPDATE SET appearance = excluded.appearance",
+          "index" : 1,
+          "parameterNames" : [
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO sitePageAppearance (site, appearance) VALUES (?, ?)\nON CONFLICT(site) DO UPDATE SET appearance = excluded.appearance"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "setPageAppearance(nil) other",
+      "dumps" : {
+        "sitePageAppearance" : {
+          "columns" : [
+            "site",
+            "appearance"
+          ],
+          "rows" : [
+            [
+              "text:612e6578616d706c65",
+              "text:6c69676874"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:b.example"
+          ],
+          "expanded" : "DELETE FROM sitePageAppearance WHERE site = 'b.example'",
+          "index" : 1,
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM sitePageAppearance WHERE site = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "sitePageAppearances()",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : {
+        "text:612e6578616d706c65" : "case:light"
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT site, appearance FROM sitePageAppearance",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "SELECT site, appearance FROM sitePageAppearance"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 4,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "setCookieBannersOff(true) twice",
+      "dumps" : {
+        "cookieBannersOff" : {
+          "columns" : [
+            "site"
+          ],
+          "rows" : [
+            [
+              "text:612e6578616d706c65"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:a.example"
+          ],
+          "expanded" : "INSERT INTO cookieBannersOff (site) VALUES ('a.example') ON CONFLICT(site) DO NOTHING",
+          "index" : 1,
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO cookieBannersOff (site) VALUES (?) ON CONFLICT(site) DO NOTHING"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 3,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:a.example"
+          ],
+          "expanded" : "INSERT INTO cookieBannersOff (site) VALUES ('a.example') ON CONFLICT(site) DO NOTHING",
+          "index" : 4,
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO cookieBannersOff (site) VALUES (?) ON CONFLICT(site) DO NOTHING"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 5,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "cookieBannersOffSites()",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : [
+        "text:612e6578616d706c65"
+      ],
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT site FROM cookieBannersOff",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "SELECT site FROM cookieBannersOff"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 4,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "setCookieBannersOff(false)",
+      "dumps" : {
+        "cookieBannersOff" : {
+          "columns" : [
+            "site"
+          ],
+          "rows" : [
+
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:a.example"
+          ],
+          "expanded" : "DELETE FROM cookieBannersOff WHERE site = 'a.example'",
+          "index" : 1,
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM cookieBannersOff WHERE site = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "setSiteHiddenItems",
+      "dumps" : {
+        "siteHiddenItems" : {
+          "columns" : [
+            "site",
+            "selectors",
+            "changed"
+          ],
+          "rows" : [
+            [
+              "text:612e6578616d706c65",
+              "text:5b226469762e6164222c222362616e6e6572203e205c22785c22225d",
+              "real:41d97846a007df3b"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:a.example",
+            "text:[\"div.ad\",\"#banner > \\\"x\\\"\"]",
+            "real:1709251200.123"
+          ],
+          "expanded" : "INSERT INTO siteHiddenItems (site, selectors, changed) VALUES ('a.example', '[\"div.ad\",\"#banner > \\\"x\\\"\"]', 1709251200.123)\nON CONFLICT(site) DO UPDATE SET selectors = excluded.selectors, changed = excluded.changed",
+          "index" : 1,
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO siteHiddenItems (site, selectors, changed) VALUES (?, ?, ?)\nON CONFLICT(site) DO UPDATE SET selectors = excluded.selectors, changed = excluded.changed"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "setSiteHiddenItems replace",
+      "dumps" : {
+        "siteHiddenItems" : {
+          "columns" : [
+            "site",
+            "selectors",
+            "changed"
+          ],
+          "rows" : [
+            [
+              "text:612e6578616d706c65",
+              "text:5b222e70726f6d6f225d",
+              "real:41d97846b9200000"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:a.example",
+            "text:[\".promo\"]",
+            "real:1709251300.5"
+          ],
+          "expanded" : "INSERT INTO siteHiddenItems (site, selectors, changed) VALUES ('a.example', '[\".promo\"]', 1709251300.5)\nON CONFLICT(site) DO UPDATE SET selectors = excluded.selectors, changed = excluded.changed",
+          "index" : 1,
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO siteHiddenItems (site, selectors, changed) VALUES (?, ?, ?)\nON CONFLICT(site) DO UPDATE SET selectors = excluded.selectors, changed = excluded.changed"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "siteHiddenItems()",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : {
+        "text:612e6578616d706c65" : [
+          [
+            "text:2e70726f6d6f"
+          ],
+          "real:41d97846b9200000"
+        ]
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 1,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT site, selectors, changed FROM siteHiddenItems",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "SELECT site, selectors, changed FROM siteHiddenItems"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 4,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "setSiteHiddenItems([]) forgets",
+      "dumps" : {
+        "siteHiddenItems" : {
+          "columns" : [
+            "site",
+            "selectors",
+            "changed"
+          ],
+          "rows" : [
+
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:a.example"
+          ],
+          "expanded" : "DELETE FROM siteHiddenItems WHERE site = 'a.example'",
+          "index" : 1,
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM siteHiddenItems WHERE site = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "clearSiteSettings([.permissions, .pageZooms])",
+      "dumps" : {
+        "sitePageZoom" : {
+          "columns" : [
+            "site",
+            "zoom"
+          ],
+          "rows" : [
+
+          ]
+        },
+        "sitePermission" : {
+          "columns" : [
+            "site",
+            "permission",
+            "allowed"
+          ],
+          "rows" : [
+
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : 1,
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "DELETE FROM sitePermission",
+          "index" : 1,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM sitePermission"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "DELETE FROM sitePageZoom",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM sitePageZoom"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 3,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
+      "call" : "setSitePermissions(ifNotClearedSince: 0) dropped",
+      "dumps" : {
+
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 1,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 3,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:a.example"
+          ],
+          "expanded" : "SELECT permission, allowed FROM sitePermission WHERE site = 'a.example'",
+          "index" : 4,
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT permission, allowed FROM sitePermission WHERE site = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 5,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 6,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "setSitePermissions(ifNotClearedSince: 1) kept",
+      "dumps" : {
+        "sitePermission" : {
+          "columns" : [
+            "site",
+            "permission",
+            "allowed"
+          ],
+          "rows" : [
+            [
+              "text:612e6578616d706c65",
+              "text:63616d657261",
+              "integer:1"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+        "text:63616d657261" : true
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:a.example",
+            "text:camera",
+            "int:1"
+          ],
+          "expanded" : "INSERT INTO sitePermission (site, permission, allowed) VALUES ('a.example', 'camera', 1)\nON CONFLICT(site, permission) DO UPDATE SET allowed = excluded.allowed",
+          "index" : 1,
+          "parameterNames" : [
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO sitePermission (site, permission, allowed) VALUES (?, ?, ?)\nON CONFLICT(site, permission) DO UPDATE SET allowed = excluded.allowed"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 1",
+          "index" : 3,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 1"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN DEFERRED TRANSACTION",
+          "index" : 4,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "BEGIN DEFERRED TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:a.example"
+          ],
+          "expanded" : "SELECT permission, allowed FROM sitePermission WHERE site = 'a.example'",
+          "index" : 5,
+          "parameterNames" : [
+            null
+          ],
+          "readonly" : true,
+          "sql" : "SELECT permission, allowed FROM sitePermission WHERE site = ?"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 6,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "PRAGMA query_only = 0",
+          "index" : 7,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "PRAGMA query_only = 0"
+        }
+      ]
+    },
+    {
+      "call" : "clearSiteSettings() all",
+      "dumps" : {
+        "blockingAllowList" : {
+          "columns" : [
+            "site"
+          ],
+          "rows" : [
+
+          ]
+        },
+        "siteContentMode" : {
+          "columns" : [
+            "site",
+            "mode"
+          ],
+          "rows" : [
+
+          ]
+        },
+        "sitePageAppearance" : {
+          "columns" : [
+            "site",
+            "appearance"
+          ],
+          "rows" : [
+
+          ]
+        },
+        "sitePermission" : {
+          "columns" : [
+            "site",
+            "permission",
+            "allowed"
+          ],
+          "rows" : [
+
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "DELETE FROM sitePermission",
+          "index" : 1,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM sitePermission"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "DELETE FROM siteContentMode",
+          "index" : 2,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM siteContentMode"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "DELETE FROM sitePageZoom",
+          "index" : 3,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM sitePageZoom"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "DELETE FROM blockingAllowList",
+          "index" : 4,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM blockingAllowList"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "DELETE FROM sitePageAppearance",
+          "index" : 5,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM sitePageAppearance"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "DELETE FROM cookieBannersOff",
+          "index" : 6,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM cookieBannersOff"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "DELETE FROM siteHiddenItems",
+          "index" : 7,
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "DELETE FROM siteHiddenItems"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 8,
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    }
+  ]
+}

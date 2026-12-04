@@ -6806,8 +6806,10 @@ days, as Safari does. Research and sources: the lane's plan (WebKit SPI, DuckDuc
   beacons, images never added to the page, iframes, domain-limited and generic rules aren't
   seen). A page back from the back-forward cache loads nothing again: the tab keeps each recent
   entry's count with the counting token it was made under (`FixedChoices.trackerPagesKept`), and
-  a trusted `pageshow` (persisted) brings it back only under the same token; nothing is recorded
-  again (code review, round 3). One
+  a trusted `pageshow` (persisted) brings it back only under the same token and only for the
+  document it was made on (a commit takes the entry's count out; a fresh load counts anew);
+  nothing is recorded again, and loads that fail after the return count as the page's (code
+  review, rounds 3 and 4). One
   known way to count a load that didn't happen: a page's own script that rewrites a started
   `<script>`'s `src` to a tracker address our rules block outright before the first load fails.
   Only that page can do it, to its own count; catching it would need a MutationObserver on

@@ -1883,6 +1883,12 @@ extension WebViewPool {
             trackerDocument &+= 1
             trackerToken = rules?.countingToken(for: controller)
             documentDecidedAt = mainFrameDecidedAt
+            // This entry's kept count belongs to the document it was made on: only a return of
+            // that document from the cache may show it again (`restoreTrackers`). A fresh load of
+            // the entry counts anew.
+            let item = webView.backForwardList.currentItem
+            restorable = item.flatMap { item in keptTrackers.last { $0.item.item === item } }
+            keptTrackers.removeAll { $0.item.item == nil || $0.item.item === item }
             tab?.set(\.blockedTrackers, PageTrackers())
         }
 
@@ -1922,6 +1928,8 @@ extension WebViewPool {
         /// page back from the back-forward cache (which loads nothing again) shows its count again
         /// (`restoreTrackers`). Memory only, the most recent `FixedChoices.trackerPagesKept`.
         private var keptTrackers: [(item: WeakItem, trackers: PageTrackers, token: Int)] = []
+        /// The committed entry's kept count, taken out at the commit, for a return from the cache.
+        private var restorable: (item: WeakItem, trackers: PageTrackers, token: Int)?
 
         final class WeakItem {
             weak var item: WKBackForwardListItem?
@@ -1944,9 +1952,11 @@ extension WebViewPool {
             guard documentStart >= documentDecidedAt.addingTimeInterval(-0.02),
                   let tab, let item = webView.backForwardList.currentItem,
                   let token = trackerToken, tab.pool?.contentRules?.countingToken(for: controller) == token,
-                  let kept = keptTrackers.last(where: { $0.item.item === item }), kept.token == token
+                  let kept = restorable, kept.item.item === item, kept.token == token
             else { return }
+            restorable = nil
             tab.set(\.blockedTrackers, kept.trackers)
+            keepTrackers(kept.trackers, token: token)
         }
 
         /// When a finger last went down inside an iframe, in milliseconds since 1970 (the page's

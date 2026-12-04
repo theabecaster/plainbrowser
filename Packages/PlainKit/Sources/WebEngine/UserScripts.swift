@@ -214,6 +214,8 @@ enum UserScripts {
           const seen = new Set();
           let queued = [];
           let timer = 0;
+          // When this document was last shown: its load, or its trusted return from the cache.
+          let shownAt = performance.timeOrigin;
           const post = (report) => {
             try { webkit.messageHandlers.\(blockedLoadsHandlerName).postMessage(report); } catch (e) {}
           };
@@ -229,7 +231,7 @@ enum UserScripts {
             queued = [];
             if (!loads.length) return;
             // The document's start, so the app can tell this page's reports from a page before it.
-            post({ origin: performance.timeOrigin, loads });
+            post({ origin: shownAt, loads });
           };
           addEventListener('error', (event) => {
             if (!event.isTrusted) return;
@@ -263,7 +265,8 @@ enum UserScripts {
           // Back from the back-forward cache: the app shows the count it kept for this page.
           addEventListener('pageshow', (event) => {
             if (!event.isTrusted || !event.persisted) return;
-            post({ origin: performance.timeOrigin + performance.now(), restored: true });
+            shownAt = performance.timeOrigin + performance.now();
+            post({ origin: shownAt, restored: true });
           });
         })();
         """

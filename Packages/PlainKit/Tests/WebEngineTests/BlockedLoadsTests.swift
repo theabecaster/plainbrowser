@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
 import Foundation
+import Synchronization
 import Testing
 import UIKit
 import WebKit
@@ -41,6 +42,8 @@ import WebKit
         }
     }
 
+    nonisolated static let flips = Mutex(0)
+
     nonisolated static let gif = Data(base64Encoded: "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")!
 
     @Sendable nonisolated static func route(_ request: TestServer.Request) -> TestServer.Response {
@@ -61,6 +64,12 @@ import WebKit
                 </body>
                 """, headers: ["Content-Security-Policy": "img-src 'self'"])
         case "/plain": return .html("<!doctype html><title>Plain</title><body>nothing</body>")
+        // Trackers the first time, none after: a reload of the same entry with other content.
+        case "/flip":
+            let first = flips.withLock { count in count += 1; return count == 1 }
+            return .html(first
+                ? "<!doctype html><title>Flip</title><body><img src='/tracker.gif?f=1'></body>"
+                : "<!doctype html><title>Flip</title><body>no trackers now</body>")
         case "/ok.gif", "/tracker.gif": return .data(gif, type: "image/gif")
         case "/tracker.js": return .data(Data("window.ran = 1".utf8), type: "text/javascript")
         default: return .notFound
@@ -141,6 +150,29 @@ import WebKit
         try await harness.waitForLoad(of: harness.server.url("/page"), in: tab)
         let restored = try await harness.evaluate("window.restored === true", in: tab) as? Bool
         #expect(restored == true, "the page came back from the back-forward cache")
+        try await Task.sleep(for: .milliseconds(800))
+        #expect(tab.blockedTrackers.count == 0)
+    }
+
+    /// A kept count belongs to its document: an entry reloaded with no trackers, left and
+    /// returned to from the cache, shows none.
+    @Test func aReloadedEntryKeepsNoOldCount() async throws {
+        let (rules, storeURL) = try await makeRules()
+        defer { try? FileManager.default.removeItem(at: storeURL) }
+        Self.flips.withLock { $0 = 0 }
+        let harness = try await Harness(contentRules: rules, route: Self.route)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/flip", in: tab)
+        try await waitUntil("trackers counted") { tab.blockedTrackers.count == 1 }
+        let flip = harness.server.url("/flip")
+        tab.reload()
+        try await waitUntil("reloaded") { tab.blockedTrackers.count == 0 }
+        try await harness.waitForLoad(of: flip, in: tab)
+        try await harness.load("/plain", in: tab)
+        tab.goBack()
+        try await harness.waitForLoad(of: flip, in: tab)
         try await Task.sleep(for: .milliseconds(800))
         #expect(tab.blockedTrackers.count == 0)
     }

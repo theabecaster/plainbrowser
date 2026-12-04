@@ -15,7 +15,7 @@ final class SQLRecorder: Sendable {
     init(writer: any DatabaseWriter) throws {
         self.writer = writer
         let box = try HarnessBackend.attachTrace(to: writer) { [weak self] statement in
-            guard let self, !self.muted.withLock({ $0 }), !Self.isHousekeeping(statement.sql) else { return }
+            guard let self, !self.muted.withLock({ $0 }), !Self.isHousekeeping(statement) else { return }
             self.statements.withLock { $0.append(statement) }
         }
         token.withLock { $0 = box }
@@ -42,14 +42,20 @@ final class SQLRecorder: Sendable {
         return try body()
     }
 
+    /// GRDB's read-only WAL check (`Database.swift`, `grdb_issue_102`), exactly.
+    private static let grdbIssue102 = try! NSRegularExpression(
+        pattern: "^(CREATE TABLE grdb_issue_102 \\(id INTEGER PRIMARY KEY\\)|DROP TABLE grdb_issue_102);?$")
+
     private static let introspection = try! NSRegularExpression(
         pattern: "^PRAGMA (main\\.)?(table_xinfo|table_info|table_list|index_list|index_info|index_xinfo|foreign_key_list)\\(")
 
     /// GRDB's schema introspection and pool setup, and SQLite's own nested statements (FTS5
     /// shadow-table traffic): dropped before comparing, because the new layer reads the schema its
     /// own way and FTS5's caches depend on connection history, not on Plain's SQL.
-    static func isHousekeeping(_ sql: String) -> Bool {
-        let text = sql.trimmingCharacters(in: .whitespacesAndNewlines)
+    static func isHousekeeping(_ statement: RawStatement) -> Bool {
+        if SQLGate.isEngineInternal(statement.sql, nested: statement.nested) { return true }
+        guard !statement.nested else { return false }
+        let text = statement.sql.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.hasPrefix("PRAGMA database_list") || text.hasPrefix("PRAGMA schema_version")
             || text.hasPrefix("PRAGMA main.schema_version") {
             return true
@@ -58,8 +64,7 @@ final class SQLRecorder: Sendable {
             || text.hasPrefix("SELECT type, name FROM sqlite_master") {
             return true
         }
-        if text.contains("grdb_issue_102") { return true }
-        if SQLGate.isEngineInternal(text) { return true }
+        if grdbIssue102.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) != nil { return true }
         return introspection.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) != nil
     }
 
@@ -79,7 +84,7 @@ final class SQLRecorder: Sendable {
                 }
             }
             return CapturedStatement(
-                index: 0, kind: SQLGate.kind(of: statement.sql), sql: normalizer.sql(statement.sql), expanded: normalizer.sql(statement.expanded),
+                index: 0, kind: SQLGate.kind(of: statement.sql, nested: statement.nested), sql: normalizer.sql(statement.sql), expanded: normalizer.sql(statement.expanded),
                 parameterNames: statement.parameterNames, readonly: statement.readonly,
                 decodedArguments: arguments.map(normalizer.value), typedArguments: nil)
         }
@@ -180,14 +185,23 @@ final class ScenarioRun {
         steps.append((call, ordered, result, statements, changed, dumps))
     }
 
-    /// The frecency REAL every history write binds, witnessed by the row it wrote.
-    func witnessFrecency() {
-        witness(#"INSERT INTO "historyPlace" ("id", "url", "address", "title", "visitCount", "lastVisitedAt", "frecency")"#,
-                parameter: 7, .cell(table: "historyPlace", column: "frecency", key: [("url", 2)]))
-        witness(#"UPDATE "historyPlace" SET "url"=?, "address"=?, "title"=?, "visitCount"=?, "lastVisitedAt"=?, "frecency"=? WHERE "id"=?"#,
-                parameter: 6, .cell(table: "historyPlace", column: "frecency", key: [("id", 7)]))
-        witness("UPDATE historyPlace SET visitCount = ?, lastVisitedAt = ?, frecency = ?, title = ? WHERE url = ?",
-                parameter: 3, .cell(table: "historyPlace", column: "frecency", key: [("url", 5)]))
+    enum FrecencyWrite { case insert, update, merge }
+
+    /// The frecency REAL a history write binds, witnessed by the row it wrote; one witness per
+    /// write the scenario makes (each must apply).
+    func witnessFrecency(_ writes: Set<FrecencyWrite>) {
+        if writes.contains(.insert) {
+            witness(#"INSERT INTO "historyPlace" ("id", "url", "address", "title", "visitCount", "lastVisitedAt", "frecency")"#,
+                    parameter: 7, .cell(table: "historyPlace", column: "frecency", key: [("url", 2)]))
+        }
+        if writes.contains(.update) {
+            witness(#"UPDATE "historyPlace" SET "url"=?, "address"=?, "title"=?, "visitCount"=?, "lastVisitedAt"=?, "frecency"=? WHERE "id"=?"#,
+                    parameter: 6, .cell(table: "historyPlace", column: "frecency", key: [("id", 7)]))
+        }
+        if writes.contains(.merge) {
+            witness("UPDATE historyPlace SET visitCount = ?, lastVisitedAt = ?, frecency = ?, title = ? WHERE url = ?",
+                    parameter: 3, .cell(table: "historyPlace", column: "frecency", key: [("url", 5)]))
+        }
     }
 
     /// Declares that parameter `parameter` of the statements starting with `sqlPrefix` (in
@@ -218,7 +232,19 @@ final class ScenarioRun {
             scenario: name,
             steps: steps.map { RawStep(call: $0.call, result: $0.result, statements: $0.statements, tables: $0.tables) },
             inputs: inputs, witnesses: witnesses, sourceLocation: sourceLocation)
-        try Goldens.check(transcript, "transcripts/\(name).json", sourceLocation: sourceLocation)
+        FreshCaptures.record(transcript)
+        if Goldens.regenerating {
+            try Goldens.check(transcript, "transcripts/\(name).json", sourceLocation: sourceLocation)
+            return
+        }
+        guard let data = try? Data(contentsOf: Goldens.bundled("Goldens", "transcripts/\(name).json")) else {
+            Issue.record("Missing golden Goldens/transcripts/\(name).json; run with PLAIN_REGENERATE_GOLDENS=1", sourceLocation: sourceLocation)
+            return
+        }
+        let golden = try JSONDecoder().decode(Transcript.self, from: data)
+        for problem in try TranscriptGate.compare(golden: golden, candidate: transcript) {
+            Issue.record("\(name): \(problem)", sourceLocation: sourceLocation)
+        }
     }
 }
 

@@ -1,11 +1,12 @@
 import Foundation
+import GRDB
 import Testing
 
 /// The gate itself: what it lets through and what it rejects.
 @Suite struct SQLGateTests {
     private func statement(_ sql: String, readonly: Bool = false, expanded: String? = nil) -> CapturedStatement {
         CapturedStatement(
-            index: 0, kind: SQLGate.kind(of: sql), sql: sql, expanded: expanded ?? sql, parameterNames: [],
+            index: 0, kind: SQLGate.kind(of: sql, nested: sql.hasPrefix("-- TRIGGER")), sql: sql, expanded: expanded ?? sql, parameterNames: [],
             readonly: readonly, decodedArguments: [], typedArguments: nil)
     }
 
@@ -31,12 +32,37 @@ import Testing
         }
     }
 
-    @Test func engineInternalTrafficIsNotContractual() {
-        #expect(SQLGate.isEngineInternal("-- SELECT k, v FROM 'main'.'tabSearch_config'"))
-        #expect(SQLGate.isEngineInternal("SELECT k, v FROM 'main'.'historySearch_config'"))
-        #expect(SQLGate.isEngineInternal("-- PRAGMA 'main'.data_version"))
-        #expect(!SQLGate.isEngineInternal("-- TRIGGER sync_tab_ai"))
-        #expect(!SQLGate.isEngineInternal("SELECT * FROM tabSearch WHERE tabSearch MATCH ?"))
+    /// The scenario gate (what `ScenarioRun.finish` runs) on a real golden: allowed spellings
+    /// pass; a write moved out of its transaction, a changed binding or a changed result fail.
+    @Test func theScenarioGateAppliesTheAllowanceAndNothingElse() throws {
+        let golden = try JSONDecoder().decode(
+            Transcript.self, from: Data(contentsOf: Goldens.bundled("Goldens", "transcripts/Tabs.json")))
+        #expect(try TranscriptGate.compare(golden: golden, candidate: golden).isEmpty)
+        let save = try #require(golden.steps.firstIndex { $0.statements.first?.sql == "BEGIN IMMEDIATE TRANSACTION" })
+        let read = try #require(golden.steps.firstIndex { $0.statements.first?.kind == .readWrapper })
+
+        var respelled = golden
+        respelled.steps[save].statements[0].sql = "BEGIN IMMEDIATE"
+        respelled.steps[read].statements[0].sql = "PRAGMA query_only=1"
+        #expect(try TranscriptGate.compare(golden: golden, candidate: respelled).isEmpty)
+
+        var moved = golden
+        let begin = moved.steps[save].statements.remove(at: 0)
+        moved.steps[save].statements.insert(begin, at: 2)
+        #expect(try !TranscriptGate.compare(golden: golden, candidate: moved).isEmpty)
+
+        var rebound = golden
+        let write = try #require(rebound.steps[save].statements.firstIndex { $0.kind == .application })
+        rebound.steps[save].statements[write].expanded += " "
+        #expect(try !TranscriptGate.compare(golden: golden, candidate: rebound).isEmpty)
+
+        var unwrapped = golden
+        unwrapped.steps[read].statements.removeAll { $0.kind == .readWrapper }
+        #expect(try !TranscriptGate.compare(golden: golden, candidate: unwrapped).isEmpty)
+
+        var answered = golden
+        answered.steps[read].result = .null
+        #expect(try !TranscriptGate.compare(golden: golden, candidate: answered).isEmpty)
     }
 
     @Test func spellingsInTheAllowancePass() throws {
@@ -84,5 +110,111 @@ import Testing
             "BEGIN IMMEDIATE TRANSACTION", "INSERT INTO t VALUES (1)", "-- TRIGGER t_ai", "INSERT INTO t VALUES (2)",
             "-- TRIGGER t_ai", "DELETE FROM u", "INSERT INTO t VALUES (2)", "COMMIT TRANSACTION",
         ])
+    }
+}
+
+/// The input rule's own cases: an ambiguous REAL whose expansion is short, a declared witness on
+/// a short rendering, a cut TEXT, and a witness that never applies.
+@Suite struct ScenarioInputCheckTests {
+    private func step(_ sql: String, _ expanded: String, table: TableDump) -> RawStep {
+        RawStep(
+            call: "write", result: .null,
+            statements: [RawStatement(sql: sql, expanded: expanded, parameterNames: [nil, nil], readonly: false)],
+            tables: ["z": table])
+    }
+
+    private let insert = "INSERT INTO z (k, v) VALUES (?, ?)"
+    private let near = 1.0000000000000002
+
+    @Test func aShortExpansionOfAnAmbiguousRealNeedsItsWitness() {
+        let inputs = ScenarioInputs()
+        _ = inputs.real(near)
+        let table = TableDump(columns: ["k", "v"], rows: [["text:" + Exact.hex("a".utf8), "real:" + Exact.bits(near)]])
+        let raw = step(insert, "INSERT INTO z (k, v) VALUES ('a', 1.0)", table: table)
+        withKnownIssue("no witness: 1.0 is flagged although it has 2 digits") {
+            ScenarioInputCheck.run(scenario: "t", steps: [raw], inputs: inputs, witnesses: [])
+        }
+        let witness = Witness(step: nil, sqlPrefix: insert, parameter: 2, target: .cell(table: "z", column: "v", key: [("k", 1)]))
+        ScenarioInputCheck.run(scenario: "t", steps: [raw], inputs: inputs, witnesses: [witness])
+    }
+
+    @Test func aDeclaredWitnessThatDisagreesFailsWhateverTheDigits() {
+        let inputs = ScenarioInputs()
+        _ = inputs.real(1.5)
+        let table = TableDump(columns: ["k", "v"], rows: [["text:" + Exact.hex("a".utf8), "real:" + Exact.bits(2.5)]])
+        let raw = step(insert, "INSERT INTO z (k, v) VALUES ('a', 1.5)", table: table)
+        let witness = Witness(step: nil, sqlPrefix: insert, parameter: 2, target: .cell(table: "z", column: "v", key: [("k", 1)]))
+        withKnownIssue("the stored 2.5 does not render to 1.5") {
+            ScenarioInputCheck.run(scenario: "t", steps: [raw], inputs: inputs, witnesses: [witness])
+        }
+    }
+
+    @Test func aTextCutAtANulIsFlagged() {
+        let inputs = ScenarioInputs()
+        _ = inputs.text("ab\u{0}cd")
+        let table = TableDump(columns: ["k", "v"], rows: [["text:" + Exact.hex("a".utf8), "text:" + Exact.hex("ab\u{0}cd".utf8)]])
+        let raw = step(insert, "INSERT INTO z (k, v) VALUES ('a', 'ab')", table: table)
+        withKnownIssue("'ab' may be the cut input") {
+            ScenarioInputCheck.run(scenario: "t", steps: [raw], inputs: inputs, witnesses: [])
+        }
+        let witness = Witness(step: nil, sqlPrefix: insert, parameter: 2, target: .cell(table: "z", column: "v", key: [("k", 1)]))
+        ScenarioInputCheck.run(scenario: "t", steps: [raw], inputs: inputs, witnesses: [witness])
+    }
+
+    @Test func aWitnessThatNeverAppliesFails() {
+        let witness = Witness(step: nil, sqlPrefix: "UPDATE nothing", parameter: 1, target: .result(path: []))
+        withKnownIssue("unused witness") {
+            ScenarioInputCheck.run(scenario: "t", steps: [], inputs: ScenarioInputs(), witnesses: [witness])
+        }
+    }
+}
+
+/// Engine traffic is dropped only in SQLite's exact shapes, on a live connection.
+@Suite struct EngineTrafficTests {
+    @Test func nearMissesAreApplicationSQL() {
+        #expect(SQLGate.isEngineInternal("SELECT k, v FROM 'main'.'tabSearch_config'", nested: false))
+        #expect(SQLGate.isEngineInternal("-- SELECT k, v FROM 'main'.'tabSearch_config'", nested: true))
+        #expect(SQLGate.isEngineInternal("-- PRAGMA 'main'.data_version", nested: true))
+        #expect(SQLGate.isEngineInternal("-- REPLACE INTO 'main'.'tabSearch_data'(id, block) VALUES(?,?)", nested: true))
+        // Not nested: a top-level statement is never engine traffic, except the config read.
+        #expect(!SQLGate.isEngineInternal("-- PRAGMA 'main'.data_version", nested: false))
+        #expect(!SQLGate.isEngineInternal("-- explanation\nSELECT * FROM tab", nested: false))
+        // Matching text that is not the whole statement.
+        #expect(!SQLGate.isEngineInternal("SELECT k, v FROM 'main'.'tabSearch_config' WHERE k = 'x'", nested: false))
+        #expect(!SQLGate.isEngineInternal("SELECT 'SELECT k, v FROM ''main''.''t_config'''", nested: false))
+        #expect(!SQLGate.isEngineInternal("INSERT INTO note (text) VALUES ('main''.''t_data')", nested: false))
+        // A trigger program's statement is kept, and its marker is a trigger.
+        #expect(!SQLGate.isEngineInternal(#"-- INSERT INTO "tabSearch"("rowid", "title", "url") VALUES (new."rowid", new."title", new."url")"#, nested: true))
+        #expect(SQLGate.kind(of: "-- TRIGGER sync_tab_ai", nested: true) == .trigger)
+        #expect(SQLGate.kind(of: "-- TRIGGER sync_tab_ai", nested: false) == .application)
+        #expect(SQLGate.kind(of: "-- why\nBEGIN IMMEDIATE TRANSACTION", nested: false) == .transaction)
+    }
+
+    @Test func applicationSQLWithCommentsAndLiteralsIsCapturedAndFTSInternalsAreNot() throws {
+        let queue = try DatabaseQueue()
+        try queue.write { db in
+            try db.execute(sql: "CREATE TABLE note (id INTEGER PRIMARY KEY, text TEXT)")
+            try db.execute(sql: "CREATE VIRTUAL TABLE noteSearch USING fts5(text, content='note', content_rowid='id')")
+            try db.execute(sql: """
+                CREATE TRIGGER note_ai AFTER INSERT ON note BEGIN
+                INSERT INTO noteSearch(rowid, text) VALUES (new.id, new.text); END
+                """)
+        }
+        let recorder = try SQLRecorder(writer: queue)
+        try queue.writeWithoutTransaction { db in
+            try db.execute(sql: "-- explanation\nSELECT count(*) FROM note")
+            try db.execute(sql: "INSERT INTO note (text) VALUES ('SELECT k, v FROM ''main''.''noteSearch_config''')")
+            try db.execute(sql: "SELECT 'x' AS \"-- PRAGMA 'main'.data_version\"")
+        }
+        let captured = recorder.take()
+        try recorder.detach()
+        let sql = captured.map(\.sql)
+        #expect(sql.contains("-- explanation\nSELECT count(*) FROM note"))
+        #expect(sql.contains("INSERT INTO note (text) VALUES ('SELECT k, v FROM ''main''.''noteSearch_config''')"))
+        #expect(sql.contains("SELECT 'x' AS \"-- PRAGMA 'main'.data_version\""))
+        #expect(sql.contains("-- TRIGGER note_ai"))
+        #expect(sql.contains("-- INSERT INTO noteSearch(rowid, text) VALUES (new.id, new.text)"))
+        #expect(!sql.contains { $0.contains("'main'.'noteSearch_") && $0.hasPrefix("-- ") })
+        #expect(captured.first { $0.sql.hasPrefix("-- explanation") }?.nested == false)
     }
 }

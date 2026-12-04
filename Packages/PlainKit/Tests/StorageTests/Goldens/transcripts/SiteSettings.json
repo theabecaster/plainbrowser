@@ -879,13 +879,81 @@
       ]
     },
     {
+      "call" : "setSitePageZoom(1.0000000000000002) exact witness",
+      "dumps" : {
+        "sitePageZoom" : {
+          "columns" : [
+            "site",
+            "zoom"
+          ],
+          "rows" : [
+            [
+              "text:612e6578616d706c65",
+              "real:3ff0000000000001"
+            ],
+            [
+              "text:622e6578616d706c65",
+              "real:3fd5555555555555"
+            ]
+          ]
+        }
+      },
+      "ordered" : true,
+      "result" : {
+
+      },
+      "statements" : [
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "BEGIN IMMEDIATE TRANSACTION",
+          "index" : 0,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "BEGIN IMMEDIATE TRANSACTION"
+        },
+        {
+          "decodedArguments" : [
+            "text:a.example",
+            "real:1.0"
+          ],
+          "expanded" : "INSERT INTO sitePageZoom (site, zoom) VALUES ('a.example', 1.0)\nON CONFLICT(site) DO UPDATE SET zoom = excluded.zoom",
+          "index" : 1,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO sitePageZoom (site, zoom) VALUES (?, ?)\nON CONFLICT(site) DO UPDATE SET zoom = excluded.zoom"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 2,
+          "kind" : "transaction",
+          "parameterNames" : [
+
+          ],
+          "readonly" : true,
+          "sql" : "COMMIT TRANSACTION"
+        }
+      ]
+    },
+    {
       "call" : "sitePageZooms()",
       "dumps" : {
 
       },
       "ordered" : true,
       "result" : {
-        "text:612e6578616d706c65" : "real:3ff4000000000000",
+        "text:612e6578616d706c65" : "real:3ff0000000000001",
         "text:622e6578616d706c65" : "real:3fd5555555555555"
       },
       "statements" : [
@@ -967,7 +1035,7 @@
           "rows" : [
             [
               "text:612e6578616d706c65",
-              "real:3ff4000000000000"
+              "real:3ff0000000000001"
             ]
           ]
         }

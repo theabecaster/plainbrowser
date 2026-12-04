@@ -64,6 +64,8 @@ enum StatementKind: String, Codable, Equatable {
     case application
     /// `-- TRIGGER name`: a schema trigger's program started.
     case trigger
+    /// `-- <sql>`: one statement of that trigger program (schema SQL, compared exactly).
+    case triggerStatement
     /// BEGIN, COMMIT, ROLLBACK, SAVEPOINT, RELEASE.
     case transaction
     /// `PRAGMA query_only = 1/0` around a read (`Goldens/wrapper-allowance.json`).

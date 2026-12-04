@@ -10,7 +10,7 @@ import Testing
 @Suite struct SyncScenarios {
     @Test func sync() async throws {
         let run = try ScenarioRun("Sync")
-        run.witnessFrecency()
+        run.witnessFrecency([.update, .merge])
         let db = run.database, i = run.inputs
         let now = i.date(Fixed.date(40 * 86_400))
         let fav = i.url("https://fav.example/"), fav2 = i.url("https://fav2.example/x")

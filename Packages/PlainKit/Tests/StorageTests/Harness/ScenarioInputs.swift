@@ -93,7 +93,14 @@ enum ScenarioInputCheck {
             guard case .text(let text) = input, let nul = text.firstIndex(of: "\u{0}") else { return nil }
             return String(text[..<nul])
         })
+        // What an ambiguous REAL input expands to: it may have fewer than 15 digits
+        // (1.0000000000000002 expands to 1.0), so the digit count alone would miss it.
+        let ambiguousRenderings = Set(inputs.all.compactMap { input -> CapturedValue? in
+            guard case .real(let value) = input, input.isAmbiguous else { return nil }
+            return rendered("real:" + Exact.bits(value))
+        })
         var exactlyWitnessed: [String] = []
+        var used: Set<Int> = []
         for step in steps {
             let statements = step.statements.filter { !$0.expanded.isEmpty }
             for (index, statement) in statements.enumerated() {
@@ -103,21 +110,24 @@ enum ScenarioInputCheck {
                     // A BLOB expands as X'…', every byte: the binding is its own exact witness.
                     if case .blob(let hex) = argument { exactlyWitnessed.append("blob:" + hex) }
                     let flagged: Bool = switch argument {
-                    case .real(let text): significantDigits(text) >= 15
+                    case .real(let text): significantDigits(text) >= 15 || ambiguousRenderings.contains(argument)
                     case .text(let text): nulPrefixes.contains(text)
                     default: false
                     }
-                    guard flagged else { continue }
                     let where_ = "\(scenario) / \(step.call) / \(statement.sql.prefix(60)) / parameter \(parameter)"
-                    guard let witness = witnesses.first(where: {
-                        ($0.step == nil || $0.step == step.call) && statement.sql.hasPrefix($0.sqlPrefix) && $0.parameter == parameter
-                    }) else {
-                        if !accepted.contains(where: { ($0.scenario, $0.step, $0.statement, $0.parameter) == (scenario, step.call, index, parameter) }) {
+                    // A declared witness is checked wherever it applies, whatever the digit count.
+                    let declared = witnesses.indices.first { w in
+                        (witnesses[w].step == nil || witnesses[w].step == step.call)
+                            && statement.sql.hasPrefix(witnesses[w].sqlPrefix) && witnesses[w].parameter == parameter
+                    }
+                    guard let declared else {
+                        if flagged, !accepted.contains(where: { ($0.scenario, $0.step, $0.statement, $0.parameter) == (scenario, step.call, index, parameter) }) {
                             Issue.record("\(where_): \(argument) may be cut and has no witness (statement \(index))", sourceLocation: sourceLocation)
                         }
                         continue
                     }
-                    guard let exact = resolve(witness.target, step: step, arguments: arguments) else {
+                    used.insert(declared)
+                    guard let exact = resolve(witnesses[declared].target, step: step, arguments: arguments) else {
                         Issue.record("\(where_): the witness names no cell or result", sourceLocation: sourceLocation)
                         continue
                     }
@@ -128,6 +138,9 @@ enum ScenarioInputCheck {
                     exactlyWitnessed.append(exact)
                 }
             }
+        }
+        for w in witnesses.indices where !used.contains(w) {
+            Issue.record("\(scenario): witness for \(witnesses[w].sqlPrefix.prefix(60)) parameter \(witnesses[w].parameter) never applied", sourceLocation: sourceLocation)
         }
         for input in inputs.all where input.isAmbiguous {
             if !input.exact.contains(where: exactlyWitnessed.contains) {
@@ -176,9 +189,12 @@ enum ScenarioInputCheck {
         switch tag {
         case "real", "date":
             let value = Exact.double(bits: rest)
-            var text = String(format: "%.15g", value)
-            if !text.contains("."), !text.contains("e"), !text.contains("n"), !text.contains("i") { text += ".0" }
-            return .real(text)
+            guard value.isFinite else { return .real(value.isNaN ? "NaN" : value < 0 ? "-Inf" : "Inf") }
+            // SQLite's `%!.15g`: a mantissa without a point gets ".0" (1.0, 1.0e+20).
+            let text = String(format: "%.15g", value)
+            let parts = text.split(separator: "e", maxSplits: 1)
+            let mantissa = parts[0].contains(".") ? String(parts[0]) : parts[0] + ".0"
+            return .real(parts.count == 2 ? mantissa + "e" + parts[1] : mantissa)
         case "text":
             let bytes = Exact.bytes(hex: rest)
             return .text(String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self))

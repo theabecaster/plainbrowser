@@ -34,7 +34,7 @@ import Testing
 
         let location = ProfileDataLocation(directory: nil)
         let profileRun = try ScenarioRun("ProfileDatabase", database: try await location.open(play))
-        profileRun.witnessFrecency()
+        profileRun.witnessFrecency([.insert])
         let p = profileRun.inputs
         let pdb = profileRun.database
         try await profileRun.step("folder(for: play)") { location.folder(for: play) }

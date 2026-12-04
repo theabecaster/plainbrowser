@@ -291,11 +291,24 @@
         },
         {
           "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 5,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"readingListSearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\")"
+        },
+        {
+          "decodedArguments" : [
             "int:1",
             "blob:6276782d240000007b227469746c65223a2253746f7279222c2274657874223a224c6f6e672074657874227d62767824"
           ],
           "expanded" : "INSERT OR REPLACE INTO readingListCopy (itemID, data) VALUES (1, x'6276782d240000007b227469746c65223a2253746f7279222c2274657874223a224c6f6e672074657874227d62767824')",
-          "index" : 5,
+          "index" : 6,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -309,7 +322,7 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 6,
+          "index" : 7,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -458,8 +471,21 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "COMMIT TRANSACTION",
+          "expanded" : "",
           "index" : 5,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"readingListSearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\")"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 6,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -1344,8 +1370,34 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "COMMIT TRANSACTION",
+          "expanded" : "",
           "index" : 4,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"readingListSearch\"(\"readingListSearch\", \"rowid\", \"title\", \"address\") VALUES('delete', old.\"id\", old.\"title\", old.\"address\")"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 5,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"readingListSearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\")"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 6,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -1457,8 +1509,34 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "COMMIT TRANSACTION",
+          "expanded" : "",
           "index" : 4,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"readingListSearch\"(\"readingListSearch\", \"rowid\", \"title\", \"address\") VALUES('delete', old.\"id\", old.\"title\", old.\"address\")"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 5,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"readingListSearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\")"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 6,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -1572,8 +1650,34 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "COMMIT TRANSACTION",
+          "expanded" : "",
           "index" : 4,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"readingListSearch\"(\"readingListSearch\", \"rowid\", \"title\", \"address\") VALUES('delete', old.\"id\", old.\"title\", old.\"address\")"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 5,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"readingListSearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\")"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 6,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -1850,8 +1954,34 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "COMMIT TRANSACTION",
+          "expanded" : "",
           "index" : 5,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"readingListSearch\"(\"readingListSearch\", \"rowid\", \"title\", \"address\") VALUES('delete', old.\"id\", old.\"title\", old.\"address\")"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 6,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"readingListSearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\")"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 7,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -1974,8 +2104,21 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "COMMIT TRANSACTION",
+          "expanded" : "",
           "index" : 5,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"readingListSearch\"(\"readingListSearch\", \"rowid\", \"title\", \"address\") VALUES('delete', old.\"id\", old.\"title\", old.\"address\")"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 6,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -2079,8 +2222,21 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "COMMIT TRANSACTION",
+          "expanded" : "",
           "index" : 5,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"readingListSearch\"(\"readingListSearch\", \"rowid\", \"title\", \"address\") VALUES('delete', old.\"id\", old.\"title\", old.\"address\")"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 6,
           "kind" : "transaction",
           "parameterNames" : [
 

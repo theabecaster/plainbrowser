@@ -25,6 +25,10 @@ import Testing
         try await run.step("siteContentModes()") { try await db.siteContentModes() }
         try await run.step("setSitePageZoom(1.25)") { try await db.setSitePageZoom(i.real(1.25), forSite: site) }
         try await run.step("setSitePageZoom(1/3) exact witness") { try await db.setSitePageZoom(i.real(1.0 / 3.0), forSite: other) }
+        // Expands to "1.0": fewer than 15 digits, still ambiguous, witnessed by the stored cell.
+        try await run.step("setSitePageZoom(1.0000000000000002) exact witness") {
+            try await db.setSitePageZoom(i.real(1.0000000000000002), forSite: site)
+        }
         try await run.step("sitePageZooms()") { try await db.sitePageZooms() }
         try await run.step("setSitePageZoom(nil) other") { try await db.setSitePageZoom(nil, forSite: other) }
         // One site: several would insert in Set order.

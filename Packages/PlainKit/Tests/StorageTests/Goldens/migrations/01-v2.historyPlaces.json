@@ -519,10 +519,23 @@
     },
     {
       "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 27,
+      "kind" : "triggerStatement",
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- INSERT INTO \"historySearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\")"
+    },
+    {
+      "decodedArguments" : [
         "text:https://www.a.example/"
       ],
       "expanded" : "SELECT * FROM \"historyPlace\" WHERE \"url\" = 'https://www.a.example/'",
-      "index" : 27,
+      "index" : 28,
       "kind" : "application",
       "parameterNames" : [
         null
@@ -541,7 +554,7 @@
         "int:1"
       ],
       "expanded" : "UPDATE \"historyPlace\" SET \"url\"='https://www.a.example/', \"address\"='a.example', \"title\"='Alpha', \"visitCount\"=2, \"lastVisitedAt\"='2024-03-01 00:01:00.123', \"frecency\"=196.16066013748 WHERE \"id\"=1",
-      "index" : 28,
+      "index" : 29,
       "kind" : "application",
       "parameterNames" : [
         null,
@@ -560,7 +573,7 @@
 
       ],
       "expanded" : "",
-      "index" : 29,
+      "index" : 30,
       "kind" : "trigger",
       "parameterNames" : [
 
@@ -570,10 +583,36 @@
     },
     {
       "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 31,
+      "kind" : "triggerStatement",
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- INSERT INTO \"historySearch\"(\"historySearch\", \"rowid\", \"title\", \"address\") VALUES('delete', old.\"id\", old.\"title\", old.\"address\")"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 32,
+      "kind" : "triggerStatement",
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- INSERT INTO \"historySearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\")"
+    },
+    {
+      "decodedArguments" : [
         "text:https://b.example/caf%C3%A9"
       ],
       "expanded" : "SELECT * FROM \"historyPlace\" WHERE \"url\" = 'https://b.example/caf%C3%A9'",
-      "index" : 30,
+      "index" : 33,
       "kind" : "application",
       "parameterNames" : [
         null
@@ -592,57 +631,6 @@
         "real:195.490609823923"
       ],
       "expanded" : "INSERT INTO \"historyPlace\" (\"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\") VALUES (NULL,'https://b.example/caf%C3%A9','b.example/café','Café',1,'2024-03-02 00:00:00.000',195.490609823923)",
-      "index" : 31,
-      "kind" : "application",
-      "parameterNames" : [
-        null,
-        null,
-        null,
-        null,
-        null,
-        null,
-        null
-      ],
-      "readonly" : false,
-      "sql" : "INSERT INTO \"historyPlace\" (\"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\") VALUES (?,?,?,?,?,?,?)"
-    },
-    {
-      "decodedArguments" : [
-
-      ],
-      "expanded" : "",
-      "index" : 32,
-      "kind" : "trigger",
-      "parameterNames" : [
-
-      ],
-      "readonly" : false,
-      "sql" : "-- TRIGGER __historySearch_ai"
-    },
-    {
-      "decodedArguments" : [
-        "text:not%20a%20url"
-      ],
-      "expanded" : "SELECT * FROM \"historyPlace\" WHERE \"url\" = 'not%20a%20url'",
-      "index" : 33,
-      "kind" : "application",
-      "parameterNames" : [
-        null
-      ],
-      "readonly" : true,
-      "sql" : "SELECT * FROM \"historyPlace\" WHERE \"url\" = ?"
-    },
-    {
-      "decodedArguments" : [
-        "null",
-        "text:not%20a%20url",
-        "text:not a url",
-        "text:Bad",
-        "int:1",
-        "text:2024-03-03 00:00:00.000",
-        "real:195.513714729942"
-      ],
-      "expanded" : "INSERT INTO \"historyPlace\" (\"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\") VALUES (NULL,'not%20a%20url','not a url','Bad',1,'2024-03-03 00:00:00.000',195.513714729942)",
       "index" : 34,
       "kind" : "application",
       "parameterNames" : [
@@ -672,10 +660,87 @@
     },
     {
       "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 36,
+      "kind" : "triggerStatement",
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- INSERT INTO \"historySearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\")"
+    },
+    {
+      "decodedArguments" : [
+        "text:not%20a%20url"
+      ],
+      "expanded" : "SELECT * FROM \"historyPlace\" WHERE \"url\" = 'not%20a%20url'",
+      "index" : 37,
+      "kind" : "application",
+      "parameterNames" : [
+        null
+      ],
+      "readonly" : true,
+      "sql" : "SELECT * FROM \"historyPlace\" WHERE \"url\" = ?"
+    },
+    {
+      "decodedArguments" : [
+        "null",
+        "text:not%20a%20url",
+        "text:not a url",
+        "text:Bad",
+        "int:1",
+        "text:2024-03-03 00:00:00.000",
+        "real:195.513714729942"
+      ],
+      "expanded" : "INSERT INTO \"historyPlace\" (\"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\") VALUES (NULL,'not%20a%20url','not a url','Bad',1,'2024-03-03 00:00:00.000',195.513714729942)",
+      "index" : 38,
+      "kind" : "application",
+      "parameterNames" : [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "readonly" : false,
+      "sql" : "INSERT INTO \"historyPlace\" (\"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\") VALUES (?,?,?,?,?,?,?)"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 39,
+      "kind" : "trigger",
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- TRIGGER __historySearch_ai"
+    },
+    {
+      "decodedArguments" : [
+
+      ],
+      "expanded" : "",
+      "index" : 40,
+      "kind" : "triggerStatement",
+      "parameterNames" : [
+
+      ],
+      "readonly" : false,
+      "sql" : "-- INSERT INTO \"historySearch\"(\"rowid\", \"title\", \"address\") VALUES (new.\"id\", new.\"title\", new.\"address\")"
+    },
+    {
+      "decodedArguments" : [
         "text:v2.historyPlaces"
       ],
       "expanded" : "INSERT INTO grdb_migrations (identifier) VALUES ('v2.historyPlaces')",
-      "index" : 36,
+      "index" : 41,
       "kind" : "application",
       "parameterNames" : [
         null
@@ -688,7 +753,7 @@
 
       ],
       "expanded" : "PRAGMA foreign_key_check",
-      "index" : 37,
+      "index" : 42,
       "kind" : "application",
       "parameterNames" : [
 
@@ -701,7 +766,7 @@
 
       ],
       "expanded" : "COMMIT TRANSACTION",
-      "index" : 38,
+      "index" : 43,
       "kind" : "transaction",
       "parameterNames" : [
 
@@ -714,7 +779,7 @@
 
       ],
       "expanded" : "PRAGMA foreign_keys = ON",
-      "index" : 39,
+      "index" : 44,
       "kind" : "application",
       "parameterNames" : [
 

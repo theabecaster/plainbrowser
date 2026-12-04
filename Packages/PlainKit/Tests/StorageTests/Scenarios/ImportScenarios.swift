@@ -10,7 +10,7 @@ import Testing
 @Suite struct ImportScenarios {
     @Test func importing() async throws {
         let run = try ScenarioRun("Import")
-        run.witnessFrecency()
+        run.witnessFrecency([.insert, .merge])
         let db = run.database, i = run.inputs
         try await db.addFavorite(url: i.url("https://kept.example/"), title: i.text("Kept"))
         try await run.step("importGeneration()") { await db.importGeneration() }

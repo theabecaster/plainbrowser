@@ -280,6 +280,45 @@
         },
         {
           "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 7,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- UPDATE historyPlace SET searchOrder = (SELECT CASE     WHEN max(searchOrder) IS NULL THEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216))     WHEN max(searchOrder) < (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215 THEN max(searchOrder) + 1     ELSE (SELECT max(searchOrder) + 1 FROM historyPlace)  END FROM historyPlace  WHERE searchOrder BETWEEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) AND (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215) WHERE id = new.id"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 8,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyRanked(rowid, title, address) SELECT searchOrder, title, address FROM historyPlace WHERE id = new.id"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 9,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyLead(rowid, lead) SELECT searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT address AS a, ltrim(address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) FROM historyPlace WHERE id = new.id"
+        },
+        {
+          "decodedArguments" : [
             "null",
             "text:https://a.example/docs/guide#intro",
             "null",
@@ -287,7 +326,7 @@
             "int:1"
           ],
           "expanded" : "INSERT INTO \"historyVisit\" (\"id\", \"url\", \"title\", \"visitedAt\", \"kind\") VALUES (NULL,'https://a.example/docs/guide#intro',NULL,'2024-03-01 00:01:00.000',1)",
-          "index" : 7,
+          "index" : 10,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -304,7 +343,7 @@
 
           ],
           "expanded" : "",
-          "index" : 8,
+          "index" : 11,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -317,7 +356,7 @@
             "text:https://a.example/docs/guide#intro"
           ],
           "expanded" : "SELECT * FROM \"historyPlace\" WHERE \"url\" = 'https://a.example/docs/guide#intro'",
-          "index" : 9,
+          "index" : 12,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -336,7 +375,7 @@
             "real:196.853815324098"
           ],
           "expanded" : "INSERT INTO \"historyPlace\" (\"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\") VALUES (NULL,'https://a.example/docs/guide#intro','a.example/docs/guide',NULL,1,'2024-03-01 00:01:00.000',196.853815324098)",
-          "index" : 10,
+          "index" : 13,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -355,13 +394,52 @@
 
           ],
           "expanded" : "",
-          "index" : 11,
+          "index" : 14,
           "kind" : "trigger",
           "parameterNames" : [
 
           ],
           "readonly" : false,
           "sql" : "-- TRIGGER historyRanked_ai"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 15,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- UPDATE historyPlace SET searchOrder = (SELECT CASE     WHEN max(searchOrder) IS NULL THEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216))     WHEN max(searchOrder) < (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215 THEN max(searchOrder) + 1     ELSE (SELECT max(searchOrder) + 1 FROM historyPlace)  END FROM historyPlace  WHERE searchOrder BETWEEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) AND (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215) WHERE id = new.id"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 16,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyRanked(rowid, title, address) SELECT searchOrder, title, address FROM historyPlace WHERE id = new.id"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 17,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyLead(rowid, lead) SELECT searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT address AS a, ltrim(address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) FROM historyPlace WHERE id = new.id"
         },
         {
           "decodedArguments" : [
@@ -372,7 +450,7 @@
             "int:0"
           ],
           "expanded" : "INSERT INTO \"historyVisit\" (\"id\", \"url\", \"title\", \"visitedAt\", \"kind\") VALUES (NULL,'https://b.example/caf%C3%A9?x=1&y=%20','Café ☕️','2024-03-01 00:02:00.000',0)",
-          "index" : 12,
+          "index" : 18,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -389,7 +467,7 @@
 
           ],
           "expanded" : "",
-          "index" : 13,
+          "index" : 19,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -402,7 +480,7 @@
             "text:https://b.example/caf%C3%A9?x=1&y=%20"
           ],
           "expanded" : "SELECT * FROM \"historyPlace\" WHERE \"url\" = 'https://b.example/caf%C3%A9?x=1&y=%20'",
-          "index" : 14,
+          "index" : 20,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -421,7 +499,7 @@
             "real:195.467537008052"
           ],
           "expanded" : "INSERT INTO \"historyPlace\" (\"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\") VALUES (NULL,'https://b.example/caf%C3%A9?x=1&y=%20','b.example/café?x=1&y= ','Café ☕️',1,'2024-03-01 00:02:00.000',195.467537008052)",
-          "index" : 15,
+          "index" : 21,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -440,7 +518,7 @@
 
           ],
           "expanded" : "",
-          "index" : 16,
+          "index" : 22,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -452,8 +530,47 @@
           "decodedArguments" : [
 
           ],
+          "expanded" : "",
+          "index" : 23,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- UPDATE historyPlace SET searchOrder = (SELECT CASE     WHEN max(searchOrder) IS NULL THEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216))     WHEN max(searchOrder) < (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215 THEN max(searchOrder) + 1     ELSE (SELECT max(searchOrder) + 1 FROM historyPlace)  END FROM historyPlace  WHERE searchOrder BETWEEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) AND (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215) WHERE id = new.id"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 24,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyRanked(rowid, title, address) SELECT searchOrder, title, address FROM historyPlace WHERE id = new.id"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 25,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyLead(rowid, lead) SELECT searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT address AS a, ltrim(address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) FROM historyPlace WHERE id = new.id"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 17,
+          "index" : 26,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -638,8 +755,60 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "COMMIT TRANSACTION",
+          "expanded" : "",
           "index" : 6,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyRanked(historyRanked, rowid, title, address)     SELECT 'delete', old.searchOrder, old.title, old.address WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 7,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyLead(historyLead, rowid, lead)     SELECT 'delete', old.searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT old.address AS a, ltrim(old.address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 8,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyRanked(rowid, title, address) SELECT searchOrder, title, address FROM historyPlace WHERE id = new.id"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 9,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyLead(rowid, lead) SELECT searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT address AS a, ltrim(address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) FROM historyPlace WHERE id = new.id"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 10,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -890,6 +1059,71 @@
         },
         {
           "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 8,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyRanked(historyRanked, rowid, title, address)     SELECT 'delete', old.searchOrder, old.title, old.address WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 9,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyLead(historyLead, rowid, lead)     SELECT 'delete', old.searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT old.address AS a, ltrim(old.address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 10,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- UPDATE historyPlace SET searchOrder = (SELECT CASE     WHEN max(searchOrder) IS NULL THEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216))     WHEN max(searchOrder) < (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215 THEN max(searchOrder) + 1     ELSE (SELECT max(searchOrder) + 1 FROM historyPlace)  END FROM historyPlace  WHERE searchOrder BETWEEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) AND (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215) WHERE id = new.id"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 11,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyRanked(rowid, title, address) SELECT searchOrder, title, address FROM historyPlace WHERE id = new.id"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 12,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyLead(rowid, lead) SELECT searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT address AS a, ltrim(address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) FROM historyPlace WHERE id = new.id"
+        },
+        {
+          "decodedArguments" : [
             "null",
             "text:http://user:pw@c.example:8080/p",
             "text:Port page",
@@ -897,7 +1131,7 @@
             "int:1"
           ],
           "expanded" : "INSERT INTO \"historyVisit\" (\"id\", \"url\", \"title\", \"visitedAt\", \"kind\") VALUES (NULL,'http://user:pw@c.example:8080/p','Port page','2024-03-01 00:04:01.000',1)",
-          "index" : 8,
+          "index" : 13,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -914,7 +1148,7 @@
 
           ],
           "expanded" : "",
-          "index" : 9,
+          "index" : 14,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -927,7 +1161,7 @@
             "text:http://user:pw@c.example:8080/p"
           ],
           "expanded" : "SELECT * FROM \"historyPlace\" WHERE \"url\" = 'http://user:pw@c.example:8080/p'",
-          "index" : 10,
+          "index" : 15,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -946,7 +1180,7 @@
             "real:196.85386372663"
           ],
           "expanded" : "INSERT INTO \"historyPlace\" (\"id\", \"url\", \"address\", \"title\", \"visitCount\", \"lastVisitedAt\", \"frecency\") VALUES (NULL,'http://user:pw@c.example:8080/p','user:pw@c.example:8080/p','Port page',1,'2024-03-01 00:04:01.000',196.85386372663)",
-          "index" : 11,
+          "index" : 16,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -965,7 +1199,7 @@
 
           ],
           "expanded" : "",
-          "index" : 12,
+          "index" : 17,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -977,8 +1211,47 @@
           "decodedArguments" : [
 
           ],
+          "expanded" : "",
+          "index" : 18,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- UPDATE historyPlace SET searchOrder = (SELECT CASE     WHEN max(searchOrder) IS NULL THEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216))     WHEN max(searchOrder) < (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215 THEN max(searchOrder) + 1     ELSE (SELECT max(searchOrder) + 1 FROM historyPlace)  END FROM historyPlace  WHERE searchOrder BETWEEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) AND (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215) WHERE id = new.id"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 19,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyRanked(rowid, title, address) SELECT searchOrder, title, address FROM historyPlace WHERE id = new.id"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 20,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyLead(rowid, lead) SELECT searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT address AS a, ltrim(address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) FROM historyPlace WHERE id = new.id"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 13,
+          "index" : 21,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -1193,8 +1466,60 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "COMMIT TRANSACTION",
+          "expanded" : "",
           "index" : 6,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyRanked(historyRanked, rowid, title, address)     SELECT 'delete', old.searchOrder, old.title, old.address WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 7,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyLead(historyLead, rowid, lead)     SELECT 'delete', old.searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT old.address AS a, ltrim(old.address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 8,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyRanked(rowid, title, address) SELECT searchOrder, title, address FROM historyPlace WHERE id = new.id"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 9,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyLead(rowid, lead) SELECT searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT address AS a, ltrim(address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) FROM historyPlace WHERE id = new.id"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "COMMIT TRANSACTION",
+          "index" : 10,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -2740,10 +3065,36 @@
         },
         {
           "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 6,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyRanked(historyRanked, rowid, title, address)     SELECT 'delete', old.searchOrder, old.title, old.address WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 7,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyLead(historyLead, rowid, lead)     SELECT 'delete', old.searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT old.address AS a, ltrim(old.address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
             "text:https://b.example/caf%C3%A9?x=1&y=%20"
           ],
           "expanded" : "DELETE FROM inputHistory WHERE url = 'https://b.example/caf%C3%A9?x=1&y=%20'",
-          "index" : 6,
+          "index" : 8,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -2756,7 +3107,7 @@
             "text:b.example"
           ],
           "expanded" : "DELETE FROM trackerBlock WHERE site = 'b.example'",
-          "index" : 7,
+          "index" : 9,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -2769,7 +3120,7 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 8,
+          "index" : 10,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -2995,10 +3346,36 @@
         },
         {
           "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 11,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyRanked(historyRanked, rowid, title, address)     SELECT 'delete', old.searchOrder, old.title, old.address WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 12,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyLead(historyLead, rowid, lead)     SELECT 'delete', old.searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT old.address AS a, ltrim(old.address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
             "text:http://user:pw@c.example:8080/p"
           ],
           "expanded" : "DELETE FROM inputHistory WHERE url = 'http://user:pw@c.example:8080/p'",
-          "index" : 11,
+          "index" : 13,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -3011,7 +3388,7 @@
             "text:https://www.a.example/"
           ],
           "expanded" : "SELECT visitedAt, kind, count FROM historyVisit WHERE url = 'https://www.a.example/' ORDER BY visitedAt",
-          "index" : 12,
+          "index" : 14,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -3024,7 +3401,7 @@
             "text:https://www.a.example/"
           ],
           "expanded" : "SELECT title FROM historyVisit\nWHERE url = 'https://www.a.example/' AND title IS NOT NULL AND title != ''\nORDER BY visitedAt DESC LIMIT 1",
-          "index" : 13,
+          "index" : 15,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -3041,7 +3418,7 @@
             "text:https://www.a.example/"
           ],
           "expanded" : "UPDATE historyPlace SET visitCount = 1, lastVisitedAt = '2024-03-01 00:00:00.000', frecency = 195.467504917905, title = 'Alpha Home' WHERE url = 'https://www.a.example/'",
-          "index" : 14,
+          "index" : 16,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -3058,7 +3435,7 @@
 
           ],
           "expanded" : "",
-          "index" : 15,
+          "index" : 17,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -3071,7 +3448,7 @@
 
           ],
           "expanded" : "",
-          "index" : 16,
+          "index" : 18,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -3083,8 +3460,73 @@
           "decodedArguments" : [
 
           ],
+          "expanded" : "",
+          "index" : 19,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyRanked(historyRanked, rowid, title, address)     SELECT 'delete', old.searchOrder, old.title, old.address WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 20,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyLead(historyLead, rowid, lead)     SELECT 'delete', old.searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT old.address AS a, ltrim(old.address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 21,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- UPDATE historyPlace SET searchOrder = (SELECT CASE     WHEN max(searchOrder) IS NULL THEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216))     WHEN max(searchOrder) < (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215 THEN max(searchOrder) + 1     ELSE (SELECT max(searchOrder) + 1 FROM historyPlace)  END FROM historyPlace  WHERE searchOrder BETWEEN (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) AND (-(CAST(max(-4096.0, min(4096.0, new.frecency)) * 67108864.0 AS INTEGER) * 16777216)) + 16777215) WHERE id = new.id"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 22,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyRanked(rowid, title, address) SELECT searchOrder, title, address FROM historyPlace WHERE id = new.id"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 23,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyLead(rowid, lead) SELECT searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT address AS a, ltrim(address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) FROM historyPlace WHERE id = new.id"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 17,
+          "index" : 24,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -3337,6 +3779,32 @@
           ],
           "expanded" : "",
           "index" : 7,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyRanked(historyRanked, rowid, title, address)     SELECT 'delete', old.searchOrder, old.title, old.address WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 8,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyLead(historyLead, rowid, lead)     SELECT 'delete', old.searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT old.address AS a, ltrim(old.address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 9,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -3348,8 +3816,34 @@
           "decodedArguments" : [
 
           ],
+          "expanded" : "",
+          "index" : 10,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyRanked(historyRanked, rowid, title, address)     SELECT 'delete', old.searchOrder, old.title, old.address WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 11,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyLead(historyLead, rowid, lead)     SELECT 'delete', old.searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT old.address AS a, ltrim(old.address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
           "expanded" : "INSERT INTO historyRanked(historyRanked) VALUES('delete-all')",
-          "index" : 8,
+          "index" : 12,
           "kind" : "application",
           "parameterNames" : [
 
@@ -3362,7 +3856,7 @@
 
           ],
           "expanded" : "INSERT INTO historyLead(historyLead) VALUES('delete-all')",
-          "index" : 9,
+          "index" : 13,
           "kind" : "application",
           "parameterNames" : [
 
@@ -3375,7 +3869,7 @@
 
           ],
           "expanded" : "DELETE FROM inputHistory",
-          "index" : 10,
+          "index" : 14,
           "kind" : "application",
           "parameterNames" : [
 
@@ -3388,7 +3882,7 @@
 
           ],
           "expanded" : "DELETE FROM trackerBlock",
-          "index" : 11,
+          "index" : 15,
           "kind" : "application",
           "parameterNames" : [
 
@@ -3401,7 +3895,7 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 12,
+          "index" : 16,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -3414,7 +3908,7 @@
 
           ],
           "expanded" : "VACUUM",
-          "index" : 13,
+          "index" : 17,
           "kind" : "application",
           "parameterNames" : [
 

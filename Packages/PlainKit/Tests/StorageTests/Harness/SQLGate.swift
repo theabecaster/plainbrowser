@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// How captured statements compare between S0 (GRDB) and a later step (design section 8,
 /// "Gate"). Application SQL, trigger markers and transaction structure are strict; the only
@@ -25,23 +26,58 @@ enum SQLGate {
 
     // MARK: Classification
 
-    static func kind(of sql: String) -> StatementKind {
-        let text = sql.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        if text.hasPrefix("-- TRIGGER ") { return .trigger }
-        if text.hasPrefix("PRAGMA QUERY_ONLY") { return .readWrapper }
-        for prefix in ["BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE"] where text.hasPrefix(prefix) {
-            return .transaction
-        }
+    static func kind(of sql: String, nested: Bool) -> StatementKind {
+        if nested { return sql.hasPrefix("-- TRIGGER ") ? .trigger : .triggerStatement }
+        // A top-level statement: its leading comments are part of the application's SQL, not a kind.
+        let words = SQLLexer.tokens(sql).filter { $0.kind != .space && $0.kind != .comment }.prefix(2).map { $0.text.uppercased() }
+        guard let first = words.first else { return .application }
+        if first == "PRAGMA", words.count > 1, words[1] == "QUERY_ONLY" { return .readWrapper }
+        if ["BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE"].contains(first) { return .transaction }
         return .application
     }
 
-    private static let shadow = try! NSRegularExpression(pattern: "'main'\\.'[A-Za-z0-9_]+_(config|data|idx|docsize|content)'")
+    /// The exact statements SQLite's FTS5 and ANALYZE run on their own, as SQLite 3.x spells
+    /// them (`fts5_config.c`, `fts5_index.c`, `fts5_storage.c`, `analyze.c`), anchored at both
+    /// ends. `T` is an identifier; nothing else varies.
+    private static let engineShapes: [(nested: Bool, pattern: String)] = {
+        let t = "[A-Za-z_][A-Za-z0-9_]*"
+        return [
+            // FTS5 reads its config when it connects: as its own top-level statement (during the
+            // application's prepare) or nested.
+            (false, "SELECT k, v FROM 'main'\\.'\(t)_config'"),
+            (true, "-- SELECT k, v FROM 'main'\\.'\(t)_config'"),
+            (true, "-- PRAGMA 'main'\\.data_version"),
+            (true, "-- REPLACE INTO 'main'\\.'\(t)_(config|docsize)' VALUES\\(\\?,\\?\\)"),
+            (true, "-- REPLACE INTO 'main'\\.'\(t)_data'\\(id, block\\) VALUES\\(\\?,\\?\\)"),
+            (true, "-- INSERT INTO 'main'\\.'\(t)_idx'\\(segid,term,pgno\\) VALUES\\(\\?,\\?,\\?\\)"),
+            (true, "-- DELETE FROM 'main'\\.'\(t)_(data|docsize|idx|content)';"),
+            (true, "-- DELETE FROM 'main'\\.'\(t)_data' WHERE id>=\\? AND id<=\\?"),
+            (true, "-- DELETE FROM 'main'\\.'\(t)_docsize' WHERE id=\\?"),
+            (true, "-- DELETE FROM 'main'\\.'\(t)_idx' WHERE segid=\\?"),
+            (true, "-- SELECT pgno FROM 'main'\\.'\(t)_idx' WHERE segid=\\? AND term<=\\? ORDER BY term DESC LIMIT 1"),
+            (true, "-- CREATE TABLE 'main'\\.'\(t)_config'\\(k PRIMARY KEY, v\\) WITHOUT ROWID"),
+            (true, "-- CREATE TABLE 'main'\\.'\(t)_data'\\(id INTEGER PRIMARY KEY, block BLOB\\)"),
+            (true, "-- CREATE TABLE 'main'\\.'\(t)_docsize'\\(id INTEGER PRIMARY KEY, sz BLOB\\)"),
+            (true, "-- CREATE TABLE 'main'\\.'\(t)_idx'\\(segid, term, pgno, PRIMARY KEY\\(segid, term\\)\\) WITHOUT ROWID"),
+            (true, "-- DROP TABLE IF EXISTS 'main'\\.'\(t)_(config|data|docsize|idx|content)';"),
+            // FTS5 'rebuild' scanning its external content table.
+            (true, "-- SELECT T\\.'\(t)'(, T\\.'\(t)')* FROM 'main'\\.'\(t)' AS T"),
+            // ANALYZE's per-table programs and the statistics reload.
+            (true, "-- ANALYZE \"main\"\\.\"\(t)\""),
+            (true, "-- SELECT tbl,idx,stat FROM 'main'\\.sqlite_stat1"),
+        ].map { ($0.0, "^" + $0.1 + "$") }
+    }()
 
-    /// SQLite's own nested statements: FTS5 reading and writing its shadow tables (traced as
-    /// `-- <sql>`, and its `_config` reads), never Plain's SQL.
-    static func isEngineInternal(_ sql: String) -> Bool {
-        if sql.hasPrefix("-- "), !sql.hasPrefix("-- TRIGGER ") { return true }
-        return shadow.firstMatch(in: sql, range: NSRange(location: 0, length: (sql as NSString).length)) != nil
+    private static let engineExpressions = engineShapes.map { ($0.nested, try! NSRegularExpression(pattern: $0.pattern)) }
+
+    /// SQLite's own statements, never Plain's: only the exact shapes above. A top-level
+    /// statement matches only the shapes allowed at top level, so application SQL that starts
+    /// with a comment, or holds such text in a literal, is never dropped.
+    static func isEngineInternal(_ sql: String, nested: Bool) -> Bool {
+        let range = NSRange(location: 0, length: (sql as NSString).length)
+        return engineExpressions.contains { shape, expression in
+            shape == nested && expression.firstMatch(in: sql, range: range) != nil
+        }
     }
 
     // MARK: Dictionary and Set order
@@ -50,7 +86,8 @@ enum SQLGate {
     private static func groups(_ list: [CapturedStatement]) -> [[CapturedStatement]] {
         var groups: [[CapturedStatement]] = []
         for statement in list {
-            if statement.kind == .trigger, var last = groups.popLast(), last[0].kind == .application {
+            if statement.kind == .trigger || statement.kind == .triggerStatement, var last = groups.popLast(),
+               last[0].kind == .application {
                 last.append(statement)
                 groups.append(last)
             } else {
@@ -191,7 +228,7 @@ enum SQLGate {
             case .transaction:
                 let canonical = allowance.transactionEquivalents.first { $0.contains(statement.sql) }?.first ?? statement.sql
                 tokens.append(.transaction(canonical))
-            case .application, .trigger:
+            case .application, .trigger, .triggerStatement:
                 var copy = statement
                 copy.index = 0
                 tokens.append(.statement(copy))
@@ -228,4 +265,53 @@ enum SQLGate {
         }
         return problems
     }
+}
+
+/// The scenario gate: what `ScenarioRun.finish` runs against `Goldens/transcripts/<name>.json`.
+/// Calls, results and table dumps compare exactly; statements go through `SQLGate.compare` with
+/// the wrapper allowance and `Goldens/sql-allowlist.json`. Later lanes run the same scenarios,
+/// so their capture is checked here by the same code.
+enum TranscriptGate {
+    /// One reviewed SQL difference: S0's statement and the candidate's, both normalized.
+    struct AllowedSQL: Codable, Equatable {
+        var s0: String
+        var candidate: String
+        var reason: String
+    }
+
+    static func allowlist() throws -> [AllowedSQL] {
+        try JSONDecoder().decode([AllowedSQL].self, from: Data(contentsOf: Goldens.bundled("Goldens", "sql-allowlist.json")))
+    }
+
+    /// Problems, empty when `candidate` passes against `golden`.
+    static func compare(golden: Transcript, candidate: Transcript) throws -> [String] {
+        let allowance = try SQLGate.allowance()
+        let allowlist = try allowlist().map { ($0.s0, $0.candidate) }
+        guard golden.scenario == candidate.scenario else { return ["scenario \(golden.scenario) became \(candidate.scenario)"] }
+        guard golden.steps.count == candidate.steps.count else {
+            return ["\(golden.steps.count) steps in the golden, \(candidate.steps.count) in the candidate"]
+        }
+        var problems: [String] = []
+        for (number, (s0, new)) in zip(golden.steps, candidate.steps).enumerated() {
+            let label = "step \(number) \(s0.call)"
+            if s0.call != new.call || s0.ordered != new.ordered { problems.append("\(label): became \(new.call), ordered \(new.ordered)") }
+            if s0.result != new.result { problems.append("\(label): result \(s0.result) became \(new.result)") }
+            if s0.dumps != new.dumps {
+                let tables = Set(s0.dumps.keys).union(new.dumps.keys).filter { s0.dumps[$0] != new.dumps[$0] }.sorted()
+                problems.append("\(label): tables \(tables) differ")
+            }
+            problems += SQLGate.compare(golden: s0.statements, candidate: new.statements, allowance: allowance, allowlist: allowlist)
+                .map { "\(label): \($0)" }
+        }
+        return problems
+    }
+}
+
+/// Every transcript this process captured, by scenario: the fresh capture later checks (the
+/// query-plan gate) read instead of the bundled goldens.
+enum FreshCaptures {
+    private static let store = Mutex<[String: Transcript]>([:])
+
+    static func record(_ transcript: Transcript) { store.withLock { $0[transcript.scenario] = transcript } }
+    static func all() -> [String: Transcript] { store.withLock { $0 } }
 }

@@ -13,6 +13,10 @@ struct RawStatement: Sendable {
     /// `sqlite3_bind_parameter_name` for 1...count; nil for `?`.
     var parameterNames: [String?]
     var readonly: Bool
+    /// SQLite traced a statement inside another one (a trigger program's `-- TRIGGER name` and
+    /// its statements, or a virtual table's own SQL), as `-- <text>` that is not the statement's
+    /// own SQL. A top-level statement whose SQL starts with a comment is not nested.
+    var nested = false
 }
 
 /// One cell read with the C API: type, and exact bytes or bits.
@@ -45,11 +49,11 @@ enum HarnessBackend {
                 let box = Unmanaged<TraceBox>.fromOpaque(context).takeUnretainedValue()
                 let statement = OpaquePointer(p)
                 let marker = x.map { String(cString: $0.assumingMemoryBound(to: CChar.self)) } ?? ""
-                if marker.hasPrefix("--") {
-                    box.handler(RawStatement(sql: marker, expanded: "", parameterNames: [], readonly: false))
+                let sql = sqlite3_sql(statement).map { String(cString: $0) } ?? ""
+                if marker.hasPrefix("--"), marker != sql {
+                    box.handler(RawStatement(sql: marker, expanded: "", parameterNames: [], readonly: false, nested: true))
                     return 0
                 }
-                let sql = sqlite3_sql(statement).map { String(cString: $0) } ?? ""
                 var expanded = ""
                 if let text = sqlite3_expanded_sql(statement) {
                     expanded = String(decoding: UnsafeBufferPointer(start: UnsafeRawPointer(text).assumingMemoryBound(to: UInt8.self), count: strlen(text)), as: UTF8.self)

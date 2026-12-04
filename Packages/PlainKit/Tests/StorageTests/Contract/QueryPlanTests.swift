@@ -2,10 +2,12 @@ import Foundation
 @testable import Storage
 import Testing
 
-/// S0's own run of the query-plan gate (`QueryPlanCheck`): every application SELECT the
-/// transcripts captured, with its first captured bindings, on a copy of `current.sqlite`.
-/// Regenerating freezes `Goldens/plans/plans.json`; otherwise each transcript is checked as a
-/// candidate against itself, which is the call later steps make with their own capture.
+/// The query-plan gate (`QueryPlanCheck`) on a fresh capture: every scenario runs again in this
+/// test, on whatever backend the build has, and its SELECTs with their own bindings are explained
+/// on a copy of `current.sqlite` and compared with the plans S0 froze for the statements they
+/// line up with in the golden transcripts. On GRDB the fresh capture equals the goldens; later
+/// steps run this same test on theirs. Regenerating freezes `Goldens/plans/plans.json` from the
+/// fresh capture.
 @Suite struct QueryPlanTests {
     static func transcripts() throws -> [Transcript] {
         let folder = Goldens.bundled("Goldens", "transcripts")
@@ -14,15 +16,39 @@ import Testing
         }
     }
 
-    @Test(.disabled(if: Goldens.regeneratingFixtures)) func plansMatchTheGolden() throws {
-        var first: [String: [QueryPlanCheck.Binding]] = [:]
+    /// Every transcript scenario, run now.
+    static func captureEveryScenario() async throws -> [String: Transcript] {
+        try await DownloadsFaviconsScenarios().downloadsAndFavicons()
+        try await FavoritesScenarios().favorites()
+        try await ImportScenarios().importing()
+        try await HistoryScenarios().history()
+        try await HistoryScenarios().historyIndexes()
+        try await MaintenanceScenarios().maintenance()
+        try await InputHistoryScenarios().inputHistory()
+        try await ProfilesScenarios().profiles()
+        try await SettingsScenarios().settings()
+        try await ReadingListScenarios().readingList()
+        try await PrivacyReportScenarios().privacyReport()
+        try await SyncScenarios().sync()
+        try await TabsScenarios().tabs()
+        try await TabsScenarios().closedTabs()
+        try await SiteSettingsScenarios().siteSettings()
+        return FreshCaptures.all()
+    }
+
+    @Test(.disabled(if: Goldens.regeneratingFixtures)) func freshCapturePlansAsS0Froze() async throws {
+        let fresh = try await Self.captureEveryScenario()
+        let goldens = try Self.transcripts()
+        #expect(Set(fresh.keys) == Set(goldens.map(\.scenario)), "a scenario has no golden, or a golden no scenario")
         var candidates: [QueryPlanCheck.Candidate] = []
-        for transcript in try Self.transcripts() {
-            let (pairs, problems) = QueryPlanCheck.candidates(golden: transcript, candidate: transcript)
+        for golden in goldens {
+            guard let capture = fresh[golden.scenario] else { continue }
+            let (pairs, problems) = QueryPlanCheck.candidates(golden: golden, candidate: capture)
             #expect(problems.isEmpty, "\(problems)")
             candidates += pairs
-            for pair in pairs where first[pair.sql] == nil { first[pair.sql] = pair.arguments }
         }
+        var first: [String: [QueryPlanCheck.Binding]] = [:]
+        for pair in candidates where first[pair.s0SQL] == nil { first[pair.s0SQL] = pair.arguments }
         #expect(first.count > 50)
         if Goldens.regenerating {
             let plans = try QueryPlanCheck.explain(first.keys.sorted().map { ($0, first[$0]!) })

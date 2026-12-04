@@ -364,6 +364,19 @@
         },
         {
           "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 4,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
+        },
+        {
+          "decodedArguments" : [
             "text:00000000-0000-4000-8000-000000000002",
             "text:https://t2.example/page?n=2",
             "null",
@@ -380,7 +393,7 @@
             "text:00000000-0000-0000-0000-000000000001"
           ],
           "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000002','https://t2.example/page?n=2',NULL,2,'2024-03-01 00:00:02.000',0,NULL,'00000000-0000-4000-8000-000000000100','00000000-0000-4000-8000-000000000001',0,'2024-03-01 00:00:02.000',NULL,NULL,'00000000-0000-0000-0000-000000000001') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
-          "index" : 4,
+          "index" : 5,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -406,7 +419,7 @@
 
           ],
           "expanded" : "",
-          "index" : 5,
+          "index" : 6,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -419,13 +432,26 @@
 
           ],
           "expanded" : "",
-          "index" : 6,
+          "index" : 7,
           "kind" : "trigger",
           "parameterNames" : [
 
           ],
           "readonly" : false,
           "sql" : "-- TRIGGER __tabSearch_ai"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 8,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
         },
         {
           "decodedArguments" : [
@@ -445,7 +471,7 @@
             "text:00000000-0000-0000-0000-000000000001"
           ],
           "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000003','https://t3.example/page?n=3','Three',0,'2024-03-01 00:00:03.000',0,NULL,'00000000-0000-4000-8000-000000000100',NULL,1,'2024-03-01 00:00:03.000',NULL,NULL,'00000000-0000-0000-0000-000000000001') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
-          "index" : 7,
+          "index" : 9,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -471,7 +497,7 @@
 
           ],
           "expanded" : "",
-          "index" : 8,
+          "index" : 10,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -484,13 +510,26 @@
 
           ],
           "expanded" : "",
-          "index" : 9,
+          "index" : 11,
           "kind" : "trigger",
           "parameterNames" : [
 
           ],
           "readonly" : false,
           "sql" : "-- TRIGGER __tabSearch_ai"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 12,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
         },
         {
           "decodedArguments" : [
@@ -510,71 +549,6 @@
             "text:00000000-0000-0000-0000-000000000001"
           ],
           "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000004','https://t4.example/page?n=4','Four 🍕',3,'2024-03-01 00:00:04.000',0,NULL,'00000000-0000-4000-8000-000000000100',NULL,0,'2024-03-01 00:00:04.000','t4.jpg',7,'00000000-0000-0000-0000-000000000001') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
-          "index" : 10,
-          "kind" : "application",
-          "parameterNames" : [
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null
-          ],
-          "readonly" : false,
-          "sql" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\""
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 11,
-          "kind" : "trigger",
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER sync_tab_ai"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 12,
-          "kind" : "trigger",
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER __tabSearch_ai"
-        },
-        {
-          "decodedArguments" : [
-            "text:00000000-0000-4000-8000-000000000005",
-            "text:https://t5.example/page?n=5",
-            "text:Work tab",
-            "int:0",
-            "text:2024-03-01 00:00:05.000",
-            "int:0",
-            "null",
-            "text:00000000-0000-4000-8000-000000000101",
-            "null",
-            "int:0",
-            "text:2024-03-01 00:00:05.000",
-            "null",
-            "null",
-            "text:00000000-0000-4000-8000-000000000200"
-          ],
-          "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000005','https://t5.example/page?n=5','Work tab',0,'2024-03-01 00:00:05.000',0,NULL,'00000000-0000-4000-8000-000000000101',NULL,0,'2024-03-01 00:00:05.000',NULL,NULL,'00000000-0000-4000-8000-000000000200') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
           "index" : 13,
           "kind" : "application",
           "parameterNames" : [
@@ -624,11 +598,102 @@
         },
         {
           "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 16,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
+        },
+        {
+          "decodedArguments" : [
+            "text:00000000-0000-4000-8000-000000000005",
+            "text:https://t5.example/page?n=5",
+            "text:Work tab",
+            "int:0",
+            "text:2024-03-01 00:00:05.000",
+            "int:0",
+            "null",
+            "text:00000000-0000-4000-8000-000000000101",
+            "null",
+            "int:0",
+            "text:2024-03-01 00:00:05.000",
+            "null",
+            "null",
+            "text:00000000-0000-4000-8000-000000000200"
+          ],
+          "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000005','https://t5.example/page?n=5','Work tab',0,'2024-03-01 00:00:05.000',0,NULL,'00000000-0000-4000-8000-000000000101',NULL,0,'2024-03-01 00:00:05.000',NULL,NULL,'00000000-0000-4000-8000-000000000200') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
+          "index" : 17,
+          "kind" : "application",
+          "parameterNames" : [
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "readonly" : false,
+          "sql" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\""
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 18,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER sync_tab_ai"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 19,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER __tabSearch_ai"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 20,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
+        },
+        {
+          "decodedArguments" : [
             "text:00000000-0000-0000-0000-000000000001",
             "text:00000000-0000-4000-8000-000000000200"
           ],
           "expanded" : "DELETE FROM \"profile\" WHERE \"id\" NOT IN ('00000000-0000-0000-0000-000000000001', '00000000-0000-4000-8000-000000000200')",
-          "index" : 16,
+          "index" : 21,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -644,7 +709,7 @@
             "int:0"
           ],
           "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-0000-0000-000000000001', 'Personal', 0)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
-          "index" : 17,
+          "index" : 22,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -659,7 +724,7 @@
 
           ],
           "expanded" : "",
-          "index" : 18,
+          "index" : 23,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -674,7 +739,7 @@
             "int:1"
           ],
           "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-4000-8000-000000000200', 'Work', 1)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
-          "index" : 19,
+          "index" : 24,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -689,7 +754,7 @@
 
           ],
           "expanded" : "",
-          "index" : 20,
+          "index" : 25,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -702,7 +767,7 @@
 
           ],
           "expanded" : "DELETE FROM \"tabWindow\"",
-          "index" : 21,
+          "index" : 26,
           "kind" : "application",
           "parameterNames" : [
 
@@ -720,7 +785,7 @@
             "text:[{\"focused\":1,\"id\":\"00000000-0000-4000-8000-000000000300\",\"tabs\":[\"00000000-0000-4000-8000-000000000001\",\"00000000-0000-4000-8000-000000000002\"]}]"
           ],
           "expanded" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES ('00000000-0000-4000-8000-000000000100',0,'00000000-0000-4000-8000-000000000001,00000000-0000-4000-8000-000000000002',1,'00000000-0000-0000-0000-000000000001','[{\"focused\":1,\"id\":\"00000000-0000-4000-8000-000000000300\",\"tabs\":[\"00000000-0000-4000-8000-000000000001\",\"00000000-0000-4000-8000-000000000002\"]}]')",
-          "index" : 22,
+          "index" : 27,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -743,7 +808,7 @@
             "text:"
           ],
           "expanded" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES ('00000000-0000-4000-8000-000000000101',1,'',0,'00000000-0000-4000-8000-000000000200','')",
-          "index" : 23,
+          "index" : 28,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -761,7 +826,7 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 24,
+          "index" : 29,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -1194,6 +1259,32 @@
         },
         {
           "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 4,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\")"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 5,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
+        },
+        {
+          "decodedArguments" : [
             "text:00000000-0000-4000-8000-000000000002",
             "text:https://t2.example/page?n=2",
             "null",
@@ -1210,7 +1301,7 @@
             "text:00000000-0000-0000-0000-000000000001"
           ],
           "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000002','https://t2.example/page?n=2',NULL,1,'2024-03-01 00:00:02.000',0,NULL,'00000000-0000-4000-8000-000000000100','00000000-0000-4000-8000-000000000001',0,'2024-03-01 00:00:02.000',NULL,NULL,'00000000-0000-0000-0000-000000000001') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
-          "index" : 4,
+          "index" : 6,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -1236,7 +1327,7 @@
 
           ],
           "expanded" : "",
-          "index" : 5,
+          "index" : 7,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -1249,7 +1340,7 @@
 
           ],
           "expanded" : "",
-          "index" : 6,
+          "index" : 8,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -1261,8 +1352,34 @@
           "decodedArguments" : [
 
           ],
+          "expanded" : "",
+          "index" : 9,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\")"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 10,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
           "expanded" : "DELETE FROM \"tabWindow\"",
-          "index" : 7,
+          "index" : 11,
           "kind" : "application",
           "parameterNames" : [
 
@@ -1280,7 +1397,7 @@
             "text:[{\"focused\":1,\"id\":\"00000000-0000-4000-8000-000000000300\",\"tabs\":[\"00000000-0000-4000-8000-000000000001\",\"00000000-0000-4000-8000-000000000002\"]}]"
           ],
           "expanded" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES ('00000000-0000-4000-8000-000000000100',0,'00000000-0000-4000-8000-000000000001,00000000-0000-4000-8000-000000000002',1,'00000000-0000-0000-0000-000000000001','[{\"focused\":1,\"id\":\"00000000-0000-4000-8000-000000000300\",\"tabs\":[\"00000000-0000-4000-8000-000000000001\",\"00000000-0000-4000-8000-000000000002\"]}]')",
-          "index" : 8,
+          "index" : 12,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -1303,7 +1420,7 @@
             "text:"
           ],
           "expanded" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES ('00000000-0000-4000-8000-000000000101',1,'',0,'00000000-0000-4000-8000-000000000200','')",
-          "index" : 9,
+          "index" : 13,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -1321,7 +1438,7 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 10,
+          "index" : 14,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -1482,8 +1599,21 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "DELETE FROM \"tabWindow\"",
+          "expanded" : "",
           "index" : 4,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\")"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "DELETE FROM \"tabWindow\"",
+          "index" : 5,
           "kind" : "application",
           "parameterNames" : [
 
@@ -1501,7 +1631,7 @@
             "text:[{\"focused\":1,\"id\":\"00000000-0000-4000-8000-000000000300\",\"tabs\":[\"00000000-0000-4000-8000-000000000001\",\"00000000-0000-4000-8000-000000000002\"]}]"
           ],
           "expanded" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES ('00000000-0000-4000-8000-000000000100',0,'00000000-0000-4000-8000-000000000001,00000000-0000-4000-8000-000000000002',1,'00000000-0000-0000-0000-000000000001','[{\"focused\":1,\"id\":\"00000000-0000-4000-8000-000000000300\",\"tabs\":[\"00000000-0000-4000-8000-000000000001\",\"00000000-0000-4000-8000-000000000002\"]}]')",
-          "index" : 5,
+          "index" : 6,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -1524,7 +1654,7 @@
             "text:"
           ],
           "expanded" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES ('00000000-0000-4000-8000-000000000101',1,'',0,'00000000-0000-4000-8000-000000000200','')",
-          "index" : 6,
+          "index" : 7,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -1542,7 +1672,7 @@
 
           ],
           "expanded" : "SELECT id FROM tab UNION SELECT id FROM closedTab",
-          "index" : 7,
+          "index" : 8,
           "kind" : "application",
           "parameterNames" : [
 
@@ -1555,7 +1685,7 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 8,
+          "index" : 9,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -1786,6 +1916,19 @@
         },
         {
           "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 4,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
+        },
+        {
+          "decodedArguments" : [
             "text:00000000-0000-4000-8000-000000000007",
             "text:https://t7.example/page?n=7",
             "text:Seven recipes",
@@ -1802,7 +1945,7 @@
             "text:00000000-0000-0000-0000-000000000001"
           ],
           "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000007','https://t7.example/page?n=7','Seven recipes',0,'2024-03-01 00:00:07.000',1,'2024-03-01 00:16:40.000',NULL,NULL,0,'2024-03-01 00:00:07.000',NULL,NULL,'00000000-0000-0000-0000-000000000001') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
-          "index" : 4,
+          "index" : 5,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -1828,7 +1971,7 @@
 
           ],
           "expanded" : "",
-          "index" : 5,
+          "index" : 6,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -1841,7 +1984,7 @@
 
           ],
           "expanded" : "",
-          "index" : 6,
+          "index" : 7,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -1851,10 +1994,23 @@
         },
         {
           "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 8,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
+        },
+        {
+          "decodedArguments" : [
             "int:1000"
           ],
           "expanded" : "SELECT id FROM tab WHERE isArchived\nORDER BY archivedAt DESC LIMIT -1 OFFSET 1000",
-          "index" : 7,
+          "index" : 9,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -1880,7 +2036,7 @@
             "text:00000000-0000-4000-8000-000000000200"
           ],
           "expanded" : "INSERT INTO \"tab\" (\"id\", \"url\", \"title\", \"position\", \"lastActiveAt\", \"isArchived\", \"archivedAt\", \"windowID\", \"openerID\", \"isPinned\", \"createdAt\", \"thumbnailFile\", \"thumbnailRevision\", \"profileID\") VALUES ('00000000-0000-4000-8000-000000000008','https://t8.example/page?n=8','Work archived',0,'2024-03-01 00:00:08.000',1,'2024-03-01 00:33:20.000',NULL,NULL,0,'2024-03-01 00:00:08.000',NULL,NULL,'00000000-0000-4000-8000-000000000200') ON CONFLICT DO UPDATE SET \"url\" = \"excluded\".\"url\", \"title\" = \"excluded\".\"title\", \"position\" = \"excluded\".\"position\", \"lastActiveAt\" = \"excluded\".\"lastActiveAt\", \"isArchived\" = \"excluded\".\"isArchived\", \"archivedAt\" = \"excluded\".\"archivedAt\", \"windowID\" = \"excluded\".\"windowID\", \"openerID\" = \"excluded\".\"openerID\", \"isPinned\" = \"excluded\".\"isPinned\", \"createdAt\" = \"excluded\".\"createdAt\", \"thumbnailFile\" = \"excluded\".\"thumbnailFile\", \"thumbnailRevision\" = \"excluded\".\"thumbnailRevision\", \"profileID\" = \"excluded\".\"profileID\" RETURNING \"rowid\"",
-          "index" : 8,
+          "index" : 10,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -1906,7 +2062,7 @@
 
           ],
           "expanded" : "",
-          "index" : 9,
+          "index" : 11,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -1919,7 +2075,7 @@
 
           ],
           "expanded" : "",
-          "index" : 10,
+          "index" : 12,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -1929,10 +2085,23 @@
         },
         {
           "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 13,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
+        },
+        {
+          "decodedArguments" : [
             "int:1000"
           ],
           "expanded" : "SELECT id FROM tab WHERE isArchived\nORDER BY archivedAt DESC LIMIT -1 OFFSET 1000",
-          "index" : 11,
+          "index" : 14,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -1945,7 +2114,7 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 12,
+          "index" : 15,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -3007,8 +3176,21 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "SELECT id FROM tab UNION SELECT id FROM closedTab",
+          "expanded" : "",
           "index" : 4,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\")"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT id FROM tab UNION SELECT id FROM closedTab",
+          "index" : 5,
           "kind" : "application",
           "parameterNames" : [
 
@@ -3021,7 +3203,7 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 5,
+          "index" : 6,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -3213,8 +3395,21 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "SELECT id FROM tab UNION SELECT id FROM closedTab",
+          "expanded" : "",
           "index" : 5,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\")"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT id FROM tab UNION SELECT id FROM closedTab",
+          "index" : 6,
           "kind" : "application",
           "parameterNames" : [
 
@@ -3227,7 +3422,7 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 6,
+          "index" : 7,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -3401,8 +3596,21 @@
           "decodedArguments" : [
 
           ],
-          "expanded" : "SELECT id FROM tab UNION SELECT id FROM closedTab",
+          "expanded" : "",
           "index" : 5,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\")"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "SELECT id FROM tab UNION SELECT id FROM closedTab",
+          "index" : 6,
           "kind" : "application",
           "parameterNames" : [
 
@@ -3415,7 +3623,7 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 6,
+          "index" : 7,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -3515,10 +3723,23 @@
         },
         {
           "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 4,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
+        },
+        {
+          "decodedArguments" : [
             "int:1000"
           ],
           "expanded" : "SELECT id FROM tab WHERE isArchived\nORDER BY archivedAt DESC LIMIT -1 OFFSET 1000",
-          "index" : 4,
+          "index" : 5,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -3532,7 +3753,7 @@
             "text:00000000-0000-4000-8000-000000000006"
           ],
           "expanded" : "DELETE FROM tab WHERE isArchived = 1 AND id IN ('00000000-0000-4000-8000-000000000006')",
-          "index" : 5,
+          "index" : 6,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -3546,7 +3767,7 @@
 
           ],
           "expanded" : "",
-          "index" : 6,
+          "index" : 7,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -3559,7 +3780,7 @@
 
           ],
           "expanded" : "",
-          "index" : 7,
+          "index" : 8,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -3571,8 +3792,21 @@
           "decodedArguments" : [
 
           ],
+          "expanded" : "",
+          "index" : 9,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\")"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
           "expanded" : "SELECT id FROM tab UNION SELECT id FROM closedTab",
-          "index" : 8,
+          "index" : 10,
           "kind" : "application",
           "parameterNames" : [
 
@@ -3585,7 +3819,7 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 9,
+          "index" : 11,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -3685,10 +3919,23 @@
         },
         {
           "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 4,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
+        },
+        {
+          "decodedArguments" : [
             "int:1000"
           ],
           "expanded" : "SELECT id FROM tab WHERE isArchived\nORDER BY archivedAt DESC LIMIT -1 OFFSET 1000",
-          "index" : 4,
+          "index" : 5,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -3701,7 +3948,7 @@
 
           ],
           "expanded" : "SELECT id FROM tab WHERE isArchived",
-          "index" : 5,
+          "index" : 6,
           "kind" : "application",
           "parameterNames" : [
 
@@ -3715,7 +3962,7 @@
             "text:00000000-0000-4000-8000-000000000006"
           ],
           "expanded" : "DELETE FROM tab WHERE isArchived = 1 AND id IN ('00000000-0000-4000-8000-000000000006')",
-          "index" : 6,
+          "index" : 7,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -3729,7 +3976,7 @@
 
           ],
           "expanded" : "",
-          "index" : 7,
+          "index" : 8,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -3742,7 +3989,7 @@
 
           ],
           "expanded" : "",
-          "index" : 8,
+          "index" : 9,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -3754,8 +4001,21 @@
           "decodedArguments" : [
 
           ],
+          "expanded" : "",
+          "index" : 10,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\")"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
           "expanded" : "SELECT id FROM tab UNION SELECT id FROM closedTab",
-          "index" : 9,
+          "index" : 11,
           "kind" : "application",
           "parameterNames" : [
 
@@ -3768,7 +4028,7 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 10,
+          "index" : 12,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -4119,12 +4379,38 @@
         },
         {
           "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 4,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\")"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 5,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"tabSearch\"(\"rowid\", \"title\", \"url\") VALUES (new.\"rowid\", new.\"title\", new.\"url\")"
+        },
+        {
+          "decodedArguments" : [
             "int:0",
             "text:00000000-0000-4000-8000-000000000002",
             "text:00000000-0000-4000-8000-000000000003"
           ],
           "expanded" : "DELETE FROM tab WHERE isArchived = 0 AND id IN ('00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000003')",
-          "index" : 4,
+          "index" : 6,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -4133,32 +4419,6 @@
           ],
           "readonly" : false,
           "sql" : "DELETE FROM tab WHERE isArchived = ? AND id IN (?,?)"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 5,
-          "kind" : "trigger",
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER sync_tab_ad"
-        },
-        {
-          "decodedArguments" : [
-
-          ],
-          "expanded" : "",
-          "index" : 6,
-          "kind" : "trigger",
-          "parameterNames" : [
-
-          ],
-          "readonly" : false,
-          "sql" : "-- TRIGGER __tabSearch_ad"
         },
         {
           "decodedArguments" : [
@@ -4188,10 +4448,62 @@
         },
         {
           "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 9,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\")"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 10,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER sync_tab_ad"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 11,
+          "kind" : "trigger",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- TRIGGER __tabSearch_ad"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 12,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO \"tabSearch\"(\"tabSearch\", \"rowid\", \"title\", \"url\") VALUES('delete', old.\"rowid\", old.\"title\", old.\"url\")"
+        },
+        {
+          "decodedArguments" : [
             "text:00000000-0000-0000-0000-000000000001"
           ],
           "expanded" : "DELETE FROM \"profile\" WHERE \"id\" <> '00000000-0000-0000-0000-000000000001'",
-          "index" : 9,
+          "index" : 13,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -4204,7 +4516,7 @@
 
           ],
           "expanded" : "",
-          "index" : 10,
+          "index" : 14,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -4219,7 +4531,7 @@
             "int:0"
           ],
           "expanded" : "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-0000-0000-000000000001', 'Personal', 0)\nON CONFLICT(id) DO UPDATE SET name = excluded.name, position = excluded.position\nWHERE name IS NOT excluded.name OR position IS NOT excluded.position",
-          "index" : 11,
+          "index" : 15,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -4234,7 +4546,7 @@
 
           ],
           "expanded" : "DELETE FROM \"tabWindow\"",
-          "index" : 12,
+          "index" : 16,
           "kind" : "application",
           "parameterNames" : [
 
@@ -4252,7 +4564,7 @@
             "text:"
           ],
           "expanded" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES ('00000000-0000-4000-8000-000000000100',0,'00000000-0000-4000-8000-000000000001',0,'00000000-0000-0000-0000-000000000001','')",
-          "index" : 13,
+          "index" : 17,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -4275,7 +4587,7 @@
             "text:"
           ],
           "expanded" : "INSERT INTO \"tabWindow\" (\"id\", \"position\", \"panes\", \"focusedPane\", \"profileID\", \"splits\") VALUES ('00000000-0000-4000-8000-000000000101',1,'',0,'00000000-0000-4000-8000-000000000200','')",
-          "index" : 14,
+          "index" : 18,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -4293,7 +4605,7 @@
 
           ],
           "expanded" : "SELECT id FROM tab UNION SELECT id FROM closedTab",
-          "index" : 15,
+          "index" : 19,
           "kind" : "application",
           "parameterNames" : [
 
@@ -4306,7 +4618,7 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 16,
+          "index" : 20,
           "kind" : "transaction",
           "parameterNames" : [
 

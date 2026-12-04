@@ -475,10 +475,36 @@
         },
         {
           "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 13,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyRanked(historyRanked, rowid, title, address)     SELECT 'delete', old.searchOrder, old.title, old.address WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 14,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyLead(historyLead, rowid, lead)     SELECT 'delete', old.searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT old.address AS a, ltrim(old.address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
             "text:https://old.example/"
           ],
           "expanded" : "DELETE FROM historyVisit WHERE url = 'https://old.example/'",
-          "index" : 13,
+          "index" : 15,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -491,7 +517,7 @@
             "text:https://old.example/"
           ],
           "expanded" : "DELETE FROM inputHistory WHERE url = 'https://old.example/'",
-          "index" : 14,
+          "index" : 16,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -504,7 +530,7 @@
             "real:0.975"
           ],
           "expanded" : "UPDATE inputHistory SET useCount = useCount * 0.975",
-          "index" : 15,
+          "index" : 17,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -517,7 +543,7 @@
             "real:0.01"
           ],
           "expanded" : "DELETE FROM inputHistory WHERE useCount < 0.01",
-          "index" : 16,
+          "index" : 18,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -530,7 +556,7 @@
             "text:2025-12-01 00:00:00.000"
           ],
           "expanded" : "DELETE FROM favicon WHERE updatedAt < '2025-12-01 00:00:00.000'",
-          "index" : 17,
+          "index" : 19,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -543,7 +569,7 @@
             "int:20483"
           ],
           "expanded" : "DELETE FROM trackerBlock WHERE day < 20483",
-          "index" : 18,
+          "index" : 20,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -556,7 +582,7 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 19,
+          "index" : 21,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -569,7 +595,7 @@
 
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
-          "index" : 20,
+          "index" : 22,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -582,7 +608,7 @@
 
           ],
           "expanded" : "INSERT INTO historyRanked(historyRanked) VALUES('optimize')",
-          "index" : 21,
+          "index" : 23,
           "kind" : "application",
           "parameterNames" : [
 
@@ -595,7 +621,7 @@
 
           ],
           "expanded" : "INSERT INTO historyLead(historyLead) VALUES('optimize')",
-          "index" : 22,
+          "index" : 24,
           "kind" : "application",
           "parameterNames" : [
 
@@ -609,7 +635,7 @@
             "text:1772323200.0"
           ],
           "expanded" : "INSERT INTO setting (key, value) VALUES ('maintenance.lastRun', '1772323200.0')\nON CONFLICT(key) DO UPDATE SET value = excluded.value",
-          "index" : 23,
+          "index" : 25,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -623,7 +649,7 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 24,
+          "index" : 26,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -636,7 +662,7 @@
 
           ],
           "expanded" : "PRAGMA optimize",
-          "index" : 25,
+          "index" : 27,
           "kind" : "application",
           "parameterNames" : [
 
@@ -974,10 +1000,36 @@
         },
         {
           "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 7,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyRanked(historyRanked, rowid, title, address)     SELECT 'delete', old.searchOrder, old.title, old.address WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
+
+          ],
+          "expanded" : "",
+          "index" : 8,
+          "kind" : "triggerStatement",
+          "parameterNames" : [
+
+          ],
+          "readonly" : false,
+          "sql" : "-- INSERT INTO historyLead(historyLead, rowid, lead)     SELECT 'delete', old.searchOrder, (SELECT CASE WHEN word GLOB '*[A-Za-z0-9]*' THEN word ELSE a END FROM (     SELECT a, substr(t, 1, min(CASE instr(t, '!') WHEN 0 THEN length(t) + 1 ELSE instr(t, '!') END, CASE instr(t, '\"') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\"') END, CASE instr(t, '#') WHEN 0 THEN length(t) + 1 ELSE instr(t, '#') END, CASE instr(t, '$') WHEN 0 THEN length(t) + 1 ELSE instr(t, '$') END, CASE instr(t, '%') WHEN 0 THEN length(t) + 1 ELSE instr(t, '%') END, CASE instr(t, '&') WHEN 0 THEN length(t) + 1 ELSE instr(t, '&') END, CASE instr(t, '''') WHEN 0 THEN length(t) + 1 ELSE instr(t, '''') END, CASE instr(t, '(') WHEN 0 THEN length(t) + 1 ELSE instr(t, '(') END, CASE instr(t, ')') WHEN 0 THEN length(t) + 1 ELSE instr(t, ')') END, CASE instr(t, '*') WHEN 0 THEN length(t) + 1 ELSE instr(t, '*') END, CASE instr(t, '+') WHEN 0 THEN length(t) + 1 ELSE instr(t, '+') END, CASE instr(t, ',') WHEN 0 THEN length(t) + 1 ELSE instr(t, ',') END, CASE instr(t, '-') WHEN 0 THEN length(t) + 1 ELSE instr(t, '-') END, CASE instr(t, '.') WHEN 0 THEN length(t) + 1 ELSE instr(t, '.') END, CASE instr(t, '/') WHEN 0 THEN length(t) + 1 ELSE instr(t, '/') END, CASE instr(t, ':') WHEN 0 THEN length(t) + 1 ELSE instr(t, ':') END, CASE instr(t, ';') WHEN 0 THEN length(t) + 1 ELSE instr(t, ';') END, CASE instr(t, '<') WHEN 0 THEN length(t) + 1 ELSE instr(t, '<') END, CASE instr(t, '=') WHEN 0 THEN length(t) + 1 ELSE instr(t, '=') END, CASE instr(t, '>') WHEN 0 THEN length(t) + 1 ELSE instr(t, '>') END, CASE instr(t, '?') WHEN 0 THEN length(t) + 1 ELSE instr(t, '?') END, CASE instr(t, '@') WHEN 0 THEN length(t) + 1 ELSE instr(t, '@') END, CASE instr(t, '[') WHEN 0 THEN length(t) + 1 ELSE instr(t, '[') END, CASE instr(t, '\\') WHEN 0 THEN length(t) + 1 ELSE instr(t, '\\') END, CASE instr(t, ']') WHEN 0 THEN length(t) + 1 ELSE instr(t, ']') END, CASE instr(t, '^') WHEN 0 THEN length(t) + 1 ELSE instr(t, '^') END, CASE instr(t, '_') WHEN 0 THEN length(t) + 1 ELSE instr(t, '_') END, CASE instr(t, '`') WHEN 0 THEN length(t) + 1 ELSE instr(t, '`') END, CASE instr(t, '{') WHEN 0 THEN length(t) + 1 ELSE instr(t, '{') END, CASE instr(t, '|') WHEN 0 THEN length(t) + 1 ELSE instr(t, '|') END, CASE instr(t, '}') WHEN 0 THEN length(t) + 1 ELSE instr(t, '}') END, CASE instr(t, '~') WHEN 0 THEN length(t) + 1 ELSE instr(t, '~') END) - 1) AS word FROM (         SELECT old.address AS a, ltrim(old.address, '!\"#$%&''()*+,-./:;<=>?@[\\]^_`{|}~') AS t))) WHERE old.searchOrder IS NOT NULL"
+        },
+        {
+          "decodedArguments" : [
             "text:https://mixed.example/"
           ],
           "expanded" : "DELETE FROM historyVisit WHERE url = 'https://mixed.example/'",
-          "index" : 7,
+          "index" : 9,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -990,7 +1042,7 @@
 
           ],
           "expanded" : "",
-          "index" : 8,
+          "index" : 10,
           "kind" : "trigger",
           "parameterNames" : [
 
@@ -1003,7 +1055,7 @@
             "text:https://mixed.example/"
           ],
           "expanded" : "DELETE FROM inputHistory WHERE url = 'https://mixed.example/'",
-          "index" : 9,
+          "index" : 11,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -1016,7 +1068,7 @@
             "real:0.950625"
           ],
           "expanded" : "UPDATE inputHistory SET useCount = useCount * 0.950625",
-          "index" : 10,
+          "index" : 12,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -1029,7 +1081,7 @@
             "real:0.01"
           ],
           "expanded" : "DELETE FROM inputHistory WHERE useCount < 0.01",
-          "index" : 11,
+          "index" : 13,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -1042,7 +1094,7 @@
             "text:2025-12-03 00:00:00.000"
           ],
           "expanded" : "DELETE FROM favicon WHERE updatedAt < '2025-12-03 00:00:00.000'",
-          "index" : 12,
+          "index" : 14,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -1055,7 +1107,7 @@
             "int:20485"
           ],
           "expanded" : "DELETE FROM trackerBlock WHERE day < 20485",
-          "index" : 13,
+          "index" : 15,
           "kind" : "application",
           "parameterNames" : [
             null
@@ -1068,7 +1120,7 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 14,
+          "index" : 16,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -1081,7 +1133,7 @@
 
           ],
           "expanded" : "BEGIN IMMEDIATE TRANSACTION",
-          "index" : 15,
+          "index" : 17,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -1094,7 +1146,7 @@
 
           ],
           "expanded" : "INSERT INTO historyRanked(historyRanked) VALUES('optimize')",
-          "index" : 16,
+          "index" : 18,
           "kind" : "application",
           "parameterNames" : [
 
@@ -1107,7 +1159,7 @@
 
           ],
           "expanded" : "INSERT INTO historyLead(historyLead) VALUES('optimize')",
-          "index" : 17,
+          "index" : 19,
           "kind" : "application",
           "parameterNames" : [
 
@@ -1121,7 +1173,7 @@
             "text:1772496000.0"
           ],
           "expanded" : "INSERT INTO setting (key, value) VALUES ('maintenance.lastRun', '1772496000.0')\nON CONFLICT(key) DO UPDATE SET value = excluded.value",
-          "index" : 18,
+          "index" : 20,
           "kind" : "application",
           "parameterNames" : [
             null,
@@ -1135,7 +1187,7 @@
 
           ],
           "expanded" : "COMMIT TRANSACTION",
-          "index" : 19,
+          "index" : 21,
           "kind" : "transaction",
           "parameterNames" : [
 
@@ -1148,7 +1200,7 @@
 
           ],
           "expanded" : "PRAGMA optimize",
-          "index" : 20,
+          "index" : 22,
           "kind" : "application",
           "parameterNames" : [
 

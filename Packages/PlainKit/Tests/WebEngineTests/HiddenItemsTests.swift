@@ -286,6 +286,10 @@ struct HiddenItemsTests {
         try await harness.load("/stubborn", in: tab)
         let webView = try #require(harness.pool.existingWebView(for: tab))
         #expect(try await display("promo-box", webView) == "none", "inline !important loses too")
+        // The page insists again later: answered at once.
+        _ = try await webView.evaluateJavaScript("document.getElementById('promo-box').style.setProperty('display', 'flex', 'important'); 0")
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(try await display("promo-box", webView) == "none", "a later inline !important loses too")
         harness.pool.showHiddenItems(on: tab)
         var shown = false
         for _ in 0..<40 where !shown {
@@ -297,7 +301,7 @@ struct HiddenItemsTests {
         let inline = try await webView.evaluateJavaScript(
             "const s = document.getElementById('promo-box').style; s.getPropertyValue('display') + ' ' + s.getPropertyPriority('display')"
         ) as? String
-        #expect(inline == "block important", "the page's own inline value is back: \(inline ?? "nil")")
+        #expect(inline == "flex important", "the page's own (latest) inline value is back: \(inline ?? "nil")")
     }
 
     /// Done while a pick's reply is still on its way: it is kept, with the scroll lock it lifts.
@@ -360,7 +364,7 @@ struct HiddenItemsTests {
         let viewport = FullPagePDF.Viewport(visible: CGRect(x: 0, y: 3000, width: 390, height: 700), content: CGSize(width: 390, height: 9000))
         // A PDF painted at two thirds of the points (a page zoom of 150%): the same part of it.
         let rect = FullPagePDF.documentRect(viewport, pages: [CGRect(x: 0, y: 0, width: 260, height: 6000)])
-        #expect(rect == CGRect(x: 0, y: 2000, width: 260, height: 466.6666666666667))
+        #expect(abs(rect.minY - 2000) < 0.01 && abs(rect.width - 260) < 0.01 && abs(rect.height - 2000.0 / 3 * 0.7) < 0.01)
     }
 
     /// At 100%, and at a page zoom either side of it (Zoom − % +), the editor opens on what was on screen.

@@ -188,19 +188,39 @@ enum HiddenItems {
         // item is shown again.
         engine.unforce = () => {
           for (const [el, value, priority] of engine.forced) {
+            // Only where the value is still Plain's: a page that set its own since keeps it.
+            if (el.style.getPropertyValue('display') !== 'none' || el.style.getPropertyPriority('display') !== 'important') continue;
             if (value) el.style.setProperty('display', value, priority); else el.style.removeProperty('display');
           }
           engine.forced = [];
         };
+        engine.active = () => engine.list.concat(engine.extra).filter((s) => s !== unlockMark && !engine.dropped.has(s));
+        // One item: forced when its own inline style insists on showing.
+        engine.forceOne = (el) => {
+          if (el.style.getPropertyPriority('display') !== 'important' || el.style.getPropertyValue('display') === 'none') return;
+          engine.forced = engine.forced.filter((entry) => entry[0] !== el);
+          engine.forced.push([el, el.style.getPropertyValue('display'), 'important']);
+          el.style.setProperty('display', 'none', 'important');
+        };
+        // The matched items' own style is watched: a page that later writes `display: … !important`
+        // on one is answered at once (Plain's own write changes nothing it would act on).
+        engine.styleWatch = null;
         engine.enforce = () => {
-          for (const selector of engine.list.concat(engine.extra)) {
-            if (selector === unlockMark || engine.dropped.has(selector)) continue;
+          if (!engine.styleWatch) {
+            engine.styleWatch = new MutationObserver((records) => {
+              const active = engine.active();
+              for (const record of records) {
+                const el = record.target;
+                if (active.some((s) => { try { return el.matches(s); } catch (e) { return false; } })) engine.forceOne(el);
+              }
+            });
+          }
+          for (const selector of engine.active()) {
             let found;
             try { found = document.querySelectorAll(selector); } catch (e) { continue; }
             for (const el of found) {
-              if (el.style.getPropertyPriority('display') !== 'important' || getComputedStyle(el).display === 'none') continue;
-              engine.forced.push([el, el.style.getPropertyValue('display'), 'important']);
-              el.style.setProperty('display', 'none', 'important');
+              engine.styleWatch.observe(el, { attributes: true, attributeFilter: ['style'] });
+              engine.forceOne(el);
             }
           }
         };
@@ -277,6 +297,7 @@ enum HiddenItems {
           }
           engine.list = list.slice();
           engine.dropped = new Set();
+          if (engine.styleWatch) engine.styleWatch.disconnect();
           if (engine.list.length) engine.armGuard();
           engine.render();
           if (engine.list.length && document.readyState !== 'loading') { engine.guard(); engine.watch(); }

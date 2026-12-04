@@ -81,9 +81,13 @@ public enum FullPagePDF {
     @MainActor
     public static func make(from webView: WKWebView, viewport: Viewport) async -> (data: Data, location: Location)? {
         guard let data = try? await webView.pdf(configuration: WKPDFConfiguration()) else { return nil }
+        // A page that grew or shrank while it was painted (a lazy image, a feed) is measured as it is
+        // now, closer to the paint, so the content size and the PDF agree.
+        let now = viewport(of: webView)
+        let measured = abs(now.content.height - viewport.content.height) > 1 ? now : viewport
         let boxes = await pageBoxes(of: data)
         guard !boxes.isEmpty else { return nil }
-        return (data, locate(documentRect(viewport, pages: boxes), in: boxes))
+        return (data, locate(documentRect(measured, pages: boxes), in: boxes))
     }
 }
 #endif

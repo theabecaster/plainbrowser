@@ -137,6 +137,8 @@ struct HiddenItemsTests {
         let harness = try await Harness(hiddenItems: store, route: Self.route)
         defer { harness.cleanUp() }
         let (_, webView, session) = try await picking(harness, store: store)
+        // The page's full-screen cover would take every press (it is refused, as it should be).
+        _ = try await webView.evaluateJavaScript("document.getElementById('cover').remove(); 0")
         // In a function: two runs in one page can't both declare the same top-level constants.
         let press = { (query: String, dx: Int) in """
             (() => {
@@ -151,12 +153,7 @@ struct HiddenItemsTests {
         _ = try await webView.evaluateJavaScript(press("#promo-box", 40))
         async let pick = harness.pool.nextHiddenItem(in: session)
         _ = try await webView.evaluateJavaScript(press("aside", 0))
-        let got = await pick
-        let state = try await webView.callAsyncJavaScript(
-            "const P = __plainHidden.picker; return JSON.stringify({on: P.on, queue: P.queue, down: P.down, target: P.target ? P.target.el.className : null})",
-            arguments: [:], in: nil, contentWorld: UserScripts.world
-        ) as? String
-        #expect(got == .hidden(selector: "aside.sidebar-ad", unlocksScroll: false), "the moved press took nothing; the tap did: \(String(describing: got)) \(state ?? "")")
+        #expect(await pick == .hidden(selector: "aside.sidebar-ad", unlocksScroll: false), "the moved press took nothing; the tap did")
         await harness.pool.endHidingItems(session, keep: false)
     }
 
@@ -311,7 +308,10 @@ struct HiddenItemsTests {
         harness.pool.attach(tab, to: harness.container)
         try await harness.load("/numbers", in: tab)
         let webView = try #require(harness.pool.existingWebView(for: tab))
-        webView.scrollView.setContentOffset(CGPoint(x: 0, y: 4000 - webView.scrollView.adjustedContentInset.top), animated: false)
+        _ = try await webView.evaluateJavaScript("window.scrollTo(0, 4000); 0")
+        try await waitUntil("scrolled") {
+            abs(webView.scrollView.contentOffset.y + webView.scrollView.adjustedContentInset.top - 4000) < 1
+        }
         let visible = FullPagePDF.visibleRect(of: webView)
         #expect(abs(visible.minY - 4000) < 1)
         let made = try #require(await FullPagePDF.make(from: webView, visible: visible))

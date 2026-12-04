@@ -63,8 +63,8 @@ package final class Database {
     /// Not in autocommit mode.
     package var isInsideTransaction: Bool { grdbDatabase.isInsideTransaction }
 
-    /// Whether a table or view named `name` exists in main or temp, case-insensitively.
-    /// `sqlite_master` itself counts as existing.
+    /// Whether a table named `name` exists in any schema (main, temp, attached), case-insensitively.
+    /// Views and `sqlite_master` do not count: GRDB 7.12's `tableExists` (type `table` only).
     package func tableExists(_ name: String) throws -> Bool {
         try mapGRDBErrors { try grdbDatabase.tableExists(name) }
     }

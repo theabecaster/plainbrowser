@@ -193,8 +193,11 @@ extension Date: DatabaseValueConvertible, StatementColumnDecodable {
 // MARK: - UUID, URL
 
 extension UUID: DatabaseValueConvertible, StatementColumnDecodable {
-    /// TEXT, `uuidString` (uppercase). Plain stores every UUID as text.
-    package var databaseValue: DatabaseValue { .text(uuidString) }
+    /// A 16-byte BLOB, as GRDB 7.12 binds a raw `UUID` (S0's `values.json`). Plain's tables store
+    /// UUIDs as uppercase text: records and call sites bind `uuidString` explicitly.
+    package var databaseValue: DatabaseValue {
+        .blob(withUnsafeBytes(of: uuid) { Data($0) })
+    }
 
     /// TEXT in any case, or a 16-byte BLOB.
     package static func fromDatabaseValue(_ value: DatabaseValue) -> UUID? {

@@ -7120,3 +7120,21 @@ entry's bullets).
   (container, capabilities, schema deploy) are the lead's.
 - **Signposts:** `sync.fetch`, `sync.send`, `sync.apply`, `sync.initialUpload`, `sync.account`,
   `sync.openRemoteTab`.
+
+## PlainSQLite, Plain's own SQLite layer (2026-12-04, own-sqlite lane C)
+
+- **What:** a new module, `PlainSQLite`, below Storage (`docs/research/own-sqlite-design.md`). It is
+  Plain's own code, not a dependency. Foundation, Synchronization and the system SQLite only; no
+  UIKit or WebKit; everything is `package` access, so nothing reaches Storage's public API.
+- **Why a module:** step 2 (the hand-written backend) must build and test while Storage is half
+  ported, and the backend boundary should be a compiler-checked surface (design, Deviations 4).
+- **Shape:** `Frontend/` (values, rows, cursors, fetching, records, migrator) never imports GRDB.
+  `Backend/` is the frozen contract (`Database`, `Statement`, `DatabaseWriter`, `DatabasePool`,
+  `InMemoryDatabase`, `DatabaseFunction`); in step 1 it runs over GRDB 7.12, in step 2 over the
+  SQLite C API. `PlainSQLiteTests` is backend-agnostic, so both backends must pass it.
+- **GRDB code copied under MIT:** the date writer and parser (`DateCoding.swift`), the binding
+  algorithm (`StatementArguments.swift`), the conversion rules and the migrator's statement
+  sequence. MIT is compatible with AGPL-3.0-only; each file carries GRDB's notice.
+- **Oracle:** S0's GRDB 7.12 value goldens (`PlainSQLiteTests/Values/`) are checked cell by cell.
+  The one recorded difference: date text containing a NUL throws instead of tripping GRDB's debug
+  assert.

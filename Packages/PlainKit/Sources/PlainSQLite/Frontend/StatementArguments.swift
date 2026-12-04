@@ -162,6 +162,11 @@ extension StatementArguments: CustomStringConvertible {
 package struct BindingRecord: Sendable, Equatable {
     package var sql: String
     package var values: [DatabaseValue]
+
+    package init(sql: String, values: [DatabaseValue]) {
+        self.sql = sql
+        self.values = values
+    }
 }
 
 /// The typed binding tap (design section 8): a lossless record of every binding, for the SQL gate.

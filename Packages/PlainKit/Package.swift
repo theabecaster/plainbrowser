@@ -165,6 +165,8 @@ let package = Package(
         .testTarget(
             name: "PlainSQLiteTests",
             dependencies: ["PlainSQLite"],
+            // Values: S0's GRDB 7.12 oracle (StorageTests/Goldens values.json, date-parser.json), copied.
+            resources: [.copy("Values")],
             swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
         ),
         // WebKit tests; they run on an iOS simulator (xcodebuild) and are empty on macOS.

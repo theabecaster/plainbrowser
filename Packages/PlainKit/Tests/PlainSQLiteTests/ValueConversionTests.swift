@@ -42,7 +42,7 @@ import Testing
         #expect(try await bind("hé") == ("text", .text("hé")))
         #expect(try await bind(Data([1, 2])) == ("blob", .blob(Data([1, 2]))))
         let id = UUID(uuidString: "5B1E9C1A-7C55-4C3A-9F00-1D2E3F405060")!
-        #expect(try await bind(id) == ("text", .text("5B1E9C1A-7C55-4C3A-9F00-1D2E3F405060")))
+        #expect(try await bind(id) == ("blob", .blob(withUnsafeBytes(of: id.uuid) { Data($0) })))
         #expect(try await bind(URL(string: "https://a.example/x?y=1")!) == ("text", .text("https://a.example/x?y=1")))
         #expect(try await bind(Date(timeIntervalSince1970: 0)) == ("text", .text("1970-01-01 00:00:00.000")))
         #expect(try await bind(DatabaseValue.null) == ("null", .null))

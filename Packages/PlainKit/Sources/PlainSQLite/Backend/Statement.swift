@@ -20,6 +20,8 @@ import SQLite3
 /// Step 1: wraps a `GRDB.Statement`. Iteration runs through a `GRDB.RowCursor`, so GRDB keeps its
 /// cancellation checks and observation bookkeeping on every step; decoding is PlainSQLite's.
 package final class Statement {
+    /// `sqlite3_sql`, trimmed of whitespace, newlines and `;` at both ends (GRDB 7.12's
+    /// `Statement.sql`). In a multi-statement `execute`, each statement's own text.
     package let sql: String
     let grdbStatement: GRDB.Statement
     private var cursor: GRDB.RowCursor?

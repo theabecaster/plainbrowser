@@ -1,69 +1,46 @@
 import Foundation
-import GRDB
 @testable import Storage
 import Testing
 
-/// The query plan of every distinct application SELECT the transcripts captured, on a copy of
-/// `current.sqlite`, with the statement's first captured arguments bound as parameters (not
-/// literals) and no `ANALYZE`, as production plans today (`Goldens/plans/plans.json`).
+/// S0's own run of the query-plan gate (`QueryPlanCheck`): every application SELECT the
+/// transcripts captured, with its first captured bindings, on a copy of `current.sqlite`.
+/// Regenerating freezes `Goldens/plans/plans.json`; otherwise each transcript is checked as a
+/// candidate against itself, which is the call later steps make with their own capture.
 @Suite struct QueryPlanTests {
-    struct Plan: Codable, Equatable {
-        var sql: String
-        /// `detail` of each row, indented by its depth (`id` and `parent` dropped).
-        var plan: [String]
-    }
-
-    static func selects() throws -> [(String, [CapturedValue])] {
+    static func transcripts() throws -> [Transcript] {
         let folder = Goldens.bundled("Goldens", "transcripts")
-        var seen: [String: [CapturedValue]] = [:]
-        var order: [String] = []
-        for file in try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() where file.hasSuffix(".json") {
-            let transcript = try JSONDecoder().decode(Transcript.self, from: Data(contentsOf: folder.appending(path: file)))
-            for step in transcript.steps {
-                for statement in step.statements {
-                    let head = statement.sql.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-                    guard head.hasPrefix("SELECT") || head.hasPrefix("WITH"), seen[statement.sql] == nil else { continue }
-                    seen[statement.sql] = statement.decodedArguments
-                    order.append(statement.sql)
-                }
-            }
-        }
-        return order.sorted().map { ($0, seen[$0]!) }
-    }
-
-    static func databaseValue(_ value: CapturedValue) -> DatabaseValue {
-        switch value {
-        case .null: .null
-        case .integer(let v): v.databaseValue
-        case .real(let text): (Double(text) ?? 0).databaseValue
-        case .text(let v): v.databaseValue
-        case .blob(let hex): Data(Exact.bytes(hex: hex)).databaseValue
+        return try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted().filter { $0.hasSuffix(".json") }.map {
+            try JSONDecoder().decode(Transcript.self, from: Data(contentsOf: folder.appending(path: $0)))
         }
     }
 
-    @Test(.disabled(if: Goldens.regeneratingFixtures)) func plansMatchTheGolden() async throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "plain-s0-plans-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: folder) }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let path = folder.appending(path: "Plain.sqlite")
-        try FileManager.default.copyItem(at: Goldens.bundled("Fixtures", "current.sqlite"), to: path)
-        let pool = try DatabasePool(path: path.path, configuration: HarnessBackend.configuration())
-        let selects = try Self.selects()
-        #expect(selects.count > 50)
-        let plans = try await pool.read { db in
-            try selects.map { sql, arguments in
-                let rows = try Row.fetchAll(
-                    db, sql: "EXPLAIN QUERY PLAN " + sql, arguments: StatementArguments(arguments.map(Self.databaseValue)))
-                var depth: [Int64: Int] = [0: -1]
-                let lines = rows.map { row -> String in
-                    let id: Int64 = row["id"], parent: Int64 = row["parent"]
-                    let level = (depth[parent] ?? -1) + 1
-                    depth[id] = level
-                    return String(repeating: "  ", count: level) + (row["detail"] as String)
-                }
-                return Plan(sql: sql, plan: lines)
-            }
+    @Test(.disabled(if: Goldens.regeneratingFixtures)) func plansMatchTheGolden() throws {
+        var first: [String: [QueryPlanCheck.Binding]] = [:]
+        var candidates: [QueryPlanCheck.Candidate] = []
+        for transcript in try Self.transcripts() {
+            let (pairs, problems) = QueryPlanCheck.candidates(golden: transcript, candidate: transcript)
+            #expect(problems.isEmpty, "\(problems)")
+            candidates += pairs
+            for pair in pairs where first[pair.sql] == nil { first[pair.sql] = pair.arguments }
         }
-        try Goldens.check(plans, "plans/plans.json")
+        #expect(first.count > 50)
+        if Goldens.regenerating {
+            let plans = try QueryPlanCheck.explain(first.keys.sorted().map { ($0, first[$0]!) })
+            try Goldens.check(plans, "plans/plans.json")
+            return
+        }
+        #expect(Set(try QueryPlanCheck.frozen().keys) == Set(first.keys), "plans.json and the transcripts disagree")
+        let problems = try QueryPlanCheck.compare(candidates)
+        #expect(problems.isEmpty, "\(problems.prefix(5))")
+    }
+
+    /// A projection that loses a covering index fails the gate.
+    @Test func aLostCoveringIndexFails() throws {
+        let s0 = #"SELECT COUNT(*) FROM "tab" WHERE "isArchived" = ?"#
+        let ok = QueryPlanCheck.Candidate(s0SQL: s0, sql: s0, arguments: [.integer(0)])
+        let worse = QueryPlanCheck.Candidate(
+            s0SQL: s0, sql: #"SELECT COUNT("title") FROM "tab" WHERE "isArchived" = ?"#, arguments: [.integer(0)])
+        #expect(try QueryPlanCheck.compare([ok]).isEmpty)
+        #expect(try !QueryPlanCheck.compare([worse]).isEmpty)
     }
 }

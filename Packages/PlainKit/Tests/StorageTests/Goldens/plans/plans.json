@@ -321,30 +321,6 @@
   },
   {
     "plan" : [
-      "SCAN main.historyLead_config"
-    ],
-    "sql" : "SELECT k, v FROM 'main'.'historyLead_config'"
-  },
-  {
-    "plan" : [
-      "SCAN main.historyRanked_config"
-    ],
-    "sql" : "SELECT k, v FROM 'main'.'historyRanked_config'"
-  },
-  {
-    "plan" : [
-      "SCAN main.readingListSearch_config"
-    ],
-    "sql" : "SELECT k, v FROM 'main'.'readingListSearch_config'"
-  },
-  {
-    "plan" : [
-      "SCAN main.tabSearch_config"
-    ],
-    "sql" : "SELECT k, v FROM 'main'.'tabSearch_config'"
-  },
-  {
-    "plan" : [
       "SEARCH syncExcluded USING COVERING INDEX sqlite_autoindex_syncExcluded_1 (kind=?)"
     ],
     "sql" : "SELECT key FROM syncExcluded WHERE kind = ?"

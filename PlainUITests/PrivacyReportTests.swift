@@ -120,8 +120,13 @@ final class PrivacyReportTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.8)
         shot("p2-page-report")
         last30.tap()
-        XCTAssertTrue(app.staticTexts["googletagmanager.com"].waitForExistence(timeout: 3), "the tracker, in the last 30 days")
-        XCTAssertTrue(app.staticTexts[host ?? ""].exists, "the site it was blocked on")
+        // Below the totals: off screen at the largest text sizes on a small phone.
+        let tracker = app.staticTexts["googletagmanager.com"]
+        let site = app.staticTexts[host ?? ""]
+        XCTAssertTrue(app.staticTexts["Trackers Blocked"].waitForExistence(timeout: 3))
+        for _ in 0..<4 where !(tracker.exists && site.exists) { app.swipeUp() }
+        XCTAssertTrue(tracker.waitForExistence(timeout: 2), "the tracker, in the last 30 days")
+        XCTAssertTrue(site.exists, "the site it was blocked on")
         Thread.sleep(forTimeInterval: 0.8)
         shot("p3-last-30-days")
         app.buttons["BackButton"].firstMatch.tap()

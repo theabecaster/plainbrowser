@@ -468,10 +468,10 @@ func fuzzDump(
 
 /// Runs `body`; if it has not returned after `seconds`, the process stops with `what`. A hang is a
 /// deadlock or a continuation that was never resumed, and no test can recover from either.
-func fuzzDeadline<T: Sendable>(_ seconds: Double, _ what: @autoclosure @escaping @Sendable () -> String, _ body: @Sendable () async throws -> T) async rethrows -> T {
+func fuzzDeadline<T>(_ seconds: Double, _ what: String, _ body: () async throws -> T) async rethrows -> T {
     let watchdog = DispatchWorkItem {
-        FileHandle.standardError.write(Data("FUZZ DEADLINE (\(seconds) s): \(what())\n".utf8))
-        fatalError("FUZZ DEADLINE (\(seconds) s): \(what())")
+        FileHandle.standardError.write(Data("FUZZ DEADLINE (\(seconds) s): \(what)\n".utf8))
+        fatalError("FUZZ DEADLINE (\(seconds) s): \(what)")
     }
     DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + seconds, execute: watchdog)
     defer { watchdog.cancel() }

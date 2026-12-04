@@ -42,7 +42,7 @@ public struct ImportView: View {
             Group {
                 if let failure = model.failure {
                     Section {
-                        Label(failure, systemImage: "exclamationmark.circle")
+                        SymbolRow(failure, symbol: "exclamationmark.circle", symbolColor: Style.inkSecondary)
                             .foregroundStyle(.secondary)
                             .accessibilityIdentifier("import.failure")
                     }
@@ -128,7 +128,7 @@ public struct ImportView: View {
             ForEach(model.summary) { row in
                 if row.kind == .history, let sources = model.contents?.historySources, sources.count > 1 {
                     VStack(alignment: .leading, spacing: 0) {
-                        Label(row.title, systemImage: row.symbol)
+                        SymbolRow(row.title, symbol: row.symbol)
                         Picker("History From", selection: $model.historySource) {
                             ForEach(sources) { source in
                                 Text(source.name ?? String(localized: "Default Profile")).tag(Optional(source.id))
@@ -139,7 +139,7 @@ public struct ImportView: View {
                         .accessibilityIdentifier("import.historyFrom")
                     }
                 } else {
-                    Label(row.title, systemImage: row.symbol)
+                    SymbolRow(row.title, symbol: row.symbol)
                         .accessibilityIdentifier("import.count.\(row.kind)")
                 }
             }
@@ -194,12 +194,10 @@ public struct ImportView: View {
 
     @ViewBuilder private func done(_ result: ImportResult) -> some View {
         Section {
-            Label {
-                Text(ImportModel.resultText(result))
-            } icon: {
-                Image(systemName: result.stopped ? "stop.circle" : "checkmark.circle")
-                    .foregroundStyle(result.stopped ? Style.inkSecondary : Style.accent)
-            }
+            SymbolRow(
+                ImportModel.resultText(result), symbol: result.stopped ? "stop.circle" : "checkmark.circle",
+                symbolColor: result.stopped ? Style.inkSecondary : Style.accent
+            )
             .accessibilityIdentifier("import.result")
         }
         Section {
@@ -208,6 +206,32 @@ public struct ImportView: View {
                 model.offersSystemImport ? model.chooseFromBrowser() : model.chooseFiles()
             }
         }
+    }
+}
+
+/// A symbol and its text, the text's lines kept in one column beside the symbol at every text
+/// size (a `Label` in a list row let wrapped lines run under the symbol).
+private struct SymbolRow: View {
+    let text: String
+    let symbol: String
+    var symbolColor: Color?
+    @ScaledMetric(relativeTo: .body) private var symbolWidth = 24.0
+
+    init(_ text: String, symbol: String, symbolColor: Color? = nil) {
+        self.text = text
+        self.symbol = symbol
+        self.symbolColor = symbolColor
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
+            Image(systemName: symbol)
+                .foregroundStyle(symbolColor ?? Style.ink)
+                .frame(width: symbolWidth)
+                .accessibilityHidden(true)
+            Text(text).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

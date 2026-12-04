@@ -40,14 +40,14 @@ final class ImportCaptureTests: XCTestCase {
         let choose = browser.exists ? browser : file
         shot("\(prefix)-choose")
         choose.tap()
-        let favorites = app.staticTexts.matching(identifier: "import.count.favorites").firstMatch
+        let favorites = app.descendants(matching: .any).matching(identifier: "import.count.favorites").firstMatch
         XCTAssertTrue(favorites.waitForExistence(timeout: 5), "the summary shows what the file holds")
         XCTAssertTrue(favorites.label.contains("2 Favorites"), favorites.label)
-        XCTAssertTrue(app.staticTexts.matching(identifier: "import.count.history").firstMatch.label.contains("3 History Pages"))
-        XCTAssertTrue(app.staticTexts.matching(identifier: "import.count.readingList").firstMatch.label.contains("1 Reading List Page"))
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "import.count.history").firstMatch.label.contains("3 History Pages"))
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "import.count.readingList").firstMatch.label.contains("1 Reading List Page"))
         shot("\(prefix)-summary")
         app.buttons["import.start"].tap()
-        let result = app.staticTexts.matching(identifier: "import.result").firstMatch
+        let result = app.descendants(matching: .any).matching(identifier: "import.result").firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 10))
         XCTAssertTrue(result.label.contains("Added 2 favorites, 3 history pages, and 1 reading list page."), result.label)
         shot("\(prefix)-done")
@@ -57,6 +57,10 @@ final class ImportCaptureTests: XCTestCase {
         let app = launch()
         openMenu(app, "menu.settings")
         let row = app.buttons["settings.import"]
+        // Near the list's end: scrolled into view on smaller screens and larger text.
+        for _ in 0..<6 where !(row.exists && row.isHittable) {
+            app.otherElements["settingsSheet"].swipeUp()
+        }
         XCTAssertTrue(row.waitForExistence(timeout: 3), "Settings has Import from Another Browser")
         shot("import-settings")
         row.tap()
@@ -65,7 +69,7 @@ final class ImportCaptureTests: XCTestCase {
         app.buttons["import.another"].tap()
         XCTAssertTrue(app.buttons["import.start"].waitForExistence(timeout: 5))
         app.buttons["import.start"].tap()
-        let again = app.staticTexts.matching(identifier: "import.result").firstMatch
+        let again = app.descendants(matching: .any).matching(identifier: "import.result").firstMatch
         XCTAssertTrue(again.waitForExistence(timeout: 10))
         XCTAssertTrue(again.label.contains("Everything in this file is already in Plain."), again.label)
         app.buttons["BackButton"].tap()

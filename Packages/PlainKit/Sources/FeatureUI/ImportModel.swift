@@ -351,7 +351,7 @@ extension Wording {
         }
     }
 
-    static let importFilesFooter = String(localized: "Safari's export, a bookmarks file from Chrome, Firefox or Edge, or Chrome's history from Google Takeout. Passwords move with the Passwords app.")
-    static let importSafariFooter = String(localized: "Save the export in Files, then come back and choose it below.")
-    static let importBrowserFooter = String(localized: "Pick another browser, or a file: Safari's export, or a bookmarks file from Chrome, Firefox or Edge. Passwords move with the Passwords app.")
+    static let importFilesFooter = String(localized: "Safari's export, or a bookmarks or history file from another browser.")
+    static let importSafariFooter = String(localized: "Save it in Files, then choose it below.")
+    static let importBrowserFooter = String(localized: "Another browser on this device, or a file such as Safari's export.")
 }

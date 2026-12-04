@@ -435,4 +435,40 @@ import Testing
             #expect(pair.1 == pair.0, "case \(index)")
         }
     }
+
+    /// Z8: `close()` returns once a read in progress has ended and its reader is closed (GRDB's
+    /// pool barrier), so the file opens again at once.
+    @Test func closeWaitsForAReadInProgress() async throws {
+        let database = try TestDatabase(.pool)
+        let writer = database.writer
+        try writer.bootstrapWrite { db in try db.execute(sql: "CREATE TABLE t (x); INSERT INTO t VALUES (1)") }
+        let inRead = Signal(), finish = DispatchSemaphore(value: 0), closeReturned = Signal()
+        let events = Mutex<[String]>([])
+        let read = Task {
+            try await writer.read { db in
+                inRead.fire()
+                finish.wait()
+                let value = try Int.fetchOne(db, sql: "SELECT x FROM t")
+                events.withLock { $0.append("read ended") }
+                return value
+            }
+        }
+        await inRead.wait()
+        DispatchQueue.global().async {
+            do { try writer.close() } catch { Issue.record("close threw \(error)") }
+            events.withLock { $0.append("close returned") }
+            closeReturned.fire()
+        }
+        try await Task.sleep(for: .milliseconds(100)) // time for close to reach the reader
+        finish.signal()
+        #expect(try await read.value == 1)
+        await closeReturned.wait()
+        #expect(events.withLock { $0 } == ["read ended", "close returned"])
+
+        let reopened = try DatabasePool(path: database.path!, label: "PlainSQLiteTests", backend: testBackend) { _ in }
+        #expect(try await reopened.read { db in try Int.fetchOne(db, sql: "SELECT x FROM t") } == 1)
+        try await reopened.write { db in try db.execute(sql: "INSERT INTO t VALUES (2)") }
+        try reopened.close()
+    }
+
 }

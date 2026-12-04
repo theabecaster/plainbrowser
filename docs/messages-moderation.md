@@ -130,7 +130,7 @@ sent to Plain."). The request is the wire spec's §12; the signed manifest is pr
 | `report_id` | UUIDv7 chosen by the device. The idempotency key (5.2) |
 | `conversation_id` | Any conversation id. Membership is not checked at receipt; an item counts only if it verifies (6.3), and a verified item was sealed to the reporter |
 | `category` | 1 to 5 (section 3) |
-| `note` | Optional. At most 280 Unicode scalar values and 1,120 UTF-8 bytes, normalized by the device as protocol §12 says. The server refuses a note whose bytes do not hash to the manifest's `note_hash` |
+| `note` | Optional. At most 280 Unicode scalar values and 1,120 UTF-8 bytes. **Normalized** means: no character that 6.3's output rule escapes, and no Unicode white space at either end; no other change (no Unicode normalization form). The device normalizes before it signs. The server refuses (`400 malformed`) a note that is not normalized or whose UTF-8 bytes do not hash to the manifest's `note_hash` |
 | `reported_account_ids` | 1 to 5 accounts, sorted, unique, none the reporter |
 | items with role `chosen` | 1 to 10 |
 | items with role `context` | 0 to 40: the app offers up to 20 messages around each chosen one |
@@ -149,12 +149,17 @@ In order; the first failure answers and stores nothing.
    `413 too_large`.
 2. `manifest_sig` verifies over the protocol §12 bytes, rebuilt from the request, with the key
    of the session's own device: else `400 bad_signature`.
-3. Under the reporter's `account_guard` lock: if `(reporter account, report_id)` exists with the
-   same manifest hash (SHA-256 of the signed bytes), answer `202` with the stored answer and
-   count nothing; with another hash, `409 report_conflict`.
+3. One transaction. Lock `FOR SHARE`, in ascending id order, the `accounts` rows of the
+   `reported_account_ids` that exist (auth §6.6, item 3; Delete Account and a ban take them
+   `FOR UPDATE`), then the reporter's `account_guard` row `FOR UPDATE` (wire lock 1). So a
+   report and the deletion of an account it names are ordered: either the deletion sees the
+   open report and writes the pending case (7.5), or the report finds the account already gone
+   (it is stored all the same; 7.5's second accepted limit applies). If `(reporter account,
+   report_id)` exists with the same manifest hash (SHA-256 of the signed bytes), answer `202`
+   with the stored answer and count nothing; with another hash, `409 report_conflict`.
 4. The daily limit (4.1): else `429 rate_limited`. The app says "You can send more reports
    tomorrow. You can still block."
-5. Insert the report (`state = open`) with the request as received. Answer `202
+5. Insert the report (`state = open`) with the request as received, and commit. Answer `202
    {"report_id", "status": "received"}`. `status` is always `received`; phase 1 has no later
    status for the reporter.
 6. After the commit, send the owner push (6.1).
@@ -187,7 +192,7 @@ which holds no message text.
 
 | Command | Does |
 |---|---|
-| `reports list` | Open reports: category 1, then 2, then the rest; oldest first inside each. Columns: id, age, category, reporter handle, reported handles, item count, `hold` |
+| `reports list` | Every report that is `open` or on hold: category 1, then 2, then the rest; oldest first inside each. Columns: id, state, age, category, reporter handle, reported handles, item count, `hold` |
 | `reports show <id>` | The report (6.3) |
 | `reports close <id> --outcome no_action\|banned [--note <text>]` | Sets `state = closed` (rule below the table) |
 | `reports hold <id> on\|off --reason <text>` | Section 9 |
@@ -222,8 +227,13 @@ Only what the reporter's device sent, plus facts the server already holds.
 - For each reported account: handle, member number, age, who invited it, reports naming it in
   the last 90 days (count and outcomes), and whether it is banned.
 
-It cannot show: any message nobody reported, anything of a conversation beyond the items, or
-deleted messages.
+It cannot show: any message nobody reported, or anything of a conversation beyond the items.
+A reported message that was later unsent, or whose sender deleted the account, is still in
+the report and is shown.
+
+Verification needs the sender's device-list history. Operations 5.4 keeps it while any report
+names the sender's account in `reported_account_ids`, so a report can be verified for as long
+as it is kept.
 
 ## 7. Sanctions
 
@@ -241,21 +251,26 @@ Phase 1 has one sanction: the account ban. It is permanent until lifted (7.6).
 
 The account may already be deleted (7.5): then the command needs `--report` and the account id.
 
-The ban, in this order:
+The ban is one transaction, in this order:
 
-1. Compute the tombstone tags (auth §6.3) for every Apple identity and passkey of the account,
-   or take them from its pending case (7.5). Write the deletion-list object
-   `banned/<account_id>.json` (operations 6) and check the bucket's answer. On failure stop:
-   nothing has changed.
-2. One transaction. Lock the `accounts` rows of the banned account and of its inviter in
+1. Lock the `accounts` rows of the banned account (if it exists) and of its inviter in
    ascending id order (auth §6.6, item 3), then the banned account's `account_guard` row `FOR
-   UPDATE` (wire lock 1). Then: set `banned_at` and `ban_rule`; insert the tombstone rows; set
-   `invite_hold` on the banned account and on its inviter; delete the banned account's
-   `push_jobs`; delete its pending case if any; append `sanctions(account_id, kind = ban, rule,
-   report_id, at)`; `NOTIFY` so its open streams close (auth §7.3).
-3. If the transaction fails, the command says so and the owner runs it again; it is idempotent.
-   The object of step 1 stays: it is the decision, and a restore applies it (operations 7.4).
-   `plain-server status` lists any `banned/` object whose account is not banned.
+   UPDATE` (wire lock 1).
+2. Under those locks, compute the tombstone tags (auth §6.3) for every Apple identity and
+   passkey of the account, or take them from its pending case (7.5). No identity can be linked
+   between this step and the commit: linking takes the same account lock.
+3. Write the deletion-list object `banned/<account_id>.json` (operations 6) with a 3-second
+   timeout and check the bucket's answer. On failure roll back: nothing has changed. This is
+   the one network call made under a lock; it is an owner command, not a request path.
+4. Set `banned_at` and `ban_rule`; insert the tombstone rows; set `invite_hold` on the banned
+   account and on its inviter; delete the banned account's `push_jobs`; delete its pending case
+   if any; append `sanctions(account_id, kind = ban, rule, report_id, at)`; `NOTIFY` so its open
+   streams close (auth §7.3). Commit.
+
+If the commit fails after step 3, the command says so and the owner runs it again; it is
+idempotent. The object of step 3 is the decision: `plain-server status` lists any `banned/`
+object whose account is not banned, and a restore makes the database match the objects
+(operations 7.4).
 
 ### 7.2 What a ban enforces
 
@@ -270,7 +285,9 @@ The ban, in this order:
   handed to APNs cannot be recalled.
 - The account stays in its conversations' member lists, as a deleted account does (protocol
   §10): others' sends to it queue and expire unread. An admin may remove it.
-- Its handle is held for good once the account is deleted (auth §8).
+- If the account is deleted while banned, its handle is held for good (auth §8). A ban made
+  after the deletion does not change the 30-day hold auth already gave that handle (accepted
+  limit).
 
 ### 7.3 Reporter protection
 
@@ -296,11 +313,13 @@ names the rule, not the report. In a three-person group the reporter is easy to 
   with `TOMBSTONE_KEY`). Auth refuses a sign-up or a link whose tag matches (`account_banned`).
   They outlive Delete Account and are deleted only by `unban`.
 - **Pending case.** When an account that is named in `reported_account_ids` of an `open`
-  report deletes itself, auth §8 step 1 writes `pending_cases(account_id, tags, handle,
-  expires_at)` in the deletion transaction: the tags of every identity and passkey, and
-  `expires_at` = the latest retention end (section 9) of those reports. `ban <account_id>
-  --report <id>` turns it into tombstones (7.1). It is deleted when the last of those reports
-  is closed without a ban, or at `expires_at` by the retention job.
+  report deletes itself, auth §8 step 1 writes `pending_cases(account_id, tags, handle)` in the
+  deletion transaction: the tags of every identity and passkey. (Auth calls the open report an
+  "incident"; no incident id is stored, the reports are found by the account id.) `ban
+  <account_id> --report <id>` turns it into tombstones (7.1). A pending case has no expiry of
+  its own: it exists exactly while at least one `open` report names its account. `reports
+  close` deletes it in its own transaction when it closes the last such report without a ban,
+  and the retention job deletes any pending case with no such report.
 - **Inviter hold.** A ban sets `invite_hold` on the banned account's inviter: it cannot mint,
   and its unused codes do not redeem (auth §6.3 rechecks at commit), until `plain-server invite
   release <@handle>`.
@@ -320,10 +339,11 @@ Accepted limits, stated plainly:
 Appeals go by email to the support address. The owner answers within 14 days and re-reads the
 report once if it still exists (section 9); otherwise decides on `ops_log` and says so.
 
-`plain-server unban <account_id>`: delete `banned/<account_id>.json` and check the answer; then
-one transaction, same locks as 7.1: clear `banned_at`, delete the account's tombstones, append
-`sanctions(kind = unban)`. The inviter's hold is not cleared by it. If the transaction fails
-the owner runs the command again.
+`plain-server unban <account_id>` is one transaction with 7.1's locks: delete
+`banned/<account_id>.json` (3-second timeout; on failure roll back), then clear `banned_at`,
+delete the account's tombstones, append `sanctions(kind = unban)`, commit. The inviter's hold
+is not cleared by it. If the commit fails after the object is gone, the owner runs the command
+again; `status` lists a banned account with no object.
 
 ## 8. The private-alpha invite gate
 
@@ -351,14 +371,14 @@ are the numbers and the policy they use.
 | A report on hold | Until `reports hold <id> off`, then 7 more days or its 90 days, whichever ends later | Same job |
 | `sanctions` rows | While the ban stands; 12 months after an unban | Same job |
 | Tombstones | While the ban stands | `unban` |
-| Pending cases | 7.5 | Same job |
+| Pending cases | While an `open` report names the account (7.5) | `reports close`; same job |
 | `ops_log` | 12 months | Same job |
 | `banned/` deletion-list objects | While the ban stands | `unban` |
 | Database history | About 4 weeks of point-in-time history may still hold a deleted report; the privacy text says so (plan section 9) | Rolls off |
 
 **Hold.** `reports hold <id> on --reason <text>` sets a flag the retention job skips. It exists
 for apparent child abuse material and for whatever the lawyer's read names. `reports list`
-shows held reports every time, so a hold is seen daily.
+shows every held report, open or closed, so a hold is seen daily.
 
 **Alpha procedure for apparent child abuse material.** It exists before the alpha accepts any
 report. (1) Do not copy the report's text out of the terminal, and do not fetch any attachment.
@@ -403,9 +423,9 @@ first public build (section 14).
 | An item does not verify | Printed as "Could not be verified"; it cannot support a ban (7.1) |
 | A reported account was deleted | The report stays its 90 days; the pending case keeps a ban possible (7.5) |
 | The reporter's account was deleted | The report stays; the reporter prints as "deleted account" |
-| The deletion-list bucket is down | `ban` and `unban` stop at their first step and change nothing |
-| The ban transaction fails after the object was written | 7.1 step 3 |
-| A database restore | Operations 7: bans return from the `banned/` objects; reports, holds, closes and `ops_log` rows made after the restore point are lost (section 15) |
+| The deletion-list bucket is down | `ban` and `unban` roll back and change nothing |
+| The ban's commit fails after the object was written | 7.1: rerun; `status` shows the mismatch |
+| A database restore | Operations 7.4: the set of banned accounts and tombstones is made equal to the `banned/` objects; reports, holds, closes and `ops_log` rows made after the restore point are lost (section 15) |
 
 ## 13. Limits
 
@@ -443,11 +463,14 @@ Each gets its own spec text and Codex review then.
 - **No image review in phase 1.** A report about a card image is decided on the text around it
   and the reporter's note. A ban still needs a verified item from the account (7.1).
 - **Fixed windows** let up to twice a limit pass across a window boundary (4.2).
-- **A restore loses** reports filed, reports closed, holds and `ops_log` rows made after the
-  restore point. Bans and unbans are not lost (operations 7.4). After a restore the owner
-  reads the old database, if it still runs, with `plain-server reports list --database <url>`
-  and re-enters what matters; a hold released after the restore point is on again, and
-  `reports list` shows it.
+- **A restore loses** reports filed, reports closed, holds, inviter holds and releases,
+  pending cases and `ops_log` rows made after the restore point. Bans and unbans are not lost:
+  the restore makes the banned set equal to the `banned/` objects (operations 7.4). After a
+  restore the owner reads the old database, if it still runs, with `plain-server reports list
+  --database <url>` and re-enters what matters; a hold released after the restore point is on
+  again, and `reports list` shows it.
+- **A handle** of an account banned only after it was deleted is held 30 days, not for good
+  (7.2).
 - **A revoked device's key.** Someone holding the private key of a device that was later
   revoked can forge items "from" it, because verification accepts any device key in the
   account's list history. It needs that key; not defended further.
@@ -462,8 +485,8 @@ Each gets its own spec text and Codex review then.
 Go tests with the fake clock and a local Postgres; two-worker tests for every race named.
 
 - **Limits**: one table-driven test per row of 4.1: just under, at, over, the window rollover,
-  the 7-day boundary exactly, `retry_after_s`. Ten parallel sends against the 30-a-minute
-  limit pass exactly 30. A rolled-back send counts nothing. The boundary burst passes 60 and
+  the 7-day boundary exactly, `retry_after_s`. Forty parallel sends against an empty minute
+  counter: exactly 30 are accepted. A rolled-back send counts nothing. The boundary burst passes 60 and
   no more.
 - **Reports**: valid; bad manifest signature; a signature by another device of the same
   account; 51 items; 11 chosen; 0 chosen; 6 reported accounts; the reporter among them; a note
@@ -475,13 +498,16 @@ Go tests with the fake clock and a local Postgres; two-worker tests for every ra
   bidi characters printed escaped; a card and an attachment print as section 6.3 says and no
   network call is made.
 - **Ban**: `--report` with a verified chosen item; with only a context item by the account
-  (refused); with no verified item (refused); `--reason`; the bucket failing at step 1 (nothing
-  changes); the transaction failing after step 1, then a rerun; a send racing the ban, both
+  (refused); with no verified item (refused); `--reason`; the bucket failing at step 3 (nothing
+  changes); the commit failing after step 3, then a rerun; a link of a second Apple identity
+  racing the ban (its tag is in the tombstones, or the link is refused as banned); a send racing the ban, both
   commit orders; no push job for a banned device; the inviter cannot mint and its codes do not
   redeem; a banned account's sign-up tag is refused (auth I2); a deleted account with a pending
   case; `unban` then sign-up works.
-- **Pending case**: written at Delete Account with an open report; deleted when that report
-  closes with `no_action`; deleted at `expires_at`.
+- **Pending case**: written at Delete Account with an open report; a report racing the
+  deletion, both commit orders; deleted when the last open report closes with `no_action`;
+  kept while a held open report is 100 days old; deleted by the job when its reports are gone.
+- **List**: a closed report on hold is listed; a closed report without hold is not.
 - **Owner push**: one per 10 minutes under a burst; "Report waiting" at 20 hours, once; none
   after close.
 - **Retention**: day 90 exactly; a hold skips; release keeps 7 more days.
@@ -506,7 +532,15 @@ Go tests with the fake clock and a local Postgres; two-worker tests for every ra
 
 Draft 2 (this text):
 
-- (rounds are recorded here as they run)
+- 2026-12-04, round 1 (Codex, 7 blocking, 3 polish). Fixed, mostly by narrowing: a restore
+  now makes the banned set equal to the `banned/` objects, so an unban is not lost; the ban is
+  one transaction that computes tags under the account lock and writes its object before the
+  commit; a report takes share locks on the accounts it names, so it is ordered against their
+  deletion; a pending case lives exactly while an open report names its account (no expiry of
+  its own); `reports list` shows open or held reports; list history is kept while a report
+  names the account; the handle promise for an account banned after deletion is narrowed to
+  auth's 30 days. Polish: note normalization defined, "deleted messages" wording, the
+  parallel-send test.
 
 Draft 1, by the previous author of this lane, did not converge: three Codex rounds on
 2026-12-04 found 14, 13 and 12 blocking findings. Each round's fixes added mechanism (a review

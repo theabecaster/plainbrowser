@@ -21,8 +21,8 @@ delivered) and accepts that it is **lossy** (section 7.7).
 
 | Spec | Assumption |
 |---|---|
-| Auth (`messages-auth.md` §8) | Delete Account is one transaction that ends with the account row deleted. This spec supplies two pieces of it: the deletion-list object written before that transaction starts (6.2), and the routine `DeleteAccountData`, which runs as auth's step 5 inside it (5.1). Auth's lock order (§6.6) comes first. Auth owns sessions, challenges, nonces, signup tickets, held handles, Apple revocation and their expiry rules; this spec only runs the jobs |
-| Wire (`messages-api.md`) | Its lock order (§5), queue rows, `device_queues.last_q`, `expired_through` and rule 3 of §6 (a device may skip numbers up to `expired_through` and shows "Some messages could not be delivered." once), conversation `last_seq`, the attachment states and finalize (§9), `401 session_invalid` ("Sign in again to get messages."), `PUT /v1/devices/me/push`, blocks (§8). **Asked of the wire and the app, new here:** (a) queue numbers and `seq` are increasing numbers with gaps allowed, up to 2^53 (7.4 jumps them); (b) after any sign-in, before the app registers its push token or reads its queue, it calls `GET /v1/blocks` and `PUT`s every account its own database holds as blocked that the answer lacks (7.5) |
+| Auth (`messages-auth.md` §8) | Delete Account is one transaction that ends with the account row deleted. This spec supplies two pieces of it: the deletion-list object, written inside that transaction right after the account lock and the re-authentication grant are taken and before anything is deleted (5.1, 6.2), and the routine `DeleteAccountData`, which runs as auth's step 5 (5.1). What the app does when the answer is lost is storage S11.6's and auth's; this spec adds no client rule. Auth's lock order (§6.6) comes first. Auth owns sessions, challenges, nonces, signup tickets, held handles, Apple revocation and their expiry rules; this spec only runs the jobs |
+| Wire (`messages-api.md`) | Its lock order (§5), queue rows, `device_queues.last_q`, `expired_through` and rule 3 of §6 (a device may skip numbers up to `expired_through` and shows "Some messages could not be delivered." once), conversation `last_seq`, the attachment states and finalize (§9), `401 session_invalid` ("Sign in again to get messages."), `PUT /v1/devices/me/push`, blocks (§8). **Asked of the wire and the app, new here:** (a) queue numbers and `seq` are increasing numbers with gaps allowed, up to 2^53 (7.4 jumps them); (b) after any sign-in, before the app registers its push token or reads its queue, it calls `GET /v1/blocks` and `PUT`s every account its own database holds as blocked that the answer lacks (7.5); (c) a row this spec withdraws from a surviving device's queue becomes `void` (wire §6), never a gap |
 | Protocol (`messages-protocol.md`) | §2: the server keeps every device list an account published while the account exists, and after deletion while any commit it signed exists or for 90 days, whichever is longer (4, 5.4). §10 "Deleted accounts": a deleted account stays in member lists; `account_deleted` rows go to devices that shared a conversation. §5: a client refuses a device list with a lower version than it pinned. This spec asks nothing new of the protocol; what its absence of a "server is behind" recovery costs is an accepted limit (7.7) |
 | Moderation (`messages-moderation.md`) | Reports, bans, tombstones, pending cases, the `moderators` table and the owner push. A ban writes a `banned/` object here (6) |
 | Notifications (`messages-notifications.md` §10) | Tables `read_positions`, `push_rows`, `push_jobs`, `mutes`, `visible`, `push_tokens` |
@@ -34,13 +34,13 @@ the app's strings promise this much and no more.
 
 | Promise | Why it is true | After a restore |
 |---|---|---|
-| "Delete Account removes your account and what the server holds for it." | 5.1, in one transaction. Its attachment files follow within minutes (section 8) | The deletion-list entry is written before the database changes (6.2); the restore step deletes the account again before the server serves anything (7.4) |
-| What stays after Delete Account, said in the privacy text: the account's public keys and its place in group member lists, while those groups need them to check their history; reports it filed or that name it, up to 90 days; a ban record; the bare account id in the deletion list for 35 days | Protocol §2 and §10; moderation 7.5 and 9; section 6 | Same |
+| "Delete Account removes your account and what the server holds for it." | 5.1, in one transaction. Its encrypted attachment files follow within minutes (section 8) | The deletion-list entry is written before the database changes (6.2); the restore step deletes the account again before the server serves anything (7.4). A file whose record the restore lost goes by age instead, at most 32 days after its upload (8.2) |
+| What stays after Delete Account, said in the privacy text: the account's public keys, for at least 90 days and for as long as a group it changed, or a report that names it, still exists; its entry in group member lists while those groups exist; reports it filed or that name it, 90 days, longer only while Plain holds one for a safety or legal reason; a ban record; the bare account id in the deletion list for 35 days | Protocol §2 and §10; moderation 7.5 and 9; section 6 | Same |
 | "Unsend removes the message on devices that receive the unsend. It cannot remove copies others kept." | The server has no part in it: an unsend is a sealed envelope like any other (plan section 9). The server never holds message text | A restore deletes every queued envelope (7.4), so a message unsent before the restore is never delivered from the restored queue to a device that had not received it |
 | "An unsent or deleted photo's encrypted file may stay on the server until its 30 days end. The server cannot open it." | The server cannot tell which file belongs to which message. Files of a deleted account go with the account | Same |
-| "Messages wait on the server at most 30 days; attachments are kept 30 days." | 5.4, section 8 | A file whose row the restore lost is removed by age, 31 days after upload (8.2) |
+| "Messages wait on the server at most 30 days; attachments are kept 30 days." | 5.4, section 8. The file itself is gone at most 2 days later | A file whose record the restore lost is removed by age, at most 32 days after upload (8.2) |
 | "Database backups may hold deleted data for about 4 weeks." | 7.1 | Same |
-| "Blocking someone stops their messages." | Wire §8 | The app re-sends its blocks at sign-in, and nothing reaches a device before it signs in again (7.5) |
+| "Blocking someone stops their messages." | Wire §8 | Each device re-sends the blocks it holds at sign-in, and nothing reaches a device before it signs in again (7.5). A block made on another device, after the restore point, that this device never received returns only when that other device signs in (accepted, 7.5) |
 
 Not promised anywhere: that an unsend reaches every device (plan: best effort); that a restore
 loses nothing (7.7).
@@ -50,10 +50,10 @@ loses nothing (7.7).
 | Kind | Place | Deleted by |
 |---|---|---|
 | Account row, handle, Apple identity, passkeys, sessions | Postgres | Delete Account (auth §8); sessions also by sign-out, 90-day expiry, and every restore (7.4) |
-| Account key and device-list history (public keys) | Postgres | `expire_history`: when the account is deleted and no commit it signed exists and 90 days have passed since the deletion (protocol §2) |
-| Devices, prekeys, push tokens, `device_queues`, read positions, mutes, `visible`, `push_rows`, `push_jobs` | Postgres | Delete Account (5.1); device revocation and sign-out (wire §4); every restore for the push and queue state (7.4) |
+| Account key and device-list history (public keys) | Postgres | `expire_history`: when the account is deleted, no commit it signed exists, no report names it in `reported_account_ids`, and 90 days have passed since the deletion (protocol §2; moderation 6.3) |
+| Devices, prekeys, push tokens, `device_queues`, read positions (per device, and the per-account `account_read`), `unread_items`, mutes, `visible`, `push_rows`, `push_jobs` | Postgres | Delete Account (5.1); device revocation and sign-out (wire §4); every restore for the push and queue state (7.4) |
 | Queue rows (sealed envelopes and structural rows), per recipient device | Postgres | Acknowledgement; 30 days (wire §6); Delete Account; every restore |
-| Dedup keys, idempotency keys, counting rows for unread | Postgres | 37 days; 24 hours; wire §7 |
+| Dedup keys, idempotency keys, `unread_items` | Postgres | 37 days; 24 hours; 30 days (wire §7) |
 | Conversations, member lists, commits | Postgres | `expire_history`: when no listed member's account exists any more |
 | Blocks, `accepted` pairs, requests | Postgres | Unblock; Delete Account of either side |
 | Attachment rows and objects | Postgres, bucket | Section 8 |
@@ -70,43 +70,53 @@ plaintext attachments, attachment keys, session tokens in the clear.
 
 ### 5.1 Delete Account
 
-The handler for `POST /v1/account/delete` runs, in order:
+`POST /v1/account/delete` is auth's one transaction (auth §8). This spec fixes two points in
+it:
 
-1. Auth's checks: the session and the fresh re-authentication (auth §8).
-2. Write the deletion-list object `deleted/<account_id>.json` (6.2) and check the bucket's
-   answer. On failure answer `503 unavailable`; nothing has changed and the client retries.
-3. Auth's transaction (auth §8, steps 1 to 6). Its step 5 is `DeleteAccountData(tx, account)`:
-   - Locks, after auth's own (the account row): the account's `account_guard` row, its
-     `account_identity` row, its `prekeys` rows, its `device_queues` rows, all `FOR UPDATE`, in
-     that order and each group by ascending id. This is the wire's order 1, 3, 4, 5; no
-     conversation row is taken.
+1. **The list entry, first.** After the transaction has locked the account row and consumed
+   the re-authentication grant (auth §5.5), and before it deletes anything, it writes the
+   deletion-list object `deleted/<account_id>.json` (6.2) with a 3-second timeout and checks
+   the bucket's answer. On failure it rolls back and answers `503 unavailable`: nothing has
+   changed, the grant is unspent, the client retries. So an entry is written only for a
+   deletion the account authorized, under the lock that authorization was checked under. This
+   is the one request path that makes a network call inside a transaction; it holds only the
+   account row at that point, and Delete Account is rare.
+2. **`DeleteAccountData(tx, account)`**, auth's step 5:
+   - Locks, in the wire's order: the account's `account_guard` row (1), its `account_identity`
+     row (3), its `prekeys` rows (4), its own `device_queues` rows (5), all `FOR UPDATE`, each
+     group by ascending id. No conversation row is taken.
    - Delete: its devices, prekeys, push tokens, `device_queues` rows and every queue row
-     addressed to its devices; every undelivered `envelope` queue row it sent; its dedup and
-     idempotency keys; its read positions, mutes, `visible`, `push_rows`, `push_jobs`; blocks
-     and `accepted` pairs in both directions; its requests; its `rate_counters` and upload
-     counters; its `account_guard` row.
+     addressed to its devices; its dedup and idempotency keys; its per-device read positions,
+     its `account_read` rows and its `unread_items`; its mutes, `visible`, `push_rows`,
+     `push_jobs`; blocks and `accepted` pairs in both directions; its requests; its
+     `rate_counters` and upload counters; its `account_guard` row.
+   - Withdraw what it sent: every `envelope` row it sent that still sits in another device's
+     queue becomes a `void` row in place (same `q`; sender, ciphertext and every other member
+     cleared), its `push_jobs` are deleted, and the `unread_items` rows for its messages are
+     deleted. No queue number disappears, so no recipient's acknowledgement is stranded.
    - Set every attachment row it reserved to `failed` (section 8 then removes the objects), and
      clear the row's account id.
    - Mark its `account_identity` row deleted and keep it with the list history (protocol §10).
      Its member rows stay (protocol §10).
    - Insert `deletion_list(account_id, deleted_at = now(), notified_at = null)`.
-4. Answer `200`. If the transaction fails, answer `503 unavailable`.
 
-After the commit the `finish_deletes` job (5.4), woken at once and also run every 10 minutes,
-does the two things that need other accounts' rows:
+A deadlock or serialization failure is retried as the wire spec says (§5). The answer `200` is
+the only confirmation of a deletion. Answers after that are auth's (§8).
 
-- For each `deletion_list` row with `notified_at` null: one transaction that locks, in
-  ascending id order, the `device_queues` rows (wire lock 5, the only lock group it takes) of
-  every device that shares a conversation with the deleted account, inserts an
+After the commit the `finish_deletes` job (5.4), woken at once and also run every 10 minutes:
+
+- **Fan-out.** For each `deletion_list` row with `notified_at` null: one transaction that
+  locks, in ascending id order, the `device_queues` rows (wire lock 5, the only lock group it
+  takes) of every device that shares a conversation with the deleted account, inserts an
   `account_deleted` row in each queue, and sets `notified_at`.
 - **Reconcile.** List the `deleted/` prefix. For each object whose account row still exists,
-  run `DeleteAccount(account_id)`: the same transaction as step 3, without a session.
+  run the deletion transaction for that account without a session (auth §8 steps 1 to 6; the
+  object already exists).
 
-So once step 2 has succeeded, the deletion is decided: if step 3 failed, or the process died
-before it, the account is deleted by the reconcile within 10 minutes. A client that retries
-after a `503` gets `200` or, if the account is already gone, `401 session_invalid`; the app
-treats that `401`, in answer to Delete Account, as success. Reports that the account filed or
-that name it stay (moderation 9). Apple token revocation is auth's (§4.5).
+The reconcile covers one case: the object was written and the commit then failed or the
+process died. That deletion was authorized (point 1), so it is finished within 10 minutes
+even if the client never retries. Reports that the account filed or that name it stay
+(moderation 9). Apple token revocation is auth's (§4.5).
 
 ### 5.2 Unsend
 
@@ -135,9 +145,9 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 | `expire_queue` | 10 min | Unacknowledged queue rows after 30 days, by the wire's contiguous-prefix rule (wire §6) |
 | `expire_push` | 1 h | `push_jobs` done more than 24 hours ago; `visible` past `expires_at` |
 | `expire_auth` | 1 h | Auth's expired sessions, challenges, nonces, signup tickets, held handles, 30-day `pending_handle` accounts (auth) |
-| `expire_keys` | 1 day | Dedup keys after 37 days; idempotency keys after 24 hours; `rate_counters` after 2 days; upload counters after 7 days; `deletion_list` rows after 35 days |
+| `expire_keys` | 1 day | Dedup keys after 37 days; idempotency keys after 24 hours; `unread_items` after 30 days (wire §7); `rate_counters` after 2 days; upload counters after 7 days; `deletion_list` rows after 35 days |
 | `expire_reports` | 1 day | Moderation 9 |
-| `expire_history` | 1 day | Conversations (with their commits and counting rows) none of whose listed members' accounts exists; then the list history and identity row of a deleted account that signed no remaining commit and was deleted more than 90 days ago |
+| `expire_history` | 1 day | Conversations (with their commits and counting rows) none of whose listed members' accounts exists; then the list history and identity row of a deleted account that signed no remaining commit, is named in no remaining report, and was deleted more than 90 days ago |
 | `sweep` | 1 day | Bucket objects by age (8.2) |
 
 ## 6. The deletion list
@@ -154,6 +164,7 @@ the service's own credentials reach them.
 |---|---|---|
 | `deleted/<account_id>.json` | `{"v":1,"account_id":"…","at":<ms>}` | This account is deleted |
 | `banned/<account_id>.json` | `{"v":1,"account_id":"…","at":<ms>,"rule":n,"handle":"…","tags":["<base64url>",…]}` | This account is banned; `tags` are its tombstone tags (auth §6.3) |
+| `restores/<restore_id>.json` | `{"v":1,"restore_id":"…","at":<ms>}` | A restore step ran with this id (7.4) |
 
 The list is a set of facts, not a log: an object's presence is the fact. There is no order to
 replay and nothing to chain. Account ids are random and never reused (auth §6.1), so a key can
@@ -161,15 +172,19 @@ only ever mean one account.
 
 ### 6.2 Write before the database
 
-- **Delete Account:** the object is written before the transaction (5.1 step 2).
-- **Ban:** the object is written before the transaction (moderation 7.1).
-- **Unban:** the object is deleted before the transaction (moderation 7.6).
+Each change is one database transaction that makes its bucket call after it holds its locks
+and before it commits:
 
-A write or delete counts only when the bucket answers 2xx. Each is idempotent, so a retry
-repeats it. Consequence, in both directions of failure: an object can exist for a moment (or,
-for a ban whose transaction failed, for longer) without its database change, never the reverse.
-For `deleted/` the reconcile closes that gap within 10 minutes (5.1). For `banned/`,
-`plain-server status` lists the gap and the owner reruns the command (moderation 7.1).
+- **Delete Account** writes `deleted/<id>` (5.1).
+- **Ban** writes `banned/<id>` (moderation 7.1).
+- **Unban** deletes `banned/<id>` (moderation 7.6).
+
+A bucket call counts only on a 2xx answer; otherwise the transaction rolls back. Each call is
+idempotent. So the database never holds a deletion, ban or unban that the list lacks. The
+reverse can happen when the commit fails after the bucket call: the list is then ahead of the
+database. For `deleted/` the reconcile closes that within 10 minutes (5.1). For `banned/`,
+`plain-server status` shows it and the owner reruns the command (moderation 7.1, 7.6). At a
+restore the list wins (7.4).
 
 ### 6.3 Retention
 
@@ -178,7 +193,7 @@ For `deleted/` the reconcile closes that gap within 10 minutes (5.1). For `banne
   most about 4 weeks old ([docs](https://docs.railway.com/volumes/point-in-time-recovery)); the
   restore step refuses a database older than 34 days (7.4), so no restore can need an entry
   that has expired.
-- `banned/` objects stay while the ban stands.
+- `banned/` objects stay while the ban stands. `restores/` objects are never deleted.
 - The list holds account ids, and for bans a handle, a rule number and keyed hashes. The
   privacy text says so (section 12).
 
@@ -224,22 +239,25 @@ part's name, and the process retries every 60 seconds; it never serves in betwee
 
 1. **Age.** If `now() − server_state.tick` is more than 34 days, stop with `restore_too_old`.
    (The tick is the restored database's own last minute of life.)
-2. **Bans.** List `banned/`. For each object: insert its tombstone rows if missing; if the
-   account row exists and is not banned, apply moderation 7.1's transaction body (the object
-   already exists). If the account exists and is banned but has no object, leave it and print
-   it in `plain-server status` (an unban's object was deleted and its transaction never ran, or
-   the ban predates this spec).
-3. **Deletions.** List `deleted/`. For each object whose account row exists, run the body
-   of `DeleteAccount(account_id)` (5.1 step 3) inside this transaction. Then assert that no listed id has an account row.
+2. **Bans.** List `banned/`. The objects are the truth. For each object: insert its tombstone
+   rows if missing; if the account row exists and is not banned, apply the body of moderation
+   7.1's step 4. Then, for every banned account and every tombstone with no object: clear
+   `banned_at` and delete the tombstones (an unban made after the restore point).
+3. **Deletions.** List `deleted/`. For each object whose account row exists, run the body of
+   the deletion transaction (5.1) inside this one. Then assert that no listed id has an
+   account row.
 4. **Sign everyone out.** Delete every row of: sessions, ops sessions, challenges, nonces,
    signup tickets, invite reservations (auth), and idempotency keys (wire). A session or
    single-use value revoked or spent after the restore point must not work again.
 5. **Stop every delivery.** Delete every queue row of every kind, every `push_jobs`,
    `push_rows` and `visible` row, and every push token.
-6. **Jump the counters.** Add 2^40 to every `device_queues.last_q` and to every
-   `conversations.last_seq`; set each device's `expired_through` to its new `last_q`.
-7. **Record.** Insert `restores(restore_id, at, tick_before)`; set `server_state.restore_id`,
-   `db_host = host`, `tick = now()`. Commit.
+6. **Jump the counters.** Write `restores/<restore_id>.json` (idempotent) and let `k` be the
+   number of objects under `restores/`, this one included. Add `k × 2^40` to every
+   `device_queues.last_q` and to every `conversations.last_seq`; set each device's
+   `expired_through` to its new `last_q`. `k` lives outside the database, so restoring the
+   same or an older point a second time jumps further than the first time did.
+7. **Record.** Insert `restores(restore_id, at, tick_before, k)`; set
+   `server_state.restore_id`, `db_host = host`, `tick = now()`. Commit.
 
 Then the server starts as usual; the jobs run on their schedule, `finish_deletes` first.
 
@@ -252,24 +270,33 @@ Why these are enough:
   blocked or banned, or a message to a device since removed.
 - **Nothing reaches a device until it signs in again.** No session (step 4), no push token
   (step 5).
-- **Numbers never go back.** A client may hold queue numbers and `seq` values issued after the
-  restore point. They are below the old counter plus what was issued in at most 34 days. 2^40
-  numbers in 34 days is 374,000 a second on one counter; the service cannot issue that (the
-  load proof's whole-server peak is about 900 queue rows a second). So every number issued
-  after the restore is above every number any client holds, `ack` and `read` never see
-  `ack_ahead` or `bad_seq` for a stale value, and each device shows "Some messages could not
-  be delivered." once (wire §6 rule 3). 2^53 allows 8,191 restores.
+- **Numbers never go back.** Let a counter hold `c` at the restored point. Every number
+  clients hold from that counter is below `c + (k − 1) × 2^40 + g`, where `(k − 1) × 2^40` is
+  the largest jump any earlier restore applied and `g` is everything issued on that counter
+  outside jumps since the restored point, which step 1 bounds to 34 days. `g` reaching 2^40
+  in 34 days needs 374,000 numbers a second on one counter; the service cannot issue that
+  (the load proof's whole-server peak is about 900 queue rows a second). So the new value `c +
+  k × 2^40` is above every number any client holds, `ack` and `read` never answer `ack_ahead`
+  or `bad_seq` for a stale value, and each device shows "Some messages could not be
+  delivered." once (wire §6 rule 3). Numbers stay below 2^53 for 8,000 restores; the step
+  stops with `restore_failed` if `k` exceeds 8,000.
 
 ### 7.5 Blocks after a restore
 
-A block made after the restore point is gone from the restored database. The device still
-holds it (storage: the contact's blocked state). The rule asked of the app in section 2 (b)
-restores it: after any sign-in, before it registers a push token or reads its queue, the app
-`PUT`s every block the server lacks. Since a restore signs every device out and removes every
-push token, no blocked person's message is shown or pushed to a device before that device has
-re-sent its blocks. The union also re-applies a block the user lifted after the restore point,
-when the server's copy still has it: the app then shows that person as blocked, and the user
-unblocks again (accepted).
+A block made after the restore point is gone from the restored database. The device it was
+made on still holds it (storage: the contact's blocked state). The rule asked of the app in
+section 2 (b) restores it: after any sign-in, before it registers a push token or reads its
+queue, the app `PUT`s every block it holds that the server lacks. A restore signs every device
+out and removes every push token, so no blocked person's message is shown or pushed to a
+device before that device has re-sent the blocks it holds.
+
+Accepted limits:
+
+- A block made after the restore point on device A, which the account's device B never
+  received, is not on the server until A signs in. Until then the blocked person's messages
+  can reach B. Most alpha accounts have one device.
+- The union re-applies a block the user lifted after the restore point, when the server's
+  copy still has it: the app shows that person as blocked, and the user unblocks again.
 
 ### 7.6 Procedure
 
@@ -280,16 +307,15 @@ Rehearsed on `dev` first (7.8).
 2. **Pick `T`**, the last known good second, from the alert time and the logs. Earlier is
    safer and loses more. `T` must be less than 34 days ago.
 3. **Restore** in the database's Backups tab to `T`. Railway creates the sibling service.
-4. **Read the old database first**, if it still runs: `plain-server reports list --database
-   <old url>` and `plain-server status --database <old url>`, and note reports and holds made
-   after `T` (moderation 15).
-5. **Cut over.** Point the service's database variable at the restored service. Enable PITR on
+4. **Cut over.** Point the service's database variable at the restored service. Enable PITR on
    the restored service. Set `PLAIN_RESTORE_ID` to a fresh UUID.
-6. **Start.** Redeploy. Railway's deploy healthcheck is `/healthz`, which answers in every
+5. **Start.** Redeploy. Railway's deploy healthcheck is `/healthz`, which answers in every
    state. Watch `/readyz` go from `starting` to `ok`; on `restore_failed`, `restore_too_old` or
    `db_changed`, read the service log and fix the named cause.
-7. **After.** Run `plain-server status`. Tell the alpha group (7.7). Re-enter the reports and
-   holds noted in step 4.
+6. **Read the old database**, if it still runs, from inside the new deployment:
+   `plain-server reports list --database <old url>` and `plain-server status --database <old
+   url>`. Re-enter the reports and holds made after `T` (moderation 15).
+7. **After.** Run `plain-server status`. Tell the alpha group (7.7).
 8. **Retire** the old database service and its archive bucket within 3 days, so no later
    restore can start from them. Leave `PLAIN_RESTORE_ID` as it is: a start with the same id is
    an ordinary start.
@@ -309,13 +335,15 @@ A restore is safe, not lossless. In the alpha the owner tells the group.
   member number may have gone to someone else.
 - **Server behind the clients.** Device lists and group commits are signed chains held by
   clients. Where an account changed its device list after `T`, or a group changed its members
-  after `T`, the server holds an older chain than the clients, and the protocol has no step
-  that brings the server forward. Such an account's contacts refuse the server's older list
-  (protocol §5), and such a group refuses new commits as a fork (protocol §10 rule 8). The
-  repair in phase 1 is by hand: the account replaces its account key (protocol §6; friends see
-  "identity changed"), and the group is made again. Accounts and groups unchanged since `T`
-  are not affected. A recovery in which clients re-submit their newer signed lists and commits
-  is a protocol change listed in section 13.
+  after `T`, the server holds an older chain than the clients, and the merged protocol has no
+  step that brings the server forward: contacts refuse the server's lower list version
+  (protocol §5), and members refuse new commits on the old chain as a fork (protocol §10 rule
+  8). **This spec claims no repair.** In phase 1 such an account may be unable to exchange
+  messages with contacts who saw its newer list, and such a group may stop; the people
+  affected make a new group and, at worst, a new account. Accounts and groups unchanged since
+  `T` are not affected, and `T` is normally minutes or hours back. A recovery in which clients
+  re-submit their newer signed lists and commits is a protocol and wire change listed in
+  section 13 and raised with the lead.
 - A device removed after `T` is listed by the server again. It has no session and no push
   token; contacts who saw its removal never seal to it (protocol §5). A contact who had not
   yet seen the removal may, until the account publishes a list again.
@@ -367,10 +395,10 @@ delete a live file.
 
 | Prefix | Deleted when `LastModified` is older than | Why that is safe |
 |---|---|---|
-| The final-object prefix | 31 days | A final object is written once, at finalize, and its life is 30 days |
+| The final-object prefix | 31 days | A final object is written once, at finalize, and its life is 30 days. The job is daily, so such an object is gone at most 32 days after upload |
 | The staging prefix | 1 day | A staging object lives 1 hour |
 | `deleted/` | 35 days | 6.3 |
-| `banned/` | never | |
+| `banned/`, `restores/` | never | |
 
 It catches what the row-driven job cannot: an object whose row a restore lost, and an object
 written by a finalize that lost its race with the cleanup.
@@ -444,7 +472,7 @@ The service binary with a subcommand. The owner runs it inside the running servi
 with `railway ssh -- plain-server <subcommand>`
 ([docs](https://docs.railway.com/cli/ssh)), so it uses the service's own database and bucket
 settings. Whoever can do that already controls the project; the command is not reachable over
-HTTP. `--database <url>` points a read-only subcommand at another database (7.6 step 4).
+HTTP. `--database <url>` points a read-only subcommand at another database (7.6 step 6).
 
 | Subcommand | Does |
 |---|---|
@@ -455,9 +483,9 @@ HTTP. `--database <url>` points a read-only subcommand at another database (7.6 
 
 | Failure | Behavior |
 |---|---|
-| The bucket is down | Delete Account answers `503` before anything changes; `ban` and `unban` stop at their first step; reserve and finalize fail (wire); sending and receiving text go on; `bucket` shows in `/readyz` |
-| Delete Account: the object is written, the transaction fails or the process dies | The reconcile deletes the account within 10 minutes (5.1) |
-| Delete Account: the answer is lost | The retry gets `200` or `401 session_invalid`; both mean deleted (5.1) |
+| The bucket is down | Delete Account rolls back and answers `503`; `ban` and `unban` roll back; reserve and finalize fail (wire); sending and receiving text go on; `bucket` shows in `/readyz` |
+| Delete Account: the object is written, then the commit fails or the process dies | The reconcile deletes the account within 10 minutes (5.1) |
+| Delete Account: the answer is lost | The deletion stands or is finished by the reconcile. What the app does is storage S11.6 and auth §8 |
 | The database is down | `/readyz` reports `db`; streams close; clients back off |
 | A database appears under another host with no restore id | The server refuses to serve (`db_changed`) |
 | The restore step fails part-way | Rolled back; retried every 60 seconds; never serving (7.4) |
@@ -487,7 +515,9 @@ HTTP. `--database <url>` points a read-only subcommand at another database (7.6 
 - Section 3's promises, in those words or weaker.
 - The deletion list: deleted account ids are kept 35 days; a ban record (handle, rule, keyed
   hashes of the sign-in identifiers) is kept while the ban stands.
-- After Delete Account, public keys and group member entries stay while those groups exist.
+- After Delete Account: public keys stay at least 90 days and while a group the account
+  changed, or a report naming it, exists; group member entries stay while those groups exist;
+  reports stay 90 days, or longer while Plain holds one for a safety or legal reason.
 - Database backups reach back about 4 weeks.
 
 ## 13. Before the first public build
@@ -511,10 +541,11 @@ its own spec text and review then.
 - A restore is lossy: 7.7, all of it.
 - A cutover that keeps the same database host name **and** skips `PLAIN_RESTORE_ID` is not
   detected. Railway's restore model does not produce one; the runbook forbids it.
-- A deletion-list object can exist without its database change, for up to 10 minutes
-  (`deleted/`) or until the owner reruns the command (`banned/`); never the reverse (6.2).
-- A file whose row a restore lost stays until it is 31 days old (8.2). It is ciphertext whose
-  key the server never had.
+- The deletion list can be ahead of the database, for up to 10 minutes (`deleted/`) or until
+  the owner reruns the command (`banned/`); never behind it (6.2).
+- Blocks across an account's devices after a restore (7.5).
+- A file whose row a restore lost stays until it is at most 32 days old (8.2), also when its
+  uploader deleted the account in between. It is ciphertext whose key the server never had.
 - A presigned URL outlives a deletion by up to 5 minutes (8.3).
 - The archive check and the host rule rest on two Railway facts the drill must confirm (7.8).
 - An account's public keys and member entries outlive Delete Account (section 3). This is the
@@ -525,21 +556,24 @@ its own spec text and review then.
 
 Go tests with `-race`, a local Postgres, a fake bucket and the fake clock.
 
-- **Delete Account**: before-and-after row counts per table of section 4; the object exists
-  before the transaction starts (a bucket that fails refuses the request and changes nothing);
-  the transaction failing after the object: the reconcile deletes the account, and a retry gets
-  `401`; a send racing the deletion, both commit orders, leaves no row for or from the account;
+- **Delete Account**: before-and-after row counts per table of section 4, `account_read` and
+  `unread_items` included; a failing bucket rolls back, leaves the grant unspent and changes
+  nothing; a request without a valid grant writes no object; the commit failing after the
+  object: the reconcile deletes the account; a send racing the deletion, both commit orders,
+  leaves no row for the account and only `void` rows from it; a recipient with rows 10, 11, 12
+  where 11 is from the deleted account acknowledges through 12;
   `account_deleted` reaches every sharing device once, also when the job dies mid-way; member
   rows and list history stay; the account's attachment rows are `failed` and their objects go.
 - **Start table** (7.3): each row, including a restore id equal to the recorded one (ordinary
   start) and a changed host with and without `PLAIN_DB_MOVED`.
 - **The restore test.** Create accounts A, B, C, D with devices, a group, queued messages, an
-  attachment. Copy the database as `S`. Then: delete A; ban B; ban then unban C; D blocks C;
+  attachment; C is banned. Copy the database as `S`. Then: delete A; ban B; unban C; D blocks C;
   send and unsend a message still queued for a device; revoke a device; sign out a session;
   run 10 minutes. Replace the database with `S`, set a new restore id, start. Assert: A has no
-  account row; B is banned with its tombstones; C is not banned; no session, challenge, ticket,
+  account row; B is banned with its tombstones; C is not banned and has no tombstone; no session, challenge, ticket,
   idempotency key, queue row, push job or push token exists; every `last_q` and `last_seq` rose
-  by exactly 2^40 and `expired_through` equals `last_q`; an old session token gets `401`; an
+  by exactly 2^40 and `expired_through` equals `last_q`; after more traffic, restoring `S` again
+  with another id raises them by 2 × 2^40 over `S`, above every number issued in between; an old session token gets `401`; an
   `ack` and a `read` with the pre-restore numbers are accepted without `ack_ahead` or
   `bad_seq`; a second start with the same id changes nothing.
 - **Restore failures**: the bucket unreachable (no commit, `restore_failed`, retry succeeds); a
@@ -569,7 +603,15 @@ hard limit when the projects are created, and pick the free uptime provider.
 
 Draft 3 (this text):
 
-- (rounds are recorded here as they run)
+- 2026-12-04, round 1 (Codex, 10 blocking, 2 polish). Fixed, mostly by narrowing: the
+  deletion-list object is written inside auth's transaction after the grant is consumed, so
+  only an authorized deletion leaves an entry; no client rule about `401` (storage S11.6 and
+  auth own it); rows a deleted account sent become `void` instead of vanishing; `account_read`
+  and `unread_items` named; the restore makes bans equal to the list both ways; the counter
+  jump is `k × 2^40` with `k` counted from `restores/` objects outside the database; promises
+  narrowed for files whose record a restore lost, for blocks across devices, and for retained
+  keys and held reports; no repair claimed for chains ahead of the server. Polish: the old
+  database is read after the new deployment starts; the age sweep's real bound (32 days).
 
 Drafts 1 and 2, by the previous author of this lane, did not converge: three Codex rounds on
 2026-12-04 found 12, 15 and 15 blocking findings. Each round's fixes added mechanism (ledger

@@ -498,12 +498,20 @@ public actor SyncCoordinator {
             case SyncRecordType.profile:
                 // Only a profile this account knows (its record was sent or fetched here since the
                 // account started): never one kept from another account.
-                guard (try? await main.syncEntity(forRecordName: id.recordName)) != nil else { continue }
-                try? await main.applySyncDeletion(recordName: id.recordName)
+                let known: SyncEntity?
+                do { known = try await main.syncEntity(forRecordName: id.recordName) } catch {
+                    mustRefetch = true
+                    continue
+                }
+                guard known != nil else { continue }
+                // The record's name is forgotten only once the profile is gone here, so a deletion
+                // that failed is fetched and done again.
                 if let profile = UUID(uuidString: id.recordName), profile != Profile.defaultID,
                    await host?.deleteRemoteProfile(profile) == false {
                     mustRefetch = true
+                    continue
                 }
+                await applyRetrying { try await self.main.applySyncDeletion(recordName: id.recordName) }
             default:
                 guard let (_, database) = await startedDatabase(for: id.zoneID) else {
                     await unavailable(id.zoneID)

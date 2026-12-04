@@ -109,7 +109,7 @@ extension WebViewPool {
     public func endHidingItems(_ session: HiddenItemsSession, keep: Bool) async -> Int {
         guard session.isOpen else { return 0 }
         session.isOpen = false
-        var fromPage: [String] = []
+        var fromPage: [[String: Any]] = []
         if let webView = session.webView {
             webView.allowsLinkPreview = session.linkPreviews
             // The page restores what Cancel brings back (or settles what Done keeps) and answers
@@ -118,9 +118,12 @@ extension WebViewPool {
             let answer = try? await webView.evaluateJavaScript(
                 HiddenItems.endSource(keep: keep), in: nil, contentWorld: UserScripts.world
             )
-            fromPage = answer as? [String] ?? []
+            fromPage = answer as? [[String: Any]] ?? []
         }
-        for selector in fromPage { session.noteHidden(selector, unlocks: false) }
+        for record in fromPage {
+            guard let selector = record["selector"] as? String else { continue }
+            session.noteHidden(selector, unlocks: record["unlock"] as? Bool ?? false)
+        }
         let kept = session.picked
         guard keep, !kept.isEmpty else { return 0 }
         guard session.siteMark == siteSettingsMark, !session.isPrivate || session.privateMark == privateSessionMark else {

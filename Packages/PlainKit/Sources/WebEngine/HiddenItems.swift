@@ -193,6 +193,11 @@ enum HiddenItems {
         // Drops each rule that finds the page itself (once the document is parsed, and again after
         // load). Structural only: a hidden element has no size to measure.
         engine.guard = () => {
+          // Nothing left to check (every rule dropped): no scan, no watching.
+          if (!engine.list.some((s) => s !== unlockMark && !engine.dropped.has(s))) {
+            if (engine.watcher) { engine.watcher.disconnect(); engine.watcher = null; }
+            return;
+          }
           const keeps = engine.keeps();
           const total = document.body ? (document.body.textContent || '').length : 0;
           // Sizes are measured with the rules off for one moment, inside this task: nothing paints
@@ -250,7 +255,7 @@ enum HiddenItems {
           engine.dropped = new Set();
           if (engine.list.length) engine.armGuard();
           engine.render();
-          if (engine.list.length && document.readyState !== 'loading') engine.guard();
+          if (engine.list.length && document.readyState !== 'loading') { engine.guard(); engine.watch(); }
           for (const el of back) {
             const before = el.style.getPropertyValue('opacity');
             const priority = el.style.getPropertyPriority('opacity');
@@ -317,7 +322,7 @@ enum HiddenItems {
         """
 
     /// Ends picking: `keep` leaves what was hidden hidden; otherwise it all comes back. Answers
-    /// the selectors hidden this session that are kept.
+    /// what was hidden this session and is kept: `{selector, unlock}` each.
     static func endSource(keep: Bool) -> String {
         "globalThis.__plainHidden && globalThis.__plainHidden.picker ? globalThis.__plainHidden.picker.end(\(keep)) : []"
     }
@@ -531,23 +536,23 @@ enum HiddenItems {
             return;
           }
           const position = getComputedStyle(cand.el).position;
-          P.hide(cand.el, selector);
           let unlock = false;
           if (position === 'fixed' || position === 'sticky') {
             const locked = (n) => n && ['hidden', 'clip'].includes(getComputedStyle(n).overflowY);
             unlock = locked(document.documentElement) || locked(document.body);
           }
+          P.hide(cand.el, selector, unlock);
           deliver({ selector, unlock });
         };
         // The dissolve: it fades, shrinks a little and blurs, then the style takes it.
         // The dissolve: it fades, shrinks a little and blurs; then the room it took closes (an item
         // in the page's flow), so the page moves up instead of jumping; then the style takes it.
-        P.hide = (el, selector) => {
+        P.hide = (el, selector, unlock) => {
           const o = P.opts;
           const props = ['opacity', 'transform', 'filter', 'transition', 'transform-origin', 'height', 'min-height',
             'overflow', 'margin-top', 'margin-bottom', 'padding-top', 'padding-bottom', 'box-sizing'];
           const before = props.map((p) => [p, el.style.getPropertyValue(p), el.style.getPropertyPriority(p)]);
-          const entry = { el, selector, before, timer: 0 };
+          const entry = { el, selector, unlock: !!unlock, before, timer: 0 };
           P.session.push(entry);
           const done = () => {
             entry.timer = 0;
@@ -628,7 +633,7 @@ enum HiddenItems {
           for (const entry of P.session) {
             if (keep) {
               if (entry.timer) { clearTimeout(entry.timer); entry.timer = 0; engine.extra.push(entry.selector); }
-              kept.push(entry.selector);
+              kept.push({ selector: entry.selector, unlock: entry.unlock });
             } else {
               if (entry.timer) clearTimeout(entry.timer);
               engine.extra = engine.extra.filter((s) => s !== entry.selector);

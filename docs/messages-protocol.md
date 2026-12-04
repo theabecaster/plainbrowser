@@ -25,7 +25,7 @@ current prekey (pairwise, per device; no group keys). Group membership is a chai
 | `docs/messages-api.md` (this lane) | Carries every object below; enforces the server-side checks marked **[server]** |
 | `docs/messages-auth.md` (msg-auth lane) | A session is bound to one account and one device id. Replacing the account key needs a re-authentication less than 5 minutes old. Sign Out revokes the device's sessions |
 | Storage contract (msg-storage lane) | `messages.sqlite` stores pins, device lists, commit chains, replay records and failure records in the same transaction as the message they belong to |
-| `docs/messages-operations.md` (msg-ops lane) | The server keeps every device list and account key an account ever published while the account exists and 90 days after it is deleted, so chains (§10) and reports (§12) can be checked |
+| `docs/messages-operations.md` (msg-ops lane) | The server keeps every device list an account ever published while the account exists, and after deletion while any commit it signed exists or for 90 days, whichever is longer, so chains (§10) and reports (§12) can be checked. Lists hold only public keys |
 | `docs/research/messages-notifications.md` | `notify` values, push rows and the NSE's "lower, never raise" rule |
 
 ## 3. Conventions
@@ -108,12 +108,15 @@ label("plain.devicelist.v1")
 id    account_id
 key   account_key            Ed25519 public key that signs this list
 u64   version                >= 1
+hash  prev_hash              list_hash of version - 1; 32 zero bytes for version 1
 u64   issued_at
 u8    n                      1..5
 n x { id device_id ; key device_key ; u64 added_in }   sorted by device_id, unique
 ```
 
-`added_in` is the list version in which that device first appeared.
+`added_in` is the list version in which that device first appeared. `list_hash` =
+`SHA-256(DL || sig)`. A replacement's first list (§6) chains to the last list of the old key, so
+an account has one chain of lists from version 1, across every key it ever had.
 
 ### Publishing [server]
 
@@ -122,7 +125,8 @@ on the account:
 
 1. `sig` verifies with the account's registered account key (or the new key of a replacement,
    §6).
-2. `version` = stored version + 1 (compare-and-set; a race loses with 409 and the current list).
+2. `version` = stored version + 1 and `prev_hash` = the stored list's `list_hash`
+   (compare-and-set; a race loses with 409 and the current list).
 3. `issued_at` is within 10 minutes of server time.
 4. `n` ≤ 5; device ids unique; no device id that any earlier list of any account removed.
 5. Devices kept from the previous version keep their `device_key` and `added_in`; new devices have
@@ -133,9 +137,12 @@ on the account:
 In the same transaction the server revokes the sessions, push tokens, prekeys and queue rows of
 removed devices, and enqueues a `device_list` row to every device of every account that shares a
 conversation with this one, and to the account's own remaining devices (`messages-api.md` §6).
-The transaction takes `FOR UPDATE` on each removed device's row, and every bundle transaction takes
-`FOR SHARE` on its sending device's row, so at every recipient each envelope a removed device got
-accepted has a lower queue number than the `device_list` row that removes it.
+Every list publication, prekey upload and revocation takes `FOR UPDATE` on the account's row.
+Every bundle transaction takes `FOR SHARE` on the account rows of every member (the sender's
+included), in account-id order, and holds them to commit, so its audience check (§8) and the
+lists it reads cannot change under it, and at every recipient each envelope a removed device got
+accepted has a lower queue number than the `device_list` row that removes it. Dormancy is judged at
+the transaction's start time (Postgres `now()`). Lock order: `messages-api.md` §5.
 
 A device that signed a list and lost the compare-and-set MUST discard that signed list and never
 publish it; it signs a fresh one on top of the current list. **[app]**
@@ -150,16 +157,18 @@ device id ever removed from that contact's lists its `removed_at_q` (below).
   `account_key`; pin it as `tofu`. Scanning the Passport code pins as `verified` when the code's
   key fingerprint (§13) matches; a mismatch refuses the add and shows the identity-changed state.
 - **A newer list** (from a `device_list` row, a 409 from the server, or a fetch) is accepted only
-  if: same `account_id`; `account_key` equals the pin; `sig` verifies; `version` > accepted
-  version; no device id that was ever removed; `n` ≤ 5; every device kept from the accepted list
-  has the same `device_key` and `added_in`; every new device has `added_in` = `version`. The same
-  checks hold against every intermediate version when it skips some (the device fetches them,
-  `messages-api.md` §4); a gap it cannot fill is refused.
+  if it extends the accepted list's chain: every version from the accepted one up to it is present
+  (the device fetches missing ones, `messages-api.md` §4), and each has `prev_hash` = the previous
+  one's `list_hash`, same `account_id`, `account_key` equal to the pin, a verifying `sig`, no device
+  id that was ever removed, `n` ≤ 5, every kept device with the same `device_key` and `added_in`,
+  and every new device with `added_in` = its `version`.
 - **Rollback:** a list with a lower `version` is refused and changes nothing.
-- **Same version, different bytes:** refused; the first accepted stays, and the event is logged.
-  Two honest devices can each sign version `v + 1` while racing, and the server publishes only one
-  (above), so a second signed list at one version is not proof of theft. The next version, signed
-  by the pinned key, supersedes both.
+- **Forks:** a list that does not extend the accepted chain (same version with other bytes, or a
+  `prev_hash` that leads elsewhere) is refused and logged. An honest server publishes one chain
+  (compare-and-set above; a losing device discards its signed list), so a fork means the server
+  showed a list it never published. If the server's current chain, verified by the pinned key,
+  does not extend the accepted list, the contact moves to `changed` (§6) with that chain's head as
+  the candidate: the user accepts again.
 - **Different account key:** section 6.
 
 ### Verification over time [recipient]
@@ -175,8 +184,10 @@ Removal takes effect at a place in the queue, not at the moment a device hears o
 - An envelope at queue number `q` from device `D` verifies against `D`'s key if `D` is or was in an
   accepted list of the sender and either was never removed, is `pending`, or has `removed_at_q` >
   `q`. The server's ordering (above) puts every envelope `D` legitimately sent before its row.
+- `commit` rows follow the same rule at their own queue number.
 - Envelopes that do not come from the queue (the NSE's pushed envelope, a `resend`) verify only
-  against the current accepted list.
+  against the current accepted list. Commits fetched outside the queue (bootstrap, a 409) verify
+  against any list in the actor's chain (§10).
 - Own account: the app pins its own account key at sign-up or device registration and applies the
   same rules to its own list (`self` envelopes are verified against it).
 
@@ -214,7 +225,7 @@ Replacing is an identity change; revoking a device is not.
 |---|---|---|
 | When | A device is lost or retired; the account key is safe | No device has the account key, or it may be stolen |
 | Signed by | The current account key | A new account key, made on the replacing device |
-| New list | `version + 1`, without the device | `version + 1`, one device with a **new** device id and device key, `added_in` = version. The replacing phone drops its old device id |
+| New list | `version + 1`, without the device | `version + 1`, `prev_hash` = the last old list's `list_hash`, signed by the new key; one device with a **new** device id and device key, `added_in` = version. The replacing phone drops its old device id |
 | Server | Revokes that device | Needs a re-auth under 5 minutes old (auth spec); revokes every device of the old list, the replacing phone's old id included; marks the old key retired; refuses every later list signed by a retired key |
 | Friends see | "Ana removed a device." | "Ana's identity changed." in every shared conversation |
 | Friends' devices | Accept automatically | State `changed`: no sends to that account and incoming envelopes held, until the user taps Accept or Verify |
@@ -320,9 +331,15 @@ class's allowed set with 400 **[server]**.
 `notify` (`u8`): `none` 0, `normal` 1, `quiet` 2, `ping` 3, `retract` 4. The sender sets it per
 recipient: `ping` when the text mentions that account or the reply target is that account's
 message; `quiet` to the author of a reacted-to message and `none` to everyone else; `retract` to
-every recipient of the original that got `normal` or `ping`. A recipient re-derives `ping` from
-the decrypted body (the mention list or the signed reply target names it) and treats an
-unjustified `ping` as `normal`; it never raises a value.
+every recipient of the original that got `normal` or `ping`.
+
+**When `ping` stands [recipient].** A recipient keeps `ping` only if (a) the header's reply target
+names the recipient's account, or (b) the body's `mentions` holds the recipient's account id
+**and** its `text` contains `@` followed by the recipient's current handle, matched ASCII
+case-insensitively, preceded by the start of the text or a character outside `[a-z0-9._]`, and
+followed by the end of the text or a character outside `[a-z0-9_]` (a trailing `.` ends the
+mention). Otherwise `ping` is treated as `normal`. The NSE runs the same rule with the handle from
+the snapshot's `self_handle`. A recipient never raises a value.
 
 **Required devices** of a `message` bundle at membership version `v`: every non-dormant device in
 the server's current list of every member at `v`, the sender's own devices included, minus the
@@ -349,7 +366,7 @@ id    client_id              UUIDv7
 u64   sender_ts              MUST equal client_id's 48-bit timestamp
 u8    reply_flag             0 or 1
       if 1: id reply_client_id ; id reply_sender_account
-u32   body_len               1..15000
+u32   body_len               1..15000 (1..21000 for resend)
 hash  body_hash              SHA-256 of the body bytes
 ```
 
@@ -359,8 +376,9 @@ hash  body_hash              SHA-256 of the body bytes
 
 1. `S` = `label("plain.envelope.v1") || H`. `sig` = Ed25519(device key, `S`).
 2. `P` = `H || body || sig`, then zero bytes up to the smallest bucket ≥ `len(P)`. Buckets: 256,
-   512, 1024, 2048, 4096, 8192, 16384 bytes. `len(P)` > 16384 is not sendable; the body limit
-   (15,000) keeps every valid envelope under it.
+   512, 1024, 2048, 4096, 8192, 16384 bytes, and 32768 for `resend` only. The body limits (15,000
+   bytes; 21,000 for `resend`, whose base64 copy of a 15,000-byte body plus metadata needs about
+   20,300) keep every valid envelope inside its bucket.
 3. HPKE (RFC 9180) base mode, suite `DHKEM(X25519, HKDF-SHA256)` / `HKDF-SHA256` /
    `ChaCha20Poly1305` (ids 0x0020, 0x0001, 0x0003; CryptoKit
    `HPKE.Ciphersuite.Curve25519_SHA256_ChachaPoly`), single-shot, to the recipient device's
@@ -400,9 +418,9 @@ In this order; the first failure decides (§11 says what each failure does):
 9. The body parses under §9's JSON rules; kind, class and `notify` are in the matrix above;
    `self` only when `sender_account` = own account; kind-specific checks (§9: edit and unsend
    windows, the author of the target). Failure: `malformed`.
-10. Membership (§10): `membership_version` and `membership_hash` equal this device's current
-    version and hash for the conversation, and the sender is a member there. Failure:
-    `not_member`, `membership_gap` or `membership_fork`.
+10. Membership (§10): `membership_version` and `membership_hash` equal this device's receive
+    state for the conversation, and the sender is a member there. Failure: `not_member` or
+    `membership_fork`.
 11. Commit the message and the replay record in one database transaction.
 
 ### Opening in the NSE [ext]
@@ -420,18 +438,28 @@ passive generic "New message" with no sound:
 4. Step 7 (time).
 5. The conversation is in the snapshot, `accepted`; `membership_version` and `membership_hash`
    equal the snapshot's; the sender is a member there.
-6. The kind is `text`, `card`, `media` or `reaction`, class `message`, and the matrix holds.
+6. The push's `r` equals the ref recomputed from the decrypted `conversation_id` and this
+   device's push secret (`messages-api.md` §12). Else generic.
+7. `sender_ts` is at most 7 days old (alerts expire after 7 days). Else generic.
+8. The kind is `text`, `card`, `media` or `reaction` in class `message`, or, for a filtered
+   unsend push (`k` = `x`), `unsend` in class `control` with `notify` `retract`; the matrix holds.
    Other kinds are never shown.
-7. No replay check: a replayed push can at most redraw an existing row, which the server's row
-   ids already collapse. The app runs the full procedure on the same envelope from its queue.
+9. **Unsend** (filtered pushes only, notifications spec §5): the NSE removes the conversation's
+   rows that show the unsent message. It rebuilds the row from `previous` only when
+   `previous.sender` is the unsend's own sender (a sender can vouch only for its own words) and
+   `previous.seq` is above the push's `rs`; the row reads "<sender's name>: <previous text>",
+   passive and silent. In every other case it removes the row. It returns empty content.
+10. No replay record. Accepted limit: a server that replays an old push (within rule 7's 7 days)
+    can bring back a row the user dismissed, with that old text. The app runs the full procedure
+    on the same envelope from its queue.
 
 ### Sizes and limits
 
 | Item | Limit | Checked by |
 |---|---|---|
-| Body | 1 to 15,000 bytes (UTF-8 JSON) | sender, recipient |
+| Body | 1 to 15,000 bytes (UTF-8 JSON); `resend` up to 21,000 | sender, recipient |
 | Plaintext `P` | one of 7 buckets, 256 to 16,384 bytes | recipient |
-| `ct` | bucket + 16: 272, 528, 1040, 2064, 4112, 8208 or 16400 bytes. Any other length is refused | server, recipient |
+| `ct` | bucket + 16: 272, 528, 1040, 2064, 4112, 8208 or 16400 bytes; 32784 only in a `control` bundle of exactly one envelope (a resend). Any other length is refused | server, recipient |
 | Envelopes per bundle | 160 (5 devices × 32 members) | server |
 | Devices per account | 5 | server, recipient |
 | Members per group | 32 | server, recipient |
@@ -461,8 +489,11 @@ so two clients never read one signed body two ways:
 - An unknown `t` follows the matrix in §8: in class `message` it is stored and shown as "This
   message needs a newer version of Plain."; otherwise it is dropped. Either way the replay record
   is written.
-- Strings MUST be NFC; senders strip C0/C1 controls (except line feed) and bidi overrides, and
-  recipients do the same before display. Length limits count Unicode scalars after that.
+- Strings MUST be NFC; senders strip C0 and C1 controls (except U+000A) and the bidi controls
+  U+061C, U+200E, U+200F, U+202A to U+202E and U+2066 to U+2069, and recipients do the same before
+  display. Length limits count Unicode scalars after that. "One grapheme" (reactions) uses the
+  platform's extended grapheme clusters; the 32-byte cap bounds any disagreement between Unicode
+  versions, and a recipient that sees more than one shows the first.
 
 | `t` | Members (all lengths in Unicode scalars unless bytes) | Rules |
 |---|---|---|
@@ -471,12 +502,12 @@ so two clients never read one signed body two ways:
 | `media` | `items` (1 to 10 attachment refs); optional `text` ≤ 4,000 | |
 | `reaction` | `target` (client id), `emoji` (one grapheme, ≤ 32 bytes), `remove` (bool) | Target must exist in the conversation |
 | `edit` | `target`; `mode` (`text` or `card_data`); for `text`: the new `text`; for `card_data`: the card's optional members above, and `url` | Only the target's sender account and the target's conversation. `text`: within 15 min of the target's `sender_ts` (by the edit's own `sender_ts`), at most 5, applied in `sender_ts` order (ties by client id). `card_data`: once per target, within 24 h, only when the target is a `card` with only `url`; `url` MUST equal the target's; it fills the card and changes no text. Edits of an unsent target are dropped |
-| `unsend` | `target`, `previous` (`seq`, `text` ≤ 500 bytes, optional) | Only the target's sender account; within 24 h of the target's `sender_ts`. `previous` rebuilds a notification row (notifications spec §5) |
+| `unsend` | `target`; optional `previous` (`seq`, `sender` account id, `text` ≤ 500 bytes) | Only the target's sender account; within 24 h of the target's `sender_ts`. `previous` is the conversation's message before the target, as the sender saw it, for rebuilding a notification row (NSE rule 9) |
 | `receipt` | `state` (`delivered` or `read`), `targets` (1 to 100 client ids) | To the targets' senders only. `read` only when the sender's read-receipt switch is on |
-| `group_meta` | `commit` (hash of the commit it describes, hex), `name` ≤ 64, `photo` (attachment ref, optional) | From an admin at that commit's version |
+| `group_meta` | `commit` (`commit_hash` of the commit it describes, base64url), `name` ≤ 64, `photo` (attachment ref, optional) | From an admin at that commit's version |
 | `profile` | `name` ≤ 64, `avatar` (attachment ref, optional) | Names and avatars are never sent to the server in the clear |
 | `resend_request` | `targets` (1 to 20 client ids) | §11 |
-| `resend` | `original` (`client_id`, `sender_ts`, `membership_version`, `class`, `notify`, `reply` optional, `body` as a JSON string) | §11 |
+| `resend` | `original` (`client_id`, `sender_ts`, `membership_version`, `class`, `notify`, `reply` optional, `body_b64` = the original body bytes, base64url) | §11. The only kind allowed above 15,000 bytes: up to 21,000, in bucket 32,768 (below) |
 | `typing` | `on` (bool) | Class `ephemeral` only; dropped if `sender_ts` is more than 30 s old; never recorded against replay |
 
 **Attachment ref:** `id` (server attachment id), `key` (32 bytes, base64url), `sha256` (of the
@@ -544,7 +575,7 @@ invalid.
 
 The server applies a commit only if `pred_version` and `pred_hash` equal the conversation's
 current version and hash, in the same transaction that takes the next `seq` (`messages-api.md`
-§5). Two admins racing: the
+§5). Commits are kept for the conversation's life. Two admins racing: the
 first to take `seq` wins; the other gets 409 `membership_stale` with the commits it missed, and
 its client re-validates its intent against the new state and re-signs a new commit. The server
 queues each accepted commit as a `commit` row to every device of every account in `M` ∪ new list,
@@ -560,42 +591,54 @@ conversation row, so every device sees a conversation's commits and envelopes in
 
 ### Recipient rules
 
-1. A device keeps, per conversation, its current version, `commit_hash` and member list.
-2. **Bootstrap.** A device that joins a conversation (its account was added, it created it, or it
-   is a new device of a member) fetches the whole chain from version 1 (`GET .../commits?after=0`)
-   and validates every commit in order against the table above. For commits before the device's
-   own time, the actor device needs only to appear in some list of the actor's account that
-   verifies with that account's pinned key (`messages-api.md` §4 serves list history), since
-   devices are later revoked. A chain that fails validation leaves the conversation unusable:
-   "Can't verify this group.", with Leave.
-3. A `commit` row with `pred_version` = current and `pred_hash` = current hash is validated (actor
-   device in the current accepted list) and applied. Higher version: fetch the missing commits,
-   validate them in order, then apply. Any commit whose `pred_hash` differs from the device's hash
-   at `pred_version`, or a second commit at a version it already has with a different hash, is
-   `membership_fork`: refused and logged; the conversation shows "Can't verify this group." and
-   accepts nothing more until a chain that extends the device's own arrives. Recovery in v1 is
-   leaving and making a new group.
-4. An envelope is accepted only if its `membership_version` and `membership_hash` equal the
-   device's current ones and the sender is a member there. A higher version: fetch commits first
-   (rule 3); until they validate, the envelope is pending (`membership_gap`, §11). A lower version:
-   refused (`not_member`), since the server never accepts a send at an old version. Same version,
-   different hash: `membership_fork`.
-5. Removal stops routing at once on the server. Recipients refuse anything from the removed account
-   at later versions. A removed member's devices keep their history and show "You were removed."
-6. Rejoining is a new `add`. A new member, or a new device of a member, gets only envelopes sealed
+A device keeps two membership states per conversation:
+
+- **Receive state** (version, `commit_hash`, members): moved only by processing `commit` rows in
+  queue order. Envelopes are checked against it.
+- **Send state**: the receive state, or a later state the device validated from commits it fetched
+  (after a 409 `membership_stale`). Bundles are sealed for it. When the matching `commit` rows
+  arrive, the receive state catches up; a row whose hash differs from the send state's at that
+  version is `membership_fork`.
+
+Rules:
+
+1. **Bootstrap.** The first row for a conversation in a device's queue is always a `commit` row:
+   the commit that added the account (or created the conversation), or, for a new device of a
+   member, the conversation's head commit, which the server enqueues to the device when it enrolls
+   (`messages-api.md` §4). On it, the device fetches the chain from version 1 through that commit
+   (`GET .../commits?after=0&through=v`) and validates every commit in order against the table
+   above. Each historical actor device must appear in some list of the actor's chain (§5), found
+   by walking `prev_hash` back from the actor's pinned list (list history, `messages-api.md` §4);
+   lists signed by an earlier key of that account count, because the chain links them. A chain that
+   fails leaves the conversation unusable: "Can't verify this group.", with Leave. Then the receive
+   state is that commit.
+2. A later `commit` row is applied when `pred_version` and `pred_hash` equal the receive state, its
+   actor device passes §5's queue-relative check at the row's queue number, and it is valid by the
+   table. A row whose `pred_hash` differs, or a second commit at a version already applied with a
+   different hash, is `membership_fork`: refused and logged; the conversation shows "Can't verify
+   this group." and accepts nothing more. Recovery in v1 is leaving and making a new group.
+3. An envelope is accepted only if its `membership_version` and `membership_hash` equal the
+   receive state and the sender is a member there. The server orders every commit and envelope of a
+   conversation by `seq` into each device's queue, so an honest server never delivers anything
+   else; any other version is refused (`not_member`, or `membership_fork` for the same version with
+   another hash).
+4. Removal stops routing at once on the server. A removed member's devices keep their history and
+   show "You were removed."
+5. Rejoining is a new `add`. A new member, or a new device of a member, gets only envelopes sealed
    to it after the sender knew of it; it never sees earlier messages (the chain gives it the member
    history, not the messages).
-7. The admin who adds or creates sends a `group_meta` (name, photo) in the same request, at the new
+6. The admin who adds or creates sends a `group_meta` (name, photo) in the same request, at the new
    version, to every member device (`messages-api.md` §5).
-8. A malicious server can show different members different chains only by forking at some
-   version; each side then refuses the other's commits and envelopes (rules 3 and 4), so a fork
-   stops the conversation instead of adding a reader.
+7. A malicious server can show different members different chains only by forking at some
+   version; each side then refuses the other's commits and envelopes, so a fork stops the
+   conversation instead of adding a reader.
 
 ### Deleted accounts
 
 The server cannot sign commits. When an account is deleted, the server sends an `account_deleted`
-row to every device that shared a conversation with it and stops serving its list; senders stop
-sealing to it. It stays in member lists, with its role, until an admin removes it. Accepted limit:
+row to every device that shared a conversation with it and stops sealing targets for it (it is
+never required and has no prekeys); senders stop sealing to it. Its list chain stays readable
+through list history while any commit it signed exists, so bootstrap still validates its commits. It stays in member lists, with its role, until an admin removes it. Accepted limit:
 a group whose every admin deleted their account keeps working for sending and leaving (a leave by
 a member keeps the deleted admins listed, so the leave rule holds), but nobody can add, remove,
 promote or rename.
@@ -633,9 +676,8 @@ Acknowledgement (`messages-api.md` §6) is cumulative, so no failure may block t
 | `duplicate` | nothing | yes | nothing |
 | `unverified` | The decrypted envelope, marked pending, up to 7 days | yes | nothing until verified; after 7 days dropped and "This message couldn't be opened." |
 | `held` | The decrypted envelope, marked held | yes | after Accept (§6) |
-| `membership_gap` | The decrypted envelope, pending, until the commits arrive (7 days at most) | yes | after the commits validate |
 
-Pending and held envelopes are re-checked from step 5 of "Opening" when the list or commits arrive;
+Pending and held envelopes are re-checked from step 5 of "Opening", at their own queue number, when the list arrives;
 the replay record is written when they are finally committed or dropped.
 
 ### Resend requests
@@ -695,11 +737,14 @@ second): 32 bytes of MAC, then UTF-8 JSON:
 | `v` | 1 |
 | `generation` | `u64`, raised by one on every write |
 | `generated_at` | ms |
-| `account_id`, `device_id` | This device's identity |
+| `account_id`, `device_id`, `self_handle` | This device's identity and the account's current handle |
 | `contacts[]` | `account_id`, `handle`, `name`, `avatar` (file name, optional), `key_state` (`tofu`, `verified`, `changed`), `account_key`, `list` (`DL` and `sig`, base64), `list_version`, `removed[]` (device ids), `blocked` |
 | `conversations[]` | `id`, `kind`, `name`, `avatar`, `membership_version`, `membership_hash`, `members[]` (account id, role), `state` (`accepted`, `request`), `muted_until` |
 | `self_list` | This account's accepted list |
 
+- Encoding: the rules of §9 (I-JSON, lowercase UUID ids, base64url binary, integer times in ms,
+  required members as listed, unknown members ignored). A reader that finds a required member
+  missing or of the wrong type treats the whole file as unreadable.
 - MAC = `HMAC-SHA256(snapshot key, label("plain.snapshot.v1") || json bytes)`.
 - Written to a temporary file, `fsync`ed, then renamed over the old one. File protection
   `completeUntilFirstUserAuthentication`. At most 1 MiB; avatars are separate files in
@@ -736,19 +781,24 @@ The Share extension sends only one-to-one (UX plan §4), so it needs no commit h
 creating a DM with a contact already in the snapshot. Its sends follow these steps, and the app's
 own outbox follows the same rules:
 
-1. Write the handoff record atomically (conversation, content, a fresh client id, and a lease:
-   the writer and an expiry 60 s ahead) before any network call.
-2. Seal the bundle, then replace the record atomically with one that also holds the sealed bundle
-   and its hash, then send. Any reseal (after a refusal that proves nothing was accepted,
-   `messages-api.md` §13) replaces the stored bundle before the next send.
-3. On 200 (first or `duplicate`), delete the record.
-4. The app takes over a record only after its lease expired. It resends the stored bundle
+1. Every record has a lock file beside it. A process MUST hold an exclusive `flock` on it,
+   taken without waiting, for every change to the record and for the whole of each send attempt.
+   The kernel releases it when the holder dies, so a killed extension frees it at once; a process
+   that cannot take it leaves the record alone.
+2. Write the record atomically (conversation, content, a fresh client id) before any network call.
+3. Seal the bundle, then replace the record atomically with one that also holds the sealed bundle
+   and its hash, then send. The stored bundle is immutable while its outcome is unknown (no answer,
+   a timeout, a 5xx, a dropped connection): the next attempt, by any process, resends those exact
+   bytes. Only an answer that proves nothing was accepted (`messages-api.md` §13) allows a reseal,
+   which replaces the stored bundle before the next send.
+4. On 200 (first or `duplicate`), delete the record.
+5. The app takes over a record whenever it can take the lock. It resends the stored bundle
    unchanged; a record without a stored bundle was never sent, so the app seals it fresh with the
    same client id.
-5. Because every send of a client id carries the stored bundle, `id_reused` (same id, other hash)
-   cannot happen in an honest flow: the app marks the message "Not Delivered" and logs it.
-6. The `self` copy that later arrives from the queue is deduplicated by client id against the
-   app's own outbox entry.
+6. Because every send of a client id carries the stored bundle, `id_reused` (same id, other hash)
+   cannot happen in an honest flow: the app marks the message "Not Delivered" and logs it. The
+   `self` copy that later arrives from the queue is deduplicated by client id against the app's own
+   outbox entry.
 7. Records expire after 7 days unsent ("Not Delivered"), matching the UX plan's Save for Later.
 
 ## 15. Test vectors
@@ -766,7 +816,7 @@ verifying every signature, and opening every `ct` to the expected `P`.
 | Vector | Inputs | Expected |
 |---|---|---|
 | `ids` | two account ids | the DM conversation id; a UUIDv7 client id and its `sender_ts` |
-| `device_list` | account key seed, 2 devices | `DL` bytes; `sig` verifies |
+| `device_list` | account key seed; version 1 (one device), version 2 (two devices) | both `DL`s and `list_hash`es; version 2's `prev_hash` is version 1's `list_hash`; both `sig`s verify |
 | `device_list_rollback` | the same account, versions 3 and 2 | version 2 refused after 3 |
 | `prekey` | device key seed, prekey seed, window | `PK` bytes, `prekey_id`; `sig` verifies |
 | `envelope_text` | all header fields, a `text` body, recipient prekey private key | `H`, `S`, `P` (padded to 512), `info`, `enc`, `ct`; opening gives `P`; `sig` verifies |
@@ -779,6 +829,19 @@ verifying every signature, and opening every `ct` to the expected `P`.
 | `snapshot_mac` | key, JSON bytes | MAC |
 | `attachment` | key, 70,000 bytes of a fixed pattern | 2 chunks, object SHA-256; chunk 0 nonce and `aad` |
 
+### State tests (phase 1, from these rules)
+
+Vectors cannot show sequences, so phase 1 writes these as scripted tests in Swift and Go, each
+named here so the external review can check them: competing list publications (a losing `v+1`
+shown by a hostile server; chain refusal; `changed`); a key replacement then a group bootstrap
+across it; queue-relative revocation (an envelope before and after the `device_list` row, with
+the list also learned out of band); a commit race (two admins, one 409, resealed send); a new
+device's bootstrap from its first `commit` row; prekey retirement with a bundle in flight and
+deletion at the watermark; a handoff record taken over after the extension is killed at each step;
+an NSE unsend rebuild with a `previous` from another sender (removed, not rebuilt); a forged
+`ping` without a matching handle; a resend of a 15,000-byte body; the attachment framing at
+lengths 0, 16, 65,552 and 65,553.
+
 ## 16. Limits and constants
 
 Every value below goes in `FixedChoices` (app) and the server's constants, with this table as the
@@ -789,12 +852,13 @@ reason.
 | `maxDevicesPerAccount` | 5 |
 | `maxGroupMembers` | 32 |
 | `maxEnvelopesPerBundle` | 160 |
-| `paddingBuckets` | 256, 512, 1024, 2048, 4096, 8192, 16384 |
-| `maxBodyBytes` | 15,000 |
+| `paddingBuckets` | 256, 512, 1024, 2048, 4096, 8192, 16384; 32768 for `resend` only |
+| `maxBodyBytes` | 15,000; 21,000 for `resend` |
 | `maxTextScalars` | 4,000 |
 | `prekeyWindow` | 7 days |
 | `prekeyWindowsAhead` | 5 |
-| `prekeyGrace` | 10 min (server acceptance); deletion after 20 min |
+| `prekeyGrace` | 10 min (server acceptance before `not_before` and after `not_after`, until retirement) |
+| `prekeyHardDelete` | `not_after` + 30 days + 1 hour; otherwise deletion follows the watermark (§7 rule 6) |
 | `clockSkewAhead` | 10 min |
 | `submitMaxAge` | 30 days (server) |
 | `queueTTL` | 30 days (server) |
@@ -838,3 +902,4 @@ None. Every decision above follows the plan or is recorded with its reason.
 | Round | Date | Blocking | Polish | What changed |
 |---|---|---|---|---|
 | 1 | 2026-12-04 | 17 | 3 | Commits sign `pred_hash`; envelopes carry `membership_hash`; full chain bootstrap from version 1 with list history; DM actor must be one of the pair; deterministic admin on leave. Removal ordered in the queue (`removed_at_q`) with server locks; equal-version lists refused instead of a `conflict` state; kept devices' keys checked; replacement uses a new device id; revocation guarantee qualified as needing an honest server. Prekey retirement with server watermarks instead of clock margins. A separate NSE opening procedure; snapshot generations and Darwin notifications; handoff records store the sealed bundle, so `id_reused` is an error. Resends limited to the original audience. Report checks include the body hash. Card enrichment separated from text edits. Strict JSON rules and the full kind, class and `notify` matrix. `push_ref` label written into the notifications spec. Attachment framing by length. Report context is not proof of completeness |
+| 2 | 2026-12-04 | 11 | 2 | Device lists chain by `prev_hash` (forks refused; a server chain that does not extend the pin moves the contact to `changed`); a key replacement links to the old chain, so history verifies across keys; deleted accounts' lists kept while their commits exist. Membership split into a queue-ordered receive state and a send state; bootstrap starts at the first `commit` row (the server enqueues the head commit to a newly enrolled device); commits use the queue-relative device rule. Bundles hold `FOR SHARE` on every member account row, which publications, prekey uploads and revocations lock `FOR UPDATE`. Handoff records use a kernel `flock` and an immutable stored bundle while the outcome is unknown. The leftover 20-minute deletion constant removed. The NSE handles filtered unsends (rebuild only from the unsender's own previous message), checks the push ref and a 7-day age; replayed pushes are an accepted limit. One normative `ping` rule (account in `mentions` and `@handle` in the text, or a reply). `resend` carries the body as base64url with its own 21,000-byte limit and 32,768 bucket. Snapshot encoding, bidi set and grapheme rule written down; state tests named for phase 1 |

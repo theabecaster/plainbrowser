@@ -165,4 +165,35 @@ final class PrivacyReportTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.8)
         shot("p5-private-empty-report", app)
     }
+
+    /// Sheet headers across sheets, for the captures: the Privacy Report, History, Reading List,
+    /// Settings and a screen pushed in it (Back). At the accessibility sizes the title keeps clear
+    /// of Done and Back (`SheetHeaderLayout`). Runs where captures are asked for (the matrix).
+    func testCaptureSheetHeaders() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = try launch()
+        loadUntilCounted(app).tap()
+        XCTAssertTrue(app.otherElements["privacyReportSheet"].waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 0.8)
+        shot("h1-privacy-report", app)
+        app.buttons["Done"].firstMatch.tap()
+        for (item, name) in [("menu.history", "h2-history"), ("menu.readingList", "h3-reading-list")] {
+            openPageMenu(app)
+            app.buttons[item].tap()
+            XCTAssertTrue(app.buttons["Done"].firstMatch.waitForExistence(timeout: 3))
+            Thread.sleep(forTimeInterval: 0.8)
+            shot(name, app)
+            app.buttons["Done"].firstMatch.tap()
+            Thread.sleep(forTimeInterval: 0.6)
+        }
+        openPageMenu(app)
+        app.buttons["menu.settings"].tap()
+        XCTAssertTrue(app.otherElements["settingsSheet"].waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 0.8)
+        shot("h4-settings", app)
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Search Engine'")).firstMatch.tap()
+        XCTAssertTrue(app.buttons["BackButton"].firstMatch.waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 0.8)
+        shot("h5-search-engine", app)
+    }
 }

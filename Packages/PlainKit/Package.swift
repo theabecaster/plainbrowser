@@ -71,6 +71,15 @@ let package = Package(
         // PerfSignposts: the paper tile's generation shows up in Instruments.
         .target(name: "DesignSystem", dependencies: ["PerfSignposts"], swiftSettings: mainActorByDefault),
 
+        // The intro's music (docs/research/intro-sound.md): AVFAudio only, off the main thread. A
+        // leaf the UI calls. Resources: the rendered clips, their manifest and notes (score.json)
+        // and the soundfont's notice, written by scripts/make-soundtrack.sh.
+        .target(
+            name: "Soundtrack",
+            dependencies: ["BrowserCore", "PerfSignposts"],
+            resources: [.copy("Resources/Soundtrack")]
+        ),
+
         // Layer 2: the web engine and what plugs into it.
         .target(
             name: "WebEngine",
@@ -147,7 +156,8 @@ let package = Package(
         .target(
             name: "FeatureUI",
             // BrowserImport: the import screen reads the picked files and runs the import.
-            dependencies: ["Storage", "BrowserCore", "DesignSystem", "PerfSignposts", "BrowserImport"],
+            // Soundtrack: the intro's music.
+            dependencies: ["Storage", "BrowserCore", "DesignSystem", "PerfSignposts", "BrowserImport", "Soundtrack"],
             // The app icon colorways' previews for the icon picker (Brand/tools/icon_previews.sh).
             // Read only when the intro or Settings > App Icon shows them.
             resources: [.copy("Resources/AppIcons")],
@@ -170,6 +180,8 @@ let package = Package(
         .testTarget(name: "SystemIntegrationTests", dependencies: ["PlainShared", "SystemSync", "Storage", "WidgetUI"]),
         // The paper texture's generator: seamless, faint, centered on the Paper colors.
         .testTarget(name: "DesignSystemTests", dependencies: ["DesignSystem"]),
+        // The rules, the scheduler's math, and the real graph rendered offline from the shipped clips.
+        .testTarget(name: "SoundtrackTests", dependencies: ["Soundtrack", "BrowserCore"]),
         .testTarget(name: "FeatureUITests", dependencies: ["FeatureUI", "Storage", "BrowserCore", "DesignSystem", "BrowserImport"]),
         // Import: zip, bookmark and history files (synthetic fixtures built in the tests), and the
         // merge into a database.

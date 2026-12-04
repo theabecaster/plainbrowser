@@ -157,7 +157,6 @@ public struct PrivacyReportView: View {
             }
         }
         .sheetTitle("Last 30 Days")
-        .accessibilityIdentifier("privacyReport.summary")
         .task { await model.load() }
     }
 }

@@ -113,6 +113,8 @@ final class PrivacyReportTests: XCTestCase {
         XCTAssertTrue(app.staticTexts[host ?? ""].exists, "the site it was blocked on")
         Thread.sleep(forTimeInterval: 0.8)
         shot("p3-last-30-days")
+        app.buttons["BackButton"].firstMatch.tap()
+        XCTAssertTrue(last30.waitForExistence(timeout: 2))
         app.buttons["Done"].firstMatch.tap()
 
         // Settings > Privacy Report: the same 30 days.

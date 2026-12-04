@@ -79,6 +79,7 @@ Any other value is refused `400 malformed`. The category only sorts the owner's 
 | Limit | New account | Older account | Window |
 |---|---|---|---|
 | `message` bundles, per account | 30 | 30 | minute (plan) |
+| `control` and `self` bundles, per account (receipts, edits, reactions' controls, sync) | 120 | 120 | minute (wire §15) |
 | New requests: a first DM message to someone who has not accepted you, or a group add of such a person | 20 | 50 | day (plan gives 20 for new) |
 | Groups created | 3 | 10 | day |
 | Members added to groups | 30 | 100 | day |

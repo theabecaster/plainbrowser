@@ -88,8 +88,9 @@ Rules:
 Ids:
 
 - `account_id`: 16 random bytes, assigned by the server at sign-up.
-- `device_id`: 16 random bytes made by the device. **[server]** refuses a device id already used
-  by any account, ever (a revoked id never returns).
+- `device_id`: 16 random bytes made by the device. **[server]** refuses a device id that appears
+  in any device row or list history it still holds, of any account (a revoked id does not return
+  while anything signed by it can still be checked; random 16-byte ids do not collide).
 - `conversation_id`: a group's is 16 random bytes (UUIDv4) made by its creator; **[server]**
   refuses a collision. A DM's is derived: `SHA-256(label("plain.dm.v1") || min(a, b) || max(a,
   b))[0:16]` over the two account ids compared as bytes, with the UUID version nibble set to 8 and
@@ -270,7 +271,7 @@ Replacing is an identity change; revoking a device is not.
 | When | A device is lost or retired; the account key is safe | No device has the account key, or it may be stolen |
 | Signed by | The current account key | A new account key, made on the replacing device |
 | New list | `version + 1`, without the device | `version + 1`, `prev_hash` = the last old list's `list_hash`, signed by the new key; one device with a **new** device id and device key, `added_in` = version. The replacing phone drops its old device id |
-| Server | Revokes that device | Needs a re-auth under 5 minutes old (auth spec); revokes every device of the old list, the replacing phone's old id included; marks the old key retired; refuses every later list signed by a retired key |
+| Server | Revokes that device | Needs a re-auth under 5 minutes old (auth spec); revokes every device of the old list, the replacing phone's old id included, and moves the calling session to the new device id in the same transaction; marks the old key retired; refuses every later list signed by a retired key |
 | Friends see | "Ana removed a device." | "Ana's identity changed." in every shared conversation |
 | Friends' devices | Accept automatically | State `changed`: no sends to that account and incoming envelopes held, until the user taps Accept or Verify |
 
@@ -286,7 +287,8 @@ Rules **[recipient, sender]**:
    show only after Accept. Block deletes them.
 3. Accept pins the candidate key and list, sets the state to `tofu` (or `verified` after a code
    comparison), and marks every device of the old list removed (`removed_at_q` = the queue number
-   of the row that carried the candidate, or `pending` if it came out of band). Device ids never
+   of the row that carried the candidate, or `pending` if it came out of band; the device stores
+   that with the candidate). Device ids never
    repeat across a replacement, so no device is both old and new.
 4. A list signed by a key that was pinned before and replaced is refused forever (rollback across
    a replacement).
@@ -680,7 +682,8 @@ Rules:
 3. An envelope is accepted only if its `membership_version` and `membership_hash` equal the
    chain's version that covers the row's `seq`, and the sender is a member at that version. Row
    `seq` values of one conversation MUST strictly increase in queue order; a lower or repeated one
-   is refused. The server orders every commit and envelope of a conversation by `seq` into each
+   is refused, except a `commit` row equal to a commit the device already holds, which is skipped
+   (a returning device gets the head commit again at enrollment). The server orders every commit and envelope of a conversation by `seq` into each
    device's queue, so an honest server never delivers anything else; any other version is refused
    (`not_member`, or `membership_fork` for the same version with another hash). Pending and held
    envelopes are re-checked against the version that covered their own `seq`.

@@ -693,7 +693,9 @@ Reserved list (compared after the rule-6 mapping too): `about`, `abuse`, `accoun
   `handle_required` (403) for an account in `pending_handle`.
 - Binding is `UPDATE sessions SET device_id = $2 WHERE id = $1 AND device_id IS NULL`; zero rows
   means the session is already bound (`session_bound`, 409). One session per device; a device
-  has at most one session.
+  has at most one session. Two wire operations move a bound session to a new device id in their
+  own transaction, ending the old device: account-key replacement, and an enrollment whose list
+  removes the session's own device (wire §3).
 - At most 10 sessions per account. Creating the 11th deletes the least recently used unbound
   session; if all 10 are bound (more than the 5-device limit allows, so only after a bug), it
   answers `session_limit` (409).
@@ -719,7 +721,9 @@ Reserved list (compared after the rule-6 mapping too): `about`, `abuse`, `accoun
   process whose `LISTEN` connection drops closes every stream it holds before reconnecting. The
   bound: a revoked session's stream closes within 30 s, usually within 1 s. Test S3.
 - On `session_invalid` the app deletes the token only if it is still the token that request
-  used (§7.6), then shows "Sign in again to get messages." (UX plan). The extensions fail closed:
+  used (§7.6), and never while storage's `session` file says signed out: a Sign Out or Delete
+  Account in progress owns the token until its last step (storage S11.6). Otherwise it
+  shows "Sign in again to get messages." (UX plan). The extensions fail closed:
   the Share extension uses Save for Later, the Notification Service Extension shows "New message".
 
 ### 7.4 Sign-out
@@ -798,7 +802,8 @@ S11.6 (local data goes before this call; the token and account key after its `20
 reports its passkeys unknown (§5.1). `200` is the only confirmation.
 
 **A repeat confirms.** Step 0's object and the `deletion_list` row carry SHA-256 of the session
-token that asked (`token_hash`; a dead random token's hash, kept 35 days). `POST
+token that asked (`token_hash`; a dead random token's hash, kept 35 days; null for a deletion no
+session asked for: Apple's notice, the 30-day `pending_handle` expiry, a restore). `POST
 /v1/account/delete` with a token that matches no session but whose hash is in `deletion_list`
 answers `200`. So an app whose first answer was lost repeats the call and learns the truth. Any
 other dead token answers `session_invalid`: that account was not deleted by this token, and the
@@ -830,9 +835,10 @@ decoded bytes.
 ```
 
 Every time in an auth body is integer Unix milliseconds, as everywhere on the wire (wire §3).
-`created` is true only when this call made the account. The app then goes to the handle step and
-the protocol's first-device enrollment; otherwise to enrollment of this device under the existing
-account key.
+`created` is true only when this call made the account. The app then goes to the handle step. Whether
+it then publishes the account's first identity or enrolls under the existing account key is
+decided by the server's device list for the account (wire §4: `list: null` means first identity),
+not by `created`: a sign-up can commit and lose its answer.
 
 ### 9.2 Table
 
@@ -920,7 +926,7 @@ header Railway's edge sets (`X-Real-IP`; proof §14), never from a client-set he
 | Same, failures only | address | 30 | 1 hour |
 | Passkey finish failures | credential id | 10 | 1 hour (then `rate_limited` for that credential) |
 | Accounts created | address | 5 | 1 day |
-| Accounts created | whole service | 50 | 1 day (alpha; an owner alert at the limit) |
+| Accounts created | whole service | 50 | 1 day (alpha; `plain-server status` shows the count) |
 | Invite redemption failures | Apple `sub` / address | 5 / 20 | 1 hour (moderation's numbers; the 500-a-day delay as §6.3 says) |
 | Handle check | account | 30 | 1 minute |
 | Handle check | account | 300 | 1 day |
@@ -949,10 +955,10 @@ header Railway's edge sets (`X-Real-IP`; proof §14), never from a client-set he
   - The extension's bundle id must then be in the Apple audience list if the proof shows tokens
     carry it as `aud`, and the extension App ID is grouped with the app's primary App ID for Sign
     in with Apple. Its `webcredentials:` entitlement and AASA entry (§3) are already in place.
-  - The resulting session is unbound. The extension enrolls the device only if the account key is
-    readable from the iCloud Keychain item (protocol); otherwise it writes the share as Save for
-    Later and leaves the unbound session for the app, which finishes enrollment at its next
-    launch within the session's 24 hours.
+  - The resulting session is unbound. The extension never enrolls: the account key is readable
+    by the app only (protocol §4). It writes the share as Save for Later and leaves the unbound
+    session for the app, which finishes enrollment at its next launch within the session's 24
+    hours.
   - The token is written to the shared Keychain item under §7.6's lock, only if no token exists,
     so the app is signed in too.
 - The Notification Service Extension never signs in. With no valid session it shows "New
@@ -1096,7 +1102,7 @@ to them what each must show:
 |---|---|
 | Passkeys (plan §14) | On Plain Dev against `dev`: `clientDataJSON.origin` is exactly `https://dev.plainbrowser.com`; attestation `fmt` is `none`; flags carry UV and BE; the counter is 0; `reportPublicKeyCredentialUpdate` renames the passkey in the Passwords app. Then on TestFlight against `prod` |
 | Sign in with Apple (new, small) | On Plain Dev against `dev`: the token's `aud` is the Dev bundle id; `nonce` is the hex hash; the code exchange returns a refresh token; revoke answers 200; a server notice arrives after removing Plain in Settings → Apple Account → Sign in with Apple |
-| Sign-in inside the Share extension (plan §14) | Also records the token's `aud` from the extension, and whether the extension can read the synced account key |
+| Sign-in inside the Share extension (plan §14) | Also records the token's `aud` from the extension |
 | Client address on Railway (new, small) | Behind Railway's edge, `X-Real-IP` holds the client address and a client-sent `X-Real-IP` or `X-Forwarded-For` cannot change it |
 
 A failed origin check changes §3's origin rule; a failed `aud` check changes the audience list.

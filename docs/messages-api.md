@@ -78,7 +78,7 @@ The server checks, on every request, after the session (auth spec):
 
 | Endpoint group | Allowed caller |
 |---|---|
-| Enrollment (§4: identity, device enroll, replace) | An unbound session of the account (replace: also a bound one). A session bound by an enrollment may repeat that same request (same `Idempotency-Key`) and gets the stored answer |
+| Enrollment (§4: identity, device enroll, replace) | An unbound session of the account. A bound session too, for replace, and for device enroll when the list removes the session's own device (a phone that lost its database or keys but kept its token, storage S11.4): the session then moves to the new device id in the same transaction. A session already bound to the request's `device_id` gets 200 with the current version, however old the first answer is |
 | `PUT /v1/account/devices`, prekeys, push | A bound session; prekeys and push for its own device only |
 | Device lists, list history, handle lookup | Any bound session. An unbound session may read its **own** account's list and history, which enrollment needs |
 | Queue, ack, single row, events | A bound session, for **its own device's** queue only |
@@ -125,7 +125,10 @@ UPDATE`); otherwise 401 `session_invalid` and nothing is written.
 ```
 
 `prekeys` holds the active prekey whose window contains server time and the next one (protocol §7).
-A deleted account answers `deleted: true` with no `list` or `devices`.
+A deleted account answers `deleted: true` with no `list` or `devices`. An account that has not
+published an identity yet (sign-up finished, enrollment did not) answers `list: null` and no
+`devices`; the app then publishes the first identity (`POST /v1/account/identity`), whatever
+auth's `created` said.
 
 **Server checks** (protocol §5 to §7): signatures, version and `prev_hash` compare-and-set, the
 5-device cap, `issued_at` skew, device ids never reused, the publishing device in the list (except
@@ -231,7 +234,8 @@ The server recomputes it; a mismatch is 400 `hash_mismatch`.
    has passed. Else 409 `prekey_stale` with those devices' current prekeys.
 9. `retract_seq` names a message of this conversation sent by this account within 24 h (400
    `bad_retract`).
-10. Requests and rates (§8; moderation limits): 403 `request_pending`, 429 `rate_limited`.
+10. Requests and rates (§8; moderation limits; §15 for `control` and `self` bundles): 403
+    `request_pending`, 429 `rate_limited`.
 
 Every refusal writes nothing, so the client may change the bundle and resend with the same
 `client_id`. Steps 4 to 10 run inside the transaction below, under its locks.
@@ -459,7 +463,7 @@ a server restore (operations 7.5).
 |---|---|---|
 | `POST /v1/attachments` (idem) | `{"conversation_id", "size", "sha256", "kind"}`; `kind` `image`, `video`, `card_image` | 200 `{"attachment_id", "upload": {"url", "method": "PUT", "headers": {...}, "expires_at"}}` |
 | `POST /v1/attachments/{id}/finalize` | — | 200 `{"attachment_id", "size", "expires_at"}` |
-| `GET /v1/attachments/{id}` | — | 200 `{"url", "expires_at"}` |
+| `GET /v1/attachments/{id}` | — | 200 `{"url", "url_expires_at", "expires_at"}`; `expires_at` is the object's deletion time, the same value finalize gave |
 
 **Reserve.** Checks: member, not a request (403 `request_pending`), `size` ≤ 25 MiB for `image`
 and `card_image` and ≤ 100 MiB for `video` (encrypted sizes, protocol §9), and the account's day
@@ -621,6 +625,7 @@ bundle (protocol §14), so the dedup key answers.
 | Envelopes per bundle | 160 |
 | Request bodies | §3 table |
 | Messages | 30 `message` bundles a minute per account (moderation may tighten) |
+| Other queued bundles | 120 `control` and `self` bundles a minute per account, counted like the message limit (moderation 4.2); typing is separate |
 | DM requests | 1 pending `message` bundle per sender per DM request |
 | Group requests | 5 pending per account from accounts it has not accepted |
 | Pings | 3 a minute per sender per conversation; the rest become `normal` |

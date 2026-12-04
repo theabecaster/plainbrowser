@@ -4,6 +4,7 @@ import CloudKit
 import Foundation
 @testable import Storage
 import Testing
+import GRDB
 
 @Suite struct SyncTests {
     let server = FakeServer()

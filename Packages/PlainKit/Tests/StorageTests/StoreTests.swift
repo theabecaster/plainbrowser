@@ -2,6 +2,7 @@ import BrowserCore
 import Foundation
 @testable import Storage
 import Testing
+import GRDB
 
 @Suite struct FavoritesTests {
     @Test func addIsOrderedAndIdempotent() async throws {

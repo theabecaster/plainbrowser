@@ -2,6 +2,7 @@ import BrowserCore
 import Foundation
 import GRDB
 import PerfSignposts
+import os
 import Synchronization
 
 /// The one writer of tabs: `TabStore` hands it every change (`TabPersistence`), and it writes

@@ -2,6 +2,7 @@ import BrowserCore
 import Foundation
 import GRDB
 import PerfSignposts
+import os
 
 /// What one maintenance pass removed, for logs and tests.
 public struct MaintenanceReport: Hashable, Sendable {

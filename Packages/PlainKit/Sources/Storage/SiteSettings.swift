@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import GRDB
+import Synchronization
 
 /// Choices remembered per site, never configured (AGENTS.md, "Opinionated and simple"): the
 /// answer to each permission prompt, the desktop or mobile choice from the page menu, and the

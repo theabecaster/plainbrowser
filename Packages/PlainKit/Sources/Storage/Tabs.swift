@@ -2,6 +2,7 @@ import BrowserCore
 import Foundation
 import GRDB
 import PerfSignposts
+import os
 
 /// One tab row: an open tab (`isArchived` false, in a window) or an archived one. The web view's
 /// `interactionState` (back/forward list and scroll) is a file in `TabStateStore`, not in this

@@ -51,7 +51,12 @@ let package = Package(
         .target(
             name: "Storage",
             // PerfSignposts: maintenance and compaction intervals show up in Instruments.
-            dependencies: ["BrowserCore", "PerfSignposts", .product(name: "GRDB", package: "GRDB.swift")]
+            // PlainSQLite: Plain's own SQLite layer; GRDB stays until step 3 of
+            // docs/research/grdb-removal.md. MemberImportVisibility: a file sees only the members
+            // of modules it imports itself, so a ported file (PlainSQLite only) never picks a
+            // GRDB member by accident, and the reverse.
+            dependencies: ["BrowserCore", "PerfSignposts", "PlainSQLite", .product(name: "GRDB", package: "GRDB.swift")],
+            swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
         ),
 
         // Leaves.
@@ -148,7 +153,8 @@ let package = Package(
         // Record mapping and every sync rule against a fake transport (no iCloud), on macOS.
         .testTarget(
             name: "CloudSyncTests",
-            dependencies: ["CloudSync", "Storage", "BrowserCore", .product(name: "GRDB", package: "GRDB.swift")]
+            dependencies: ["CloudSync", "Storage", "BrowserCore", "PlainSQLite", .product(name: "GRDB", package: "GRDB.swift")],
+            swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
         ),
         // Links, the shared favorites file, the Spotlight sync with a fake index (macOS), and the
         // widget's timeline and rendered faces (iOS simulator, xcodebuild).
@@ -159,7 +165,13 @@ let package = Package(
         // Import: zip, bookmark and history files (synthetic fixtures built in the tests), and the
         // merge into a database.
         .testTarget(name: "BrowserImportTests", dependencies: ["BrowserImport", "Storage", "BrowserCore"]),
-        .testTarget(name: "StorageTests", dependencies: ["Storage", .product(name: "GRDB", package: "GRDB.swift")]),
+        // GRDB stays for the oracle files (Oracle/: the frozen GRDB copies of the records) until
+        // step 3; PlainSQLite for the records' new conformances and the ported tests.
+        .testTarget(
+            name: "StorageTests",
+            dependencies: ["Storage", "PlainSQLite", .product(name: "GRDB", package: "GRDB.swift")],
+            swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
+        ),
         // The PlainSQLite contract: backend-agnostic, so the step 1 (GRDB) and step 2 (C API)
         // backends must both pass it. No GRDB here.
         .testTarget(

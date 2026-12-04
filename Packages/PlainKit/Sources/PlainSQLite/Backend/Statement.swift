@@ -1,7 +1,6 @@
 // BACKEND CONTRACT (design section 1). See Database.swift for the change rule.
 
 import Foundation
-import GRDB
 import SQLite3
 
 /// One prepared statement. Not `Sendable`.
@@ -17,58 +16,31 @@ import SQLite3
 /// - Column access (`sqliteStatement` with `sqlite3_column_*`, `columnType`) is valid only while
 ///   positioned on a row.
 ///
-/// Step 1: wraps a `GRDB.Statement`. Iteration runs through a `GRDB.RowCursor`, so GRDB keeps its
-/// cancellation checks and observation bookkeeping on every step; decoding is PlainSQLite's.
-///
-/// Step 2: owns its `sqlite3_stmt` (finalized on deinit). The first step after a reset runs the
+/// Owns its `sqlite3_stmt` (finalized on deinit). The first step after a reset runs the
 /// connection's checks (cancellation, aborted transaction) and tracks the statement as active;
 /// completion runs the epilogue (schema cache, post-commit delivery).
 package final class Statement {
     /// `sqlite3_sql`, trimmed of whitespace, newlines and `;` at both ends (GRDB 7.12's
     /// `Statement.sql`). In a multi-statement `execute`, each statement's own text.
     package let sql: String
-    /// The `sqlite3_stmt *`, on both backends.
+    /// The `sqlite3_stmt *`.
     let handle: OpaquePointer
     // Single owner (the connection's queue), so the per-step state skips dynamic exclusivity
     // checks: they were a measurable share of a 10k-row decode.
     @exclusivity(unchecked) package private(set) var rowGeneration: UInt32 = 0
     private(set) lazy var parameterNames: [String?] = StatementArguments.parameterNames(of: handle)
 
-    // Step 1
-    let grdbStatement: GRDB.Statement?
-    private var cursor: GRDB.RowCursor?
-
-    // Step 2
     /// Unmanaged, not `unowned(unsafe)`: loading an unowned reference retains it, and `step()`
     /// paid a retain and a release on every row. The connection owns its statements.
-    let nativeConnection: Unmanaged<NativeConnection>?
-    var connection: NativeConnection? { nativeConnection?.takeUnretainedValue() }
+    let nativeConnection: Unmanaged<NativeConnection>
+    var connection: NativeConnection { nativeConnection.takeUnretainedValue() }
     let metadata: StatementMetadata
     /// Stepped since its last reset (tracked by the connection).
     @exclusivity(unchecked) var isActive = false
     /// Whether the connection was inside a transaction at the first step.
     @exclusivity(unchecked) var wasInTransaction = false
 
-    init(grdb: GRDB.Statement) {
-        grdbStatement = grdb
-        handle = grdb.sqliteStatement
-        sql = grdb.sql
-        nativeConnection = nil
-        metadata = StatementMetadata()
-    }
-
-    /// A wrapper with metadata computed earlier for the same GRDB statement.
-    init(grdb: GRDB.Statement, sql: String, parameterNames: [String?]) {
-        grdbStatement = grdb
-        handle = grdb.sqliteStatement
-        self.sql = sql
-        nativeConnection = nil
-        metadata = StatementMetadata()
-        self.parameterNames = parameterNames
-    }
-
     init(native connection: NativeConnection, handle: OpaquePointer, metadata: StatementMetadata) {
-        grdbStatement = nil
         self.handle = handle
         nativeConnection = .passUnretained(connection)
         self.metadata = metadata
@@ -76,7 +48,7 @@ package final class Statement {
     }
 
     deinit {
-        if nativeConnection != nil { sqlite3_finalize(handle) }
+        sqlite3_finalize(handle)
     }
 
     package var columnCount: Int32 { sqlite3_column_count(handle) }
@@ -91,10 +63,7 @@ package final class Statement {
     /// Resets, binds `arguments` (all of them must be used) and runs the statement to completion.
     package func execute(arguments: StatementArguments = []) throws {
         var arguments = arguments
-        if connection != nil {
-            return try execute(resolving: &arguments, allowingRemainingValues: false, tapping: true)
-        }
-        try mapGRDBErrors { try execute(resolving: &arguments, allowingRemainingValues: false) }
+        try execute(resolving: &arguments, allowingRemainingValues: false, tapping: true)
     }
 
     /// The shared path of `execute(arguments:)` and the multi-statement `Database.execute`.
@@ -104,12 +73,9 @@ package final class Statement {
             forParameterNames: parameterNames, sql: sql, allowingRemainingValues: allowingRemainingValues
         )
         if tapping { BindingTap.record(sql: sql, values: bindings, statement: handle) }
-        if let connection {
-            try bind(bindings)
-            while try nativeStep(connection) {}
-            return
-        }
-        try grdbStatement!.execute(arguments: GRDB.StatementArguments(bindings.map(\.grdbValue)))
+        let connection = connection
+        try bind(bindings)
+        while try nativeStep(connection) {}
     }
 
     // MARK: Stepping
@@ -121,51 +87,24 @@ package final class Statement {
             forParameterNames: parameterNames, sql: sql, allowingRemainingValues: false
         )
         BindingTap.record(sql: sql, values: bindings, statement: handle)
-        if connection != nil { return try bind(bindings) }
-        cursor = try mapGRDBErrors {
-            try GRDB.Row.fetchCursor(grdbStatement!, arguments: GRDB.StatementArguments(bindings.map(\.grdbValue)))
-        }
+        try bind(bindings)
     }
 
     @inline(__always)
     package func step() throws -> Bool {
         rowGeneration &+= 1
-        if let nativeConnection {
-            return try nativeConnection._withUnsafeGuaranteedRef { try nativeStep($0) }
-        }
-        return try grdbStep()
-    }
-
-    @inline(never)
-    private func grdbStep() throws -> Bool {
-        guard let cursor else { return false }
-        do {
-            if try cursor.next() != nil { return true }
-            self.cursor = nil // GRDB's RowCursor.deinit resets the statement
-            return false
-        } catch {
-            self.cursor = nil
-            throw DatabaseError.mapping(error)
-        }
+        return try nativeConnection._withUnsafeGuaranteedRef { try nativeStep($0) }
     }
 
     package func reset() {
         rowGeneration &+= 1
-        if let connection {
-            if isActive {
-                sqlite3_reset(handle)
-                connection.deactivate(self)
-            }
-            return
-        }
-        if cursor != nil {
-            cursor = nil
-        } else {
+        if isActive {
             sqlite3_reset(handle)
+            connection.deactivate(self)
         }
     }
 
-    // MARK: Step 2 internals
+    // MARK: Internals
 
     /// One `sqlite3_step`, with the first-step checks and the completion epilogue. Done or failed,
     /// the statement is reset before the epilogue runs.

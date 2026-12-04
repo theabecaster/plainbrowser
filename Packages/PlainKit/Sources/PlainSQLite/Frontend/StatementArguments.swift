@@ -130,7 +130,7 @@ package struct StatementArguments: Hashable, Sendable {
     }
 
     /// The parameter names of a prepared statement in the form `extractBindings` takes: one entry
-    /// per parameter index, the name without its first character, nil for `?`. Both backends use it.
+    /// per parameter index, the name without its first character, nil for `?`.
     package static func parameterNames(of sqliteStatement: OpaquePointer) -> [String?] {
         let count = sqlite3_bind_parameter_count(sqliteStatement)
         guard count > 0 else { return [] }

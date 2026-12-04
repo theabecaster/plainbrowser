@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Xcode Cloud runs this after it clones the repo (docs/development.md, Xcode Cloud). The project
-# is generated, not committed, so this makes it: XcodeGen, the signing team, the build number,
-# and the package pins Xcode Cloud needs because it never resolves packages on its own.
+# is generated, not committed, so this makes it: XcodeGen, the signing team and the build number.
+# There are no remote packages, so no package pins.
 set -euo pipefail
 cd "${CI_PRIMARY_REPOSITORY_PATH:-${0:A:h:h}}"
 
@@ -18,9 +18,4 @@ if ! command -v xcodegen >/dev/null; then
   HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ENV_HINTS=1 brew install --quiet xcodegen
 fi
 xcodegen generate --quiet
-
-# The app's only remote package comes through PlainKit, so PlainKit's pins are the project's pins.
-PINS=Plain.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
-mkdir -p $PINS
-cp Packages/PlainKit/Package.resolved $PINS/Package.resolved
 print -r -- "ci_post_clone.sh: generated Plain.xcodeproj, build $BUILD"

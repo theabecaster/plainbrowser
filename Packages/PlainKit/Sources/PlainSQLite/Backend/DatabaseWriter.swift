@@ -6,7 +6,7 @@
 /// serial queue; they are `@Sendable`, take the `Database` as a parameter, and return `Sendable`
 /// results.
 ///
-/// **Semantics both backends implement** (design sections 2 to 4; `PlainSQLiteTests` checks them):
+/// **Semantics the backend implements** (design sections 2 to 4; `PlainSQLiteTests` checks them):
 /// - `write`: `BEGIN IMMEDIATE TRANSACTION`, body, `COMMIT TRANSACTION`; on any error, rollback and
 ///   rethrow the first error.
 /// - `read`: `BEGIN DEFERRED TRANSACTION` on a reader (`query_only` on an in-memory database),

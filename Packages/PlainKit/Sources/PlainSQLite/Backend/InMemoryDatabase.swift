@@ -1,33 +1,17 @@
 // BACKEND CONTRACT (design section 1). See Database.swift for the change rule.
 
 import Foundation
-import GRDB
 
 /// A private in-memory database on one connection, for tests and previews. Reads run on that
 /// connection with `PRAGMA query_only = 1` for their duration. May be built on the main thread.
 ///
-/// Step 1: a `GRDB.DatabaseQueue(configuration:)`, as `AppDatabase.inMemory()` builds it today.
-///
-/// Step 2: `NativeInMemoryDatabase`: one connection on one serial queue.
+/// `NativeInMemoryDatabase`: one connection on one serial queue.
 package final class InMemoryDatabase: DatabaseWriter {
-    /// The backend this writer forwards to: `GRDBWriterAdapter` (step 1) or the native writer.
+    /// The native writer this one forwards to.
     let base: any DatabaseWriter
 
-    package convenience init(label: String = "Plain.AppDatabase", prepare: @escaping @Sendable (Database) throws -> Void = { _ in }) throws {
-        try self.init(label: label, backend: .default, prepare: prepare)
-    }
-
-    /// Lane K: both backends side by side; tests choose one.
-    init(label: String, backend: BackendKind, prepare: @escaping @Sendable (Database) throws -> Void) throws {
-        switch backend {
-        case .native:
-            base = try NativeInMemoryDatabase(label: label, prepare: prepare)
-        case .grdb:
-            var configuration = Configuration()
-            configuration.label = label
-            configuration.prepareDatabase { db in try prepare(Database(grdb: db)) }
-            base = GRDBWriterAdapter(queue: try mapGRDBErrors { try GRDB.DatabaseQueue(configuration: configuration) })
-        }
+    package init(label: String = "Plain.AppDatabase", prepare: @escaping @Sendable (Database) throws -> Void = { _ in }) throws {
+        base = try NativeInMemoryDatabase(label: label, prepare: prepare)
     }
 
     package func read<T: Sendable>(_ body: @escaping @Sendable (Database) throws -> T) async throws -> T {

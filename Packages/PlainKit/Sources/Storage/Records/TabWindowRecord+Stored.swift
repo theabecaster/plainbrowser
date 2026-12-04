@@ -3,8 +3,9 @@ import PlainSQLite
 
 // Plain's own record conformance (docs/research/own-sqlite-design.md, section 6): a fixed column
 // list in encoding order (the stored properties' declaration order, which GRDB's Codable encoding
-// used), decoding by index and generated SQL. The encoding oracle (Tests/StorageTests/Oracle/)
-// proves it writes and reads what GRDB's conformance did. Frozen at F: a change needs the lead.
+// used, so files earlier builds wrote read the same), decoding by index and generated SQL. The
+// step-0 goldens (Tests/StorageTests/Goldens/) pin what it writes. Frozen at F: a change needs the
+// lead.
 
 extension TabWindowRecord: StoredRecord {
     package static let table = RecordTable(

@@ -31,22 +31,18 @@ let package = Package(
         .library(name: "CloudSync", targets: ["CloudSync"]),
         .library(name: "WidgetUI", targets: ["WidgetUI"]),
     ],
-    dependencies: [
-        .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.12.0"),
-    ],
     targets: [
         // Layer 0: pure models and rules. Foundation only, nonisolated.
         .target(name: "BrowserCore"),
 
         // Layer 1: persistence. Nonisolated, async API.
         // PlainSQLite (docs/research/own-sqlite-design.md): Plain's own SQLite layer, below Storage.
-        // Foundation and SQLite only. Frontend/ (values, rows, fetching, records, migrator) never
-        // imports GRDB; Backend/ is the frozen contract, over GRDB in step 1 (internal to Backend/,
-        // never exposed) and over the SQLite C API in step 2, which drops this dependency.
+        // Foundation and SQLite only. Frontend/ holds values, rows, fetching, records and the
+        // migrator; Backend/ is the frozen contract over the SQLite C API.
         // Everything in it is `package` access, so nothing leaks into Storage's API.
         .target(
             name: "PlainSQLite",
-            dependencies: ["PlainSQLiteShim", .product(name: "GRDB", package: "GRDB.swift")],
+            dependencies: ["PlainSQLiteShim"],
             exclude: ["Backend/Shim"],
             swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
         ),
@@ -172,13 +168,11 @@ let package = Package(
         // merge into a database.
         .testTarget(name: "BrowserImportTests", dependencies: ["BrowserImport", "Storage", "BrowserCore"]),
         // Goldens and Fixtures: the step-0 oracle of the GRDB removal (docs/research/own-sqlite-design.md,
-        // section 8): transcripts, schema and migration checkpoints, query plans, value probes, and
-        // database files GRDB wrote. GRDB stays only for the oracle files (Oracle/: the frozen GRDB
-        // copies of the records and the value probes) until step 3; everything else runs on
-        // PlainSQLite.
+        // section 8), recorded on GRDB 7.12 and frozen: transcripts, schema and migration
+        // checkpoints, query plans, typed bindings, and database files GRDB wrote.
         .testTarget(
             name: "StorageTests",
-            dependencies: ["Storage", "PlainSQLite", .product(name: "GRDB", package: "GRDB.swift")],
+            dependencies: ["Storage", "PlainSQLite"],
             resources: [.copy("Goldens"), .copy("Fixtures")],
             swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
         ),

@@ -1,4 +1,4 @@
-// Step 2 backend (lane K), private to Backend/. Design section 4.
+// The SQLite backend, private to Backend/. Design section 4.
 
 import SQLite3
 import Synchronization

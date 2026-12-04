@@ -1,7 +1,6 @@
 // BACKEND CONTRACT (design section 1). See Database.swift for the change rule.
 
 import Foundation
-import GRDB
 
 /// A file database in WAL mode: one writer, up to `databaseReaderCount` (5) concurrent readers.
 ///
@@ -9,33 +8,17 @@ import GRDB
 /// other statement (Plain registers `plain_sync_tracking` there and sets `synchronous`). Queue
 /// labels are `<label>.writer` and `<label>.reader.N`.
 ///
-/// Step 1: a `GRDB.DatabasePool` with `Configuration.label` and `prepareDatabase`, and GRDB's
-/// defaults otherwise, as `AppDatabase` builds it today.
-///
-/// Step 2: `NativeDatabasePool`: a writer connection and a lazy pool of READONLY readers, each on
-/// its own serial queue.
+/// `NativeDatabasePool`: a writer connection and a lazy pool of READONLY readers, each on its own
+/// serial queue.
 package final class DatabasePool: DatabaseWriter {
-    /// The backend this writer forwards to: `GRDBWriterAdapter` (step 1) or the native writer.
+    /// The native writer this one forwards to.
     let base: any DatabaseWriter
 
-    package convenience init(path: String, label: String, prepare: @escaping @Sendable (Database) throws -> Void) throws {
-        try self.init(path: path, label: label, backend: .default, prepare: prepare)
+    package init(path: String, label: String, prepare: @escaping @Sendable (Database) throws -> Void) throws {
+        base = try NativeDatabasePool(path: path, label: label, prepare: prepare)
     }
 
-    /// Lane K: both backends side by side; tests choose one.
-    init(path: String, label: String, backend: BackendKind, prepare: @escaping @Sendable (Database) throws -> Void) throws {
-        switch backend {
-        case .native:
-            base = try NativeDatabasePool(path: path, label: label, prepare: prepare)
-        case .grdb:
-            var configuration = Configuration()
-            configuration.label = label
-            configuration.prepareDatabase { db in try prepare(Database(grdb: db)) }
-            base = GRDBWriterAdapter(pool: try mapGRDBErrors { try GRDB.DatabasePool(path: path, configuration: configuration) })
-        }
-    }
-
-    /// Lane K tests: a native pool with test hooks.
+    /// Tests: a native pool with test hooks.
     init(native: NativeDatabasePool) {
         base = native
     }

@@ -141,7 +141,7 @@ extension AddressBarData {
     }
 }
 
-/// The app's address-bar data: GRDB history and favorites (Storage), the user's engine
+/// The app's address-bar data: history and favorites (Storage), the user's engine
 /// (settings), and the engine's suggestion endpoint (`SuggestionClient`).
 ///
 /// It starts empty and works before the database is open: `attach` hands it the database once

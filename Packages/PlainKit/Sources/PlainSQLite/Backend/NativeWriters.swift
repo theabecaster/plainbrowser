@@ -1,4 +1,4 @@
-// Step 2 backend (lane K), private to Backend/. The two `DatabaseWriter`s over the C API that
+// The SQLite backend, private to Backend/. The two `DatabaseWriter`s over the C API that
 // `DatabasePool` and `InMemoryDatabase` forward to (design sections 2 to 4).
 
 import Foundation
@@ -145,7 +145,7 @@ private func nativeObservation<Value: Sendable & Equatable>(
         let task = Task {
             let box = ObserverBox()
             do {
-                try await writer.run(.writeWithoutTransaction) { db in db.native!.addObserver(box, tracking: tables) }
+                try await writer.run(.writeWithoutTransaction) { db in db.native.addObserver(box, tracking: tables) }
                 defer { writer.queue.async { writer.onQueueNow { $0.removeObserver(box) } } }
                 var last: Value?
                 while true {

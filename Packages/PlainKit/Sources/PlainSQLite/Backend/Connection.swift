@@ -1,4 +1,4 @@
-// Step 2 backend (lane K), private to Backend/. One SQLite connection over the C API: setup
+// The SQLite backend, private to Backend/. One SQLite connection over the C API: setup
 // (design section 2), statements and caches (section 5), transactions and cancellation checks
 // (section 3), change tracking and post-commit delivery (section 4).
 
@@ -384,8 +384,7 @@ final class NativeConnection {
         }
     }
 
-    /// Backend SQL (transactions, pragmas, schema queries): cached, never reported to the binding
-    /// tap, as GRDB's own statements were not in step 1.
+    /// Backend SQL (transactions, pragmas, schema queries): never reported to the binding tap.
     /// Backend-internal SQL that is not kept prepared: setup PRAGMAs and transaction control.
     /// GRDB prepares these per use too; keeping them cached on every connection cost more memory
     /// than GRDB for a sub-microsecond gain.

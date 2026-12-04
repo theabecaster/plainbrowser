@@ -1,5 +1,5 @@
 // The one SQLite call Swift cannot make: sqlite3_db_config is variadic, and Swift does not import
-// C variadic functions. Lane K's backend calls it through this shim (design section 2, connection
+// C variadic functions. The backend calls it through this shim (design section 2, connection
 // setup step 3).
 
 #ifndef PLAIN_SQLITE_SHIM_H

@@ -1,4 +1,4 @@
-// Step 2 backend (lane K), private to Backend/. Design section 2, "Reader pool".
+// The SQLite backend, private to Backend/. Design section 2, "Reader pool".
 
 import Foundation
 import Synchronization

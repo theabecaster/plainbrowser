@@ -1,4 +1,4 @@
-// Step 2 backend (lane K), private to Backend/. Design section 2, "One owner per connection".
+// The SQLite backend, private to Backend/. Design section 2, "One owner per connection".
 
 import Foundation
 import SQLite3

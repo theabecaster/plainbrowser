@@ -37,7 +37,12 @@ The lead reconciles the plan with these. Each has a reason.
 | Phase 1: the owner gets each report by email | The owner gets a push, and the evidence is on a review page | Email needs a mail provider, DNS and a secret, and would carry message text outside Plain. The page reads from the server only. The server already speaks APNs |
 | Review page in phase 2 | A minimal review page in phase 1 (queue, report, actions, invites). Phase 2 adds nothing to it except more history | By hand needs somewhere to read verified evidence; email cannot show verification |
 | At most 10 reports a day | 10 a day, plus a separate allowance for severe categories (section 5.2) | Reporting must always work for severe harm |
-| Response within 24 hours | 24 hours for all reports; 4 hours for severe ones during the owner's covered hours | Severe reports cannot wait a day |
+| Response within 24 hours | 24 hours for all reports; 4 covered hours for S1 ones; targets suspended while the away switch is on | Severe reports cannot wait a day; one person sleeps |
+| Phase 2: warning, 7-day ban, account ban | The ladder in phase 1 | The alpha needs it as soon as reports arrive |
+| A report sends the chosen messages and up to 20 around them | Up to 20 around each chosen one, 50 items at most | Context for a message in a thread needs both sides |
+
+These are proposals of this spec, not owner approvals; the lead takes them to the owner with the
+plan update.
 
 ## 3. What is not allowed
 
@@ -70,12 +75,13 @@ Report categories in the app map to rules. The reporter picks one:
 | Child safety | 1 | S1 | Yes |
 | Threats or self-harm | 2 | S1 | Credible threats of violence only; the reviewer decides |
 | Harassment | 3 | S2 | No |
-| Private images or information | 4 | S1 for intimate images, S2 otherwise (the reviewer sets) | Intimate images only |
+| Intimate images shared without consent | 4 | S1 | Yes |
+| Private information shared to hurt someone | 4 | S2 | No |
 | Unwanted sexual content | 5 | S2 | No |
 | Spam or scam | 6 | S2 | No |
 | Something else | 7, 8, 9 | S2 | No |
 
-The reporter's choice sets the first response class; the reviewer may change it. Choosing S1
+The category sets the first response class; the reviewer may change it. Choosing S1
 falsely repeatedly counts toward the reporter's warning (5.2). An optional note, at most 280
 characters, goes with the report. The severe column is the one decision table for "severe"; the
 ladder in section 7 uses it and nothing else.
@@ -100,7 +106,7 @@ rate_limited` with `retry_after_s`, performs nothing, and queues nothing.
 | Limit | New account | Older account | Notes |
 |---|---|---|---|
 | Messages a minute, per account | 30 | 30 | Plan |
-| Requests a day (first message to someone who has not accepted you; one message, text only) | 20 | 50 | Plan gives 20 for new. Counted per distinct new recipient |
+| Requests a day (first message to someone who has not accepted you; one message, text only) | 20 | 50 | Plan gives 20 for new. Every request sent counts. A second request to someone whose first is pending, deleted or declined is refused. A stranger group add counts as a request as well as an add |
 | Groups created a day | 3 | 10 | |
 | Members added to groups a day | 30 | 100 | Adds of someone who has not accepted you become requests (plan) |
 | Members in a group | 32 | 32 | Plan; enforced under a lock (4.1) |
@@ -118,7 +124,7 @@ action stands) or after it (the action was valid when it ran). Nothing in betwee
 
 | Order | Lock | Taken by |
 |---|---|---|
-| 1 | `FOR UPDATE` on the sender's `account_guard` row | Every limited action (send, request, group create, group add, report, invite redeem). It serializes that account's quota checks, so two concurrent sends cannot both pass a summed counter. Message rate is 30 a minute, so the cost is small |
+| 1 | `FOR UPDATE` on the sender's `account_guard` row | Every limited action (send, request, group create, group add, report, invite mint and redeem, handle lookup). It serializes that account's quota checks, so two concurrent sends cannot both pass a summed counter. Message rate is 30 a minute, so the cost is small |
 | 2 | `FOR SHARE` on the sender's `accounts` row | The same actions, to read the send ban and holds. A sanction takes `FOR UPDATE` on it |
 | 3 | `FOR SHARE` on the pair's `block_pairs` row | A send to a recipient. The row is created first with `INSERT ... ON CONFLICT DO NOTHING` (race-safe at first contact). A block or unblock takes `FOR UPDATE` on it |
 | 4 | `FOR UPDATE` on the `conversations` row, then a member count | Group add and creation; a leave or removal takes the same lock |
@@ -139,8 +145,8 @@ one injected clock.
 
 Tests: a table-driven Go test per row (just under, at, over, bucket rollover, the 7-day
 boundary exactly) with the fake clock. Two-worker tests: send racing a ban, send racing a
-block (including the first contact of the pair), 33 concurrent adds to a 31-member group (two
-succeed), 10 parallel sends against the 30 a minute limit, invite cap racing.
+block (including the first contact of the pair), 33 concurrent adds to a 31-member group (one
+succeeds), 10 parallel sends against the 30 a minute limit, invite cap racing.
 
 ## 5. Reports and the flood limits
 
@@ -187,7 +193,9 @@ force rename, or dismissal.
 | Evidence storage | Attachment copies are deduplicated by attachment id (one copy, reference counted). At most 300 MB of copies per reporting account in any 90 days. A `reports_bytes` total over its budget (default 20 GB) raises a WARN |
 | A reporter with 5 or more dismissals marked `malicious` in 30 days | Their reports still arrive and sort below others; the reporter gets a warning notice (7.4). Reporting is never switched off |
 | False S1 | Three false S1 reports in 30 days make that reporter's S1 reports start as S2 until reviewed. Another reporter's S1 report on the same account is S1 regardless |
-| Overload | If more than 50 S2 reports are open, the page groups them by reported account (triage view). S1 has its own queue and is never behind S2 |
+| Admission | At most 200 reports an hour for the whole server. Above that, new reports still arrive and are stored as text evidence, but attachment copying is deferred to a job that runs at most 10 copies a minute |
+| Storage cap | `reports_bytes` has a hard cap (default 20 GB). At the cap, reports keep their text evidence and show "Attachment copy unavailable"; nothing is refused. A reporter at their 300 MB cap gets the same |
+| Overload | If more than 50 S2 reports are open, the page groups them by reported account (triage view) and the S2 target is suspended until the count is under 50, which the page shows. S1 has its own queue and is never behind S2 |
 
 Over the daily cap: `429 rate_limited`; the app says "You can send more reports tomorrow. You
 can still block."
@@ -203,15 +211,18 @@ can still block."
    the report. A copy that fails because the source is gone shows "Attachment no longer
    available".
 3. The owner is alerted (6.5).
-4. **Protective hold.** If 3 or more distinct reporters each report the same account within 24
-   hours, each from an account over 7 days old, each with at least one Verified item sent by that
-   account, the server holds that account's requests and stranger group adds (existing
-   conversations are untouched) until the owner reviews, or 72 hours pass. On any disposition the
-   server recounts the qualifying reports that remain; the hold ends only if fewer than 3 are
-   left. Cooldown: after a hold ends by dismissal, the same account cannot be held again unless
-   at least one reporter outside the earlier set reports it. The owner can also set or release a
-   hold by hand (at most 72 hours, renewable by the owner). The hold judges no content and
-   cannot ban.
+4. **Protective hold.** A small state machine per account: `none`, `held`, `cooling`.
+   - `none` to `held`: 3 or more distinct reporters, each from an account over 7 days old, each
+     with a Verified item sent by that account, reported it within 24 hours, and none of those
+     reports was already consumed by an earlier hold. The server records them as the hold's
+     **trigger reports**. The account's requests and stranger group adds are held (existing
+     conversations are untouched).
+   - `held` to `cooling`: when the owner releases it, when any disposition leaves fewer than 3
+     qualifying trigger reports, or after 72 hours. The trigger reports stay consumed.
+   - `cooling` to `none`: 14 days later. During `cooling` a new hold needs 3 qualifying
+     reports that are all new (not consumed), from reporters outside the earlier set.
+   - The owner can set a hold by hand (at most 72 hours, renewable) and release it.
+   The hold judges no content and cannot ban.
 
 ## 6. The review page
 
@@ -272,8 +283,10 @@ the reviewer weighs it.
 Run at receipt (5.3) and stored. For each item, in order; any failure gives "Not verified:
 <step>".
 
-1. The manifest signature verifies; the item's hash and role are in it; the item is at most 37
-   days old by its sender-claimed time.
+1. The manifest signature verifies; the item's hash and role are in it; the reporter's device
+   received the item at most 37 days before the report (the device's own receipt time, which
+   the reporter signs; it only bounds how old reported items can be), and the sender-claimed
+   time is within the protocol's skew bounds of that receipt time.
 2. The envelope's signed context names this `conversation_id`, the reporter's own device as
    the recipient, and a membership version at which the sender and the reporter were members
    (from `member_history`).
@@ -287,11 +300,12 @@ Accepted limit: someone who holds a revoked device's private key could forge ite
 to before its revocation; that needs the key and a reporter's device sealed to it, and is not
 defended further.
 
-**Sanction rule.** A warning, send ban or ban against an account needs at least one chosen item
-sent by that account that passed all five steps, or two reports from different reporters each
-with such an item. Items already counted in an upheld incident within 180 days do not count
+**Sanction rule.** A warning, send ban or ban against an account names the **offending items**
+(chosen items the moderator judged to violate the cited rule) and needs at least one that
+passed all five steps, or two reports from different reporters each with such an item. Items already counted in an upheld incident within 180 days do not count
 again: a sanction contribution is identified by `(sender account, sender device, client message
-id)`. Without that, the page offers dismissal, a hold, and for profile reports the actions of
+id)`, recorded in `sanction_contributions` under a unique constraint, so two concurrent
+incidents cannot both count one message (the second action fails and reloads). Without that, the page offers dismissal, a hold, and for profile reports the actions of
 5.1.
 
 ### 6.4 Actions
@@ -299,8 +313,9 @@ id)`. Without that, the page offers dismissal, a hold, and for profile reports t
 A report belongs to an **incident**: reports about the same reported account and conversation,
 merged by 5.2 or by the owner. A report naming several accounts has one disposition per
 account, over the same immutable items. An action names the incident `revision` the moderator
-saw; if a report was appended since, the action is refused with "New evidence arrived" and the
-page reloads. Otherwise it applies to one reported account in one transaction that updates every
+saw and disposes of that revision. Evidence appended after it goes to a new linked incident
+revision, shown as "New evidence arrived" without blocking the action; at the 100-item cap a
+further report becomes a separate report. The action applies to one reported account in one transaction that updates every
 report of the incident, writes the action log and the ledger entry, and sets reporter statuses.
 `split` separates reports of one incident when they are distinct offenses.
 
@@ -364,9 +379,10 @@ three-person group where the reporter is obvious is an accepted limit.
 - **Covered hours.** A server setting, the owner's local window (default 07:00 to 23:00, section 10). It
   only shapes S1 reminders (6.5) and the target in section 10.
 - **Away switch.** The owner can set "away until" (at most 7 days ahead). While away: redeeming
-  invite codes is refused (`invite_required`), requests from accounts under 14 days old are
-  refused, and stranger group adds are refused. Existing conversations are untouched, so
-  reports still arrive; the switch lowers new inflow only. The page shows it on every screen.
+  invite codes is refused (`invite_required`), requests and stranger group adds from accounts
+  under 14 days old are refused. Older accounts' requests, and every existing conversation, go
+  on, so reports still arrive; the switch lowers new inflow only. On return, every open report is
+  due 4 covered hours after the owner turns the switch off. The page shows it on every screen.
 
 ### 7.5 Ban evasion
 
@@ -381,6 +397,11 @@ are the invite code (with the inviter chain: a replacement account needs a new i
 member whose own codes are put on hold when someone they invited is banned), the account cap,
 and the limits of section 4. The privacy text must say tombstones exist (lawyer's read).
 
+**Accepted limit: delete before the report.** An account that deletes itself before any report
+leaves nothing to sanction; Delete Account (5.1.1(v)) is the price. A replacement account that
+a person creates while a pending case is open is not banned by the verdict (only sign-up checks
+the hashes); the owner handles it by hand through the invite chain.
+
 **Delete before the verdict.** If an account with an open incident deletes itself, the server
 writes a *pending case* (the same hashes, the handle, the incident id, an expiry equal to the
 incident's last report expiry). The evidence stays verified, because verification was stored
@@ -392,7 +413,7 @@ and the owner gets a WARN.
 ### 7.6 Lifting and appeals
 
 By email to the support address. The owner answers within 14 days and re-reviews once; appeals
-are accepted for 60 days after the action. The outcome is final. Lifting a ban (a `lift`
+are accepted until the evidence expires (section 9). The outcome is final. Lifting a ban (a `lift`
 sanction entry with the next `sanction_version`) deletes the tombstone, clears `banned_at` and
 unreserves the handle, and replays in a restore like any sanction.
 
@@ -408,7 +429,7 @@ member; the owner seeds the first.
 | Who mints | The owner, unlimited. A member whose account is at least 7 days old: up to 3 active codes and 3 new codes a week. Newer members: none (the "Invite codes" row of section 4) |
 | Redeeming | After the sign-in and before the handle. Failures: `invite_invalid`, `invite_required` |
 | Attempt limit | 5 failed codes an hour per account-in-sign-up, 20 an hour per source address. No global switch-off. After 500 failures in a day the server adds a 2-second delay to every redeem attempt until the day ends, which keeps real members able to redeem |
-| Linkage | Each account records its inviter; when an account is banned, its inviter's unused codes are put on hold until the owner releases them |
+| Linkage | Each account records its inviter. When an account is banned, its inviter gets `invites_restricted`: its unused codes are held and it cannot mint, checked atomically at mint and redeem, until the owner releases it |
 | Cap | `max_accounts`, default 200 in the alpha. Redeeming takes `FOR UPDATE` on a one-row counter, so the cap cannot be passed by concurrent redeems |
 | Lifting | Only the owner, with the setting `invite_gate=off`, and only after every item of plan section 10 and the external crypto review. The server never lifts it by itself, and the gate is on by default in `prod` |
 
@@ -433,26 +454,34 @@ confirmation; the retention job skips it. It exists for apparent child abuse mat
 whatever the lawyer's read names. The owner reviews every hold every 30 days (an alert fires);
 a hold ends only when the owner releases it after the lawyer's written advice, and its end
 starts a 7-day countdown to deletion. The lawyer's read, before the first public build,
-supplies the written child-safety procedure (what to preserve, what to report and where, who
-may view). Until then the alpha has no public users, and the spec's rule is: do not copy,
-forward or download the material outside the review page.
+supplies the final written child-safety procedure (what to preserve, what to report and where,
+who may view), which replaces the alpha procedure below.
 
-Appeals after the 90 days have only the action log; the reply says so.
+Appeals are accepted until the evidence expires (at most 90 days after the report); one made
+later is decided on the action log, and the reply says so.
+
+**Alpha procedure for apparent child abuse material**, which exists before the alpha accepts
+any report: (1) do not copy, forward or download it outside the review page; (2) set legal
+hold on the incident; (3) ban the account at step 3; (4) contact the escalation contact the
+owner has named (the lawyer of plan section 10) the same day, and follow their instruction on
+reporting to the authorities; (5) write the date and action in the action log. The owner names
+the contact before the first alpha build (Open questions).
 
 ## 10. Response times
 
 | Event | Target |
 |---|---|
 | Receipt to the reporter | At once, automatic (`received`) |
-| S1 class | Deadline = report time plus 4 hours when the report arrives inside covered hours; otherwise the start of the next covered window plus 4 hours |
+| S1 class | 4 hours of covered time after the report: only hours inside the covered window count. A report at 22:59 with a 07:00 to 23:00 window is due at 10:59 |
 | S2 class | 24 hours after the report (plan) |
 | Appeals | 14 days |
 
 Covered hours are a setting: an IANA time zone and a window, default 07:00 to 23:00 in the
 owner's zone. Times use Go's time zone database, so a daylight-saving change moves the window
 with the clock; a fixture covers the changeover days. With the default, the longest S1 wait is
-8 hours of night plus 4, which is 12 hours. A different window changes that bound: it is
-24 minus the window's length, plus 4.
+8 hours of night plus 4, which is 12 hours. A different window changes that bound: it is 24 minus
+the window's length, plus 4. S1 reminders run inside the window only. A missed push is covered
+by the morning and evening check, so the alpha's honest S1 promise is the 12-hour bound.
 
 The process is one person: open the page in the morning and the evening, and act at once on an
 S1 push. A failed push is covered by that routine and by the overdue alert. The alpha
@@ -519,13 +548,26 @@ public wording together, or lists any not accepted as a phase 0 blocker:
 
 ## Open questions for the owner
 
-1. **A second moderator before the first public build.** One person cannot cover an S1 target
+1. **The escalation contact for child-safety reports.** The alpha procedure (section 9) needs a
+   named person (the lawyer of plan section 10) before the first alpha build, because the
+   Child safety category accepts reports from day one. Recommendation: name the lawyer now.
+2. **A second moderator before the first public build.** One person cannot cover an S1 target
    every day. The `moderators` table supports a second person. Recommendation: name a trusted
    second person who can act on S1 reports before the invite gate lifts. Nothing in the alpha
    needs this.
 
 ## Review history
 
+- 2026-12-04, round 3 (Codex, 12 blocking, 3 polish; the last round): fixed in text: evidence
+  age from the reporter's receipt time, frozen-revision actions, offending items with a unique
+  contribution constraint, stranger adds charged to both limits, invite minting restriction,
+  hold state machine with consumed triggers, appeal and evidence windows aligned, alpha
+  child-safety procedure, covered-time S1 deadline, flood admission and storage caps, split
+  categories, deviations listed as proposals. **Left as accepted limits, not fixed:** an account
+  that deletes itself before any report cannot be sanctioned, and a replacement account made
+  during a pending case is handled by hand (7.5); block cleanup against coalesced notification
+  jobs relies on the notification design's recompute rule and the residual race of operations
+  4.6; no second moderator covers nights in the alpha (section 10).
 - 2026-12-04, round 2 (Codex, 13 blocking, 3 polish): verification stored at receipt so
   deletion cannot defeat a verdict; client keeps envelopes 37 days; sanction contributions
   deduplicated by sender message; incident revisions; quota guard row and lock order; flood and

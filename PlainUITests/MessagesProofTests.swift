@@ -46,6 +46,10 @@ final class MessagesProofTests: XCTestCase {
         let conversation = app.descendants(matching: .any)["proofConversation"]
         XCTAssertTrue(conversation.waitForExistence(timeout: 15))
         pause(capturing ? 1.5 : 0.5)
+        let still = XCTAttachment(screenshot: app.screenshot())
+        still.name = "zoom-conversation"
+        still.lifetime = .keepAlways
+        add(still)
         let back = app.buttons["back"]
 
         // 1. Back button.

@@ -145,10 +145,11 @@ public final class TabGalleryTransition {
         if fadesIntoCard, !crossfades { wrapper.alpha = Self.cardFade(progress(of: start)) }
     }
 
-    /// The moving page's opacity at `progress` when it fades into the card: whole until 60% of
-    /// the way, gone on landing, eased.
+    /// The moving page's opacity at `progress` when it fades into the card: whole for the first
+    /// quarter, then the card's picture comes through as the page shrinks (so a finger dragging
+    /// it back sees where it lands), gone just before landing, eased.
     private static func cardFade(_ progress: CGFloat) -> CGFloat {
-        let t = min(max((progress - 0.6) / 0.4, 0), 1)
+        let t = min(max((progress - 0.25) / 0.7, 0), 1)
         return 1 - t * t * (3 - 2 * t)
     }
     #endif

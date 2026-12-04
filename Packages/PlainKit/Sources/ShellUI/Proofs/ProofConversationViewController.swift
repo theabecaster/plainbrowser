@@ -44,6 +44,8 @@ final class ProofConversationViewController: UIViewController, UICollectionViewD
 
     private(set) var messages: [ProofMessage]
     private var images: [UUID: UIImage] = [:]
+    /// A Delete picked in a message's menu, done when the menu has closed.
+    private var pendingDelete: UUID?
     /// The card the moving page stands in for (`setThumbnailHidden`).
     private var hiddenID: UUID?
     private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: Self.layout())
@@ -214,11 +216,25 @@ final class ProofConversationViewController: UIViewController, UICollectionViewD
                 })
             }
             let delete = UIAction(title: "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
-                self?.delete(id)
+                // Once the menu's preview has gone back into the cell: one card leaves, not two.
+                self?.pendingDelete = id
             }
             delete.accessibilityIdentifier = "proofDeleteMessage"
             actions.append(delete)
             return UIMenu(children: actions)
+        }
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView, willEndContextMenuInteraction configuration: UIContextMenuConfiguration,
+        animator: (any UIContextMenuInteractionAnimating)?
+    ) {
+        guard let id = pendingDelete else { return }
+        pendingDelete = nil
+        if let animator {
+            animator.addCompletion { [weak self] in self?.delete(id) }
+        } else {
+            delete(id)
         }
     }
 
@@ -281,8 +297,9 @@ extension ProofConversationViewController: CardZoomSource {
     /// The card's picture has no edge of its own.
     func thumbnailBorder(for id: UUID) -> (width: CGFloat, color: CGColor?) { (0, nil) }
 
-    /// The list zooms as one surface with the card, as the switcher's cards do; the header fades.
-    var transitionContent: [UIView] { [collectionView, header, headerGround] }
+    /// The list zooms as one surface with the card, as the switcher's cards do; the header's
+    /// controls fade. Its paper ground stays, so the zoomed list never runs under the status bar.
+    var transitionContent: [UIView] { [collectionView, header] }
 
     func setTransitionLock(_ locked: Bool) {
         collectionView.isScrollEnabled = !locked

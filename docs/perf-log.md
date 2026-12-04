@@ -9,6 +9,8 @@ median of each test's iterations. SHA ends in `-dirty` when the tree had uncommi
 - `device` rows come from the phone and are held to `perf/budgets.json`.
 - `sim-ab` rows are a pair from an interleaved A/B on one simulator (base, then the change),
   with only the tests that were run; the gate does not read them.
+  Since 2026-12-04 `scripts/perf-ab.sh` writes them: the pooled median of every round's
+  iterations, the verdicts in the result cell (docs/research/sim-accuracy.md).
 
 Columns: launch = cold launch until responsive (ms), field = `main` to search field focused (ms),
 hitch = page scroll hitch ratio (ms/s), gallery = tabs button to gallery settled (`gallery.show`, ms),

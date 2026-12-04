@@ -125,3 +125,22 @@ scripts/matrix.sh --full                                        # every row, bef
   On 2026-11-28 each step there took under 1.5 s, its wait for idle included
   (`SearchSheetIdleTests`; see the polish backlog). The full run, with every capture test,
   takes more than an hour.
+
+## Device pass (once, at the end)
+
+Since 2026-12-04 the owner keeps the Duo for the end: lanes gate on the simulator
+(`scripts/perf-ab.sh`, docs/research/sim-accuracy.md) and never wait for the device. When the owner
+offers the Duo, the lead runs these once, in this order, and nothing else needs it:
+
+1. `scripts/perf-gate.sh --device`: the absolute budgets and the ratchet, and the two hitch ratios
+   (page scroll, heavy dark page), which a simulator cannot record.
+2. Launch on the phone: the cold-launch numbers in that run are the real ones (the simulator reads
+   them 2 to 3 times slower and moves them with host load).
+3. A long session (10 minutes of browsing and tab switching): thermal throttling and sustained speed.
+4. Feel by hand: bar swipe, gallery, pull gestures and scrolling under a real finger (touch
+   latency), haptics on the Taptic Engine, the 120 Hz cadence on both screens.
+5. The Duo's hardware: folding and unfolding on the real hinge, both screens (Device Hub only
+   simulates them).
+6. Memory pressure: many heavy tabs until iOS warns or reclaims WebKit's processes (no jetsam on a
+   simulator).
+7. Cellular: a page load and a sync on cellular, and in Low Data Mode.

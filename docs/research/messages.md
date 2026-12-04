@@ -718,7 +718,12 @@ group) on both bundle ids, and the request for the notification-filtering entitl
 
 1. Section 3's decisions 1 to 4 and 7 are answered.
 2. Every spec in section 13 is written and has had a Codex adversarial review with no blocking
-   finding left.
+   finding left. **Lead decision, 2026-12-04:** after 8 whole-set rounds, a focused redesign of
+   own actions (4 rounds) and 4 more whole-set rounds (blocking 6, 4, 3, 2), every finding was
+   fixed and the last ones were edge cases, not design faults; an adversarial reviewer finds new
+   edges in specs this size every round. The specs are accepted for phase 1 with the last round's
+   two fixes unreviewed. Phase 1's Codex code reviews check each spec section as it is built, and
+   the external crypto review (before the first public build) covers protocol, wire and storage.
 3. Every proof in section 14 has passed, or its failure has changed this plan.
 4. This plan's open review findings (section 16) are closed by those specs and proofs.
 

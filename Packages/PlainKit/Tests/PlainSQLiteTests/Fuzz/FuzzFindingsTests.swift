@@ -111,4 +111,25 @@ import Testing
             #expect(columns == ["id", "x", "y"])
         } when: { Self.isNative }
     }
+
+    /// Z6. A statement run after its `write` was rolled back from inside (`INSERT OR ROLLBACK`)
+    /// throws "Transaction was aborted" on both backends, and SQLite runs it all the same: here
+    /// `PRAGMA foreign_keys = OFF` takes effect. GRDB's cached statements follow the new setting;
+    /// the step 2 backend's keep enforcing the foreign key they were compiled with.
+    @Test func cachedStatementsFollowAForeignKeysPragma() async throws {
+        let database = try TestDatabase(.memory)
+        try database.writer.bootstrapWrite { db in
+            try db.execute(sql: "PRAGMA foreign_keys = ON; CREATE TABLE p (id INTEGER PRIMARY KEY); CREATE TABLE c (pid REFERENCES p(id)); CREATE TABLE u (id INTEGER PRIMARY KEY); INSERT INTO u VALUES (1)")
+        }
+        let insert: @Sendable (Database) throws -> Void = { db in try db.cachedStatement(sql: "INSERT INTO c VALUES (?)").execute(arguments: [5]) }
+        await #expect(throws: DatabaseError.self) { try await database.writer.write(insert) }
+        _ = try? await database.writer.write { db in
+            _ = try? db.execute(sql: "INSERT OR ROLLBACK INTO u VALUES (1)")
+            _ = try? db.execute(sql: "PRAGMA foreign_keys = OFF")
+        }
+        #expect(try await database.writer.read { db in try Int.fetchOne(db, sql: "PRAGMA foreign_keys") } == 0)
+        try await withKnownIssue("Z6: a cached statement keeps the foreign key check it was compiled with") {
+            try await database.writer.write(insert)
+        } when: { Self.isNative }
+    }
 }

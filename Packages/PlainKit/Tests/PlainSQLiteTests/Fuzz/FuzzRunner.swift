@@ -259,7 +259,10 @@ final class FuzzRunner: Sendable {
                 shared.schemaCacheIsUncertain.withLock { $0 = false }
             }
             outcome.transcript += shared.drain()
-            if case .failure(let error) = result { outcome.transcript.append("  threw \(fuzzRender(error))") }
+            if case .failure(let error) = result {
+                let onReader: Bool = if kind == .pool, op.isRead { true } else { false }
+                outcome.transcript.append("  threw \(fuzzRender(error, onReader: onReader))")
+            }
             let callbacks = env.callbackLog.withLock { log in
                 defer { log.removeAll() }
                 return log
@@ -361,7 +364,7 @@ final class FuzzRunner: Sendable {
                 shared.add("  [\(index)] \(try run(statement, db, env, schemaCacheIsUncertain: uncertain))")
             } catch {
                 failure = error
-                shared.add("  [\(index)] ! \(fuzzRender(error))")
+                shared.add("  [\(index)] ! \(fuzzRender(error, onReader: kind == .read && !isWriterConnection))")
             }
             let isInside = db.isInsideTransaction
             if wasInside && !isInside { leftTransaction = true }
@@ -632,6 +635,27 @@ extension FuzzOp {
     var changesData: Bool {
         switch self {
         case .write, .writeWithoutTransaction, .bootstrapWrite, .observe: true
+        default: false
+        }
+    }
+}
+
+/// A write refused on a pool reader. Which error says so depends on the reader the pool hands
+/// out: one whose schema is stale cannot load the new one for a write and answers "no such
+/// table" (both backends do, lane Z checked); a fresh one answers "attempt to write a readonly
+/// database". The backends need not pick the same reader, so the two count as one answer.
+func fuzzRender(_ error: any Error, onReader: Bool) -> String {
+    if onReader, let error = error as? DatabaseError,
+       error.extendedResultCode == 8 || (error.extendedResultCode == 1 && (error.message ?? "").hasPrefix("no such table")) {
+        return "refused on a reader (read-only, or no such table)"
+    }
+    return fuzzRender(error)
+}
+
+extension FuzzOp {
+    var isRead: Bool {
+        switch self {
+        case .read, .bootstrapRead: true
         default: false
         }
     }

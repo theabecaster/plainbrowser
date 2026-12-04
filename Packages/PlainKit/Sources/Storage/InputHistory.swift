@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 
 /// Adaptive history, like Firefox's `moz_inputhistory`: which page the user picked from the
 /// address bar after typing what. Next time, typing text that starts the same way makes that page
@@ -44,12 +44,19 @@ enum InputHistory {
             LIMIT ?
             """)
         // Every string that starts with `inputKey` sorts below it plus the highest code point.
-        let rows = try Row.fetchAll(statement, arguments: [inputKey, inputKey + "\u{10FFFF}", FixedChoices.inputHistoryMatches])
-        return rows.compactMap { row in
-            guard let url = URL(string: row["url"]) else { return nil }
-            return PageCandidate(
-                url: url, title: row["title"], frecency: row["frecency"], isFavorite: false, adaptiveUse: row["use"])
+        let cursor = try Row.fetchCursor(
+            statement, arguments: [inputKey, inputKey + "\u{10FFFF}", FixedChoices.inputHistoryMatches])
+        var pages: [PageCandidate] = []
+        // Read by position while the cursor is on the row: url, use, title, frecency. Strictly
+        // (`Row.strictValue`): a stored value of the wrong type traps, it is never read as another.
+        while let row = try cursor.next() {
+            guard let url = URL(string: row.strictValue(at: 0)) else { continue }
+            let use: Double? = row.strictValueIfPresent(at: 1)
+            let title: String? = row.strictValueIfPresent(at: 2)
+            let frecency: Double? = row.strictValueIfPresent(at: 3)
+            pages.append(PageCandidate(url: url, title: title, frecency: frecency, isFavorite: false, adaptiveUse: use))
         }
+        return pages
     }
 
     /// Ages every pick by `days` days of decay and forgets the faint ones.

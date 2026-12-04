@@ -16,17 +16,12 @@ import PlainSQLite
 // - Calling an unported function from ported code: `f(…, in: db.grdb)` with `// BRIDGE` on the line.
 // - Each lane edits only its own Shims file and its own source files.
 //
-// Lane B's functions called from another lane's file (grep of the `db`-taking functions, 2026-12-04):
-// - `AppDatabase.favoriteMatches(_:limit:in:)` (Favorites): History (A).
-// - `AppDatabase.readingListMatches(_:limit:in:)` (ReadingList): History (A).
-// - `SyncSchema.recordHistoryClear(url:from:to:in:)` (Sync; kept there as an extension when
-//   `SyncSchema` moved to lane M's file): History (A).
-// - `AppDatabase.historyClears(in:)` (Sync): History (A).
-//
-// Also here until the other lanes land:
-// - `HistoryRecorder.afterBufferedWrites(on:_:)`: Sync's caller is ported and hands a PlainSQLite
-//   writer's closure, while lane A's `afterBufferedWrites` still takes a GRDB-writer closure.
-// - `TabSessionWriter.apply(_:written:archiveLimit:in:)`: ComplexityCurveTests (A) calls it.
+// What is left, now that lanes M, A and B are all ported: only forms that tests in lane A's files
+// still call with `db.grdb` (marked `// BRIDGE` there). Storage's own code calls the PlainSQLite
+// forms directly.
+// - `AppDatabase.favoriteMatches(_:limit:in:)`: ImportTests.
+// - `AppDatabase.readingListMatches(_:limit:in:)`: OmniboxPerformanceTests.
+// - `TabSessionWriter.apply(_:written:archiveLimit:in:)`: ComplexityCurveTests.
 
 extension AppDatabase {
     static func favoriteMatches(
@@ -38,16 +33,6 @@ extension AppDatabase {
     static func readingListMatches(_ query: HistoryQuery, limit: Int, in db: GRDB.Database) throws -> [PageCandidate] {
         try readingListMatches(query, limit: limit, in: db.plain)
     }
-
-    static func historyClears(in db: GRDB.Database) throws -> [SyncedHistoryClear] {
-        try historyClears(in: db.plain)
-    }
-}
-
-extension SyncSchema {
-    static func recordHistoryClear(url: String?, from: Date?, to: Date, in db: GRDB.Database) throws {
-        try recordHistoryClear(url: url, from: from, to: to, in: db.plain)
-    }
 }
 
 extension TabSessionWriter {
@@ -55,17 +40,5 @@ extension TabSessionWriter {
         _ batch: [TabChange], written: TabSession?, archiveLimit: Int, in db: GRDB.Database
     ) throws -> WriteResult {
         try apply(batch, written: written, archiveLimit: archiveLimit, in: db.plain)
-    }
-}
-
-extension HistoryRecorder {
-    /// `afterBufferedWrites` for a ported caller: `operation` runs on `writer`, the PlainSQLite
-    /// handle on the same database, at the same place in the history writer's chain. Lane A's
-    /// ported `afterBufferedWrites` replaces this at close-out.
-    func afterBufferedWrites(
-        on writer: any PlainSQLite.DatabaseWriter,
-        _ operation: @escaping @Sendable (any PlainSQLite.DatabaseWriter) async throws -> Void
-    ) async throws {
-        try await afterBufferedWrites { (_: any GRDB.DatabaseWriter) in try await operation(writer) }
     }
 }

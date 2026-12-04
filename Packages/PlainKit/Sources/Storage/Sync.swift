@@ -709,7 +709,7 @@ extension AppDatabase {
         case .historyPage, .historyClear:
             // In the history writer's chain, after the visits it holds, so a cleared range is never
             // refilled by a late batch.
-            try await historyRecorder.afterBufferedWrites(on: writer, apply) // BRIDGE
+            try await historyRecorder.afterBufferedWrites(apply)
         default:
             try await apply(writer)
         }
@@ -953,14 +953,14 @@ extension AppDatabase {
         // Picks made in the cleared time (of the page, or of any) go with it.
         let earliest = max(clear.from ?? .distantPast, since ?? .distantPast)
         if let url = clear.url, since == nil {
-            try InputHistory.delete(url: url.absoluteString, in: db.grdb) // BRIDGE
+            try InputHistory.delete(url: url.absoluteString, in: db)
         } else {
             try db.execute(
                 sql: "DELETE FROM \(Schema.inputHistory) WHERE lastUsedAt <= ? AND lastUsedAt >= ? AND (? IS NULL OR url = ?)",
                 arguments: [clear.to, earliest, clear.url?.absoluteString, clear.url?.absoluteString]
             )
         }
-        try rebuildPlaces(urls, in: db.grdb) // BRIDGE
+        try rebuildPlaces(urls, in: db)
     }
 
     /// Applies a record deletion fetched from iCloud. A favorite or reading list page deleted on

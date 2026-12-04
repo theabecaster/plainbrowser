@@ -1,3 +1,4 @@
+import BrowserCore
 import GRDB
 import PlainSQLite
 
@@ -14,13 +15,15 @@ import PlainSQLite
 // - Calling an unported function from ported code: `f(…, in: db.grdb)` with `// BRIDGE` on the line.
 // - Each lane edits only its own Shims file and its own source files.
 //
-// Lane A's functions called from another lane's file (grep of the `db`-taking functions, 2026-12-04):
-// - `InputHistory.delete(url:in:)` (InputHistory): Sync (B).
-// - `AppDatabase.rebuildPlaces(_:in:)` (History): Sync (B).
-// - `HistoryRecorder.afterBufferedWrites(_:)` (HistoryRecorder): Sync (B). Its closure takes a
-//   writer, not a `Database`: porting it keeps a `GRDB.DatabaseWriter` form here (the recorder
-//   holds both through `StorageWriters`) until lane B has ported Sync's caller.
-// - `HistoryPlace.searchableAddress(_:)` (History): HistoryRecords (M), Favorites, ReadingList and
-//   Sync (B). No database parameter, so porting never changes it.
-// Not cross-lane today, though the design listed them: `InputHistory.*` and `PrivacyReportRows.*`
-// from Tabs, TabSessionWriter or Sync (only `InputHistory.delete` from Sync, above).
+// What is left, now that lanes M, A and B are all ported (Sync calls `InputHistory.delete`,
+// `rebuildPlaces` and `afterBufferedWrites` in their PlainSQLite forms directly):
+// - `AppDatabase.historyMatches(_:limit:firstIndex:in:)`: SearchIndexTests (M's tests).
+
+extension AppDatabase {
+    /// For SearchIndexTests (lane M), which reads the address bar's query inside GRDB closures.
+    static func historyMatches(
+        _ query: HistoryQuery, limit: Int, firstIndex: Bool = false, in db: GRDB.Database
+    ) throws -> [PageCandidate] {
+        try historyMatches(query, limit: limit, firstIndex: firstIndex, in: db.plain)
+    }
+}

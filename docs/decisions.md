@@ -6797,7 +6797,7 @@ pull-down tab search; Chrome iOS's switch-to-tab button and tab-grid search mode
   new motion; nothing new opens. Not before typing: the focused rows are unchanged.
 - **Same matching as history** (`OpenTabSearch`, BrowserCore): `HistoryQuery`'s rules in memory
   (scheme and `www.` dropped, one letter matches an address's first word, longer text every word
-  as a prefix phrase in the title or the address, FTS5 `unicode61` words with diacritics folded).
+  as a prefix phrase in the title or the address, FTS5 `unicode61` words: case folded, accents dropped from Latin letters and from separate combining marks, as SQLite does; Greek or Cyrillic letters keep theirs).
   `OpenTabParityTests` runs the history query's own pattern on an FTS5 table over the same pages
   and checks the two agree. A tab's words are folded once and again only when its title or address
   changes (`OpenTabSearch.Index`), so a keystroke reads the store and compares words:

@@ -240,8 +240,8 @@ extension BrowserViewController {
         guard let proofs, proofs.zoom == nil, !isShowingGallery, presentedViewController == nil, tab === currentTab else { return }
         guard let transition = proofBeginBack(tab) else {
             // The page could not be pictured: Back still goes, without the zoom.
-            proofs?.zoomState.openers[tab.id] = nil
-            proofs?.saveZoomState()
+            proofs.zoomState.openers[tab.id] = nil
+            proofs.saveZoomState()
             closeTab(tab, offer: .undoOnly)
             return
         }

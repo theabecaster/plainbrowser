@@ -1,6 +1,6 @@
 # Messages: the update intro
 
-Status: plan, revision 3, 2026-12-04, branch `messages` (lane `msg-update-intro`). Planning only;
+Status: plan, revision 4, 2026-12-04, branch `messages` (lane `msg-update-intro`). Planning only;
 built in phase 1 (`messages.md` §12). Companion to `messages-placement.md` §7 (the intro's
 Messages step), `messages-auth.md` (sign-in) and `messages.md` §3 (owner decision 9).
 
@@ -124,16 +124,20 @@ key iCloud Keychain already syncs. A person with no account sees the slice once 
 |---|---|---|
 | A real launch | §1.1 | — |
 | Isolated (`TestIsolation.mode != .off`: UI, perf, smoke) | Never | Isolation turns it off, as it does the intro |
-| Every harness launch that passes `-PlainIntroSeen YES` (perf gate, smoke, captures; isolated today) | Never | It also passes `-PlainMessagesOffered YES` (argument domain, Release too): a second guard if a harness ever runs unisolated |
+| Every harness launch that passes `-PlainIntroSeen YES` and none of the slice's own arguments below (perf gate, smoke, captures; isolated today) | Never | It also passes `-PlainMessagesOffered YES` (argument domain, Release too): a second guard if a harness ever runs unisolated. Launches that test the slice never pass it |
 | `-PlainShowMessagesIntro` (Debug, isolated only) | Due whatever the flags say; checks 5 and 6 read the run's isolated Keychain group; the network check is skipped | The slice's UI tests and captures |
 | `-PlainRespectMessagesOffered` (Debug, isolated only) | Due by the isolated run's own defaults, as for a real user | The "never twice" tests |
-| `-PlainMessagesIntroDue` (isolated runs only, **Debug and Release**) | Due by force; the checks answer "absent" and "satisfied" at once from a scripted double; the slice shows on the natural splash end | The perf A/B's "due" arm (§13), which the device gate runs in Release. The "not due" arm is the same launch without it. Ignored outside an isolated run, so it can never reach a user |
+| `-PlainMessagesIntroDue scripted` or `-PlainMessagesIntroDue real` (isolated runs only, **Debug and Release**) | Due by force. `scripted`: the checks answer "absent" and "satisfied" at once from a double. `real`: the real Keychain reads (against the run's isolated access group, which holds no Messages item) and a real `NWPathMonitor` | The perf A/B's "due" arms (§13), which the device gate runs in Release. The "not due" arm is the same launch without it. Ignored outside an isolated run, so it can never reach a user |
 
 Precedence, first match wins: `-PlainMessagesIntroDue`, `-PlainShowMessagesIntro`,
-`-PlainRespectMessagesOffered`, the isolation off-switch, then the defaults.
-`-PlainShowMessagesIntro` and `-PlainRespectMessagesOffered` do nothing in Release. Each due
-launch emits `messagesIntro.decide` with `mightShow` before the first frame and
-`messagesIntro.hold` when the second keyboard hold is taken, so a test can assert both ran.
+`-PlainRespectMessagesOffered`, the isolation off-switch, then the defaults. The precedence holds
+through the whole path: under `-PlainMessagesIntroDue` and `-PlainShowMessagesIntro`, §3.4's
+validation step 3 reads the forced answer ("not offered, no session"), not the defaults, so a
+forced run always reaches step 7 on a calm startup. `-PlainShowMessagesIntro` and
+`-PlainRespectMessagesOffered` do nothing in Release. A due launch emits `messagesIntro.eligible`
+before the first frame, `messagesIntro.hold` when the second hold is taken and
+`messagesIntro.decide` with `show` when the slice is on screen; tests assert all three and the
+slice's window (accessibility identifier `messagesIntro`).
 
 ## 3. When it shows
 
@@ -212,12 +216,24 @@ carries none), on the main actor, in one turn:
 4. The owner scene is foreground active.
 5. Its browser is still in its launch search: the field focused and empty, no sheet, gallery or
    menu up, the window regular, no pending command, import or new-window request. The browser
-   returns a `LaunchSearchToken` for that search (its tab id and the search's own counter).
+   returns a `LaunchSearchToken` for that search: a counter the browser bumps only when the user
+   or a command ends or replaces the search (a keystroke, closing the field, a navigation, a
+   command). Restoring the saved session behind the search (`launchSessionRestored`, which can swap
+   the fallback tab for the restored one while the search stays open) does not bump it, so the
+   token survives restoration finishing while the slice is up.
 6. `BrowserViewController.claimLaunchTipSlot()` (public; it calls ShellUI's internal
    `FeatureTips.claimLaunchSlot()`) returns true.
 7. Build the slice's window, make it key and visible, set `PlainMessagesOffered`, phase `shown`.
 
-Any failed step: `abandoned`, and the `.messagesIntro` keyboard hold is released (§3.5).
+Any failed step: `abandon(reason)`.
+
+**Abandoning.** `abandon(reason)` is the one exit from `pending`, idempotent, called by every
+pending exit: a check that fails or errs (at once, before `onEnd`), a non-natural splash end, a
+failed validation step, `commandArrived()` and owner-scene disconnection. It releases
+`.messagesIntro` (§3.5) with `reload: true` when the browser's launch search is unchanged
+(the token matches) and the reason is not a command or a disconnection, else `reload: false`.
+While the splash still holds `.splash`, the release changes nothing on screen; the keyboard rises
+when the last hold goes, as on any launch.
 
 **Closing.** `close(reason)` is idempotent: the first call moves `shown → closing(reason)`; a
 later call can only upgrade a closing to `.command` or `.disconnected`, which cut the dissolve
@@ -225,7 +241,7 @@ short (the window is removed at once). Teardown runs exactly once, at `closed`:
 
 | Reason | Teardown | Focus |
 |---|---|---|
-| `.notNow`, `.done`, `.escape`, `.banned` | After the dissolve | Restored only if the browser's current `LaunchSearchToken` equals the saved one |
+| `.notNow`, `.done`, `.escape`, `.banned` | Focus first, at the dissolve's start; the window is removed at its end | If the browser's current `LaunchSearchToken` equals the saved one: at the dissolve's start the browser's window becomes key and `.messagesIntro` is released with `reload: true`, so the keyboard rises under the dissolve, as the intro's hand-off does. Else released with `reload: false` |
 | `.command` | At once | Never restored: the command's screen decides |
 | `.disconnected` | At once | None |
 
@@ -242,10 +258,13 @@ restore. A sign-in request still in flight at any close is detached (§4.4).
   it puts the input view and the saved groups back, and calls `reloadInputViews()` only if
   `reload` is true. Releasing a hold that is not held does nothing. The splash's `onOpening`
   releases `.splash` with `reload: true`, as today.
-- **Teardown always releases `.messagesIntro`**, whatever happened. Focus is a separate decision
-  (§3.4's table): restore means `reload: true`, then the field takes focus again if it lost it;
-  no restore means `reload: false`, so a still-focused field never raises a keyboard while a
-  command's page opens.
+- **Every exit releases `.messagesIntro` exactly once**: `abandon` for a pending attempt, the
+  close for a shown one (at the dissolve's start for ordinary exits, at once for a command or a
+  disconnection). Focus is a separate decision (§3.4): restore means `reload: true`, then the
+  field takes focus again if it lost it; no restore means `reload: false`, so a still-focused field
+  never raises a keyboard while a command's page opens. A command that arrives during the dissolve,
+  after focus was restored, is an ordinary command on a focused search: it closes the search as it
+  always does, and the slice's window is removed at once.
 - **While the slice is up** the browser's field keeps focus in its own window with the empty
   input view, so the launch search stays open and the first-frame focus that `searchFieldMs`
   measures is untouched. The slice's window is key: the handle field and hardware typing go to the
@@ -555,7 +574,8 @@ In `PerfSignposts`, beside the intro's:
 
 | Name | Kind | Message |
 |---|---|---|
-| `messagesIntro.decide` | Event | `show`, or why not: `notDue`, `notCalm:<opening>`, `splash:<ending>`, `session`, `accountKey`, `offline`, `keychain`, `late`, `busy`, `tipSlot` |
+| `messagesIntro.eligible` | Event | Before the first frame: `mightShow` was true (no event when it is false) |
+| `messagesIntro.decide` | Event | Once per eligible attempt, its outcome: `show`, or the abandon reason: `splash:<ending>`, `session`, `accountKey`, `offline`, `keychain`, `late`, `offered`, `busy`, `inactive`, `tipSlot`, `command`, `disconnected` |
 | `messagesIntro.checks` | Interval | The checks' task, from start to its last answer |
 | `messagesIntro.hold` | Event | The second keyboard hold was taken (before the first frame) |
 | `messagesIntro.build` | Interval | From the splash's `onEnd` to the slice's first committed frame |
@@ -583,6 +603,12 @@ Sign-in, the handle, enrollment and the print emit the Messages step's own signp
   owner scene disconnection; Not Now with a request in flight. Teardown runs once; focus is
   restored only on a matching token, never after `.command`.
 - Validation step 3: a sign-in in another scene between the checks and `onEnd` abandons.
+- `abandon` from every pending exit releases the hold once, with `reload` as §3.4 says; a failed
+  check before `onEnd` leaves the splash's hold in place.
+- The token: session restoration finishing before, during and after the slice keeps it; a
+  keystroke, closing the field, a navigation or a command bumps it.
+- Forced runs: `-PlainMessagesIntroDue` and `-PlainShowMessagesIntro` reach `show` with
+  `PlainMessagesOffered` true in the defaults.
 - `MessagesIntroGate` with an isolated defaults suite: every writer of §2.2; every row of §2.4
   and its precedence.
 - **The full intro, unchanged:** step lists for every combination of AI availability, icon
@@ -613,15 +639,21 @@ Sign-in, the handle, enrollment and the print emit the Messages step's own signp
 9. Hardware keyboard typing while the slice is up reaches the slice, never the search field.
 10. Kill the app on A (terminate and relaunch): no slice.
 
-**Perf:** `PerfTests`' launch factories gain a due variant that adds `-PlainMessagesIntroDue`
-(isolated, Release-capable, §2.4) and `-PlainSplash`, and asserts the `messagesIntro.decide`
-(`mightShow`) and `messagesIntro.hold` events. A/B, 3 interleaved rounds, due against not due,
-both with the splash:
+**Perf:** `PerfTests`' launch factories gain due variants that add `-PlainMessagesIntroDue
+scripted` or `real` (isolated, Release-capable, §2.4) and `-PlainSplash`. On the search openings
+(`testLaunch` and `testLaunchToSearchFieldReady` open `.search`; a new
+`testLaunchToFreshSearch` opens `.searchOverLastTab` from a launch hint 5 hours old) they assert
+`messagesIntro.eligible`, `messagesIntro.hold`, `messagesIntro.decide` = `show` and the slice's
+window. `testLaunchToLastTab` runs with the argument as a regression of the rule: it asserts no
+hold and `messagesIntro.eligible` absent (a `.lastTab` opening is never eligible). A/B, 3
+interleaved rounds, due against not due, both with the splash. The `real` arm is the one that
+proves the checks' cost during the dive; its `messagesIntro.checks` interval must start and end
+inside the splash interval:
 
 | Measure | Pass |
 |---|---|
-| `launchMs`, `searchFieldMs`, `lastTabMs` | Due median within the metric's `slack` (8.3 ms) of the not-due median; the normal budgets still apply to both |
-| The dive's frames | Compared only between runs whose splash took the same path (`metal`, `iris`, `crossfade`, from the splash's report). The due median of dropped frames during the dive is no higher than the not-due median |
+| `launchMs`, `searchFieldMs` (search openings), `lastTabMs` (ineligible) | Due median within the metric's `slack` (8.3 ms) of the not-due median, for both the `scripted` and `real` arms; the normal budgets still apply |
+| The dive's frames | `real` arm against not due, compared only between runs whose splash took the same path (`metal`, `iris`, `crossfade`, from the splash's report). The due median of dropped frames during the dive is no higher than the not-due median. On the device too, at the lead's gate |
 | `messagesIntro.build` (`onEnd` to the slice's first committed frame) | 50 ms or less on the device (three 60 Hz frames; it happens once per install) |
 | `messagesIntro.show` | Ends within 50 ms after `IntroMotion.stepSettle` from its start (the parts' own timing, nothing waiting on the main thread) |
 
@@ -630,7 +662,9 @@ The lead runs the device gate at merge, with the due arm.
 **Matrix:** `scripts/matrix.sh --quick --rows 17,se,max,duo-outer,duo-inner,ipad-mini` for A, B's
 dialog, C with the keyboard up and with "Handle unavailable", E and E′, light and dark; full tier
 `duo-inner-portrait,17-xxxl,se-ax3,17-motion,17-contrast,ipad-pro-third`, plus Display Zoom by
-hand. 30 fps frame strips of the arrival after the splash, Not Now, Done, a link arriving, and a
+hand. The overflow rows of §5.2, each on C with the handle focused, the keyboard up and "Handle
+unavailable" showing, checking that Continue and Not Now are reachable: `se`, `se-land`,
+`17-land`, `max-land`, `duo-outer`, `17-xxxl`, `se-ax3`, `ipad-stage-small`. 30 fps frame strips of the arrival after the splash, Not Now, Done, a link arriving, and a
 fold on A and on C with the field focused. The lead reads the captures; a Codex design review
 judges them and the motion against the intro's.
 
@@ -715,3 +749,12 @@ None.
   dive's frames, the build and the arrival; the shared-step wording of "unchanged". The
   passkey-limit line is dropped here (it cannot occur on this screen); its wording in the auth
   spec is the auth lane's.
+- 2026-12-04, Codex round 3 (the last): adversarial 5 blocking, 3 polish; UX 0 blocking, 2
+  polish. All taken in revision 4: forced arguments hold through validation and tests assert the
+  slice on screen (§2.4); `.lastTab` kept as an ineligible regression and presentation measured on
+  both search openings (§13); one idempotent `abandon` that releases the hold from every pending
+  exit (§3.4); a launch-search token that session restoration does not change (§3.4); a `real`
+  checks arm for the dive's cost (§2.4, §13); focus restored at the dissolve's start so the
+  keyboard rises under it (§3.4, §3.5); the overflow rows in the matrix list; `eligible` and
+  `decide` signposts separated. No fourth round was run (the brief's limit), so revision 4's
+  changes have not been reviewed; the lead's design and code reviews in phase 1 cover them.

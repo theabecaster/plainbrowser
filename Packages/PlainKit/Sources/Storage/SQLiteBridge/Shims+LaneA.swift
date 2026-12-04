@@ -15,42 +15,15 @@ import PlainSQLite
 // - Calling an unported function from ported code: `f(…, in: db.grdb)` with `// BRIDGE` on the line.
 // - Each lane edits only its own Shims file and its own source files.
 //
-// Lane A's functions called from another lane's file (grep of the `db`-taking functions, 2026-12-04):
-// - `InputHistory.delete(url:in:)` (InputHistory): Sync (B).
-// - `AppDatabase.rebuildPlaces(_:in:)` (History): Sync (B).
-// - `HistoryRecorder.afterBufferedWrites(_:)` (HistoryRecorder): Sync (B). Its closure takes a
-//   writer, not a `Database`: porting it keeps a `GRDB.DatabaseWriter` form here (the recorder
-//   holds both through `StorageWriters`) until lane B has ported Sync's caller.
-// - `HistoryPlace.searchableAddress(_:)` (History): HistoryRecords (M), Favorites, ReadingList and
-//   Sync (B). No database parameter, so porting never changes it.
-// - `AppDatabase.historyMatches(_:limit:firstIndex:in:)` (History): SearchIndexTests (M's tests).
-// Not cross-lane today, though the design listed them: `InputHistory.*` and `PrivacyReportRows.*`
-// from Tabs, TabSessionWriter or Sync (only `InputHistory.delete` from Sync, above).
-
-extension InputHistory {
-    static func delete(url: String, in db: GRDB.Database) throws {
-        try delete(url: url, in: db.plain)
-    }
-}
+// What is left, now that lanes M, A and B are all ported (Sync calls `InputHistory.delete`,
+// `rebuildPlaces` and `afterBufferedWrites` in their PlainSQLite forms directly):
+// - `AppDatabase.historyMatches(_:limit:firstIndex:in:)`: SearchIndexTests (M's tests).
 
 extension AppDatabase {
-    static func rebuildPlaces(_ urls: [String], in db: GRDB.Database) throws {
-        try rebuildPlaces(urls, in: db.plain)
-    }
-
     /// For SearchIndexTests (lane M), which reads the address bar's query inside GRDB closures.
     static func historyMatches(
         _ query: HistoryQuery, limit: Int, firstIndex: Bool = false, in db: GRDB.Database
     ) throws -> [PageCandidate] {
         try historyMatches(query, limit: limit, firstIndex: firstIndex, in: db.plain)
-    }
-}
-
-extension HistoryRecorder {
-    /// The GRDB-writer form of `afterBufferedWrites`, for Sync until lane B ports it: the same
-    /// place in the write chain, with the same database's GRDB handle.
-    func afterBufferedWrites(_ operation: @escaping @Sendable (any GRDB.DatabaseWriter) async throws -> Void) async throws {
-        let grdb = writers.grdb
-        try await afterBufferedWrites { (_: any PlainSQLite.DatabaseWriter) in try await operation(grdb) }
     }
 }

@@ -298,6 +298,8 @@ enum SQLGate {
     /// is S0's statement with one `SELECT *` (or `SELECT alias.*`) replaced by the column list of
     /// the record whose table follows its `FROM`: `RecordTable.projection` (or
     /// `projection(alias:)`), quoted and in order. Every other byte, before and after, must be S0's.
+    /// An alias may also name a record's table joined in that `FROM` (` JOIN table alias `), as
+    /// the reading list's search does (`SELECT r.* FROM readingListSearch s JOIN readingListItem r`).
     static func projectionChange(_ s0: String, _ candidate: String) -> (prefix: String, old: String, new: String)? {
         var searchStart = s0.startIndex
         while let select = s0.range(of: "SELECT ", range: searchStart ..< s0.endIndex) {
@@ -314,8 +316,15 @@ enum SQLGate {
                 continue
             }
             let rest = afterSelect[from.lowerBound...]
-            guard let tableName = leadingIdentifier(rest.dropFirst(" FROM ".count)),
-                  let table = recordTables.first(where: { $0.name == tableName }) else { continue }
+            let fromTable = leadingIdentifier(rest.dropFirst(" FROM ".count)).flatMap { name in
+                recordTables.first { $0.name == name }
+            }
+            // The alias of a joined record table: exactly ` JOIN <table> <alias> `, once.
+            let joined = alias.flatMap { alias in
+                let matches = recordTables.filter { rest.contains("JOIN \($0.name) \(alias) ") }
+                return matches.count == 1 && fromTable == nil ? matches[0] : nil
+            }
+            guard let table = fromTable ?? joined else { continue }
             let new = alias.map(table.projection(alias:)) ?? table.projection
             let prefix = String(s0[..<select.upperBound])
             if candidate == prefix + new + rest { return (prefix, old, new) }

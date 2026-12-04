@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 
 /// Persists `BrowserSettings`: search engine, tab layout, archive interval, appearance and the default page appearance. Nothing else is a
 /// setting (docs/plan.md, section 4b), so there is no generic key-value API.
@@ -24,13 +24,13 @@ extension AppDatabase {
     }
 
     public func settings() async throws -> BrowserSettings {
-        try await grdbWriter.read { db in try Self.readSettings(db) }
+        try await writer.read { db in try Self.readSettings(db) }
     }
 
     /// Changes stored settings in one write transaction: what another window saved a moment ago
     /// is read and kept, and only `change` is applied over it. Returns what is stored now.
     public func updateSettings(_ change: @escaping @Sendable (inout BrowserSettings) -> Void) async throws -> BrowserSettings {
-        try await grdbWriter.write { db in
+        try await writer.write { db in
             var settings = try Self.readSettings(db)
             change(&settings)
             try Self.writeSettings(settings, db)
@@ -75,7 +75,7 @@ extension AppDatabase {
 
     /// The custom engine the user defined, even when another engine is selected.
     public func savedCustomSearchEngine() async throws -> SearchEngine? {
-        try await grdbWriter.read { db in
+        try await writer.read { db in
             let raw = try String.fetchOne(
                 db, sql: "SELECT value FROM \(Schema.setting) WHERE key = ?",
                 arguments: [SettingKey.customSearchEngine.rawValue]
@@ -85,7 +85,7 @@ extension AppDatabase {
     }
 
     public func saveSettings(_ settings: BrowserSettings) async throws {
-        try await grdbWriter.write { db in try Self.writeSettings(settings, db) }
+        try await writer.write { db in try Self.writeSettings(settings, db) }
     }
 
     private static func writeSettings(_ settings: BrowserSettings, _ db: Database) throws {

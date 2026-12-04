@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 @testable import Storage
 import Synchronization
 import Testing
@@ -132,7 +132,7 @@ import Testing
         let before = store.session
         store.updatePage(first, url: url("new"), title: "New")
         let after = store.session
-        let (full, diff) = try await database.grdbWriter.write { db in
+        let (full, diff) = try await database.writer.write { db in
             var start = db.totalChangesCount
             _ = try TabSessionWriter.apply([.session(before)], written: nil, archiveLimit: 10, in: db)
             let full = db.totalChangesCount - start
@@ -295,7 +295,7 @@ import Testing
     @Test func aRetriedBatchLandsBeforeTheBatchesBehindIt() async throws {
         let database = try AppDatabase.inMemory()
         let calls = Mutex(0)
-        try await database.grdbWriter.write { db in
+        try await database.writer.write { db in
             db.add(function: DatabaseFunction("plainFailOnce", argumentCount: 0) { _ in
                 let first = calls.withLock { count in
                     count += 1
@@ -321,7 +321,7 @@ import Testing
     @Test func aFailedWriteIsRetriedInOrder() async throws {
         let database = try AppDatabase.inMemory()
         let calls = Mutex(0)
-        try await database.grdbWriter.write { db in
+        try await database.writer.write { db in
             db.add(function: DatabaseFunction("plainFailOnce", argumentCount: 0) { _ in
                 let first = calls.withLock { count in
                     count += 1
@@ -345,7 +345,7 @@ import Testing
     @Test func aTabFromBeforeWindowsClosedBeforeTheFirstSaveIsDeleted() async throws {
         let database = try AppDatabase.inMemory()
         let ids = [UUID(), UUID()]
-        try await database.grdbWriter.write { db in
+        try await database.writer.write { db in
             for (position, id) in ids.enumerated() {
                 try TabRecord(id: id, url: URL(string: "https://old\(position).example/"), title: nil, position: position, lastActiveAt: t0)
                     .insert(db)
@@ -362,10 +362,10 @@ import Testing
     // MARK: Migration
 
     @Test func tabsSavedBeforeWindowsLoadIntoTheFirstWindowInOrder() throws {
-        let queue = try DatabaseQueue()
-        try AppDatabase.grdbMigrator.migrate(queue, upTo: "v3.siteIndex")
+        let queue = try InMemoryDatabase()
+        try AppDatabase.migrator.migrate(queue, upTo: "v3.siteIndex")
         let ids = [UUID(), UUID()]
-        try queue.write { db in
+        try queue.bootstrapWrite { db in
             for (position, id) in ids.enumerated().reversed() {
                 try db.execute(
                     sql: "INSERT INTO tab (id, url, title, position, lastActiveAt, isArchived) VALUES (?, ?, ?, ?, ?, 0)",
@@ -373,8 +373,8 @@ import Testing
                 )
             }
         }
-        try AppDatabase.grdbMigrator.migrate(queue)
-        let session = try queue.read { db in try AppDatabase.readTabSession(db) }
+        try AppDatabase.migrator.migrate(queue)
+        let session = try queue.bootstrapRead { db in try AppDatabase.readTabSession(db) }
         #expect(session.windows.isEmpty)
         let store = TabStore(session: session)
         #expect(store.windows[0].tabIDs == ids)

@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 @testable import Storage
 import Testing
 
@@ -57,10 +57,10 @@ import Testing
     }
 
     @Test func rowsFromBeforeProfilesArePersonal() throws {
-        let queue = try DatabaseQueue()
-        try AppDatabase.grdbMigrator.migrate(queue, upTo: "v8.cookieBannersOff")
+        let queue = try InMemoryDatabase()
+        try AppDatabase.migrator.migrate(queue, upTo: "v8.cookieBannersOff")
         let id = UUID(), window = UUID()
-        try queue.write { db in
+        try queue.bootstrapWrite { db in
             try db.execute(
                 sql: "INSERT INTO tab (id, url, position, lastActiveAt, isArchived, windowID) VALUES (?, ?, 0, ?, 0, ?)",
                 arguments: [id.uuidString, "https://old.example/", t0, window.uuidString]
@@ -70,8 +70,8 @@ import Testing
                 arguments: [window.uuidString, id.uuidString]
             )
         }
-        try AppDatabase.grdbMigrator.migrate(queue)
-        let session = try queue.read { db in try AppDatabase.readTabSession(db) }
+        try AppDatabase.migrator.migrate(queue)
+        let session = try queue.bootstrapRead { db in try AppDatabase.readTabSession(db) }
         #expect(session.profiles.isEmpty)
         #expect(session.tabs.first?.profileID == Profile.defaultID)
         #expect(session.windows.first?.profileID == Profile.defaultID)

@@ -1,3 +1,5 @@
+import BrowserCore
+import Foundation
 import GRDB
 import PlainSQLite
 
@@ -14,9 +16,29 @@ import PlainSQLite
 // - Calling an unported function from ported code: `f(…, in: db.grdb)` with `// BRIDGE` on the line.
 // - Each lane edits only its own Shims file and its own source files.
 //
-// Lane B's functions called from another lane's file (grep of the `db`-taking functions, 2026-12-04):
-// - `AppDatabase.favoriteMatches(_:limit:in:)` (Favorites): History (A).
-// - `AppDatabase.readingListMatches(_:limit:in:)` (ReadingList): History (A).
-// - `SyncSchema.recordHistoryClear(url:from:to:in:)` (Sync; kept there as an extension when
-//   `SyncSchema` moved to lane M's file): History (A).
-// - `AppDatabase.historyClears(in:)` (Sync): History (A).
+// What is left, now that lanes M, A and B are all ported: only forms that tests in lane A's files
+// still call with `db.grdb` (marked `// BRIDGE` there). Storage's own code calls the PlainSQLite
+// forms directly.
+// - `AppDatabase.favoriteMatches(_:limit:in:)`: ImportTests.
+// - `AppDatabase.readingListMatches(_:limit:in:)`: OmniboxPerformanceTests.
+// - `TabSessionWriter.apply(_:written:archiveLimit:in:)`: ComplexityCurveTests.
+
+extension AppDatabase {
+    static func favoriteMatches(
+        _ text: String, limit: Int = FixedChoices.favoriteMatchLimit, in db: GRDB.Database
+    ) throws -> [PageCandidate] {
+        try favoriteMatches(text, limit: limit, in: db.plain)
+    }
+
+    static func readingListMatches(_ query: HistoryQuery, limit: Int, in db: GRDB.Database) throws -> [PageCandidate] {
+        try readingListMatches(query, limit: limit, in: db.plain)
+    }
+}
+
+extension TabSessionWriter {
+    static func apply(
+        _ batch: [TabChange], written: TabSession?, archiveLimit: Int, in db: GRDB.Database
+    ) throws -> WriteResult {
+        try apply(batch, written: written, archiveLimit: archiveLimit, in: db.plain)
+    }
+}

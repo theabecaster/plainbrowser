@@ -113,7 +113,7 @@ extension AppDatabase {
             // A history delete from another device covers visits made before it reached here (one
             // recorded late, still queued in the shell): they never come back (docs/decisions.md,
             // "iCloud sync"). Usually none, one small read per batch.
-            let clears = try historyClears(in: db.grdb) // BRIDGE
+            let clears = try historyClears(in: db)
             for change in changes {
                 switch change {
                 case .visit(var visit):
@@ -163,7 +163,7 @@ extension AppDatabase {
     static func deleteHistory(for url: URL, in writer: any DatabaseWriter) async throws {
         try await writer.write { db in
             // Every device signed in to iCloud deletes it too (docs/decisions.md, "iCloud sync").
-            try SyncSchema.recordHistoryClear(url: url.absoluteString, from: nil, to: Date(), in: db.grdb) // BRIDGE
+            try SyncSchema.recordHistoryClear(url: url.absoluteString, from: nil, to: Date(), in: db)
             try db.execute(sql: "DELETE FROM \"\(Schema.historyVisit)\" WHERE \"url\" = ?", arguments: [url])
             try db.execute(sql: "DELETE FROM \"\(Schema.historyPlace)\" WHERE \"url\" = ?", arguments: [url])
             try InputHistory.delete(url: url.absoluteString, in: db)
@@ -181,7 +181,7 @@ extension AppDatabase {
     /// happened.
     static func clearHistory(since start: Date?, in writer: any DatabaseWriter) async throws {
         try await writer.write { db in
-            try SyncSchema.recordHistoryClear(url: nil, from: start, to: Date(), in: db.grdb) // BRIDGE
+            try SyncSchema.recordHistoryClear(url: nil, from: start, to: Date(), in: db)
             guard let start else {
                 try db.execute(sql: "DELETE FROM \"\(Schema.historyVisit)\"")
                 try db.execute(sql: "DELETE FROM \"\(Schema.historyPlace)\"")
@@ -356,8 +356,8 @@ extension AppDatabase {
                     keys.append(AddressBarSuggestions.addressKey(picked.url))
                 }
             }
-            let favorites = try Self.favoriteMatches(query.text, in: db.grdb) // BRIDGE
-            let saved = try Self.readingListMatches(query, limit: historyLimit, in: db.grdb) // BRIDGE
+            let favorites = try Self.favoriteMatches(query.text, in: db)
+            let saved = try Self.readingListMatches(query, limit: historyLimit, in: db)
             return (history, favorites, saved)
         }
     }

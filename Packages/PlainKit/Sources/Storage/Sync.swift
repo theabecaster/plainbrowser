@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 import Synchronization
 
 // iCloud sync's side of the database (docs/decisions.md, "iCloud sync"). Storage knows nothing
@@ -228,7 +228,7 @@ extension AppDatabase {
         account: String? = nil, markingExisting: Bool = true, resetting: Bool = false, now: Date = Date()
     ) async throws -> Int {
         let flags = syncFlags
-        return try await grdbWriter.write { db in
+        return try await writer.write { db in
             if resetting { try Self.forgetAccountState(in: db) }
             try db.execute(
                 sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)",
@@ -263,7 +263,7 @@ extension AppDatabase {
     /// Record names are forgotten, so each is saved as a new record.
     @discardableResult
     public func markEverythingForSync(now: Date = Date()) async throws -> Int {
-        try await grdbWriter.write { db in
+        try await writer.write { db in
             try db.execute(sql: "DELETE FROM \(Schema.syncRecord) WHERE kind != ?", arguments: [SyncKind.device.rawValue])
             try db.execute(sql: "DELETE FROM \(Schema.syncLoser)")
             return try Self.markEverything(now: now, in: db)
@@ -282,7 +282,7 @@ extension AppDatabase {
         try run(
             "INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt) SELECT ?, url, ? FROM \(Schema.favorite)",
             [SyncKind.favorite.rawValue, stamp])
-        if try Favorite.fetchCount(db) > 0 {
+        if try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \"\(Schema.favorite)\"") ?? 0 > 0 {
             try run("INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt) VALUES (?, '', ?)", [SyncKind.favoritesOrder.rawValue, stamp])
         }
         try run(
@@ -300,7 +300,7 @@ extension AppDatabase {
         try run(
             "INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt) SELECT ?, id, ? FROM \(Schema.syncHistoryClear)",
             [SyncKind.historyClear.rawValue, stamp])
-        if try TabRecord.filter(!Column("isArchived")).fetchCount(db) > 0 {
+        if try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \"\(Schema.tab)\" WHERE NOT \"isArchived\"") ?? 0 > 0 {
             try run("INSERT OR IGNORE INTO \(outbox) (kind, key, changedAt) VALUES (?, '', ?)", [SyncKind.device.rawValue, stamp])
         }
         return count
@@ -312,7 +312,7 @@ extension AppDatabase {
     /// This device's id stays too.
     public func stopSyncTracking() async throws {
         let flags = syncFlags
-        try await grdbWriter.write { db in
+        try await writer.write { db in
             flags.setTracking(false)
             try Self.forgetAccountState(in: db)
         }
@@ -335,13 +335,13 @@ extension AppDatabase {
 
     /// A value sync keeps (the engine's state, this device's id).
     public func syncState(_ key: String) async throws -> Data? {
-        try await grdbWriter.read { db in
+        try await writer.read { db in
             try Data.fetchOne(db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [key])
         }
     }
 
     public func setSyncState(_ key: String, _ value: Data?) async throws {
-        try await grdbWriter.write { db in
+        try await writer.write { db in
             if let value {
                 try db.execute(
                     sql: "INSERT OR REPLACE INTO \(Schema.syncState) (key, value) VALUES (?, ?)", arguments: [key, value])
@@ -353,7 +353,7 @@ extension AppDatabase {
 
     /// This install's device id, made once and kept across sign-outs.
     public func syncDeviceID() async throws -> String {
-        try await grdbWriter.write { db in
+        try await writer.write { db in
             if let data = try Data.fetchOne(
                 db, sql: "SELECT value FROM \(Schema.syncState) WHERE key = ?", arguments: [SyncSchema.deviceIDKey]),
                 let id = String(data: data, encoding: .utf8) {
@@ -370,7 +370,7 @@ extension AppDatabase {
 
     /// Things changed here and not sent yet, oldest change first.
     public func syncOutbox(limit: Int = 10_000) async throws -> [SyncChange] {
-        try await grdbWriter.read { db in
+        try await writer.read { db in
             try Row.fetchAll(
                 db, sql: "SELECT revision, kind, key, changedAt FROM \(Schema.syncOutbox) ORDER BY revision LIMIT ?", arguments: [limit]
             ).compactMap(Self.change)
@@ -380,13 +380,15 @@ extension AppDatabase {
     /// The outbox's size now and after every change to it, from any writer: sync sends soon after.
     /// Ends when the consuming task is cancelled.
     public func syncOutboxChanges() -> AsyncStream<Int> {
-        let observation = ValueObservation
-            .tracking { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM \(Schema.syncOutbox)") ?? 0 }
-        let writer = grdbWriter
+        // Every commit that touched the outbox reports its size, equal to the last one or not
+        // (no duplicate removal): a change that keeps the count is still a change to send.
+        let observation = writer.observe(tracking: [Schema.syncOutbox], removeDuplicates: false) { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM \(Schema.syncOutbox)") ?? 0
+        }
         return AsyncStream { continuation in
             let task = Task {
                 do {
-                    for try await count in observation.values(in: writer) where count > 0 {
+                    for try await count in observation where count > 0 {
                         continuation.yield(count)
                     }
                 } catch {}
@@ -397,13 +399,14 @@ extension AppDatabase {
     }
 
     private static func change(_ row: Row) -> SyncChange? {
-        guard let kind = SyncKind(rawValue: row["kind"]) else { return nil }
-        return SyncChange(entity: SyncEntity(kind, row["key"]), changedAt: row["changedAt"], revision: row["revision"])
+        // By index: revision, kind, key, changedAt (every caller selects them in this order).
+        guard let kind = SyncKind(rawValue: row[1] as String) else { return nil }
+        return SyncChange(entity: SyncEntity(kind, row[2] as String), changedAt: row[3] as Date, revision: row[0] as Int64)
     }
 
     /// `entity`'s change waiting to be sent, if any.
     public func pendingSyncChange(_ entity: SyncEntity) async throws -> SyncChange? {
-        try await grdbWriter.read { db in
+        try await writer.read { db in
             try Row.fetchOne(
                 db, sql: "SELECT revision, kind, key, changedAt FROM \(Schema.syncOutbox) WHERE kind = ? AND key = ?",
                 arguments: [entity.kind.rawValue, entity.key]
@@ -421,7 +424,7 @@ extension AppDatabase {
     /// `entity`'s change of `revision` was sent: its outbox entry goes, unless it changed again
     /// since (a newer revision). Nil drops it whatever it holds (refused for good).
     public func markSyncSent(_ entity: SyncEntity, revision: Int64?) async throws {
-        try await grdbWriter.write { db in
+        try await writer.write { db in
             if let revision {
                 try db.execute(
                     sql: "DELETE FROM \(Schema.syncOutbox) WHERE kind = ? AND key = ? AND revision = ?",
@@ -436,7 +439,7 @@ extension AppDatabase {
 
     /// Marks `entity` to be sent again (a conflict: ours goes again over the server's).
     public func markForSync(_ entity: SyncEntity, at date: Date = Date()) async throws {
-        try await grdbWriter.write { db in
+        try await writer.write { db in
             try db.execute(
                 sql: "INSERT OR IGNORE INTO \(Schema.syncOutbox) (kind, key, changedAt) VALUES (?, ?, ?)",
                 arguments: [entity.kind.rawValue, entity.key, date]
@@ -449,7 +452,7 @@ extension AppDatabase {
     /// `entity`'s record name: the one it has, or a new one (`proposed`, else a random UUID) when
     /// `creating`.
     public func syncRecordName(for entity: SyncEntity, creating: Bool = true, proposed: String? = nil) async throws -> String? {
-        try await grdbWriter.write { db in
+        try await writer.write { db in
             if let name = try String.fetchOne(
                 db, sql: "SELECT recordName FROM \(Schema.syncRecord) WHERE kind = ? AND key = ?",
                 arguments: [entity.kind.rawValue, entity.key]) {
@@ -467,7 +470,7 @@ extension AppDatabase {
 
     /// The thing a record name stands for here.
     public func syncEntity(forRecordName name: String) async throws -> SyncEntity? {
-        try await grdbWriter.read { db in try Self.entity(forRecordName: name, in: db) }
+        try await writer.read { db in try Self.entity(forRecordName: name, in: db) }
     }
 
     static func entity(forRecordName name: String, in db: Database) throws -> SyncEntity? {
@@ -480,7 +483,7 @@ extension AppDatabase {
 
     /// The server's last system fields for the record, to save over it without a conflict.
     public func syncSystemFields(recordName: String) async throws -> Data? {
-        try await grdbWriter.read { db in
+        try await writer.read { db in
             try Data.fetchOne(db, sql: "SELECT systemFields FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [recordName])
         }
     }
@@ -491,7 +494,7 @@ extension AppDatabase {
     public func saveSyncSystemFields(
         _ data: Data, recordName: String, hash: String? = nil, modifiedAt: Date? = nil
     ) async throws -> [String] {
-        try await grdbWriter.write { db in
+        try await writer.write { db in
             try db.execute(
                 sql: """
                 UPDATE \(Schema.syncRecord) SET systemFields = ?, lastHash = COALESCE(?, lastHash),
@@ -501,7 +504,7 @@ extension AppDatabase {
                 arguments: [data, hash, modifiedAt, recordName])
             // The order iCloud holds now is ours: later favorites are placed by it.
             if hash != nil, try Self.entity(forRecordName: recordName, in: db)?.kind == .favoritesOrder {
-                try Self.storeFavoritesOrder(try Favorite.order(Column("position")).fetchAll(db).map(\.url.absoluteString), in: db)
+                try Self.storeFavoritesOrder(try Self.favoritesInOrder(db).map(\.url.absoluteString), in: db)
             }
             let losers = try String.fetchAll(
                 db, sql: "SELECT recordName FROM \(Schema.syncLoser) WHERE winnerName = ?", arguments: [recordName])
@@ -513,7 +516,7 @@ extension AppDatabase {
     /// Records merged into `winner`, now safe to delete in iCloud (the winner is there with the
     /// merged value).
     public func takeSyncLosers(winner: String) async throws -> [String] {
-        try await grdbWriter.write { db in
+        try await writer.write { db in
             let losers = try String.fetchAll(
                 db, sql: "SELECT recordName FROM \(Schema.syncLoser) WHERE winnerName = ?", arguments: [winner])
             try db.execute(sql: "DELETE FROM \(Schema.syncLoser) WHERE winnerName = ?", arguments: [winner])
@@ -523,14 +526,14 @@ extension AppDatabase {
 
     /// The fingerprint of the value last sent or applied for the record.
     public func syncLastHash(recordName: String) async throws -> String? {
-        try await grdbWriter.read { db in
+        try await writer.read { db in
             try String.fetchOne(db, sql: "SELECT lastHash FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [recordName])
         }
     }
 
     /// The record is gone from iCloud (deleted there, or by us): forget its name.
     public func forgetSyncRecord(_ name: String) async throws {
-        try await grdbWriter.write { db in
+        try await writer.write { db in
             try db.execute(sql: "DELETE FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [name])
         }
     }
@@ -541,7 +544,7 @@ extension AppDatabase {
     public func expireSyncHistory(now: Date = Date()) async throws -> [String] {
         let cutoff = now.addingTimeInterval(-FixedChoices.historySyncWindow)
         let clearCutoff = now.addingTimeInterval(-FixedChoices.historyMaxAge)
-        return try await grdbWriter.write { db in
+        return try await writer.write { db in
             let ids = try String.fetchAll(
                 db, sql: "SELECT id FROM \(Schema.syncHistoryClear) WHERE toDate < ?", arguments: [clearCutoff])
             var names: [String] = []
@@ -574,13 +577,13 @@ extension AppDatabase {
     /// What `entity` holds now, or nil when it is gone here (its record is deleted). A history
     /// page holds its visits in the sync window; with none it is gone.
     public func syncPayload(for entity: SyncEntity, now: Date = Date()) async throws -> SyncPayload? {
-        try await grdbWriter.read { db in try Self.payload(for: entity, now: now, in: db) }
+        try await writer.read { db in try Self.payload(for: entity, now: now, in: db) }
     }
 
     /// Everything a send of `entity` carries, read in one snapshot: the value (or that it is gone,
     /// or never to be sent), the change waiting here, and the server's system fields.
     public func syncSnapshot(for entity: SyncEntity, recordName: String?, now: Date = Date()) async throws -> SyncSnapshot {
-        try await grdbWriter.read { db in
+        try await writer.read { db in
             let excluded = try Bool.fetchOne(
                 db, sql: "SELECT EXISTS (SELECT 1 FROM \(Schema.syncExcluded) WHERE kind = ? AND key = ?)",
                 arguments: [entity.kind.rawValue, entity.key]) ?? false
@@ -606,15 +609,15 @@ extension AppDatabase {
         let since = try eligibleSince(in: db)
         switch entity.kind {
         case .favorite:
-            guard let favorite = try Favorite.filter(Column("url") == entity.key).fetchOne(db) else { return nil }
+            guard let favorite = try Self.favorite(url: entity.key, in: db) else { return nil }
             return .favorite(url: favorite.url, title: favorite.title)
         case .favoritesOrder:
-            let urls = try Favorite.order(Column("position")).fetchAll(db).map(\.url)
+            let urls = try Self.favoritesInOrder(db).map(\.url)
                 .filter { $0.absoluteString.count <= SyncLimits.url && !excluded.contains($0.absoluteString) }
                 .prefix(SyncLimits.orderedFavorites)
             return urls.isEmpty ? nil : .favoritesOrder(Array(urls))
         case .readingItem:
-            guard let item = try ReadingListItem.filter(Column("url") == entity.key).fetchOne(db) else { return nil }
+            guard let item = try Self.readingListItem(url: entity.key, in: db) else { return nil }
             return .readingItem(SyncedReadingItem(
                 url: item.url, title: item.title.map(SyncLimits.text), siteName: item.siteName.map(SyncLimits.text),
                 excerpt: item.excerpt.map { String($0.prefix(SyncLimits.excerpt)) },
@@ -683,7 +686,7 @@ extension AppDatabase {
 
     /// Whether this database's value of `entity` wins over a fetched one (`localWins`).
     public func syncLocalWins(_ entity: SyncEntity, over payload: SyncPayload, modifiedAt: Date, now: Date = Date()) async throws -> Bool {
-        try await grdbWriter.read { db in try Self.localWins(entity, over: payload, modifiedAt: modifiedAt, now: now, in: db) }
+        try await writer.read { db in try Self.localWins(entity, over: payload, modifiedAt: modifiedAt, now: now, in: db) }
     }
 
     /// Applies a record fetched from iCloud. When the record holds a URL this database knows
@@ -708,7 +711,7 @@ extension AppDatabase {
             // refilled by a late batch.
             try await historyRecorder.afterBufferedWrites(apply)
         default:
-            try await apply(grdbWriter)
+            try await apply(writer)
         }
     }
 
@@ -818,8 +821,11 @@ extension AppDatabase {
         switch payload {
         case .favorite(let url, let title):
             guard !localIsNewer else { break }
-            if try Favorite.filter(Column("url") == url).fetchCount(db) > 0 {
-                if let title { try Favorite.filter(Column("url") == url).updateAll(db, Column("title").set(to: title)) }
+            let favorite = "\"\(Schema.favorite)\""
+            if try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \(favorite) WHERE \"url\" = ?", arguments: [url]) ?? 0 > 0 {
+                if let title {
+                    try db.execute(sql: "UPDATE \(favorite) SET \"title\" = ? WHERE \"url\" = ?", arguments: [title, url])
+                }
             } else {
                 let next = try Int.fetchOne(db, sql: "SELECT COALESCE(MAX(position) + 1, 0) FROM \(Schema.favorite)") ?? 0
                 var favorite = Favorite(id: nil, url: url, title: title, position: next)
@@ -841,7 +847,7 @@ extension AppDatabase {
             try orderFavorites(by: urls.map(\.absoluteString), in: db)
         case .readingItem(let synced):
             guard !localIsNewer else { break }
-            if var item = try ReadingListItem.filter(Column("url") == synced.url).fetchOne(db) {
+            if var item = try Self.readingListItem(url: synced.url, in: db) {
                 item.title = synced.title ?? item.title
                 item.siteName = synced.siteName ?? item.siteName
                 item.excerpt = synced.excerpt ?? item.excerpt
@@ -895,7 +901,8 @@ extension AppDatabase {
             // Only for a visit kept here (never one a history delete took) that is the page's newest.
             if let cleanTitle = title.flatMap({ $0.isEmpty ? nil : $0 }), let incoming = visits.map(\.date).max(),
                let newestLocal, abs(incoming.timeIntervalSince(newestLocal)) <= tolerance {
-                try HistoryPlace.filter(Column("url") == url).updateAll(db, Column("title").set(to: cleanTitle))
+                try db.execute(
+                    sql: "UPDATE \"\(Schema.historyPlace)\" SET \"title\" = ? WHERE \"url\" = ?", arguments: [cleanTitle, url])
                 try db.execute(
                     sql: "UPDATE \(Schema.historyVisit) SET title = ? WHERE url = ? AND visitedAt BETWEEN ? AND ?",
                     arguments: [cleanTitle, key, incoming.addingTimeInterval(-tolerance), incoming.addingTimeInterval(tolerance)])
@@ -914,8 +921,10 @@ extension AppDatabase {
 
     static func historyClears(in db: Database) throws -> [SyncedHistoryClear] {
         try Row.fetchAll(db, sql: "SELECT id, url, fromDate, toDate FROM \(Schema.syncHistoryClear)").map { row in
-            let url: String? = row["url"]
-            return SyncedHistoryClear(id: row["id"], url: url.flatMap(URL.init(string:)), from: row["fromDate"], to: row["toDate"])
+            // By index: id, url, fromDate, toDate.
+            let url: String? = row[1]
+            let from: Date? = row[2]
+            return SyncedHistoryClear(id: row[0] as String, url: url.flatMap(URL.init(string:)), from: from, to: row[3] as Date)
         }
     }
 
@@ -928,15 +937,15 @@ extension AppDatabase {
         var arguments: StatementArguments = [clear.to]
         if let since {
             conditions.append("visitedAt >= ?")
-            _ = arguments.append(contentsOf: [since])
+            arguments += [since]
         }
         if let url = clear.url {
             conditions.append("url = ?")
-            _ = arguments.append(contentsOf: [url.absoluteString])
+            arguments += [url.absoluteString]
         }
         if let from = clear.from {
             conditions.append("visitedAt >= ?")
-            _ = arguments.append(contentsOf: [from])
+            arguments += [from]
         }
         let filter = conditions.joined(separator: " AND ")
         let urls = try String.fetchAll(db, sql: "SELECT DISTINCT url FROM \(Schema.historyVisit) WHERE \(filter)", arguments: arguments)
@@ -960,19 +969,19 @@ extension AppDatabase {
     /// visits went by a history delete (which arrives on its own): local visits stay.
     public func applySyncDeletion(recordName: String) async throws {
         let flags = syncFlags
-        try await grdbWriter.write { db in
+        try await writer.write { db in
             try flags.whileApplying {
                 guard let entity = try Self.entity(forRecordName: recordName, in: db) else { return }
                 try db.execute(sql: "DELETE FROM \(Schema.syncRecord) WHERE recordName = ?", arguments: [recordName])
                 guard try Self.pendingChange(entity, in: db) == nil else { return }
                 switch entity.kind {
                 case .favorite:
-                    _ = try Favorite.filter(Column("url") == entity.key).deleteAll(db)
+                    try db.execute(sql: "DELETE FROM \"\(Schema.favorite)\" WHERE \"url\" = ?", arguments: [entity.key])
                     let ids = try Int64.fetchAll(db, sql: "SELECT id FROM \(Schema.favorite) ORDER BY position")
                     let statement = try db.cachedStatement(sql: "UPDATE \(Schema.favorite) SET position = ? WHERE id = ?")
                     for (position, id) in ids.enumerated() { try statement.execute(arguments: [position, id]) }
                 case .readingItem:
-                    _ = try ReadingListItem.filter(Column("url") == entity.key).deleteAll(db)
+                    try db.execute(sql: "DELETE FROM \"\(Schema.readingListItem)\" WHERE \"url\" = ?", arguments: [entity.key])
                 case .historyClear:
                     try db.execute(sql: "DELETE FROM \(Schema.syncHistoryClear) WHERE id = ?", arguments: [entity.key])
                 case .historyPage, .favoritesOrder, .profile, .device:
@@ -984,7 +993,7 @@ extension AppDatabase {
 
     /// The profiles the tab list on disk names (to check a profile change was written).
     public func savedProfiles() async throws -> [ProfileID: String] {
-        try await grdbWriter.read { db in
+        try await writer.read { db in
             var profiles: [ProfileID: String] = [:]
             for row in try Row.fetchAll(db, sql: "SELECT id, name FROM \(Schema.profile)") {
                 if let id = UUID(uuidString: row["id"]) { profiles[id] = row["name"] }
@@ -998,7 +1007,7 @@ extension AppDatabase {
     /// Stores another device's tabs as it sent them.
     public func saveOtherDevice(_ device: OtherDevice) async throws {
         let tabs = try JSONEncoder().encode(device.tabs)
-        try await grdbWriter.write { db in
+        try await writer.write { db in
             try db.execute(
                 sql: "INSERT OR REPLACE INTO \(Schema.syncDevice) (id, name, kind, updatedAt, tabs) VALUES (?, ?, ?, ?, ?)",
                 arguments: [device.id, device.name, device.kind.rawValue, device.updatedAt, tabs]
@@ -1007,7 +1016,7 @@ extension AppDatabase {
     }
 
     public func removeOtherDevice(id: String) async throws {
-        try await grdbWriter.write { db in
+        try await writer.write { db in
             try db.execute(sql: "DELETE FROM \(Schema.syncDevice) WHERE id = ?", arguments: [id])
         }
     }
@@ -1015,7 +1024,7 @@ extension AppDatabase {
     /// Other devices that sent their tabs in `FixedChoices.otherDeviceLifetime`, most recently
     /// updated first, each with its tabs of `profile` (all profiles when nil) that has any.
     public func otherDevices(profile: ProfileID? = nil, now: Date = Date()) async throws -> [OtherDevice] {
-        try await grdbWriter.read { db in
+        try await writer.read { db in
             let rows = try Row.fetchAll(
                 db, sql: "SELECT * FROM \(Schema.syncDevice) WHERE updatedAt >= ? ORDER BY updatedAt DESC",
                 arguments: [now.addingTimeInterval(-FixedChoices.otherDeviceLifetime)]

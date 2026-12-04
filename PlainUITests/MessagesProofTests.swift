@@ -93,13 +93,17 @@ final class MessagesProofTests: XCTestCase {
         XCTAssertTrue(conversationAgain.waitForExistence(timeout: 5))
         pause(capturing ? 1.5 : 0.5)
 
-        // 4. The card deleted while its tab is open: Back fades.
-        mark("open-4")
-        let card = firstCard(relaunched)
-        card.tap()
-        XCTAssertTrue(backAgain.waitForExistence(timeout: 10))
-        pause(1.5)
+        // 4. The card deleted while its tab is open: Back fades. The conversation opens at its
+        // newest message on each launch, so the same card is first both times.
         relaunched.terminate()
+        let second = launch("zoom", reset: false)
+        XCTAssertTrue(second.descendants(matching: .any)["proofConversation"].waitForExistence(timeout: 15))
+        pause(1)
+        mark("open-4")
+        firstCard(second).tap()
+        XCTAssertTrue(second.buttons["back"].waitForExistence(timeout: 10))
+        pause(1.5)
+        second.terminate()
         let third = launch("zoom", reset: false)
         let shown = third.descendants(matching: .any)["proofConversation"]
         XCTAssertTrue(shown.waitForExistence(timeout: 15))

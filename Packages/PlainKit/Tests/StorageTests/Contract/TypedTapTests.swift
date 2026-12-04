@@ -38,17 +38,4 @@ import Testing
         try await traced.write { db in try db.execute(sql: "INSERT INTO t (a) VALUES (?)", arguments: [3]) }
         #expect(recorder.take().filter { $0.sql.hasPrefix("INSERT") }.map(\.typed) == [[.integer(3)]])
     }
-
-    /// The harness owns the process-wide hook: no other StorageTests file sets or clears it.
-    @Test func onlyTheHarnessTouchesTheHook() throws {
-        let folder = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        var found: [String] = []
-        let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)
-        while let url = walker?.nextObject() as? URL {
-            guard url.pathExtension == "swift", url.lastPathComponent != "TypedBindings.swift",
-                  url.lastPathComponent != "TypedTapTests.swift" else { continue }
-            if try String(contentsOf: url, encoding: .utf8).contains("_bindingTap") { found.append(url.lastPathComponent) }
-        }
-        #expect(found.isEmpty, "\(found)")
-    }
 }

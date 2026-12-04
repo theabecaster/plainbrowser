@@ -53,6 +53,25 @@ public final class ProfileDatabases {
         return databases
     }
 
+    /// The main database and every profile database already open, without opening one.
+    func loadedDatabases() async -> [AppDatabase] {
+        var databases: [AppDatabase] = []
+        if let main = await main() { databases.append(main) }
+        for (id, task) in opened where !removed.contains(id) {
+            if let database = await task.value { databases.append(database) }
+        }
+        return databases
+    }
+
+    /// Frees what SQLite holds in memory in every open database (`AppDatabase.releaseMemory`),
+    /// one after another, off the main thread. `release` is for tests.
+    func releaseMemory(_ release: @Sendable (AppDatabase) async -> Void = { await $0.releaseMemory() }) async {
+        let signposter = Signposts.signposter
+        let interval = signposter.beginInterval(Signposts.databaseMemoryRelease, id: signposter.makeSignpostID())
+        defer { signposter.endInterval(Signposts.databaseMemoryRelease, interval) }
+        for database in await loadedDatabases() { await release(database) }
+    }
+
     /// Deletes a deleted profile's history database. The caller has written what was queued for
     /// it (`LiveAddressBarData.forgetProfile`).
     func remove(_ id: ProfileID) async {

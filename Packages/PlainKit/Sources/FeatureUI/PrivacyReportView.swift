@@ -36,7 +36,7 @@ public final class PrivacyReportModel {
 /// hyphen. Text hyphenates a long word at the large sizes ("googletagman-ager.com" reads as a
 /// different host), so a zero-width space between the characters gives every place a break and
 /// no word to hyphenate; VoiceOver and the UI tests read the host itself.
-enum HostWrapping {
+nonisolated enum HostWrapping {
     static func breakable(_ host: String) -> String {
         host.map(String.init).joined(separator: "\u{200B}")
     }

@@ -62,10 +62,8 @@ import Testing
     /// Design section 8, "Reader open": a WAL database checkpointed with TRUNCATE, closed, with
     /// `-wal` and `-shm` deleted, opens READONLY readers without SQLITE_CANTOPEN or READONLY_*.
     @Test func readersOpenAfterTheWALIsGone() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appending(path: "PlainSQLiteTests-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = try TestFolders.make("PlainSQLiteTests")
+        defer { TestFolders.remove(directory) }
         let path = directory.appending(path: "db.sqlite").path
         do {
             let pool = try DatabasePool(path: path, label: "PlainSQLiteTests", backend: testBackend) { _ in }
@@ -185,10 +183,8 @@ import Testing
     // MARK: Failed open and close (both backends)
 
     @Test func aFileThatIsNotADatabaseFailsToOpen() throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appending(path: "PlainSQLiteTests-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = try TestFolders.make("PlainSQLiteTests")
+        defer { TestFolders.remove(directory) }
         let path = directory.appending(path: "db.sqlite").path
         try Data(repeating: 0x42, count: 4096).write(to: URL(fileURLWithPath: path))
         #expect {
@@ -276,9 +272,8 @@ import Testing
     /// schemas: the schema list, temp first, each schema read lazily, stopping at a match.
     @Test(arguments: WriterKind.allCases)
     func tableExistsTracesLikeGRDB(_ kind: WriterKind) async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "attach-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = try TestFolders.make("PlainSQLiteTests-attach")
+        defer { TestFolders.remove(directory) }
         func run(_ backend: BackendKind) async throws -> ([String], [Bool]) {
             let other = directory.appending(path: "\(backend.rawValue).sqlite").path
             let database = try TestDatabase(kind, backend: backend)
@@ -324,9 +319,8 @@ import Testing
     /// `tableExists` sees tables in every schema: main, temp and attached (C2).
     @Test(arguments: WriterKind.allCases)
     func tableExistsSeesAttachedSchemas(_ kind: WriterKind) async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "attach-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = try TestFolders.make("PlainSQLiteTests-attach")
+        defer { TestFolders.remove(directory) }
         let other = directory.appending(path: "other.sqlite").path
         let database = try TestDatabase(kind)
         let results = try await database.writer.writeWithoutTransaction { db in

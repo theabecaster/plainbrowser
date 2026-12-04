@@ -20,6 +20,33 @@ let testBackend: BackendKind = {
     return backend
 }()
 
+/// Every temporary folder the tests make. A folder is removed by its owner's deinit, and whatever
+/// is left when the test process exits (owners still alive then, as `exit()` runs no deinit) is
+/// removed by an `atexit` handler.
+enum TestFolders {
+    private static let live: Mutex<Set<URL>> = {
+        atexit { TestFolders.removeAll() }
+        return Mutex([])
+    }()
+
+    static func make(_ prefix: String) throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appending(path: "\(prefix)-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        live.withLock { _ = $0.insert(url) }
+        return url
+    }
+
+    static func remove(_ url: URL) {
+        try? FileManager.default.removeItem(at: url)
+        live.withLock { _ = $0.remove(url) }
+    }
+
+    private static func removeAll() {
+        for url in live.withLock({ $0 }) { try? FileManager.default.removeItem(at: url) }
+    }
+}
+
 /// A writer plus the temporary folder of a pool, removed on deinit.
 final class TestDatabase: Sendable {
     let writer: any DatabaseWriter
@@ -33,9 +60,7 @@ final class TestDatabase: Sendable {
             writer = try InMemoryDatabase(label: "PlainSQLiteTests", backend: backend, prepare: prepare)
             directory = nil
         case .pool:
-            let directory = FileManager.default.temporaryDirectory
-                .appending(path: "PlainSQLiteTests-\(UUID().uuidString)", directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let directory = try TestFolders.make("PlainSQLiteTests")
             writer = try DatabasePool(
                 path: directory.appending(path: "db.sqlite").path, label: "PlainSQLiteTests", backend: backend, prepare: prepare
             )
@@ -47,7 +72,7 @@ final class TestDatabase: Sendable {
 
     deinit {
         try? writer.close()
-        if let directory { try? FileManager.default.removeItem(at: directory) }
+        if let directory { TestFolders.remove(directory) }
     }
 }
 

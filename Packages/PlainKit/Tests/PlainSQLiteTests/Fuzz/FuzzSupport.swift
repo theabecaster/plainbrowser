@@ -367,13 +367,12 @@ final class FuzzFolder: Sendable {
     let url: URL
 
     init() throws {
-        url = FileManager.default.temporaryDirectory.appending(path: "PlainSQLiteFuzz-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        url = try TestFolders.make("PlainSQLiteFuzz")
     }
 
     func path(_ name: String) -> String { url.appending(path: name).path }
 
-    deinit { try? FileManager.default.removeItem(at: url) }
+    deinit { TestFolders.remove(url) }
 }
 
 // MARK: - Raw SQLite (neither backend)

@@ -447,23 +447,37 @@ final class SQLiteConnection {
 
     /// The epilogue of every statement that completes (`DONE` or an error).
     @inline(__always)
-    func statementDidFinish(_ statement: Statement, succeeded: Bool) {
-        if succeeded && statement.metadata.invalidatesSchemaCache { schemaCache = SchemaCache() }
-        if registry != nil { deliverIfNeeded(wasInTransaction: statement.wasInTransaction) }
+    func statementDidFinish(_ statement: Statement, _ outcome: StatementOutcome) {
+        if outcome == .succeeded && statement.metadata.invalidatesSchemaCache { schemaCache = SchemaCache() }
+        if registry != nil { deliverIfNeeded(wasInTransaction: statement.wasInTransaction, outcome: outcome) }
     }
 
     // MARK: - Delivery (design section 4)
 
-    private func deliverIfNeeded(wasInTransaction: Bool) {
+    enum StatementOutcome { case succeeded, failed, cancelled }
+
+    private func deliverIfNeeded(wasInTransaction: Bool, outcome: StatementOutcome) {
         guard let registry, !registry.delivering, sqlite3_get_autocommit(handle) != 0 else { return }
-        guard wasInTransaction || registry.commitHookFired || registry.rollbackHookFired else { return }
+        let completion = registry.completion
+        guard wasInTransaction || completion != .none else { return }
         // Detach first: the finished transaction's state leaves the registry before any callback.
-        let committed = !registry.rollbackHookFired
         let dirty = registry.dirty
         registry.dirty = 0
-        registry.commitHookFired = false
-        registry.rollbackHookFired = false
-        if !committed { schemaCache = SchemaCache() }
+        registry.completion = .none
+        if completion == .rollback { schemaCache = SchemaCache() }
+        // As GRDB: a statement that fails and takes its transaction with it (a constraint error
+        // outside a transaction, `INSERT OR ROLLBACK`) is not reported; callbacks wait for the
+        // next transaction. GRDB ignores a failure after a commit hook too; its changes stay
+        // pending for the next delivery. One exception (deviation K13): a cancelled operation
+        // whose statement SQLite interrupted reports its rollback, so a cancelled write never
+        // has its callbacks run by a later write's commit.
+        if outcome == .failed || (outcome == .cancelled && completion != .rollback) {
+            if completion == .commit { registry.dirty = dirty }
+            return
+        }
+        // A successful statement that ended a transaction without a hook is an empty deferred
+        // transaction's COMMIT, which GRDB reports as a commit.
+        let committed = completion != .rollback
         // Read-only transactions are not notified (GRDB enters query_only before its read
         // transaction for that reason); their callbacks wait for the next transaction.
         if queryOnlyDepth > 0 { return }
@@ -487,8 +501,8 @@ final class SQLiteConnection {
     private func deliverDeferred() {
         guard let registry else { return }
         var rounds = 0
-        while registry.commitHookFired || registry.rollbackHookFired, rounds < 16 {
-            deliverIfNeeded(wasInTransaction: false)
+        while registry.completion != .none, rounds < 16 {
+            deliverIfNeeded(wasInTransaction: false, outcome: .succeeded)
             rounds += 1
         }
     }

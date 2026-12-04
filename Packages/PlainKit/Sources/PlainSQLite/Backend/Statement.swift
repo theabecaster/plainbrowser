@@ -177,13 +177,13 @@ package final class Statement {
         if code == SQLITE_DONE {
             sqlite3_reset(handle)
             connection.deactivate(self)
-            connection.statementDidFinish(self, succeeded: true)
+            connection.statementDidFinish(self, .succeeded)
             return false
         }
         let error = connection.stepError(code, self)
         sqlite3_reset(handle)
         connection.deactivate(self)
-        connection.statementDidFinish(self, succeeded: false)
+        connection.statementDidFinish(self, error is CancellationError ? .cancelled : .failed)
         throw error
     }
 

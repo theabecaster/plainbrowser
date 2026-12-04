@@ -25,9 +25,7 @@ import Testing
             _ = try? db.execute(sql: "INSERT INTO t VALUES (1)") // UNIQUE constraint failed
             try db.execute(sql: "INSERT INTO t VALUES (2)")
         }
-        withKnownIssue("Z1: a failed statement delivers afterNextTransaction callbacks as a rollback") {
-            #expect(log.withLock { $0 } == ["commit"])
-        } when: { Self.isNative }
+        #expect(log.withLock { $0 } == ["commit"])
     }
 
     /// Z1, inside a transaction: a statement that rolls the whole transaction back by failing
@@ -43,9 +41,7 @@ import Testing
             try db.execute(sql: "INSERT OR ROLLBACK INTO t VALUES (1)")
         }
         try await database.writer.write { db in try db.execute(sql: "INSERT INTO t VALUES (2)") }
-        withKnownIssue("Z1: a statement that rolls back by failing delivers the callbacks as a rollback") {
-            #expect(log.withLock { $0 } == ["commit"])
-        } when: { Self.isNative }
+        #expect(log.withLock { $0 } == ["commit"])
     }
 
     /// Z3. A cached statement that SQLite prepares again (the schema changed since it was
@@ -64,9 +60,7 @@ import Testing
             try db.cachedStatement(sql: "INSERT INTO t (x) VALUES (?)").execute(arguments: [2])
         }
         #expect(try await database.writer.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM t") } == 2)
-        withKnownIssue("Z3: a commit after SQLite re-prepared the statement is reported as a rollback") {
-            #expect(log.withLock { $0 } == ["commit"])
-        } when: { Self.isNative }
+        #expect(log.withLock { $0 } == ["commit"])
     }
 
     /// Z3, as an observation sees it: the committed change is never delivered. On a file database
@@ -85,10 +79,8 @@ import Testing
         try await database.writer.write { db in try db.execute(sql: "ALTER TABLE other ADD COLUMN z") }
         // The same cached statement, outside a transaction, after the schema changed.
         try await database.writer.writeWithoutTransaction { db in try db.cachedStatement(sql: "INSERT INTO t (x) VALUES (?)").execute(arguments: [2]) }
-        let values = try await counts.wait(timeout: Self.isNative ? 1 : 5) { $0.last == 2 }
-        withKnownIssue("Z3: the observation never hears of a commit that followed a re-prepare") {
-            #expect(values.last == 2)
-        } when: { Self.isNative }
+        let values = try await counts.wait(timeout: 5) { $0.last == 2 }
+        #expect(values.last == 2)
     }
 
     /// Z4. `Row.fetchAll` on a cached `SELECT *` reads the column names before the first step.
@@ -107,9 +99,7 @@ import Testing
             try db.execute(sql: "ALTER TABLE t ADD COLUMN y DEFAULT 'new'")
             return try read(db)
         }
-        withKnownIssue("Z4: Row.fetchAll on a cached SELECT * returns the columns from before the schema change") {
-            #expect(columns == ["id", "x", "y"])
-        } when: { Self.isNative }
+        #expect(columns == ["id", "x", "y"])
     }
 
     /// Z6. A statement run after its `write` was rolled back from inside (`INSERT OR ROLLBACK`)

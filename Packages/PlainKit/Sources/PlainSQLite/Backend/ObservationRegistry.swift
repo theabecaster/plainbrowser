@@ -16,8 +16,11 @@ final class ObservationRegistry {
     private(set) var tables: [ObservedTable] = []
     /// Bit `i` set: `tables[i]` changed in the current transaction. Plain observes 2 tables.
     var dirty: UInt64 = 0
-    var commitHookFired = false
-    var rollbackHookFired = false
+    /// How SQLite last ended a transaction, as its hooks report it. The last hook wins: a
+    /// statement SQLite prepares again outside a transaction rolls its first attempt back and
+    /// commits the second (GRDB's `transactionCompletion`).
+    enum Completion { case none, commit, rollback }
+    var completion = Completion.none
     var pending: [(onCommit: @Sendable (Database) -> Void, onRollback: @Sendable (Database) -> Void)] = []
     var delivering = false
 
@@ -83,11 +86,11 @@ final class ObservationRegistry {
             registry.dirty |= 1 << UInt64(index)
         }, context)
         sqlite3_commit_hook(connection, { context in
-            Unmanaged<ObservationRegistry>.fromOpaque(context!).takeUnretainedValue().commitHookFired = true
+            Unmanaged<ObservationRegistry>.fromOpaque(context!).takeUnretainedValue().completion = .commit
             return 0
         }, context)
         sqlite3_rollback_hook(connection, { context in
-            Unmanaged<ObservationRegistry>.fromOpaque(context!).takeUnretainedValue().rollbackHookFired = true
+            Unmanaged<ObservationRegistry>.fromOpaque(context!).takeUnretainedValue().completion = .rollback
         }, context)
     }
 }

@@ -23,20 +23,22 @@ Assumptions the lead reconciles with the other phase 0 specs.
 | # | Spec | Assumption |
 |---|---|---|
 | D1 | protocol | Client message ids are UUIDv7 (16 bytes). Account, device and conversation ids are opaque server strings. |
-| D2 | protocol | An edit carries the message's full new content (text and card). A card that follows a send is an edit of kind `card`: it is not counted toward the 5 edits and shows no "Edited". |
-| D3 | protocol | One reaction per person per message; a new one replaces the old; removing is an empty reaction. |
-| D4 | protocol | Receipts are positions (`delivered_seq`, `read_seq` per member), not per-message rows. |
+| D2 | protocol | An `edit` has a mode (protocol §9): `text` carries the new text; `card_data` fills a card that was sent with only its address, once, is not counted toward the 5 edits and shows no "Edited". |
+| D3 | protocol | One reaction per person per message; a new one replaces the old; `remove: true` clears it. |
+| D4 | protocol | A `receipt` names client ids (protocol §9). Storage keeps positions, not per-message rows: `member.delivered_seq` and `read_seq` become the highest `seq` among the named messages. |
 | D5 | protocol | The trust snapshot's byte format and fail-closed rules. This spec owns only where it lives, how it is written and its protection. |
-| D6 | protocol, moderation | A report needs per-message evidence (signature, sealed bytes or a commitment). Storage keeps an opaque `evidence` blob per received message for 30 days. |
+| D6 | protocol, moderation | A report item is the decrypted header `H`, the body and the sender's signature as received (protocol §12). Storage keeps them as the `evidence` blob per received message for 30 days. |
 | D7 | wire | A send's answer carries the conversation `seq`. A refused send (stale membership, stale prekey, changed device list) records nothing on the server, so the same client id may be resealed. A client id reused with a different bundle hash gets a distinct refusal, `id_reused`. |
 | D8 | wire | Each queue entry carries its queue number and the server's time. A page tells the client when the queue is drained. |
 | D9 | wire | Read positions are sent to the server by their own request, not as envelopes. |
-| D10 | notifications, wire | Which messages count in the badge (`counted`), and the per-device `push_ref`. `GET /unread` returns `{badge, conversations: [{id, unread, pings, read_seq}]}`; this spec needs each conversation's `last_seq` added (the highest `seq` the summary counted). The event stream tells a device when another device of the account moved a read position. |
+| D10 | notifications, wire | Which messages count in the badge (`counted`), and the per-device `push_ref`. `GET /v1/unread` returns `{badge, conversations: [{id, unread, pings, read_seq, last_seq}]}` (wire §7); `last_seq` is the highest `seq` the summary counted. The event stream tells a device when another device of the account moved a read position. |
 | D11 | UX plan | Handoff records (Share extension), Save for Later (7 days), Sign Out wording. Strings this spec needs (section 13) are added to the UX string inventory, not invented here. |
 | D12 | SQLite layer | The step-1 contract as committed on `own-sqlite` at `25449168`: `DatabasePool(path:label:prepare:)`, `read`, `write`, `writeWithoutTransaction`, `bootstrapWrite`, `observe(tracking:)`, `afterNextTransaction`, `releaseMemory`, `close`, `Migrator`, `DatabaseError.resultCode`. |
 | D13 | wire, protocol | `finalize` returns the object's deletion time `expires_at`; the sender puts it in the sealed attachment reference; a download answer repeats it. The unsend window is checked on the sender timestamps of the unsend and its target. The server's duplicate key for a send is (sender account, sender device, client id), so `id_reused` proves that a bundle from this device with this id was committed, self copy included. |
 | D14 | auth | The session token and its expiry live in the Keychain (plan §8, `Session`); the database stores no session metadata. Sign Out revokes the token on the server. |
-| D15 | auth | When the session token no longer works, the account owner can re-authenticate (Sign in with Apple or passkey) to finish a pending Delete Account. |
+| D15 | auth | A repeat of Delete Account with the token that asked answers `200` once the account is deleted, for 35 days (auth §8). `session_invalid` means the deletion is not confirmed (this token did not delete the account; another device or Apple may have): the owner signs in to the same account once to finish, and when that is not possible the attempt ends unconfirmed (S11.6). |
+| D16 | protocol, auth | A device id lives as long as its bound session. After any sign-in the session is unbound and the phone enrolls as a new device, dropping its old entry in the same signed list (protocol §5 "Returning"). |
+| D17 | protocol | The results of opening an entry (`undecryptable`, `malformed`, `forged`, `stale`, `duplicate`, `unverified`, `held`, `not_member`, `membership_fork`) and what each stores (protocol §8, §11); list chains, commit chains, removal positions and resend records are the protocol's, stored in the "Protocol state" tables below. |
 
 ## 3. Files, locations and protection
 
@@ -47,12 +49,15 @@ Assumptions the lead reconciles with the other phase 0 specs.
 | Outgoing originals | `Library/Application Support/Messages/Outgoing/` | app | app | same | excluded |
 | Thumbnails and decoded caches | `Library/Caches/Messages/` | app | app | same | excluded (system) |
 | Trust snapshot | App Group `Messages/trust.snapshot` | app | both extensions | same | excluded |
-| Handoff records | App Group `Messages/Handoff/<client id>/` | Share extension | app | same | excluded |
+| Snapshot avatars | App Group `Messages/avatars/<SHA-256 hex>` (each at most 64 KiB, protocol §14) | app | both extensions | same | excluded |
+| Session state | App Group `Messages/session` (S11.6); the token's lock file `auth.lock` beside it (auth §7.6). Both are created once and never deleted, so a lock is always taken on the same file | app | both extensions | same | excluded |
+| Handoff records | App Group `Messages/Handoff/<client id>/`, each with its `lock` file | Share extension, then the app | app | same | excluded |
 | Deletion marker | `Library/Application Support/Messages.deleting` | app | app | same | excluded |
 
 Rules:
 
-- **S3.1** The database, its WAL and SHM, and attachments MUST NOT be in the App Group. The
+- **S3.1** The database, its WAL and SHM, and attachments MUST NOT be in the App Group (snapshot
+  avatars are small copies made for the extensions, not attachments). The
   extensions cannot open the app's container, so a second writer is impossible by construction.
 - **S3.2** Every file above MUST carry `completeUntilFirstUserAuthentication` (checked on device
   with `FileAttributeKey.protectionKey` for all three database files after open, after a
@@ -147,42 +152,57 @@ CREATE TABLE contact (
   display_name TEXT,
   avatar_attachment_id INTEGER,
   account_key BLOB,
-  pending_account_key BLOB,
+  key_state INTEGER NOT NULL DEFAULT 0,
   device_list_version INTEGER NOT NULL DEFAULT 0,
   device_list BLOB,
+  candidate_list BLOB,
+  candidate_q INTEGER,
   state INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE contact_list (
+  contact_id INTEGER NOT NULL REFERENCES contact(id) ON DELETE CASCADE,
+  list_hash BLOB NOT NULL,
+  version INTEGER NOT NULL,
+  list BLOB NOT NULL,
+  current_chain INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (contact_id, list_hash)
+) WITHOUT ROWID;
 
 CREATE TABLE contact_device (
   contact_id INTEGER NOT NULL REFERENCES contact(id) ON DELETE CASCADE,
   device_id TEXT NOT NULL,
   signing_key BLOB NOT NULL,
-  list_version INTEGER NOT NULL,
+  added_in INTEGER NOT NULL,
+  removed INTEGER NOT NULL DEFAULT 0,
+  removed_at_q INTEGER,
+  removal_learned_at INTEGER,
   PRIMARY KEY (contact_id, device_id)
 ) WITHOUT ROWID;
 
 CREATE TABLE peer_prekey (
   contact_id INTEGER NOT NULL,
   device_id TEXT NOT NULL,
-  prekey_id INTEGER NOT NULL,
-  public_key BLOB NOT NULL,
-  signature BLOB NOT NULL,
-  list_version INTEGER NOT NULL,
-  created_at INTEGER NOT NULL,
+  not_before INTEGER NOT NULL,
+  not_after INTEGER NOT NULL,
+  prekey_id BLOB NOT NULL,
+  signed_prekey BLOB NOT NULL,
   fetched_at INTEGER NOT NULL,
-  PRIMARY KEY (contact_id, device_id),
+  PRIMARY KEY (contact_id, device_id, not_before),
   FOREIGN KEY (contact_id, device_id) REFERENCES contact_device(contact_id, device_id) ON DELETE CASCADE
 ) WITHOUT ROWID;
 
 CREATE TABLE own_prekey (
-  prekey_id INTEGER PRIMARY KEY,
+  prekey_id BLOB PRIMARY KEY NOT NULL,
   public_key BLOB NOT NULL,
+  not_before INTEGER NOT NULL,
+  not_after INTEGER NOT NULL,
   state INTEGER NOT NULL,
-  created_at INTEGER NOT NULL,
   retired_at INTEGER,
-  delete_by INTEGER
-);
+  watermark INTEGER,
+  delete_by INTEGER NOT NULL
+) WITHOUT ROWID;
 
 CREATE TABLE conversation (
   id INTEGER PRIMARY KEY,
@@ -192,6 +212,9 @@ CREATE TABLE conversation (
   title TEXT,
   avatar_attachment_id INTEGER,
   membership_version INTEGER NOT NULL DEFAULT 0,
+  send_version INTEGER NOT NULL DEFAULT 0,
+  ingest_seq INTEGER NOT NULL DEFAULT 0,
+  request_generation INTEGER,
   last_seq INTEGER NOT NULL DEFAULT 0,
   read_seq INTEGER NOT NULL DEFAULT 0,
   read_seq_sent INTEGER NOT NULL DEFAULT 0,
@@ -227,11 +250,12 @@ CREATE INDEX member_on_contact ON member(contact_id);
 CREATE TABLE membership_change (
   conversation_id INTEGER NOT NULL REFERENCES conversation(id) ON DELETE CASCADE,
   version INTEGER NOT NULL,
-  previous_version INTEGER NOT NULL,
   seq INTEGER NOT NULL,
+  received INTEGER NOT NULL DEFAULT 1,
   actor_id INTEGER NOT NULL REFERENCES contact(id),
+  commit_hash BLOB NOT NULL,
   change BLOB NOT NULL,
-  PRIMARY KEY (conversation_id, version)
+  PRIMARY KEY (conversation_id, version, seq)
 ) WITHOUT ROWID;
 
 CREATE TABLE message (
@@ -268,11 +292,14 @@ CREATE INDEX message_on_mentions ON message(conversation_id, sort_key) WHERE men
 CREATE INDEX message_on_reply_to ON message(reply_to_id) WHERE reply_to_id IS NOT NULL;
 
 CREATE TABLE message_evidence (
-  message_id INTEGER PRIMARY KEY REFERENCES message(id) ON DELETE CASCADE,
+  id INTEGER PRIMARY KEY,
+  message_id INTEGER NOT NULL REFERENCES message(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,
   author_device TEXT NOT NULL,
   evidence BLOB NOT NULL,
   keep_until INTEGER NOT NULL
 );
+CREATE INDEX message_evidence_on_message ON message_evidence(message_id, seq);
 CREATE INDEX message_evidence_on_keep ON message_evidence(keep_until);
 
 CREATE TABLE message_edit (
@@ -323,7 +350,7 @@ CREATE INDEX draft_on_reply_to ON draft(reply_to_id) WHERE reply_to_id IS NOT NU
 CREATE TABLE attachment (
   id INTEGER PRIMARY KEY,
   message_id INTEGER REFERENCES message(id) ON DELETE CASCADE,
-  server_id TEXT UNIQUE,
+  server_id TEXT,
   position INTEGER NOT NULL DEFAULT 0,
   kind INTEGER NOT NULL,
   direction INTEGER NOT NULL,
@@ -341,6 +368,7 @@ CREATE TABLE attachment (
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX attachment_on_message ON attachment(message_id);
+CREATE INDEX attachment_on_server ON attachment(server_id) WHERE server_id IS NOT NULL;
 CREATE INDEX attachment_on_open ON attachment(state, expires_at) WHERE state IN (0, 1, 3, 10, 11, 12);
 
 CREATE TABLE outbox (
@@ -353,7 +381,6 @@ CREATE TABLE outbox (
   membership_version INTEGER,
   bundle BLOB,
   bundle_hash BLOB,
-  rollback BLOB,
   state INTEGER NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0,
   next_attempt_at INTEGER NOT NULL,
@@ -373,6 +400,69 @@ CREATE TABLE replay (
   PRIMARY KEY (sender_account, sender_device, client_id)
 ) WITHOUT ROWID;
 CREATE INDEX replay_on_sent ON replay(sent_at);
+
+CREATE TABLE held_envelope (
+  id INTEGER PRIMARY KEY,
+  queue_number INTEGER NOT NULL,
+  seq INTEGER NOT NULL,
+  conversation_server_id TEXT NOT NULL,
+  sender_account TEXT NOT NULL,
+  sender_device TEXT NOT NULL,
+  client_id BLOB NOT NULL,
+  reason INTEGER NOT NULL,
+  plaintext BLOB NOT NULL,
+  received_at INTEGER NOT NULL
+);
+CREATE INDEX held_envelope_on_sender ON held_envelope(sender_account);
+CREATE INDEX held_envelope_on_received ON held_envelope(received_at);
+
+CREATE TABLE receive_failure (
+  sender_account TEXT NOT NULL,
+  sender_device TEXT NOT NULL,
+  client_id BLOB NOT NULL,
+  result INTEGER NOT NULL,
+  message_id INTEGER REFERENCES message(id) ON DELETE SET NULL,
+  at INTEGER NOT NULL,
+  resend_requests INTEGER NOT NULL DEFAULT 0,
+  last_request_at INTEGER,
+  PRIMARY KEY (sender_account, sender_device, client_id)
+) WITHOUT ROWID;
+CREATE INDEX receive_failure_on_at ON receive_failure(at);
+CREATE INDEX receive_failure_on_message ON receive_failure(message_id) WHERE message_id IS NOT NULL;
+
+CREATE TABLE sent_record (
+  client_id BLOB PRIMARY KEY NOT NULL,
+  conversation_id INTEGER NOT NULL REFERENCES conversation(id) ON DELETE CASCADE,
+  header BLOB NOT NULL,
+  body BLOB NOT NULL,
+  sent_at INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX sent_record_on_sent ON sent_record(sent_at);
+CREATE INDEX sent_record_on_conversation ON sent_record(conversation_id);
+
+CREATE TABLE sent_audience (
+  client_id BLOB NOT NULL REFERENCES sent_record(client_id) ON DELETE CASCADE,
+  device_id TEXT NOT NULL,
+  answers INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (client_id, device_id)
+) WITHOUT ROWID;
+
+CREATE TABLE report_outbox (
+  report_id BLOB PRIMARY KEY NOT NULL,
+  request BLOB NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE pending_rebind (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  device_id TEXT NOT NULL,
+  device_key_hash BLOB NOT NULL,
+  idempotency_key BLOB NOT NULL,
+  request BLOB NOT NULL,
+  created_at INTEGER NOT NULL
+);
 
 CREATE TABLE queue_hold (
   queue_number INTEGER NOT NULL,
@@ -460,18 +550,21 @@ END;
 
 | Column | Values |
 |---|---|
-| `contact.state` | 0 known (seen in a request or group), 1 accepted, 2 blocked |
-| `own_prekey.state` | 0 current, 1 retired, 2 private key deleted |
+| `contact.state` | 0 known (seen in a request or group), 1 accepted, 2 blocked, 3 deleted account (messages kept, protocol §10) |
+| `contact.key_state` | 0 `tofu`, 1 `verified`, 2 `changed` (protocol §5, §6) |
+| `own_prekey.state` | 0 active, 1 retired by the server (its `watermark` set), 2 private key deleted |
+| `held_envelope.reason` | 0 `unverified` (pending, 7 days), 1 `held` (contact `changed`) |
+| `receive_failure.result` | 0 `undecryptable`, 1 `malformed`, 2 `forged`, 3 `stale`, 4 `not_member`, 5 `membership_fork` |
 | `conversation.kind` | 0 direct, 1 group |
-| `conversation.state` | 0 active, 1 request, 2 left, 3 deleted (a tombstone: `cleared_seq` keeps old messages from returning) |
+| `conversation.state` | 0 active, 1 request, 2 left, 3 deleted (a tombstone: `cleared_seq` keeps old messages from returning), 4 unverifiable ("Can't verify this group.", protocol §10: nothing more is accepted or sent) |
 | `member.role` | 0 member, 1 admin |
-| `message.kind` | 0 text, 1 media, 2 card, 3 system (membership and identity changes), 4 undecryptable (authentic sender, content unreadable) |
+| `message.kind` | 0 text, 1 media, 2 card, 3 system (membership and identity changes), 4 undecryptable (a placeholder for a queue row that could not be opened; the sender is the row's unverified claim) |
 | `message.state` | 0 queued, 1 sent, 2 failed, 3 received, 4 unsent |
 | `attachment.kind` | 0 photo, 1 video, 2 card image, 3 avatar |
 | `attachment.direction` | 0 incoming, 1 outgoing |
 | `attachment.state` | incoming: 0 remote, 1 downloading, 2 stored, 3 failed, 4 expired, 5 deleted; outgoing until accepted: 10 local, 11 uploading, 12 finalized, 14 cancelled; once accepted an outgoing row uses 0 to 5 like an incoming one (S12.4) |
 | `outbox.kind` | 0 message, 1 edit, 2 unsend, 3 reaction, 4 receipt, 5 control (membership) |
-| `outbox.state` | 0 waiting (attachments not finalized), 1 ready, 2 sealed, 3 failed, 4 expired |
+| `outbox.state` | 0 waiting (attachments not finalized), 1 ready, 2 sealed, 3 failed, 4 expired, 5 accepted (an edit or reaction the server took, waiting for its self copy) |
 | `outbox.source` | 0 app, 1 Share extension handoff |
 
 ### Column notes
@@ -487,15 +580,16 @@ END;
   `seq` is ignored (D2).
 - `message.reply_to_*`: the target's author and client id are always kept; `reply_to_id` is set
   when the target is present locally ("Original message not available" otherwise).
-- `message_evidence`: one row per received message while it may be reported (D6), deleted at
-  `keep_until` (30 days).
+- `message_evidence`: one row for each received message and one for each edit (`text` or `card_data`) applied to
+  it, while it may be reported (D6), deleted at `keep_until` (30 days). A report of an edited
+  message sends them all, so the text on screen is proven (protocol §12).
 - `conversation.preview_message_id`: the list row's preview. Not a foreign key; it is recomputed in
   the same transaction as any change to the newest messages.
 - `conversation.summary_unread`, `summary_last_seq`: this conversation's `unread` and `last_seq`
   in the last `GET /unread` (D10), `summary_unread` lowered by local reads until the next summary
   (S6.11).
-- `outbox.rollback`: for an optimistic edit or reaction, the state it replaced, so a refusal can
-  restore it (S6.15).
+- Own edits and reactions wait in `outbox.content` until accepted; the UI draws them from there
+  (S6.13). No table holds an optimistic copy.
 - `conversation.read_seq`: the account's read position (max of local reads, summaries and pushes);
   `read_seq_sent`: what this device last told the server.
 - `account.device_key_hash`: SHA-256 of this device's Ed25519 public key. It binds the file to
@@ -507,6 +601,43 @@ END;
 - `message_edit`: the content before each user edit (text and card), for "history on tap". Card
   edits (D2) write no row.
 - `trust_state`: a generation that triggers bump whenever trust data changes (S6.19).
+- **Protocol state.** These hold what the protocol spec tells a device to remember; their rules are
+  the protocol's, not this spec's.
+  - `contact.key_state`, `candidate_list` (the candidate `DL` and `sig` while `changed`) with
+    `candidate_q` (the queue number of the row that carried it; NULL when it came out of band),
+    `device_list` (the accepted `DL` and `sig`); `contact_list`: every list of the contact's
+    chain, and of chains it left (`current_chain` 0), for checking old commits (protocol §5, §10).
+    The account's own lists are the rows of its own contact (`account.self_contact_id`).
+  - `contact_device`: every device ever listed. `removed` 0 listed, 1 removal pending (learned
+    out of band at `removal_learned_at`), 2 removed at queue number `removed_at_q` or for good
+    (protocol §5 "Verification over time").
+  - `peer_prekey`: the signed prekeys last fetched, the current and the next window.
+    `own_prekey`: this device's windows; `watermark` and `retired_at` from the queue page;
+    `delete_by` = `not_after` + 30 days + 1 hour (protocol §7 rule 6).
+  - `membership_change`: the receive chain and, with `received` 0, commits validated ahead of
+    their queue row (the send state, `conversation.send_version`). `change` is the commit `C` and
+    its `sig`; `seq` is the commit's. A DM may hold several create commits (protocol §10 rule 9),
+    hence `seq` in the key.
+  - `held_envelope`: decrypted envelopes that wait for a device list (`unverified`) or for the
+    user's Accept (`held`), with their queue number and `seq` for the re-check.
+  - `receive_failure`: protocol §11's failure records, and the resend-request counters for
+    `undecryptable`.
+  - `sent_record`, `sent_audience`: for 7 days, each sent bundle's header fields and body bytes
+    and the devices it was sealed to, with the count of resends answered (protocol §11).
+  - `conversation.request_generation`: the DM request generation from `conversation_state` rows
+    (wire §8).
+  - `conversation.ingest_seq`: the highest `seq` of any `envelope` or `commit` row processed for
+    the conversation, whatever its outcome, set in the row's batch. A row whose `seq` is not above
+    it is refused (protocol §10 rule 3). A `commit` row equal to a commit already held is
+    skipped before this check when it is already in the receive chain (`received` 1; a returning
+    device gets its head commits again); one held with `received` 0 is applied and becomes 1. It is not
+    `last_seq`, which follows stored messages and the outbox's answers. A rebind keeps it: `seq` belongs to the conversation, not the device.
+- `report_outbox`: a report the user confirmed, as the exact request bytes (manifest, items and
+  signature, wire §12), written in one transaction when they tap Send. Because it holds the
+  evidence itself, the 30-day evidence expiry cannot empty it. It is sent with backoff as S6.15's
+  last row, and deleted on `202`, on `409 report_conflict` and on any 400 or 413 (a bug: logged);
+  on `429` it waits `retry_after_s` (moderation 12).
+- `pending_rebind`: S11.1's journal.
 - No CHECK constraints on product limits (body length, edit count, pins): limits live in
   `FixedChoices` (`MessagesRules`) and may change; SQLite cannot alter a CHECK without rebuilding
   the table. The engine enforces them before writing. The only CHECK is the single `account` row.
@@ -529,15 +660,20 @@ batch.
 - **S6.1 One owner, in order.** One ingest actor owns the queue: it alone fetches, writes
   batches and acknowledges, so two batches never overlap. Entries are processed in queue-number
   order. A batch is a **prefix** of the fetched page: if an entry needs the network before it can
-  be decided (an unknown device list or account key), the batch ends before it, commits, and
-  processing resumes from that entry after the fetch.
+  be decided (an unknown device list, a commit gap), the batch ends before it, commits, and
+  processing resumes from that entry after one fetch. An **envelope** the fetch does not settle,
+  or whose fetch fails, is stored `unverified` (S6.5) and the queue moves on. A **`commit` row**
+  waits for its fetch with the backoff of S6.15: the chain cannot skip it, and the fetch needs only
+  the network the queue itself needs. Once the fetch answers, the row is applied or, if the chain
+  does not validate, the conversation becomes unverifiable (state 4) and the queue moves on.
 - **S6.2 Batch size.** At most 100 entries or 4 MB of decrypted content per write transaction,
   whichever comes first. Target: under 50 ms of writer time for 100 text messages on the Duo,
   `fsync` included (section 9).
 - **S6.3 What runs where.** Outside the transaction: HPKE decryption (it needs only this device's
   prekeys), card parsing and downloading required attachments. Inside the transaction, entry by
-  entry and in order: the sender's signature against the pinned device list, membership at the
-  entry's membership version, timestamp skew, the replay check, then the writes. Authorization
+  entry and in order, protocol §8 "Opening" steps 4 to 11: bindings, the sender's signature
+  against the pinned device list at the entry's queue number, timestamp skew, the replay check,
+  the body, membership at the chain version that covers the entry's `seq`, then the writes. Authorization
   therefore always sees the state left by the entries before it in the same batch, and any user
   action committed before the batch. Verifying inside costs about 0.1 ms an entry (Ed25519),
   inside the S6.2 budget.
@@ -553,25 +689,41 @@ batch.
 
   This keeps the plan's rule: nothing is acknowledged before every required attachment is stored
   or known to be gone.
-- **S6.5 One outcome per entry.** Each entry ends as exactly one of:
-  - **refused, unauthenticated** (bad signature, unknown device, malformed): no row at all, only
-    a diagnostics counter. It never reserves a replay record, so a forged envelope cannot block
-    the real one;
-  - **replay**: authenticated, and `INSERT INTO replay (...) VALUES (...) ON CONFLICT DO NOTHING`
-    changed no row (`changesCount == 0`): no other effect;
-  - **refused, authenticated** (not a member at that version, timestamp skew, policy): the replay
-    record only;
-  - **applied**: the replay record, then the message, edit, reaction, unsend, receipt or
-    membership change (S6.6);
+- **S6.5 One outcome per entry.** The results are protocol §8's and §11's (D17). Each envelope
+  entry ends as exactly one of:
+  - **`undecryptable`** (no private prekey, or HPKE fails; for example the prekey is gone after
+    a restore): nothing is authenticated, because the signature is inside the sealed bytes. A
+    `receive_failure` row keyed by the queue row's cleartext sender and client id, and a
+    placeholder `message` row of kind 4 ("Waiting for this message."). No replay record, so a
+    forged row cannot block the real message. The engine sends `resend_request`s by the
+    counters in the failure row (protocol §11). A message or a `resend` that later opens for the
+    same conversation, sender and client id fills the placeholder row in place and deletes the
+    failure row; after 7 days the placeholder reads "This message couldn't be opened.";
+  - **`malformed`, `forged`, `stale`, `not_member`, `membership_fork`**: a `receive_failure` row
+    only, no content and no replay record (a redelivery fails the same way). An envelope that
+    fails, whatever the result, fails alone: one member must not be able to stop a group with a
+    crafted envelope. Only a `commit` row that forks the chain sets the conversation's state 4;
+  - **`duplicate`**: every check before the replay check passed, and `INSERT INTO replay (...)
+    VALUES (...) ON CONFLICT DO NOTHING` changed no row (`changesCount == 0`): no other effect,
+    except that a `self` copy sent by this device (its sender device is this one) first passes
+    the body and membership checks (protocol §11) and then goes to S6.18;
+  - **`unverified` or `held`**: a `held_envelope` row with the decrypted bytes, its queue number
+    and `seq`; no replay record yet. It is re-checked from step 5 when the list arrives or the
+    user accepts, and then ends as one of the other outcomes; an `unverified` row older than 7
+    days is dropped ("This message couldn't be opened.");
+  - **applied**: the replay record, then the message, edit, reaction, unsend, receipt, `sync` or
+    other effect (S6.6);
   - **parked**: the replay record, then an edit, reaction or unsend whose target is not stored yet
-    goes to `pending_effect`, and is applied in the transaction that inserts the target;
-  - **undecryptable**: authenticated (the signature covers the ciphertext) but unreadable, for
-    example its prekey is gone after a restore: the replay record and a `message` row with kind 4
-    and no content.
+    goes to `pending_effect`, and is applied in the transaction that inserts the target.
+
+  A `commit`, `device_list`, `account_deleted`, `conversation_state`, `request_accepted`, `block`
+  or `void` row is applied to its tables (or skipped, for `void` and unknown kinds) in the same
+  ordered batch. `account_deleted` sets the contact's state 3 and deletes nothing.
 - **S6.6 Effects.** Applied in the batch's order, each checked against the stored target:
-  - an edit or unsend is applied only when its author is the target's author; an edit only
-    within the edit window and count (`MessagesRules`: 15 minutes, 5 edits) and only when its
-    `seq` is above `last_effect_seq`; an unsend only when its `sent_at` is at most 24 hours after
+  - an edit or unsend is applied only when its author is the target's author. A `text` edit:
+    only within the edit window and count (`MessagesRules`: 15 minutes, 5 edits) and only when
+    its `seq` is above `last_effect_seq`. A `card_data` edit: only once per message, within 24
+    hours, for a card that has only its address; it does not count toward the 5 (protocol §9); an unsend only when its `sent_at` is at most 24 hours after
     the target's `sent_at` (D13). The same checks run when a parked effect is applied; one that
     fails is dropped. A user edit first copies the current content into `message_edit`; a card
     edit (D2) replaces the card columns only and writes no history;
@@ -581,12 +733,26 @@ batch.
   - **unsend erases, in one transaction:** `body` and every `card_*` column set to NULL (the FTS
     trigger removes the words), state 4; its `message_edit`, `reaction`, `message_evidence` and
     `pending_effect` rows deleted; its attachments set `deleted` with `key` NULL, keeping
-    `file_name` until the file is gone (S12.5); other outbox items that target it and are not yet `sealed` deleted; drafts
+    `file_name` until the file is gone (S12.5); other outbox items that target it and are not yet `sealed` deleted, and `sealed` ones keep only their sealed bundle (`content` emptied); nothing, not a late edit answer (S6.15) and not a handoff import (S6.21), writes content into a message in state 4; its `sent_record`
+    and `sent_audience` rows deleted (they hold the body and attachment keys); drafts
     replying to it lose the reply. Replies that quote it show "Original message not available".
     An own message unsent before it was ever POSTed (outbox `waiting` or `ready`) is cancelled:
     its outbox row is deleted and nothing is sent. Once `sealed`, the send may already be on the
     server, so it is kept until answered, and the unsend is queued after it (S6.16 keeps the
     order); the local erasure happens at once either way.
+- **S6.6a Deleting a conversation** is one transaction: with a cutoff `c`. For the
+  user's own action `c` = `last_seq`, the state becomes 3 (a tombstone), and everything of the
+  conversation goes, unsent items too. For a `sync` from another device `c` = its `through_seq`,
+  and only what is at or below `c` goes: newer messages, held envelopes with a higher `seq`, the
+  draft, and outbox items whose message has no `seq` yet or a higher one all stay, and the
+  conversation stays active if anything remains. In both cases `cleared_seq = max(cleared_seq,
+  c)`; the `message` rows with `seq` ≤ `c` are deleted (cascading to evidence, edit history,
+  reactions and attachment rows, whose files S13.1 removes; the FTS triggers remove the words),
+  with their `pending_effect`, `outbox` and `sent_record` rows (and audiences) and the
+  `held_envelope` rows of that conversation with `seq` ≤ `c`. Only the user's own action queues
+  a `sync` item (`delete_conversation` with `through_seq` = `c`) for the account's other
+  devices; a received one never does. S10.4's checkpoint follows. Nothing of it can be
+  resent afterwards (protocol §11 rule 2).
 - **S6.7 Cursor.** The same transaction sets `account.queue_committed = max(queue_committed,
   last queue number of the batch)`; it never decreases. Invariant: every queue number at or below
   `queue_committed` is complete or has a `queue_hold` row. A crash before `COMMIT` loses the
@@ -640,11 +806,15 @@ batch.
 
 - **S6.13 Send is one transaction.** A send inserts the `message` row (state queued) and its
   `outbox` row (state `waiting` until every attachment is `finalized`, else `ready`) together, plus
-  outgoing attachment rows. An edit, reaction or unsend of the user's applies to the local rows at
-  once, in the same transaction as its outbox item (S6.6's rules and erasure apply), which stores
-  in `rollback` the content or reaction it replaced. Every outbox item also inserts its own replay
-  record (this account, this device, its client id) in that transaction, so its self copy is
-  recognized as already applied (S6.18). The bubble is
+  outgoing attachment rows. An unsend of the user's erases the local rows at once, in the same
+  transaction as its outbox item (S6.6). An **edit or reaction** of the user's writes only its
+  outbox item: the message, its edit history, its edit count and the `reaction` row change only
+  when the item's self copy is ingested from the queue, through S6.6 with the server's `seq`,
+  exactly as an effect from anyone else and in the same order. Until then the UI draws the pending edit or reaction over the stored state from
+  the outbox item, and a refusal just removes it. So every device applies the same effects in
+  the same `seq` order, and history and counts cannot differ. Every outbox item also inserts its
+  own replay record (this account, this device, its client id) in that transaction, so its self
+  copy is recognized (S6.18). The bubble is
   drawn from the in-memory value before the write returns (`sendMs` is optimistic); the write is
   not on the `sendMs` path.
 - **S6.14 Seal, commit, then send.** Before the first POST, the engine seals the bundle and
@@ -657,10 +827,10 @@ batch.
 
   | Answer | Kind `message` | Kinds `edit`, `reaction`, `unsend`, `receipt`, `control` |
   |---|---|---|
-  | accepted, with `seq` | `message.state` sent unless 4, `seq` and `sort_key` set; outbox row deleted; outgoing attachments `sent` and installed (S12.4) | outbox row deleted; for an edit, `last_effect_seq` = the answer's `seq` |
-  | `id_reused` (D7, D13) | as accepted, without a `seq`: a bundle from this device with this id is committed (the Share extension's) and its self copy is coming (S6.18) | outbox row deleted |
+  | accepted, with `seq` | `message.state` sent unless 4, `seq` and `sort_key` set; outbox row deleted; outgoing attachments `sent` and installed (S12.4) | an edit or reaction is **not** applied by the answer: the answer only proves acceptance, and answers do not arrive in `seq` order. The outbox row becomes `accepted` (state 5) and stays as the pending drawing until its self copy is ingested from the queue, in `seq` order with everyone else's effects (S6.18); other kinds: outbox row deleted |
+  | `id_reused` (D7, D13) | as accepted, with the answer's `seq`: a bundle from this device with this id is committed. It cannot happen in an honest flow (protocol §14) and is logged | outbox row deleted |
   | stale membership, stale prekey, changed device list | back to `ready`, bundle cleared, resealed at once | same |
-  | definitive refusal (blocked, not a member, too large) | outbox `failed`; message failed ("Not Delivered", Retry) | outbox row deleted. An edit or reaction is reverted to its `rollback` state only if no newer own edit or reaction of the same message (or reactor) is applied; otherwise the newer one stands and the refused one is dropped, and an edit's `message_edit` row is removed. An unsend stays erased on this device and the UI says it could not be unsent for everyone (string: D11) |
+  | definitive refusal (blocked, not a member, too large) | outbox `failed`; message failed ("Not Delivered", Retry) | outbox row deleted. A refused edit or reaction changed nothing durable, so nothing is reverted; the pending drawing goes. An unsend stays erased on this device and the UI says it could not be unsent for everyone (string: D11) |
   | client id older than 30 days | outbox `expired`, message failed. Retry makes a new client id for the same `message` row and a new outbox row | as definitive refusal |
   | network error, timeout, 5xx | stays `sealed`; `next_attempt_at` by backoff 0.5, 1, 2, 5, 15, 30 s (±20 %), then every 60 s while online. Never `failed` on its own before 30 days; the UI shows "Waiting to send" | same |
 
@@ -673,11 +843,15 @@ batch.
 
 - **S6.18 Self copies merge.** A self copy (class `self`, "sent by you") is handled by its kind:
   - an edit, reaction, unsend or receipt of this account's: from this device, its replay record
-    already exists (S6.13), so it is a replay and changes nothing except, for an edit, setting
-    `last_effect_seq` to its `seq` when higher; from another device, it is an effect under S6.6,
+    already exists (S6.13), so it is a replay and changes nothing, except an edit or reaction:
+    its self copy is the one place it is applied, as an S6.6 effect at the copy's `seq` and
+    queue position, and only while its outbox row exists: the effect and the deletion of that
+    row are one transaction, so a second copy of the same client id (a server replaying it
+    under a new `seq`) finds no row and changes nothing. Every edit and reaction bundle
+    therefore includes a `self` envelope to the sending device (protocol §9); from another device, it is an effect under S6.6,
     with this account as author;
   - a message with client id X is matched on `message_on_client` (conversation, this account's
-    contact id, X). No row: inserted as an own message, state sent. A row exists: it fills only
+    contact id, X). No row: inserted as an own message, state sent, unless its `seq` is at or below the conversation's `cleared_seq` (the conversation was deleted through it: the copy is discarded, as every message, effect or import at or below `cleared_seq` is). A row exists: it fills only
     delivery fields: `seq`, `sort_key` and `server_at` when unset, and state sent only when the
     state is queued or failed. It never changes content, so it cannot undo a later edit or bring
     back an unsent message. The outbox item for X, if any, is deleted, and its outgoing
@@ -707,26 +881,35 @@ batch.
   holding:
   - `record.json`, written once: format version, session generation, client id, conversation
     server id, the content, and for each payload its file name, kind, type, byte size and
-    dimensions; created time and `lease_until` = created + 120 s;
+    dimensions; created time;
+  - `lock`, an empty file. Every process holds an exclusive `flock` on it, taken without
+    waiting, for every change inside the directory and for the whole of each send attempt
+    (protocol §14). The kernel releases it when the holder dies or iOS ends a suspended holder;
   - the payload files (downscaled as the UX plan says);
   - `bundle.bin`, optional: the sealed bundle, its hash, and for each payload the finalized
     attachment's server id, key, SHA-256 and `expires_at`.
 
   The directory is published by durable rename (S3.7) from `Handoff/.tmp-<uuid>/` with
   `record.json` and the payloads inside. If the extension can upload and seal, it publishes
-  `bundle.bin` by durable rename **before** its first POST, and POSTs only those bytes. It starts
-  no POST after `lease_until` − 40 s (a POST times out after 30 s), and never writes in the
-  directory after `lease_until`.
+  `bundle.bin` by durable rename **before** its first POST, and POSTs only those bytes. It holds
+  the `lock` from the directory's creation until it exits.
 - **S6.21 Import (app).** When signed in and the database is open, at launch and each foreground,
-  the app imports each `Handoff/<client id>/` whose `lease_until` has passed (the extension is
-  done with it) and whose generation is the current one (other generations are deleted unread):
-  1. If a `message` from this account with that client id exists (its self copy came first),
-     skip to step 4.
+  the app imports each `Handoff/<client id>/` whose `lock` it can take (the extension is done with
+  it, or dead) and whose generation is the current one (other generations are deleted unread). It
+  holds the lock through these steps:
+  1. If no `message` from this account with that client id exists but its replay record does
+     (its self copy came, and the message was deleted since, with its conversation or by an
+     unsend), the record is discarded: skip to step 4. Nothing deleted returns through an
+     import. If a `message` from this account with that client id exists (its self copy came
+     first):
+     when the record has `bundle.bin` and that message is not unsent (state 4), insert its
+     `sent_record` and `sent_audience` rows (the
+     self copy does not name the other recipient devices), then skip to step 4.
   2. Copy the payload files to `Outgoing/<client id>-<n>` by durable rename (S3.7); a repeat after
      a crash finds them there.
   3. One transaction: insert the `message` (queued) with `ON CONFLICT(conversation_id, author_id,
      client_id) DO NOTHING`. If that changed no row (a self copy committed since step 1), insert
-     nothing else: this is the self-copy-first path. Otherwise insert one outgoing `attachment`
+     only what step 1 inserts (`sent_record`, `sent_audience`): this is the self-copy-first path. Otherwise insert one outgoing `attachment`
      row per payload, the replay record, and the `outbox` row, `source` 1. With `bundle.bin`: the attachments
      `finalized` with its server ids, keys, hashes and `expires_at`, and the outbox `sealed` with
      its exact bytes. Without it: the attachments `local` and the outbox `waiting`, so the app
@@ -735,8 +918,7 @@ batch.
 
   A `sealed` import resends the extension's bytes, so the server returns the first answer (plan
   §8). A `waiting` import means the extension never POSTed (it POSTs only after `bundle.bin`
-  exists), so the app seals afresh. If a wall-clock jump broke the lease and both sent, the second
-  is answered `id_reused`, which S6.15 and S6.18 settle without a second delivery. Why delete at
+  exists), so the app seals afresh. The lock means the two processes never send at once. Why delete at
   import, not when the self copy arrives (plan §8): once the outbox holds the client id, the
   record's job is done, and a record that outlives its import would be imported again. Accepted
   limit: when the self copy came first (step 1), the extension's local media is not kept; the
@@ -897,15 +1079,53 @@ and the session token are this-device-only Keychain items.
     up) are deleted and their messages marked failed: nothing of theirs was sent, since a POST
     needs a `sealed` bundle. `sealed` items keep their bundle (it is in the database) and resend
     the same bytes.
-  - **Missing or different** (restored onto another iPhone, or the Keychain was reset): the file's
-    history is kept and the device is **rebound**. The engine registers new device keys (protocol,
+  - **Another account.** Every sign-in answer carries the account id. If it is not
+    `account.account_id`, this database belongs to someone else: the engine runs S11.6 steps 1 to
+    4 for the old account as a sign-out, then deletes the marker and publishes `session` as
+    signed in with the next generation. There is no server call and no token deletion: the old
+    token is gone, and the token in the Keychain is the new account's. Only then does it create
+    anything for the new one. A rebind happens only for the same account.
+  - **Missing or different** (restored onto another iPhone, or the Keychain was reset), **or the
+    device signs in again after its session ended** (a revoked or expired session, a server
+    restore; the session is then unbound, and the old device id never binds again, D16): the
+    file's history is kept and the device is **rebound**. Before the rebind commits, the engine
+    deletes the old device key and prekeys from the Keychain, and the list shows "Some messages
+    could not be delivered." once when the session had ended (what waited in the old queue is
+    gone). Every `held_envelope` row is dropped in the rebind transaction ("This message
+    couldn't be opened."; their queue positions mean nothing in the new queue; accepted limit).
+    Handoff records of the ended session are imported first, as failed messages ("Not
+    Delivered", Retry), never resent: their bundles were sealed by the old device. Queued
+    reports (`report_outbox`) are signed again by the new device key, same `report_id` and
+    evidence; if the old one had already arrived, the server answers `report_conflict` and the
+    row is deleted. The enrollment list drops the old `device_id` (protocol §5 "Returning"). The order after
+    sign-in is: read the own list, enroll, re-send blocks (wire §8), then push registration, the
+    stream and the queue. The engine registers new device keys (protocol,
     auth), then in one transaction: sets the new `device_id`, `device_key_hash`,
-    `queue_committed = 0`, `queue_acked = 0`; deletes `own_prekey` and `queue_hold`; for every
-    outbox item not accepted, deletes it and marks its message failed ("Not Delivered", Retry
+    `queue_committed = 0`, `queue_acked = 0`; deletes `own_prekey` and `queue_hold`; makes every
+    device removal final (`removed` 2, `removed_at_q` 0) and sets every `candidate_q` to 0
+    (queue numbers start again, and an old position must never make a removed device valid); deletes every outbox row in state `accepted` (an edit or reaction the server took whose self
+    copy went with the old queue: the pending drawing goes, the effect may be missing on this
+    phone, and it is never sent again; accepted limit); for every
+    other outbox item, deletes it and marks its message failed ("Not Delivered", Retry
     with a new client id). Why not resend them: the old bundles are signed by the old device key,
     and the server's duplicate key includes the sender device. Accepted limit: if such a message
     had in fact gone before the restore, the user's Retry delivers it a second time; the app
     cannot know.
+
+    **The rebind is journaled**, so a crash between the server's enrollment and the local commit
+    cannot orphan the new device or enroll twice: (1) one transaction writes `pending_rebind`
+    (the new device id and key hash, the `Idempotency-Key`, the exact signed enrollment request),
+    after the new device key is in the Keychain under the name `device-key.pending`; (2) the
+    request is sent, and repeated unchanged until it is answered (the server replays the stored
+    answer, and answers `200` to a session already bound to that device id however much later,
+    wire §3); on a refusal that proves nothing was enrolled (`version_conflict`, `too_many_devices`,
+    `clock_ahead` for a list signed too long ago) the request is signed again for the same
+    pending device; on `session_invalid` the local rebind completes as in step 3 with no
+    session (if the enrollment had committed, that device's session has ended since; if not, the
+    server never saw the id), and the next sign-in is an ordinary return that drops that id; (3) on `200`, the pending key becomes `device-key`, and
+    the rebind transaction above also deletes the `pending_rebind` row. At every open, a
+    `pending_rebind` row is resumed at step 2 before the binding check runs, and the check treats
+    the pending key as this device's.
 - **S11.2** The restored phone shows its full history and is a new device to friends (plan §14,
   Backup restore).
 - **S11.3 Accepted limits.** A restore onto the same iPhone (keys restored with it) loses messages
@@ -922,11 +1142,13 @@ and the session token are this-device-only Keychain items.
      VALUES('rebuild')`) and resumes. History is kept.
   2. Otherwise it **resets**, journaled by a marker outside the database,
      `Library/Application Support/Messages.resetting`, written first:
-     1. delete the device keys and own prekeys from the Keychain, so no envelope sealed to them
-        can be opened again;
+     1. write the account id and this device's id into the marker; delete the device keys and
+        own prekeys from the Keychain, so no envelope sealed to them can be opened again;
      2. close the pool and delete `Messages/` (database and attachments; corrupt files hold
         plaintext and are not kept);
-     3. create an empty database, register new device keys and rebind as in S11.1;
+     3. create an empty database, then enroll a new device with the session it still holds, in
+        a list that removes the marker's device id (wire §3 moves the session to the new
+        device), journaled as in S11.1. If the session is gone, the user signs in first;
      4. delete the marker.
 
      At launch, a present marker resumes at the first step not done (each is safe to repeat), and
@@ -948,20 +1170,35 @@ and the session token are this-device-only Keychain items.
   records of the current generation. Sign Out and Delete Account run, in order, each step
   finishing before the next:
   1. Publish the marker `Messages.deleting` by durable rename. It names the operation (`signOut`
-     or `deleteAccount`).
+     or `deleteAccount`) and holds what the later steps need once the database is gone: the
+     account id, the handle, this device's id, the account's passkey credential ids (to report them
+     unknown after Delete Account, auth §5.1), and, for Sign Out with the account key present and another device remaining,
+     the signed device list without this device.
   2. Publish `session` as signed out with the next generation. From here no new record is
      importable.
   3. Stop the engine; `close` the pool and wait until every connection is closed (ask A5).
-  4. Delete the device keys and own prekeys from the Keychain; delete
+  4. Delete from the Keychain every this-device-only item except the session token: the device
+     key, a pending device key, the prekeys, the push secret and the snapshot key; delete
      `Library/Application Support/Messages/`, `Library/Caches/Messages/` and every App Group
-     `Messages/` entry except `session`. Local plaintext is gone here, online or not.
+     `Messages/` entry except `session` and `auth.lock`. Local plaintext is gone here, online or not.
   5. The server call named in the marker, with the session token, which is kept until now for
-     this call only, retried at each launch and foreground while offline. Sign Out: idempotent; a
-     repeat or a rejected token counts as done (the session is gone either way). Delete Account:
-     done only when the server confirms the account is deleted (a repeat after deletion confirms
-     too). If the token is rejected first, the marker stays and Messages asks the user to sign in
-     once to finish deleting the account (D15; string: D11).
-  6. Delete the session token from the Keychain, then the marker.
+     this call only, retried at each launch and foreground while offline. Sign Out: publish the
+     marker's device list, if it holds one (wire §4; any 4xx counts as done: the list moved on,
+     and the server signs the device out anyway), then `POST /v1/auth/sign-out`; idempotent, and
+     a rejected token counts as done (the session and its device are gone either way). Delete
+     Account: done only on the server's `200` (auth §8), which a repeat with the same token also
+     gets once the account is deleted. `reauth_required` (the grant aged while offline) shows the
+     system sheet and retries. `session_invalid` means the deletion is not confirmed and the token is
+     dead (the server keeps the hash that makes a repeat confirm for 35 days; once the marker
+     is older than that, `session_invalid` proves nothing, and the attempt ends as below): the
+     marker stays and Messages asks the user to sign in to finish (string: D11). Only a
+     sign-in whose account id equals the marker's may continue: the app re-authenticates and
+     deletes. A sign-in to any other account, or one that finds no account (`no_account`,
+     `passkey_unknown`), ends the attempt: the marker is deleted, the app
+     says once that it could not confirm @handle was deleted (string: D11), and goes on with the
+     new account (accepted limit).
+  6. Delete the session token from the Keychain; for Delete Account also the account key
+     (protocol §4 rule 4); then the marker.
 
   At launch, before anything else touches Messages, a present marker means the remaining steps
   run (each is safe to repeat), off the main thread. Accepted limit: a Share extension that read
@@ -1003,7 +1240,9 @@ and the session token are this-device-only Keychain items.
   in-memory set of names being installed, which S13.1 never deletes.
 - **S12.3** Larger photos and videos download on arrival over Wi-Fi, otherwise on tap (plan §8).
   At most 3 downloads at once.
-- **S12.4 Sent media is kept.** When a message is accepted (by its POST answer, `id_reused` or
+- **S12.4 Sent media is kept.** (Not for a message already unsent, state 4: its acceptance fills
+  delivery fields only, its attachment rows stay `deleted`, nothing is installed, and any copy
+  already made is removed by S12.5.) When a message is accepted (by its POST answer, `id_reused` or
   its self copy), each outgoing attachment's sent file (the compressed one that was uploaded) is
   **copied** from `Outgoing/` into `Attachments/` with S12.2's install steps, and then, in the same
   transaction that marks the message sent, the row commits `stored` (2) with the new `file_name`.
@@ -1027,13 +1266,14 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | Step | Rule |
 |---|---|
 | S13.1 Files | Files in `Attachments/` or `Outgoing/` that no `attachment.file_name` references, older than 1 hour and not being installed, deleted; `.tmp` files older than 1 hour deleted; S12.5's pending removals |
-| S13.2 Replay records | `DELETE FROM replay WHERE sent_at < now − 37 days − 10 minutes`. Safe because the protocol refuses timestamps more than 37 days behind, so a deleted record can never be needed |
-| S13.3 Parked effects | `pending_effect` with `sent_at` older than 37 days deleted (its target can no longer arrive) |
+| S13.2 Replay records | `DELETE FROM replay WHERE sent_at < now − 61 days − 10 minutes`. Safe because the protocol refuses timestamps more than 61 days behind (protocol §11: 30 days of accepted age, 30 in the queue, 1 of margin), so a deleted record can never be needed |
+| S13.3 Parked effects, failure records | `pending_effect` with `sent_at` older than 61 days deleted (its target can no longer arrive); `receive_failure` rows older than 61 days deleted |
 | S13.4 Evidence | `message_evidence` past `keep_until` deleted |
 | S13.5 Attachments | `remote` and `failed` past `expires_at` become `expired` |
-| S13.6 Outbox | items whose client id is older than 30 days become `expired` (S6.15) |
+| S13.6 Outbox | items whose client id is older than 30 days become `expired` (S6.15); an `accepted` edit or reaction whose self copy never came (its queue row expired) is deleted then, with its pending drawing (accepted limit) |
 | S13.7 Holds | none expire on time alone; a hold ends when its attachment is stored, terminal, or past `expires_at` (S6.4, S12.1) |
-| S13.8 Own prekeys | rows past `delete_by`, or whose private key the protocol deleted, removed |
+| S13.8 Own prekeys | The private key is deleted from the Keychain, and the row set to state 2, once every queue number up to its `watermark` is at or below `queue_committed`, and at `delete_by` at the latest (protocol §7 rule 6). Rows in state 2 are removed after `delete_by` |
+| S13.11 Held and sent | `held_envelope` rows with reason `unverified` older than 7 days dropped; `sent_record` rows (and their audience) older than 7 days deleted |
 | S13.9 Handoff | as S6.22 |
 | S13.10 SQLite | Through `writeWithoutTransaction`: `PRAGMA optimize`; `checkpoint(.truncate)` (S10.4); `VACUUM` only when free pages exceed 25 % and 8 MB, in a `BGProcessingTask` with the phone charging (it needs twice the space and holds the writer). FTS5 `optimize` once a week, in a `write` |
 
@@ -1055,7 +1295,7 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | Corrupt search index | Rebuilt (S11.4 step 1) | nothing |
 | Corrupt database | Keys retired, wiped and rebound (S11.4) | history on this iPhone |
 | Forged envelope reusing a real client id | Refused before any replay record (S6.5) | nothing |
-| Share extension still running during import | The app waits for the lease (S6.20, S6.21) | nothing |
+| Share extension still running during import | The app cannot take the record's lock and leaves it for the next foreground (S6.20, S6.21) | nothing |
 | Crash between unsend's commit and the file deletion | S12.5 deletes it at the next launch | nothing kept |
 | Sign Out offline | Local data deleted at once; the server call retried (S11.6) | nothing |
 | Disk full | Rolled back, paused (S11.5) | nothing |
@@ -1074,8 +1314,8 @@ chunks of 500 rows per write transaction, so no write blocks the writer for long
 | Page | 200 messages | S9.3 |
 | List first load | 100 conversations | S9.3 |
 | Search results | 50 | S10.3 |
-| Handoff lease | 120 s | S6.20 |
-| Replay records | 37 days by sender time, plus 10 minutes | S13.2 |
+| Replay records, failure records, parked effects | 61 days by sender time, plus 10 minutes | S13.2, S13.3 |
+| Held `unverified` envelopes; sent records for resends | 7 days | S13.11 |
 | Evidence | 30 days | S13.4 |
 | Outbox life | 30 days from the client id's time | S6.15 |
 | Concurrent sends | 1 per conversation, 4 conversations | S6.16 |
@@ -1108,7 +1348,7 @@ need WAL or `fsync` behavior:
   `COMMIT` before acknowledgement; after sealing before the POST; each step of S6.21, S11.4 and
   S11.6. No duplicate rows, no lost rows.
 - **Outbox:** each row of S6.15; self-copy merge in both orders (S6.18); retries send byte-identical bundles; ordering per conversation.
-- **Handoff:** import with a crash injected after each step of S6.21; lease and generation checks; a self copy that arrives
+- **Handoff:** import with a crash injected after each step of S6.21; lock and generation checks (a record whose lock is held is left alone; a killed holder frees it); a self copy that arrives
   before the import; `.tmp-*` sweep.
 - **Secure delete:** S10.4.
 - **Write floor:** S7.3.
@@ -1119,7 +1359,7 @@ need WAL or `fsync` behavior:
 - **Unread:** S6.11 and S6.12: a summary counting messages not yet stored locally, a partial local read, a full local read, a read on another device, an omitted conversation, new arrivals, and a summary answered after a local read, in every order.
 - **Handoff race:** a self copy committed between import steps 1 and 3 (S6.21).
 - **Restore:** a `sealed` media send accepted after a restore with `Outgoing/` empty (S12.4).
-- **Effects:** an own edit's self copy before and after its POST answer (applied once, one history row); a refused edit with a newer edit applied; a refused reaction restored from `rollback`; unsend of a `sealed` own send; an original self copy after a local edit and after an unsend (S6.18); unsend at 24 hours and one millisecond past; a failed edit reverts (S6.15).
+- **Effects:** an own edit's self copy before and after its POST answer (applied once, one history row); a refused edit and a refused reaction change no stored row; two devices editing at once end with the same text, history and count; unsend of a `sealed` own send; an original self copy after a local edit and after an unsend (S6.18); unsend at 24 hours and one millisecond past; a late answer for an edit or attachment of an unsent message restores nothing (S6.15, S12.4).
 - **Trust generation:** a write to each trust table bumps `trust_state` in the same transaction (S6.19).
 
 On the Duo (device proofs, with the plan's §14 list): data protection classes (S3.2); the
@@ -1156,6 +1396,8 @@ the UX inventory (D11): undecryptable message, history could not be read, could 
 everyone, storage full, sign in to finish deleting the account.
 
 ## 19. Review history
+
+- **Whole-set reconciliation, 2026-12-04 (reconcile lane): the six specs were made consistent, then reviewed together by Codex in four rounds (23, 19, 10 and 6 blocking findings; the limit was four rounds). Every finding was fixed, by narrowing where possible. Round 5 reviewed round 4's fixes and found 5 more blocking findings, fixed the same day; round 6, the last, found 2 (edits and reactions applied only from the queue, in `seq` order, storage S6.15 and S6.18; a deleted account's last list stays readable for bootstrap, protocol §10, wire §4). Round 7 reviewed those and found 4 more (own self copies pass the body and membership checks before they apply; nothing at or below `cleared_seq` returns; bundles check a prekey's upper time bound themselves; conversation history is kept while any past member's account exists), fixed the same day. Round 8, the last, found 2 (an own edit or reaction applies from its self copy once, only while its outbox item exists; a handoff import discards a record whose message was deleted after its self copy came; storage S6.18, S6.21). **Those two fixes were not reviewed again.**** Here: the "Protocol state" tables (list and commit chains, removal positions, held envelopes, failure records, resend records), `report_outbox`, `pending_rebind`, `ingest_seq`; S6.5's outcomes are the protocol's; replay and parked-effect life 61 days; handoff records use a lock file, not a lease; S6.6a (conversation deletion with a cutoff); S11.1 rebinds on every return, journaled, same account only; S11.6's marker carries what later steps need, and a repeat of Delete Account confirms by token hash. Round 4's unreviewed fixes here: attachment refs may repeat; nothing writes content into an unsent message; the deletion cutoff covers dependent rows; evidence for `card_data` edits; reaction `seq` on acceptance. Round 5 (5 blocking) then removed optimistic writes: own edits and reactions change stored rows only when accepted, in `seq` order (S6.13, S6.15), which also removed the `rollback` column; an unsent message's attachments stay deleted on a late acceptance (S12.4); `card_data` edits have their own guard (S6.6).
 
 - **Round 1 (Codex, 2026-12-04): 20 blocking, 3 polish; all taken in revision 2.** Replay
   records only after authentication (S6.5); handoff records with a lease, a session generation and

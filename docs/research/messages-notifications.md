@@ -170,7 +170,7 @@ without it the server never sends them.
 | Group, several senders | Trip | "Ana: See you at 8" | "Ana and 3 more · 9 new" |
 | Unnamed group | "Ana, Ben and 2 more" (system) | as group | |
 | Mentions row | Trip | "Ana: @you are you in?" | "2 mentions" |
-| Reaction | Ana | "Liked "See you at 8"" or "Reacted ❤️ to "See you at 8"" | — |
+| Reaction | Ana | "Reacted ❤️ to your message" (the reaction names its target by id only, and the extension holds no history to quote) | — |
 | Card, photo, video | Ana | caption's first line, else "Sent a link"; "Photo"; "Video" | — |
 | Unverified or not decrypted | Plain | "New message" | — |
 

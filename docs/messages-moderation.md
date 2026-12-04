@@ -35,7 +35,7 @@ Principles, all from the plan:
 | Phase 1: the owner gets each report by email | A push "New report" to the owner's own Plain, and the evidence read with a command on the server (section 6) | Email needs a mail provider, DNS and a secret, and would carry message text outside the server. The server already speaks APNs |
 | Sanctions (warning, 7-day send ban, account ban) in phase 2 | The account ban alone in phase 1; the rest stays in phase 2 | Removing a person from the alpha must be possible from the first report. Auth already defines the banned state |
 
-The lead takes both to the owner with the plan update.
+Both are lead decisions of 2026-12-04, written into plan sections 3 and 10; the owner may revisit.
 
 ## 3. What is not allowed
 
@@ -79,6 +79,7 @@ Any other value is refused `400 malformed`. The category only sorts the owner's 
 | Limit | New account | Older account | Window |
 |---|---|---|---|
 | `message` bundles, per account | 30 | 30 | minute (plan) |
+| `control` and `self` bundles, per account (receipts, edits, reactions' controls, sync) | 120 | 120 | minute (wire §15) |
 | New requests: a first DM message to someone who has not accepted you, or a group add of such a person | 20 | 50 | day (plan gives 20 for new) |
 | Groups created | 3 | 10 | day |
 | Members added to groups | 30 | 100 | day |
@@ -132,7 +133,7 @@ sent to Plain."). The request is the wire spec's §12; the signed manifest is pr
 | `category` | 1 to 5 (section 3) |
 | `note` | Optional. At most 280 Unicode scalar values and 1,120 UTF-8 bytes. **Normalized** means: no character that 6.3's output rule escapes, and no Unicode white space at either end; no other change (no Unicode normalization form). The device normalizes before it signs. The server refuses (`400 malformed`) a note that is not normalized or whose UTF-8 bytes do not hash to the manifest's `note_hash` |
 | `reported_account_ids` | 1 to 5 accounts, sorted, unique, none the reporter |
-| items with role `chosen` | 1 to 10 |
+| items with role `chosen` | 1 to 10. An edited message is sent as its original envelope and each applied `edit` envelope, each an item with the message's role (protocol §12) |
 | items with role `context` | 0 to 40: the app offers up to 20 messages around each chosen one |
 | all items | At most 50, each at most 64 KiB (`H`, body and signature together), the request at most 2 MiB (wire) |
 | `created_at`, `manifest_sig` | Protocol §12 |
@@ -183,7 +184,8 @@ unverified report costs at most 2 MiB; 10 a day per account and `max_accounts` b
   data, and `badge` = that account's unread message count as in every alert (plan section 3,
   decision 4); a report never changes the count. At most one such push per 10 minutes; reports in between send none.
 - If a report is still `open` 20 hours after receipt, one more push: "Report waiting". Then
-  none for that report.
+  none for that report. The hourly `report_reminder` job (operations 5.4) sends it and sets the
+  report's `reminded_at` in the same transaction that claims it, so it is sent at most once.
 - A push can fail. The owner runs `plain-server reports list` every day; that routine, not the
   push, is what the response target of section 10 rests on.
 
@@ -216,7 +218,7 @@ Only what the reporter's device sent, plus facts the server already holds.
 
 - The category, the note, the reporter's handle, the line "Selected by the reporter. Messages
   may be missing."
-- Each item in `sender_ts` order: `chosen` or `context`; the sender's handle (or "deleted
+- Each item in `sender_ts` order (an `edit` item prints as "Edit:" under its message): `chosen` or `context`; the sender's handle (or "deleted
   account"); the sender's time; then either the text, or "Could not be verified" and nothing
   else.
 - **An item verifies** when every check of protocol §12 passes: `H` and the body parse, the body
@@ -332,8 +334,7 @@ names the rule, not the report. In a three-person group the reporter is easy to 
   They outlive Delete Account and are deleted only by `unban`.
 - **Pending case.** When an account that is named in `reported_account_ids` of an `open`
   report deletes itself, auth §8 step 1 writes `pending_cases(account_id, tags, handle)` in the
-  deletion transaction: the tags of every identity and passkey. (Auth calls the open report an
-  "incident"; no incident id is stored, the reports are found by the account id.) `ban
+  deletion transaction: the tags of every identity and passkey. (No incident id is stored; the reports are found by the account id.) `ban
   <account_id> --report <id>` turns it into tombstones (7.1). A pending case has no expiry of
   its own. Only two things remove it: a ban (7.1), and the daily retention job, which takes
   the row `FOR UPDATE`, re-counts the `open` reports naming its account under that lock, and
@@ -557,6 +558,8 @@ Go tests with the fake clock and a local Postgres; two-worker tests for every ra
 ## Review history
 
 Draft 2 (this text):
+
+- Whole-set reconciliation, 2026-12-04 (reconcile lane): the six specs were made consistent, then reviewed together by Codex in four rounds (23, 19, 10 and 6 blocking findings; the limit was four rounds). Every finding was fixed, by narrowing where possible. Round 5 reviewed round 4's fixes and found 5 more blocking findings, fixed the same day; round 6, the last, found 2 (edits and reactions applied only from the queue, in `seq` order, storage S6.15 and S6.18; a deleted account's last list stays readable for bootstrap, protocol §10, wire §4). Round 7 reviewed those and found 4 more (own self copies pass the body and membership checks before they apply; nothing at or below `cleared_seq` returns; bundles check a prekey's upper time bound themselves; conversation history is kept while any past member's account exists), fixed the same day. Round 8, the last, found 2 (an own edit or reaction applies from its self copy once, only while its outbox item exists; a handoff import discards a record whose message was deleted after its self copy came; storage S6.18, S6.21). **Those two fixes were not reviewed again.** Here: a limit on `control` and `self` bundles (4.1); reports of edited messages carry the edit envelopes (5.1, 6.3); the "Report waiting" push has a job (6.1). The round-3 fixes of this spec's own review were covered by these rounds.
 
 - 2026-12-04, round 3 (Codex, 3 blocking, 2 polish; the last round allowed). All three were
   narrowings and are fixed in text, **not re-reviewed**: a ban of a deleted account needs its

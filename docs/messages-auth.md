@@ -38,7 +38,7 @@ Out of scope, with the hand-off point:
 | Wire (`messages-api.md`) | Base path `/v1`. JSON bodies, UTF-8. Binary fields are base64url without padding. The error body is `{"error": "<code>", ...extra fields}`; if the wire spec picks another error envelope, §10's codes and statuses move into it unchanged. `rate_limited` carries `retry_after_s` and a `Retry-After` header. |
 | Protocol (`messages-protocol.md`) | The account id defined here (§6.1, a UUIDv4) is the "sender account" in signed bytes. Device enrollment (`POST /v1/devices` or its real name) requires an unbound session and binds it (§7.2). The protocol defines what happens to a device whose session was revoked by sign-out (§7.5): it stops being routed, its queue rows and push tokens are deleted, and senders learn it is gone. The client publishes a device list without the device before it signs out, when the account key is present. |
 | Moderation (`messages-moderation.md`) | Invite codes: 12 Crockford base32 characters from 60 random bits, single use, 7-day life, stored hashed; members hold up to 3 active codes and mint up to 3 a week; the owner mints without limit; `max_accounts` (default 200) and `invite_gate` (on by default in `prod`); the away switch refuses redemption. Ban tombstones (HMAC of the Apple subject, hashes of passkey credential ids) are checked at sign-up (§6.3). Banned accounts get `account_banned`. The review page signs in with a passkey on origin `https://api.plainbrowser.com` (§5.6). Changes this spec asks of moderation: tombstone tags use §6.3's exact bytes (an HMAC for passkeys too, not a plain hash);  a ban restricts sessions rather than deleting them (§7.3);this spec is the authority for the tag bytes; moderation's "hashes of the passkey credential ids" are these HMAC tags. The ops sign-in page may send `script-src 'self'` and runs with the auth pool (§5.6). Moderation's hold, away and mint actions follow §6.6's lock order. Its invite attempt limits and one-row counter are used as written. |
-| Operations (`messages-operations.md`) | The deletion list (account ids, 35 days) and the job runner. Account deletion (§8) writes the deletion-list entry in its transaction and leaves queues, conversations and attachments to that spec's deletion job. |
+| Operations (`messages-operations.md`) | The deletion list (bucket objects kept 35 days) and the job runner. Account deletion (§8) and every removal of a sign-in method (§5.5, §4.6) write their deletion-list object inside their transaction, after the grant is consumed and before anything is deleted (operations 6.2), so a database restore cannot bring back a deleted account or a removed method. Deletion leaves queues, conversations and attachments to that spec's `DeleteAccountData`. A restore deletes every session (operations 7.4). |
 | UX (`messages-placement.md`) | One dialog is added after "Use a Passkey" finds no passkey (§5.1): "No passkey was used." with Create Passkey, Use Another Device, Cancel. Moderation places invite redemption "after the Apple or passkey sign-in and before the handle". For passkeys this spec asks for the code before the passkey is created (§5.3), so a refused code never leaves an orphan passkey in the user's Keychain. The Apple path keeps the plan's order. |
 
 ## 3. Environments and identifiers
@@ -228,8 +228,9 @@ lead sets it in the developer portal).
   whose `auth_method` is `apple` (§7.5). The user can sign in with Apple again and reaches the same
   account, because `sub` does not change.
 - `account-delete` (and `account-deleted`, the spelling in some Apple pages): delete the Apple
-  identity and revoke its sessions. If the account has no passkey left, delete the account (§8),
-  since nothing can ever sign in to it.
+  identity (a method removal: it writes the `removed/` object of §5.5 first) and revoke its
+  sessions. If the account has no passkey left, delete the account (§8), since nothing can ever
+  sign in to it.
 - `email-disabled`, `email-enabled` and unknown types: ignored.
 - Answer 200 for any verified payload, including ignored types and unknown `sub`s; 400 for a
   payload that fails verification. The real payload shape is captured in the Sign in with Apple
@@ -361,7 +362,7 @@ as `allowedCredentials`).
   and `reauth` marks the session re-authenticated (§5.5).
 - Refusing a counter that did not grow is Plain's policy, not proof of cloning: two assertions
   can arrive out of order. The app retries once with a fresh challenge (which yields a higher
-  counter); a second refusal is shown as "Couldn't sign in." and logged with the account id.
+  counter); a second refusal is shown as "Couldn't sign in." and logged.
   Synced passkeys always report 0, so this only touches authenticators that count. Test P6.
 - A banned account signs in normally; its session is restricted (§7.3).
 - Failures count toward the per-credential limit (§11).
@@ -393,8 +394,13 @@ re-authentication with a method the account already has.
   checks it too: the `link` nonce stores it at issue.
 - **Remove a method:** `DELETE /v1/auth/methods/apple` or `DELETE
   /v1/auth/methods/passkeys/{credential_id}`, guarded, under the account lock (§6.6). The last
-  method MUST NOT be removed (`last_method`, 409). Removing Apple queues its refresh token for
-  revocation (§4.5). Removing a method also revokes every session created by that method (§7.5)
+  method MUST NOT be removed (`last_method`, 409). After the grant is consumed and that check,
+  and before the method row is deleted, the transaction writes the deletion-list object
+  `removed/<account_id>/<tag hex>.json` (operations 6), `tag` being the method's §6.3 tag, with
+  a 3-second timeout; without a 2xx answer it rolls back and answers `unavailable` (503), the
+  grant unspent. A restore deletes every method that has such an object (operations 7.4), so a
+  method removed because it leaked does not come back. Removing Apple queues its refresh token
+  for revocation (§4.5). Removing a method also revokes every session created by that method (§7.5)
   except the session that removed it, so a method removed because it leaked takes its sessions
   with it. Test R3.
 - Link Apple and link passkey also run the tombstone check (§6.3). Test I2.
@@ -680,14 +686,16 @@ Reserved list (compared after the rule-6 mapping too): `about`, `abuse`, `accoun
 
 | State | Created by | Lifetime | May call |
 |---|---|---|---|
-| Unbound | Any sign-in or sign-up | 24 hours from creation, not sliding | Account, handle, methods, invites, sign-out, delete, and the protocol's identity and device-enrollment endpoints |
+| Unbound | Any sign-in or sign-up | 24 hours from creation, not sliding | Account, handle, methods, sign-out, delete, the protocol's identity and device-enrollment endpoints, and reads of its own account's device list and history (wire §3) |
 | Bound | The protocol's device enrollment | 90 days sliding (§7.3) | Everything its account state allows |
 
 - Any other endpoint answers `device_required` (403) for an unbound session, and
   `handle_required` (403) for an account in `pending_handle`.
 - Binding is `UPDATE sessions SET device_id = $2 WHERE id = $1 AND device_id IS NULL`; zero rows
   means the session is already bound (`session_bound`, 409). One session per device; a device
-  has at most one session.
+  has at most one session. Two wire operations move a bound session to a new device id in their
+  own transaction, ending the old device: account-key replacement, and an enrollment whose list
+  removes the session's own device (wire §3).
 - At most 10 sessions per account. Creating the 11th deletes the least recently used unbound
   session; if all 10 are bound (more than the 5-device limit allows, so only after a bug), it
   answers `session_limit` (409).
@@ -713,15 +721,17 @@ Reserved list (compared after the rule-6 mapping too): `about`, `abuse`, `accoun
   process whose `LISTEN` connection drops closes every stream it holds before reconnecting. The
   bound: a revoked session's stream closes within 30 s, usually within 1 s. Test S3.
 - On `session_invalid` the app deletes the token only if it is still the token that request
-  used (§7.6), then shows "Sign in again to get messages." (UX plan). The extensions fail closed:
+  used (§7.6), and never while storage's `session` file says signed out: a Sign Out or Delete
+  Account in progress owns the token until its last step (storage S11.6). Otherwise it
+  shows "Sign in again to get messages." (UX plan). The extensions fail closed:
   the Share extension uses Save for Later, the Notification Service Extension shows "New message".
 
 ### 7.4 Sign-out
 
 `POST /v1/auth/sign-out` with the session. In one transaction: delete the session; if it was
-bound, mark its device signed out by the protocol's server-side operation (§2). Answers 204,
-also when the session was already gone (the app is signing out either way). The app deletes the
-token and its local data as the UX plan says, whatever the answer.
+bound, mark its device signed out (wire §4). Answers 204,
+also when the session was already gone (the app is signing out either way). The app's order is
+storage S11.6: local data first, then this call, then the token.
 
 ### 7.5 Revocation summary
 
@@ -734,9 +744,17 @@ token and its local data as the UX plan says, whatever the answer.
 | Apple `consent-revoked` or `account-delete` | Every session with `auth_method` = `apple` |
 | A sign-in method removed (§5.5) | Every session created by that method, except the remover's |
 
+| Unbound for 24 hours, or bound and idle for 90 days | That session (expired rows are deleted by the hourly `expire_auth` job, operations 5.4) |
+| A database restore (operations 7.4) | All, of every account |
+
 Each session stores `auth_method`: `apple`, or `passkey:<credential row id>`, the method that
 created it. A re-authentication does not change it.
-| Unbound for 24 hours, or bound and idle for 90 days | That session (expired rows are deleted by a daily job) |
+
+**A session's end is its device's end.** Whenever a bound session is deleted by any row above
+except the device-list removal (which already ended the device), the same transaction marks its
+device signed out (wire §4). The device id never binds again: the phone signs in, gets an unbound
+session and enrolls as a new device, replacing its old entry in the same signed list (protocol §5
+"Returning"). Test S4.
 
 ### 7.6 One token across three processes
 
@@ -746,8 +764,10 @@ The app, the Share extension and the Notification Service Extension share one Ke
   `auth.lock` in the App Group container, and is compare-and-swap: read the item, check it is
   still the token (or the absence) the caller started from, then write or delete. A stale
   `session_invalid` therefore never deletes a newer token. Readers take no lock.
-- The token item's attributes carry the account id. The trust snapshot (protocol) carries the
-  account id too; an extension that finds them different fails closed.
+- The token item's attributes carry the account id and, once the session is bound, its device
+  id, written under the same lock when enrollment or a rebind answers. The trust snapshot
+  (protocol §14) carries both too; an extension that finds either missing or different fails
+  closed.
 - Only the app and the Share extension ever write it. The extension signs in only when no token
   exists (§12), under the same lock, and gives up if a token appeared meanwhile.
 - Test K1 (Swift, two processes simulated by two clients over one lock file).
@@ -756,12 +776,16 @@ The app, the Share extension and the Notification Service Extension share one Ke
 
 `POST /v1/account/delete`, guarded by a fresh re-authentication (§5.5) when the account has at
 least one sign-in method. The guard keeps a phone left unlocked from erasing an identity; it is
-one system sheet. In one transaction, with the account row locked `FOR UPDATE`:
+one system sheet. In one transaction, with the account counter (§6.6) and the account row locked
+`FOR UPDATE` and the grant consumed (§5.5):
 
+0. Write the deletion-list object `deleted/<account_id>.json` (operations 5.1), before anything is
+   deleted. Without a 2xx answer within 3 seconds: roll back and answer `unavailable` (503); the
+   grant is unspent and the app retries.
 1. Moderation's preservation, before any identity row goes: if the account is banned, its
-   tombstone already exists; if it has an open incident, write moderation's pending case (§7.5
-   there) with the tags of §6.3 for every Apple identity and passkey, the handle and the incident
-   id. This spec supplies the tags; moderation owns the row.
+   tombstone already exists; if an `open` report names it in `reported_account_ids`, write
+   moderation's pending case (§7.5 there) with the tags of §6.3 for every Apple identity and
+   passkey, and the handle. This spec supplies the tags; moderation owns the row.
 2. For each Apple identity with a refresh token: insert an `apple_revocations` row (client id,
    token). Delete the identity.
 3. Delete all passkey credentials, sessions and ops sessions (with the `NOTIFY` of §7.3), unused
@@ -770,13 +794,23 @@ one system sheet. In one transaction, with the account row locked `FOR UPDATE`:
    where it names this account.
 4. Move the handle to held, unlinked: for good if the account is banned (moderation), else for
    30 days (§6.5).
-5. Insert the account id into the deletion list (operations), which also drives deletion of
-   queues, devices, conversations memberships and attachments.
+5. Run operations' `DeleteAccountData` (5.1 there): devices, queues, the rows the account sent
+   that still wait in others' queues (they become `void`), attachments, and the `deletion_list`
+   row.
 6. Delete the account row.
 
-Then answer 200. The revocation outbox runs after commit (§4.5). The app then deletes the token,
-its keys and data, and reports its passkeys unknown (§5.1). A second delete call with the same
-token answers `session_invalid`. Concurrent sign-in to the deleted account fails at once: the
+Then answer 200. The revocation outbox runs after commit (§4.5). The app's order is storage
+S11.6 (local data goes before this call; the token and account key after its `200`); it then
+reports its passkeys unknown (§5.1). `200` is the only confirmation.
+
+**A repeat confirms.** Step 0's object and the `deletion_list` row carry SHA-256 of the session
+token that asked (`token_hash`; a dead random token's hash, kept 35 days; null for a deletion no
+session asked for: Apple's notice, the 30-day `pending_handle` expiry, a restore). `POST
+/v1/account/delete` with a token that matches no session but whose hash is in `deletion_list`
+answers `200`. So an app whose first answer was lost repeats the call and learns the truth. Any
+other dead token answers `session_invalid`: that account was not deleted by this token, and the
+app asks the user to sign in to the same account to finish (storage S11.6). A missing sign-in
+method (`no_account`, `passkey_unknown`) proves nothing about the account. Test D6. Concurrent sign-in to the deleted account fails at once: the
 identity rows are gone, and a new Apple sign-in with the same `sub` is a new sign-up (with the
 gate, it needs a new invite). Test D1 to D4.
 
@@ -790,21 +824,23 @@ decoded bytes.
 ```json
 {
   "session_token": "<43 chars>",
-  "session_expires_at": "2026-12-05T10:00:00Z",
+  "session_expires_at": 1796464800000,
   "created": true,
   "account": {
     "id": "0b7c1e4e-8a53-4f0e-9a8e-3f1c2d4b5a69",
     "handle": null,
     "member_number": 4213,
-    "created_at": "2026-12-04T10:00:00Z",
+    "created_at": 1796378400000,
     "state": "pending_handle"
   }
 }
 ```
 
-`created` is true only when this call made the account. The app then goes to the handle step and
-the protocol's first-device enrollment; otherwise to enrollment of this device under the existing
-account key.
+Every time in an auth body is integer Unix milliseconds, as everywhere on the wire (wire §3).
+`created` is true only when this call made the account. The app then goes to the handle step. Whether
+it then publishes the account's first identity or enrolls under the existing account key is
+decided by the server's device list for the account (wire §4: `list: null` means first identity),
+not by `created`: a sign-up can commit and lose its answer.
 
 ### 9.2 Table
 
@@ -826,9 +862,7 @@ account key.
 | `POST /account/handle/check` | yes | `{"handle":"<≤ 64 bytes>"}` | 200 `{"status":"available"}` or `{"status":"unavailable","reason":"taken"\|"reserved"\|"length"\|"characters"\|"dots"\|"digits"}` |
 | `PUT /account/handle` | yes | `{"handle":"…"}` | 200 `{"account": {…}}` |
 | `POST /account/delete` | yes, guarded | `{}` | 200 `{}` |
-| `POST /invites` | yes, bound | `{}` | 201 `{"id":"<22>","code":"XXXX-XXXX-XXXX","expires_at"}` (the code is shown once; the server keeps its hash) |
-| `GET /invites` | yes | — | 200 `{"invites":[{"id","expires_at","redeemed":false}]}` |
-| `DELETE /invites/{id}` | yes | — | 204 |
+| `/invites…` | | Minting, listing and revoking are the wire spec's §11 | |
 
 - `allow_create: false` makes an unknown Apple `sub` answer `no_account` (404) without a
   ticket. The Share extension sends it (§12).
@@ -852,7 +886,7 @@ account key.
 | `passkey_counter` | 401 | Counter did not grow | Retry once with a fresh challenge, then "Couldn't sign in." Logged |
 | `apple_busy` | 503 | A revocation for this Apple identity is pending | "Couldn't sign in." with Try Again after `retry_after_s` |
 | `passkey_exists` | 409 | Credential already registered | Treat as sign-in: run the assertion |
-| `passkey_limit` | 409 | 10 passkeys | "You have the most passkeys a Passport can hold." |
+| `passkey_limit` | 409 | 10 passkeys | "You can't add more passkeys." |
 | `invite_required` | 403 | Gate on, no code (Apple: with `signup_ticket`) | Show the invite field |
 | `invite_invalid` | 403 | Wrong, used, expired or reserved code | "That invite code doesn't work." |
 | `no_account` | 404 | `allow_create: false` and unknown | Share extension: Save for Later |
@@ -868,9 +902,8 @@ account key.
 
 Other rules:
 
-- Every auth failure is logged with the code, the account id when known, and the source
-  address's HMAC (§11), never a token, nonce, challenge, code, credential id, handle attempt or
-  `sub`.
+- Every auth failure is logged with the code and the request id (operations 9.4), never an
+  account id, an address, a token, nonce, challenge, code, credential id, handle attempt or `sub`.
 - Network failure on the app side: the operation is not retried on its own except
   `passkey_challenge` once. Apple's code and the challenge are single use, so a lost response
   means a fresh start, not a resend.
@@ -895,7 +928,7 @@ header Railway's edge sets (`X-Real-IP`; proof §14), never from a client-set he
 | Same, failures only | address | 30 | 1 hour |
 | Passkey finish failures | credential id | 10 | 1 hour (then `rate_limited` for that credential) |
 | Accounts created | address | 5 | 1 day |
-| Accounts created | whole service | 50 | 1 day (alpha; an owner alert at the limit) |
+| Accounts created | whole service | 50 | 1 day (alpha; `plain-server status` shows the count) |
 | Invite redemption failures | Apple `sub` / address | 5 / 20 | 1 hour (moderation's numbers; the 500-a-day delay as §6.3 says) |
 | Handle check | account | 30 | 1 minute |
 | Handle check | account | 300 | 1 day |
@@ -924,10 +957,10 @@ header Railway's edge sets (`X-Real-IP`; proof §14), never from a client-set he
   - The extension's bundle id must then be in the Apple audience list if the proof shows tokens
     carry it as `aud`, and the extension App ID is grouped with the app's primary App ID for Sign
     in with Apple. Its `webcredentials:` entitlement and AASA entry (§3) are already in place.
-  - The resulting session is unbound. The extension enrolls the device only if the account key is
-    readable from the iCloud Keychain item (protocol); otherwise it writes the share as Save for
-    Later and leaves the unbound session for the app, which finishes enrollment at its next
-    launch within the session's 24 hours.
+  - The resulting session is unbound. The extension never enrolls: the account key is readable
+    by the app only (protocol §4). It writes the share as Save for Later and leaves the unbound
+    session for the app, which finishes enrollment at its next launch within the session's 24
+    hours.
   - The token is written to the shared Keychain item under §7.6's lock, only if no token exists,
     so the app is signed in too.
 - The Notification Service Extension never signs in. With no valid session it shows "New
@@ -986,12 +1019,15 @@ cases; each MUST in this spec maps to a row.
 | A14 | Consent revoked, the user signs in with Apple again, then the delayed `consent-revoked` arrives: ignored, the new session lives |
 | R4 | A re-authentication earned with a passkey that another session then removes cannot be spent (`reauth_required`) |
 | A13 | Per-`sub` lock: an exchange and a revocation for one `sub` never overlap; a due row for a `sub` with a live identity is dropped, not revoked; a rolled-back creation followed by a successful one keeps the second token alive |
-| D5 | Delete with an open incident writes the pending case before identities go; a banned account's handle stays held after 30 days |
+| D5 | Delete of an account named in an open report writes the pending case before identities go; a banned account's handle stays held after 30 days |
 | U2 | Build check: the TestFlight entitlements file has no `?mode=developer` (a script in `scripts/`) |
 | D1 | Delete: every auth row of §8 gone, revocation queued, deletion list entry, handle held |
 | D2 | Delete racing a sign-in and a session use: no session survives the commit |
 | D3 | Delete without re-authentication on an account with zero methods |
 | D4 | `pending_handle` account deleted after 30 days |
+| D6 | Delete: the object is written after the grant and before any delete; a failing bucket rolls back with the grant unspent; a repeat with the same dead token answers `200`, also when the reconcile finished the deletion; another dead token answers `session_invalid` |
+| R5 | Method removal writes its `removed/` object before the row goes; a failing bucket rolls back with the grant unspent; Apple's `account-delete` notice writes one too |
+| S4 | Each row of §7.5 that deletes a bound session marks its device signed out in the same transaction; the device id cannot bind again; a new enrollment may drop it |
 | L1 | Each limit of §11 at its number and one past; `retry_after_s` correct; limits shared across two server processes |
 | X1 | Logs of every test run contain no token, nonce, challenge, code, credential id or `sub` (a test scans the captured log for the fixtures' values) |
 
@@ -1068,7 +1104,7 @@ to them what each must show:
 |---|---|
 | Passkeys (plan §14) | On Plain Dev against `dev`: `clientDataJSON.origin` is exactly `https://dev.plainbrowser.com`; attestation `fmt` is `none`; flags carry UV and BE; the counter is 0; `reportPublicKeyCredentialUpdate` renames the passkey in the Passwords app. Then on TestFlight against `prod` |
 | Sign in with Apple (new, small) | On Plain Dev against `dev`: the token's `aud` is the Dev bundle id; `nonce` is the hex hash; the code exchange returns a refresh token; revoke answers 200; a server notice arrives after removing Plain in Settings → Apple Account → Sign in with Apple |
-| Sign-in inside the Share extension (plan §14) | Also records the token's `aud` from the extension, and whether the extension can read the synced account key |
+| Sign-in inside the Share extension (plan §14) | Also records the token's `aud` from the extension |
 | Client address on Railway (new, small) | Behind Railway's edge, `X-Real-IP` holds the client address and a client-sent `X-Real-IP` or `X-Forwarded-For` cannot change it |
 
 A failed origin check changes §3's origin rule; a failed `aud` check changes the audience list.
@@ -1079,6 +1115,8 @@ None. Every choice above is a default the owner can overturn; the ones the plan 
 are listed in the review history.
 
 ## 16. Review history
+
+- **Whole-set reconciliation, 2026-12-04 (reconcile lane): the six specs were made consistent, then reviewed together by Codex in four rounds (23, 19, 10 and 6 blocking findings; the limit was four rounds). Every finding was fixed, by narrowing where possible. Round 5 reviewed round 4's fixes and found 5 more blocking findings, fixed the same day; round 6, the last, found 2 (edits and reactions applied only from the queue, in `seq` order, storage S6.15 and S6.18; a deleted account's last list stays readable for bootstrap, protocol §10, wire §4). Round 7 reviewed those and found 4 more (own self copies pass the body and membership checks before they apply; nothing at or below `cleared_seq` returns; bundles check a prekey's upper time bound themselves; conversation history is kept while any past member's account exists), fixed the same day. Round 8, the last, found 2 (an own edit or reaction applies from its self copy once, only while its outbox item exists; a handoff import discards a record whose message was deleted after its self copy came; storage S6.18, S6.21). **Those two fixes were not reviewed again.**** Here: times in milliseconds (§9.1); invite endpoints left to the wire spec; a removed sign-in method writes a `removed/` deletion-list object before its row goes (§5.5, §4.6); a session's end is its device's end (§7.5); Delete Account writes its object first, and a repeat with the same token confirms by `token_hash` (§8); "incident" is an open report; logs carry no account id; the Share extension never enrolls; first identity is decided by the server's list, not `created`; the passkey-limit string.
 
 - **2026-12-04, draft 1.** Decisions not in the plan: a separate `dev.plainbrowser.com` RP id; a
   server-issued Apple nonce; Plain's own 10-minute freshness on Apple tokens; signup tickets for

@@ -75,6 +75,16 @@ Recommended answers first. Owner answers of 2026-12-04 are marked **Decided**.
    Messages is the first (`messages-2026-12`). Plans: `docs/research/update-intro.md` (the
    mechanism) and `docs/research/messages-update-intro.md` (Messages).
 
+**Lead decisions, 2026-12-04** (made while the specs were reconciled; the owner may revisit):
+
+- **Delete Account leaves delivered messages on friends' phones** ("Friends keep their copies.").
+  Only a message signed by its sender may erase history, never the server's word (section 9).
+- **After a forced sign-in** (a session that ended, a server restore) a phone returns as a new
+  device, and friends see "added a device" and "removed a device" for that person. That is fine.
+- **Moderation in the alpha:** a report reaches the owner as a "New report" push and is read with
+  a server command, not email; the account ban is in phase 1, the rest of the sanction ladder in
+  phase 2 (section 10).
+
 ## 4. Product shape
 
 ### Where Messages lives
@@ -403,8 +413,9 @@ foreground and clears as it reads). A repeat of the same bundle returns the firs
 answer. A retry after 30 days is refused as expired and the sender shows "Not Delivered".
 
 **Limits.** At most 5 devices per account and 32 members per group, so a bundle holds at most 160
-envelopes (about 37 on average for a full group at 1.2 devices each). An envelope is at most 64 KB
-(text up to 4,000 characters, card data without its image), a bundle at most 2 MB.
+envelopes (about 37 on average for a full group at 1.2 devices each). An envelope is padded to one
+of seven sizes up to 16 KB (text up to 4,000 characters, card data without its image), and a bundle
+request is at most 4 MiB (`docs/messages-protocol.md` §8).
 
 **Acknowledging.** Each device reads its own queue by its own queue number, across all its
 conversations, and acknowledges up to a queue number only after the app has decrypted the
@@ -551,14 +562,15 @@ The extensions never write it:
   client message id) atomically to the App Group, then fetches the recipients' current device
   lists, verifies them against the snapshot's pinned account keys, seals and sends with that id.
   If it is killed or offline at any point, the app finds the record and sends it with the same id,
-  so it goes once. The app deletes the record when its own copy ("sent by you") arrives in its
-  queue.
+  so it goes once. The app imports the record into its own outbox and then deletes it; its own
+  copy ("sent by you") is matched by the client id (`docs/messages-storage.md` S6.21).
 
 This keeps the database single-process, as the planned SQLite layer assumes
 (`docs/research/grdb-removal.md:79`), and leaves nothing for two processes to race on.
 
-**Keychain.** One access group shared by the app and both extensions. Account key: synchronizable,
-after first unlock. Device keys and the session token: this-device-only, after first unlock, so
+**Keychain.** One access group shared by the app and both extensions, and the app's own group for
+the account key: synchronizable, readable only by the app and only while unlocked
+(`docs/messages-protocol.md` §4). Device keys and the session token: this-device-only, after first unlock, so
 the extension can read them while the phone is locked. One allowlisted file holds every Keychain
 call (`scripts/lib/check-isolation.zsh` allowlists it), and the isolation scan is extended
 to the extension folders. Plain Dev and Plain use different access groups, App Groups, server
@@ -630,14 +642,18 @@ dropped push, an expired envelope, a key change, a revoked device. UI tests with
   and each envelope's `notify` value.
 - **Reports are the exception the promise names:** a report sends the reported messages, shown to
   the reporter before they confirm, to Plain's moderation. They are kept 90 days, then deleted.
-- **Unsend and Delete Account** remove what Plain controls: the account, its server data, and the
-  message on every device that receives the unsend or deletion. They cannot remove copies others
-  kept, screenshots or notifications already shown, and the app says so. An unsend is a `control`
+- **Unsend and Delete Account** remove what Plain controls. Unsend removes the message on every
+  device that receives the unsend. Delete Account removes the account and its server data;
+  messages already delivered stay on friends' phones ("Friends keep their copies."), because only
+  a message signed by its sender may erase history, never the server's word
+  (`docs/messages-protocol.md` §10; lead decision, 2026-12-04, the owner may revisit). Neither can
+  remove screenshots or notifications already shown, and the app says so. An unsend is a `control`
   envelope with the same 30-day life as any other; a device away longer keeps the message.
 - **Deleted stays deleted.** Delete Account removes the account's rows, queues and attachments at
   once, and adds its id to a deletion list kept 35 days, longer than the database's
-  point-in-time window. After any restore, the server reapplies that list before it accepts
-  traffic. Reports are kept 90 days; backups may hold a deleted report up to 4 weeks longer, and
+  point-in-time window. A removed sign-in method and a ban are on that list too. After any
+  restore, the server reapplies the list before it accepts traffic, signs every device out and
+  drops undelivered envelopes (`docs/messages-operations.md` §7). Reports are kept 90 days; backups may hold a deleted report up to 4 weeks longer, and
   the privacy text says so.
 - Clear History and Data does not touch messages.
 - A privacy manifest (`PrivacyInfo.xcprivacy`) and new App Store privacy labels.
@@ -662,9 +678,12 @@ owner.
   - **Block**, phase 1: stops delivery both ways at the server and hides the person everywhere.
   - **Limits**, phase 1, on the server: new accounts send at most 20 requests a day; 30 messages a
     minute per account; group adds by strangers become requests.
-  - **Sanctions and review**, phase 1 for the alpha, by hand: the owner gets each report by email
-    and acts within 24 hours. Phase 2: warning, 7-day send ban, account ban (handle reserved), and
-    a private review page on the server.
+  - **Sanctions and review**, phase 1 for the alpha, by hand: each report sends a "New report"
+    push to the owner's own Plain, the owner reads it with a command on the server (no email: it
+    would carry message text off the server) and acts within 24 hours. The account ban (handle
+    reserved) is in phase 1, so a person can be removed from the first report. Phase 2: warning,
+    7-day send ban and a private review page on the server (lead decision, 2026-12-04, the owner
+    may revisit; `docs/messages-moderation.md` §6, §7).
 - **1.1.6 and 1.2 reject anonymous and random chat:** accounts are signed in, there is no
   directory and no random matching.
 - **5.1.1(v):** Delete Account in the app. It revokes the Apple token (`/auth/revoke`, client
@@ -709,13 +728,13 @@ build (phase 2).
 and link, requests; one-to-one and groups; text, cards for Instagram and YouTube first, then every
 tier A platform the legal read clears; the post frame; reply, reactions, edit, unsend, drafts,
 delivery states, retry; mute; push with inline reply; the Share extension; group admins (add,
-remove, leave); block, report with the owner's review by hand, limits, the invite gate, Delete
-Account; the update intro mechanism (`update-intro.md`) and its Messages instance for people who
-finished the intro before Messages, built behind its ships flag until the invite gate lifts
-(`messages-update-intro.md`).
+remove, leave); block, report with the owner's review by hand, the account ban, limits, the invite
+gate, Delete Account; the update intro mechanism (`update-intro.md`) and its Messages instance for
+people who finished the intro before Messages, built behind its ships flag until the invite gate
+lifts (`messages-update-intro.md`).
 
 **Phase 2: the rest of tier 1, then the first public TestFlight.** Photos and videos, mentions,
-search, pins, mark unread, the moderation page and sanctions, the external crypto review and the
+search, pins, mark unread, the moderation page and the rest of the sanctions, the external crypto review and the
 lawyer's read closed, the invite gate lifted.
 
 **Phase 3: the feel.** Reels-style paging through a conversation's videos, voice notes,

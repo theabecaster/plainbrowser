@@ -1,5 +1,8 @@
 # Plain's own SQLite layer: design
 
+Status: done. Step 3 removed GRDB on 2026-12-04 (`own-sqlite-s3`); see docs/decisions.md, "PlainSQLite
+replaces GRDB". The text below is the record as written.
+
 Status: revision 4 (lane C's deviations C1-C11 recorded under "Deviations from the plan"), written for `docs/research/grdb-removal.md` (plan revision 4). Revisions 2
 and 3 fix the findings of review rounds 1 and 2; the review notes at the end say what changed and
 why.

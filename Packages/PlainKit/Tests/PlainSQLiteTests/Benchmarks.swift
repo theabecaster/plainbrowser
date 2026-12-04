@@ -2,7 +2,7 @@ import Foundation
 import PlainSQLite
 import XCTest
 
-/// Design section 10, P4: the step 1 numbers step 2 must match or beat (clock, CPU, memory).
+/// Design section 10, P4: PlainSQLite's micro benchmarks (clock, CPU, memory).
 final class Benchmarks: XCTestCase {
     var database: TestDatabase!
 

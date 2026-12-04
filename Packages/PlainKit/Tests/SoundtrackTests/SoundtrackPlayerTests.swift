@@ -9,8 +9,8 @@ import Testing
     private func collect(_ messages: [SoundtrackPlayer.Message], directory: URL? = nil, until done: @escaping @Sendable (SoundtrackEvent) -> Bool) async throws -> [SoundtrackEvent] {
         let hub = SoundtrackEventHub()
         let events = hub.stream()
-        let player = SoundtrackPlayer(directory: directory ?? SoundtrackScore.directory, silent: true, hub: hub) { _ in }
         let (stream, continuation) = AsyncStream.makeStream(of: SoundtrackPlayer.Message.self)
+        let player = SoundtrackPlayer(directory: directory ?? SoundtrackScore.directory, silent: true, hub: hub, inbox: continuation) { _ in }
         let running = Task { await player.run(stream) }
         for message in messages { continuation.yield(message) }
         // Bounded: a missing last event fails the test instead of hanging the suite.
@@ -160,5 +160,22 @@ import Testing
         ], until: isStopped)
         #expect(events.contains(.ending(generation: 1, .resolve)))
         #expect(events.last == .stopped(generation: 1, reason: .ended))
+    }
+
+    /// No manifest at all: nothing runs, and an ending is still over (the next run is heard).
+    @Test func withNoManifestAnEndingStillEnds() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "soundtrack-empty-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let hub = SoundtrackEventHub()
+        let (stream, continuation) = AsyncStream.makeStream(of: SoundtrackPlayer.Message.self)
+        let states = OSAllocatedUnfairLock(initialState: [SoundtrackAudibility]())
+        let player = SoundtrackPlayer(directory: folder, silent: true, hub: hub, inbox: continuation) { state in states.withLock { $0.append(state) } }
+        let running = Task { await player.run(stream) }
+        continuation.yield(.begin(run: 1, cue: .splash, pageAudio: false))
+        continuation.yield(.event(.end(run: 1, .resolve)))
+        continuation.finish()
+        await running.value
+        #expect(states.withLock { $0.last } == .off)
     }
 }

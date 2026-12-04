@@ -107,7 +107,7 @@ public final class Soundtrack {
         if let messages { return messages }
         let (stream, continuation) = AsyncStream.makeStream(of: SoundtrackPlayer.Message.self)
         messages = continuation
-        let player = SoundtrackPlayer(silent: mode == .silent, hub: hub) { [weak self] audibility in
+        let player = SoundtrackPlayer(silent: mode == .silent, hub: hub, inbox: continuation) { [weak self] audibility in
             Task { @MainActor in self?.audibility = audibility }
         }
         Task.detached { await player.run(stream) }

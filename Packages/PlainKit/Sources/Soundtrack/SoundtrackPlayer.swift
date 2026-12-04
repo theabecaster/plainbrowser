@@ -60,6 +60,11 @@ actor SoundtrackPlayer {
         /// Plain came back to the front: look again for the user's own audio.
         case recheckOtherAudio
         case event(SoundtrackRules.Event)
+        /// A stem's queued pass was taken by its player.
+        case refill(stem: Int, generation: Int)
+        case mediaServicesWereReset
+        /// A new route that did not restart the engine can still have a new latency.
+        case routeChanged
     }
 
     private struct HandedOver: Error {}
@@ -92,6 +97,9 @@ actor SoundtrackPlayer {
     /// The whole engine runs with its output at zero (UI tests).
     private let silent: Bool
     private let hub: SoundtrackEventHub
+    /// The player's own inbox: what the system and the players report goes through the same
+    /// ordered stream as the facade's messages, so nothing overtakes a `begin`.
+    private let inbox: AsyncStream<Message>.Continuation
     private let onAudibility: @Sendable (SoundtrackAudibility) -> Void
 
     private var rules = SoundtrackRules()
@@ -110,7 +118,11 @@ actor SoundtrackPlayer {
     private var setCategory = false
     private var observers: [any NSObjectProtocol] = []
 
-    init(directory: URL? = nil, silent: Bool, hub: SoundtrackEventHub, onAudibility: @escaping @Sendable (SoundtrackAudibility) -> Void) {
+    init(
+        directory: URL? = nil, silent: Bool, hub: SoundtrackEventHub, inbox: AsyncStream<Message>.Continuation,
+        onAudibility: @escaping @Sendable (SoundtrackAudibility) -> Void
+    ) {
+        self.inbox = inbox
         self.directory = directory
         self.silent = silent
         self.hub = hub
@@ -136,12 +148,22 @@ actor SoundtrackPlayer {
                 handle(.otherAudio(otherAudioIsPlaying))
             case let .event(event):
                 handle(event)
+            case let .refill(stem, generation):
+                refill(stem: stem, generation: generation)
+            case .mediaServicesWereReset:
+                mediaServicesWereReset()
+            case .routeChanged:
+                latencyMayHaveChanged()
             }
         }
     }
 
     private func handle(_ event: SoundtrackRules.Event) {
+        let wasIdle = rules.phase == .idle
         for command in rules.handle(event) { perform(command) }
+        // Nothing plays and nothing fades: the files close. (Not between `prepare` and the run
+        // it was for, when nothing has begun yet.)
+        if !(wasIdle && rules.phase == .idle) { releaseAssetsIfIdle() }
         let now = rules.audibility
         if now != audibility {
             audibility = now
@@ -172,7 +194,7 @@ actor SoundtrackPlayer {
     /// Closes the stem files and frees the one-shots once nothing plays or fades any more. The
     /// next run opens them again.
     private func releaseAssetsIfIdle() {
-        guard transport == nil, fading.isEmpty, rules.phase == .idle else { return }
+        guard transport == nil, fading.isEmpty else { return }
         releaseAssets()
     }
 
@@ -214,8 +236,8 @@ actor SoundtrackPlayer {
                 try takeSession()
                 let made = try SoundtrackGraph(
                     sources: sources, clips: clips, silent: silent,
-                    onPassConsumed: { [weak self] stem in Task { await self?.refill(stem: stem, generation: generation) } },
-                    onConfigurationChange: { [weak self] in Task { await self?.handle(.configurationChanged(generation: generation)) } }
+                    onPassConsumed: { [inbox] stem in inbox.yield(.refill(stem: stem, generation: generation)) },
+                    onConfigurationChange: { [inbox] in inbox.yield(.event(.configurationChanged(generation: generation))) }
                 )
                 made.setScene(score.gains(for: cue), at: 0, over: 0)
                 made.setStemLevel(1, at: 0, over: frames(FixedChoices.soundtrackFadeIn))
@@ -295,7 +317,11 @@ actor SoundtrackPlayer {
     /// A resolve or a fade. The stems fade; for a resolve the ending clip lands on the next
     /// eighth note, never sooner than the cut fade, so cleared stingers are gone before it.
     private func finish(_ ending: SoundtrackEnding) {
-        guard let score, var transport else { return }
+        guard let score, var transport else {
+            // Nothing runs (no manifest): the ending is over as it begins.
+            handle(.endingFinished(generation: rules.generation))
+            return
+        }
         let generation = transport.generation
         let now = transport.frame
         transport.endInterval = Signposts.signposter.beginInterval(Signposts.soundtrackEnd, "\(String(describing: ending), privacy: .public)")
@@ -433,37 +459,31 @@ actor SoundtrackPlayer {
     private func observeSession() {
         #if os(iOS)
         let center = NotificationCenter.default
-        func observe(_ name: Notification.Name, _ body: @escaping @Sendable (Notification) -> SoundtrackRules.Event?) {
-            observers.append(center.addObserver(forName: name, object: nil, queue: nil) { [weak self] notification in
-                guard let event = body(notification) else { return }
-                Task { await self?.handle(event) }
+        func observe(_ name: Notification.Name, _ body: @escaping @Sendable (Notification) -> Message?) {
+            observers.append(center.addObserver(forName: name, object: nil, queue: nil) { [inbox] notification in
+                if let message = body(notification) { inbox.yield(message) }
             })
         }
         // The user's own audio began. (Its end is not waited for: see the rules.)
         observe(AVAudioSession.silenceSecondaryAudioHintNotification) { notification in
             let raw = notification.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? UInt
-            return raw.flatMap(AVAudioSession.SilenceSecondaryAudioHintType.init) == .begin ? .otherAudio(true) : nil
+            return raw.flatMap(AVAudioSession.SilenceSecondaryAudioHintType.init) == .begin ? .event(.otherAudio(true)) : nil
         }
         // iOS 27's lifecycle: the system took the session (a call, Siri, an alarm) ...
         observe(AVAudioSession.didBecomeInactiveNotification) { notification in
             let context = notification.userInfo?[AVAudioSession.deactivationContextKey] as? AVAudioSession.DeactivationContext
-            return context?.source == .system ? .interrupted(true) : nil
+            return context?.source == .system ? .event(.interrupted(true)) : nil
         }
         // ... and says when playing again is right.
         observe(AVAudioSession.resumptionRecommendationNotification) { notification in
             let context = notification.userInfo?[AVAudioSession.resumptionContextKey] as? AVAudioSession.ResumptionContext
-            return context?.recommendation == .shouldResume ? .interrupted(false) : nil
+            return context?.recommendation == .shouldResume ? .event(.interrupted(false)) : nil
         }
-        observe(AVAudioSession.mediaServicesWereResetNotification) { [weak self] _ in
-            Task { await self?.mediaServicesWereReset() }
-            return nil
-        }
-        observe(AVAudioSession.routeChangeNotification) { [weak self] notification in
+        observe(AVAudioSession.mediaServicesWereResetNotification) { _ in .mediaServicesWereReset }
+        observe(AVAudioSession.routeChangeNotification) { notification in
             let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
             // Headphones pulled: the sound must not jump to the speaker.
-            if raw.flatMap(AVAudioSession.RouteChangeReason.init) == .oldDeviceUnavailable { return .routeLost }
-            Task { await self?.latencyMayHaveChanged() }
-            return nil
+            return raw.flatMap(AVAudioSession.RouteChangeReason.init) == .oldDeviceUnavailable ? .event(.routeLost) : .routeChanged
         }
         #endif
     }
@@ -473,7 +493,6 @@ actor SoundtrackPlayer {
         handle(.failed(generation: transport.generation))
     }
 
-    /// A new route that did not restart the engine can still have a new latency.
     private func latencyMayHaveChanged() {
         guard var transport, transport.graph != nil else { return }
         let latency = outputLatency

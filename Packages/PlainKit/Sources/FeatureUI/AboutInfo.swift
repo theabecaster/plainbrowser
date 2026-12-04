@@ -5,13 +5,25 @@ import Soundtrack
 public nonisolated struct AboutInfo: Sendable {
     /// A license or notice text shipped with the app, read from disk only when opened.
     public struct Document: Sendable, Hashable, Identifiable {
+        /// Where the text is. Found only when the document is opened, off the main thread.
+        public enum Source: Sendable, Hashable {
+            case file(URL)
+            /// The notice that ships with the intro's music (the Soundtrack module's resources).
+            case introMusic
+        }
+
         public var title: String
-        public var fileURL: URL
+        public var source: Source
         public var id: String { title }
 
         public init(title: String, fileURL: URL) {
             self.title = title
-            self.fileURL = fileURL
+            source = .file(fileURL)
+        }
+
+        public init(title: String, source: Source) {
+            self.title = title
+            self.source = source
         }
     }
 
@@ -46,7 +58,7 @@ public nonisolated struct AboutInfo: Sendable {
     /// Notices that must ship with what Plain bundles: the intro music's soundfont (MIT) asks
     /// for its acknowledgements with every derivative, and the rendered clips are one.
     static var credits: [Document] {
-        SoundtrackCredits.noticeURL.map { [Document(title: "Intro Music", fileURL: $0)] } ?? []
+        [Document(title: "Intro Music", source: .introMusic)]
     }
 
     /// "Version 0.1.0 (1)".
@@ -55,6 +67,10 @@ public nonisolated struct AboutInfo: Sendable {
     /// Reads a document's text off the main thread. Nil when it can't be read.
     @concurrent
     public static func text(of document: Document) async -> String? {
-        try? String(contentsOf: document.fileURL, encoding: .utf8)
+        let url: URL? = switch document.source {
+        case let .file(url): url
+        case .introMusic: SoundtrackCredits.noticeURL
+        }
+        return url.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
     }
 }

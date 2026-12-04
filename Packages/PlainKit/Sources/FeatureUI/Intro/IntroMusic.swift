@@ -8,4 +8,10 @@ public enum IntroMusic {
     public static func commandArrived() {
         Soundtrack.shared.cut()
     }
+
+    /// The scene that showed the intro went away: its music goes with it, a ringing end included.
+    @MainActor
+    public static func introSceneDisconnected() {
+        Soundtrack.shared.cut()
+    }
 }

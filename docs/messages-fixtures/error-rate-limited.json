@@ -1,7 +1,8 @@
 {
-  "error": {
-    "code": "rate_limited",
-    "message": "30 messages a minute",
-    "retry_after_ms": 12000
-  }
+  "_headers": {
+    "Retry-After": "12"
+  },
+  "error": "rate_limited",
+  "message": "30 messages a minute",
+  "retry_after_s": 12
 }

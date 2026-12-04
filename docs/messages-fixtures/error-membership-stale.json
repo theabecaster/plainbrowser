@@ -1,14 +1,13 @@
 {
-  "error": {
-    "code": "membership_stale",
-    "commits": [
-      {
-        "commit": "<base64url C>",
-        "seq": 7,
-        "sig": "<base64url>"
-      }
-    ],
-    "membership_version": 2,
-    "message": "membership version 1 is not current"
-  }
+  "_note": "for a bundle to the group of commit-create-request.json at version 1",
+  "commits": [
+    {
+      "commit": "D3BsYWluLmNvbW1pdC52MclIdNpy2U4vvXPh1aA_i8UCAAAAAAAAAAEoVM7LT-CHsmwZDKg7aJ1TkRGan0jvoJk7I9Y5hPNpuQAAAAAAAAACAsDt2oNZouXMefgMyfbyhto0yWpWIM-GEuTdZh0mF2lqAAABoj5armABeRYaPiCKV-Hma-6_CWcrigR5Fho-IIpX4eZr7r8JZyuKAXxEjBQOiqYV6gVY0ubcRREBhnYe6kJ0IWkjN-hAJl7ZgwHA7dqDWaLlzHn4DMn28obaAg",
+      "seq": 8,
+      "sig": "fNc1LmDz53F50-Ov7Cs7Bel79KQpesgOFroQle80rMH-B_SN0FsZcbs4Asu7onhEpseLG221Hee5e2ih87wlAg"
+    }
+  ],
+  "error": "membership_stale",
+  "membership_version": 2,
+  "message": "membership version 1 is not current"
 }

@@ -1,13 +1,21 @@
 {
+  "_manifest_hex": "0f706c61696e2e7265706f72742e763101a23e5b239071b1bfd1d8fd2ec454fe86761eea427421692337e840265ed983cb9baf2442301b6017fcf6380af63e1d06dfb4666e958bc3a0abbee80129ff95024e388ab32b10dc8dbc7e28144f552830adc74787c1e2c0824032078a79f227fb01c0edda8359a2e5cc79f80cc9f6f286da0101d0ff86dc0d12a18bda7cce48f4578ced1293cd2e0c57a15292fcd18f90d23588000001a23e5b2390",
   "_reporter_device_key_seed_hex": "22d6417ea9da1d6ce2d6879f6aae155fce589d7fcbe1a4fe8e6782c63d81d769",
+  "category": 2,
   "conversation_id": "06dfb466-6e95-8bc3-a0ab-bee80129ff95",
+  "created_at": 1796342490000,
   "items": [
     {
       "body": "eyJ0IjoidGV4dCIsInRleHQiOiJTZWUgeW91IGF0IDgifQ",
       "h": "AQEBBt-0Zm6Vi8Ogq77oASn_lQAAAAAAAAAB-gri5MTxUvSl59Rjgm5jhiEW4lkImMTW9wVCyJXtlsfA7dqDWaLlzHn4DMn28obaNMlqViDPhhLk3WYdJhdpaoZ2HupCdCFpIzfoQCZe2YPLm68kQjAbYBf89jgK9j4dIEV9Sx9HQ37PteT63RXL6gGiPlnXiHfthecZp9VS30QAAAGiPlnXiAAAAAAi7EAzTRWHdEQCD3VZH5xOWiLVhl0CX9PUlHykPn7BE9g",
+      "role": "chosen",
       "sig": "Sj6UOPSmVhk2rLgSyfREwBpBrmpe3vPVOBHubyzXmxzVZUEPFtXmREkbz_hylIh__Z4yXrdSKeq1Yu9Da_WoAQ"
     }
   ],
-  "reported_account": "c0edda83-59a2-e5cc-79f8-0cc9f6f286da",
-  "reporter_sig": "a6tJOlkTk7OhB1JqDx17rTNGks_yqwdBQqVVOho5td1T6hkKjlKcg981RqYlH2kkRs0nOBSHQjlynHya0lZqBQ"
+  "manifest_sig": "W4FkZFKGzmPBX9AVTKOkTwvLzjNyPi8yo7b4Wcr5Wq7Q8TeNcRusPxvlg_TfSAAo98fI2ufzPxSn2B78bQvsBw",
+  "note": "spam",
+  "report_id": "01a23e5b-2390-71b1-bfd1-d8fd2ec454fe",
+  "reported_account_ids": [
+    "c0edda83-59a2-e5cc-79f8-0cc9f6f286da"
+  ]
 }

@@ -1,27 +1,25 @@
 {
-  "error": {
-    "accounts": [
-      {
-        "account_id": "86761eea-4274-2169-2337-e840265ed983",
-        "devices": [
-          {
-            "device_id": "cb9baf24-4230-1b60-17fc-f6380af63e1d",
-            "dormant": false,
-            "prekeys": [
-              {
-                "pk": "D3BsYWluLnByZWtleS52MYZ2HupCdCFpIzfoQCZe2YPLm68kQjAbYBf89jgK9j4dAAAAAAAAAAH9a28ifgneugtxzJiJEWDpkqMaVwINBIDUXXN-bp4hIQAAAaI-WcQAAAABomJmSAA",
-                "sig": "cQgx3WCN4ppA3IxNoTgDA-QEKjJsppt8lAP9L0dUPQbXWg1KcjtYnuuXAszV6do6a6uZFoFtT1cG3QQloQCiCA"
-              }
-            ]
-          }
-        ],
-        "list": {
-          "dl": "E3BsYWluLmRldmljZWxpc3QudjGGdh7qQnQhaSM36EAmXtmDnnMpv282TpZ3AMvgkrf_MorbGbd-_lA3lh08a6SBYyMAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABoj5ZxAABy5uvJEIwG2AX_PY4CvY-HTM7bsQjxbBiSPRMHlCJxJFxXfBGUHVLKtHCY-j4E3hEAAAAAAAAAAE",
-          "sig": "4jjKjlH6jaN-DLDu30bFmtkxiqA8WFzRR5JpKbYD2rNanteAJV9debjFzC6i9wMN8Cf9QHvHbi5nVwdsEm9zCw"
+  "accounts": [
+    {
+      "account_id": "86761eea-4274-2169-2337-e840265ed983",
+      "devices": [
+        {
+          "device_id": "cb9baf24-4230-1b60-17fc-f6380af63e1d",
+          "dormant": false,
+          "prekeys": [
+            {
+              "pk": "D3BsYWluLnByZWtleS52MYZ2HupCdCFpIzfoQCZe2YPLm68kQjAbYBf89jgK9j4dAAAAAAAAAAH9a28ifgneugtxzJiJEWDpkqMaVwINBIDUXXN-bp4hIQAAAaI-WcQAAAABomJmSAA",
+              "sig": "cQgx3WCN4ppA3IxNoTgDA-QEKjJsppt8lAP9L0dUPQbXWg1KcjtYnuuXAszV6do6a6uZFoFtT1cG3QQloQCiCA"
+            }
+          ]
         }
+      ],
+      "list": {
+        "dl": "E3BsYWluLmRldmljZWxpc3QudjGGdh7qQnQhaSM36EAmXtmDnnMpv282TpZ3AMvgkrf_MorbGbd-_lA3lh08a6SBYyMAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABoj5ZxAABy5uvJEIwG2AX_PY4CvY-HTM7bsQjxbBiSPRMHlCJxJFxXfBGUHVLKtHCY-j4E3hEAAAAAAAAAAE",
+        "sig": "4jjKjlH6jaN-DLDu30bFmtkxiqA8WFzRR5JpKbYD2rNanteAJV9debjFzC6i9wMN8Cf9QHvHbi5nVwdsEm9zCw"
       }
-    ],
-    "code": "devices_changed",
-    "message": "recipient devices differ"
-  }
+    }
+  ],
+  "error": "devices_changed",
+  "message": "recipient devices differ"
 }

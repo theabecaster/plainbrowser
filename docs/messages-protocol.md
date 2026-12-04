@@ -137,8 +137,9 @@ on the account:
 In the same transaction the server revokes the sessions, push tokens, prekeys and queue rows of
 removed devices, and enqueues a `device_list` row to every device of every account that shares a
 conversation with this one, and to the account's own remaining devices (`messages-api.md` §6).
-Every list publication, prekey upload and revocation takes `FOR UPDATE` on the account's row.
-Every bundle transaction takes `FOR SHARE` on the account rows of every member (the sender's
+Every list publication, prekey upload and revocation takes `FOR UPDATE` on the account's
+`account_identity` row.
+Every bundle transaction takes `FOR SHARE` on the `account_identity` rows of every member (the sender's
 included), in account-id order, and holds them to commit, so its audience check (§8) and the
 lists it reads cannot change under it, and at every recipient each envelope a removed device got
 accepted has a lower queue number than the `device_list` row that removes it. Dormancy is judged at
@@ -323,7 +324,7 @@ class's allowed set with 400 **[server]**.
 | `reaction` | `message` (1) | `quiet`, `none` | yes | every required device |
 | `unsend` | `control` (2) | `retract`, `none` | yes | any subset of member devices |
 | `edit`, `receipt`, `group_meta`, `profile`, `resend_request`, `resend` | `control` (2) | `none` | yes | any subset of member devices |
-| any kind above except `resend_request` and `resend` | `self` (3) | `none` | yes | the sender's own devices only |
+| any kind above except `resend_request` and `resend`, and `sync` | `self` (3) | `none` | yes | the sender's own devices only |
 | `typing` | `ephemeral` (4) | `none` | no, open streams only | any subset of member devices |
 | unknown kind | `message` | `normal`, `none` | yes | as `message` |
 | unknown kind | `control`, `self` | `none` | yes | as its class |
@@ -406,7 +407,8 @@ In this order; the first failure decides (§11 says what each failure does):
    `SHA-256(body)` = `body_hash`; and, when the envelope came from the queue, `conversation_id`,
    `sender_account`, `sender_device`, `client_id` and `class` equal the queue row's cleartext
    fields, and `notify` equals the row's, except that a row may carry `normal` where the header
-   says `ping` (the server's ping cap may lower it, never raise it). Failure: `malformed`.
+   says `ping` (the server's ping cap may lower it, never raise it); for an `unsend`, the body's
+   `target_seq` equals the row's `retract_seq`. Failure: `malformed`.
 5. Sender device: in the sender account's accepted list (own list for `self`), contact state
    `tofu` or `verified`. Not in the list: fetch the list and retry once (§5); still missing:
    `unverified`. Contact in `changed` and the device is in the candidate list:
@@ -429,7 +431,9 @@ The NSE has no history, never fetches and never writes, so it runs a reduced pro
 the trust snapshot (§14) and shows content only if every step passes; any failure shows the
 passive generic "New message" with no sound:
 
-1. Steps 1 to 3 above, with the prekey from the shared Keychain.
+1. Steps 1 to 3 above, with the prekey from the shared Keychain. The envelope comes from the
+   push's `e`, or, when it carries `f`, from one fetch of that row of its own queue; if the fetch
+   fails, a message push shows the generic row and a clear or unsend push changes nothing.
 2. Step 4 for the fields it knows (`recipient_account`, `recipient_device`, `prekey_id`,
    `body_hash`).
 3. The sender account is a snapshot contact in `tofu` or `verified`, not blocked; the sender
@@ -442,7 +446,8 @@ passive generic "New message" with no sound:
    device's push secret (`messages-api.md` §12). Else generic.
 7. `sender_ts` is at most 7 days old (alerts expire after 7 days). Else generic.
 8. The kind is `text`, `card`, `media` or `reaction` in class `message`, or, for a filtered
-   unsend push (`k` = `x`), `unsend` in class `control` with `notify` `retract`; the matrix holds.
+   unsend push (`k` = `x`), `unsend` in class `control` with `notify` `retract`, fetched from its own queue row when the push
+   carries `f` (`messages-api.md` §6, the NSE's only fetch); the matrix holds.
    Other kinds are never shown.
 9. **Unsend** (filtered pushes only, notifications spec §5): the NSE removes the conversation's
    rows that show the unsent message. It rebuilds the row from `previous` only when
@@ -502,12 +507,13 @@ so two clients never read one signed body two ways:
 | `media` | `items` (1 to 10 attachment refs); optional `text` ≤ 4,000 | |
 | `reaction` | `target` (client id), `emoji` (one grapheme, ≤ 32 bytes), `remove` (bool) | Target must exist in the conversation |
 | `edit` | `target`; `mode` (`text` or `card_data`); for `text`: the new `text`; for `card_data`: the card's optional members above, and `url` | Only the target's sender account and the target's conversation. `text`: within 15 min of the target's `sender_ts` (by the edit's own `sender_ts`), at most 5, applied in `sender_ts` order (ties by client id). `card_data`: once per target, within 24 h, only when the target is a `card` with only `url`; `url` MUST equal the target's; it fills the card and changes no text. Edits of an unsent target are dropped |
-| `unsend` | `target`; optional `previous` (`seq`, `sender` account id, `text` ≤ 500 bytes) | Only the target's sender account; within 24 h of the target's `sender_ts`. `previous` is the conversation's message before the target, as the sender saw it, for rebuilding a notification row (NSE rule 9) |
+| `unsend` | `target`; `target_seq` (the target's conversation `seq`, which the bundle also states in the clear so the server can recount, `messages-api.md` §7); optional `previous` (`seq`, `sender` account id, `text` ≤ 500 bytes) | Only the target's sender account; within 24 h of the target's `sender_ts`. `previous` is the conversation's message before the target, as the sender saw it, for rebuilding a notification row (NSE rule 9) |
 | `receipt` | `state` (`delivered` or `read`), `targets` (1 to 100 client ids) | To the targets' senders only. `read` only when the sender's read-receipt switch is on |
 | `group_meta` | `commit` (`commit_hash` of the commit it describes, base64url), `name` ≤ 64, `photo` (attachment ref, optional) | From an admin at that commit's version |
 | `profile` | `name` ≤ 64, `avatar` (attachment ref, optional) | Names and avatars are never sent to the server in the clear |
 | `resend_request` | `targets` (1 to 20 client ids) | §11 |
 | `resend` | `original` (`client_id`, `sender_ts`, `membership_version`, `class`, `notify`, `reply` optional, `body_b64` = the original body bytes, base64url) | §11. The only kind allowed above 15,000 bytes: up to 21,000, in bucket 32,768 (below) |
+| `sync` | `op`: `delete_conversation` (`conversation_id`), `mark_unread` (`conversation_id`, `unread` bool), `prefs` (`read_receipts` bool) | Class `self` only. Keeps the account's own devices in step for actions with no server state |
 | `typing` | `on` (bool) | Class `ephemeral` only; dropped if `sender_ts` is more than 30 s old; never recorded against replay |
 
 **Attachment ref:** `id` (server attachment id), `key` (32 bytes, base64url), `sha256` (of the
@@ -627,8 +633,10 @@ Rules:
 5. Rejoining is a new `add`. A new member, or a new device of a member, gets only envelopes sealed
    to it after the sender knew of it; it never sees earlier messages (the chain gives it the member
    history, not the messages).
-6. The admin who adds or creates sends a `group_meta` (name, photo) in the same request, at the new
-   version, to every member device (`messages-api.md` §5).
+6. When the group has a name or photo, the admin who adds or creates sends the current
+   `group_meta` in the same request, at the new version, to every member device (`messages-api.md`
+   §5). A photo chosen at creation is uploaded once the conversation exists and follows in a second
+   `group_meta`. Renaming is a `group_meta` from an admin at any time.
 7. A malicious server can show different members different chains only by forking at some
    version; each side then refuses the other's commits and envelopes, so a fork stops the
    conversation instead of adding a reader.
@@ -710,6 +718,25 @@ the server's list history (`messages-api.md` §4; kept 90 days after an account 
 conversation. An item that fails is shown as "Could not be verified" and never as text. A report
 cannot add or change words without failing these checks. It can omit messages: the up to 20
 messages around each reported one are context, not proof that nothing is missing.
+
+**Manifest.** The reporter's device signs, with its device key, these bytes (moderation spec §5.1
+names the fields and limits):
+
+```
+label("plain.report.v1")
+id    report_id              UUIDv7
+id    reporter_account
+id    reporter_device
+id    conversation_id
+u8    category               moderation spec section 3 numbering
+hash  note_hash              SHA-256 of the normalized note's UTF-8 (of the empty string if none)
+u8    r ; r x id reported_accounts     sorted, unique, 1..5
+u8    n ; n x { u8 role ; hash item_hash }   role 1 chosen, 2 context; in the order sent, 1..60
+u64   created_at
+```
+
+`item_hash` = `SHA-256(label("plain.reportitem.v1") || u32 len(H) || H || u32 len(body) || body
+|| sig)`. Items need no opening secret: the signature covers the plaintext (§8).
 
 ## 13. Safety numbers and the code
 

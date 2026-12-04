@@ -82,14 +82,21 @@ struct SQLiteDateParser {
         let format: Format
     }
 
+    /// Parses all of the string's UTF-8 bytes. GRDB uses `withCString` and `strlen` here, which
+    /// stops at a NUL, so `"2024-01-02\0junk"` would parse as a date on its strict path; the full
+    /// byte count makes text with a NUL fail on every path (design, Deviations C1).
     func components(from dateString: String) -> Components? {
-        dateString.withCString { cString in
-            components(cString: cString, length: strlen(cString))
+        var dateString = dateString
+        return dateString.withUTF8 { bytes in
+            bytes.withMemoryRebound(to: CChar.self) { chars in
+                guard let base = chars.baseAddress else { return nil }
+                return components(cString: base, length: chars.count)
+            }
         }
     }
 
-    /// `length` excludes the trailing NUL. GRDB asserts `strlen(cString) == length`; that assertion
-    /// is dropped here, so TEXT with an embedded NUL fails to parse instead of trapping in debug.
+    /// Reads exactly `length` bytes; a NUL inside them fails to parse. GRDB asserts
+    /// `strlen(cString) == length`, which traps in debug on TEXT with a NUL; that assert is dropped.
     func components(cString: UnsafePointer<CChar>, length: Int) -> Components? {
         // "HH:MM" is the shortest valid string
         guard length >= 5 else { return nil }

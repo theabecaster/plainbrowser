@@ -93,4 +93,40 @@ import Testing
             seconds += 7_919_993.7
         }
     }
+
+    /// A valid date followed by a NUL is not a date, on every path and storage class (C1).
+    @Test func aValidDatePrefixFollowedByNULIsNotADate() async throws {
+        #expect(parse("2024-01-02\u{0}junk") == nil)
+        #expect(parse("2024-01-02 03:04:05\u{0}") == nil)
+        #expect(Date.fromDatabaseValue(.blob(Data("2024-01-02\u{0}junk".utf8))) == nil)
+
+        struct Stamp: StoredRecord {
+            static var table: RecordTable { RecordTable(name: "p", columns: ["v"], primaryKey: ["v"], updateColumns: []) }
+            var v: Date
+            init(row: Row) throws { v = try row.decode(Date.self, at: 0) }
+            func encode(into values: inout ContiguousArray<DatabaseValue>) { values.append(v.databaseValue) }
+        }
+        let database = try TestDatabase(.memory)
+        try database.writer.bootstrapWrite { db in try db.execute(sql: "CREATE TABLE p (v)") }
+        for literal in ["'2024-01-02' || char(0) || 'junk'", "CAST('2024-01-02' || char(0) || 'junk' AS BLOB)",
+                        "'2024-01-02 03:04:05' || char(0)"] {
+            let outcomes = try await database.writer.write { db in
+                try db.execute(sql: "DELETE FROM p")
+                try db.execute(sql: "INSERT INTO p (rowid, v) VALUES (1, \(literal))")
+                let sql = "SELECT v FROM p"
+                func fails(_ body: () throws -> Date?) -> Bool { (try? body()) == nil }
+                return [
+                    fails { try Date.fetchOne(db, sql: sql) },
+                    fails { try Date.fetchAll(db, sql: sql).first },
+                    fails { try Row.fetchOne(db, sql: sql)!.decodeIfPresent(Date.self, at: 0) },
+                    fails {
+                        let cursor = try Row.fetchCursor(db, sql: sql)
+                        return try cursor.next()!.decodeIfPresent(Date.self, at: 0)
+                    },
+                    fails { try Stamp.fetchOne(db, sql: sql)?.v },
+                ]
+            }
+            #expect(outcomes == [true, true, true, true, true], "\(literal)")
+        }
+    }
 }

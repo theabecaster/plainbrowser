@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 @testable import Storage
 import Testing
 
@@ -79,7 +79,7 @@ struct ComplexityCurveTests {
                 var matches = 0
                 for query in queries {
                     guard let pattern = HistoryQuery(query).pattern else { continue }
-                    matches += try await database.grdbWriter.read { db in
+                    matches += try await database.writer.read { db in
                         try Int.fetchOne(db, sql: "SELECT count(*) FROM \(Schema.historySearch) WHERE \(Schema.historySearch) MATCH ?", arguments: [pattern]) ?? 0
                     }
                 }
@@ -87,7 +87,7 @@ struct ComplexityCurveTests {
             }
             database.historyIndex.readOrderedIndex()
             if size == 100_000 || size == Self.historySizes.last {
-                let plans = try await database.grdbWriter.read { db in try Self.plans(in: db) }
+                let plans = try await database.writer.read { db in try Self.plans(in: db) }
                 lines.append(contentsOf: plans.map { "  " + $0 })
             }
             // Each size as it finishes, so a long run shows its progress.
@@ -102,7 +102,7 @@ struct ComplexityCurveTests {
     }
 
     static func fileBytes(_ database: AppDatabase) async throws -> Int {
-        try await database.grdbWriter.writeWithoutTransaction { db in
+        try await database.writer.writeWithoutTransaction { db in
             _ = try? db.checkpoint(.truncate)
             let pages = try Int.fetchOne(db, sql: "PRAGMA page_count") ?? 0
             let free = try Int.fetchOne(db, sql: "PRAGMA freelist_count") ?? 0
@@ -192,8 +192,8 @@ struct ComplexityCurveTests {
                          thumbnail: TabThumbnail(fileName: "\(index).jpg", revision: 1))
             }
             let session = TabSession(windows: [WindowSession(id: window, tabIDs: open.map(\.id), panes: [open[0].id], focusedPane: 0)], tabs: open)
-            try await seeded.grdbWriter.write { db in
-                _ = try TabSessionWriter.apply([.session(session)], written: nil, archiveLimit: 1_000, in: db)
+            try await seeded.writer.write { db in
+                _ = try TabSessionWriter.apply([.session(session)], written: nil, archiveLimit: 1_000, in: db.grdb) // BRIDGE
             }
             var reads: [Duration] = []
             var builds: [Duration] = []

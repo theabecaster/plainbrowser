@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import GRDB
+import PlainSQLite
 @testable import Storage
 import Testing
 
@@ -10,12 +11,47 @@ func visit(_ url: String, _ title: String? = nil, at offset: TimeInterval = 0) -
     HistoryVisit(url: URL(string: url)!, title: title, visitedAt: t0.addingTimeInterval(offset))
 }
 
+extension HistoryPlace {
+    /// Every stored page, ordered by its URL; for tests.
+    static func all(in db: PlainSQLite.Database) throws -> [HistoryPlace] {
+        try fetchAll(db, sql: "SELECT \(table.projection) FROM \(Schema.historyPlace) ORDER BY url")
+    }
+}
+
+/// An in-memory database migrated only up to one release, to fill as that release left it, then
+/// migrated the rest of the way. Step 1 only: production still migrates on GRDB
+/// (`AppDatabase.grdbMigrator`), so this holds a GRDB queue; tests read and write it through
+/// `writer`, the PlainSQLite writer on the same connection. When lane M's migrator lands this
+/// becomes `InMemoryDatabase()` + `AppDatabase.migrator.migrate(_, upTo:)`, and this file's
+/// `import GRDB` goes.
+struct SteppedMigration {
+    private let queue: GRDB.DatabaseQueue
+    let writer: any PlainSQLite.DatabaseWriter
+
+    init(upTo identifier: String) throws {
+        queue = try GRDB.DatabaseQueue()
+        try AppDatabase.grdbMigrator.migrate(queue, upTo: identifier)
+        writer = PlainSQLite.makeWriter(wrapping: queue)
+    }
+
+    /// Runs every migration after the one it stopped at.
+    func finish() throws {
+        try AppDatabase.grdbMigrator.migrate(queue)
+    }
+}
+
+// Step 1 only: SearchIndexTests (lane M) reads these plans inside GRDB closures until it is ported.
+extension ComplexityCurveTests {
+    static func rankedPlans(in db: GRDB.Database) throws -> [[String]] { try rankedPlans(in: db.plain) }
+    static func addressRangePlan(in db: GRDB.Database) throws -> [String] { try addressRangePlan(in: db.plain) }
+}
+
 @Suite struct MigrationTests {
     @Test func v1VisitsAreCarriedIntoSearchablePlaces() async throws {
-        let queue = try DatabaseQueue()
         // Build the database as the first release left it.
-        try AppDatabase.grdbMigrator.migrate(queue, upTo: "v1.history")
-        try await queue.write { db in
+        let migration = try SteppedMigration(upTo: "v1.history")
+        let writer = migration.writer
+        try await writer.write { db in
             for (url, title, offset) in [
                 ("https://github.com/apple/swift", "Swift", 0.0),
                 ("https://github.com/apple/swift", nil, 60),
@@ -27,14 +63,14 @@ func visit(_ url: String, _ title: String? = nil, at offset: TimeInterval = 0) -
                 )
             }
         }
-        try AppDatabase.grdbMigrator.migrate(queue)
+        try migration.finish()
 
-        let places = try await queue.read { db in try HistoryPlace.order(Column("url")).fetchAll(db) }
+        let places = try await writer.read { db in try HistoryPlace.all(in: db) }
         #expect(places.map(\.visitCount) == [2, 1])
         #expect(places.map(\.title) == ["Swift", "Example"])
         #expect(places.map(\.address) == ["github.com/apple/swift", "example.com"])
 
-        let found = try await queue.read { db in
+        let found = try await writer.read { db in
             try AppDatabase.historyMatches(HistoryQuery("git sw"), limit: 5, in: db)
         }
         #expect(found.map(\.url.absoluteString) == ["https://github.com/apple/swift"])

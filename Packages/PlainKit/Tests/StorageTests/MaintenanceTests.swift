@@ -1,6 +1,6 @@
 import BrowserCore
 import Foundation
-import GRDB
+import PlainSQLite
 @testable import Storage
 import Testing
 
@@ -8,7 +8,7 @@ import Testing
     static let day: TimeInterval = 86_400
 
     func counts(_ database: AppDatabase) async throws -> (visits: Int, places: Int, picks: Int, icons: Int) {
-        try await database.grdbWriter.read { db in
+        try await database.writer.read { db in
             (try Int.fetchOne(db, sql: "SELECT count(*) FROM historyVisit") ?? 0,
              try Int.fetchOne(db, sql: "SELECT count(*) FROM historyPlace") ?? 0,
              try Int.fetchOne(db, sql: "SELECT count(*) FROM inputHistory") ?? 0,
@@ -61,7 +61,7 @@ import Testing
         let url = URL(string: "https://a.example/")!
         try await database.apply([.visit(visit("https://a.example/", at: 0)), .pick(input: "a", url: url, at: t0)])
         _ = try await database.runMaintenance(now: t0.addingTimeInterval(10 * Self.day), lastRun: t0)
-        let use = try await database.grdbWriter.read { db in try Double.fetchOne(db, sql: "SELECT useCount FROM inputHistory") }
+        let use = try await database.writer.read { db in try Double.fetchOne(db, sql: "SELECT useCount FROM inputHistory") }
         #expect(abs(use! - pow(FixedChoices.inputHistoryDailyDecay, 10)) < 1e-9)
 
         // About six months unused and it is forgotten.
@@ -110,7 +110,7 @@ import Testing
         let report = try await database.runMaintenance(now: t0, lastRun: nil)
         #expect(report.expiredVisits == 1)
         #expect(report.removedPlaces == 0)
-        let place = try #require(try await database.grdbWriter.read { db in try HistoryPlace.fetchOne(db) })
+        let place = try #require(try await database.writer.read { db in try HistoryPlace.all(in: db).first })
         #expect(place.visitCount == 2)
     }
 
@@ -121,7 +121,7 @@ import Testing
         let database = try await AppDatabase.open(at: file)
         let title = String(repeating: "A long page title for padding. ", count: 20)
         try await database.apply((0..<3_000).map { .visit(visit("https://site\($0).example/page", "\(title) \($0)")) })
-        try await database.grdbWriter.writeWithoutTransaction { db in _ = try db.checkpoint(.truncate) }
+        try await database.writer.writeWithoutTransaction { db in try db.checkpoint(.truncate) }
         let full = try size(file)
 
         // Clear History and Data: history, then icons; one compaction afterwards.

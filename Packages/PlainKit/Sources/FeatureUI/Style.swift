@@ -35,17 +35,13 @@ extension View {
     /// Native in every other way. Put it on the `List` (or `ScrollView`); give the rows
     /// `paperRows()`.
     func paperSheet() -> some View {
-        scrollContentBackground(.hidden)
-            .background { PaperBackground().ignoresSafeArea() }
-            .foregroundStyle(Style.ink, Style.inkSecondary, Style.inkSecondary)
+        modifier(PaperSheetModifier())
     }
 
     /// Rows on a lifted paper card with ink hairlines. Put it on the rows, a `ForEach` or a
     /// `Section`: one flat color per row, no texture or shadow, so lists scroll at full rate.
     func paperRows() -> some View {
-        listRowBackground(Style.card)
-            .listRowSeparatorTint(Style.hairline)
-            .listSectionSeparatorTint(Style.hairline)
+        modifier(PaperRowsModifier())
     }
 
     /// A sheet's first screen: its title, Done and an optional leading control in a header pinned
@@ -72,6 +68,43 @@ extension View {
     /// A screen pushed inside a sheet: the same pinned header with Back in place of Done.
     func sheetTitle(_ title: String) -> some View {
         modifier(SheetHeaderModifier(title: title, leading: SheetBack(), trailing: EmptyView()))
+    }
+}
+
+extension EnvironmentValues {
+    /// The sheet speaks for private tabs (Search Tabs over the private list): Night instead of
+    /// Paper, drawn dark, as the private search sheet is (docs/ui-reference.md, "Private mode
+    /// shows in the chrome itself"). The host sets the dark appearance, so ink and the keyboard
+    /// follow.
+    @Entry var sheetIsNight = false
+}
+
+/// The sheet's ground: Paper, or Night for a private sheet.
+private struct SheetGround: View {
+    @Environment(\.sheetIsNight) private var isNight
+
+    var body: some View {
+        if isNight { Color(uiColor: Palette.night) } else { PaperBackground() }
+    }
+}
+
+private struct PaperSheetModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .scrollContentBackground(.hidden)
+            .background { SheetGround().ignoresSafeArea() }
+            .foregroundStyle(Style.ink, Style.inkSecondary, Style.inkSecondary)
+    }
+}
+
+private struct PaperRowsModifier: ViewModifier {
+    @Environment(\.sheetIsNight) private var isNight
+
+    func body(content: Content) -> some View {
+        content
+            .listRowBackground(isNight ? Color(uiColor: Palette.nightLifted) : Style.card)
+            .listRowSeparatorTint(Style.hairline)
+            .listSectionSeparatorTint(Style.hairline)
     }
 }
 
@@ -132,7 +165,7 @@ struct SheetHeader<Leading: View, Trailing: View>: View {
         .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safeInsets = $0 }
         .padding(.top, 12)
         .padding(.bottom, 6)
-        .background { PaperBackground().ignoresSafeArea(edges: [.top, .horizontal]) }
+        .background { SheetGround().ignoresSafeArea(edges: [.top, .horizontal]) }
         .overlay(alignment: .bottom) {
             Rectangle().fill(Style.hairline).frame(height: 0.5)
         }

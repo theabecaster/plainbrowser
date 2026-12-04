@@ -252,6 +252,8 @@ public struct TabSearchView: View {
             .sheetTitle("Search Tabs", onDone: onDone)
         }
         .tint(Style.accent)
+        // Over the private list the sheet is Night, as the private search sheet is.
+        .environment(\.sheetIsNight, model.isPrivate)
         // The field is what the sheet is for: the keyboard comes up with it, rising with the
         // sheet. A focus asked for before the list has its row is dropped, so it is asked again
         // once the sheet is in place.

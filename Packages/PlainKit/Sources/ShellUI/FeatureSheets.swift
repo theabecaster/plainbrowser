@@ -185,7 +185,10 @@ public final class FeatureSheets {
             archive: isPrivate ? nil : ProfileArchive(database: database, profile: shown),
             onOpen: onOpen, onRestore: onRestore
         )
-        return (Self.sheet(TabSearchView(model: model, onDone: onDone), identifier: "tabSearchSheet"), model)
+        let controller = Self.sheet(TabSearchView(model: model, onDone: onDone), identifier: "tabSearchSheet")
+        // Private: drawn dark (Night ground, light ink, a dark keyboard), as the private search sheet.
+        if isPrivate { controller.overrideUserInterfaceStyle = .dark }
+        return (controller, model)
     }
 
     /// Downloads in progress and finished ones, from the engine's coordinator.

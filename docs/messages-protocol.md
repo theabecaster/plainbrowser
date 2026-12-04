@@ -778,7 +778,7 @@ Acknowledgement (`messages-api.md` §6) is cumulative, so no failure may block t
 
 | Result | Stored | Acked | Shown |
 |---|---|---|---|
-| `undecryptable` | Failure record (sender, client id, time) | yes | "Waiting for this message." A `resend_request` goes to the sender's devices (below). Neither happens when a failure record for that sender and client id already exists, the row's claimed sender account and client id already have a message or a replay record (under any sender device), the client id's time is outside step 7's window, or the claimed sender is this device (storage S6.5): then only the failure record is kept |
+| `undecryptable` | Failure record (sender, client id, time) | yes | "Waiting for this message." A `resend_request` goes to the sender's devices (below). Neither happens when the row's `seq` is at or below the conversation's deletion cutoff, a failure record for that sender and client id already exists, the row's claimed sender account and client id already have a message or a replay record (under any sender device), the client id's time is outside step 7's window, or the claimed sender is this device (storage S6.5): then only the failure record is kept |
 | `malformed`, `forged`, `stale`, `not_member`, `membership_fork` | Failure record only (no content) | yes | nothing, logged locally |
 | `duplicate` | nothing | yes | nothing |
 | `unverified` | The decrypted envelope, marked pending, up to 7 days | yes | nothing until verified; after 7 days dropped and "This message couldn't be opened." |
@@ -814,7 +814,9 @@ No rule looks at what the device still holds as pending.
    client id it holds an `undecryptable` record for that still has its placeholder message, with
    no replay record for the original, from the same sender device (storage S6.5), runs §9's checks
    on the inner body, stores the message under the **original** client id and time without any
-   notification, then writes the original's replay record.
+   notification (an inner body that is not a message, such as an edit or reaction, is applied as
+   that effect at the original row's `seq`, storage S6.5), then writes the original's replay
+   record.
 
 ## 12. Reports
 

@@ -1,0 +1,27 @@
+{
+  "error": {
+    "accounts": [
+      {
+        "account_id": "86761eea-4274-2169-2337-e840265ed983",
+        "devices": [
+          {
+            "device_id": "cb9baf24-4230-1b60-17fc-f6380af63e1d",
+            "dormant": false,
+            "prekeys": [
+              {
+                "pk": "D3BsYWluLnByZWtleS52MYZ2HupCdCFpIzfoQCZe2YPLm68kQjAbYBf89jgK9j4dAAAAAAAAAAH9a28ifgneugtxzJiJEWDpkqMaVwINBIDUXXN-bp4hIQAAAaI-WcQAAAABomJmSAA",
+                "sig": "cQgx3WCN4ppA3IxNoTgDA-QEKjJsppt8lAP9L0dUPQbXWg1KcjtYnuuXAszV6do6a6uZFoFtT1cG3QQloQCiCA"
+              }
+            ]
+          }
+        ],
+        "list": {
+          "dl": "E3BsYWluLmRldmljZWxpc3QudjGGdh7qQnQhaSM36EAmXtmDnnMpv282TpZ3AMvgkrf_MorbGbd-_lA3lh08a6SBYyMAAAAAAAAAAQAAAaI-WcQAAcubryRCMBtgF_z2OAr2Ph0zO27EI8WwYkj0TB5QicSRcV3wRlB1SyrRwmPo-BN4RAAAAAAAAAAB",
+          "sig": "gXoajFT2XFnhRSkaDZXecGqTTb-_9sG9HK_jZCCWq_59TnbgvCeXPZdUV4gBBeCw1AfiMo_0hDDSJBD_2oLTCQ"
+        }
+      }
+    ],
+    "code": "devices_changed",
+    "message": "recipient devices differ"
+  }
+}

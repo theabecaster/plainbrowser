@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "id_reused",
+    "message": "client id already accepted with another hash",
+    "seq": 42
+  }
+}

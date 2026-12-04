@@ -1,0 +1,14 @@
+{
+  "error": {
+    "code": "membership_stale",
+    "commits": [
+      {
+        "commit": "<base64url C>",
+        "seq": 7,
+        "sig": "<base64url>"
+      }
+    ],
+    "membership_version": 2,
+    "message": "membership version 1 is not current"
+  }
+}

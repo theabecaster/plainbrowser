@@ -1,0 +1,4 @@
+{
+  "expires_at": 1796342700000,
+  "url": "https://<bucket host>/final/62737d7e-bab3-400a-a0a4-b8184844b2cf?X-Amz-Expires=300&X-Amz-Signature=<sig>"
+}

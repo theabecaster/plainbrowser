@@ -564,7 +564,7 @@ END;
 | `attachment.direction` | 0 incoming, 1 outgoing |
 | `attachment.state` | incoming: 0 remote, 1 downloading, 2 stored, 3 failed, 4 expired, 5 deleted; outgoing until accepted: 10 local, 11 uploading, 12 finalized, 14 cancelled; once accepted an outgoing row uses 0 to 5 like an incoming one (S12.4) |
 | `outbox.kind` | 0 message, 1 edit, 2 unsend, 3 reaction, 4 receipt, 5 control (membership) |
-| `outbox.state` | 0 waiting (attachments not finalized), 1 ready, 2 sealed, 3 failed, 4 expired |
+| `outbox.state` | 0 waiting (attachments not finalized), 1 ready, 2 sealed, 3 failed, 4 expired, 5 accepted (an edit or reaction the server took, waiting for its self copy) |
 | `outbox.source` | 0 app, 1 Share extension handoff |
 
 ### Column notes
@@ -809,8 +809,8 @@ batch.
   outgoing attachment rows. An unsend of the user's erases the local rows at once, in the same
   transaction as its outbox item (S6.6). An **edit or reaction** of the user's writes only its
   outbox item: the message, its edit history, its edit count and the `reaction` row change only
-  when the item is accepted, through S6.6 with the server's `seq`, exactly as an effect from
-  anyone else. Until then the UI draws the pending edit or reaction over the stored state from
+  when the item's self copy is ingested from the queue, through S6.6 with the server's `seq`,
+  exactly as an effect from anyone else and in the same order. Until then the UI draws the pending edit or reaction over the stored state from
   the outbox item, and a refusal just removes it. So every device applies the same effects in
   the same `seq` order, and history and counts cannot differ. Every outbox item also inserts its
   own replay record (this account, this device, its client id) in that transaction, so its self
@@ -827,7 +827,7 @@ batch.
 
   | Answer | Kind `message` | Kinds `edit`, `reaction`, `unsend`, `receipt`, `control` |
   |---|---|---|
-  | accepted, with `seq` | `message.state` sent unless 4, `seq` and `sort_key` set; outbox row deleted; outgoing attachments `sent` and installed (S12.4) | an edit or reaction is applied now, from the outbox item, as an S6.6 effect with the answer's `seq` (its `seq` guards make a second application by the self copy a no-op, and drop it if a higher `seq` already stands or the target is unsent); then the outbox row is deleted |
+  | accepted, with `seq` | `message.state` sent unless 4, `seq` and `sort_key` set; outbox row deleted; outgoing attachments `sent` and installed (S12.4) | an edit or reaction is **not** applied by the answer: the answer only proves acceptance, and answers do not arrive in `seq` order. The outbox row becomes `accepted` (state 5) and stays as the pending drawing until its self copy is ingested from the queue, in `seq` order with everyone else's effects (S6.18); other kinds: outbox row deleted |
   | `id_reused` (D7, D13) | as accepted, with the answer's `seq`: a bundle from this device with this id is committed. It cannot happen in an honest flow (protocol §14) and is logged | outbox row deleted |
   | stale membership, stale prekey, changed device list | back to `ready`, bundle cleared, resealed at once | same |
   | definitive refusal (blocked, not a member, too large) | outbox `failed`; message failed ("Not Delivered", Retry) | outbox row deleted. A refused edit or reaction changed nothing durable, so nothing is reverted; the pending drawing goes. An unsend stays erased on this device and the UI says it could not be unsent for everyone (string: D11) |
@@ -843,9 +843,10 @@ batch.
 
 - **S6.18 Self copies merge.** A self copy (class `self`, "sent by you") is handled by its kind:
   - an edit, reaction, unsend or receipt of this account's: from this device, its replay record
-    already exists (S6.13), so it is a replay and changes nothing, except that an edit or
-    reaction whose outbox item is still there is applied by S6.15's acceptance rule with the
-    copy's `seq` (whichever of the answer and the copy comes first applies it); from another device, it is an effect under S6.6,
+    already exists (S6.13), so it is a replay and changes nothing, except an edit or reaction:
+    its self copy is the one place it is applied, as an S6.6 effect at the copy's `seq` and
+    queue position, and its outbox row is then deleted. Every edit and reaction bundle
+    therefore includes a `self` envelope to the sending device (protocol §9); from another device, it is an effect under S6.6,
     with this account as author;
   - a message with client id X is matched on `message_on_client` (conversation, this account's
     contact id, X). No row: inserted as an own message, state sent. A row exists: it fills only
@@ -1388,7 +1389,7 @@ everyone, storage full, sign in to finish deleting the account.
 
 ## 19. Review history
 
-- **Whole-set reconciliation, 2026-12-04 (reconcile lane): the six specs were made consistent, then reviewed together by Codex in four rounds (23, 19, 10 and 6 blocking findings; the limit was four rounds). Every finding was fixed, by narrowing where possible. Round 5 reviewed round 4's fixes and found 5 more blocking findings, fixed the same day; round 6's result is in the last line of this entry.** Here: the "Protocol state" tables (list and commit chains, removal positions, held envelopes, failure records, resend records), `report_outbox`, `pending_rebind`, `ingest_seq`; S6.5's outcomes are the protocol's; replay and parked-effect life 61 days; handoff records use a lock file, not a lease; S6.6a (conversation deletion with a cutoff); S11.1 rebinds on every return, journaled, same account only; S11.6's marker carries what later steps need, and a repeat of Delete Account confirms by token hash. Round 4's unreviewed fixes here: attachment refs may repeat; nothing writes content into an unsent message; the deletion cutoff covers dependent rows; evidence for `card_data` edits; reaction `seq` on acceptance. Round 5 (5 blocking) then removed optimistic writes: own edits and reactions change stored rows only when accepted, in `seq` order (S6.13, S6.15), which also removed the `rollback` column; an unsent message's attachments stay deleted on a late acceptance (S12.4); `card_data` edits have their own guard (S6.6).
+- **Whole-set reconciliation, 2026-12-04 (reconcile lane): the six specs were made consistent, then reviewed together by Codex in four rounds (23, 19, 10 and 6 blocking findings; the limit was four rounds). Every finding was fixed, by narrowing where possible. Round 5 reviewed round 4's fixes and found 5 more blocking findings, fixed the same day; round 6, the last, found 2 (edits and reactions applied only from the queue, in `seq` order, storage S6.15 and S6.18; a deleted account's last list stays readable for bootstrap, protocol §10, wire §4). **Those two fixes were not reviewed again.**** Here: the "Protocol state" tables (list and commit chains, removal positions, held envelopes, failure records, resend records), `report_outbox`, `pending_rebind`, `ingest_seq`; S6.5's outcomes are the protocol's; replay and parked-effect life 61 days; handoff records use a lock file, not a lease; S6.6a (conversation deletion with a cutoff); S11.1 rebinds on every return, journaled, same account only; S11.6's marker carries what later steps need, and a repeat of Delete Account confirms by token hash. Round 4's unreviewed fixes here: attachment refs may repeat; nothing writes content into an unsent message; the deletion cutoff covers dependent rows; evidence for `card_data` edits; reaction `seq` on acceptance. Round 5 (5 blocking) then removed optimistic writes: own edits and reactions change stored rows only when accepted, in `seq` order (S6.13, S6.15), which also removed the `rollback` column; an unsent message's attachments stay deleted on a late acceptance (S12.4); `card_data` edits have their own guard (S6.6).
 
 - **Round 1 (Codex, 2026-12-04): 20 blocking, 3 polish; all taken in revision 2.** Replay
   records only after authentication (S6.5); handoff records with a lease, a session generation and

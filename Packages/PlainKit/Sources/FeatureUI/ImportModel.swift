@@ -64,6 +64,9 @@ public final class ImportModel {
     /// Runs as Import is tapped, before the write starts: the shell fixes the database the write
     /// goes to at the same moment as the destination the screen names.
     @ObservationIgnored public var willImport: (() -> Void)?
+    /// Runs when an import ends: the shell reads what the profile keeps again, so the favorites
+    /// above the keyboard and the start screen are current before the sheet closes.
+    @ObservationIgnored public var didImport: ((ImportResult) -> Void)?
 
     public typealias Reader = @Sendable ([URL]) async throws -> ImportContents
     public typealias Writer = @Sendable (ImportContents, HistorySource.ID?, @escaping @Sendable (Double) -> Void) async throws -> ImportResult
@@ -220,6 +223,7 @@ public final class ImportModel {
     private func finish(_ result: ImportResult) {
         end(.done(result))
         task = nil
+        didImport?(result)
         if result.historyCleared {
             Haptic.failed.play()
         } else if !result.stopped {

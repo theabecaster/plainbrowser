@@ -58,6 +58,9 @@ extension BrowserViewController {
             model.chooseFiles = { [weak self] in self?.chooseImportFiles() }
             model.chooseFromBrowser = { [weak self] in self?.chooseImportBrowser() }
             model.openSafariExport = { [weak self] in self?.openSafariExport() }
+            // Read again while the sheet still covers the start screen: its Import offer leaves
+            // behind the sheet, not after it closes.
+            model.didImport = { [weak self] result in if result.added > 0 { self?.refreshFocusContent() } }
         }
     }
 

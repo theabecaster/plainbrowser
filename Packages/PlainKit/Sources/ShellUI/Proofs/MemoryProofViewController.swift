@@ -18,6 +18,10 @@ nonisolated struct MemoryProofSummary: Codable, Sendable {
     var minAvailableMB: Double
     var kills: [String]
     var recoveries: [String]
+    /// The embeds (0 YouTube, 1 Instagram) whose process ended, and those that played again after
+    /// "Tap to reload": §14's "a killed embed recovers".
+    var killedEmbeds: [Int] = []
+    var replayedEmbeds: [Int] = []
     var context: ProofContext
 }
 
@@ -46,6 +50,8 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
     private var webViews: [WKWebView?] = [nil, nil]
     private var recoverIntervals: [OSSignpostIntervalState?] = [nil, nil]
     private var recoverStarts: [ContinuousClock.Instant?] = [nil, nil]
+    /// Reloaded after a kill, not yet seen playing again.
+    private var awaitingReplay: [ContinuousClock.Instant?] = [nil, nil]
     private let status = UILabel()
     private var sampler: Task<Void, Never>?
     private var opening: Task<Void, Never>?
@@ -179,7 +185,7 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
         let name = name
         sampler = Task { [weak self, log = proofs.log] in
             // The marker: removed by Stop; still there at the next launch means the app ended.
-            await log.write(["started": ProofLog.stamp()], as: "memory-running")
+            await log.write(["started": ProofLog.stamp()], as: "memory-running", in: .state)
             var second = 0
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
@@ -198,12 +204,21 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
                 await log.append(line: line, to: name, header: header)
                 guard !Task.isCancelled else { return }
                 if var summary {
+                    for index in 0..<2 where playing[index] {
+                        guard let since = awaitingReplay[index] else { continue }
+                        awaitingReplay[index] = nil
+                        let duration = ContinuousClock.now - since
+                        summary.recoveries.append("embed \(index) played again \(duration.components.seconds) s after reload")
+                        if !summary.replayedEmbeds.contains(index) { summary.replayedEmbeds.append(index) }
+                    }
                     summary.seconds = second
                     if playing.allSatisfy({ $0 }) { summary.bothPlayingSeconds += 1 }
                     summary.peakFootprintMB = max(summary.peakFootprintMB, footprint)
                     summary.minAvailableMB = min(summary.minAvailableMB, available)
                     self.summary = summary
                 }
+                status.accessibilityValue = "t=\(second);playingA=\(playing[0] ? 1 : 0);playingB=\(playing[1] ? 1 : 0)"
+                    + ";both=\(summary?.bothPlayingSeconds ?? 0);replayed=\(summary?.replayedEmbeds.count ?? 0)"
                 status.text = "t \(second) s · app \(Int(footprint)) MB · free \(Int(available)) MB · playing \(playing.map { $0 ? "▶" : "■" }.joined()) · both \(summary?.bothPlayingSeconds ?? 0) s"
             }
         }
@@ -224,6 +239,7 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
         guard let browser else { return }
         covers[index].isHidden = true
         recoverStarts[index] = .now
+        awaitingReplay[index] = .now
         recoverIntervals[index] = Signposts.signposter.beginInterval(Signposts.proofEmbedRecover)
         browser.session.pool.reloadEmbed(in: slots[index])
     }
@@ -239,7 +255,7 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
         let summary = summary
         let name = name
         Task { [log = proofs.log] in
-            await log.remove("memory-running.json")
+            await log.remove("memory-running.json", in: .state)
             if let summary { await log.write(summary, as: name) }
         }
         status.text = "Stopped. \(summary?.bothPlayingSeconds ?? 0) s both playing; peak \(Int(summary?.peakFootprintMB ?? 0)) MB."
@@ -252,6 +268,7 @@ final class MemoryProofViewController: UIViewController, EmbedObserver {
             // The card's stand-in with "Tap to reload" (docs/research/messages.md §8).
             covers[index].isHidden = false
             summary?.kills.append("\(ProofLog.stamp()) embed \(index) process ended")
+            if summary?.killedEmbeds.contains(index) == false { summary?.killedEmbeds.append(index) }
         case .message(.frameLoad):
             if let start = recoverStarts[index] {
                 let duration = ContinuousClock.now - start

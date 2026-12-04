@@ -46,8 +46,8 @@ final class ProofHubViewController: UITableViewController {
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "row")
         Task { [weak self, log = proofs.log] in
             // A memory run that never stopped: the app ended under it (jetsam, or a crash).
-            if await log.exists("memory-running.json") {
-                await log.remove("memory-running.json")
+            if await log.exists("memory-running.json", in: .state) {
+                await log.remove("memory-running.json", in: .state)
                 await log.write(["ended": "abnormally", "found": ProofLog.stamp()], as: "memory-abnormal-\(ProofLog.stamp())")
                 let alert = UIAlertController(
                     title: "Last memory run ended abnormally", message: "Plain ended while it ran (jetsam or a crash).",
@@ -73,7 +73,7 @@ final class ProofHubViewController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         guard section == 1 else { return nil }
-        let folder = proofs.log.folder?.path(percentEncoded: false) ?? "none (not isolated)"
+        let folder = proofs.log.results?.path(percentEncoded: false) ?? "none (not isolated)"
         return "Results: \(folder)\nThree fingers held anywhere bring this list back."
     }
 

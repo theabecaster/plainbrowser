@@ -120,8 +120,47 @@ import WebKit
         let restored = try await harness.evaluate("window.restored === true", in: tab) as? Bool
         #expect(restored == true, "the page came back from the back-forward cache")
         try await waitUntil("the count again") { tab.blockedTrackers.count == 1 }
-        // Told again: the 30 days' rows are one per day, site and tracker, so this adds no row.
-        #expect(reported == ["tracker.test", "tracker.test"])
+        // Shown again, not recorded again: the 30 days already have it.
+        #expect(reported == ["tracker.test"])
+    }
+
+    /// The lists changed while the page was away (blocking turned off and on for the site, a
+    /// list compiled): its kept count was made under other lists, so it doesn't come back.
+    @Test func aPageBackFromTheCacheUnderOtherListsShowsNoCount() async throws {
+        let (rules, storeURL) = try await makeRules()
+        defer { try? FileManager.default.removeItem(at: storeURL) }
+        let harness = try await Harness(contentRules: rules, route: Self.route)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/page", in: tab)
+        try await waitUntil("trackers counted") { tab.blockedTrackers.count == 1 }
+        try await harness.load("/plain", in: tab)
+        rules.generation += 1
+        tab.goBack()
+        try await harness.waitForLoad(of: harness.server.url("/page"), in: tab)
+        let restored = try await harness.evaluate("window.restored === true", in: tab) as? Bool
+        #expect(restored == true, "the page came back from the back-forward cache")
+        try await Task.sleep(for: .milliseconds(800))
+        #expect(tab.blockedTrackers.count == 0)
+    }
+
+    /// A page can't fake a return from the cache: its own `pageshow` is not trusted.
+    @Test func aSyntheticPageshowRestoresNothing() async throws {
+        let (rules, storeURL) = try await makeRules()
+        defer { try? FileManager.default.removeItem(at: storeURL) }
+        let harness = try await Harness(contentRules: rules, route: Self.route)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/page", in: tab)
+        try await waitUntil("trackers counted") { tab.blockedTrackers.count == 1 }
+        try await harness.load("/plain", in: tab)
+        _ = try await harness.evaluate(
+            "dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); true", in: tab
+        )
+        try await Task.sleep(for: .milliseconds(800))
+        #expect(tab.blockedTrackers.count == 0)
     }
 
     @Test func aLoadThePagesOwnPolicyRefusedIsNotReported() async throws {

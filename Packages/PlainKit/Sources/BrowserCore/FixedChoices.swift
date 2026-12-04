@@ -1174,6 +1174,10 @@ public enum FixedChoices {
     /// The failed loads one page reports at most: a real page's blocked trackers are a few dozen
     /// addresses; past this a page can't make the app do more work.
     public static let blockedLoadsPerPage = 100
+    /// The back-forward entries per tab whose Privacy Report count is kept, so a page back from
+    /// the back-forward cache shows its count again: WebKit keeps a handful of cached pages per
+    /// view, so 20 covers every one it can restore. Memory only.
+    public static let trackerPagesKept = 20
     /// The longest address a page reports: tracker pixels carry long queries, but an address
     /// longer than this is not worth matching (it is left out, never cut: a cut address could
     /// match a rule the real one doesn't).

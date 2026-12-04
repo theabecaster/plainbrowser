@@ -6804,8 +6804,10 @@ days, as Safari does. Research and sources: the lane's plan (WebKit SPI, DuckDuc
   are attached to that web view, unchanged since the page committed
   (`ContentBlocker.countingToken(for:)`), so the error was the block. It undercounts (`fetch`,
   beacons, images never added to the page, iframes, domain-limited and generic rules aren't
-  seen). A page back from the back-forward cache sends what it reported again, stamped with when
-  it was shown, so its count shows again; the 30 days' rows are a set, so nothing counts twice. One
+  seen). A page back from the back-forward cache loads nothing again: the tab keeps each recent
+  entry's count with the counting token it was made under (`FixedChoices.trackerPagesKept`), and
+  a trusted `pageshow` (persisted) brings it back only under the same token; nothing is recorded
+  again (code review, round 3). One
   known way to count a load that didn't happen: a page's own script that rewrites a started
   `<script>`'s `src` to a tracker address our rules block outright before the first load fails.
   Only that page can do it, to its own count; catching it would need a MutationObserver on

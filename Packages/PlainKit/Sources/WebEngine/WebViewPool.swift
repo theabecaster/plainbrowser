@@ -1913,8 +1913,40 @@ extension WebViewPool {
                 var trackers = tab.blockedTrackers
                 let new = trackers.add(found)
                 tab.set(\.blockedTrackers, trackers)
+                self.keepTrackers(trackers, token: token)
                 if !new.isEmpty { tab.onTrackersBlocked?(pageHost, new, blockedAt) }
             }
+        }
+
+        /// Each recent back-forward entry's count and the counting token it was made under, so a
+        /// page back from the back-forward cache (which loads nothing again) shows its count again
+        /// (`restoreTrackers`). Memory only, the most recent `FixedChoices.trackerPagesKept`.
+        private var keptTrackers: [(item: WeakItem, trackers: PageTrackers, token: Int)] = []
+
+        final class WeakItem {
+            weak var item: WKBackForwardListItem?
+            init(_ item: WKBackForwardListItem) { self.item = item }
+        }
+
+        private func keepTrackers(_ trackers: PageTrackers, token: Int) {
+            guard let item = webView.backForwardList.currentItem else { return }
+            keptTrackers.removeAll { $0.item.item == nil || $0.item.item === item }
+            keptTrackers.append((WeakItem(item), trackers, token))
+            if keptTrackers.count > FixedChoices.trackerPagesKept {
+                keptTrackers.removeFirst(keptTrackers.count - FixedChoices.trackerPagesKept)
+            }
+        }
+
+        /// The page came back from the back-forward cache (its script said so, `pageshow`
+        /// persisted, trusted): its count is the one it had, if it was counted under the lists
+        /// attached now. Nothing is recorded again: those trackers are in the 30 days already.
+        func restoreTrackers(documentStart: Date) {
+            guard documentStart >= documentDecidedAt.addingTimeInterval(-0.02),
+                  let tab, let item = webView.backForwardList.currentItem,
+                  let token = trackerToken, tab.pool?.contentRules?.countingToken(for: controller) == token,
+                  let kept = keptTrackers.last(where: { $0.item.item === item }), kept.token == token
+            else { return }
+            tab.set(\.blockedTrackers, kept.trackers)
         }
 
         /// When a finger last went down inside an iframe, in milliseconds since 1970 (the page's
@@ -2228,7 +2260,12 @@ extension WebViewPool {
                 // The main document's script only; a report from a page that already left (a
                 // cross-site navigation's other process can speak after the new commit) is dropped.
                 guard message.frameInfo.isMainFrame, let report = message.body as? [String: Any],
-                      let origin = report["origin"] as? Double, let body = report["loads"] as? [[Any]],
+                      let origin = report["origin"] as? Double else { return }
+                if report["restored"] as? Bool == true {
+                    slot?.restoreTrackers(documentStart: Date(timeIntervalSince1970: origin / 1000))
+                    return
+                }
+                guard let body = report["loads"] as? [[Any]],
                       let pageURL = message.webView?.url, let host = pageURL.host(),
                       host == message.frameInfo.securityOrigin.host
                 else { return }

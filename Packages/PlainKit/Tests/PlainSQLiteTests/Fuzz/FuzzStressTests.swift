@@ -502,7 +502,18 @@ import Testing
                     if Int.random(in: 0..<10) == 0 { try await writer.write { db in try db.execute(sql: "INSERT INTO other VALUES (1)") } }
                 }
                 done.store(true, ordering: .relaxed)
+                // A worker that waits for one more value after the last write gets it from here:
+                // an update that changes nothing still notifies.
+                let kicker = Task {
+                    while !Task.isCancelled {
+                        try await writer.write { db in try db.execute(sql: "UPDATE counter SET value = value") }
+                        try await Task.sleep(for: .milliseconds(1))
+                    }
+                }
+                defer { kicker.cancel() }
                 try await group.waitForAll()
+                kicker.cancel()
+                _ = await kicker.result
             }
 
             // No lost update: the last value is the final state.

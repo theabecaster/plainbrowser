@@ -78,8 +78,12 @@ let fullScene = "browseForMe"
 
 // MARK: - Small tools
 
+/// The render's temp folder (MIDI and WAV): removed on every exit, a failure included.
+nonisolated(unsafe) var tempFolder: URL?
+
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data("soundtrack: \(message)\n".utf8))
+    if let tempFolder { try? FileManager.default.removeItem(at: tempFolder) }
     exit(1)
 }
 
@@ -271,70 +275,130 @@ func integratedLUFS(_ audio: Audio) -> Double {
 
 func momentaryMaxLUFS(_ audio: Audio) -> Double { blockLoudness(audio).max() ?? -200 }
 
-/// True peak in dBTP: the largest value of the signal at four times the sample rate.
-func truePeakDB(_ audio: Audio) -> Double {
-    let taps = 12, phases = 4
-    var kernel = [[Double]](repeating: [Double](repeating: 0, count: taps), count: phases)
-    for p in 0 ..< phases {
-        for t in 0 ..< taps {
-            let x = Double(t - taps / 2) + 1 - Double(p) / Double(phases)
-            let sinc = x == 0 ? 1 : sin(.pi * x) / (.pi * x)
-            let window = 0.5 + 0.5 * cos(.pi * x / Double(taps / 2))
-            kernel[p][t] = sinc * (abs(x) < Double(taps / 2) ? window : 0)
-        }
+/// The 4x interpolation filter of BS.1770-4 Annex 2's method: 12 taps per phase, windowed sinc.
+let peakPhases = 4, peakTaps = 12
+let peakKernel: [[Float]] = (0 ..< peakPhases).map { p in
+    (0 ..< peakTaps).map { t in
+        let x = Double(t - peakTaps / 2) + 1 - Double(p) / Double(peakPhases)
+        let sinc = x == 0 ? 1 : sin(.pi * x) / (.pi * x)
+        let window = abs(x) < Double(peakTaps / 2) ? 0.5 + 0.5 * cos(.pi * x / Double(peakTaps / 2)) : 0
+        return Float(sinc * window)
     }
-    var peak = 0.0
-    for channel in [audio.left, audio.right] {
-        guard channel.count > taps else { continue }
-        for i in 0 ..< channel.count - taps {
-            for p in 0 ..< phases {
-                var sum = 0.0
-                for t in 0 ..< taps { sum += Double(channel[i + t]) * kernel[p][t] }
-                peak = max(peak, abs(sum))
+}
+
+/// One channel at four times the rate. The ends are padded with the channel's other end when
+/// `wrap` (a loop: its seam is measured as it plays) and with silence otherwise, so no sample
+/// near an edge is left out.
+func oversampled(_ channel: [Float], wrap: Bool) -> [Float] {
+    let n = channel.count, pad = peakTaps
+    guard n > 0 else { return [] }
+    var padded = [Float](repeating: 0, count: n + 2 * pad)
+    for i in 0 ..< n { padded[pad + i] = channel[i] }
+    if wrap { for i in 0 ..< pad { padded[i] = channel[(n - pad + i) % n]; padded[pad + n + i] = channel[i % n] } }
+    var out = [Float](repeating: 0, count: n * peakPhases)
+    padded.withUnsafeBufferPointer { source in
+        for i in 0 ..< n {
+            // Output sample i, phase p sits between input i and i + 1.
+            let base = i + pad - peakTaps / 2 + 1
+            for p in 0 ..< peakPhases {
+                var sum: Float = 0
+                for t in 0 ..< peakTaps { sum += source[base + t] * peakKernel[p][t] }
+                out[i * peakPhases + p] = sum
             }
         }
     }
-    return db(peak)
+    return out
 }
 
-/// A loop's seam, as it plays: the loop's last sample followed by its first. A click is a step
-/// or a corner there that the music does not have. `file` holds the loop from `start` with the
-/// loop's end before it and its start after it, so the same two joins also exist decoded in one
-/// piece (at `start` and at `start + length`): the seam as played is held against those, against
-/// the loop's 99.9th percentile step, and against the loop's largest corner (a low, smooth stem
-/// such as the bass has almost no corners, so a percentile there would flag the codec's own
-/// noise floor). Returns the seam's step and corner over those references: at or under 1, the
-/// seam holds nothing the music does not hold elsewhere.
-func seamRatios(file: Audio, start: Int, length: Int) -> (step: Double, corner: Double) {
-    var worstStep = 0.0, worstCorner = 0.0
-    for channel in [file.left, file.right] {
-        let loop = Array(channel[start ..< start + length])
-        let n = loop.count
-        var steps = [Float](repeating: 0, count: n - 1)
-        var corners = [Float](repeating: 0, count: n - 2)
-        for i in 0 ..< n - 1 { steps[i] = abs(loop[i + 1] - loop[i]) }
-        for i in 0 ..< n - 2 { corners[i] = abs(loop[i + 2] - 2 * loop[i + 1] + loop[i]) }
-        steps.sort(); corners.sort()
-        var stepNormal = Double(steps[Int(Double(steps.count) * 0.999)])
-        var cornerNormal = Double(corners[corners.count - 1])
-        func join(_ a: Double, _ b: Double, _ c: Double, _ d: Double) -> (Double, Double) {
-            (abs(c - b), max(abs(c - 2 * b + a), abs(d - 2 * c + b)))
-        }
-        // The same join, decoded in one piece, before the loop and after it.
-        for at in [start, start + length] where at >= 2 && at + 1 < channel.count {
-            let whole = join(Double(channel[at - 2]), Double(channel[at - 1]), Double(channel[at]), Double(channel[at + 1]))
-            stepNormal = max(stepNormal, whole.0)
-            cornerNormal = max(cornerNormal, whole.1)
-        }
-        let played = join(Double(loop[n - 2]), Double(loop[n - 1]), Double(loop[0]), Double(loop[1]))
-        // A silent channel has nothing to click against.
-        if stepNormal > 1e-7 { worstStep = max(worstStep, played.0 / stepNormal) }
-        if cornerNormal > 1e-7 { worstCorner = max(worstCorner, played.1 / cornerNormal) }
+/// True peak in dBTP: the largest value of the signal at four times the sample rate, and never
+/// less than the largest sample.
+func truePeakDB(_ audio: Audio, wrap: Bool = false) -> Double {
+    var peak = Float(audio.samplePeak)
+    for channel in [audio.left, audio.right] {
+        for value in oversampled(channel, wrap: wrap) { peak = max(peak, abs(value)) }
     }
-    return (worstStep, worstCorner)
+    return db(Double(peak))
 }
-let seamStepLimit = 1.5
-let seamCornerLimit = 1.0
+
+/// A loop's seam, as it plays: the loop's last sample followed by its first. A click is a burst
+/// of high-frequency energy there that the music around it does not have. The measure is the
+/// energy of the second difference (a high-pass) in a 2.7 ms window. Returns the seam's window
+/// over the loop's own 99.9th percentile window: under 1, the seam holds nothing the music does
+/// not hold in its own attacks. The reference is only ever the loop itself.
+func seamRatio(_ loop: Audio) -> Double {
+    let window = 128, hop = 32
+    var worst = 0.0
+    for channel in [loop.left, loop.right] {
+        let n = channel.count
+        guard n > 4 * window else { continue }
+        func energy(_ at: Int) -> Double {
+            // `at` may run past the end: the loop wraps, as it plays.
+            var sum = 0.0
+            for i in 0 ..< window {
+                let a = Double(channel[(at + i) % n]), b = Double(channel[(at + i + 1) % n]), c = Double(channel[(at + i + 2) % n])
+                sum += (c - 2 * b + a) * (c - 2 * b + a)
+            }
+            return sum
+        }
+        var all: [Double] = []
+        all.reserveCapacity(n / hop)
+        var at = 0
+        // Windows that do not touch the seam.
+        while at + window + 2 < n { all.append(energy(at)); at += hop }
+        all.sort()
+        let normal = all[Int(Double(all.count) * 0.999)]
+        // The windows that hold the seam, at every hop.
+        var seam = 0.0
+        var start = n - window
+        while start < n { seam = max(seam, energy(start)); start += hop / 4 }
+        // A silent channel has nothing to click against.
+        if normal > 1e-14 { worst = max(worst, (seam / normal).squareRoot()) }
+    }
+    return worst
+}
+let seamLimit = 1.0
+
+/// The measuring tools, measured: known signals with known answers. A check that cannot tell a
+/// click from a clean seam, or reads a true peak wrong, fails here before it judges the music.
+func selfTest() -> Bool {
+    var ok = true
+    func expect(_ condition: Bool, _ what: String) { if !condition { print("  FAIL self-test: \(what)"); ok = false } }
+    // True peak (BS.1770-4 Annex 2's example): a sine at a quarter of the rate, sampled 45 degrees
+    // off its crests. The samples reach 0.707; the signal reaches 1.
+    var sine = Audio(silence: 4800)
+    for i in 0 ..< sine.count { sine.left[i] = Float(sin(Double(i) * .pi / 2 + .pi / 4)); sine.right[i] = sine.left[i] }
+    expect(abs(db(sine.samplePeak) + 3.01) < 0.05, "sample peak of the test sine")
+    expect(abs(truePeakDB(sine, wrap: true)) < 0.4, "true peak of the test sine is \(fmt(truePeakDB(sine, wrap: true), 2)) dBTP, not 0")
+    // A peak at the very start is seen.
+    var edge = Audio(silence: 4800)
+    edge.left[0] = 0.5
+    expect(truePeakDB(edge) >= db(0.5) - 0.01, "a peak on the first sample")
+    // Loudness: a 997 Hz sine at -20 dBFS peak in both channels reads -20 LUFS (within 0.1).
+    var tone = Audio(silence: Int(sampleRate) * 10)
+    for i in 0 ..< tone.count { tone.left[i] = Float(0.1 * sin(2 * .pi * 997 * Double(i) / sampleRate)); tone.right[i] = tone.left[i] }
+    let lufs = integratedLUFS(tone)
+    expect(abs(lufs + 20.0) < 0.15, "loudness of the reference tone is \(fmt(lufs, 2)) LUFS, not -20")
+    // Seam: a signal that is periodic over the loop has none (it is quiet at the seam and busy
+    // in the middle, as music is); the same signal cut a little early has one.
+    let period = 960, length = period * 100
+    var clean = Audio(silence: length)
+    for i in 0 ..< length {
+        let t = Double(i) / Double(period)
+        let swell = (1 - 0.8 * cos(2 * .pi * Double(i) / Double(length))) / 1.8
+        clean.left[i] = Float(swell * (0.2 * sin(2 * .pi * t) + 0.05 * sin(2 * .pi * 7 * t))); clean.right[i] = clean.left[i]
+    }
+    expect(seamRatio(clean) < 0.5, "a clean seam reads \(fmt(seamRatio(clean), 2))")
+    let broken = clean.slice(0 ..< clean.count - period / 3)
+    expect(seamRatio(broken) > 3, "a broken seam reads \(fmt(seamRatio(broken), 2))")
+    // A small step at the seam and nowhere else (-46 dBFS, reached by a slow slope) is found.
+    var stepped = clean
+    for i in 0 ..< 4800 {
+        let offset = Float(0.005 * smoothstep(Double(i) / 4800))
+        stepped.left[length - 4800 + i] += offset; stepped.right[length - 4800 + i] += offset
+    }
+    expect(seamRatio(stepped) > 3, "a -46 dBFS step at the seam reads \(fmt(seamRatio(stepped), 2))")
+    return ok
+}
 
 // MARK: - The score
 
@@ -374,6 +438,45 @@ func humanize(_ notes: [Note], seed: UInt64, timing: Double, velocity: Double, l
     }
 }
 
+/// Makes a part safe to render and to export: every onset on a MIDI tick; a loop's note that was
+/// moved before beat 0 goes to the loop's end (where the pass before plays it); and a note never
+/// rings into the next note of its own pitch, because that note's start would end both (a
+/// synthesizer has one voice per key), cutting the second one short when the first one's end
+/// arrives.
+func settle(_ notes: [Note], loopBeats: Int?) -> [Note] {
+    let tick = 1 / Double(ppq)
+    var notes = notes.map { note -> Note in
+        var note = note
+        note.beat = (note.beat * Double(ppq)).rounded() * tick
+        note.length = max(tick, (note.length * Double(ppq)).rounded() * tick)
+        if let loopBeats {
+            if note.beat < 0 { note.beat += Double(loopBeats) }
+            if note.beat >= Double(loopBeats) { note.beat -= Double(loopBeats) }
+        } else {
+            note.beat = max(0, note.beat)
+        }
+        return note
+    }
+    notes.sort { ($0.beat, $0.pitch) < ($1.beat, $1.pitch) }
+    let gap = 4 * tick
+    for i in notes.indices {
+        // The next note of this pitch, around the loop when there is one.
+        var next: Double?
+        for j in notes.indices where j != i && notes[j].pitch == notes[i].pitch && notes[j].drum == notes[i].drum {
+            var onset = notes[j].beat
+            if onset <= notes[i].beat {
+                guard let loopBeats else { continue }
+                onset += Double(loopBeats)
+            }
+            next = min(next ?? onset, onset)
+        }
+        if let next, notes[i].beat + notes[i].length > next - gap {
+            notes[i].length = max(tick, next - gap - notes[i].beat)
+        }
+    }
+    return notes
+}
+
 func guitarPart() -> Part {
     // Thumb (root on 1, fifth on 3) and three fingers, rootless on top: x5465x, x5445x, x7577x,
     // 5x567x, 2x222x, x2422x.
@@ -405,7 +508,7 @@ func guitarPart() -> Part {
         }
     }
     return Part(name: "guitar", instrument: "Nylon String Guitar", channel: 0, program: 24,
-                notes: humanize(notes, seed: 11, timing: 7, velocity: 5))
+                notes: settle(humanize(notes, seed: 11, timing: 7, velocity: 5), loopBeats: loopBeats))
 }
 
 func bassPart() -> Part {
@@ -421,7 +524,7 @@ func bassPart() -> Part {
         notes.append(Note(beat: eighth(bar, 7), pitch: approach, velocity: 54, length: 0.45))
     }
     return Part(name: "bass", instrument: "Acoustic Bass", channel: 1, program: 32,
-                notes: humanize(notes, seed: 23, timing: 5, velocity: 4, late: 4))
+                notes: settle(humanize(notes, seed: 23, timing: 5, velocity: 4, late: 4), loopBeats: loopBeats))
 }
 
 func brushesPart() -> Part {
@@ -442,7 +545,7 @@ func brushesPart() -> Part {
         }
     }
     return Part(name: "brushes", instrument: "Brush Kit", channel: 9, program: 40,
-                notes: humanize(notes, seed: 37, timing: 6, velocity: 5))
+                notes: settle(humanize(notes, seed: 37, timing: 6, velocity: 5), loopBeats: loopBeats))
 }
 
 func rhodesPart() -> Part {
@@ -456,11 +559,12 @@ func rhodesPart() -> Part {
         }
     }
     return Part(name: "rhodes", instrument: "Tine Electric Piano", channel: 2, program: 4,
-                notes: humanize(notes, seed: 41, timing: 8, velocity: 4, late: 6))
+                notes: settle(humanize(notes, seed: 41, timing: 8, velocity: 4, late: 6), loopBeats: loopBeats))
 }
 
 func vibesPart() -> Part {
-    // (bar, eighth, pitch, length in eighths, velocity). Rests in bars 4 and 8.
+    // (bar, eighth, pitch, length in eighths, velocity). Rests in bars 4 and 8. No F, G, G#, A#, C
+    // or D#: each is a semitone from a stinger's note (E, F#, A, B), on the same instrument.
     let tune: [(Int, Double, Int, Double, Int)] = [
         (0, 1, 78, 3, 64), (0, 4, 76, 2, 58), (0, 6, 73, 2, 56),
         (1, 0, 71, 3, 60), (1, 3, 69, 5, 62),
@@ -468,12 +572,12 @@ func vibesPart() -> Part {
         (3, 0, 76, 4, 60),
         (4, 1, 81, 3, 66), (4, 4, 76, 2, 58), (4, 6, 73, 2, 56),
         (5, 0, 74, 3, 60), (5, 3, 73, 5, 62),
-        (6, 1, 71, 1, 54), (6, 2, 74, 2, 58), (6, 4, 76, 1, 58), (6, 5, 79, 3, 64),
-        (7, 0, 78, 5, 62),
+        (6, 1, 71, 1, 54), (6, 2, 74, 2, 58), (6, 4, 76, 1, 58), (6, 5, 78, 3, 64),
+        (7, 0, 76, 5, 62),
     ]
     let notes = tune.map { Note(beat: eighth($0.0, $0.1), pitch: $0.2, velocity: $0.4, length: $0.3 / 2) }
     return Part(name: "vibes", instrument: "Vibraphone", channel: 3, program: 11,
-                notes: humanize(notes, seed: 53, timing: 9, velocity: 4, late: 8))
+                notes: settle(humanize(notes, seed: 53, timing: 9, velocity: 4, late: 8), loopBeats: loopBeats))
 }
 
 struct OneShot {
@@ -521,7 +625,11 @@ func oneShots() -> [OneShot] {
     return [
         figure("step-1", [76, 81, 83, 88], seed: 61), figure("step-2", [69, 76, 78, 83], seed: 67),
         figure("step-3", [71, 76, 81, 83], seed: 71), ending, stamp,
-    ]
+    ].map { shot in
+        var shot = shot
+        shot.parts = shot.parts.map { part in var part = part; part.notes = settle(part.notes, loopBeats: nil); return part }
+        return shot
+    }
 }
 
 // MARK: - MIDI
@@ -545,7 +653,7 @@ func midiFile(_ parts: [Part], passes: Int, passBeats: Int, tailBeats: Int) -> D
         events.append((0, 0, [0xC0 | part.channel, part.program]))
         for pass in 0 ..< passes {
             for note in part.notes {
-                let start = max(0, Int(((Double(pass * passBeats) + note.beat) * Double(ppq)).rounded()))
+                let start = Int(((Double(pass * passBeats) + note.beat) * Double(ppq)).rounded())
                 let end = start + max(1, Int((note.length * Double(ppq)).rounded()))
                 events.append((start, 2, [0x90 | part.channel, UInt8(note.pitch), UInt8(note.velocity)]))
                 events.append((end, 1, [0x80 | part.channel, UInt8(note.pitch), 0]))
@@ -670,11 +778,14 @@ struct ScoreFile: Codable {
         var name: String
         var file: String
         var frames: Int
+        /// The beat (from the clip's start) its main note or chord lands on.
+        var accentBeats: Double
         var notes: [NoteData]
     }
     struct NoteData: Codable {
         var instrument: String
         var pitch: Int
+        /// The kit's piece, a stable name: shaker, sideStick (the cross-stick), brushSwirl, brushTap.
         var drum: String?
         var velocity: Int
         var onsetBeats: Double
@@ -700,14 +811,14 @@ struct ScoreFile: Codable {
 
 func noteData(_ part: Part, loop: Bool) -> [ScoreFile.NoteData] {
     part.notes.map { note in
-        let onset = max(0, Int((note.beat * Double(ppq)).rounded()))
-        let length = max(1, Int((note.length * Double(ppq)).rounded()))
+        // `settle` put every onset and length on a tick.
+        let onset = Int((note.beat * Double(ppq)).rounded())
+        let length = Int((note.length * Double(ppq)).rounded())
         let onsetSamples = Int((Double(onset) * framesPerTick).rounded())
         let lengthSamples = Int((Double(length) * framesPerTick).rounded())
         return ScoreFile.NoteData(
             instrument: part.instrument, pitch: note.pitch, drum: note.drum, velocity: note.velocity,
-            onsetBeats: (Double(onset) / Double(ppq) * 1000).rounded() / 1000,
-            lengthBeats: (Double(length) / Double(ppq) * 1000).rounded() / 1000,
+            onsetBeats: Double(onset) / Double(ppq), lengthBeats: Double(length) / Double(ppq),
             onsetSamples: onsetSamples, lengthSamples: lengthSamples,
             wraps: loop && onsetSamples + lengthSamples > loopFrames ? true : nil
         )
@@ -736,6 +847,15 @@ func check(_ directory: URL) -> Bool {
     var ok = true
     func miss(_ message: String) { print("  FAIL \(message)"); ok = false }
     print("Soundtrack check: \(directory.path)")
+    if !selfTest() { ok = false }
+    // The grid is this script's, not the manifest's: a wrong manifest cannot agree with itself.
+    if score.version != 1 || score.sampleRate != Int(sampleRate) || score.bpm != bpm || score.beatFrames != beatFrames
+        || score.loopBeats != loopBeats || score.loopFrames != loopFrames || score.loopFrames != 960_000 {
+        miss("score.json's grid is not 48 kHz, 96 BPM, 32 beats, 960 000 frames")
+    }
+    if score.stems.map(\.name) != stemNames { miss("score.json's stems are not \(stemNames)") }
+    for stem in score.stems where stem.loopStart != rollFrames || stem.loopStart != 24_000 { miss("\(stem.name): the loop does not start at frame 24 000") }
+    if score.stingers != ["step-1", "step-2", "step-3"] { miss("score.json's stingers changed") }
 
     var loops: [Audio] = []
     var bytes = 0
@@ -750,12 +870,12 @@ func check(_ directory: URL) -> Bool {
         guard audio.count >= stem.loopStart + score.loopFrames else { loops.append(Audio(silence: score.loopFrames)); continue }
         let loop = audio.slice(stem.loopStart ..< stem.loopStart + score.loopFrames)
         loops.append(loop)
-        let seam = seamRatios(file: audio, start: stem.loopStart, length: score.loopFrames)
-        let peak = truePeakDB(audio)
+        let seam = seamRatio(loop)
+        let peak = truePeakDB(loop, wrap: true)
         print("  \(stem.name): \(size / 1000) kB, \(fmt(integratedLUFS(loop))) LUFS, true peak \(fmt(peak)) dBTP, "
-            + "seam step \(fmt(seam.step, 2)) (limit \(seamStepLimit)) corner \(fmt(seam.corner, 2)) (limit \(seamCornerLimit))")
+            + "seam \(fmt(seam, 2)) (a click is over \(seamLimit))")
         if audio.samplePeak >= 0.999 { miss("\(stem.file) clips") }
-        if seam.step > seamStepLimit || seam.corner > seamCornerLimit { miss("\(stem.file): a click at the loop seam") }
+        if seam > seamLimit { miss("\(stem.file): a click at the loop seam") }
     }
 
     var clips: [String: Audio] = [:]
@@ -784,7 +904,7 @@ func check(_ directory: URL) -> Bool {
         var twice = Audio(silence: mix.count * 2)
         twice.add(mix); twice.add(mix, at: mix.count)
         let loudness = integratedLUFS(twice)
-        let peak = truePeakDB(mix)
+        let peak = truePeakDB(mix, wrap: true)
         print("  \(name): \(fmt(loudness)) LUFS, true peak \(fmt(peak)) dBTP")
         if !sceneWindow.contains(loudness) { miss("scene \(name) is at \(fmt(loudness)) LUFS") }
         if peak > truePeakLimitDB { miss("scene \(name) peaks at \(fmt(peak)) dBTP") }
@@ -798,54 +918,81 @@ func check(_ directory: URL) -> Bool {
         if abs(loudness - fullBandLUFS) > 0.7 { miss("the full band is at \(fmt(loudness)) LUFS, not \(fullBandLUFS)") }
     }
 
-    // The loudest thing that can sound: the loudest scene, two stingers two beats apart and the
-    // stamp, at every eighth-note of the loop. And the ending with the stamp over the fading mix.
-    if let gains = score.scenes[loudest.0], let stamp = clips["stamp"] {
-        let mix = sceneMix(loops, gains)
-        var tiled = Audio(silence: mix.count * 2)
-        tiled.add(mix); tiled.add(mix, at: mix.count)
-        let gap = 2 * score.beatFrames
-        var worst = (0.0, "")
-        for slot in 0 ..< score.loopFrames / (score.beatFrames / 2) {
-            let at = slot * score.beatFrames / 2
-            for (index, first) in score.stingers.enumerated() {
-                let second = score.stingers[(index + 1) % score.stingers.count]
-                guard let a = clips[first], let b = clips[second] else { continue }
-                let length = gap + max(b.count, stamp.count)
-                var window = tiled.slice(at ..< at + length)
-                window.add(a); window.add(b, at: gap); window.add(stamp, at: gap)
-                let peak = window.samplePeak
-                if peak > worst.0 { worst = (peak, "\(first)+\(second)+stamp at eighth \(slot)") }
+    // The loudest thing that can sound, measured at four times the rate (true peak), for every
+    // scene, at every eighth note of the loop:
+    //   playing: the scene, two stingers 4 to 7 eighths apart (closer is not allowed, further
+    //     does not overlap; three never overlap), and the stamp at any moment (it is off the
+    //     grid, so its own true peak is added whole);
+    //   ending: the scene fading out, the ending clip and the stamp. Ringing stingers are faded
+    //     out in the 60 ms before the ending clip may start (the engine's rule), so they never
+    //     sound with it.
+    // A mix between two scenes (a ramp) is, sample by sample, between the two, so it is covered.
+    let required = score.stingers + ["ending", "stamp"]
+    for name in required where clips[name] == nil { miss("one-shot \(name) is missing") }
+    if ok, let stamp = clips["stamp"], let ending = clips["ending"] {
+        func over(_ audio: Audio, wrap: Bool) -> (l: [Float], r: [Float]) { (oversampled(audio.left, wrap: wrap), oversampled(audio.right, wrap: wrap)) }
+        let stemsOver = loops.map { over($0, wrap: true) }
+        let stingersOver = score.stingers.map { over(clips[$0]!, wrap: false) }
+        let endingOver = over(ending, wrap: false)
+        let stampPeak = gain(truePeakDB(stamp))
+        let stingerPeak = score.stingers.map { gain(truePeakDB(clips[$0]!)) }
+        let limit = gain(truePeakLimitDB)
+        let x = peakPhases, eighthOver = score.beatFrames / 2 * x, loopOver = score.loopFrames * x
+        var seen: Set<[Double]> = []
+        var worstPlaying = (0.0, ""), worstEnding = (0.0, "")
+        for (name, _) in scenePresence {
+            guard let gains = score.scenes[name], seen.insert(gains).inserted else { continue }
+            var mixL = [Float](repeating: 0, count: loopOver), mixR = mixL
+            for (stem, g) in zip(stemsOver, gains) where g > 0 {
+                let f = Float(g)
+                for i in 0 ..< loopOver { mixL[i] += stem.l[i] * f; mixR[i] += stem.r[i] * f }
             }
-        }
-        // The sample peak found the place; the true peak is measured there.
-        let parts = worst.1.split(separator: " ")
-        if let slot = Int(parts.last ?? ""), let names = parts.first?.split(separator: "+"), names.count == 3,
-           let a = clips[String(names[0])], let b = clips[String(names[1])] {
-            let at = slot * score.beatFrames / 2
-            var window = tiled.slice(at ..< at + gap + max(b.count, stamp.count))
-            window.add(a); window.add(b, at: gap); window.add(stamp, at: gap)
-            let peak = truePeakDB(window)
-            print("Worst case (\(loudest.0), \(worst.1)): true peak \(fmt(peak)) dBTP")
-            if peak > truePeakLimitDB { miss("the worst case peaks at \(fmt(peak)) dBTP") }
-        }
-        if let ending = clips["ending"] {
-            var worstEnding = -200.0
-            let fade = Int(0.7 * sampleRate)
-            for slot in 0 ..< score.loopFrames / (score.beatFrames / 2) {
-                let at = slot * score.beatFrames / 2
-                var window = Audio(silence: ending.count)
-                for i in 0 ..< min(fade, ending.count) {
-                    let g = Float(1 - smoothstep(Double(i) / Double(fade)))
-                    window.left[i] = tiled.left[at + i] * g
-                    window.right[i] = tiled.right[at + i] * g
+            // The scene's own peak in each eighth, to skip the places that cannot matter.
+            let slots = loopOver / eighthOver
+            var slotPeak = [Float](repeating: 0, count: slots)
+            for i in 0 ..< loopOver { slotPeak[i / eighthOver] = max(slotPeak[i / eighthOver], abs(mixL[i]), abs(mixR[i])) }
+            for slot in 0 ..< slots {
+                let at = slot * eighthOver
+                for (index, first) in stingersOver.enumerated() {
+                    let secondIndex = (index + 1) % stingersOver.count
+                    let second = stingersOver[secondIndex]
+                    for gap in 4 ... 7 {
+                        let length = gap * eighthOver + second.l.count
+                        // Cannot beat the worst so far? Then it need not be added up.
+                        var reach: Float = 0
+                        for k in 0 ... (length / eighthOver) { reach = max(reach, slotPeak[(slot + k) % slots]) }
+                        if Double(reach) + stingerPeak[index] + stingerPeak[secondIndex] + stampPeak <= worstPlaying.0 { continue }
+                        var peak: Float = 0
+                        let offset = gap * eighthOver
+                        for i in 0 ..< length {
+                            var l = mixL[(at + i) % loopOver], r = mixR[(at + i) % loopOver]
+                            if i < first.l.count { l += first.l[i]; r += first.r[i] }
+                            if i >= offset { l += second.l[i - offset]; r += second.r[i - offset] }
+                            peak = max(peak, abs(l), abs(r))
+                        }
+                        let total = Double(peak) + stampPeak
+                        if total > worstPlaying.0 {
+                            worstPlaying = (total, "\(name), \(score.stingers[index]) then \(score.stingers[secondIndex]) \(gap) eighths later, from eighth \(slot), plus the stamp")
+                        }
+                    }
                 }
-                window.add(ending); window.add(stamp)
-                worstEnding = max(worstEnding, db(window.samplePeak))
+                // The ending from this eighth.
+                let fade = Int(0.7 * sampleRate) * x
+                var endingPeak: Float = 0
+                for i in 0 ..< endingOver.l.count {
+                    // The fade is taken from the clip's start, later than it really starts: louder.
+                    let g = i < fade ? Float(1 - smoothstep(Double(i) / Double(fade))) : 0
+                    let l = mixL[(at + i) % loopOver] * g + endingOver.l[i], r = mixR[(at + i) % loopOver] * g + endingOver.r[i]
+                    endingPeak = max(endingPeak, abs(l), abs(r))
+                }
+                let total = Double(endingPeak) + stampPeak
+                if total > worstEnding.0 { worstEnding = (total, "\(name), from eighth \(slot)") }
             }
-            print("Ending with the stamp over the fading mix: peak \(fmt(worstEnding)) dBFS")
-            if worstEnding > truePeakLimitDB - 1 { miss("the ending peaks at \(fmt(worstEnding)) dBFS") }
         }
+        print("Worst case while playing: true peak \(fmt(db(worstPlaying.0))) dBTP (\(worstPlaying.1))")
+        print("Worst case at the ending: true peak \(fmt(db(worstEnding.0))) dBTP (\(worstEnding.1))")
+        if worstPlaying.0 > limit { miss("the worst case while playing is over \(fmt(truePeakLimitDB)) dBTP") }
+        if worstEnding.0 > limit { miss("the worst case at the ending is over \(fmt(truePeakLimitDB)) dBTP") }
     }
 
     for name in ["score.json", "NOTICE.txt"] {
@@ -879,6 +1026,8 @@ func audition(_ directory: URL, cues: [(String, Double)], fadeIn: Double = 1.2) 
     func ramp(to target: [Double], from start: Int, seconds: Double) {
         let frames = Int(seconds * sampleRate)
         for s in 0 ..< loops.count {
+            // From where the stem is now, also in the middle of a ramp.
+            current[s] = start > 0 ? Double(envelopes[s][start]) : 0
             for i in start ..< total {
                 let t = smoothstep(Double(i - start) / Double(frames))
                 envelopes[s][i] = Float(current[s] + (target[s] - current[s]) * t)
@@ -943,7 +1092,8 @@ func render(soundfont: String, to directory: URL) {
     guard FileManager.default.fileExists(atPath: soundfont) else { fail("no soundfont at \(soundfont)") }
     let temp = FileManager.default.temporaryDirectory.appendingPathComponent("plain-soundtrack-\(ProcessInfo.processInfo.processIdentifier)")
     try? FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: temp) }
+    tempFolder = temp
+    defer { try? FileManager.default.removeItem(at: temp); tempFolder = nil }
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
     // Stems: three passes in a row; the middle one is the loop, with the first one's tails in it.
@@ -1054,7 +1204,7 @@ func render(soundfont: String, to directory: URL) {
         let out = temp.appendingPathComponent(shot.name + "-clip.wav")
         writeWAV(clip, to: out)
         encodeAAC(out, to: directory.appendingPathComponent(shot.name + ".m4a"), bitrate: oneShotBitrate)
-        clips.append(.init(name: shot.name, file: shot.name + ".m4a", frames: frames, notes: shot.parts.flatMap { noteData($0, loop: false) }))
+        clips.append(.init(name: shot.name, file: shot.name + ".m4a", frames: frames, accentBeats: shot.name == "ending" ? 1 : 0, notes: shot.parts.flatMap { noteData($0, loop: false) }))
         print("  \(shot.name)")
     }
 

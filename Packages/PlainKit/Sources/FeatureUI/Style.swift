@@ -287,10 +287,20 @@ struct SheetSearchRow: View {
     var focus: FocusState<Bool>.Binding?
     /// The field's identifier (UI tests).
     var identifier: String?
+    @Environment(\.sheetIsNight) private var isNight
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            // A private sheet's field carries the private mark in Horizon, as the private
+            // address field does.
+            Group {
+                if isNight {
+                    Image(systemName: "hand.raised.fill").foregroundStyle(Color(uiColor: Palette.horizon))
+                } else {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityHidden(true)
             field
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()

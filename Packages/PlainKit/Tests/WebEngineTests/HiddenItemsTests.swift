@@ -28,6 +28,18 @@ struct HiddenItemsTests {
         case "/clutter-big":
             // The same site, where the saved selector now finds a full-screen view.
             return .html(Pages.page(title: "Big", body: "<div id=promo-box style='height:100vh'>Now the page</div>"))
+        case "/stubborn":
+            // An item whose own inline style insists on showing.
+            return .html(Pages.page(title: "Stubborn", body: """
+                <div id=promo-box style="display: block !important; height: 80px">Promo</div><main><p>Text</p></main>
+                """))
+        case "/locked":
+            // A page that stopped scrolling under its overlay.
+            return .html(Pages.page(title: "Locked", body: """
+                <style>html, body { overflow: hidden }</style>
+                <div id=overlay-box style="position:fixed;bottom:0;left:0;width:200px;height:120px">Subscribe</div>
+                <main><p>Text</p></main>
+                """))
         case "/numbers":
             var body = ""
             for i in 0..<400 { body += "<p style='margin:0;height:40px'>Line \(i)</p>" }
@@ -264,6 +276,49 @@ struct HiddenItemsTests {
         #expect(try await display("late", webView) == "block")
     }
 
+    @Test func anItemThatInsistsOnShowingIsStillHidden() async throws {
+        let store = InMemoryHiddenItemsStore()
+        store.setItems(["#promo-box"], forSite: "127.0.0.1")
+        let harness = try await Harness(hiddenItems: store, route: Self.route)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/stubborn", in: tab)
+        let webView = try #require(harness.pool.existingWebView(for: tab))
+        #expect(try await display("promo-box", webView) == "none", "inline !important loses too")
+        harness.pool.showHiddenItems(on: tab)
+        var shown = false
+        for _ in 0..<40 where !shown {
+            try await Task.sleep(for: .milliseconds(50))
+            shown = try await display("promo-box", webView) == "block"
+        }
+        #expect(shown)
+        try await Task.sleep(for: .milliseconds(400))
+        let inline = try await webView.evaluateJavaScript(
+            "const s = document.getElementById('promo-box').style; s.getPropertyValue('display') + ' ' + s.getPropertyPriority('display')"
+        ) as? String
+        #expect(inline == "block important", "the page's own inline value is back: \(inline ?? "nil")")
+    }
+
+    /// Done while a pick's reply is still on its way: it is kept, with the scroll lock it lifts.
+    @Test func donePicksUpAPickStillQueued() async throws {
+        let store = InMemoryHiddenItemsStore()
+        let harness = try await Harness(hiddenItems: store, route: Self.route)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/locked", in: tab)
+        let webView = try #require(harness.pool.existingWebView(for: tab))
+        let session = try #require(await harness.pool.beginHidingItems(on: tab, look: Self.look))
+        // Nobody asked for the next pick: it waits in the page's queue.
+        _ = try await webView.evaluateJavaScript("document.getElementById('overlay-box').click(); 0")
+        #expect(await harness.pool.endHidingItems(session, keep: true) == 1)
+        #expect(store.choices.sites["127.0.0.1"] == ["#overlay-box", HiddenItemsChoices.unlockScroll])
+        try await Task.sleep(for: .milliseconds(100))
+        let overflow = try await webView.evaluateJavaScript("getComputedStyle(document.body).overflowY") as? String
+        #expect(overflow == "auto", "the page scrolls again")
+    }
+
     @Test func privateTabsKeepTheirItemsInMemoryOnly() async throws {
         let store = InMemoryHiddenItemsStore()
         let harness = try await Harness(hiddenItems: store, route: Self.route)
@@ -301,26 +356,35 @@ struct HiddenItemsTests {
             == .init(page: 0, rect: CGRect(x: 0, y: 0, width: 390, height: 400)))
     }
 
-    @Test func fullPageIsTheWholePageWithTheVisiblePartLocated() async throws {
+    @Test func theViewportMapsOntoThePDFWhateverItsUnits() {
+        let viewport = FullPagePDF.Viewport(visible: CGRect(x: 0, y: 3000, width: 390, height: 700), content: CGSize(width: 390, height: 9000))
+        // A PDF painted at two thirds of the points (a page zoom of 150%): the same part of it.
+        let rect = FullPagePDF.documentRect(viewport, pages: [CGRect(x: 0, y: 0, width: 260, height: 6000)])
+        #expect(rect == CGRect(x: 0, y: 2000, width: 260, height: 466.6666666666667))
+    }
+
+    /// At 100%, and at a page zoom either side of it (Zoom − % +), the editor opens on what was on screen.
+    @Test(arguments: [1.0, 0.85, 1.5])
+    func fullPageIsTheWholePageWithTheVisiblePartLocated(zoom: Double) async throws {
         let harness = try await Harness(route: Self.route)
         defer { harness.cleanUp() }
         let tab = harness.pool.makeTab()
         harness.pool.attach(tab, to: harness.container)
         try await harness.load("/numbers", in: tab)
         let webView = try #require(harness.pool.existingWebView(for: tab))
+        harness.pool.setPageZoom(zoom, for: tab)
+        try await Task.sleep(for: .milliseconds(300))
         _ = try await webView.evaluateJavaScript("window.scrollTo(0, 4000); 0")
-        try await waitUntil("scrolled") {
-            abs(webView.scrollView.contentOffset.y + webView.scrollView.adjustedContentInset.top - 4000) < 1
-        }
-        let visible = FullPagePDF.visibleRect(of: webView)
-        #expect(abs(visible.minY - 4000) < 1)
-        let made = try #require(await FullPagePDF.make(from: webView, visible: visible))
+        try await Task.sleep(for: .milliseconds(300))
+        let scrollY = try await webView.evaluateJavaScript("window.scrollY") as? Double ?? 0
+        #expect(abs(scrollY - 4000) < 2, "scrolled to line 100 at \(zoom)")
+        let made = try #require(await FullPagePDF.make(from: webView, viewport: FullPagePDF.viewport(of: webView)))
         let document = try #require(PDFDocument(data: made.data))
         #expect((document.string ?? "").contains("Line 399"), "the whole page")
         let page = try #require(document.page(at: made.location.page))
         let shown = page.selection(for: made.location.rect)?.string ?? ""
-        #expect(shown.contains("Line 100"), "the rect is what was on screen: \(shown.prefix(40))")
-        #expect(!shown.contains("Line 90\n"))
+        #expect(shown.hasPrefix("Line 100") || shown.hasPrefix("Line 99\n") || shown.hasPrefix("Line 101"),
+                "the rect starts at what was on screen at \(zoom): \(shown.prefix(30))")
     }
 }
 #endif

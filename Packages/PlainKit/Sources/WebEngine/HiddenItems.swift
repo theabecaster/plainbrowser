@@ -132,7 +132,7 @@ enum HiddenItems {
         const maxShare = \(FixedChoices.hiddenItemMaxViewportShare);
         const unlockMark = '\(HiddenItemsChoices.unlockScroll)';
         const engine = globalThis.__plainHidden = {
-          site: '', list: [], extra: [], dropped: new Set(), style: null, observer: null, guarded: false,
+          site: '', list: [], extra: [], dropped: new Set(), style: null, observer: null, guarded: false, forced: [],
         };
         // The page itself: never hidden, and no ancestor of it either.
         engine.keeps = () => {
@@ -183,12 +183,34 @@ enum HiddenItems {
             engine.observer.observe(root, { childList: true });
           }
         };
+        // An item whose own inline style says `display: … !important` beats any sheet: the rule
+        // goes on the item itself then, and comes off again (the page's own value back) when the
+        // item is shown again.
+        engine.unforce = () => {
+          for (const [el, value, priority] of engine.forced) {
+            if (value) el.style.setProperty('display', value, priority); else el.style.removeProperty('display');
+          }
+          engine.forced = [];
+        };
+        engine.enforce = () => {
+          for (const selector of engine.list.concat(engine.extra)) {
+            if (selector === unlockMark || engine.dropped.has(selector)) continue;
+            let found;
+            try { found = document.querySelectorAll(selector); } catch (e) { continue; }
+            for (const el of found) {
+              if (el.style.getPropertyPriority('display') !== 'important' || getComputedStyle(el).display === 'none') continue;
+              engine.forced.push([el, el.style.getPropertyValue('display'), 'important']);
+              el.style.setProperty('display', 'none', 'important');
+            }
+          }
+        };
         engine.render = () => {
+          engine.unforce();
           const text = engine.css();
           if (!text && !engine.style) return;
           if (!engine.style) engine.attach();
           if (engine.style.textContent !== text) engine.style.textContent = text;
-          if (text) engine.attach();
+          if (text) { engine.attach(); engine.enforce(); }
         };
         // Drops each rule that finds the page itself (once the document is parsed, and again after
         // load). Structural only: a hidden element has no size to measure.
@@ -196,12 +218,14 @@ enum HiddenItems {
           // Nothing left to check (every rule dropped): no scan, no watching.
           if (!engine.list.some((s) => s !== unlockMark && !engine.dropped.has(s))) {
             if (engine.watcher) { engine.watcher.disconnect(); engine.watcher = null; }
+            engine.unforce();
             return;
           }
           const keeps = engine.keeps();
           const total = document.body ? (document.body.textContent || '').length : 0;
           // Sizes are measured with the rules off for one moment, inside this task: nothing paints
           // in between, so nothing shows.
+          engine.unforce();
           if (engine.style) engine.style.disabled = true;
           for (const selector of engine.list) {
             if (selector === unlockMark || engine.dropped.has(selector)) continue;

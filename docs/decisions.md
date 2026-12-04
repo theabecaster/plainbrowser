@@ -6790,7 +6790,9 @@ screenshot editor's Full Page. Plain had neither. Research and plan: the pagecle
 - **Full Page is `createPDF` through `UIScreenshotService`,** as Firefox and Chrome do: one PDF of
   the page on screen (the focused pane in a split, the reader's article when it is open), and the
   part that was on screen located in it (the page slice holding its top, in PDF coordinates), so
-  the editor opens where the user was. The paint runs in the web content process; the app reads
+  the editor opens where the user was. The visible part is measured against the PDF itself (the
+  scroll view's content size onto the pages' total), so the pinch zoom and the page zoom drop out
+  whatever units WebKit paints in; tested at 85%, 100% and 150%. The paint runs in the web content process; the app reads
   the PDF's page boxes off the main thread. None on Start, while loading, on an error, a PDF tab,
   the switcher, under a sheet or the private lock (`ControlRules.fullPage`). PDF data is never
   written to disk; a private capture whose lock came up meanwhile gives nothing.
@@ -6830,8 +6832,8 @@ screenshot editor's Full Page. Plain had neither. Research and plan: the pagecle
   !important` rules. Once parsed, a rule that finds the page itself is dropped for that page, so a
   selector that matched an ad never takes an article. Single-page apps: the CSS matches new nodes;
   a page that removes the style gets it back. Hiding a fixed item while the page's scroll was
-  locked also lifts the lock for the site. Known limit: a page's own inline `!important` style can
-  still show an item.
+  locked also lifts the lock for the site. An item whose own inline style says `display: …
+  !important` (which beats any sheet) gets the rule on itself, and its own value back when shown.
 - **Storage:** table `siteHiddenItems` (migration `v16.siteHiddenItems`), a launch copy in the
   isolated defaults so a restored tab never shows a hidden item for a frame, Clear History and Data
   clears it (`SiteSetting.hiddenItems`). Private tabs keep theirs in memory over the regular lists

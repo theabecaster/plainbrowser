@@ -377,9 +377,9 @@ final class FullPageScreenshots: NSObject, UIScreenshotServiceDelegate {
             return answer(nil, 0, .zero)
         }
         // What is on screen now, read before anything can move.
-        let visible = FullPagePDF.visibleRect(of: source.webView)
+        let viewport = FullPagePDF.viewport(of: source.webView)
         Task { @MainActor [weak browser] in
-            let made = await FullPagePDF.make(from: source.webView, visible: visible)
+            let made = await FullPagePDF.make(from: source.webView, viewport: viewport)
             // A private page whose lock came up meanwhile gives nothing.
             guard let made, let browser, !(source.isPrivate && browser.privateLockUI.shield != nil) else {
                 Signposts.signposter.endInterval(Signposts.fullPage, state, "none")

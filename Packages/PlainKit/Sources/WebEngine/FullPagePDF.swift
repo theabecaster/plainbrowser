@@ -15,20 +15,36 @@ public enum FullPagePDF {
         public var rect: CGRect
     }
 
-    /// What is on screen, in document points: the scroll view's bounds less the bars over it,
-    /// divided by the zoom (the scroll view's offsets are in document points times it; the page
-    /// zoom is already in them). Read on the main thread when the editor asks, before anything moves.
+    /// What is on screen, in the scroll view's content points (the bounds less the bars over it),
+    /// with the content's whole size. Read on the main thread when the editor asks, before
+    /// anything moves.
+    public struct Viewport: Equatable, Sendable {
+        public var visible: CGRect
+        public var content: CGSize
+    }
+
     @MainActor
-    public static func visibleRect(of webView: WKWebView) -> CGRect {
+    public static func viewport(of webView: WKWebView) -> Viewport {
         let scroll = webView.scrollView
         let insets = scroll.adjustedContentInset
-        let zoom = max(scroll.zoomScale, 0.01)
-        let origin = CGPoint(x: scroll.contentOffset.x + insets.left, y: scroll.contentOffset.y + insets.top)
-        let size = CGSize(
+        let visible = CGRect(
+            x: max(0, scroll.contentOffset.x + insets.left), y: max(0, scroll.contentOffset.y + insets.top),
             width: max(1, scroll.bounds.width - insets.left - insets.right),
             height: max(1, scroll.bounds.height - insets.top - insets.bottom)
         )
-        return CGRect(x: origin.x / zoom, y: max(0, origin.y / zoom), width: size.width / zoom, height: size.height / zoom)
+        return Viewport(visible: visible, content: scroll.contentSize)
+    }
+
+    /// `viewport` in the PDF's own units, measured against the PDF itself: the content's size maps
+    /// onto the pages' total, so the pinch zoom and the page zoom (Zoom − % +) both drop out,
+    /// whatever units WebKit paints the PDF in.
+    public static func documentRect(_ viewport: Viewport, pages: [CGRect]) -> CGRect {
+        let height = pages.reduce(0) { $0 + $1.height }
+        let width = pages.map(\.width).max() ?? 0
+        guard viewport.content.width > 0, viewport.content.height > 0, height > 0 else { return .zero }
+        let sx = width / viewport.content.width, sy = height / viewport.content.height
+        let v = viewport.visible
+        return CGRect(x: v.minX * sx, y: v.minY * sy, width: v.width * sx, height: v.height * sy)
     }
 
     /// The page holding the top of `visible` (document points, from the top of the document),
@@ -60,14 +76,14 @@ public enum FullPagePDF {
         }.value
     }
 
-    /// The whole page of `webView` and where `visible` sits in it, or nil when WebKit couldn't
+    /// The whole page of `webView` and where `viewport` sits in it, or nil when WebKit couldn't
     /// make it.
     @MainActor
-    public static func make(from webView: WKWebView, visible: CGRect) async -> (data: Data, location: Location)? {
+    public static func make(from webView: WKWebView, viewport: Viewport) async -> (data: Data, location: Location)? {
         guard let data = try? await webView.pdf(configuration: WKPDFConfiguration()) else { return nil }
         let boxes = await pageBoxes(of: data)
         guard !boxes.isEmpty else { return nil }
-        return (data, locate(visible, in: boxes))
+        return (data, locate(documentRect(viewport, pages: boxes), in: boxes))
     }
 }
 #endif

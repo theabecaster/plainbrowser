@@ -178,16 +178,13 @@ extension BrowserViewController {
         present(controller, signpost: Signposts.tabSearchOpen)
     }
 
-    /// Dismisses the sheet and runs `then` the moment its slide ends (the dismissal's own
-    /// transition), not after the sheet's close work that follows it.
+    /// Dismisses the sheet and runs `then` as the sheet clears the screen
+    /// (`Motion.sheetToZoomHandoff`), so the next motion follows the sheet without a pause and
+    /// without overlapping it. Under Reduce Motion the sheet's crossfade is shorter still.
     private func afterSheetLeaves(_ then: @escaping () -> Void) {
-        guard let sheet = presentedViewController else { return then() }
+        guard presentedViewController != nil else { return then() }
         closeSheet()
-        if let coordinator = sheet.transitionCoordinator {
-            coordinator.animate(alongsideTransition: nil) { _ in then() }
-        } else {
-            then()
-        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Motion.sheetToZoomHandoff, execute: then)
     }
 }
 #endif

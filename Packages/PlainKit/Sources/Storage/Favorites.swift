@@ -115,9 +115,9 @@ extension AppDatabase {
     /// page's history frecency attached when it has one. Like history, input shorter than
     /// `FixedChoices.minTitleSearchLength` matches only addresses that start with it.
     ///
-    /// At most `limit` (`FixedChoices.favoriteMatchLimit`), in the order the address bar ranks
-    /// favorites (by frecency, then the favorites' order), so a short input that matches
-    /// thousands of imported favorites stops early.
+    /// At most `limit` pages (`FixedChoices.favoriteMatchLimit`), one per page as the address bar
+    /// merges them, in the order it ranks favorites (by frecency, then the favorites' order), so a
+    /// short input that matches thousands of imported favorites stops early.
     static func favoriteMatches(
         _ text: String, limit: Int = FixedChoices.favoriteMatchLimit, in db: Database
     ) throws -> [PageCandidate] {
@@ -174,6 +174,10 @@ extension AppDatabase {
             arguments: StatementArguments(arguments + leadArguments)
         )
         var matches: [(candidate: PageCandidate, position: Int)] = []
+        // The cut counts pages as the address bar does (`AddressBarSuggestions.addressKey`):
+        // variants of one page (fragments, `www.`, a trailing slash) are one, kept as the address
+        // bar's merge keeps them, so they can never crowd a different favorite out.
+        var pages: [String: Int] = [:]
         while matches.count < limit, let row = try rows.next() {
             guard let url = URL(string: row["url"]) else { continue }
             let title: String? = row["title"]
@@ -184,6 +188,14 @@ extension AppDatabase {
                 let haystack = address + " " + fold(title ?? "")
                 guard words.allSatisfy({ haystack.contains($0) }) else { continue }
             }
+            let key = AddressBarSuggestions.addressKey(url)
+            if let index = pages[key] {
+                // As the merge would: the first (best ranked) stays, with a title from a later one
+                // when it has none.
+                if matches[index].candidate.title?.isEmpty ?? true { matches[index].candidate.title = title }
+                continue
+            }
+            pages[key] = matches.count
             matches.append((PageCandidate(url: url, title: title, frecency: row["frecency"], isFavorite: true), row["position"]))
         }
         // Back in the favorites' own ranking (by frecency, then their order), as the merge expects.

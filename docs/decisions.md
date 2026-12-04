@@ -6817,13 +6817,17 @@ docs/research/import.md.
   history never comes back. Progress shows only after 0.5 s (`importProgressDelay`); Cancel stops
   between batches and what was written stays. The window keeps the import, so Back, Done or a swipe
   down never stop it.
+- **Favorites in the address bar:** an import can bring thousands, so each keystroke narrows them
+  in SQLite first and takes at most 64 pages (`favoriteMatchLimit`), address starts first, counted
+  one per page as the bar merges them (variants of one page never crowd another out).
 - **Discovery:** no intro step (the intro stays as short as it is; importing is not something to
   do before the first search). The start screen shows a quiet "Import" shortcut while the
   window's regular profile keeps nothing yet; it retires for good once anything is kept (an
   import that added something, or the first visit), so a later clear never brings it back. The empty Favorites sheet has one button under its sentence, "Import from Another
   Browser", where people look for the bookmarks they had. No tip.
-- **Motion and haptics:** no new values. A step's rows give way to the next's in a quick fade
-  (`Motion.suggestionFade`, 0.12 s, so the two never read as one doubled page); the progress bar
+- **Motion and haptics:** a step's rows (choosing, the summary, the result) fade out over
+  `Motion.stepFadeOut` (0.08 s, the one new value), swap unseen, and the next step's fade in over
+  `Motion.suggestionFade` (0.12 s): in sequence, so two steps' words never show at once; the progress bar
   and a failure line arrive with `Motion.reflow`; under Reduce Motion, the crossfade. The start
   screen's Import leaves in the mode crossfade (`Motion.crossfadeMode`) when its sheet closes,
   rather than the row jumping to its new centre. `success` when an import ends, `failed` when a

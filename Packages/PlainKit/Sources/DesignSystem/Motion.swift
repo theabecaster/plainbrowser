@@ -33,6 +33,11 @@ public enum Motion {
     /// long tail left old text faintly visible). The next keystroke picks up from what is on
     /// screen.
     public static let suggestionFade: TimeInterval = 0.12
+    /// A screen's rows leaving before the next step's arrive (the import screen: choosing, the
+    /// summary, the result), then the next fading in over `suggestionFade`. In sequence, so two
+    /// steps' words never show at once; short, so the whole change is 0.2 s and the next rows
+    /// answer at once.
+    public static let stepFadeOut: TimeInterval = 0.08
     /// Toolbar snaps collapsed or expanded when a drag ends, from the release velocity. A spring
     /// value, not an `Animation`: `SpringDriver` runs it frame by frame so a new drag can grab it.
     public static let toolbarSnap = Spring.smooth(duration: 0.25)

@@ -237,6 +237,21 @@ import Testing
         #expect(found.first?.title == "Tide table 0", "returned in the favorites' own order")
     }
 
+    /// Variants of one page (fragments, `www.`, a trailing slash) count once toward the cut, as
+    /// the address bar merges them: they never crowd a different favorite out.
+    @Test func variantsOfOnePageNeverCrowdOutAnother() async throws {
+        let database = try AppDatabase.inMemory()
+        var favorites = (0..<(FixedChoices.favoriteMatchLimit + 10)).map {
+            ImportedFavorite(url: url("https://inbox.example/#/tide\($0)"), title: "Tide view \($0)")
+        }
+        favorites.append(ImportedFavorite(url: url("https://www.inbox.example/"), title: "Tide inbox"))
+        favorites.append(ImportedFavorite(url: url("https://charts.example/"), title: "Tide charts"))
+        _ = try await database.importFavorites(favorites)
+        let found = try await database.writer.read { db in try AppDatabase.favoriteMatches("tide", in: db) }
+        #expect(found.map { $0.url.host() } == ["inbox.example", "charts.example"], "one per page, and the other page kept")
+        #expect(found.first?.title == "Tide view 0", "the best ranked variant stands for the page")
+    }
+
     /// Favorites are read whole for each keystroke (`favoriteMatches`): an import's thousands must
     /// still be quick.
     @Test func manyFavoritesStillSearchQuickly() async throws {

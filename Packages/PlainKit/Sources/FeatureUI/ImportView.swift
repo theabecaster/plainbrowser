@@ -12,12 +12,19 @@ public struct ImportView: View {
     /// A sheet of its own (Done in the header) rather than a screen pushed in Settings (Back).
     private let onDone: (() -> Void)?
     private let isSheet: Bool
+    /// The phase and failure on screen. Within one step they follow the model at once; a change of
+    /// step (choosing, the summary, the result) waits until the old step's rows have faded out.
+    @State private var shownPhase: ImportModel.Phase
+    @State private var shownFailure: String?
+    @State private var rowsOpacity = 1.0
 
     /// - Parameter onDone: given when the screen is a sheet of its own.
     public init(model: ImportModel, isSheet: Bool = false, onDone: (() -> Void)? = nil) {
         self.model = model
         self.isSheet = isSheet
         self.onDone = onDone
+        _shownPhase = State(initialValue: model.phase)
+        _shownFailure = State(initialValue: model.failure)
     }
 
     public var body: some View {
@@ -37,24 +44,53 @@ public struct ImportView: View {
         Motion.prefersCrossfade ? .easeInOut(duration: Motion.crossfadeDuration) : Motion.reflow
     }
 
-    /// A step's rows giving way to the next's (choosing to the summary, Import to the result): a
-    /// quick fade, the suggestion rows' (`Motion.suggestionFade`), so the two never read as one
-    /// doubled page.
-    private var stepChange: Animation {
-        Motion.prefersCrossfade ? .easeInOut(duration: Motion.crossfadeDuration) : .easeInOut(duration: Motion.suggestionFade)
+    /// Which step a phase belongs to: a change between steps swaps the rows in sequence.
+    private static func step(_ phase: ImportModel.Phase) -> Int {
+        switch phase {
+        case .idle, .reading: 0
+        case .ready, .importing: 1
+        case .done: 2
+        }
+    }
+
+    /// The model moved on: within a step, at once (with `change`); to another step, the rows fade
+    /// out (`Motion.stepFadeOut`), swap unseen, and the next step's fade in
+    /// (`Motion.suggestionFade`), so the two never read as one doubled page.
+    private func follow(phase: ImportModel.Phase, failure: String?) {
+        guard Self.step(phase) != Self.step(shownPhase) else {
+            withAnimation(change) {
+                shownPhase = phase
+                shownFailure = failure
+            }
+            return
+        }
+        let out = Motion.prefersCrossfade ? Motion.crossfadeDuration / 2 : Motion.stepFadeOut
+        let fadeIn = Motion.prefersCrossfade ? Motion.crossfadeDuration / 2 : Motion.suggestionFade
+        withAnimation(.easeOut(duration: out)) {
+            rowsOpacity = 0
+        } completion: {
+            var swap = Transaction()
+            swap.disablesAnimations = true
+            withTransaction(swap) {
+                // The latest the model has, not the one that started the fade.
+                shownPhase = model.phase
+                shownFailure = model.failure
+            }
+            withAnimation(.easeIn(duration: fadeIn)) { rowsOpacity = 1 }
+        }
     }
 
     private var list: some View {
         List {
             Group {
-                if let failure = model.failure {
+                if let failure = shownFailure {
                     Section {
                         SymbolRow(failure, symbol: "exclamationmark.circle", symbolColor: Style.inkSecondary)
                             .foregroundStyle(.secondary)
                             .accessibilityIdentifier("import.failure")
                     }
                 }
-                switch model.phase {
+                switch shownPhase {
                 case .idle, .reading:
                     choose
                 case .ready, .importing:
@@ -65,10 +101,13 @@ public struct ImportView: View {
             }
             .paperRows()
         }
+        // The whole list, cards and all, fades between steps; the paper under it and the header
+        // stay (`paperSheet` and `sheetTitle` come after), so no empty card shows in the swap.
+        .opacity(rowsOpacity)
         .paperSheet()
-        .animation(stepChange, value: model.phase)
         .animation(change, value: model.showsProgress)
-        .animation(change, value: model.failure)
+        .onChange(of: model.phase) { _, phase in follow(phase: phase, failure: model.failure) }
+        .onChange(of: model.failure) { _, failure in follow(phase: model.phase, failure: failure) }
         .accessibilityIdentifier("importScreen")
     }
 
@@ -105,7 +144,7 @@ public struct ImportView: View {
                 SettingsFooter(Wording.importFilesFooter)
             }
         }
-        if model.phase == .reading, model.showsProgress {
+        if shownPhase == .reading, model.showsProgress {
             Section {
                 HStack {
                     Text("Reading…").foregroundStyle(.secondary)
@@ -154,7 +193,7 @@ public struct ImportView: View {
             SettingsFooter(model.summaryFooter)
         }
         Section {
-            if model.phase == .importing {
+            if shownPhase == .importing {
                 importing
             } else {
                 Button { model.startImport() } label: {
@@ -167,7 +206,7 @@ public struct ImportView: View {
                 .accessibilityIdentifier("import.start")
             }
         }
-        if model.phase == .ready {
+        if shownPhase == .ready {
             Section {
                 action("Choose Another File…", id: "import.chooseAnother") {
                     model.chooseAnother()

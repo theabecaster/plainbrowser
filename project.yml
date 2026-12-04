@@ -181,5 +181,8 @@ schemes:
           defaultPlan: true
         # Only the perf tests. scripts/perf-gate.sh runs it on the device in Release.
         - path: PlainUITests/Perf.xctestplan
+        # Only the Messages phase 0 proof drivers. scripts/proofs-duo.sh run-all runs it on the
+        # device in Debug (the proofs exist only in Debug builds).
+        - path: PlainUITests/Proofs.xctestplan
     archive:
       config: Release

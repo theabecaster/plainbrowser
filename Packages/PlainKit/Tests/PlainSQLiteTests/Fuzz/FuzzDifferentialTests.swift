@@ -132,9 +132,10 @@ import Testing
         var generator = FuzzGenerator(seed: seed, kind: kind(for: seed))
         let ops = generator.sequence()
         if FuzzConfig.trace { FileHandle.standardError.write(Data("fuzz seed \(seed) (\(kind(for: seed)), \(ops.count) ops)\n".utf8)) }
-        guard await mismatch(ops, seed: seed, templates: templates) != nil else { return nil }
+        guard let first = await mismatch(ops, seed: seed, templates: templates) else { return nil }
         let minimal = await shrink(ops, seed: seed, templates: templates)
-        let detail = await mismatch(minimal, seed: seed, templates: templates) ?? "the shrunk sequence did not fail again (timing-dependent)"
+        let detail = await mismatch(minimal, seed: seed, templates: templates)
+            ?? "the shrunk sequence did not fail again (timing-dependent); the first failure was:\n\(first)"
         return """
             FUZZ MISMATCH seed \(seed), \(kind(for: seed)) database, \(ops.count) operations shrunk to \(minimal.count)
             rerun: PLAIN_FUZZ_SEED=\(seed) PLAIN_FUZZ_SEQUENCES=1 swift test --filter FuzzDifferentialTests

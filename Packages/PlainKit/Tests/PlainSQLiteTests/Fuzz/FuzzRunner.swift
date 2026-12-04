@@ -289,7 +289,9 @@ final class FuzzRunner: Sendable {
         outcome.transcript.append("end")
         await barrier()
         for entry in stopped {
-            if let sample = entry.sample, entry.observer.fetchCount != sample {
+            // The step 2 backend only: on GRDB a fetch already waiting for its turn when the
+            // observation ended still runs (seen under load, seed 105843).
+            if backend == .native, let sample = entry.sample, entry.observer.fetchCount != sample {
                 outcome.violations.append("observation #\(entry.observer.id) fetched again after it ended")
             }
         }
@@ -418,8 +420,12 @@ final class FuzzRunner: Sendable {
             return "tableExists(\(name)) = \(exists)"
         case .checkpoint(let mode):
             // Busy or not depends on whether a reader (an observation's fetch) is in flight.
-            do { try db.checkpoint([.passive, .full, .restart, .truncate][mode]) } catch let error as DatabaseError where error.resultCode == SQLITE_BUSY {}
-            return "checkpointed, or busy"
+            // Locked or not, inside an open transaction, depends on whether it has read yet: a
+            // `tableExists` that GRDB answers from its schema cache is a query on the step 2
+            // backend when its cache is empty (seeds 114468, 116800).
+            do { try db.checkpoint([.passive, .full, .restart, .truncate][mode]) }
+            catch let error as DatabaseError where error.resultCode == SQLITE_BUSY || error.resultCode == SQLITE_LOCKED {}
+            return "checkpointed, or busy, or locked"
         case .setTracking(let on):
             env.tracking.withLock { $0 = on }
             return "ok"

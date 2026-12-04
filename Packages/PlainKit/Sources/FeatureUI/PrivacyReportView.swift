@@ -51,7 +51,7 @@ extension Wording {
     static func trackers(_ count: Int) -> String { count == 1 ? "1 tracker" : "\(count) trackers" }
     static func sites(_ count: Int) -> String { count == 1 ? "1 site" : "\(count) sites" }
     static let privacyReportFooter = "Known trackers Plain stopped from loading. The report stays on this device and is removed with Clear History and Data."
-    static let privacyReportPrivateFooter = "Known trackers Plain stopped from loading on this page. Private tabs aren't added to the report."
+    static let privacyReportPrivateFooter = "Known trackers Plain stopped from loading on this page. Private tabs aren't saved in the last 30 days."
     static let privacyReportEmpty = "No trackers blocked in the last 30 days."
     static let privacyReportReadFailed = "Plain couldn't load the Privacy Report."
     static let privacyReportSettingsFooter = "Trackers Plain blocked in the last 30 days, on this device."
@@ -106,7 +106,8 @@ public struct PagePrivacyReportView: View {
 
     /// The hosts the page asked, where they say more than the tracker's name.
     private static func detail(_ item: (tracker: String, hosts: [String])) -> String? {
-        let others = item.hosts.filter { $0 != item.tracker }
+        // "www.example.com" under "example.com" says nothing more.
+        let others = item.hosts.filter { $0 != item.tracker && $0 != "www." + item.tracker }
         return others.isEmpty ? nil : others.joined(separator: ", ")
     }
 }
@@ -165,6 +166,7 @@ public struct PrivacyReportView: View {
 private struct TrackerRow: View {
     let name: String
     let detail: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -173,7 +175,8 @@ private struct TrackerRow: View {
                 Text(detail)
                     .font(.footnote)
                     .foregroundStyle(Style.inkSecondary)
-                    .lineLimit(2)
+                    // Every host at the accessibility sizes, where two lines hold a word or two.
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     .truncationMode(.middle)
             }
         }

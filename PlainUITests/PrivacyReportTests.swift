@@ -34,7 +34,7 @@ final class PrivacyReportTests: XCTestCase {
             var name = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             guard getnameinfo(address, socklen_t(address.pointee.sa_len), &name, socklen_t(name.count), nil, 0, NI_NUMERICHOST) == 0
             else { continue }
-            return String(cString: name)
+            return String(decoding: name.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
         }
         return nil
     }()
@@ -54,6 +54,17 @@ final class PrivacyReportTests: XCTestCase {
         XCTAssertTrue(more.waitForExistence(timeout: 2))
         more.tap()
         XCTAssertTrue(app.buttons["menu.settings"].waitForExistence(timeout: 3))
+    }
+
+    /// Settings' Privacy Report row, scrolled to: below the fold on a short screen.
+    private func settingsRow(_ app: XCUIApplication) -> XCUIElement {
+        let row = app.buttons["settings.privacyReport"]
+        XCTAssertTrue(app.otherElements["settingsSheet"].waitForExistence(timeout: 3))
+        for _ in 0..<4 where !(row.exists && row.isHittable) {
+            app.otherElements["settingsSheet"].swipeUp()
+        }
+        XCTAssertTrue(row.waitForExistence(timeout: 2))
+        return row
     }
 
     private var siteSettings: NSPredicate { NSPredicate(format: "label BEGINSWITH 'Site Settings'") }
@@ -120,9 +131,7 @@ final class PrivacyReportTests: XCTestCase {
         // Settings > Privacy Report: the same 30 days.
         openPageMenu(app)
         app.buttons["menu.settings"].tap()
-        let row = app.buttons["settings.privacyReport"]
-        XCTAssertTrue(row.waitForExistence(timeout: 3))
-        row.swipeUp()
+        _ = settingsRow(app)
         Thread.sleep(forTimeInterval: 0.8)
         shot("p4-settings-row")
     }
@@ -145,10 +154,8 @@ final class PrivacyReportTests: XCTestCase {
 
         openPageMenu(app)
         app.buttons["menu.settings"].tap()
-        let row = app.buttons["settings.privacyReport"]
-        XCTAssertTrue(row.waitForExistence(timeout: 3))
-        row.tap()
-        XCTAssertTrue(app.otherElements["sheetEmptyState"].waitForExistence(timeout: 3), "nothing was stored")
+        settingsRow(app).tap()
+        XCTAssertTrue(app.descendants(matching: .any)["sheetEmptyState"].waitForExistence(timeout: 3), "nothing was stored")
         Thread.sleep(forTimeInterval: 0.8)
         shot("p5-private-empty-report")
     }

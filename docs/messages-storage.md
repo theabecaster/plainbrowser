@@ -705,8 +705,8 @@ batch.
     crafted envelope. Only a `commit` row that forks the chain sets the conversation's state 4;
   - **`duplicate`**: every check before the replay check passed, and `INSERT INTO replay (...)
     VALUES (...) ON CONFLICT DO NOTHING` changed no row (`changesCount == 0`): no other effect,
-    except that a `self` copy sent by this device (its sender device is this one) goes to S6.18,
-    which fills delivery fields and never content;
+    except that a `self` copy sent by this device (its sender device is this one) first passes
+    the body and membership checks (protocol §11) and then goes to S6.18;
   - **`unverified` or `held`**: a `held_envelope` row with the decrypted bytes, its queue number
     and `seq`; no replay record yet. It is re-checked from step 5 when the list arrives or the
     user accepts, and then ends as one of the other outcomes; an `unverified` row older than 7
@@ -849,7 +849,7 @@ batch.
     therefore includes a `self` envelope to the sending device (protocol §9); from another device, it is an effect under S6.6,
     with this account as author;
   - a message with client id X is matched on `message_on_client` (conversation, this account's
-    contact id, X). No row: inserted as an own message, state sent. A row exists: it fills only
+    contact id, X). No row: inserted as an own message, state sent, unless its `seq` is at or below the conversation's `cleared_seq` (the conversation was deleted through it: the copy is discarded, as every message, effect or import at or below `cleared_seq` is). A row exists: it fills only
     delivery fields: `seq`, `sort_key` and `server_at` when unset, and state sent only when the
     state is queued or failed. It never changes content, so it cannot undo a later edit or bring
     back an unsent message. The outbox item for X, if any, is deleted, and its outgoing
@@ -1097,8 +1097,11 @@ and the session token are this-device-only Keychain items.
     auth), then in one transaction: sets the new `device_id`, `device_key_hash`,
     `queue_committed = 0`, `queue_acked = 0`; deletes `own_prekey` and `queue_hold`; makes every
     device removal final (`removed` 2, `removed_at_q` 0) and sets every `candidate_q` to 0
-    (queue numbers start again, and an old position must never make a removed device valid); for every
-    outbox item not accepted, deletes it and marks its message failed ("Not Delivered", Retry
+    (queue numbers start again, and an old position must never make a removed device valid); deletes every outbox row in state `accepted` (an edit or reaction the server took whose self
+    copy went with the old queue: the pending drawing goes, the effect may be missing on this
+    phone, and it is never sent again; accepted limit; the same when `expired_through` passes
+    such a copy); for every
+    other outbox item, deletes it and marks its message failed ("Not Delivered", Retry
     with a new client id). Why not resend them: the old bundles are signed by the old device key,
     and the server's duplicate key includes the sender device. Accepted limit: if such a message
     had in fact gone before the restore, the user's Retry delivers it a second time; the app
@@ -1389,7 +1392,7 @@ everyone, storage full, sign in to finish deleting the account.
 
 ## 19. Review history
 
-- **Whole-set reconciliation, 2026-12-04 (reconcile lane): the six specs were made consistent, then reviewed together by Codex in four rounds (23, 19, 10 and 6 blocking findings; the limit was four rounds). Every finding was fixed, by narrowing where possible. Round 5 reviewed round 4's fixes and found 5 more blocking findings, fixed the same day; round 6, the last, found 2 (edits and reactions applied only from the queue, in `seq` order, storage S6.15 and S6.18; a deleted account's last list stays readable for bootstrap, protocol §10, wire §4). **Those two fixes were not reviewed again.**** Here: the "Protocol state" tables (list and commit chains, removal positions, held envelopes, failure records, resend records), `report_outbox`, `pending_rebind`, `ingest_seq`; S6.5's outcomes are the protocol's; replay and parked-effect life 61 days; handoff records use a lock file, not a lease; S6.6a (conversation deletion with a cutoff); S11.1 rebinds on every return, journaled, same account only; S11.6's marker carries what later steps need, and a repeat of Delete Account confirms by token hash. Round 4's unreviewed fixes here: attachment refs may repeat; nothing writes content into an unsent message; the deletion cutoff covers dependent rows; evidence for `card_data` edits; reaction `seq` on acceptance. Round 5 (5 blocking) then removed optimistic writes: own edits and reactions change stored rows only when accepted, in `seq` order (S6.13, S6.15), which also removed the `rollback` column; an unsent message's attachments stay deleted on a late acceptance (S12.4); `card_data` edits have their own guard (S6.6).
+- **Whole-set reconciliation, 2026-12-04 (reconcile lane): the six specs were made consistent, then reviewed together by Codex in four rounds (23, 19, 10 and 6 blocking findings; the limit was four rounds). Every finding was fixed, by narrowing where possible. Round 5 reviewed round 4's fixes and found 5 more blocking findings, fixed the same day; round 6, the last, found 2 (edits and reactions applied only from the queue, in `seq` order, storage S6.15 and S6.18; a deleted account's last list stays readable for bootstrap, protocol §10, wire §4). Round 7 reviewed those and found 4 more (own self copies pass the body and membership checks before they apply; nothing at or below `cleared_seq` returns; bundles check a prekey's upper time bound themselves; conversation history is kept while any past member's account exists), fixed the same day. ROUND8** Here: the "Protocol state" tables (list and commit chains, removal positions, held envelopes, failure records, resend records), `report_outbox`, `pending_rebind`, `ingest_seq`; S6.5's outcomes are the protocol's; replay and parked-effect life 61 days; handoff records use a lock file, not a lease; S6.6a (conversation deletion with a cutoff); S11.1 rebinds on every return, journaled, same account only; S11.6's marker carries what later steps need, and a repeat of Delete Account confirms by token hash. Round 4's unreviewed fixes here: attachment refs may repeat; nothing writes content into an unsent message; the deletion cutoff covers dependent rows; evidence for `card_data` edits; reaction `seq` on acceptance. Round 5 (5 blocking) then removed optimistic writes: own edits and reactions change stored rows only when accepted, in `seq` order (S6.13, S6.15), which also removed the `rollback` column; an unsent message's attachments stay deleted on a late acceptance (S12.4); `card_data` edits have their own guard (S6.6).
 
 - **Round 1 (Codex, 2026-12-04): 20 blocking, 3 polish; all taken in revision 2.** Replay
   records only after authentication (S6.5); handoff records with a lease, a session generation and

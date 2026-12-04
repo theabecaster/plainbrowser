@@ -54,7 +54,7 @@ loses nothing (7.7).
 | Devices, prekeys, push tokens, `device_queues`, read positions (per device, and the per-account `account_read`), `unread_items`, mutes, `visible`, `push_rows`, `push_jobs` | Postgres | Delete Account (5.1); device revocation and sign-out (wire §4); every restore for the push and queue state (7.4) |
 | Queue rows (sealed envelopes and structural rows), per recipient device | Postgres | Acknowledgement; 30 days (wire §6); Delete Account; every restore |
 | Dedup keys, idempotency keys, `unread_items` | Postgres | 37 days; 24 hours; 30 days (wire §7) |
-| Conversations, member lists, commits | Postgres | `expire_history`: when no listed member's account exists any more |
+| Conversations, member lists, commits | Postgres | `expire_history`: when no account that was ever a member (named in any of its commits) exists any more, so a former member can still read its queue's commits and download what was shared before it left |
 | Blocks, `accepted` pairs, requests | Postgres | Unblock; Delete Account of either side |
 | Attachment rows and objects | Postgres, bucket | Section 8 |
 | Reports, `sanctions`, tombstones, pending cases, `ops_log`, invites | Postgres | Moderation 8 and 9 |
@@ -156,7 +156,7 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 | `expire_keys` | 1 day | Dedup keys after 37 days; idempotency keys after 24 hours; `unread_items` after 30 days (wire §7); `rate_counters` after 2 days; upload counters after 7 days; `deletion_list` rows after 35 days |
 | `expire_reports` | 1 day | Moderation 9 |
 | `report_reminder` | 1 h | Nothing. Moderation 6.1's one "Report waiting" push per report |
-| `expire_history` | 1 day | Conversations (with their commits and counting rows) none of whose listed members' accounts exists; then the list history and identity row of a deleted account that signed no remaining commit, is named in no remaining report, and was deleted more than 90 days ago |
+| `expire_history` | 1 day | Conversations (with their commits and counting rows) for which no account that was ever a member exists (every account named in any of its commits, not only the current list); then the list history and identity row of a deleted account that signed no remaining commit, is named in no remaining report, and was deleted more than 90 days ago |
 | `sweep` | 1 day | Bucket objects by age (8.2) |
 
 ## 6. The deletion list
@@ -663,7 +663,7 @@ hard limit when the projects are created, and pick the free uptime provider.
 
 Draft 3 (this text):
 
-- Whole-set reconciliation, 2026-12-04 (reconcile lane): the six specs were made consistent, then reviewed together by Codex in four rounds (23, 19, 10 and 6 blocking findings; the limit was four rounds). Every finding was fixed, by narrowing where possible. Round 5 reviewed round 4's fixes and found 5 more blocking findings, fixed the same day; round 6, the last, found 2 (edits and reactions applied only from the queue, in `seq` order, storage S6.15 and S6.18; a deleted account's last list stays readable for bootstrap, protocol §10, wire §4). **Those two fixes were not reviewed again.** Here: the three items round 3 below left open are closed elsewhere and in 7.4: a phone returns as a new device that drops its old entry (protocol §5); `removed/` objects stop a removed sign-in method from returning (6, 7.4 step 4); a server behind its clients fails closed and visibly (7.7). Also: every device is signed out by a restore; conversations made after a restore start at the `seq` floor; `token_hash` in `deleted/` objects; jobs `retire_prekeys` and `report_reminder`; `status` lists orphan tombstones.
+- Whole-set reconciliation, 2026-12-04 (reconcile lane): the six specs were made consistent, then reviewed together by Codex in four rounds (23, 19, 10 and 6 blocking findings; the limit was four rounds). Every finding was fixed, by narrowing where possible. Round 5 reviewed round 4's fixes and found 5 more blocking findings, fixed the same day; round 6, the last, found 2 (edits and reactions applied only from the queue, in `seq` order, storage S6.15 and S6.18; a deleted account's last list stays readable for bootstrap, protocol §10, wire §4). Round 7 reviewed those and found 4 more (own self copies pass the body and membership checks before they apply; nothing at or below `cleared_seq` returns; bundles check a prekey's upper time bound themselves; conversation history is kept while any past member's account exists), fixed the same day. ROUND8 Here: the three items round 3 below left open are closed elsewhere and in 7.4: a phone returns as a new device that drops its old entry (protocol §5); `removed/` objects stop a removed sign-in method from returning (6, 7.4 step 4); a server behind its clients fails closed and visibly (7.7). Also: every device is signed out by a restore; conversations made after a restore start at the `seq` floor; `token_hash` in `deleted/` objects; jobs `retire_prekeys` and `report_reminder`; `status` lists orphan tombstones.
 
 - 2026-12-04, round 3 (Codex, 3 blocking, 2 polish; the last round allowed). **Not clean.**
   None of the three can be closed inside this spec; each is written as an open or accepted

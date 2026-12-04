@@ -36,7 +36,7 @@ Assumptions the lead reconciles with the other phase 0 specs.
 | D12 | SQLite layer | The step-1 contract as committed on `own-sqlite` at `25449168`: `DatabasePool(path:label:prepare:)`, `read`, `write`, `writeWithoutTransaction`, `bootstrapWrite`, `observe(tracking:)`, `afterNextTransaction`, `releaseMemory`, `close`, `Migrator`, `DatabaseError.resultCode`. |
 | D13 | wire, protocol | `finalize` returns the object's deletion time `expires_at`; the sender puts it in the sealed attachment reference; a download answer repeats it. The unsend window is checked on the sender timestamps of the unsend and its target. The server's duplicate key for a send is (sender account, sender device, client id), so `id_reused` proves that a bundle from this device with this id was committed, self copy included. |
 | D14 | auth | The session token and its expiry live in the Keychain (plan §8, `Session`); the database stores no session metadata. Sign Out revokes the token on the server. |
-| D15 | auth | When the session token no longer works, the account owner signs in once (Sign in with Apple with `allow_create: false`, or a passkey assertion) to finish a pending Delete Account; `no_account` or `passkey_unknown` proves the account is already gone (auth §8). |
+| D15 | auth | A repeat of Delete Account with the token that asked answers `200` once the account is deleted (auth §8). When the server answers `session_invalid` instead, the account still exists and its owner signs in to it once to finish. |
 | D16 | protocol, auth | A device id lives as long as its bound session. After any sign-in the session is unbound and the phone enrolls as a new device, dropping its old entry in the same signed list (protocol §5 "Returning"). |
 | D17 | protocol | The results of opening an entry (`undecryptable`, `malformed`, `forged`, `stale`, `duplicate`, `unverified`, `held`, `not_member`, `membership_fork`) and what each stores (protocol §8, §11); list chains, commit chains, removal positions and resend records are the protocol's, stored in the "Protocol state" tables below. |
 
@@ -50,7 +50,7 @@ Assumptions the lead reconciles with the other phase 0 specs.
 | Thumbnails and decoded caches | `Library/Caches/Messages/` | app | app | same | excluded (system) |
 | Trust snapshot | App Group `Messages/trust.snapshot` | app | both extensions | same | excluded |
 | Snapshot avatars | App Group `Messages/avatars/<SHA-256 hex>` (each at most 64 KiB, protocol §14) | app | both extensions | same | excluded |
-| Session state | App Group `Messages/session` (S11.6); the token's lock file `auth.lock` beside it (auth §7.6) | app | both extensions | same | excluded |
+| Session state | App Group `Messages/session` (S11.6); the token's lock file `auth.lock` beside it (auth §7.6). Both are created once and never deleted, so a lock is always taken on the same file | app | both extensions | same | excluded |
 | Handoff records | App Group `Messages/Handoff/<client id>/`, each with its `lock` file | Share extension, then the app | app | same | excluded |
 | Deletion marker | `Library/Application Support/Messages.deleting` | app | app | same | excluded |
 
@@ -212,6 +212,7 @@ CREATE TABLE conversation (
   avatar_attachment_id INTEGER,
   membership_version INTEGER NOT NULL DEFAULT 0,
   send_version INTEGER NOT NULL DEFAULT 0,
+  ingest_seq INTEGER NOT NULL DEFAULT 0,
   request_generation INTEGER,
   last_seq INTEGER NOT NULL DEFAULT 0,
   read_seq INTEGER NOT NULL DEFAULT 0,
@@ -440,6 +441,23 @@ CREATE TABLE sent_audience (
   PRIMARY KEY (client_id, device_id)
 ) WITHOUT ROWID;
 
+CREATE TABLE report_outbox (
+  report_id BLOB PRIMARY KEY NOT NULL,
+  request BLOB NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE pending_rebind (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  device_id TEXT NOT NULL,
+  device_key_hash BLOB NOT NULL,
+  idempotency_key BLOB NOT NULL,
+  request BLOB NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
 CREATE TABLE queue_hold (
   queue_number INTEGER NOT NULL,
   attachment_id INTEGER NOT NULL REFERENCES attachment(id) ON DELETE CASCADE,
@@ -600,6 +618,16 @@ END;
     and the devices it was sealed to, with the count of resends answered (protocol §11).
   - `conversation.request_generation`: the DM request generation from `conversation_state` rows
     (wire §8).
+  - `conversation.ingest_seq`: the highest `seq` of any `envelope` or `commit` row processed for
+    the conversation, whatever its outcome, set in the row's batch. A row whose `seq` is not above
+    it is refused (protocol §10 rule 3). It is not `last_seq`, which follows stored messages and
+    the outbox's answers. A rebind keeps it: `seq` belongs to the conversation, not the device.
+- `report_outbox`: a report the user confirmed, as the exact request bytes (manifest, items and
+  signature, wire §12), written in one transaction when they tap Send. Because it holds the
+  evidence itself, the 30-day evidence expiry cannot empty it. It is sent with backoff as S6.15's
+  last row, and deleted on `202`, on `409 report_conflict` and on any 400 or 413 (a bug: logged);
+  on `429` it waits `retry_after_s` (moderation 12).
+- `pending_rebind`: S11.1's journal.
 - No CHECK constraints on product limits (body length, edit count, pins): limits live in
   `FixedChoices` (`MessagesRules`) and may change; SQLite cannot alter a CHECK without rebuilding
   the table. The engine enforces them before writing. The only CHECK is the single `account` row.
@@ -623,8 +651,11 @@ batch.
   batches and acknowledges, so two batches never overlap. Entries are processed in queue-number
   order. A batch is a **prefix** of the fetched page: if an entry needs the network before it can
   be decided (an unknown device list, a commit gap), the batch ends before it, commits, and
-  processing resumes from that entry after one fetch. If the fetch fails or does not settle it,
-  the entry is stored `unverified` (S6.5) and the queue moves on; no entry ever blocks the queue.
+  processing resumes from that entry after one fetch. An **envelope** the fetch does not settle,
+  or whose fetch fails, is stored `unverified` (S6.5) and the queue moves on. A **`commit` row**
+  waits for its fetch with the backoff of S6.15: the chain cannot skip it, and the fetch needs only
+  the network the queue itself needs. Once the fetch answers, the row is applied or, if the chain
+  does not validate, the conversation becomes unverifiable (state 4) and the queue moves on.
 - **S6.2 Batch size.** At most 100 entries or 4 MB of decrypted content per write transaction,
   whichever comes first. Target: under 50 ms of writer time for 100 text messages on the Duo,
   `fsync` included (section 9).
@@ -659,10 +690,13 @@ batch.
     same conversation, sender and client id fills the placeholder row in place and deletes the
     failure row; after 7 days the placeholder reads "This message couldn't be opened.";
   - **`malformed`, `forged`, `stale`, `not_member`, `membership_fork`**: a `receive_failure` row
-    only, no content and no replay record (a redelivery fails the same way). A fork also sets
-    the conversation's state 4;
+    only, no content and no replay record (a redelivery fails the same way). An envelope that
+    fails, whatever the result, fails alone: one member must not be able to stop a group with a
+    crafted envelope. Only a `commit` row that forks the chain sets the conversation's state 4;
   - **`duplicate`**: every check before the replay check passed, and `INSERT INTO replay (...)
-    VALUES (...) ON CONFLICT DO NOTHING` changed no row (`changesCount == 0`): no other effect;
+    VALUES (...) ON CONFLICT DO NOTHING` changed no row (`changesCount == 0`): no other effect,
+    except that a `self` copy sent by this device (its sender device is this one) goes to S6.18,
+    which fills delivery fields and never content;
   - **`unverified` or `held`**: a `held_envelope` row with the decrypted bytes, its queue number
     and `seq`; no replay record yet. It is re-checked from step 5 when the list arrives or the
     user accepts, and then ends as one of the other outcomes; an `unverified` row older than 7
@@ -688,7 +722,8 @@ batch.
   - **unsend erases, in one transaction:** `body` and every `card_*` column set to NULL (the FTS
     trigger removes the words), state 4; its `message_edit`, `reaction`, `message_evidence` and
     `pending_effect` rows deleted; its attachments set `deleted` with `key` NULL, keeping
-    `file_name` until the file is gone (S12.5); other outbox items that target it and are not yet `sealed` deleted; drafts
+    `file_name` until the file is gone (S12.5); other outbox items that target it and are not yet `sealed` deleted; its `sent_record`
+    and `sent_audience` rows deleted (they hold the body and attachment keys); drafts
     replying to it lose the reply. Replies that quote it show "Original message not available".
     An own message unsent before it was ever POSTed (outbox `waiting` or `ready`) is cancelled:
     its outbox row is deleted and nothing is sent. Once `sealed`, the send may already be on the
@@ -1006,13 +1041,19 @@ and the session token are this-device-only Keychain items.
     up) are deleted and their messages marked failed: nothing of theirs was sent, since a POST
     needs a `sealed` bundle. `sealed` items keep their bundle (it is in the database) and resend
     the same bytes.
+  - **Another account.** Every sign-in answer carries the account id. If it is not
+    `account.account_id`, this database belongs to someone else: the engine runs S11.6 steps 1 to
+    4 and 6 for the old account as a sign-out (no server call: the token for it is gone) before
+    it creates anything for the new one. A rebind happens only for the same account.
   - **Missing or different** (restored onto another iPhone, or the Keychain was reset), **or the
     device signs in again after its session ended** (a revoked or expired session, a server
     restore; the session is then unbound, and the old device id never binds again, D16): the
     file's history is kept and the device is **rebound**. Before the rebind commits, the engine
     deletes the old device key and prekeys from the Keychain, and the list shows "Some messages
     could not be delivered." once when the session had ended (what waited in the old queue is
-    gone). The enrollment list drops the old `device_id` (protocol §5 "Returning"). Blocks are
+    gone). `held_envelope` rows with reason `unverified` are dropped in the rebind transaction
+    ("This message couldn't be opened."; their queue positions mean nothing in the new queue);
+    rows with reason `held` stay, because their re-check is against the candidate list. The enrollment list drops the old `device_id` (protocol §5 "Returning"). Blocks are
     re-sent before anything else (wire §8). The engine registers new device keys (protocol,
     auth), then in one transaction: sets the new `device_id`, `device_key_hash`,
     `queue_committed = 0`, `queue_acked = 0`; deletes `own_prekey` and `queue_hold`; makes every
@@ -1023,6 +1064,17 @@ and the session token are this-device-only Keychain items.
     and the server's duplicate key includes the sender device. Accepted limit: if such a message
     had in fact gone before the restore, the user's Retry delivers it a second time; the app
     cannot know.
+
+    **The rebind is journaled**, so a crash between the server's enrollment and the local commit
+    cannot orphan the new device or enroll twice: (1) one transaction writes `pending_rebind`
+    (the new device id and key hash, the `Idempotency-Key`, the exact signed enrollment request),
+    after the new device key is in the Keychain under the name `device-key.pending`; (2) the
+    request is sent, and repeated unchanged until it is answered (the server replays the stored
+    answer, wire §4); on `version_conflict` or `too_many_devices` the row and the pending key are
+    replaced with a newly signed request; (3) on `200`, the pending key becomes `device-key`, and
+    the rebind transaction above also deletes the `pending_rebind` row. At every open, a
+    `pending_rebind` row is resumed at step 2 before the binding check runs, and the check treats
+    the pending key as this device's.
 - **S11.2** The restored phone shows its full history and is a new device to friends (plan §14,
   Backup restore).
 - **S11.3 Accepted limits.** A restore onto the same iPhone (keys restored with it) loses messages
@@ -1065,24 +1117,28 @@ and the session token are this-device-only Keychain items.
   records of the current generation. Sign Out and Delete Account run, in order, each step
   finishing before the next:
   1. Publish the marker `Messages.deleting` by durable rename. It names the operation (`signOut`
-     or `deleteAccount`).
+     or `deleteAccount`) and holds what the later steps need once the database is gone: the
+     account id, the handle, this device's id, and, for Sign Out with the account key present,
+     the signed device list without this device.
   2. Publish `session` as signed out with the next generation. From here no new record is
      importable.
   3. Stop the engine; `close` the pool and wait until every connection is closed (ask A5).
   4. Delete the device keys and own prekeys from the Keychain; delete
      `Library/Application Support/Messages/`, `Library/Caches/Messages/` and every App Group
-     `Messages/` entry except `session`. Local plaintext is gone here, online or not.
+     `Messages/` entry except `session` and `auth.lock`. Local plaintext is gone here, online or not.
   5. The server call named in the marker, with the session token, which is kept until now for
-     this call only, retried at each launch and foreground while offline. Sign Out: when the
-     account key is in the Keychain, first publish a device list without this device (wire §4;
-     any 4xx counts as done), then `POST /v1/auth/sign-out`; idempotent, and a rejected token
-     counts as done (the session and its device are gone either way). Delete Account: done only
-     on the server's `200` (auth §8). If the token is rejected (`session_invalid`), the app
-     cannot tell a finished deletion from an expired session: the marker stays and Messages asks
-     the user to sign in once to finish (string: D11). That sign-in creates nothing
-     (`allow_create: false`, or a passkey assertion): `no_account` or `passkey_unknown` proves
-     the account is gone and counts as done; a session means it still exists, and the app
-     re-authenticates and deletes again (D15).
+     this call only, retried at each launch and foreground while offline. Sign Out: publish the
+     marker's device list, if it holds one (wire §4; any 4xx counts as done: the list moved on,
+     and the server signs the device out anyway), then `POST /v1/auth/sign-out`; idempotent, and
+     a rejected token counts as done (the session and its device are gone either way). Delete
+     Account: done only on the server's `200` (auth §8), which a repeat with the same token also
+     gets once the account is deleted. `reauth_required` (the grant aged while offline) shows the
+     system sheet and retries. `session_invalid` means the account still exists and the token is
+     dead: the marker stays and Messages asks the user to sign in to finish (string: D11). Only a
+     sign-in whose account id equals the marker's may continue: the app re-authenticates and
+     deletes. A sign-in to any other account ends the attempt: the marker is deleted, the app
+     says once that it could not confirm @handle was deleted (string: D11), and goes on with the
+     new account (accepted limit).
   6. Delete the session token from the Keychain; for Delete Account also the account key
      (protocol §4 rule 4); then the marker.
 

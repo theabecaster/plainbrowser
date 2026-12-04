@@ -101,7 +101,8 @@ it:
      clear the row's account id.
    - Mark its `account_identity` row deleted and keep it with the list history (protocol §10).
      Its member rows stay (protocol §10).
-   - Insert `deletion_list(account_id, deleted_at = now(), notified_at = null)`.
+   - Insert `deletion_list(account_id, deleted_at = now(), notified_at = null, token_hash)`, the
+     hash from the object.
 
 A deadlock or serialization failure is retried as the wire spec says (§5). The answer `200` is
 the only confirmation of a deletion. Answers after that are auth's (§8).
@@ -147,6 +148,7 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 |---|---|---|
 | `tick` | 60 s | Nothing. Sets `server_state.tick = now()` (7.3) |
 | `attachments` | 60 s | Section 8.1 |
+| `retire_prekeys` | 60 s | Nothing. Retires each prekey whose `not_after` + 10 minutes has passed, recording its watermark (protocol §7 rule 4; wire §5 lock order) |
 | `finish_deletes` | 10 min, and at once after a Delete Account | 5.1 |
 | `expire_queue` | 10 min | Unacknowledged queue rows after 30 days, by the wire's contiguous-prefix rule (wire §6) |
 | `expire_push` | 1 h | `push_jobs` done more than 24 hours ago; `visible` past `expires_at` |
@@ -168,7 +170,7 @@ the service's own credentials reach them.
 
 | Key | Body (UTF-8 JSON) | Means |
 |---|---|---|
-| `deleted/<account_id>.json` | `{"v":1,"account_id":"…","at":<ms>}` | This account is deleted |
+| `deleted/<account_id>.json` | `{"v":1,"account_id":"…","at":<ms>,"token_hash":"<base64url>"}` | This account is deleted. `token_hash`: SHA-256 of the session token that asked, so a repeat of the call confirms (auth §8) |
 | `banned/<account_id>.json` | `{"v":1,"account_id":"…","at":<ms>,"rule":n,"handle":"…","tags":["<base64url>",…]}` | This account is banned; `tags` are its tombstone tags (auth §6.3) |
 | `removed/<account_id>/<tag hex>.json` | `{"v":1,"account_id":"…","tag":"<base64url>","at":<ms>}` | This account removed the sign-in method with this tag (auth §5.5, §6.3: a keyed hash of the Apple subject or the passkey's credential id) |
 | `restores/<restore_id>.json` | `{"v":1,"restore_id":"…","at":<ms>}` | A restore step ran with this id (7.4) |
@@ -276,8 +278,10 @@ part's name, and the process retries every 60 seconds; it never serves in betwee
 7. **Raise `seq`.** Write `restores/<restore_id>.json` (idempotent) and let `k` be the number
    of objects under `restores/`, this one included. Set every `conversations.last_seq` to `k ×
    2^40 + (last_seq mod 2^40)`. The low 40 bits count what the conversation issued; the high
-   bits are the restore count, which lives outside the database. Stop with `restore_failed`
-   if `k` is over 8,000 (2^53).
+   bits are the restore count, which lives outside the database. Store `server_state.seq_floor
+   = k × 2^40`; every conversation created from now on starts its `last_seq` at `seq_floor`, so a
+   DM made again after a restore (protocol §10 rule 9) is numbered above everything its members
+   hold. Stop with `restore_failed` if `k` is over 8,000 (2^53).
 8. **Record.** Insert `restores(restore_id, at, tick_before, k)`; set
    `server_state.restore_id`, `db_host = host`, `tick = now()`. Commit.
 
@@ -514,7 +518,7 @@ HTTP. `--database <url>` points a read-only subcommand at another database (7.6 
 
 | Subcommand | Does |
 |---|---|
-| `status` | Prints `/readyz`'s codes; each job's `last_ok_at` and `last_error`; `server_state` and the `restores` rows; counts of accounts, open reports, held reports, `failed` attachment rows; every `banned/` object whose account is not banned and every banned account without an object |
+| `status` | Prints `/readyz`'s codes; each job's `last_ok_at` and `last_error`; `server_state` and the `restores` rows; counts of accounts, open reports, held reports, `failed` attachment rows; every `banned/` object whose account is not banned, every banned account without an object, and every tombstone whose account id has no object (a deleted account's half-finished unban) |
 | Moderation's subcommands | Moderation 6.2 |
 
 ## 10. Failure handling

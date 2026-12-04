@@ -362,7 +362,7 @@ as `allowedCredentials`).
   and `reauth` marks the session re-authenticated (§5.5).
 - Refusing a counter that did not grow is Plain's policy, not proof of cloning: two assertions
   can arrive out of order. The app retries once with a fresh challenge (which yields a higher
-  counter); a second refusal is shown as "Couldn't sign in." and logged with the account id.
+  counter); a second refusal is shown as "Couldn't sign in." and logged.
   Synced passkeys always report 0, so this only touches authenticators that count. Test P6.
 - A banned account signs in normally; its session is restricted (§7.3).
 - Failures count toward the per-credential limit (§11).
@@ -726,8 +726,8 @@ Reserved list (compared after the rule-6 mapping too): `about`, `abuse`, `accoun
 
 `POST /v1/auth/sign-out` with the session. In one transaction: delete the session; if it was
 bound, mark its device signed out (wire §4). Answers 204,
-also when the session was already gone (the app is signing out either way). The app deletes the
-token and its local data as the UX plan says, whatever the answer.
+also when the session was already gone (the app is signing out either way). The app's order is
+storage S11.6: local data first, then this call, then the token.
 
 ### 7.5 Revocation summary
 
@@ -793,13 +793,17 @@ one system sheet. In one transaction, with the account counter (§6.6) and the a
    row.
 6. Delete the account row.
 
-Then answer 200. The revocation outbox runs after commit (§4.5). The app then deletes the token,
-its keys and data, and reports its passkeys unknown (§5.1). `200` is the only confirmation. A
-second delete call with the same token answers `session_invalid`, as any dead token does, so an
-app whose first answer was lost cannot tell a finished deletion from an expired session. It asks
-the user to sign in once (storage S11.6), with `allow_create: false` or a passkey assertion:
-`no_account` or `passkey_unknown` proves the account is gone; a session proves it is not, and the
-app re-authenticates and deletes again. Test D6. Concurrent sign-in to the deleted account fails at once: the
+Then answer 200. The revocation outbox runs after commit (§4.5). The app's order is storage
+S11.6 (local data goes before this call; the token and account key after its `200`); it then
+reports its passkeys unknown (§5.1). `200` is the only confirmation.
+
+**A repeat confirms.** Step 0's object and the `deletion_list` row carry SHA-256 of the session
+token that asked (`token_hash`; a dead random token's hash, kept 35 days). `POST
+/v1/account/delete` with a token that matches no session but whose hash is in `deletion_list`
+answers `200`. So an app whose first answer was lost repeats the call and learns the truth. Any
+other dead token answers `session_invalid`: that account was not deleted by this token, and the
+app asks the user to sign in to the same account to finish (storage S11.6). A missing sign-in
+method (`no_account`, `passkey_unknown`) proves nothing about the account. Test D6. Concurrent sign-in to the deleted account fails at once: the
 identity rows are gone, and a new Apple sign-in with the same `sub` is a new sign-up (with the
 gate, it needs a new invite). Test D1 to D4.
 
@@ -890,9 +894,8 @@ account key.
 
 Other rules:
 
-- Every auth failure is logged with the code, the account id when known, and the source
-  address's HMAC (§11), never a token, nonce, challenge, code, credential id, handle attempt or
-  `sub`.
+- Every auth failure is logged with the code and the request id (operations 9.4), never an
+  account id, an address, a token, nonce, challenge, code, credential id, handle attempt or `sub`.
 - Network failure on the app side: the operation is not retried on its own except
   `passkey_challenge` once. Apple's code and the challenge are single use, so a lost response
   means a fresh start, not a resend.
@@ -1014,7 +1017,7 @@ cases; each MUST in this spec maps to a row.
 | D2 | Delete racing a sign-in and a session use: no session survives the commit |
 | D3 | Delete without re-authentication on an account with zero methods |
 | D4 | `pending_handle` account deleted after 30 days |
-| D6 | Delete: the object is written after the grant and before any delete; a failing bucket rolls back with the grant unspent; a repeat with the dead token answers `session_invalid`; then Apple `allow_create: false` answers `no_account` and a passkey assertion `passkey_unknown` |
+| D6 | Delete: the object is written after the grant and before any delete; a failing bucket rolls back with the grant unspent; a repeat with the same dead token answers `200`, also when the reconcile finished the deletion; another dead token answers `session_invalid` |
 | R5 | Method removal writes its `removed/` object before the row goes; a failing bucket rolls back with the grant unspent; Apple's `account-delete` notice writes one too |
 | S4 | Each row of §7.5 that deletes a bound session marks its device signed out in the same transaction; the device id cannot bind again; a new enrollment may drop it |
 | L1 | Each limit of §11 at its number and one past; `retry_after_s` correct; limits shared across two server processes |

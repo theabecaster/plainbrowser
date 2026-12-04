@@ -175,7 +175,8 @@ device id ever removed from that contact's lists its `removed_at_q` (below).
   (compare-and-set above; a losing device discards its signed list), so a fork means the server
   showed a list it never published, or was restored to an earlier point and the account then
   published on top of it. If the server's current chain, fetched from version 1, verifies link by
-  link under the pinned key (layout, `prev_hash`, `sig`, `n` ≤ 5), leaves the accepted chain at
+  link (layout, `prev_hash`, `n` ≤ 5, each `sig` under its list's own key; where the key changes,
+  §6 applies and the prompt reads "Ana's identity changed."), leaves the accepted chain at
   some version, and its head is not a list of the accepted chain, the contact moves to `changed`
   (§6) with that head as the candidate, shown as "Ana's devices changed." with Accept and Verify.
   The head MUST NOT hold a device id the accepted chain removed; else it is refused and logged. On
@@ -238,7 +239,9 @@ and prekeys (storage S11.1 rebinds the database and keeps the history). Its enro
    (a server that is behind must not bring a removed device back).
 
 If the server's chain is behind or forked from the phone's own, the phone verifies it under its
-own account key, adopts it, and signs on top of it. Contacts whose chain it leaves see the fork
+own account key, adopts it, and signs on top of it. If the server's head is signed by a key the
+phone does not hold (a restore to a point before the account replaced its key), the phone replaces
+the account key again (§6) on top of the server's head; contacts accept once more. Contacts whose chain it leaves see the fork
 rule above. Friends see "Ana added a device." and "Ana removed a device." Accepted limit:
 envelopes sealed to the old device id that the phone had not yet processed are gone with its
 queue; the list shows "Some messages could not be delivered." once.
@@ -273,9 +276,10 @@ Replacing is an identity change; revoking a device is not.
 
 Rules **[recipient, sender]**:
 
-1. A list whose `account_key` differs from the pin, with a higher `version`, verified by its own
-   key, moves the contact to `changed` and stores the candidate list. It never replaces the pin by
-   itself.
+1. A list whose `account_key` differs from the pin, verified by its own key, with a higher
+   `version` or as the head of a forked chain (§5 "Forks"; a restore across a replacement can
+   put it at a lower version), moves the contact to `changed` and stores the candidate list. It
+   never replaces the pin by itself.
 2. In `changed`: senders exclude the account from message bundles (the server accepts named
    exclusions, `messages-api.md` §5) and show "Not delivered to Ana" for it. Incoming envelopes
    that verify against the candidate list are decrypted, stored as `held`, and acknowledged; they
@@ -488,7 +492,7 @@ any failure shows the passive generic "New message" with no sound:
 5. The conversation is in the snapshot, `accepted`; `membership_version` and `membership_hash`
    equal the snapshot's; the sender is a member there.
 6. The push's `r` equals the ref recomputed from the decrypted `conversation_id` and this
-   device's push secret (`messages-api.md` §12). Else generic.
+   device's push secret (`messages-api.md` §13). Else generic.
 7. `sender_ts` is at most 7 days old (alerts expire after 7 days). Else generic.
 8. The kind is `text`, `card`, `media` or `reaction` in class `message`, or, for a filtered
    unsend push (`k` = `x`), `unsend` in class `control` with `notify` `retract`, fetched from its own queue row when the push
@@ -551,7 +555,7 @@ so two clients never read one signed body two ways:
 | `card` | `url` (https, ≤ 2,048 bytes); optional: `title` ≤ 300, `caption` ≤ 1,000, `author` ≤ 100, `handle` ≤ 100, `image` (attachment ref), `video` (bool), `duration_ms`, `pages`, `text` ≤ 4,000 | Platform comes from the recipient's own URL recognizer, never from the body. A `card` with only `url` (and `text`) is a card still being built |
 | `media` | `items` (1 to 10 attachment refs); optional `text` ≤ 4,000 | |
 | `reaction` | `target` (client id), `emoji` (one grapheme, ≤ 32 bytes), `remove` (bool) | Target must exist in the conversation |
-| `edit` | `target`; `mode` (`text` or `card_data`); for `text`: the new `text`; for `card_data`: the card's optional members above, and `url` | Only the target's sender account and the target's conversation. `text`: within 15 min of the target's `sender_ts` (by the edit's own `sender_ts`), at most 5, applied in `sender_ts` order (ties by client id). `card_data`: once per target, within 24 h, only when the target is a `card` with only `url`; `url` MUST equal the target's; it fills the card and changes no text. Edits of an unsent target are dropped |
+| `edit` | `target`; `mode` (`text` or `card_data`); for `text`: the new `text`; for `card_data`: the card's optional members above, and `url` | Only the target's sender account and the target's conversation. `text`: within 15 min of the target's `sender_ts` (by the edit's own `sender_ts`), at most 5, applied in conversation `seq` order (an edit with a lower `seq` than one already applied is dropped). `card_data`: once per target, within 24 h, only when the target is a `card` with only `url`; `url` MUST equal the target's; it fills the card and changes no text. Edits of an unsent target are dropped |
 | `unsend` | `target`; `target_seq` (the target's conversation `seq`, which the bundle also states in the clear so the server can recount, `messages-api.md` §7); optional `previous` (`seq`, `sender` account id, `text` ≤ 500 bytes) | Only the target's sender account; within 24 h of the target's `sender_ts`. `previous` is the conversation's message before the target, as the sender saw it, for rebuilding a notification row (NSE rule 9) |
 | `receipt` | `state` (`delivered` or `read`), `targets` (1 to 100 client ids) | To the targets' senders only. `read` only when the sender's read-receipt switch is on |
 | `group_meta` | `commit` (`commit_hash` of the commit it describes, base64url), `name` ≤ 64, `photo` (attachment ref, optional) | From an admin at that commit's version |
@@ -766,7 +770,11 @@ Acknowledgement (`messages-api.md` §6) is cumulative, so no failure may block t
 
 Pending and held envelopes are re-checked from step 5 of "Opening", at their own queue number and
 `seq` (§10 rule 3), when the list arrives;
-the replay record is written when they are finally committed or dropped.
+the replay record is written when they are finally committed. One that is dropped writes none: it
+was never authenticated, and its row is acknowledged, so it cannot come again.
+
+A `duplicate` that is this device's own `self` copy is not an error: the device recorded the client
+id when it sent, and the copy only fills delivery fields (`seq`, server time; storage S6.18).
 
 ### Resend requests
 
@@ -789,7 +797,7 @@ the replay record is written when they are finally committed or dropped.
 ## 12. Reports
 
 A report sends, for each reported message, the decrypted `H`, body and `sig` as received
-(`messages-api.md` §10; policy in `docs/messages-moderation.md`). Before showing any item, the
+(`messages-api.md` §12; policy in `docs/messages-moderation.md`). Before showing any item, the
 moderator's tool MUST check: `H` parses (§8); `body_len` = the body's length and `SHA-256(body)` =
 `body_hash`; the body parses (§9); `sig` verifies over `label("plain.envelope.v1") || H` with
 `sender_device`'s key from a list of `sender_account` that verifies with that account's key, from
@@ -1005,7 +1013,7 @@ reason.
 ## 18. Failure handling (summary)
 
 - Every recipient failure has a row in §11 and none blocks acknowledgement.
-- Every server refusal names a code, and the sender's response to it, in `messages-api.md` §11.
+- Every server refusal names a code, and the sender's response to it, in `messages-api.md` §14.
 - Key state `changed` stops sends to that account and hold its envelopes until the
   user decides.
 - Extensions never write trust state; any doubt becomes "New message" or a handoff to the app.

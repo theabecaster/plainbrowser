@@ -80,7 +80,7 @@ The server checks, on every request, after the session (auth spec):
 |---|---|
 | Enrollment (§4: identity, device enroll, replace) | An unbound session of the account (replace: also a bound one). A session bound by an enrollment may repeat that same request (same `Idempotency-Key`) and gets the stored answer |
 | `PUT /v1/account/devices`, prekeys, push | A bound session; prekeys and push for its own device only |
-| Device lists, list history, handle lookup | Any bound session |
+| Device lists, list history, handle lookup | Any bound session. An unbound session may read its **own** account's list and history, which enrollment needs |
 | Queue, ack, single row, events | A bound session, for **its own device's** queue only |
 | `GET …/commits` | A current member, or a former member for commits up to its removal or leave |
 | `POST …/commits` | A bound session whose account is the commit's `actor_account` and whose device is its `actor_device` |
@@ -93,6 +93,12 @@ The server checks, on every request, after the session (auth spec):
 
 Anything else is 403 `forbidden` (404 `not_found` where existence itself is private: conversations
 and attachments to non-members).
+
+**Recheck under the locks.** A request is authenticated before it takes any lock, and a session can
+end while it waits. So every transaction that writes, once it holds its locks, reads again that the
+caller's session row exists and that its device is not signed out or removed (the caller's
+`account_identity` row is in every such lock set, and ending a session's device takes it `FOR
+UPDATE`); otherwise 401 `session_invalid` and nothing is written.
 
 ## 4. Accounts, devices and prekeys
 
@@ -311,10 +317,11 @@ Rules:
    or held record, a failure record (protocol §11), a state change, or an ignored `void` or unknown
    kind. Acknowledge through `q` only when every row ≤ `q` is processed. Extensions never
    acknowledge.
-2. **[app]** Photos and card images up to 2 MB are fetched before their row is processed. A fetch
-   that fails for good (410 `gone`, 403) records the attachment as unavailable; a transient
-   failure (network, 5xx) after 3 tries records it as pending, retried later until its 30 days end.
-   Neither blocks the queue.
+2. **[app]** Photos and card images up to 2 MB are fetched before their row is acknowledged (plan
+   §8). A fetch that fails for good (410 `gone`, 403, a wrong hash) records the attachment as
+   unavailable and does not hold the queue. A transient failure (network, 5xx) commits the
+   message and holds the acknowledgement at that row until the attachment is stored, gone or
+   expired (storage S6.4, S6.8); later rows are still processed and shown.
 3. **[app]** The device may treat `q` as processed without a row only when `q` ≤
    `expired_through`. If `expired_through` exceeds its last processed `q`, the list shows "Some
    messages could not be delivered." once, and membership chains recover from their gap on the next

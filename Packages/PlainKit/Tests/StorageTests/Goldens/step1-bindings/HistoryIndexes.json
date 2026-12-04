@@ -1,0 +1,146 @@
+{
+  "scenario" : "HistoryIndexes",
+  "steps" : [
+    {
+      "call" : "searchHistory(page) ordered index",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "7061676525"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "5e202270616765222a"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 64
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE ? ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH ?\nORDER BY s.rowid LIMIT ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "2270616765222a"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "7061676525"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : -9223372036854775808
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 9223372036854775807
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 8
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyRanked s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyRanked MATCH ? AND (p.address LIKE ? ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN ? AND ?\nORDER BY s.rowid LIMIT ?"
+        }
+      ]
+    },
+    {
+      "call" : "searchHistory(page) first index forced",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "7061676525"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "5e202270616765222a"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 64
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder, (p.address LIKE ? ESCAPE '\\') AS starts\nFROM historyLead s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyLead MATCH ?\nORDER BY s.rowid LIMIT ?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "2270616765222a"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "7061676525"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : -9223372036854775808
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 9223372036854775807
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 8
+              }
+            }
+          ],
+          "index" : 3,
+          "sql" : "SELECT p.url, p.title, p.frecency, p.searchOrder\nFROM historyRanked s CROSS JOIN historyPlace p ON p.searchOrder = s.rowid\nWHERE historyRanked MATCH ? AND (p.address LIKE ? ESCAPE '\\') IS NOT 1 AND s.rowid BETWEEN ? AND ?\nORDER BY s.rowid LIMIT ?"
+        }
+      ]
+    },
+    {
+      "call" : "visits(matching: p3) first index forced",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "227033222a"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 5
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"v\".\"id\", \"v\".\"url\", \"v\".\"title\", \"v\".\"visitedAt\", \"v\".\"kind\" FROM historyVisit v\nWHERE v.url IN (\n    SELECT p.url FROM historyRanked s\n    JOIN historyPlace p ON p.searchOrder = s.rowid\n    WHERE historyRanked MATCH ?\n)\nORDER BY v.visitedAt DESC\nLIMIT ?"
+        }
+      ]
+    },
+    {
+      "call" : "moveHistoryIntoOrderedIndex() when done",
+      "statements" : [
+
+      ]
+    }
+  ]
+}

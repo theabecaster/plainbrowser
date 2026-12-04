@@ -1,0 +1,429 @@
+{
+  "scenario" : "DownloadsFavicons",
+  "steps" : [
+    {
+      "call" : "downloadEntries() empty",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"id\", \"fileName\", \"sourceURL\", \"bytes\", \"finishedAt\" FROM \"downloadEntry\" ORDER BY \"finishedAt\""
+        }
+      ]
+    },
+    {
+      "call" : "saveDownload(first) insert",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "7265706f72742066696e616c2e706466"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f66696c65732e6578616d706c652f722e7064663f7369673d6125324662"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 9223372036854775807
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a31302e303032"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030353031"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "UPDATE \"downloadEntry\" SET \"fileName\"=?, \"sourceURL\"=?, \"bytes\"=?, \"finishedAt\"=? WHERE \"id\"=?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030353031"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "7265706f72742066696e616c2e706466"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f66696c65732e6578616d706c652f722e7064663f7369673d6125324662"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 9223372036854775807
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a31302e303032"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "INSERT INTO \"downloadEntry\" (\"id\", \"fileName\", \"sourceURL\", \"bytes\", \"finishedAt\") VALUES (?,?,?,?,?)"
+        }
+      ]
+    },
+    {
+      "call" : "saveDownload(second) insert",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "c3bc6ec3af636f64652e7a6970"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30352e303030"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030353032"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "UPDATE \"downloadEntry\" SET \"fileName\"=?, \"sourceURL\"=?, \"bytes\"=?, \"finishedAt\"=? WHERE \"id\"=?"
+        },
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030353032"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "c3bc6ec3af636f64652e7a6970"
+              }
+            },
+            {
+              "null" : {
+
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 0
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a30352e303030"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "INSERT INTO \"downloadEntry\" (\"id\", \"fileName\", \"sourceURL\", \"bytes\", \"finishedAt\") VALUES (?,?,?,?,?)"
+        }
+      ]
+    },
+    {
+      "call" : "saveDownload(first renamed) update",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "7265706f72742066696e616c202831292e706466"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "68747470733a2f2f66696c65732e6578616d706c652f722e7064663f7369673d6125324662"
+              }
+            },
+            {
+              "integer" : {
+                "_0" : 9223372036854775807
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30303a31302e303032"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030353031"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "UPDATE \"downloadEntry\" SET \"fileName\"=?, \"sourceURL\"=?, \"bytes\"=?, \"finishedAt\"=? WHERE \"id\"=?"
+        }
+      ]
+    },
+    {
+      "call" : "downloadEntries()",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"id\", \"fileName\", \"sourceURL\", \"bytes\", \"finishedAt\" FROM \"downloadEntry\" ORDER BY \"finishedAt\""
+        }
+      ]
+    },
+    {
+      "call" : "deleteDownloads([second, missing])",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030353032"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "30303030303030302d303030302d343030302d383030302d303030303030303030354646"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "DELETE FROM \"downloadEntry\" WHERE \"id\" IN (?, ?)"
+        }
+      ]
+    },
+    {
+      "call" : "deleteDownloads([])",
+      "statements" : [
+
+      ]
+    },
+    {
+      "call" : "clearDownloads()",
+      "statements" : [
+        {
+          "bindings" : [
+
+          ],
+          "index" : 1,
+          "sql" : "DELETE FROM \"downloadEntry\""
+        }
+      ]
+    },
+    {
+      "call" : "favicon(forHost:) none",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "7777772e6170706c652e636f6d"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"host\", \"data\", \"updatedAt\" FROM \"favicon\" WHERE \"host\" = ?"
+        }
+      ]
+    },
+    {
+      "call" : "saveFavicon(apple)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "7777772e6170706c652e636f6d"
+              }
+            },
+            {
+              "blob" : {
+                "hex" : "89504e470001"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30313a34302e303030"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "INSERT INTO \"favicon\" (\"host\", \"data\", \"updatedAt\") VALUES (?,?,?) ON CONFLICT DO UPDATE SET \"data\" = \"excluded\".\"data\", \"updatedAt\" = \"excluded\".\"updatedAt\""
+        }
+      ]
+    },
+    {
+      "call" : "saveFavicon(empty data)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "656d7074792e6578616d706c65"
+              }
+            },
+            {
+              "blob" : {
+                "hex" : ""
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30333a32302e303030"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "INSERT INTO \"favicon\" (\"host\", \"data\", \"updatedAt\") VALUES (?,?,?) ON CONFLICT DO UPDATE SET \"data\" = \"excluded\".\"data\", \"updatedAt\" = \"excluded\".\"updatedAt\""
+        }
+      ]
+    },
+    {
+      "call" : "saveFavicon(apple newer) upsert",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "7777772e6170706c652e636f6d"
+              }
+            },
+            {
+              "blob" : {
+                "hex" : "89504e470001"
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30353a30302e303030"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "INSERT INTO \"favicon\" (\"host\", \"data\", \"updatedAt\") VALUES (?,?,?) ON CONFLICT DO UPDATE SET \"data\" = \"excluded\".\"data\", \"updatedAt\" = \"excluded\".\"updatedAt\""
+        }
+      ]
+    },
+    {
+      "call" : "favicon(forHost: WWW.APPLE.COM)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "7777772e6170706c652e636f6d"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"host\", \"data\", \"updatedAt\" FROM \"favicon\" WHERE \"host\" = ?"
+        }
+      ]
+    },
+    {
+      "call" : "favicon(forHost: empty)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "656d7074792e6578616d706c65"
+              }
+            }
+          ],
+          "index" : 2,
+          "sql" : "SELECT \"host\", \"data\", \"updatedAt\" FROM \"favicon\" WHERE \"host\" = ?"
+        }
+      ]
+    },
+    {
+      "call" : "removeFavicons(updatedBefore: 250)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30343a31302e303030"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "DELETE FROM \"favicon\" WHERE \"updatedAt\" < ?"
+        }
+      ]
+    },
+    {
+      "call" : "removeFavicon(forHost: Www.Apple.Com)",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "7777772e6170706c652e636f6d"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "DELETE FROM \"favicon\" WHERE \"host\" = ?"
+        }
+      ]
+    },
+    {
+      "call" : "saveFavicon(empty); clearFavicons()",
+      "statements" : [
+        {
+          "bindings" : [
+            {
+              "text" : {
+                "hexUTF8" : "656d7074792e6578616d706c65"
+              }
+            },
+            {
+              "blob" : {
+                "hex" : ""
+              }
+            },
+            {
+              "text" : {
+                "hexUTF8" : "323032342d30332d30312030303a30333a32302e303030"
+              }
+            }
+          ],
+          "index" : 1,
+          "sql" : "INSERT INTO \"favicon\" (\"host\", \"data\", \"updatedAt\") VALUES (?,?,?) ON CONFLICT DO UPDATE SET \"data\" = \"excluded\".\"data\", \"updatedAt\" = \"excluded\".\"updatedAt\""
+        },
+        {
+          "bindings" : [
+
+          ],
+          "index" : 4,
+          "sql" : "DELETE FROM \"favicon\""
+        }
+      ]
+    }
+  ]
+}

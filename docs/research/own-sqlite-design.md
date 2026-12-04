@@ -1644,8 +1644,21 @@ unchanged apart from the renames.
   sides are files now, not in-memory queues. That changes no cell a record writes.
 - **X4. The grep gate is a test**, `Contract/GRDBGateTests` (section 9's rules over the package's
   Swift files), so it runs with every `swift test`.
-- **X5. Not done here:** the step 1 typed-binding goldens (section 8, "Gate, step 1 to step 2").
-  The lead kept the goldens untouched in X; they need their own commit before K's gate runs.
+- **X5. The step 1 typed-binding goldens** (section 8, "Gate, step 1 to step 2") are
+  `Goldens/step1-bindings/<scenario>.json`, one per scenario, recorded on the GRDB backend.
+  - Each holds, per step, every application statement's normalized SQL and its tapped bindings
+    bit for bit (REAL bits, TEXT and BLOB bytes). TEXT and BLOB pass through the same normalizer
+    as the transcript, after it, so no S0 placeholder moves. In an unordered step the values of
+    each `IN (?, …)` list are sorted, as the expanded text is.
+  - The harness joins tap and trace per thread (`Harness/TypedBindings.swift`). A statement that
+    SQLite traces twice (S0 has the same pair) gets the first start's bindings. An application
+    statement with parameters and no tapped bindings is an issue.
+  - Every `swift test` compares and fails on any difference; no allowlist applies. Only
+    `PLAIN_RECORD_STEP1_BINDINGS=1` writes them, and then fails so the diff is reviewed. The S0
+    transcripts, plans and goldens still see `typedArguments` as nil.
+  - Found while recording: a binding tap left set overflowed the stack, because each read through
+    `Mutex.withLock`'s `inout` wrapped the closure in one more thunk. `BindingTap` now keeps it in
+    a class box (frontend, own commit, with a regression test).
 
 ## Review notes (round 1, Codex)
 

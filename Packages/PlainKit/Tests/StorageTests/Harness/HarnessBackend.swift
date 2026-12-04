@@ -17,6 +17,9 @@ struct RawStatement: Sendable {
     /// its statements, or a virtual table's own SQL), as `-- <text>` that is not the statement's
     /// own SQL. A top-level statement whose SQL starts with a comment is not nested.
     var nested = false
+    /// The bindings `PlainSQLite`'s tap recorded for this execution (`TypedTap`), exactly; nil when
+    /// no tap record matched (trigger programs, the engine's own statements).
+    var typed: [TypedValue]? = nil
 }
 
 /// One cell read with the C API: type, and exact bytes or bits.

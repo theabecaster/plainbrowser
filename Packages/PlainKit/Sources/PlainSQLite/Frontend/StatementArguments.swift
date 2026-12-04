@@ -184,15 +184,23 @@ package struct BindingRecord: Sendable, Equatable {
 ///
 /// Set only by tests; nil in production, where the cost is one relaxed atomic load and a branch.
 package enum BindingTap {
+    /// The closure sits in a class, never directly in the `Mutex`: reading an optional function
+    /// through `withLock`'s `inout` reabstracts it and writes it back, so every read would wrap
+    /// it in one more thunk, until a long-lived tap overflows the stack.
+    private final class Box: Sendable {
+        let body: @Sendable (BindingRecord) -> Void
+        init(_ body: @escaping @Sendable (BindingRecord) -> Void) { self.body = body }
+    }
+
     private static let isEnabled = Atomic<Bool>(false)
-    private static let tap = Mutex<(@Sendable (BindingRecord) -> Void)?>(nil)
+    private static let tap = Mutex<Box?>(nil)
 
     /// Tests set this before the work they record and clear it after. The tap runs on the
     /// connection's queue, inside the operation.
     package static var _bindingTap: (@Sendable (BindingRecord) -> Void)? {
-        get { tap.withLock { $0 } }
+        get { tap.withLock { $0 }?.body }
         set {
-            tap.withLock { $0 = newValue }
+            tap.withLock { $0 = newValue.map(Box.init) }
             isEnabled.store(newValue != nil, ordering: .releasing)
         }
     }
@@ -200,7 +208,7 @@ package enum BindingTap {
     @inline(__always)
     package static func record(sql: @autoclosure () -> String, values: [DatabaseValue]) {
         guard isEnabled.load(ordering: .relaxed) else { return }
-        guard let tap = tap.withLock({ $0 }) else { return }
-        tap(BindingRecord(sql: sql(), values: values))
+        guard let box = tap.withLock({ $0 }) else { return }
+        box.body(BindingRecord(sql: sql(), values: values))
     }
 }

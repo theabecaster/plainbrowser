@@ -71,4 +71,20 @@ import Testing
         #expect(records.withLock { $0 }.isEmpty)
         #expect(BindingTap._bindingTap == nil)
     }
+
+    /// A tap that stays set for a whole run: each record must not wrap the closure again (it
+    /// once did, through `Mutex`'s `inout`, and overflowed the stack after a few thousand).
+    @Test func aLongLivedTapStaysFlat() async throws {
+        let count = Mutex(0)
+        BindingTap._bindingTap = { record in if record.sql == "tapped-flat" { count.withLock { $0 += 1 } } }
+        defer { BindingTap._bindingTap = nil }
+        // On a thread with a small stack, so a growing chain of thunks would fail here.
+        let thread = Thread {
+            for _ in 0 ..< 200_000 { BindingTap.record(sql: "tapped-flat", values: []) }
+        }
+        thread.stackSize = 64 * 1024
+        thread.start()
+        while !thread.isFinished { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(count.withLock { $0 } == 200_000)
+    }
 }

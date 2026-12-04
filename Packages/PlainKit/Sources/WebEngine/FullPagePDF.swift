@@ -16,13 +16,13 @@ public enum FullPagePDF {
     }
 
     /// What is on screen, in document points: the scroll view's bounds less the bars over it,
-    /// divided by the pinch zoom and the page zoom (Zoom − % +). Read on the main thread when the
-    /// editor asks, before anything moves.
+    /// divided by the zoom (the scroll view's offsets are in document points times it; the page
+    /// zoom is already in them). Read on the main thread when the editor asks, before anything moves.
     @MainActor
     public static func visibleRect(of webView: WKWebView) -> CGRect {
         let scroll = webView.scrollView
         let insets = scroll.adjustedContentInset
-        let zoom = max(scroll.zoomScale * webView.pageZoom, 0.01)
+        let zoom = max(scroll.zoomScale, 0.01)
         let origin = CGPoint(x: scroll.contentOffset.x + insets.left, y: scroll.contentOffset.y + insets.top)
         let size = CGSize(
             width: max(1, scroll.bounds.width - insets.left - insets.right),

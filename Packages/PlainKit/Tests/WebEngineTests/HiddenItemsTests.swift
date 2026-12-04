@@ -151,7 +151,12 @@ struct HiddenItemsTests {
         _ = try await webView.evaluateJavaScript(press("#promo-box", 40))
         async let pick = harness.pool.nextHiddenItem(in: session)
         _ = try await webView.evaluateJavaScript(press("aside", 0))
-        #expect(await pick == .hidden(selector: "aside.sidebar-ad", unlocksScroll: false), "the moved press took nothing; the tap did")
+        let got = await pick
+        let state = try await webView.callAsyncJavaScript(
+            "const P = __plainHidden.picker; return JSON.stringify({on: P.on, queue: P.queue, down: P.down, target: P.target ? P.target.el.className : null})",
+            arguments: [:], in: nil, contentWorld: UserScripts.world
+        ) as? String
+        #expect(got == .hidden(selector: "aside.sidebar-ad", unlocksScroll: false), "the moved press took nothing; the tap did: \(String(describing: got)) \(state ?? "")")
         await harness.pool.endHidingItems(session, keep: false)
     }
 
@@ -239,7 +244,7 @@ struct HiddenItemsTests {
         await harness.pool.endHidingItems(session, keep: false)
         #expect(try await display("promo-box", webView) == "block")
         let styles = try await webView.evaluateJavaScript("document.getElementById('promo-box').getAttribute('style')") as? String
-        #expect(styles == "height:80px", "the page's own style, nothing of the dissolve: \(styles ?? "nil")")
+        #expect(styles == "height: 80px;", "the page's own style, nothing of the dissolve: \(styles ?? "nil")")
     }
 
     @Test func aSelectorThatNowFindsMostOfTheScreenIsDropped() async throws {

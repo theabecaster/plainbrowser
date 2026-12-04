@@ -666,5 +666,3 @@ struct HistoryQuery {
     }
 }
 
-/// Stored as its raw value in `historyVisit.kind`.
-extension VisitKind: DatabaseValueConvertible {}

@@ -3,13 +3,7 @@ import GRDB
 
 /// A finished download in the Downloads list, kept across launches (docs/decisions.md,
 /// "Downloads list"). Private tabs' downloads are never written.
-public struct DownloadEntry: Hashable, Sendable, Codable, Identifiable, FetchableRecord, PersistableRecord {
-    public static let databaseTableName = Schema.downloadEntry
-    /// Ids are text, as the tabs' (`TabRecord`).
-    public static func databaseUUIDEncodingStrategy(for column: String) -> DatabaseUUIDEncodingStrategy {
-        .uppercaseString
-    }
-
+public struct DownloadEntry: Hashable, Sendable, Codable, Identifiable {
     public var id: UUID
     /// The file's name in the downloads folder.
     public var fileName: String

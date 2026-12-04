@@ -2,9 +2,7 @@ import Foundation
 import GRDB
 
 /// A cached site icon, keyed by host.
-public struct Favicon: Hashable, Sendable, Codable, FetchableRecord, PersistableRecord {
-    public static let databaseTableName = Schema.favicon
-
+public struct Favicon: Hashable, Sendable, Codable {
     /// Lowercased host, for example `www.apple.com`.
     public var host: String
     /// Encoded image bytes as fetched. Decoding happens off-main in the UI layer.

@@ -7,14 +7,7 @@ import os
 /// One tab row: an open tab (`isArchived` false, in a window) or an archived one. The web view's
 /// `interactionState` (back/forward list and scroll) is a file in `TabStateStore`, not in this
 /// row; the thumbnail is a file the engine owns, named here.
-public struct TabRecord: Hashable, Sendable, Codable, FetchableRecord, PersistableRecord, Identifiable {
-    public static let databaseTableName = Schema.tab
-    /// Ids are text (`uuidString`), so SQL can name them. GRDB 7 only reads this function form; a
-    /// `databaseUUIDEncodingStrategy` property is silently ignored and stores 16-byte blobs.
-    public static func databaseUUIDEncodingStrategy(for column: String) -> DatabaseUUIDEncodingStrategy {
-        .uppercaseString
-    }
-
+public struct TabRecord: Hashable, Sendable, Codable, Identifiable {
     public var id: UUID
     public var url: URL?
     public var title: String?
@@ -86,12 +79,7 @@ public struct ArchivedTab: Hashable, Sendable, Identifiable {
 }
 
 /// One profile: its name and place in the switcher's list.
-struct ProfileRecord: Hashable, Codable, FetchableRecord, PersistableRecord {
-    static let databaseTableName = Schema.profile
-    static func databaseUUIDEncodingStrategy(for column: String) -> DatabaseUUIDEncodingStrategy {
-        .uppercaseString
-    }
-
+struct ProfileRecord: Hashable, Codable {
     var id: UUID
     var name: String
     var position: Int
@@ -106,12 +94,7 @@ struct ProfileRecord: Hashable, Codable, FetchableRecord, PersistableRecord {
 }
 
 /// One window's pane selection.
-struct TabWindowRecord: Hashable, Codable, FetchableRecord, PersistableRecord {
-    static let databaseTableName = Schema.tabWindow
-    static func databaseUUIDEncodingStrategy(for column: String) -> DatabaseUUIDEncodingStrategy {
-        .uppercaseString
-    }
-
+struct TabWindowRecord: Hashable, Codable {
     var id: UUID
     var position: Int
     var panes: String
@@ -143,12 +126,7 @@ struct TabWindowRecord: Hashable, Codable, FetchableRecord, PersistableRecord {
 }
 
 /// One tab of a recently closed batch.
-struct ClosedTabRecord: Hashable, Codable, FetchableRecord, PersistableRecord {
-    static let databaseTableName = Schema.closedTab
-    static func databaseUUIDEncodingStrategy(for column: String) -> DatabaseUUIDEncodingStrategy {
-        .uppercaseString
-    }
-
+struct ClosedTabRecord: Hashable, Codable {
     var rowID: Int64?
     var batchID: UUID
     var tabPosition: Int

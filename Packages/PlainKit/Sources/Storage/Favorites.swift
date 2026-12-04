@@ -3,18 +3,12 @@ import Foundation
 import GRDB
 
 /// A page pinned above the keyboard, in the user's order.
-public struct Favorite: Hashable, Sendable, Codable, FetchableRecord, MutablePersistableRecord {
-    public static let databaseTableName = Schema.favorite
-
+public struct Favorite: Hashable, Sendable, Codable {
     public var id: Int64?
     public var url: URL
     public var title: String?
     /// Sort key; 0 is first. Kept dense (0, 1, 2, ...) by every write.
     public var position: Int
-
-    public mutating func didInsert(_ inserted: InsertionSuccess) {
-        id = inserted.rowID
-    }
 }
 
 extension AppDatabase {

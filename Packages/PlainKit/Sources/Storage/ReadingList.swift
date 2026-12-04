@@ -5,9 +5,7 @@ import GRDB
 /// A page saved to read later (docs/research/bookmarks.md). Unread until it is opened from the
 /// reading list. Its reader copy, when the page had an article, is stored apart
 /// (`AppDatabase.savedCopy(for:)`), so lists never read it.
-public struct ReadingListItem: Hashable, Sendable, Codable, Identifiable, FetchableRecord, MutablePersistableRecord {
-    public static let databaseTableName = Schema.readingListItem
-
+public struct ReadingListItem: Hashable, Sendable, Codable, Identifiable {
     public var id: Int64?
     public var url: URL
     /// The URL as people type it, for the full-text index (`HistoryPlace.searchableAddress`).
@@ -29,10 +27,6 @@ public struct ReadingListItem: Hashable, Sendable, Codable, Identifiable, Fetcha
     /// Minutes to read the saved copy (at least 1), or nil without one.
     public var readingMinutes: Int? {
         copyLength.map { max(1, Int((Double($0) / Double(FixedChoices.readingCharactersPerMinute)).rounded())) }
-    }
-
-    public mutating func didInsert(_ inserted: InsertionSuccess) {
-        id = inserted.rowID
     }
 }
 

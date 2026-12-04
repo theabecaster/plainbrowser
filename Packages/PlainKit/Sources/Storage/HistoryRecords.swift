@@ -6,9 +6,7 @@ import GRDB
 // docs/research/own-sqlite-design.md). Moved verbatim from History.swift.
 
 /// One page load the user saw.
-public struct HistoryVisit: Hashable, Sendable, Codable, FetchableRecord, MutablePersistableRecord {
-    public static let databaseTableName = Schema.historyVisit
-
+public struct HistoryVisit: Hashable, Sendable, Codable {
     public var id: Int64?
     public var url: URL
     public var title: String?
@@ -22,16 +20,10 @@ public struct HistoryVisit: Hashable, Sendable, Codable, FetchableRecord, Mutabl
         self.visitedAt = visitedAt
         self.kind = kind
     }
-
-    public mutating func didInsert(_ inserted: InsertionSuccess) {
-        id = inserted.rowID
-    }
 }
 
 /// One row per address: the aggregate the address bar ranks and searches.
-struct HistoryPlace: Codable, FetchableRecord, MutablePersistableRecord {
-    static let databaseTableName = Schema.historyPlace
-
+struct HistoryPlace: Codable {
     var id: Int64?
     var url: URL
     var address: String
@@ -39,10 +31,6 @@ struct HistoryPlace: Codable, FetchableRecord, MutablePersistableRecord {
     var visitCount: Int
     var lastVisitedAt: Date
     var frecency: Double
-
-    mutating func didInsert(_ inserted: InsertionSuccess) {
-        id = inserted.rowID
-    }
 
     /// Adds one visit to the place for `url`, creating it on first visit. `weight` is the
     /// visit's `VisitKind.weight`.

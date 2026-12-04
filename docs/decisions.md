@@ -6830,6 +6830,19 @@ pull-down tab search; Chrome iOS's switch-to-tab button and tab-grid search mode
   fifth control on the phone's capsule, crowding the Private | Tabs switch whose counts already
   drop on narrow screens (an owner pick). Tabs of other profiles in the address bar (would show
   Work's pages in Personal and move the window without a pick).
+- **Motion, all reused:** switch rows are ordinary suggestion rows (their fade and moves); a
+  switch is a strip tap's tab change; Search Tabs is a system form sheet. A pick there slides
+  the sheet away at once and starts the card's zoom (`Motion.galleryZoom`) as the sheet clears,
+  0.28 s after the tap (`Motion.sheetToZoomHandoff`): starting both together put the page's bar
+  under the leaving sheet (design review), waiting for the sheet's completion left ~0.2 s with
+  nothing moving (frame strips). A pending pick lapses if the switcher closed or another sheet
+  came up meanwhile. No new haptic: a pick's result is on screen.
+- **Private:** over the private list Search Tabs is Night, drawn dark, with the private mark in
+  its field (`sheetIsNight`), as the private search sheet; every other sheet is unchanged.
+- **Perf (simulator A/B vs origin/dev, iPhone 17, Debug, 6 interleaved rounds of 5 on a loaded
+  m6desk):** keystroke to local rows with twelve open tabs, three matching: median 7.2 ms before,
+  6.8 ms after (p90 9.9 / 12.5, one noisy round); Tabs button to the switcher at rest: median
+  316.5 / 316.6 ms. Nothing is added to launch or the switcher's open.
 - **Signposts:** `tabSearch.match` (inside `search.suggestions`), `tabSearch.switch`,
   `tabSearch.open`, `tabSearch.load`, `tabSearch.pick`.
 - **Tests:** `OpenTabSearchTests`, `OpenTabParityTests`, `TabSearchModelTests`,

@@ -84,6 +84,15 @@ and the pill's halo over dark pages are under "Device pass").
 
 ## New
 
+### Import from another browser (2026-12-03, import lane; after 3 review rounds)
+
+- **Step fade overlap:** choosing to the summary and Import to the result still superimpose the
+  outgoing and incoming labels for about four frames (0.12 s fade). Fade the outgoing rows out
+  before the incoming ones read, without making the change longer.
+- **A favorite's variants:** the address bar takes at most 64 favorite matches per keystroke
+  (`favoriteMatchLimit`), address starts first; 64 fragment variants of one page could still crowd
+  a distinct favorite out of the merge. Theoretical; revisit only if seen.
+
 ### Sidebar split gestures (2026-12-02, dragsplit lane review)
 
 - **Combine's armed look on device:** XCUITest's synthetic drag keeps the lift's menu up until the

@@ -18,9 +18,8 @@ import Testing
 ///
 /// **Invariant: nothing resets the VM_STEP counter.** `sqlite3_reset` keeps it; only
 /// `sqlite3_stmt_status(_, _, resetFlag)` with a nonzero flag clears it, and then a later execution
-/// would trace at an old count and take stale bindings. Every call in Sources and Tests (and in
-/// GRDB's sources, while step 1 runs on them) passes 0; `GRDBGateTests.noCodeResetsAStatementCounter`
-/// fails on any other flag.
+/// would trace at an old count and take stale bindings. Every call in Sources and Tests passes 0;
+/// `StatementCounterGateTests.noCodeResetsAStatementCounter` fails on any other flag.
 ///
 /// `TypedTap` adds one `BindingTap` listener, once, and keeps it; other suites in the process add
 /// and remove their own. It reads each record's `sqlite3_stmt`, so every record in the process

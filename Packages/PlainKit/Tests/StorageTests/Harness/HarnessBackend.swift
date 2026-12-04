@@ -53,8 +53,7 @@ enum HarnessBackend {
         token.release()
     }
 
-    /// `attachTrace(to:)` on a raw connection, for a connection the test opened another way (the
-    /// GRDB oracle probes). Run it where nothing else uses the connection.
+    /// `attachTrace(to:)` on a raw connection. Run it where nothing else uses the connection.
     static func attachTrace(
         connection: OpaquePointer, _ handler: @escaping @Sendable (RawStatement) -> Void
     ) -> Unmanaged<TraceBox> {
@@ -99,7 +98,7 @@ enum HarnessBackend {
         try rawRows(connection: db.sqliteConnection, sql: sql)
     }
 
-    /// `rawRows` on a raw connection (the GRDB oracle probes).
+    /// `rawRows` on a raw connection.
     static func rawRows(connection: OpaquePointer, sql: String) throws -> (columns: [String], rows: [[RawCell]]) {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(connection, sql, -1, &statement, nil) == SQLITE_OK, let statement else {

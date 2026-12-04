@@ -3,8 +3,8 @@ import PlainSQLite
 import Synchronization
 import Testing
 
-/// Every cell of S0's GRDB 7.12 oracle (`Values/values.json`, `Values/date-parser.json`, copied
-/// from `StorageTests/Goldens`): 34 stored values × 9 types × 7 read paths, the bindings, and the
+/// Every cell of S0's GRDB 7.12 oracle (`Values/values.json`, `Values/date-parser.json`, recorded
+/// on GRDB in step 0 and frozen): 34 stored values × 9 types × 7 read paths, the bindings, and the
 /// date parser. PlainSQLite must read and bind exactly as GRDB did.
 ///
 /// Path mapping: `fetchOne`, `fetchAll` (first) are the typed fetches; `optionalFetchAll` (GRDB's

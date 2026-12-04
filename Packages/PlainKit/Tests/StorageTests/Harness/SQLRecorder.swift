@@ -17,8 +17,7 @@ final class SQLRecorder: Sendable {
         try self.init { body in try writer.bootstrapWrite { db in body(db.sqliteConnection) } }
     }
 
-    /// Records the connection `onConnection` hands over: a connection the test opened without
-    /// PlainSQLite (the GRDB oracle probes, `ValueProbeTests`).
+    /// Records the connection `onConnection` hands over, on the queue where nothing else uses it.
     init(onConnection: @escaping @Sendable ((OpaquePointer) -> Void) throws -> Void) throws {
         self.onConnection = onConnection
         let handler: @Sendable (RawStatement) -> Void = { [weak self] statement in

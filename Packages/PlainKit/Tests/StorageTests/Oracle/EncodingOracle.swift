@@ -105,7 +105,7 @@ enum EncodingOracle {
     static func readOracle<O: FetchableRecord & Encodable>(_: O.Type, table: String, from database: AppDatabase) async throws -> [String] {
         try await database.grdbWriter.read { db in
             let rowIDs = try Int64.fetchAll(db, sql: "SELECT rowid FROM \(quoted(table)) ORDER BY rowid")
-            return try rowIDs.map { rowID in
+            return rowIDs.map { rowID in
                 do {
                     guard let record = try O.fetchOne(db, sql: "SELECT * FROM \(quoted(table)) WHERE rowid = ?", arguments: [rowID])
                     else { return "missing" }
@@ -118,11 +118,11 @@ enum EncodingOracle {
     }
 
     /// The same through the app's `StoredRecord` (its projection), on the PlainSQLite writer.
-    static func readStored<S: StoredRecord & Encodable>(_: S.Type, from database: AppDatabase) async throws -> [String] {
+    static func readStored<S: StoredRecord & Encodable & SendableMetatype>(_: S.Type, from database: AppDatabase) async throws -> [String] {
         try await database.writer.read { db in
             let table = quoted(S.table.name)
             let rowIDs = try Int64.fetchAll(db, sql: "SELECT rowid FROM \(table) ORDER BY rowid")
-            return try rowIDs.map { rowID in
+            return rowIDs.map { rowID in
                 do {
                     guard let record = try S.fetchOne(
                         db, sql: "SELECT \(S.table.projection) FROM \(table) WHERE rowid = ?", arguments: [rowID]

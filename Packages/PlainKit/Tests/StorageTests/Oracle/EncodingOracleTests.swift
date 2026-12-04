@@ -6,7 +6,7 @@ import Testing
 
 /// Two fresh databases: GRDB's frozen record writes to `oracle`, the app's `StoredRecord` to
 /// `stored`. Every step must leave both with the same cells and return the same records.
-private struct OraclePair<O: MutablePersistableRecord & FetchableRecord & Codable, S: StoredRecord & Codable> {
+private struct OraclePair<O: MutablePersistableRecord & FetchableRecord & Codable, S: StoredRecord & Codable & SendableMetatype> {
     let oracle: AppDatabase
     let stored: AppDatabase
     let table: String

@@ -3,12 +3,14 @@
   "conversations": [
     {
       "id": "06dfb466-6e95-8bc3-a0ab-bee80129ff95",
+      "last_seq": 42,
       "pings": 0,
       "read_seq": 41,
       "unread": 1
     },
     {
       "id": "c94874da-72d9-4e2f-bd73-e1d5a03f8bc5",
+      "last_seq": 12,
       "pings": 1,
       "read_seq": 10,
       "unread": 2

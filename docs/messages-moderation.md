@@ -332,8 +332,7 @@ names the rule, not the report. In a three-person group the reporter is easy to 
   They outlive Delete Account and are deleted only by `unban`.
 - **Pending case.** When an account that is named in `reported_account_ids` of an `open`
   report deletes itself, auth §8 step 1 writes `pending_cases(account_id, tags, handle)` in the
-  deletion transaction: the tags of every identity and passkey. (Auth calls the open report an
-  "incident"; no incident id is stored, the reports are found by the account id.) `ban
+  deletion transaction: the tags of every identity and passkey. (No incident id is stored; the reports are found by the account id.) `ban
   <account_id> --report <id>` turns it into tombstones (7.1). A pending case has no expiry of
   its own. Only two things remove it: a ban (7.1), and the daily retention job, which takes
   the row `FOR UPDATE`, re-counts the `open` reports naming its account under that lock, and

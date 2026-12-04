@@ -172,9 +172,17 @@ let package = Package(
         .testTarget(
             name: "PlainSQLiteTests",
             dependencies: ["PlainSQLite"],
+            exclude: ["Bench"],
             // Values: S0's GRDB 7.12 oracle (StorageTests/Goldens values.json, date-parser.json), copied.
             resources: [.copy("Values")],
             swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
+        ),
+        // Lane K's perf gate: raw GRDB against PlainSQLite's step 2 backend, same workloads, in a
+        // release build (`swift run -c release PlainSQLiteBench`). Deleted with GRDB at step 3.
+        .executableTarget(
+            name: "PlainSQLiteBench",
+            dependencies: ["PlainSQLite", .product(name: "GRDB", package: "GRDB.swift")],
+            path: "Tests/PlainSQLiteTests/Bench"
         ),
         // WebKit tests; they run on an iOS simulator (xcodebuild) and are empty on macOS.
         .testTarget(name: "ContentBlockingTests", dependencies: ["ContentBlocking"]),

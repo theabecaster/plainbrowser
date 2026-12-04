@@ -49,6 +49,7 @@ final class ProofConversationViewController: UIViewController, UICollectionViewD
     private lazy var collectionView = UICollectionView(frame: .zero, collectionViewLayout: Self.layout())
     private var dataSource: UICollectionViewDiffableDataSource<Int, UUID>!
     private let header = UIView()
+    private let headerGround = UIView()
     private let titleLabel = UILabel()
     private let closeButton = UIButton(type: .system)
 
@@ -97,12 +98,22 @@ final class ProofConversationViewController: UIViewController, UICollectionViewD
         header.addSubview(glass)
         header.addSubview(titleLabel)
         view.addSubview(header)
-        // The list softens under the header as it scrolls there (the system's top edge effect).
+        // The header sits on paper of its own, so messages scrolled under it never show through
+        // the name; the system's soft edge blends the list into it.
+        Paper.apply(to: headerGround)
+        headerGround.translatesAutoresizingMaskIntoConstraints = false
+        view.insertSubview(headerGround, belowSubview: header)
         let edge = UIScrollEdgeElementContainerInteraction()
         edge.scrollView = collectionView
         edge.edge = .top
-        header.addInteraction(edge)
+        headerGround.addInteraction(edge)
         collectionView.topEdgeEffect.style = .soft
+        NSLayoutConstraint.activate([
+            headerGround.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            headerGround.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            headerGround.topAnchor.constraint(equalTo: view.topAnchor),
+            headerGround.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: Spacing.xs),
+        ])
         NSLayoutConstraint.activate([
             collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -130,7 +141,7 @@ final class ProofConversationViewController: UIViewController, UICollectionViewD
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         // The list scrolls under the header.
-        let top = header.frame.maxY + Spacing.s - view.safeAreaInsets.top
+        let top = headerGround.frame.maxY + Spacing.xs - view.safeAreaInsets.top
         if collectionView.contentInset.top != top { collectionView.contentInset.top = top }
     }
 
@@ -271,7 +282,7 @@ extension ProofConversationViewController: CardZoomSource {
     func thumbnailBorder(for id: UUID) -> (width: CGFloat, color: CGColor?) { (0, nil) }
 
     /// The list zooms as one surface with the card, as the switcher's cards do; the header fades.
-    var transitionContent: [UIView] { [collectionView, header] }
+    var transitionContent: [UIView] { [collectionView, header, headerGround] }
 
     func setTransitionLock(_ locked: Bool) {
         collectionView.isScrollEnabled = !locked

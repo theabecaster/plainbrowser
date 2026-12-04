@@ -313,6 +313,10 @@ final class EmbedProofViewController: UIViewController, EmbedObserver {
         if result.playing, !result.enteredFullscreen { return "played" }
         if result.measuredHeight != nil, !(links[safe: proofs.embedIndex]?.expectsVideo ?? false) { return "shown" }
         if result.failure != nil || result.playerEvents.contains(where: { $0.contains("error") }) { return "fallback" }
+        // Instagram's embed of a post it will not show (deleted, private, age-gated, embedding
+        // off) loads but never sends its height.
+        if result.platform == SocialLink.Platform.instagram.rawValue, result.iframeLoadMs != nil, result.measuredHeight == nil,
+           ms() - (result.iframeLoadMs ?? 0) > 3000 { return "fallback" }
         return "none"
     }
 

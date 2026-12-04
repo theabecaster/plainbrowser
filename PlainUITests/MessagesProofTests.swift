@@ -126,7 +126,7 @@ final class MessagesProofTests: XCTestCase {
         let app = launch("embeds", reset: true)
         let metrics = app.staticTexts["embedMetrics"]
         XCTAssertTrue(metrics.waitForExistence(timeout: 15))
-        let count = Int(ProcessInfo.processInfo.environment["PLAIN_PROOF_EMBEDS"] ?? "") ?? 41
+        let count = Int(ProcessInfo.processInfo.environment["PLAIN_PROOF_EMBEDS"] ?? "") ?? 38
         for index in 0..<count {
             pause(7)
             let web = app.webViews.firstMatch

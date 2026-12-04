@@ -2,6 +2,7 @@
 
 Status: plan, revision 4 (after Codex plan reviews 1 to 3), 2026-12-04, branch `msg-intro-haptics`
 (based on `messages`). Research and plan only; no app code. Companion to
+`docs/research/update-intro.md` (the reusable update intro, 1 to N slides) and
 `docs/research/intro-sound.md` (branch `msg-intro-sound`, **revision 5**, commit `62972526`),
 whose clock, events and score this plan consumes.
 
@@ -29,7 +30,8 @@ a glyph is good enough."
   user's own audio or a page's sound plays.
 - **The control: one glyph.** `apple.haptics.and.music.note` (on) /
   `apple.haptics.and.music.note.slash` (off), white on the dawn window's sky beside Skip, and in
-  the Passport header. On by default. One remembered choice for all three screens. VoiceOver:
+  the Passport header. On by default. One remembered choice across onboarding, every update intro
+  and Passport. VoiceOver:
   "Haptic Music", On or Off. Hidden where the companion cannot play.
 - **Cost:** nothing before the first frame. One `CHHapticEngine` started when the music begins,
   released when it ends. One pattern per scene (its whole felt life, at most 40 s), scheduled
@@ -433,7 +435,7 @@ Rewriting them is an explicit test argument.
 | What | One glyph button | The owner: "a glyph is good enough" |
 | Symbol | `apple.haptics.and.music.note` (on), `apple.haptics.and.music.note.slash` (off), SF Symbols 2024 (iOS 18+), monochrome | The system's own glyph for music felt as haptics, so it means exactly this. **Check first** in the SF Symbols app's inspector that it carries no usage restriction; if it does, `iphone.radiowaves.left.and.right` / `iphone.slash` (the system's vibrate glyphs) |
 | Where: intro | The top row on the sky, immediately leading Skip (rings … glyph, Skip). White, 17 pt symbol, 44 × 44 pt target | The step's controls live there; it stays put across steps |
-| Where: update intro | The same row, trailing ("New in Plain" leads; no Skip): white on the sky on phones; in the wide layout, where "New in Plain" sits on paper (messages-update-intro §5.1), ink beside it. At accessibility text sizes it keeps its 44 pt target at the row's trailing end | Same place in both flavors |
+| Where: update intros (any feature, 1 to N slides; `update-intro.md`) | The same top row. With two or more slides, immediately leading Skip, as in onboarding; on the last slide Skip's slot stays empty so the glyph does not jump. With one slide, trailing. White on the sky (phone, regular); in the wide layout (`duo-inner`, iPad landscape), ink on paper at the top of the words column. Its 44 pt target is kept before the rings take what is left (`update-intro.md` §5.1); at accessibility text sizes it stays in the row | One place on every intro screen |
 | Where: Passport (signed out, first visit in the launch) | The pinned header, trailing, leading the header's close control; ink | On the screen it acts on |
 | Shown | From the first step after the splash to the end, while the companion is available: hardware, not Low Power, not hot, not off for the run (other audio, a page's audio, a failed engine). Hidden, not dimmed, when unavailable | state-rules: every control earns its place |
 | Kept, in its state | During `passportHandle`, fatigue rest, a Plain sheet, inactive: the choice still holds and comes back by itself | Hiding it there would make it jump on and off within a slide |
@@ -441,7 +443,7 @@ Rewriting them is an explicit test argument.
 | Tap | Flips and stores the choice. Off: muted at once, then stopped. On: the companion re-enters from the next eighth; the next felt note may be a beat or two away | No haptic of its own (haptics rule 1). The answer is in the hand |
 | Motion | `.contentTransition(.symbolEffect(.replace))`; Reduce Motion: a crossfade. No pulsing with the beat | intro.md: "Nothing drifts while a step is still" |
 | VoiceOver | Label "Haptic Music"; value "On" / "Off"; traits button + `.isToggle`; no hint. Large Content Viewer shows the label | A glyph with no visible text |
-| Persistence | One `UserDefaults` bool, `PlainIntroHapticsOff` (default false), through `TestIsolation.defaults`, beside `IntroGate`'s key. The same choice on all three screens and on every later showing | One remembered choice |
+| Persistence | One `UserDefaults` bool, `PlainIntroHapticsOff` (default false), through `TestIsolation.defaults`, beside `IntroGate`'s key. The same choice on onboarding, every update intro and Passport, and on every later showing | One remembered choice |
 | Default | **On** | The owner's ask and the point of these screens; the glyph that stops it is in view from the first step, which meets the HIG's "Make haptics optional" |
 | Signpost | `introHaptics.toggle` (event) | A user-visible interaction |
 
@@ -486,7 +488,7 @@ the UI haptic's kind, actor latency in ms), `introHaptics.drop` (event), `introH
 | Mute | A new player is muted before its start when a duck or hold is active, including a stinger at its time 0 during a duck; ducks extend; holds stack (inactive + duck); unmuted only when no hold and the duck has passed |
 | Observer | Installed when live, removed with its token; a stale removal leaves a newer observer; none after the run |
 | Toggle | Default on; one choice across the three screens; persists across relaunch (isolated defaults); hidden when unavailable; kept during `passportHandle` and rest |
-| UI | `-PlainShowIntro -PlainIntroHaptics fake`: the glyph (`introHapticsToggle`) says "Haptic Music" / "On", flips to "Off", stays off on the next step, after a relaunch and in the update intro; 10 taps in 2 s leave a consistent state; absent without `fake` in the simulator |
+| UI | `-PlainShowIntro -PlainIntroHaptics fake`: the glyph (`introHapticsToggle`) says "Haptic Music" / "On", flips to "Off", stays off on the next step, after a relaunch and in the update intro (one- and two-slide fixtures: trailing alone; leading Skip, then in the same place on the last slide); 10 taps in 2 s leave a consistent state; absent without `fake` in the simulator |
 | Layout | `scripts/matrix.sh --quick` for the intro's top row and the Passport header with the glyph (phones, SE, Duo outer and inner; iPad shows none) |
 
 ---

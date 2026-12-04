@@ -115,6 +115,8 @@ extension BrowserViewController {
             case .refused:
                 Signposts.signposter.emitEvent(Signposts.hideItems, "refuse")
                 Haptic.nothingThere.play(in: view)
+                // Said on the bar too: a haptic alone is missed (or off).
+                hiddenItemsUI.bar.showRefusal()
             }
         }
     }
@@ -271,8 +273,29 @@ final class HideItemsBar: UIView {
         Pointer.highlight(button, .capsule)
     }
 
+    private var count = 0
+    private var note: Task<Void, Never>?
+
+    /// A refused tap: the bar says so for a moment, then what it said before.
+    func showRefusal() {
+        note?.cancel()
+        let text = String(localized: "This item can’t be hidden")
+        label.text = text
+        UIAccessibility.post(notification: .announcement, argument: text)
+        note = Task { [weak self] in
+            try? await Task.sleep(for: FixedChoices.hiddenItemRefusalNote)
+            guard !Task.isCancelled, let self else { return }
+            label.text = nil
+            setCount(count)
+        }
+    }
+
     /// What the bar says: what to do, then how many items went.
     func setCount(_ count: Int) {
+        self.count = count
+        // A new count replaces a refusal's note.
+        note?.cancel()
+        note = nil
         let text = switch count {
         case 0: String(localized: "Tap Items to Hide")
         case 1: String(localized: "1 Item Hidden")

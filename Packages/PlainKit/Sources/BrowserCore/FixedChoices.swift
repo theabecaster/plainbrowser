@@ -1581,6 +1581,9 @@ public enum FixedChoices {
     /// what goes. 0.8 leaves a full-width banner, a sidebar or a bottom sheet hideable on a phone,
     /// and stops at what is effectively the whole screen (Safari never hides the page either).
     public static let hiddenItemMaxViewportShare: Double = 0.8
+    /// How long the pick bar says "This item can't be hidden" after a refused tap before it reads
+    /// what to do again: long enough to read four words, short enough for the next tap.
+    public static let hiddenItemRefusalNote: Duration = .seconds(1.6)
     /// The most items kept per site: more than anyone hides by hand on one site; past it the
     /// oldest goes, so a site's rule stays small to parse at every page start.
     public static let hiddenItemsPerSite = 24

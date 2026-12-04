@@ -87,6 +87,7 @@ actor SoundtrackPlayer {
     private let queue = DispatchSerialQueue(label: "plain.soundtrack", qos: .userInitiated)
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
+    /// Nil: the module's own resources (found on this queue, never on the main thread).
     private let directory: URL?
     /// The whole engine runs with its output at zero (UI tests).
     private let silent: Bool
@@ -97,7 +98,9 @@ actor SoundtrackPlayer {
     private var score: SoundtrackScore?
     private var sources: [SoundtrackGraph.Source] = []
     private var clips: [String: AVAudioPCMBuffer] = [:]
-    private var prepared = false
+    private var scoreLoaded = false
+    /// The stems are open and the one-shots decoded.
+    private var assetsReady = false
     private var transport: Transport?
     /// Graphs fading out after a stop, until they are released.
     private var fading: [SoundtrackGraph] = []
@@ -107,16 +110,22 @@ actor SoundtrackPlayer {
     private var setCategory = false
     private var observers: [any NSObjectProtocol] = []
 
-    init(directory: URL?, silent: Bool, hub: SoundtrackEventHub, onAudibility: @escaping @Sendable (SoundtrackAudibility) -> Void) {
+    init(directory: URL? = nil, silent: Bool, hub: SoundtrackEventHub, onAudibility: @escaping @Sendable (SoundtrackAudibility) -> Void) {
         self.directory = directory
         self.silent = silent
         self.hub = hub
         self.onAudibility = onAudibility
     }
 
-    /// Handles the facade's messages, in order, until the stream ends.
+    /// Handles the facade's messages, in order, until the stream ends (the facade went away):
+    /// then whatever sounds is cut and nothing is left listening.
     func run(_ messages: AsyncStream<Message>) async {
         observeSession()
+        defer {
+            handle(.cutAll)
+            for observer in observers { NotificationCenter.default.removeObserver(observer) }
+            observers = []
+        }
         for await message in messages {
             switch message {
             case .prepare:
@@ -142,19 +151,35 @@ actor SoundtrackPlayer {
 
     // MARK: Preparing
 
-    /// Opens the stems and decodes the one-shots. Once; a failure leaves the soundtrack off.
+    /// Reads the manifest (once), opens the stems and decodes the one-shots. The manifest is
+    /// kept whatever happens to the audio: with it alone the clock still runs for followers.
     private func prepare() {
-        guard !prepared else { return }
-        prepared = true
-        guard let directory else { return }
+        guard let directory = directory ?? SoundtrackScore.directory else { return }
+        if !scoreLoaded {
+            scoreLoaded = true
+            score = try? SoundtrackScore.load(from: directory)
+        }
+        guard let score, !assetsReady else { return }
         do {
-            let score = try SoundtrackScore.load(from: directory)
             sources = try SoundtrackGraph.sources(for: score, in: directory)
             clips = try SoundtrackGraph.clips(for: score, in: directory)
-            self.score = score
+            assetsReady = true
         } catch {
-            score = nil
+            releaseAssets()
         }
+    }
+
+    /// Closes the stem files and frees the one-shots once nothing plays or fades any more. The
+    /// next run opens them again.
+    private func releaseAssetsIfIdle() {
+        guard transport == nil, fading.isEmpty, rules.phase == .idle else { return }
+        releaseAssets()
+    }
+
+    private func releaseAssets() {
+        sources = []
+        clips = [:]
+        assetsReady = false
     }
 
     // MARK: Commands
@@ -181,11 +206,11 @@ actor SoundtrackPlayer {
             if audio { handle(.failed(generation: generation)) }
             return
         }
-        // A little ahead, so every player is told its start before that moment comes.
-        let startHost = HostClock.now &+ UInt64(HostClock.ticks(forSeconds: audio ? 0.05 : leadSeconds))
+        var startHost = HostClock.now &+ UInt64(HostClock.ticks(forSeconds: leadSeconds))
         var graph: SoundtrackGraph?
         if audio {
             do {
+                guard assetsReady else { throw CocoaError(.fileReadUnknown) }
                 try takeSession()
                 let made = try SoundtrackGraph(
                     sources: sources, clips: clips, silent: silent,
@@ -195,7 +220,8 @@ actor SoundtrackPlayer {
                 made.setScene(score.gains(for: cue), at: 0, over: 0)
                 made.setStemLevel(1, at: 0, over: frames(FixedChoices.soundtrackFadeIn))
                 made.setDuck(ducked ? 0 : 1, at: 0, over: 0)
-                try made.start(atHostTime: startHost)
+                // Beat 0 is set once the engine runs, a little ahead of that moment.
+                startHost = try made.start(lead: FixedChoices.soundtrackStartLead)
                 graph = made
             } catch is HandedOver {
                 handle(.pageAudioBegan)
@@ -292,7 +318,7 @@ actor SoundtrackPlayer {
         }
         self.transport = transport
         tick()
-        let wait = Double(over - now) / SoundtrackGraph.sampleRate + 0.05
+        let wait = Double(over - now) / SoundtrackGraph.sampleRate + FixedChoices.soundtrackReleasePadding
         Task {
             try? await Task.sleep(for: .seconds(wait))
             handle(.endingFinished(generation: generation))
@@ -308,6 +334,7 @@ actor SoundtrackPlayer {
         hub.send(.stopped(generation: transport.generation, reason: reason))
         guard let graph = transport.graph else {
             if let interval = transport.endInterval { Signposts.signposter.endInterval(Signposts.soundtrackEnd, interval) }
+            releaseAssetsIfIdle()
             return
         }
         // The sound goes over the fade; then the engine is stopped and released. The session is
@@ -319,10 +346,11 @@ actor SoundtrackPlayer {
         tick()
         let interval = transport.endInterval
         Task {
-            try? await Task.sleep(for: .seconds(seconds + 0.03))
+            try? await Task.sleep(for: .seconds(seconds + FixedChoices.soundtrackReleasePadding))
             graph.stop()
             fading.removeAll { $0 === graph }
             if let interval { Signposts.signposter.endInterval(Signposts.soundtrackEnd, interval) }
+            releaseAssetsIfIdle()
         }
     }
 
@@ -334,20 +362,20 @@ actor SoundtrackPlayer {
 
     // MARK: Ramps
 
-    /// Steps every moving level each 5 ms until all have arrived.
+    /// Steps every moving level each `soundtrackLevelStep` until all have arrived.
     private func tick() {
         guard !isTicking, applyLevels() else { return }
         isTicking = true
         Task {
-            while applyLevels() { try? await Task.sleep(for: .milliseconds(5)) }
+            while applyLevels() { try? await Task.sleep(for: .seconds(FixedChoices.soundtrackLevelStep)) }
             isTicking = false
         }
     }
 
     private func applyLevels() -> Bool {
         var moving = false
-        // Each step is set for the middle of the 5 ms it will hold, which halves its error.
-        let half = frames(0.0025)
+        // Each step is set for the middle of the time it will hold, which halves its error.
+        let half = frames(FixedChoices.soundtrackLevelStep / 2)
         if let transport, let graph = transport.graph { moving = graph.applyLevels(at: transport.frame + half) }
         for graph in fading {
             if let frame = graph.currentFrame, graph.applyLevels(at: frame + half) { moving = true }
@@ -357,14 +385,15 @@ actor SoundtrackPlayer {
 
     // MARK: The audio session
 
-    /// How far ahead a one-shot is scheduled: two I/O buffers and 10 ms, so it is never asked
-    /// for a moment that has already been rendered.
+    /// How far ahead a one-shot is scheduled: two I/O buffers and a margin, so it is never
+    /// asked for a moment that has already been rendered.
     private var leadSeconds: Double {
         #if os(iOS)
-        return min(0.06, AVAudioSession.sharedInstance().ioBufferDuration * 2 + 0.01)
+        let buffers = AVAudioSession.sharedInstance().ioBufferDuration * 2
         #else
-        return 0.03
+        let buffers = 0.02
         #endif
+        return min(FixedChoices.soundtrackCutFade, buffers + FixedChoices.soundtrackSchedulingMargin)
     }
 
     private var outputLatency: TimeInterval {

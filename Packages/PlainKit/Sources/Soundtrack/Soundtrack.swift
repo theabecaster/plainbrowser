@@ -68,9 +68,21 @@ public final class Soundtrack {
     }
 
     /// A tab in any window started to play sound: the session is the page's now. The run goes
-    /// silent and changes nothing from here on.
+    /// silent and changes nothing from here on. (The web engine's `PageAudio.began` calls it.)
     public func pageAudioBegan() {
-        send(.event(.pageAudioBegan))
+        sendIfRunning(.event(.pageAudioBegan))
+    }
+
+    /// Whatever is sounding goes at once, a ringing end included: a link (or another command)
+    /// arrived and its page is the change. Does nothing when no music was ever started.
+    public func cut() {
+        sendIfRunning(.event(.cutAll))
+    }
+
+    isolated deinit {
+        // The player's loop ends with its stream; it cuts what sounds and stops listening.
+        messages?.finish()
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
     }
 
     /// The clock and every transition, for a follower (`SoundtrackEvent`).
@@ -85,12 +97,17 @@ public final class Soundtrack {
         continuation().yield(message)
     }
 
+    /// Only to a player that exists: these never make one.
+    private func sendIfRunning(_ message: SoundtrackPlayer.Message) {
+        messages?.yield(message)
+    }
+
     /// The player and its message stream, made on first use.
     private func continuation() -> AsyncStream<SoundtrackPlayer.Message>.Continuation {
         if let messages { return messages }
         let (stream, continuation) = AsyncStream.makeStream(of: SoundtrackPlayer.Message.self)
         messages = continuation
-        let player = SoundtrackPlayer(directory: SoundtrackScore.directory, silent: mode == .silent, hub: hub) { [weak self] audibility in
+        let player = SoundtrackPlayer(silent: mode == .silent, hub: hub) { [weak self] audibility in
             Task { @MainActor in self?.audibility = audibility }
         }
         Task.detached { await player.run(stream) }
@@ -121,6 +138,7 @@ public final class Soundtrack {
         observe(UIApplication.didEnterBackgroundNotification) { [.event(.foreground(false))] }
         // Their audio may have started or stopped while Plain was away.
         observe(UIApplication.willEnterForegroundNotification) { [.recheckOtherAudio, .event(.foreground(true))] }
+        observe(PageAudio.began) { [.event(.pageAudioBegan)] }
         observe(UIAccessibility.voiceOverStatusDidChangeNotification) {
             [.event(.voiceOver(FixedChoices.soundtrackSilentUnderVoiceOver && UIAccessibility.isVoiceOverRunning))]
         }

@@ -113,9 +113,12 @@ final class SoundtrackGraph {
         #endif
     }
 
-    /// Starts the engine and every player on one sample: at `hostTime`, or (offline) at the
-    /// first rendered frame. Two passes of each loop are queued; each one taken queues one more.
-    func start(atHostTime hostTime: UInt64?) throws {
+    /// Starts the engine and every player on one sample: `lead` seconds after the engine is
+    /// running and the loops are queued (so the moment is still ahead however long that took),
+    /// or (offline, nil) at the first rendered frame. Returns that moment's host time: beat 0.
+    /// Two passes of each loop are queued; each one taken queues one more.
+    @discardableResult
+    func start(lead: Double?) throws -> UInt64 {
         applyLevels(at: 0)
         engine.prepare()
         try engine.start()
@@ -123,8 +126,10 @@ final class SoundtrackGraph {
             schedulePass(stem: index)
             schedulePass(stem: index)
         }
-        let time = hostTime.map { AVAudioTime(hostTime: $0) }
+        let hostTime = HostClock.now &+ UInt64(HostClock.ticks(forSeconds: lead ?? 0))
+        let time = lead == nil ? nil : AVAudioTime(hostTime: hostTime)
         for node in stems + voices { try Self.play(node, at: time) }
+        return hostTime
     }
 
     func schedulePass(stem index: Int) {

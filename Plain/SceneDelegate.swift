@@ -492,6 +492,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         while let command = pendingCommands.first {
             if case .search = command, !addressBarReady { return }
             pendingCommands.removeFirst()
+            // The command's page is the change: the intro's ending, if it still rings, goes.
+            IntroMusic.commandArrived()
             browser.perform(command)
         }
     }

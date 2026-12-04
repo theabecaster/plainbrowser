@@ -6,18 +6,29 @@ import Testing
 /// The player with the clock alone (as under VoiceOver: no engine, no sound), and what it
 /// tells a follower.
 @Suite struct SoundtrackPlayerTests {
-    private func collect(_ messages: [SoundtrackPlayer.Message], until done: @escaping @Sendable (SoundtrackEvent) -> Bool) async throws -> [SoundtrackEvent] {
+    private func collect(_ messages: [SoundtrackPlayer.Message], directory: URL? = nil, until done: @escaping @Sendable (SoundtrackEvent) -> Bool) async throws -> [SoundtrackEvent] {
         let hub = SoundtrackEventHub()
         let events = hub.stream()
-        let player = SoundtrackPlayer(directory: try #require(SoundtrackScore.directory), silent: true, hub: hub) { _ in }
+        let player = SoundtrackPlayer(directory: directory ?? SoundtrackScore.directory, silent: true, hub: hub) { _ in }
         let (stream, continuation) = AsyncStream.makeStream(of: SoundtrackPlayer.Message.self)
         let running = Task { await player.run(stream) }
         for message in messages { continuation.yield(message) }
+        // Bounded: a missing last event fails the test instead of hanging the suite.
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(15))
+            continuation.finish()
+            hub.send(.stopped(generation: -1, reason: .failed))
+        }
         var seen: [SoundtrackEvent] = []
         for await event in events {
+            if event == .stopped(generation: -1, reason: .failed) {
+                Issue.record("timed out after \(seen)")
+                break
+            }
             seen.append(event)
             if done(event) { break }
         }
+        timeout.cancel()
         continuation.finish()
         await running.value
         return seen
@@ -116,5 +127,38 @@ import Testing
         #expect(events.count == 3)
         #expect(events[1] == .scene(generation: 1, scene: "splash", atBeat: 0))
         #expect(events[2] == .stopped(generation: 1, reason: .ended))
+    }
+
+    /// The manifest alone (the audio files missing): the clock still runs and an ending still ends.
+    @Test func withoutItsAudioFilesTheClockStillRunsAndEnds() async throws {
+        let source = try #require(SoundtrackScore.directory)
+        let folder = FileManager.default.temporaryDirectory.appending(path: "soundtrack-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.copyItem(at: source.appending(path: "score.json"), to: folder.appending(path: "score.json"))
+        // No VoiceOver here: the rules ask for sound, the files fail, the clock takes over.
+        let events = try await collect([
+            .begin(run: 1, cue: .splash, pageAudio: false),
+            .event(.move(run: 1, cue: .promise)),
+            .event(.end(run: 1, .fade)),
+        ], directory: folder, until: isStopped)
+        guard case let .started(timeline) = try #require(events.first) else {
+            Issue.record("no clock: \(events)")
+            return
+        }
+        #expect(!timeline.hasAudio)
+        #expect(events.contains(.ending(generation: timeline.generation, .fade)))
+        #expect(events.last == .stopped(generation: timeline.generation, reason: .ended))
+    }
+
+    @Test func aCommandCutsARingingEnd() async throws {
+        let events = try await collect([
+            .event(.voiceOver(true)),
+            .begin(run: 1, cue: .splash, pageAudio: false),
+            .event(.end(run: 1, .resolve)),
+            .event(.cutAll),
+        ], until: isStopped)
+        #expect(events.contains(.ending(generation: 1, .resolve)))
+        #expect(events.last == .stopped(generation: 1, reason: .ended))
     }
 }

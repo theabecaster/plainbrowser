@@ -42,7 +42,7 @@ import Testing
         var out = Rendered()
         out.left.reserveCapacity(frames)
         out.right.reserveCapacity(frames)
-        try graph.start(atHostTime: nil)
+        try graph.start(lead: nil)
         var frame = 0
         while frame < frames {
             step(graph, Int64(frame))

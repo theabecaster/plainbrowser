@@ -81,6 +81,8 @@ struct SoundtrackRules: Sendable {
         case end(run: Int, SoundtrackEnding)
         /// The run's owner went away without ending it.
         case released(run: Int)
+        /// Whatever is sounding goes at once, also a ringing end (a link arrived).
+        case cutAll
         /// The fade or the ending's ring is over.
         case endingFinished(generation: Int)
         case foreground(Bool)
@@ -195,6 +197,9 @@ struct SoundtrackRules: Sendable {
             // After an ending began, the ring-out is not the owner's to cut.
             guard case .live(run, _) = phase else { return [] }
             return stopAll(.ended)
+
+        case .cutAll:
+            return phase == .idle ? [] : stopAll(.ended)
 
         case let .endingFinished(finished):
             guard case .ending = phase, finished == generation else { return [] }

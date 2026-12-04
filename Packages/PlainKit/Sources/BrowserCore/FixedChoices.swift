@@ -157,6 +157,17 @@ public enum FixedChoices {
     /// "At once" for sound: short enough to read as a cut, long enough not to click. Also the
     /// least time before an ending chord, so a cleared stinger is gone before it lands.
     public static let soundtrackCutFade: Double = 0.06
+    /// How far ahead the players' shared start is set once the engine runs, so every player is
+    /// told its first sample before that sample comes.
+    public static let soundtrackStartLead: Double = 0.05
+    /// A one-shot is scheduled two I/O buffers plus this margin ahead (never more than the cut
+    /// fade), so it is never asked for a moment already rendered.
+    public static let soundtrackSchedulingMargin: Double = 0.01
+    /// Moving levels are stepped this often; the mixer smooths between steps (a 0.4 s ramp stays
+    /// within -40 dB of the ideal one, SoundtrackGraphTests).
+    public static let soundtrackLevelStep: Double = 0.005
+    /// The engine is released this long after a fade has ended, so its last buffer is out.
+    public static let soundtrackReleasePadding: Double = 0.03
     /// A slide change's figure is skipped when the last one began under this many beats before:
     /// tapping Next quickly gives a moving mix, not a pile of figures.
     public static let soundtrackStingerGapBeats: Double = 2

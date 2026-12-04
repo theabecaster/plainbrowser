@@ -190,6 +190,17 @@ import Testing
         #expect(rules.handle(.endingFinished(generation: 1)) == [])
     }
 
+    @Test func aCommandCutsWhateverSounds() {
+        var (rules, _) = live()
+        #expect(rules.handle(.cutAll) == [.stop(.ended, .cut)])
+        #expect(rules.phase == .idle)
+        #expect(rules.handle(.cutAll) == [])
+        // A ringing end too.
+        _ = rules.handle(.begin(run: 2, cue: .splash, otherAudio: false, pageAudio: false))
+        _ = rules.handle(.end(run: 2, .resolve))
+        #expect(rules.handle(.cutAll) == [.stop(.ended, .cut)])
+    }
+
     @Test func aRunReleasedWithoutAnEndIsCut() {
         var (rules, _) = live()
         #expect(rules.handle(.released(run: 1)) == [.stop(.ended, .cut)])

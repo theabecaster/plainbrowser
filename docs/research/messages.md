@@ -496,11 +496,14 @@ protocol: a sender seals to the devices of the members it knows.
   17) to the recipient's prekey. HPKE base mode does not say who sent it, so the sender signs, with
   its device key, the canonical bytes of the whole context: protocol version, conversation id,
   membership version, sender account and device, recipient device and prekey id, client message
-  id, sender timestamp, the `notify` value and reply target, and the ciphertext. An unsend
+  id, sender timestamp, the `notify` value and reply target, and a hash of the body; the signed
+  header, body and signature are then sealed together (sign, then seal, so a report can prove
+  the plaintext; `docs/messages-protocol.md` §8). An unsend
   envelope also carries, sealed, the previous message, so a notification row can be rebuilt. The recipient verifies the signature against the
   sender's pinned device list; refuses a client id already recorded for that sender account and
-  device (a record kept 37 days, even after the message is deleted); refuses timestamps more than
-  10 minutes ahead or 37 days behind.
+  device (a record kept 61 days, even after the message is deleted); refuses timestamps more than
+  10 minutes ahead or 61 days behind (30 days of accepted age plus 30 in the queue, plus a day;
+  `docs/messages-protocol.md` §11).
 - **Membership:** the creator is the first admin. Admins add and remove; anyone may leave. A
   change is a signed `control` envelope naming the previous membership version; the server orders
   changes by `seq`, and when two admins race, the first in `seq` wins and the other is refused and

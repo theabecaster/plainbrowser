@@ -1,9 +1,9 @@
 # Site Comments: research and design
 
-Status: design, draft 2 after three review rounds (2026-12-04), branch `site-comments` (based on `messages`). Planning only,
-nothing built, except the interface: section 8 is designed as a Debug-only prototype on fake
-data (branch `comments-design`, `docs/research/site-comments-design.md`), and its sizes, colors
-and motion below are the prototype's. Owner's ask, 2026-12-04: "Let's call it Site Comments. Specific paths under the
+Status: built for the alpha, 2026-12-05 (branch `site-comments`, based on `messages`), from
+draft 2 of this design (three review rounds, 2026-12-04) and the owner-approved interface
+(`docs/research/site-comments-design.md`). What the build chose where this text is silent:
+`docs/decisions.md`, "Site Comments: the shipping feature". Owner's ask, 2026-12-04: "Let's call it Site Comments. Specific paths under the
 base URL don't get their own space; the base URL gets its own space, and subdomains get their own
 comment space too. It's like a comment list or thread, by base domain. I don't want to make it
 complicated. It's a tiny feature, supported by the same server as Messages." Owner additions the

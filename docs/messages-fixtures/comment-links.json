@@ -1,0 +1,379 @@
+[
+ {
+  "text": "No link here.",
+  "links": []
+ },
+ {
+  "text": "https://example.com",
+  "links": [
+   {
+    "start": 0,
+    "length": 19,
+    "url": "https://example.com"
+   }
+  ]
+ },
+ {
+  "text": "http://example.com/a/b?c=d#e",
+  "links": [
+   {
+    "start": 0,
+    "length": 28,
+    "url": "http://example.com/a/b?c=d#e"
+   }
+  ]
+ },
+ {
+  "text": "See https://example.com/page for more",
+  "links": [
+   {
+    "start": 4,
+    "length": 24,
+    "url": "https://example.com/page"
+   }
+  ]
+ },
+ {
+  "text": "www.example.com",
+  "links": [
+   {
+    "start": 0,
+    "length": 15,
+    "url": "https://www.example.com"
+   }
+  ]
+ },
+ {
+  "text": "Go to www.example.com/path now",
+  "links": [
+   {
+    "start": 6,
+    "length": 20,
+    "url": "https://www.example.com/path"
+   }
+  ]
+ },
+ {
+  "text": "WWW.Example.COM/Path",
+  "links": [
+   {
+    "start": 0,
+    "length": 20,
+    "url": "https://WWW.Example.COM/Path"
+   }
+  ]
+ },
+ {
+  "text": "HTTPS://Example.COM/Path",
+  "links": [
+   {
+    "start": 0,
+    "length": 24,
+    "url": "HTTPS://Example.COM/Path"
+   }
+  ]
+ },
+ {
+  "text": "Read https://example.com/a.",
+  "links": [
+   {
+    "start": 5,
+    "length": 21,
+    "url": "https://example.com/a"
+   }
+  ]
+ },
+ {
+  "text": "Is it https://example.com/a?!",
+  "links": [
+   {
+    "start": 6,
+    "length": 21,
+    "url": "https://example.com/a"
+   }
+  ]
+ },
+ {
+  "text": "First https://example.com, then https://example.org; done",
+  "links": [
+   {
+    "start": 6,
+    "length": 19,
+    "url": "https://example.com"
+   },
+   {
+    "start": 32,
+    "length": 19,
+    "url": "https://example.org"
+   }
+  ]
+ },
+ {
+  "text": "Trailing colon https://example.com/x: yes",
+  "links": [
+   {
+    "start": 15,
+    "length": 21,
+    "url": "https://example.com/x"
+   }
+  ]
+ },
+ {
+  "text": "(https://example.com/a)",
+  "links": [
+   {
+    "start": 1,
+    "length": 21,
+    "url": "https://example.com/a"
+   }
+  ]
+ },
+ {
+  "text": "(see www.example.com).",
+  "links": [
+   {
+    "start": 5,
+    "length": 15,
+    "url": "https://www.example.com"
+   }
+  ]
+ },
+ {
+  "text": "https://en.wikipedia.org/wiki/Go_(programming_language)",
+  "links": [
+   {
+    "start": 0,
+    "length": 55,
+    "url": "https://en.wikipedia.org/wiki/Go_(programming_language)"
+   }
+  ]
+ },
+ {
+  "text": "(https://en.wikipedia.org/wiki/Go_(programming_language)).",
+  "links": [
+   {
+    "start": 1,
+    "length": 55,
+    "url": "https://en.wikipedia.org/wiki/Go_(programming_language)"
+   }
+  ]
+ },
+ {
+  "text": "https://example.com/a?b=1,2&c=3.",
+  "links": [
+   {
+    "start": 0,
+    "length": 31,
+    "url": "https://example.com/a?b=1,2&c=3"
+   }
+  ]
+ },
+ {
+  "text": "line one\nhttps://example.com/x\nline three",
+  "links": [
+   {
+    "start": 9,
+    "length": 21,
+    "url": "https://example.com/x"
+   }
+  ]
+ },
+ {
+  "text": "👍 https://example.com 👍",
+  "links": [
+   {
+    "start": 3,
+    "length": 19,
+    "url": "https://example.com"
+   }
+  ]
+ },
+ {
+  "text": "café ☕ www.example.com/menu, ok",
+  "links": [
+   {
+    "start": 7,
+    "length": 20,
+    "url": "https://www.example.com/menu"
+   }
+  ]
+ },
+ {
+  "text": "https://bücher.de/katalog",
+  "links": [
+   {
+    "start": 0,
+    "length": 25,
+    "url": "https://bücher.de/katalog"
+   }
+  ]
+ },
+ {
+  "text": "https://xn--bcher-kva.de/",
+  "links": [
+   {
+    "start": 0,
+    "length": 25,
+    "url": "https://xn--bcher-kva.de/"
+   }
+  ]
+ },
+ {
+  "text": "https://example.com:443/x and http://example.com:80/y",
+  "links": [
+   {
+    "start": 0,
+    "length": 25,
+    "url": "https://example.com:443/x"
+   },
+   {
+    "start": 30,
+    "length": 23,
+    "url": "http://example.com:80/y"
+   }
+  ]
+ },
+ {
+  "text": "https://example.com/?next=https://example.org/",
+  "links": [
+   {
+    "start": 0,
+    "length": 46,
+    "url": "https://example.com/?next=https://example.org/"
+   }
+  ]
+ },
+ {
+  "text": "www.com",
+  "links": [
+   {
+    "start": 0,
+    "length": 7,
+    "url": "https://www.com"
+   }
+  ]
+ },
+ {
+  "text": "javascript:alert(1)",
+  "links": []
+ },
+ {
+  "text": "javascript://example.com/%0Aalert(1)",
+  "links": []
+ },
+ {
+  "text": "plainbrowser://open?url=https://example.com",
+  "links": []
+ },
+ {
+  "text": "ftp://example.com/file",
+  "links": []
+ },
+ {
+  "text": "example.com",
+  "links": []
+ },
+ {
+  "text": "mailto:someone@example.com",
+  "links": []
+ },
+ {
+  "text": "see:https://example.com",
+  "links": []
+ },
+ {
+  "text": "xhttps://example.com",
+  "links": []
+ },
+ {
+  "text": "https://",
+  "links": []
+ },
+ {
+  "text": "https:///path",
+  "links": []
+ },
+ {
+  "text": "www.",
+  "links": []
+ },
+ {
+  "text": "www",
+  "links": []
+ },
+ {
+  "text": "wwwexample.com",
+  "links": []
+ },
+ {
+  "text": "http://192.168.1.1/admin",
+  "links": []
+ },
+ {
+  "text": "https://[::1]/",
+  "links": []
+ },
+ {
+  "text": "https://localhost/x",
+  "links": []
+ },
+ {
+  "text": "http://localhost:3000",
+  "links": []
+ },
+ {
+  "text": "https://example.com:8080/",
+  "links": []
+ },
+ {
+  "text": "http://example.com:443/",
+  "links": []
+ },
+ {
+  "text": "https://printer.local/",
+  "links": []
+ },
+ {
+  "text": "https://payroll.corp/",
+  "links": []
+ },
+ {
+  "text": "https://box.tail8657d0.ts.net/",
+  "links": []
+ },
+ {
+  "text": "https://user:pass@example.com/",
+  "links": []
+ },
+ {
+  "text": "https://example.com@evil.example.org/",
+  "links": []
+ },
+ {
+  "text": "https://example.notatld/",
+  "links": []
+ },
+ {
+  "text": "www.localhost",
+  "links": []
+ },
+ {
+  "text": "https://a.example.com,https://b.example.com",
+  "links": []
+ },
+ {
+  "text": "ok https://example.com/1 bad http://10.0.0.1/ ok www.example.org!",
+  "links": [
+   {
+    "start": 3,
+    "length": 21,
+    "url": "https://example.com/1"
+   },
+   {
+    "start": 49,
+    "length": 15,
+    "url": "https://www.example.org"
+   }
+  ]
+ }
+]

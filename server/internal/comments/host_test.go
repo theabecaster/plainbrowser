@@ -1,0 +1,113 @@
+package comments
+
+import (
+	"encoding/json"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// The fixtures are shared with the app (docs/messages-fixtures).
+func fixture(t *testing.T, name string, v any) {
+	t.Helper()
+	b, err := os.ReadFile("../../../docs/messages-fixtures/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHostKeyFixture(t *testing.T) {
+	var cases []struct {
+		URL string  `json:"url"`
+		Key *string `json:"key"`
+	}
+	fixture(t, "comment-hosts.json", &cases)
+	if len(cases) < 16 {
+		t.Fatalf("%d vectors", len(cases))
+	}
+	for _, c := range cases {
+		key, ok := KeyOfURL(c.URL)
+		switch {
+		case c.Key == nil && ok:
+			t.Errorf("%s: got %q, want none", c.URL, key)
+		case c.Key != nil && (!ok || key != *c.Key):
+			t.Errorf("%s: got %q %v, want %q", c.URL, key, ok, *c.Key)
+		}
+		if c.Key != nil {
+			// A key is a fixed point: the server accepts it as sent.
+			if !ValidKey(*c.Key) {
+				t.Errorf("key %q is not accepted", *c.Key)
+			}
+			continue
+		}
+		// bad_host for every "none" vector: whatever host a device could
+		// cut out of it is refused.
+		if h, ok := hostOfURL(c.URL); ok && ValidKey(h) {
+			t.Errorf("%s: host %q is accepted as a key", c.URL, h)
+		}
+	}
+}
+
+func TestValidKey(t *testing.T) {
+	for _, h := range []string{"nytimes.com", "cooking.nytimes.com", "xn--bcher-kva.de", "www.com", "a.b.c.example.org"} {
+		if !ValidKey(h) {
+			t.Errorf("%q refused", h)
+		}
+	}
+	long := strings.Repeat("a", 63) + "." + strings.Repeat("a", 63) + "." + strings.Repeat("a", 63) + "." + strings.Repeat("a", 58) + ".com"
+	if len(long) != 254 || ValidKey(long) {
+		t.Errorf("a 254-byte host is accepted")
+	}
+	for _, h := range []string{"", "com", "www.nytimes.com", "NYTimes.com", "nytimes.com.", "bücher.de", "example.com:443",
+		"https://example.com", "example.com/a", "192.168.1.1", "::1", "[::1]", "localhost", "a.localhost", "printer.local",
+		"payroll.corp", "box.tail8657d0.ts.net", "nas.internal", "router.lan", "x.home.arpa", "x.arpa", "x.onion", "x.test",
+		"x.example", "x.invalid", "example.notatld", "example..com", ".example.com", "-a.example.com", "a-.example.com",
+		"exa mple.com", "exa_mple.com", "xn--.com", "xn--a.com", "xn--bcher-kva-.de", "ab--c.com", "u@example.com",
+		strings.Repeat("a", 64) + ".com", "xn--bcher-KVA.de", "ｅｘａｍｐｌｅ.com", "example。com"} {
+		if ValidKey(h) {
+			t.Errorf("%q accepted", h)
+		}
+	}
+}
+
+func TestPunycode(t *testing.T) {
+	for in, want := range map[string]string{"bücher": "bcher-kva", "münchen": "mnchen-3ya", "例え": "r8jz45g", "ü": "tda", "пример": "e1afmkfd"} {
+		got, ok := punyEncode(in)
+		if !ok || got != want {
+			t.Errorf("encode %q: %q", in, got)
+		}
+		back, ok := punyDecode(want)
+		if !ok || back != in {
+			t.Errorf("decode %q: %q", want, back)
+		}
+	}
+	for _, bad := range []string{"é", "a-!", "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"} {
+		if _, ok := punyDecode(bad); ok {
+			t.Errorf("decode %q passed", bad)
+		}
+	}
+}
+
+func TestLinkFixture(t *testing.T) {
+	var cases []struct {
+		Text  string `json:"text"`
+		Links []Link `json:"links"`
+	}
+	fixture(t, "comment-links.json", &cases)
+	if len(cases) < 15 {
+		t.Fatalf("%d cases", len(cases))
+	}
+	for _, c := range cases {
+		got := ParseLinks(c.Text)
+		if len(got) == 0 && len(c.Links) == 0 {
+			continue
+		}
+		if !reflect.DeepEqual(got, c.Links) {
+			t.Errorf("%q: got %+v, want %+v", c.Text, got, c.Links)
+		}
+	}
+}

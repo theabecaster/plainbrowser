@@ -1,17 +1,17 @@
 #if DEBUG
 import XCTest
 
-/// Captures of the Site Comments design prototype (docs/research/site-comments-design.md): every
-/// state of the sheet on fake data (`-PlainDesign comments:<state>`, Debug builds), the page
-/// sheet's row, a comment's menu and the Messages card, for design review. Not a test of
-/// behavior: it skips itself unless `PLAIN_CAPTURE=1` reaches the runner. Run it through
-/// `scripts/matrix.sh -only-testing:PlainUITests/SiteCommentsDesignCaptureTests`.
+/// Captures of Site Comments (docs/research/site-comments-design.md): every state of the sheet
+/// on a scripted client (`-PlainTestComments <state>`, Debug builds), the page sheet's row and a
+/// comment's menu, for design review, plus what VoiceOver reads. It skips itself unless
+/// `PLAIN_CAPTURE=1` reaches the runner. Run it through
+/// `scripts/matrix.sh -only-testing:PlainUITests/SiteCommentsCaptureTests`.
 /// `PLAIN_DESIGN_STATES=a,b` captures only those states.
 @MainActor
-final class SiteCommentsDesignCaptureTests: XCTestCase {
+final class SiteCommentsCaptureTests: XCTestCase {
     private var server: TestServer!
 
-    /// The states, by their `SiteCommentsDesignScenario` name.
+    /// The states, by their `SiteCommentsFixture` name.
     private static let states = [
         "loaded", "expanded", "more-replies", "loading", "empty", "empty-signed-out", "signed-out", "offline", "failed",
         "host-off", "opted-out", "global-off", "read-only", "banned", "replying", "counter", "over-limit", "pending",
@@ -21,6 +21,8 @@ final class SiteCommentsDesignCaptureTests: XCTestCase {
     override func setUp() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         continueAfterFailure = true
+        // 26 launches in one test.
+        executionTimeAllowance = 900
         server = try TestServer()
         try server.start()
     }
@@ -33,7 +35,7 @@ final class SiteCommentsDesignCaptureTests: XCTestCase {
         let names = ProcessInfo.processInfo.environment["PLAIN_DESIGN_STATES"] ?? ""
         let picked = names.isEmpty ? nil : names.split(separator: ",").map(String.init)
         for state in Self.states where picked?.contains(state) ?? true {
-            let app = launch(design: "comments:\(state)")
+            let app = launch(state: state)
             // The report sheet covers the thread it was opened from.
             let shown = state == "report" ? app.descendants(matching: .any)["siteCommentReportSheet"].firstMatch : sheet(in: app)
             XCTAssertTrue(shown.waitForExistence(timeout: 30), "\(state): the sheet opens")
@@ -46,7 +48,7 @@ final class SiteCommentsDesignCaptureTests: XCTestCase {
 
     /// The page sheet's row, then the sheet as a tap on the row opens it.
     func testCaptureEntry() throws {
-        let app = launch(design: "row")
+        let app = launch(state: "loaded", opens: false)
         let more = app.buttons["more"]
         XCTAssertTrue(more.waitForExistence(timeout: 20))
         pause(2)
@@ -64,7 +66,7 @@ final class SiteCommentsDesignCaptureTests: XCTestCase {
 
     /// A comment's menu from its ellipsis button: someone else's, then one's own.
     func testCaptureMenus() throws {
-        let app = launch(design: "comments:loaded")
+        let app = launch(state: "loaded")
         XCTAssertTrue(sheet(in: app).waitForExistence(timeout: 30))
         pause(2)
         let buttons = app.buttons.matching(identifier: "siteComment.more")
@@ -79,17 +81,9 @@ final class SiteCommentsDesignCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    func testCaptureCard() throws {
-        let app = launch(design: "card")
-        XCTAssertTrue(app.descendants(matching: .any)["siteCommentCardDesign"].firstMatch.waitForExistence(timeout: 30))
-        pause(1.5)
-        shot("card")
-        app.terminate()
-    }
-
     /// What VoiceOver reads (section 8, "Accessibility"), on the loaded thread.
     func testVoiceOverLabels() throws {
-        let app = launch(design: "comments:loaded")
+        let app = launch(state: "loaded")
         XCTAssertTrue(sheet(in: app).waitForExistence(timeout: 30))
         pause(2)
         let comment = app.descendants(matching: .any).matching(
@@ -121,11 +115,14 @@ final class SiteCommentsDesignCaptureTests: XCTestCase {
 
     // MARK: Pieces
 
-    private func launch(design: String) -> XCUIApplication {
+    /// - Parameter opens: the state opens by itself once the page has loaded; else the page
+    ///   sheet's row opens it.
+    private func launch(state: String, opens: Bool = true) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainDesign", design, "-PlainDesignHost", "nytimes.com", "-PlainDesignAfterLoad", "-PlainDesignTintHold", "30"]
+        app.launchArguments += ["-PlainTestComments", state, "-PlainTestCommentsHost", "nytimes.com", "-PlainTestCommentsTintHold", "30"]
+        if opens { app.launchArguments.append("-PlainTestCommentsOpen") }
         app.launch()
-        // The page the sheet opens over; the prototype waits for it.
+        // The page the sheet opens over; the scripted run waits for it.
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitForExistence(timeout: 20))
         field.typeText(server.address("/long") + "\n")

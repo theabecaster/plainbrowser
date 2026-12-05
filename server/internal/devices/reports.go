@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"plainbrowser.com/server/internal/auth"
+	"plainbrowser.com/server/internal/comments"
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
@@ -266,6 +267,12 @@ func (s *Service) HandleReport(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// OwnerReportPush is the owner's "New report" push for a report another
+// layer stored (a Site Comments report), under the same 10-minute cap.
+func (s *Service) OwnerReportPush(ctx context.Context) error {
+	return s.ownerPush(ctx, "New report", true)
+}
+
 // ownerPush queues one alert to every device of the moderators' accounts
 // (moderation 6.1): title "Plain", the body, no user data. With limit, at
 // most one per 10 minutes.
@@ -319,6 +326,9 @@ func (s *Service) ExpireReports(ctx context.Context) error {
 		AND (hold_released_at IS NULL OR hold_released_at < $2)`, now.Add(-90*24*time.Hour), now.Add(-7*24*time.Hour)); err != nil {
 		return err
 	}
+	if err := comments.ExpireReports(ctx, s.Pool, now); err != nil {
+		return err
+	}
 	year := now.AddDate(-1, 0, 0)
 	if _, err := s.Pool.Exec(ctx, `DELETE FROM sanctions s WHERE s.at < $1 AND NOT EXISTS (
 		SELECT 1 FROM accounts a WHERE a.id = s.account_id AND a.banned_at IS NOT NULL)
@@ -354,6 +364,9 @@ func (s *Service) ExpireReports(ctx context.Context) error {
 			}
 			if open > 0 {
 				return nil
+			}
+			if named, err := comments.OpenReportNames(ctx, tx, id); err != nil || named {
+				return err
 			}
 			_, err := tx.Exec(ctx, `DELETE FROM pending_cases WHERE account_id = $1`, id)
 			return err

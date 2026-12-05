@@ -1,10 +1,10 @@
 # Messages: rich previews (video and music cards)
 
-Status: research and design, revision 3, 2026-12-05, branch `msg-rich-previews` (from
+Status: research and design, revision 4, 2026-12-05, branch `msg-rich-previews` (from
 `messages`). No code. Companion to `docs/research/messages.md` (plan rev 3: §4 the card and
 opening a post, §6 platforms, §8 the app, §9 privacy, §10 the lawyer's read, §14 proofs) and
-`docs/research/messages-placement.md` (strings and motion inventories). Revisions 2 and 3 answer
-Codex rounds 1 and 2 (Review history).
+`docs/research/messages-placement.md` (strings and motion inventories). Revisions 2 to 4 answer
+Codex rounds 1 to 3 (Review history).
 
 Owner's ask (2026-12-05): "add nice things like, in the message thread, show a preview of the
 video, or for music or Spotify a preview of the song with a player on the card."
@@ -272,8 +272,11 @@ through one serial `PreviewAudioSession` actor off the main thread.
   cancels the Lookup task, the loader and the widget load, and invalidates the token's timers.
 - **Session authority:** the actor holds an ownership epoch. Activation and deactivation are
   commands carrying the epoch, checked inside the actor immediately before the side effect, with
-  no suspension between check and act. A handoff (below), a Stop or a new Play revokes the
-  epoch first; a revoked epoch can never activate or deactivate again, so no late cleanup runs.
+  no suspension between check and act. Two operations end an epoch, each atomic inside the
+  actor: **finish** (End, Stop, Failed, the pause deadline) deactivates when the hand-back rule
+  below allows it and retires the epoch in the same step; **handoff** (a web view's media, a new
+  Play) retires the epoch without deactivating. A retired epoch can never activate or deactivate
+  again, so no late cleanup runs.
 
 ### Session
 
@@ -413,7 +416,8 @@ time.
   Default activation opens the post, as every card. Custom actions in order: the state's action
   ("Play Preview" in Idle, Paused, Ended and Failed; "Stop Preview" in Loading; "Pause Preview"
   in Playing and Buffering), "Listen on Apple Music", then the card's own (Copy Link, Reply,
-  React). Value: "Loading", "<n> seconds left", "Paused, <n> seconds left", or the Failed line;
+  React). Value: "Loading", "<n> seconds left", "Buffering, <n> seconds left", "Paused, <n> seconds
+  left", or the Failed line;
   computed when read, never announced every second. A failure of a tap the user made is
   announced once (`UIAccessibility.post(.announcement)`) if the card is on screen. Magic Tap
   pauses or resumes the native preview that is playing or paused in the visible conversation.
@@ -421,9 +425,10 @@ time.
 - **Spotify, widget shown:** the player area exposes the widget's own accessibility tree
   (WebKit exposes it); the native bottom row is one element, "Spotify", with the card's actions
   (Close Preview, Open on Spotify, Copy Link, Reply, React). VoiceOver focus moves into the widget
-  when it fades in only if focus is still on that card's Play. At release, focus returns to the
-  card only if it was inside the released widget and the card is on screen; otherwise it stays
-  where the user put it. Magic Tap does nothing for a widget.
+  when it fades in only if VoiceOver focus is still on that card. At release (Close Preview
+  included), focus returns to the card, again one element, only if it was inside the released
+  widget or on its bottom row and the card is on screen; otherwise it stays where the user put
+  it. Magic Tap does nothing for a widget.
 
 ### Sizes on every screen (`docs/device-matrix.md`)
 
@@ -447,7 +452,7 @@ time.
 | "Preview couldn't play." | Failed | The same |
 | "Play Preview", "Pause Preview", "Stop Preview" | VoiceOver actions | The button's name per state |
 | "Listen on Apple Music" | menu, VoiceOver | Apple's badge wording |
-| "<n> seconds left", "Paused, <n> seconds left", "Loading" | VoiceOver value | The ring, spoken |
+| "<n> seconds left", "Buffering, <n> seconds left", "Paused, <n> seconds left", "Loading" | VoiceOver value | The ring, spoken |
 
 "You're offline.", "Open on <platform>" exist. Nothing announces or explains previews.
 
@@ -489,8 +494,9 @@ One line each; the lead applies them when merging.
   found by Lookup at Play. SoundCloud: widget in the post frame."
 - **Plan §8 Performance:** add `previewAudibleMs` and `inlineEmbedShownMs`; **§8 Signposts:**
   the preview and inline-embed signposts.
-- **Plan §9:** add "Playing a song's preview asks that music service for it at the tap, without
-  cookies or account."
+- **Plan §9:** add "Playing a song's preview asks that music service for it at the tap: Apple
+  Music without cookies; Spotify's player in an empty store of its own, erased afterwards, that
+  never receives the browser's cookies or logins."
 - **Plan §10, lawyer's read:** add "which Apple license covers in-app song previews (the Search
   API's promotional terms or the Apple Music Feed API's) and its badge and attribution; whether
   Spotify's Widget, in the post frame and in a card, is allowed in a messaging product."
@@ -536,7 +542,9 @@ One line each; the lead applies them when merging.
   (side pane at 250 and at its widest), `se-land`, `17-land`, `ipad-pro-third`, `17-xxxl`,
   `se-ax3`, `17` at AX5, `17-dark`, `17-contrast`, `17-dark-contrast`, `17-motion`, and Arabic
   runs on `17` and `17-xxxl` (`-AppleLanguages (ar)`) for right-to-left; with long titles,
-  missing art and artist, and bright and missing video pictures. Read by the lead.
+  missing art and artist, and bright and missing video pictures. Display Zoom on a mini by hand
+  (attribution wrap, Failed in and out, Spotify eligibility), as plan §14's places-row proof
+  does. Read by the lead.
 - Two cards whose messages share a client id from different senders; a cell reused during the
   off-screen grace; a late Lookup after an unsend (dropped).
 - A resize across 280 pt with a scripted live widget: released to Idle, scroll anchor kept.
@@ -570,8 +578,10 @@ Pass when all hold:
    teardown has completed (requests already in flight may finish).
 8. The widget's real layout on `17` in right-to-left: Spotify's play button and Plain's line up
    for the two-tap mode, or the two-tap mode moves Plain's button to match.
-9. Native and page audio racing: a tab's video started within 50 ms of a preview's Stop, 20
-   times: the page keeps playing every time.
+9. Native and page audio racing: a tab's video started after a preview's Stop, 20 times at
+   gaps from 0 to 200 ms: once the handoff is observed, no session call from the retired epoch
+   follows (gated); whether the page kept playing at each gap is recorded, not gated (the
+   accepted limit of §4).
 
 ## 8. Things we will not do
 
@@ -617,3 +627,4 @@ All read 2026-12-05.
 |---|---|---|---|---|
 | 1 | 2026-12-05 | 8, 7 | 3, 2 | Apple's two preview licenses told apart (Search API terms vs Apple Music Feed); both players gated on the lawyer's read, not in the alpha before it; no Apple page read (4.5.1); Spotify's Widget question marked unresolved and shared with the post frame. A fresh non-persistent store per widget play, discarded at release; requests built from validated ids; Lookup without redirects; the preview streamed through Plain's own loader with host checks on every redirect and size and time limits. Audio: a session actor off the main thread, play generations, deactivation only when no web view is audible, no category restore, explicit handoffs with the pool. Widgets destroyed, never pooled, released when a post opens on any screen or eligibility is lost. Layout: 64-pt art, no album, full-width bottom row, stacked from XXXL, Spotify eligibility by width and height. States: cancellable Loading (`stop.fill`), Buffering, Failed with Retry and three causes, attribution kept. VoiceOver per state and the widget's own tree. Video glyph and length on dark backings. Reduce Motion static arc. Haptic limits. Episodes deferred. Proof criteria made measurable; YouTube inline called a product choice |
 | 2 | 2026-12-05 | 6, 2 | 2, 3 | One Spotify gate for the widget everywhere (inline, post frame, restored tabs); until cleared every Spotify item opens its own site. Session authority as an epoch checked and acted on inside the actor, revoked on handoff; the pause deadline cancelled by Resume, reactivation on Resume; WebKit pause completions awaited before activation; the residual cross-process race an accepted limit with a device test. Atomic pool reservation for the widget with a fixed eviction. Plays keyed by conversation, sender and client id plus a token; cells detach on reuse; terminal states cancel work. Privacy sentence honest about Spotify's temporary storage and third parties. Spotify card keeps a native bottom row (actions, Close Preview) beside the unmodified widget; attribution wraps onto its own row; Failed line symmetric with a fixed button anchor; VoiceOver focus moves only when it still belongs to the card. Playlists get the URL-only card; network proof counts requests before Play and after teardown; more matrix captures |
+| 3 (last) | 2026-12-05 | 1, 1 | 2, 2 | Ending an epoch split into finish (deactivates when allowed and retires, atomically; covers Stop and Failed) and handoff (retires only); the race proof gates on no stale session call and records the page's outcome; the plan §9 sentence carries the qualified Spotify wording; VoiceOver focus checks the card (Play is an action, not an element) and covers Close Preview; "Buffering" spoken; Display Zoom by hand. **These round 3 fixes were not reviewed again** (the round limit); the code review of the player checks them |

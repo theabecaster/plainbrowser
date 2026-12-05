@@ -70,6 +70,10 @@ enum IntroLayout {
     /// The room under the promise mark's foot in the wide layout: the mark hangs below the tall
     /// window's sill with this much paper under it.
     static let wideFootRoom: CGFloat = 24
+    /// The least room between the headline group and the buttons in the wide layout, where the
+    /// group would otherwise sit on the room's center line: the phone's 24 pt margin, so the
+    /// buttons read as the page's foot and not as part of the line above them.
+    static let wideButtonGap: CGFloat = 24
 
     /// The wide layout's spread in the view: the safe area, its top at least
     /// `FixedChoices.introWideMargin` from the view's (the Duo's inner screen has no status bar in

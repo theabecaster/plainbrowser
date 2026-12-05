@@ -377,17 +377,21 @@ private struct IntroIconGrid: View {
 }
 
 /// The wide layout's words column: the words centered in the room, the buttons at its foot.
-/// The words rise only as far as they must to keep `gap` over the buttons. Its ideal height is
-/// the two stacked, so a `ViewThatFits` falls back to scrolling where they don't fit.
+/// The words rise only as far as they must to keep `IntroLayout.wideButtonGap` over the buttons.
+/// Its ideal height is the two stacked, so a `ViewThatFits` falls back to scrolling where they
+/// don't fit.
 private struct CenteredAboveFoot: Layout {
-    static let gap: CGFloat = 24
+    static let gap = IntroLayout.wideButtonGap
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard subviews.count == 2 else { return .zero }
-        let width = ProposedViewSize(width: proposal.width, height: nil)
+        // An unspecified or infinite proposal (a probe) gets the parts' own size, never infinity.
+        let proposedWidth = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+        let proposedHeight = proposal.height.flatMap { $0.isFinite ? $0 : nil }
+        let width = ProposedViewSize(width: proposedWidth, height: nil)
         let words = subviews[0].sizeThatFits(width), foot = subviews[1].sizeThatFits(width)
         let needed = words.height + Self.gap + foot.height
-        return CGSize(width: proposal.width ?? max(words.width, foot.width), height: max(needed, proposal.height ?? 0))
+        return CGSize(width: proposedWidth ?? max(words.width, foot.width), height: max(needed, proposedHeight ?? 0))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
